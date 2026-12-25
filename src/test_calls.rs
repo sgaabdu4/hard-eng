@@ -1,3 +1,4 @@
+use crate::verify;
 use std::ops::Range;
 use tree_sitter::{Node, Parser, Tree};
 
@@ -15,6 +16,59 @@ pub(crate) const MODIFIERS: [&str; 9] = [
     "skipIf",
     "todoIf",
 ];
+
+const ON_A_DEVICE: &str = "integration_test";
+
+/// Whether a row of a criteria file can name a test of this file.
+pub(crate) fn is_test_file(path: &str) -> bool {
+    verify::is_test_file(path) || is_dart(path)
+}
+
+pub(crate) fn is_dart(path: &str) -> bool {
+    let mut folders = path.split('/').rev().skip(1);
+    path.ends_with("_test.dart") && folders.any(|part| ["test", ON_A_DEVICE].contains(&part))
+}
+
+/// Flutter runs such a test in the app itself, on a phone, an emulator or a desktop.
+pub(crate) fn needs_a_device(path: &str) -> bool {
+    is_dart(path) && path.split('/').any(|part| part == ON_A_DEVICE)
+}
+
+/// The names of the calls that hold a test or a group.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Words {
+    Script,
+    Dart,
+}
+
+impl Words {
+    fn of(file: &str) -> Words {
+        if is_dart(file) {
+            Words::Dart
+        } else {
+            Words::Script
+        }
+    }
+
+    fn is_test(self, word: &str) -> bool {
+        match self {
+            Words::Script => ["test", "it"].contains(&word),
+            // `testWidgets`, `testGoldens`, `blocTest`.
+            Words::Dart => {
+                let rest = word.strip_prefix("test");
+                rest.is_some_and(|rest| !rest.starts_with(char::is_lowercase))
+                    || word.ends_with("Test")
+            }
+        }
+    }
+
+    fn group(self) -> &'static str {
+        match self {
+            Words::Script => "describe",
+            Words::Dart => "group",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Calls<'a> {
@@ -73,16 +127,18 @@ pub(crate) fn can_be_left_out(file: &str, source: &str, name: &str) -> bool {
     matches!(calls.as_slice(), [call] if !call.is_plain)
 }
 
-fn is_plain(call: Node<'_>, source: &str) -> bool {
+fn is_plain(call: Node<'_>, source: &str, words: Words) -> bool {
     let mut inner = call;
     while let Some(outer) = inner.parent() {
         let is_open = match outer.kind() {
             "program" | "expression_statement" | "statement_block" | "arguments" => true,
+            "source_file" | "function_body" | "block" | "function_expression_body" => true,
+            "function_declaration" => is_main(outer, source),
             "arrow_function" | "function_expression" => outer
                 .parent()
                 .and_then(|arguments| arguments.parent())
-                .is_some_and(|group| group_title(group, source).is_some()),
-            "call_expression" => group_title(outer, source).is_some(),
+                .is_some_and(|group| group_title(group, source, words).is_some()),
+            "call_expression" => group_title(outer, source, words).is_some(),
             _ => false,
         };
         if !is_open {
@@ -91,6 +147,17 @@ fn is_plain(call: Node<'_>, source: &str) -> bool {
         inner = outer;
     }
     true
+}
+
+/// The function that a Dart test file starts with.
+fn is_main(function: Node<'_>, source: &str) -> bool {
+    let name = function
+        .child_by_field_name("signature")
+        .and_then(|signature| signature.child_by_field_name("name"));
+    name.and_then(|name| source.get(name.byte_range())) == Some("main")
+        && function
+            .parent()
+            .is_some_and(|parent| parent.kind() == "source_file")
 }
 
 /// Whether the file still has the test `old`, whose groups and title were `path`, beside the test that `own` names.
@@ -127,11 +194,15 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
     if !source.contains(own_title(name)) {
         return Ok(Vec::new());
     }
-    let tree = parsed(file, source)?;
+    let words = Words::of(file);
+    let tree = match words {
+        Words::Script => parsed(file, source)?,
+        Words::Dart => dart_parsed(source).ok_or(NotParsed)?,
+    };
     let (mut titled, mut grouped) = (Vec::new(), Vec::new());
     let mut waiting = vec![(tree.root_node(), Some(String::new()))];
     while let Some((node, groups)) = waiting.pop() {
-        if let Some((title, mut call)) = call_of(node, source, &["test", "it"]) {
+        if let Some((title, mut call)) = call_of(node, source, words, |word| words.is_test(word)) {
             call.path = groups.as_ref().map(|groups| format!("{groups}{title}"));
             if title == name {
                 titled.push(call);
@@ -139,7 +210,7 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
                 grouped.push(call);
             }
         }
-        let inner = match group_title(node, source) {
+        let inner = match group_title(node, source, words) {
             None => groups,
             Some(title) => groups
                 .zip(title)
@@ -150,6 +221,15 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
         waiting.extend(children.map(|child| (child, inner.clone())));
     }
     Ok(if titled.is_empty() { grouped } else { titled })
+}
+
+/// The grammar knows less than Dart does, so an error in it hides no test. Dart itself finds a real fault when it runs the file.
+fn dart_parsed(source: &str) -> Option<Tree> {
+    let mut parser = Parser::new();
+    parser
+        .set_language(&tree_sitter_dart::LANGUAGE.into())
+        .ok()?;
+    parser.parse(source, None)
 }
 
 /// The places in the tree are those of `source`. The grammar takes a bare `&` in the text or in an attribute of JSX,
@@ -267,38 +347,51 @@ fn first_argument(node: Node<'_>) -> Option<Node<'_>> {
         .find(|child| child.kind() != "comment")
 }
 
-/// The literal title and the call, when `node` calls one of `callees`.
-fn call_of<'a>(node: Node<'_>, source: &'a str, callees: &[&str]) -> Option<(&'a str, Call<'a>)> {
+/// The literal title and the call, when `node` calls one that `is_one` knows.
+fn call_of<'a>(
+    node: Node<'_>,
+    source: &'a str,
+    words: Words,
+    is_one: impl Fn(&str) -> bool,
+) -> Option<(&'a str, Call<'a>)> {
     if node.kind() != "call_expression" {
         return None;
     }
-    let words = modifiers(node.child_by_field_name("function")?, source, callees)?;
+    let found = modifiers(node.child_by_field_name("function")?, source, is_one)?;
     let title = first_argument(node)?;
     let start = node.start_byte();
     let call = Call {
         text: source.get(node.byte_range())?,
         title: title.start_byte().checked_sub(start)?..title.end_byte().checked_sub(start)?,
-        is_failing: words.contains(&"failing"),
+        is_failing: found.contains(&"failing"),
         start,
         path: None,
-        is_plain: is_plain(node, source),
+        is_plain: is_plain(node, source, words),
     };
     Some((literal(title, source)?, call))
 }
 
 /// `None`: no group. `Some(None)`: a group whose title is no literal text.
-fn group_title<'a>(node: Node<'_>, source: &'a str) -> Option<Option<&'a str>> {
+fn group_title<'a>(node: Node<'_>, source: &'a str, words: Words) -> Option<Option<&'a str>> {
     let callee = (node.kind() == "call_expression")
         .then(|| node.child_by_field_name("function"))
         .flatten()?;
     let text = source.get(callee.byte_range())?;
-    if !text.starts_with("describe") {
+    let group = words.group();
+    let is_group = match words {
+        Words::Script => text.starts_with(group),
+        Words::Dart => text == group,
+    };
+    if !is_group {
         return None;
     }
-    Some(call_of(node, source, &["describe"]).map(|(title, _)| title))
+    Some(call_of(node, source, words, |word| word == group).map(|(title, _)| title))
 }
 
 pub(crate) fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    if node.kind() == "string_literal" {
+        return dart_literal(node, source);
+    }
     let is_plain = matches!(node.kind(), "string" | "template_string")
         && node
             .named_children(&mut node.walk())
@@ -307,21 +400,45 @@ pub(crate) fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     text.get(1..text.len().checked_sub(1)?)
 }
 
-fn modifiers<'a>(callee: Node<'_>, source: &'a str, names: &[&str]) -> Option<Vec<&'a str>> {
+/// The text between two quotes. `None` for one with a value, an escape, a line break or a second text behind it.
+fn dart_literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+    let mut cursor = node.walk();
+    let mut parts = node.named_children(&mut cursor);
+    let only = parts.next().filter(|_| parts.next().is_none())?;
+    let is_plain = [
+        "string_literal_single_quotes",
+        "string_literal_double_quotes",
+    ]
+    .contains(&only.kind())
+        && only
+            .named_children(&mut only.walk())
+            .all(|part| part.kind().starts_with("template_chars"));
+    let text = source.get(only.byte_range()).filter(|_| is_plain)?;
+    text.get(1..text.len().checked_sub(1)?)
+}
+
+fn modifiers<'a>(
+    callee: Node<'_>,
+    source: &'a str,
+    is_one: impl Fn(&str) -> bool,
+) -> Option<Vec<&'a str>> {
     let text = |node: Node<'_>| source.get(node.byte_range());
     let mut callee = callee;
     let mut found = Vec::new();
     loop {
         callee = match callee.kind() {
             "identifier" => {
-                return names.contains(&text(callee)?).then_some(found);
+                return is_one(text(callee)?).then_some(found);
             }
             "member_expression" => {
                 let word = text(callee.child_by_field_name("property")?)?;
                 found.push(*MODIFIERS.iter().find(|known| **known == word)?);
                 callee.child_by_field_name("object")?
             }
-            "call_expression" => callee.child_by_field_name("function")?,
+            // `blocTest<Counter, int>(…)` in Dart.
+            "call_expression" | "instantiation_expression" => {
+                callee.child_by_field_name("function")?
+            }
             _ => return None,
         };
     }
@@ -329,7 +446,7 @@ fn modifiers<'a>(callee: Node<'_>, source: &'a str, names: &[&str]) -> Option<Ve
 
 #[cfg(test)]
 mod tests {
-    use super::{Calls, NotParsed, named, untitled};
+    use super::{Calls, NotParsed, can_be_left_out, is_test_file, named, needs_a_device, untitled};
 
     #[test]
     fn a_test_is_found_by_its_literal_title_only() {
@@ -441,6 +558,59 @@ mod tests {
                 Err(NotParsed),
                 "{faulty}"
             );
+        }
+    }
+
+    #[test]
+    fn a_dart_test_is_named_by_its_literal_title_and_its_groups() {
+        let file = "test/a_test.dart";
+        let code = |body: &str| format!("Future<void> main() async {{\n{body}\n}}\n");
+        for call in [
+            "test('sum', () {})",
+            "test(\"sum\", () {}, skip: false)",
+            "testWidgets('sum', (tester) async {})",
+            "blocTest<Counter, int>('sum', build: () => Counter())",
+            "test(\n// why\n'sum', () {})",
+        ] {
+            let source = code(&format!("group('all', () {{ setUp(() {{}}); {call}; }});"));
+            for name in ["sum", "all > sum"] {
+                assert_eq!(named(file, &source, name), Ok(Calls::One(call)));
+            }
+            assert!(!can_be_left_out(file, &source, "sum"), "{call}");
+            let source = code(&format!("if (a) {{ {call}; }}"));
+            assert!(can_be_left_out(file, &source, "sum"), "{call}");
+        }
+        for call in [
+            "test('''sum''', () {})",
+            "test(r'sum', () {})",
+            "test('$sum', () {})",
+            "test('a' 'sum', () {})",
+            "test('sum\\n', () {})",
+            "testing('sum', () {})",
+            "print('sum')",
+        ] {
+            let source = code(&format!("{call};"));
+            assert_eq!(named(file, &source, "sum"), Ok(Calls::None), "{call}");
+        }
+        let twice = code("test('sum', () {}); test('sum', () {});");
+        assert_eq!(named(file, &twice, "sum"), Ok(Calls::Several));
+        let one = "void main() => test('sum', () {});";
+        assert!(!can_be_left_out(file, one, "sum"));
+    }
+
+    #[test]
+    fn a_dart_test_file_stands_below_test_or_integration_test() {
+        for (file, is_test, on_device) in [
+            ("test/a_test.dart", true, false),
+            ("apps/a/test/deep/a_test.dart", true, false),
+            ("apps/a/integration_test/a_test.dart", true, true),
+            ("test/a.dart", false, false),
+            ("lib/a_test.dart", false, false),
+            ("latest/a_test.dart", false, false),
+            ("integration_test/a.test.ts", true, false),
+        ] {
+            let found = (is_test_file(file), needs_a_device(file));
+            assert_eq!(found, (is_test, on_device), "{file}");
         }
     }
 

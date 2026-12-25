@@ -1,13 +1,15 @@
+use crate::analyzer::{self, Sdk};
 use crate::booking::{self, Booking};
 use crate::built;
+use crate::dart_replay;
 use crate::git;
 use crate::graph;
 use crate::jobs;
 use crate::prepared::{Copies, Digests, Prepared};
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, Side, State, prove};
 use crate::report::{self, CaseEnd, Ended};
+use crate::test_calls::is_test_file;
 use crate::test_calls::{self, Calls};
-use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -221,10 +223,62 @@ pub(crate) struct Answer {
     pub(crate) built: BTreeSet<String>,
 }
 
-type Seen = Result<Vec<Ended>, Stop>;
+impl Ask {
+    pub(crate) fn needs_bun(&self) -> bool {
+        [&self.replay_file, &self.head_file]
+            .iter()
+            .any(|file| !test_calls::is_dart(file))
+    }
+
+    fn needs_dart(&self) -> bool {
+        [&self.replay_file, &self.head_file]
+            .iter()
+            .any(|file| test_calls::is_dart(file))
+    }
+}
+
+/// What starts the tests of each language that an ask names.
+struct Runners<'a> {
+    bun: Option<&'a Tool>,
+    dart: Option<Sdk>,
+}
+
+impl Runners<'_> {
+    /// `refused` says why a Dart file has no packages.
+    fn start<'a>(
+        &self,
+        root: &Path,
+        commit: &str,
+        lease: &Booking<'_>,
+        files: &BTreeSet<&'a str>,
+        refused: &BTreeMap<&str, String>,
+    ) -> Result<BTreeMap<&'a str, Seen>, CheckError> {
+        let (darts, scripts): (BTreeSet<&'a str>, BTreeSet<&'a str>) =
+            files.iter().partition(|file| test_calls::is_dart(file));
+        let mut seen = match self.bun {
+            Some(bun) if !scripts.is_empty() => run_files(root, commit, bun, lease, &scripts)?,
+            _ => BTreeMap::new(),
+        };
+        let Some(sdk) = &self.dart else {
+            return Ok(seen);
+        };
+        for file in darts {
+            let end = match refused.get(file) {
+                Some(why) => Err(Stop::NotRun(format!(
+                    "the commit {commit} cannot be tested: {why}"
+                ))),
+                None => dart_replay::run_file(root, file, sdk, lease)?,
+            };
+            seen.insert(file, end);
+        }
+        Ok(seen)
+    }
+}
+
+pub(crate) type Seen = Result<Vec<Ended>, Stop>;
 
 #[derive(Clone)]
-enum Stop {
+pub(crate) enum Stop {
     NoReport,
     NotRun(String),
 }
@@ -236,10 +290,16 @@ enum Stop {
 pub(crate) fn run(
     root: &Path,
     head: &str,
-    bun: &Tool,
+    bun: Option<&Tool>,
     asks: &[Ask],
 ) -> Result<Vec<Answer>, CheckError> {
-    let (mut answers, unbuilt) = attempt(root, head, bun, asks, None)?;
+    let dart = if asks.iter().any(Ask::needs_dart) {
+        Some(analyzer::dart_sdk(root, None)?)
+    } else {
+        None
+    };
+    let runners = Runners { bun, dart };
+    let (mut answers, unbuilt) = attempt(root, head, &runners, asks, None)?;
     let stopped: Vec<usize> = (0..answers.len())
         .filter(|at| answers.get(*at).is_some_and(did_not_start))
         .collect();
@@ -262,7 +322,7 @@ pub(crate) fn run(
     if copies.is_empty() && unbuilt.is_empty() {
         return Ok(answers);
     }
-    let (second, _) = attempt(root, head, bun, &again, Some(&copies))?;
+    let (second, _) = attempt(root, head, &runners, &again, Some(&copies))?;
     for (at, answer) in stopped.into_iter().zip(second) {
         if let Some(slot) = answers.get_mut(at) {
             *slot = answer;
@@ -284,7 +344,7 @@ fn did_not_start(answer: &Answer) -> bool {
 fn attempt(
     root: &Path,
     head: &str,
-    bun: &Tool,
+    runners: &Runners<'_>,
     asks: &[Ask],
     second: Option<&Copies>,
 ) -> Result<(Vec<Answer>, BTreeSet<String>), CheckError> {
@@ -308,23 +368,36 @@ fn attempt(
         wanted.sort_by_key(|(commit, _)| *commit == head);
         let mut again = BTreeMap::new();
         for (commit, files) in wanted {
-            let program = bun.fresh_path()?;
+            let program = runners.bun.map(Tool::fresh_path).transpose()?;
             let start = |command| lease.output(command);
-            let seen = match Prepared::new(root, commit, &program, start) {
+            let prepared = match &program {
+                Some(bun) => Prepared::new(root, commit, bun, start),
+                None => Prepared::without_packages(root, commit),
+            };
+            let seen = match prepared {
                 Ok(prepared) => {
-                    let missing = built::missing(prepared.root(), &files);
+                    let (darts, scripts): (BTreeSet<&str>, _) =
+                        files.iter().partition(|file| test_calls::is_dart(file));
+                    let missing = built::missing(prepared.root(), &scripts);
+                    let refused = match &runners.dart {
+                        Some(sdk) => dart_replay::resolve(root, &prepared, sdk, lease, &darts)?,
+                        None => BTreeMap::new(),
+                    };
+                    let run =
+                        |files: &_| runners.start(prepared.root(), commit, lease, files, &refused);
                     if let Some(copies) = second {
                         copies.write(prepared.root())?;
-                        if !missing.is_empty() {
-                            let start = |command| lease.output(command);
-                            if !built::build(prepared.root(), &program, &missing, start)? {
-                                faults.push(built::fault(&missing, commit));
-                            }
+                        let start = |command| lease.output(command);
+                        if let Some(bun) = &program
+                            && !missing.is_empty()
+                            && !built::build(prepared.root(), bun, &missing, start)?
+                        {
+                            faults.push(built::fault(&missing, commit));
                         }
                     }
                     unbuilt.extend(missing);
                     let untracked = prepared.checkout().untracked()?;
-                    let seen = run_files(prepared.root(), commit, bun, lease, &files)?;
+                    let seen = run(&files)?;
                     let failed: BTreeSet<&str> = seen
                         .iter()
                         .filter(|(_, seen)| commit != head && has_failed(seen))
@@ -332,7 +405,7 @@ fn attempt(
                         .collect();
                     if !failed.is_empty() {
                         prepared.checkout().restore(&untracked)?;
-                        let seen = run_files(prepared.root(), commit, bun, lease, &failed)?;
+                        let seen = run(&failed)?;
                         again.insert(commit, seen);
                     }
                     seen
