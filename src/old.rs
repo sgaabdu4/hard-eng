@@ -57,6 +57,8 @@ struct Asked {
     kind: Option<&'static str>,
     /// The caller is `hard-eng check`, which judges the findings of the change itself.
     is_check: bool,
+    /// The new version of the program cannot judge the base commit, so no first count may rise.
+    is_base_unjudged: bool,
 }
 
 /// The lines for the person, and whether nothing must go.
@@ -156,6 +158,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
         base: base.unwrap_or_default().to_owned(),
         kind,
         is_check: false,
+        is_base_unjudged: false,
     })
 }
 
@@ -210,6 +213,7 @@ impl Asked {
             base: base.to_owned(),
             kind: None,
             is_check: true,
+            is_base_unjudged: false,
         }
     }
 
@@ -648,14 +652,21 @@ fn renewal(
         Err(why) => return Ok(Renewal::NotKnown(vec![why])),
     }
     let step = pin::step(&asked.base, &asked.root_flag());
-    let Some(of_base) = known(root, &git::tree_of(root, base)?)? else {
-        return Ok(Renewal::NotKnown(vec![
-            format!(
-                "{} moves the program, and it is not known what this version finds on the base commit",
-                LOCK
-            ),
-            format!("Next step: {step}"),
-        ]));
+    let (of_base, step) = match known(root, &git::tree_of(root, base)?)? {
+        Some(set) => (set, step),
+        None if asked.is_base_unjudged => (
+            Set::default(),
+            format!("take {FILE} from the base commit {}", short(base)),
+        ),
+        None => {
+            return Ok(Renewal::NotKnown(vec![
+                format!(
+                    "{} moves the program, and it is not known what this version finds on the base commit",
+                    LOCK
+                ),
+                format!("Next step: {step}"),
+            ]));
+        }
     };
     let of_present = known(root, &TreeHasher::new(root).hash()?)?;
     let judged = judge(cohorts, &of_base, of_present.as_ref()).map_err(CheckError)?;
@@ -873,7 +884,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 short(&base),
                 why(none, "it")
             ));
-            if base_tree != tree {
+            if base_tree != tree && !asked.is_base_unjudged {
                 lines.extend(make_base(asked, &base, &place));
             }
             None
@@ -973,6 +984,26 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                     is_free: false,
                 });
             };
+            let not_known: Vec<String> = judged
+                .iter()
+                .filter(|one| asked.is_base_unjudged && !gate::grows(&one.rule))
+                .filter(|one| one.beyond() > 0)
+                .map(|one| {
+                    format!(
+                        "{}: it is not known if {} in the present files is old",
+                        crate::plain::one_line(&one.rule),
+                        some(one.beyond(), "finding")
+                    )
+                })
+                .collect();
+            if !not_known.is_empty() {
+                lines.extend(not_known);
+                lines.push(format!("Next step: clear these findings too, or first repair what stops the run over the base commit in a request that does not move {LOCK}"));
+                return Ok(Said {
+                    lines,
+                    is_free: false,
+                });
+            }
             held
         }
     };

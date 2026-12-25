@@ -621,7 +621,8 @@ Exit code 0 means that nothing must go. Exit code 1 means that something must go
 What `hard-eng check` does with the old findings, once a project has a `hard-eng.old.json`:
 
 - After its jobs passed, it asks the same question as `hard-eng old --base`, with the kind that the program finds. A request that clears too little, or that changes `hard-eng.old.json` in another way than `old count`, is refused with those lines and exit code 1. `check` passes no `--kind`, so a hotfix that is not small owes its tenth.
-- In CI it runs `hard-eng whole` by itself when no finished run is stored, over the present files and, for a request that brings the first counts or moves `.he/hard-eng.lock`, also over the base commit. When that run is not complete, the request is refused.
+- In CI it runs `hard-eng whole` by itself when no finished run is stored, over the present files and, for a request that brings the first counts or moves `.he/hard-eng.lock`, also over the base commit. When that run is not complete, the request is refused, with one exception.
+- The exception is a request that moves `.he/hard-eng.lock` while the new version cannot judge the base commit, such as with a `pubspec.lock` that pub refuses there. It can repair that itself. The first counts of the base commit then stay as they are, and the run over the present files must be complete and hold no finding above them, also none of a rule with no first count. Lines name what stopped the run over the base commit. Only faults of packages are left to the jobs of `check`.
 - On another machine it never starts that run, so no push waits for it. It uses a stored run, or says that the host counts it.
 - It refuses a `.he/hard-eng.lock` that names an older release than that of the base commit, or one of which it is not known which is newer, and one that is damaged or deleted when the base commit has a good one, also in a project with no `hard-eng.old.json`.
 - At a turn end it does not ask. After a merge, in a merge queue and in a release run it only says that nothing is asked: two requests that paid side by side count as one, and nobody can repair a merge. On GitHub only the events `pull_request` and `pull_request_target` ask, and on GitLab a merge request that is in no merge train. A machine that names no event asks.
@@ -664,7 +665,7 @@ What `pin --base` does:
 - For each rule it tells the count on the base commit, the first count, the counted requests and how many the file allows. A rule with more than that is `new with this version`, and its first 3 places follow.
 - With a stored run of the present files it also tells which new findings the request repairs, and which findings of the request no first count can hold. The exit code is 1 when there is such a finding. Without that run it is not known if the request brings findings of its own: a line says so, and the exit code is 2. With `--write` the answer is only that the file is written, so there the exit code stays 0.
 - It also names how many other files the request changes. A file that holds exactly what `install` writes does not count there, and neither do the files that come with a new program.
-- When a job stops, its line follows, nothing is written, and the exit code is 2.
+- When a job stops, its line follows, nothing is written, and the exit code is 2. A request that repairs the cause itself can still pass the check of the host, with the first counts of the base commit.
 
 What `--write` changes:
 

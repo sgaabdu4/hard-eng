@@ -476,7 +476,7 @@ fn judge(
     let of_base = match of_commit(&root, &from, options)? {
         Ok(set) => set,
         Err(mut lines) => {
-            lines.push("hard-eng pin: it is not known what this version finds on the base commit, because the run is not complete, so nothing is written".into());
+            lines.push("hard-eng pin: it is not known what this version finds on the base commit, because the run is not complete, so nothing is written. A request that repairs this keeps the first counts of the base commit, and the check of the host judges it with them".into());
             return Ok(Said {
                 lines,
                 code: NOT_JUDGED,
