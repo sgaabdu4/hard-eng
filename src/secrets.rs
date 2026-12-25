@@ -521,6 +521,13 @@ fn places(
         Some(is_one_line && named_value::is_no_secret(line, (start, end), path, is_test_code(path)))
     };
     let mut read: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    let is_app_key = |place: &Place, path: &str| {
+        let region = &place.physical_location.region;
+        let name = path.rsplit('/').next();
+        let copy = fs::read_to_string(copies.join(place.uri())).ok();
+        copy.filter(|_| name == Some("firebase-messaging-sw.js"))
+            .map(|copy| opens_an_app(&copy, region.start_line, region.start_column))
+    };
     let mut before = BTreeSet::new();
     let mut now = Vec::new();
     for finding in results {
@@ -544,7 +551,9 @@ fn places(
                 ADDRESS => is_local(place) == Some(true),
                 PASSWORD => is_example(&file.path),
                 first_scan::GENERIC => is_id(place, &file.path) == Some(true),
-                FIREBASE => has_firebase_name(&file.path),
+                FIREBASE => {
+                    has_firebase_name(&file.path) || is_app_key(place, &file.path) == Some(true)
+                }
                 _ => false,
             };
             // The scanner does not name the second part of such a secret, and that one can be new.
@@ -649,10 +658,35 @@ fn has_firebase_name(path: &str) -> bool {
         "google-services.json",
         "GoogleService-Info.plist",
         "firebase_options.dart",
-        // The worker for push messages lies in the folder of the finished files, so no build fills it in.
-        "firebase-messaging-sw.js",
     ]
     .contains(&name)
+}
+
+/// Whether the key from this place on is the `apiKey` in the settings of a Firebase app. The worker
+/// for push messages holds them as text, because no build fills it in. A person writes this file, so
+/// another key of Google can stand in it too.
+fn opens_an_app(text: &str, line: u32, column: u32) -> bool {
+    let above: usize = (1..line)
+        .zip(text.split_inclusive('\n'))
+        .map(|(_, line)| line.len())
+        .sum();
+    let at = text
+        .get(above..)
+        .and_then(|rest| address::offset(rest.lines().next()?, column));
+    let Some((front, rest)) = at.and_then(|at| text.split_at_checked(above + at)) else {
+        return false;
+    };
+    let name = front.trim_end_matches(|one: char| one.is_whitespace() || "\"'`:".contains(one));
+    let is_word = |one: char| one.is_alphanumeric() || one == '_' || one == '$';
+    let is_named = name
+        .strip_suffix("apiKey")
+        .is_some_and(|front| !front.ends_with(is_word));
+    let object = [
+        front.rsplit('{').next().unwrap_or_default(),
+        rest.split('}').next().unwrap_or_default(),
+    ];
+    let has = |word: &str| object.iter().any(|side| side.contains(word));
+    is_named && has("messagingSenderId") && (has("projectId") || has("appId"))
 }
 
 fn is_test_code(path: &str) -> bool {
@@ -990,9 +1024,10 @@ fn name_lines(path: &str) -> String {
     let parts = path.split('/').filter(|part| can_hold_a_key(part));
     let stems = parts
         .clone()
-        .flat_map(|part| [part.split_once('.'), part.rsplit_once('.')])
-        .flatten()
-        .map(|(stem, _)| stem)
+        .flat_map(|part| {
+            part.match_indices('.')
+                .filter_map(|(dot, _)| part.get(..dot))
+        })
         .filter(|stem| can_hold_a_key(stem));
     let mut lines: Vec<&str> = std::iter::once(path).chain(parts).chain(stems).collect();
     lines.sort_unstable();
