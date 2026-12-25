@@ -8,6 +8,7 @@ use std::{
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) enum Tokens {
+    Text,
     Drag,
     Properties,
     WebStyle,
@@ -184,6 +185,7 @@ impl Tokens {
         let text = raw.as_ref();
         let mut out = Vec::new();
         match self {
+            Self::Text => out.push(at(text, text.len() - text.trim_start().len())),
             Self::Drag => {
                 use ast_grep_core::Doc;
                 let source = node.get_doc().get_source();

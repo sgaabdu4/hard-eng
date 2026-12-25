@@ -1,0 +1,59 @@
+id: one-time-page-read
+language: TypeScript
+scope: test-or-e2e
+rule:
+  all:
+    - pattern: $WAIT
+    - any:
+        - pattern: expect(await $PART.textContent($$$))
+        - pattern: expect(await $PART.innerText($$$))
+        - pattern: expect(await $PART.inputValue($$$))
+        - pattern: expect.soft(await $PART.textContent($$$))
+        - pattern: expect.soft(await $PART.innerText($$$))
+        - pattern: expect.soft(await $PART.inputValue($$$))
+    - not:
+        inside:
+          stopBy: end
+          kind: expression_statement
+          follows:
+            # Comments and more reads may stand between the wait and this read.
+            stopBy:
+              not:
+                any:
+                  - kind: comment
+                  - kind: expression_statement
+                    has:
+                      stopBy: end
+                      kind: await_expression
+                      regex: '\.(?:textContent|innerText|inputValue)\('
+                      inside: {kind: arguments, inside: {kind: call_expression, has: {field: function, regex: '^expect(?:\.soft)?$'}}}
+            kind: expression_statement
+            has:
+              any:
+                - pattern: await expect($PART).$MATCHER($$$)
+                - pattern: await expect($PART).not.$MATCHER($$$)
+                - pattern: await $PART.waitFor($$$)
+    - not:
+        inside:
+          stopBy: end
+          kind: call_expression
+          has: {field: function, regex: '(?:\.toPass|^expect\.poll|\bwaitFor|\bwaitUntil)$'}
+when:
+  WAIT: uiTest
+---
+bad:
+  - source: |-
+      expect(await name.textContent()).toBe("a");
+      expect(await name.inputValue()).toBe("a")
+    path: e2e/a.spec.ts
+    lines: [1, 2]
+good:
+  - source: 'await expect(name).toHaveText("a")'
+    path: e2e/a.spec.ts
+near:
+  - source: |-
+      await expect(name).toBeVisible();
+      expect(await name.textContent()).toBe("a")
+    path: e2e/a.spec.ts
+  - source: 'const text = await name.textContent()'
+    path: e2e/a.spec.ts

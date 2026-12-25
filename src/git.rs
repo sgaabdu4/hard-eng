@@ -437,6 +437,27 @@ fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Option<Vec<Str
     Ok(Some(split_nul(&told)?.into_iter().map(plain).collect()))
 }
 
+/// The digest of the ignore file of this clone, which Git reads next to those of the tree.
+pub(crate) fn local_ignores(root: &Path) -> String {
+    // The folder is known from the check of the repository, so no other Git starts.
+    let bytes = common_dir(root)
+        .map(|common| std::fs::read(common.join("info/exclude")).unwrap_or_default());
+    match bytes {
+        Ok(bytes) => crate::tools::sha256_hex(&bytes),
+        Err(error) => error.0,
+    }
+}
+
+/// The folder of each submodule.
+pub(crate) fn submodules(root: &Path) -> Result<Vec<String>, GitError> {
+    let staged = git(root, &["ls-files", "-s", "-z"], None)?;
+    let of_module = |record: &String| {
+        let (meta, path) = record.split_once('\t')?;
+        meta.starts_with(GITLINK).then(|| path.to_owned())
+    };
+    Ok(split_nul(&staged)?.iter().filter_map(of_module).collect())
+}
+
 /// Every file under `root` that Git ignores, outside the folders of installed packages. A name that is not UTF-8 is left out.
 pub(crate) fn ignored_files(root: &Path) -> Result<Vec<String>, GitError> {
     let args = [

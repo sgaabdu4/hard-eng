@@ -1,0 +1,88 @@
+id: ui-delayed-choice
+language: JavaScript
+scope: jsx
+rule:
+  any:
+    - kind: call_expression
+      has:
+        field: function
+        regex: '^props\??\.(?:onPick|onChange|onSelect)$'
+      inside: &timer
+        stopBy: end
+        kind: arguments
+        inside:
+          kind: call_expression
+          has: {field: function, regex: '^(?:(?:window|globalThis)\.)?setTimeout$'}
+          not: {regex: ',\s*0\s*\)$'}
+    - kind: member_expression
+      regex: '^props\??\.(?:onPick|onChange|onSelect)$'
+      inside: &direct
+        kind: arguments
+        inside:
+          kind: call_expression
+          has: {field: function, regex: '^(?:(?:window|globalThis)\.)?setTimeout$'}
+          not: {regex: ',\s*0\s*\)$'}
+    - pattern: $OWN
+      kind: call_expression
+      has: {field: function, regex: '^(?:onPick|onChange|onSelect)$'}
+      inside: *timer
+    - pattern: $OWN
+      kind: identifier
+      regex: '^(?:onPick|onChange|onSelect)$'
+      inside: *direct
+  not:
+    inside:
+      stopBy: end
+      kind: call_expression
+      has: {field: function, regex: '^(?:(?:window|globalThis)\.)?setTimeout$'}
+      inside:
+        stopBy: &function
+          any:
+            - kind: arrow_function
+            - kind: function_expression
+            - kind: function_declaration
+            - kind: method_definition
+        any:
+          - kind: arrow_function
+          - kind: function_expression
+          - kind: function_declaration
+          - kind: method_definition
+        has:
+          stopBy: end
+          kind: call_expression
+          has: {field: function, regex: '^(?:(?:window|globalThis)\.)?clearTimeout$'}
+fileRule:
+  capture: OWN
+  rule:
+    kind: program
+    has:
+      stopBy: end
+      kind: object_pattern
+      has:
+        stopBy: end
+        kind: shorthand_property_identifier_pattern
+        regex: '^(?:onPick|onChange|onSelect)$'
+      any:
+        - inside: {stopBy: end, kind: formal_parameters}
+        - inside: {kind: variable_declarator, regex: '=\s*props$'}
+---
+bad:
+  - source: |-
+      function Picker({ onPick }) {
+        setTimeout(() => onPick(day), 380);
+        setTimeout(onPick, 380)
+      }
+    lines: [2, 3]
+  - source: |-
+      function Row(props) {
+        const { onSelect } = props;
+        setTimeout(() => onSelect(1), 100);
+        setTimeout(() => props.onChange(1), 100);
+      }
+    lines: [3, 4]
+good:
+  - 'function Picker({ onPick }) { onPick(day) }'
+near:
+  - 'function Picker({ onPick }) { setTimeout(() => onPick(day), 0) }'
+  - 'function Picker({ onClose }) { setTimeout(onClose, 380) }'
+  - 'function Page() { const onPick = save; setTimeout(() => onPick(), 380) }'

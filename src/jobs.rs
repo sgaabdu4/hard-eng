@@ -147,7 +147,7 @@ pub(crate) fn planned(
         (FORMAT, has_lintable),
         (LINT, has_lintable),
         (SWITCH_OFFS, true),
-        (OWN_RULES, own_rules::reads(&loaded.root, changes)),
+        (OWN_RULES, own_rules::reads(&loaded.project())),
         (TYPES, loaded.has_types()),
         (SECRETS, supply::has_new_text(changes, &loaded.passed)),
         (PACKAGES, supply::has_package_file(changes)),

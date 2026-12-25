@@ -1,18 +1,24 @@
 use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
+use crate::design;
+use crate::docs::{self, Project};
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::local_backend;
+use crate::own_screens;
 use crate::pin_files;
+use crate::project::Screens;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rule_exceptions;
+use crate::rule_exceptions::screens::LeftOut;
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::schema_step;
 use crate::self_start;
 use crate::server_lists;
+use crate::style::{self, Design};
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,7 +39,30 @@ const NOT_READ: [(&str, &[&str]); 6] = [
     ("ui-screen-styling", EACH_STACK),
     ("ui-typed-values", EACH_STACK),
 ];
-const NOT_READ_WHY: &str = "the project names no screen folders";
+const NO_SCREENS: &str = "the project names no screen folders";
+const NO_PAGES: &str = "the project names no page folder";
+const NO_LIBRARY: &str = "the project names no library folder";
+
+/// Why a rule reads nothing with these folders. A library part is UI, and it is never a screen.
+fn unread_without(rule: &str, screens: &Screens) -> Option<&'static str> {
+    let has_pages = !screens.pages.is_empty();
+    let has_library = !screens.library.is_empty();
+    match rule {
+        _ if !has_pages && !has_library => Some(NO_SCREENS),
+        "ui-atomic-layers" => (!has_library).then_some(NO_LIBRARY),
+        "ui-loading-states" | "ui-typed-values" => None,
+        _ => (!has_pages).then_some(NO_PAGES),
+    }
+}
+
+/// Why the folders of the project let no check read this rule.
+fn without_folders(rule: &str, screens: &Screens) -> Option<&'static str> {
+    let is_named = |(name, _): &(&str, _)| *name == rule;
+    let needs_folders = NOT_READ.iter().any(is_named);
+    needs_folders
+        .then(|| unread_without(rule, screens))
+        .flatten()
+}
 
 const NO_FILE: &str = "the project holds no file for it";
 /// The rules about deploys. The program reads them with code of its own and not with a pattern.
@@ -45,10 +74,9 @@ const DEPLOYS: [&str; 4] = [
 ];
 
 /// Why no check reads this rule. `None`: the program holds no such rule.
-pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
-    let is_named = |(name, _): &(&str, _)| *name == rule;
-    if NOT_READ.iter().any(is_named) {
-        return Some(NOT_READ_WHY);
+pub(crate) fn why_not_read(rule: &str, screens: &Screens) -> Option<&'static str> {
+    if let Some(why) = without_folders(rule, screens) {
+        return Some(why);
     }
     let is_known =
         DEPLOYS.contains(&rule) || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
@@ -79,6 +107,7 @@ fn can_read(engine: &Engine, rule: &str, file: &str) -> bool {
 /// The rules of `named` that a check reads. With `files`, only the ones that read one of them.
 pub(crate) fn read_of(
     named: BTreeSet<String>,
+    screens: &Screens,
     files: Option<&BTreeSet<String>>,
 ) -> Result<BTreeSet<String>, CheckError> {
     let engine = Engine::embedded().map_err(CheckError)?;
@@ -93,7 +122,7 @@ pub(crate) fn read_of(
                 return has(&deploy_start::is_deploy_file);
             }
             ids.contains(rule)
-                && !NOT_READ.iter().any(|(name, _)| name == rule)
+                && without_folders(rule, screens).is_none()
                 && has(&|file| can_read(&engine, rule, file))
         })
         .collect())
@@ -135,11 +164,10 @@ const DIALECT: &str =
     "not judged in full, with SCSS or Less forms that the CSS grammar cannot read";
 
 pub(crate) struct Run<'a> {
-    pub(crate) root: &'a Path,
+    pub(crate) project: Project<'a>,
     pub(crate) dir: &'a Path,
     pub(crate) base: &'a str,
     pub(crate) tree: &'a str,
-    pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
     pub(crate) reformatted: &'a Reformatted<'a>,
     pub(crate) texts: BTreeMap<String, Texts>,
@@ -167,13 +195,20 @@ fn languages<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a
 }
 
 /// A deleted schema file counts too, because its removal is a finding.
-pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
+pub(crate) fn reads(project: &Project<'_>) -> bool {
+    let changes = project.changes;
     // A lost file of the pin is a finding too.
-    ruled(root, changes).next().is_some()
+    ruled(project.root, changes).next().is_some()
         || changes.iter().any(|change| pin_files::is_one(&change.path))
         || local_backend::reads(changes)
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
+        || project.needs_documents()
+}
+
+/// Whether the job uses the texts of the changed file.
+pub(crate) fn keeps(root: &Path, path: &str) -> bool {
+    is_ruled(root, path) || docs::keeps(path)
 }
 
 fn ending(path: &str) -> &str {
@@ -328,8 +363,9 @@ fn is_in_poll(line: &str, above: &[&str]) -> bool {
 }
 
 type Sources = BTreeMap<String, String>;
-/// The file, the rule and the trimmed text of the line.
-type Group = (String, String, String);
+type Contexts = BTreeMap<String, Context>;
+/// The file, the rule and the trimmed text of the line, or what a document names.
+pub(crate) type Group = (String, String, String);
 
 #[derive(Default)]
 struct Scanned {
@@ -379,16 +415,19 @@ impl Part {
     }
 }
 
-fn scan(engine: &Engine, texts: &Sources) -> Result<Scanned, CheckError> {
-    let files: Vec<(&str, &str)> = texts
+fn scan(engine: &Engine, texts: &Sources, contexts: &Contexts) -> Result<Scanned, CheckError> {
+    let files: Vec<(&str, &str, Context)> = texts
         .iter()
-        .map(|(path, text)| (path.as_str(), text.as_str()))
+        .map(|(path, text)| {
+            let context = contexts.get(path).copied().unwrap_or_default();
+            (path.as_str(), text.as_str(), context)
+        })
         .collect();
     let next = AtomicUsize::new(0);
     let read = || {
         let mut scans = Vec::new();
         while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
-            scans.push((*file, engine.scan([*file])));
+            scans.push((*file, engine.scan_with_context([*file])));
         }
         scans
     };
@@ -405,7 +444,7 @@ fn scan(engine: &Engine, texts: &Sources) -> Result<Scanned, CheckError> {
     })
     .map_err(CheckError)?;
     let mut all = Scanned::default();
-    for ((path, text), scan) in scans {
+    for ((path, text, _), scan) in scans {
         match scan.map(rules::Scan::into_parts) {
             Ok((places, files)) => {
                 all.found.extend(places);
@@ -435,7 +474,11 @@ fn scan(engine: &Engine, texts: &Sources) -> Result<Scanned, CheckError> {
     Ok(all)
 }
 
-fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u32>> {
+fn grouped(
+    found: Vec<Location>,
+    texts: &Sources,
+    mut screen: LeftOut<'_>,
+) -> BTreeMap<Group, BTreeSet<u32>> {
     let lines: BTreeMap<&str, Vec<&str>> = texts
         .iter()
         .map(|(path, text)| (path.as_str(), text.split('\n').collect()))
@@ -457,7 +500,13 @@ fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u3
         let at = usize::try_from(line).unwrap_or(1).saturating_sub(1);
         let raw = all.get(at).copied().unwrap_or_default();
         let text = raw.trim();
-        if is_held || is_wrong(&place, raw, all.get(..at).unwrap_or_default()) {
+        let rule = place.rule.as_deref().unwrap_or_default();
+        if is_held
+            || is_wrong(&place, raw, all.get(..at).unwrap_or_default())
+            || texts
+                .get(&place.file)
+                .is_some_and(|whole| screen.holds(&place.file, whole, rule, line))
+        {
             continue;
         }
         let group = (place.file, place.rule.unwrap_or_default(), text.to_owned());
@@ -546,6 +595,15 @@ impl Judged {
     fn skip(&mut self, file: &str, why: &'static str) {
         let files = self.not_judged.entry(why).or_default();
         files.insert(file.to_owned());
+    }
+
+    /// A page whose style is not read, named like any other part that is not read.
+    fn crowded(&mut self, file: &str, line: u32) {
+        let why = style::CROWDED;
+        let place = json!({ "file": file, "first": line, "last": line, "why": why });
+        self.unread.push(place);
+        self.files
+            .push(format!("{file} not fully read (line {line}, {why})"));
     }
 
     fn weigh(
@@ -652,7 +710,7 @@ impl Judged {
             .collect()
     }
 
-    fn body(&self, scanned: usize) -> Value {
+    fn body(&self, scanned: usize, screens: &Screens) -> Value {
         let findings: Vec<Value> = self
             .findings
             .iter()
@@ -678,13 +736,17 @@ impl Judged {
                 files.iter().map(place)
             })
             .collect();
-        let screens = NOT_READ.map(|(rule, languages)| {
-            json!({ "rule": rule, "languages": languages, "why": NOT_READ_WHY })
-        });
+        let unnamed: Vec<Value> = NOT_READ
+            .iter()
+            .filter_map(|(rule, languages)| {
+                let why = unread_without(rule, screens)?;
+                Some(json!({ "rule": rule, "languages": languages, "why": why }))
+            })
+            .collect();
         let off = OFF.map(
             |(rule, language, why)| json!({ "rule": rule, "languages": [language], "why": why }),
         );
-        let not_read = [&screens[..], &off[..]].concat();
+        let not_read = [&unnamed[..], &off[..]].concat();
         json!({
             "scanned": scanned,
             "old": self.old,
@@ -704,10 +766,10 @@ fn moved(
     run: &Run<'_>,
     files: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, (String, Option<String>)>, CheckError> {
-    if files.is_empty() || !run.changes.iter().any(|change| change.deleted) {
+    if files.is_empty() || !run.project.changes.iter().any(|change| change.deleted) {
         return Ok(BTreeMap::new());
     }
-    Ok(git::renamed(run.root, run.base, run.tree, files)?)
+    Ok(git::renamed(run.project.root, run.base, run.tree, files)?)
 }
 
 /// The text of each file that a rule reads, and the base text that Git gave with it.
@@ -718,7 +780,7 @@ fn read(
 ) -> Result<[Sources; 2], CheckError> {
     let [mut texts, mut bases] = [Sources::new(), Sources::new()];
     let [mut marked, mut unknown] = [BTreeSet::new(), BTreeSet::new()];
-    for path in ruled(run.root, run.changes) {
+    for path in ruled(run.project.root, run.project.changes) {
         if !engine.reads_file(path, Context::default()) {
             continue;
         }
@@ -727,8 +789,8 @@ fn read(
                 bases.insert(path.to_owned(), before);
             }
             Some(both.now)
-        } else if git::is_project_file(run.root, path) {
-            String::from_utf8(fs::read(run.root.join(path)).map_err(io)?).ok()
+        } else if git::is_project_file(run.project.root, path) {
+            String::from_utf8(fs::read(run.project.root.join(path)).map_err(io)?).ok()
         } else {
             let place = json!({ "file": path, "first": 1, "last": 1, "why": "no regular file" });
             judged.unread.push(place);
@@ -750,7 +812,7 @@ fn read(
             None => drop(unknown.insert(path.to_owned())),
         }
     }
-    for path in ByTool::of(run.root, run.base, marked)?.written {
+    for path in ByTool::of(run.project.root, run.base, marked)?.written {
         texts.remove(&path);
         unknown.remove(&path);
         judged.skip(&path, GENERATED);
@@ -761,10 +823,44 @@ fn read(
     Ok([texts, bases])
 }
 
+/// The colours and fonts of the project, read only when a file of the change can use them.
+fn design(run: &Run<'_>, texts: &Sources, judged: &mut Judged) -> Result<Design, CheckError> {
+    let is_used = texts.keys().any(|path| style::reads(path));
+    if !is_used {
+        return Ok(Design::default());
+    }
+    if !git::is_project_file(run.project.root, style::DESIGN) {
+        if fs::symlink_metadata(run.project.root.join(style::DESIGN)).is_ok() {
+            judged.skip(style::DESIGN, style::NO_FILE);
+        }
+        return Ok(Design::default());
+    }
+    let bytes = fs::read(run.project.root.join(style::DESIGN)).map_err(io)?;
+    let known = std::str::from_utf8(&bytes).ok().and_then(Design::of);
+    let Some(design) = known else {
+        judged.skip(style::DESIGN, style::MALFORMED);
+        return Ok(Design::default());
+    };
+    if design.has_unread_colour() {
+        judged.skip(style::DESIGN, style::NO_COLOUR);
+    }
+    if design.has_unread_font() {
+        judged.skip(style::DESIGN, style::NO_FONT);
+    }
+    Ok(design)
+}
+
+fn styled(texts: &Sources, design: &Design) -> impl Iterator<Item = Location> {
+    let found = move |(path, text): (&String, &String)| style::findings(path, text, design).0;
+    texts.iter().flat_map(found)
+}
+
 /// A line that only the format changed is not fresh, and the formatted base holds old findings.
 fn reformat(
     run: &Run<'_>,
     engine: &Engine,
+    design: &Design,
+    (screens, contexts): (&Screens, &Contexts),
     blamed: &BTreeSet<&str>,
     fresh: &mut Fresh,
 ) -> Result<BTreeMap<Group, BTreeSet<u32>>, CheckError> {
@@ -781,19 +877,48 @@ fn reformat(
         fresh.0.insert(file.clone(), lines);
         tidy.insert(file, sides.tidy.clone());
     }
-    Ok(grouped(scan(engine, &tidy)?.found, &tidy))
+    let mut found = scan(engine, &tidy, contexts)?.found;
+    found.extend(styled(&tidy, design));
+    let left_out = LeftOut::new(engine, screens, contexts);
+    Ok(grouped(found, &tidy, left_out))
 }
 
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
-    let engine = Engine::embedded_for(languages(run.root, run.changes)).map_err(CheckError)?;
+    let languages = languages(run.project.root, run.project.changes);
+    let engine = Engine::embedded_for(languages).map_err(CheckError)?;
     let mut judged = Judged::default();
-    let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
-    let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
-    let servers = server_lists::weigh(run.root, run.base, run.changes)?;
+    let documents = if run.project.needs_documents() {
+        docs::findings(run.project, run.base, run.tree, &run.texts)?
+    } else {
+        docs::Found::default()
+    };
+    for path in &documents.generated {
+        judged.skip(path, GENERATED);
+    }
+    for path in &documents.unread {
+        judged.block(path, 1, "unread-file");
+    }
+    let before_deploys = Before::of(run.project.root, run.base, run.project.changes, &run.texts);
+    let before_starts =
+        self_start::Before::of(run.project.root, run.base, run.project.changes, &run.texts);
+    let servers = server_lists::weigh(run.project.root, run.base, run.project.changes)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
-    schema_step::judge(run.root, run.base, run.changes, &mut judged)?;
-    let Scanned { mut found, partial } = scan(&engine, &texts)?;
-    crate::recordings::drop_open_uploads(run.root, run.tree, &mut found)?;
+    let (root, changes) = (run.project.root, run.project.changes);
+    schema_step::judge(root, run.base, changes, &mut judged)?;
+    // A broken `hard-eng.json` stops `check` before this job, and `whole` still runs the other rules.
+    let config = design::config(root, run.base, changes).ok().flatten();
+    let screens = config.map(|config| config.head).unwrap_or_default();
+    let mut contexts = own_screens::contexts(root, &screens, texts.keys())?;
+    let Scanned { mut found, partial } = scan(&engine, &texts, &contexts)?;
+    crate::recordings::drop_open_uploads(root, run.tree, &mut found)?;
+    let design = design(&run, &texts, &mut judged)?;
+    for (path, text) in &texts {
+        let (places, crowded) = style::findings(path, text, &design);
+        found.extend(places);
+        if let Some(line) = crowded {
+            judged.crowded(path, line);
+        }
+    }
     let mut fresh = Fresh::of(run.added);
     let named: BTreeSet<&str> = found
         .iter()
@@ -803,7 +928,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut origins = BTreeMap::new();
     for (path, (from, before)) in moved(&run, &named)? {
         // A foreign file was never judged, so nothing in it is old.
-        if foreign::is_foreign(run.root, &from) {
+        if foreign::is_foreign(run.project.root, &from) {
             continue;
         }
         if let (Some(before), Some(now)) = (before, texts.get(&path)) {
@@ -820,7 +945,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         }
     }
     let from = |path: &str| origins.get(path).map_or(path, String::as_str).to_owned();
-    let groups = grouped(found, &texts);
+    let groups = grouped(found, &texts, LeftOut::new(&engine, &screens, &contexts));
     let mut asked: BTreeSet<String> = groups
         .iter()
         .filter(|((file, ..), lines)| lines.iter().any(|line| !fresh.has(file, *line)))
@@ -828,8 +953,18 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .collect();
     asked.extend(partial.keys().map(|file| from(file)));
     bases.retain(|path, text| asked.contains(path) && !outgrows(path, text));
-    let before = scan(&engine, &bases)?;
-    let held = grouped(before.found, &bases);
+    // The base text is judged as the file is judged now, so that naming a folder makes no old line new.
+    for (path, was) in &origins {
+        if let Some(context) = contexts.get(path).copied() {
+            contexts.insert(was.clone(), context);
+        } else {
+            contexts.remove(was);
+        }
+    }
+    let mut before = scan(&engine, &bases, &contexts)?;
+    before.found.extend(styled(&bases, &design));
+    let left_out = || LeftOut::new(&engine, &screens, &contexts);
+    let held = grouped(before.found, &bases, left_out());
     let count = |held: &BTreeMap<Group, BTreeSet<u32>>, file: &str, rule: &str, text: &str| {
         let group = (from(file), rule.to_owned(), text.to_owned());
         held.get(&group).map_or(0, BTreeSet::len)
@@ -839,9 +974,24 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         count(&held, file, rule, text)
     });
     let blamed = trial.findings.iter().map(|(file, ..)| file.as_str());
-    let tidy_held = reformat(&run, &engine, &blamed.collect(), &mut fresh)?;
+    let tidy_held = reformat(
+        &run,
+        &engine,
+        &design,
+        (&screens, &contexts),
+        &blamed.collect(),
+        &mut fresh,
+    )?;
     judged.weigh(groups, &fresh, |file, rule, text| {
         count(&held, file, rule, text).max(count(&tidy_held, file, rule, text))
+    });
+    let moved = documents.fresh.into_iter();
+    fresh
+        .0
+        .extend(moved.map(|(path, lines)| (path, Some(lines))));
+    judged.weigh(documents.now, &fresh, |file, rule, what| {
+        let group = (file.to_owned(), rule.to_owned(), what.to_owned());
+        documents.before.get(&group).map_or(0, BTreeSet::len)
     });
     judged.unread(&partial, &texts, &fresh, |file| {
         let base = from(file);
@@ -869,28 +1019,31 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     }
     judged.servers = servers;
     local_backend::judge(
-        run.root,
-        run.changes,
+        run.project.root,
+        run.project.changes,
         &mut judged.findings,
         &mut judged.files,
     )?;
-    judged.pinned = pin_files::strange(run.root, run.base, run.changes)?;
+    judged.pinned = pin_files::strange(run.project.root, run.base, run.project.changes)?;
     for (file, _) in judged.pinned.clone() {
         judged.block(&file, 1, pin_files::RULE);
     }
-    judged.add(crate::recordings::judge(run.root, run.tree, run.changes)?);
-    judged.add(crate::plain_http::judge(
-        run.root,
-        run.changes,
-        |file, line| fresh.has(file, line),
-    ));
-    let body = judged.body(texts.len());
+    judged.add(crate::recordings::judge(root, run.tree, changes)?);
+    judged.add(crate::plain_http::judge(root, changes, |file, line| {
+        fresh.has(file, line)
+    }));
+    let body = judged.body(texts.len() + documents.scanned, &screens);
     Ok((written(&run, &body)?, judged.notes()))
 }
 
 fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
     let text = body.to_string();
-    let inputs = identity(run.root, jobs::OWN_RULES, std::slice::from_ref(&text), &[]);
+    let inputs = identity(
+        run.project.root,
+        jobs::OWN_RULES,
+        std::slice::from_ref(&text),
+        &[],
+    );
     placed(run.dir, text.as_bytes(), inputs)
 }
 

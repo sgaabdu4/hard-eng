@@ -10,6 +10,18 @@ const RULES: &[(&str, &str)] = &[
         "two checkouts would share this name. Write it with ${COMPOSE_PROJECT_NAME}, as the note of this job says",
     ),
     (
+        "doc-link",
+        "this link leads to no file or heading of the project. Name the right one, or remove the link",
+    ),
+    (
+        "doc-not-named",
+        "no other file names this page, so nobody finds it. Link it from the document that its readers open, or remove it",
+    ),
+    (
+        "doc-removed-name",
+        "this line names a file, script or target that is not there. Name the one that took its place, or remove the line",
+    ),
+    (
         "e2e-writes-through-ui",
         "the journey writes through the backend. Do this step in the page, or move it to the setup",
     ),
@@ -70,6 +82,10 @@ const RULES: &[(&str, &str)] = &[
         "no CI job starts this local backend. Add a step that runs `hard-eng stack -- <your test command>`. For Supabase `supabase start` counts too, and `supabase db start` does not",
     ),
     (
+        "one-time-page-read",
+        "the test reads the page one time, while it can still load. Assert on the locator with `toHaveText` or `toHaveValue`, which retries",
+    ),
+    (
         "pbt-guards",
         "this setting switches a generated test or a proof off. Remove it and repair what the run finds",
     ),
@@ -106,6 +122,10 @@ const RULES: &[(&str, &str)] = &[
         "the function writes to a source of its own events, so each write starts it again. Write to a source that they do not watch",
     ),
     (
+        "sentry-dsn-in-source",
+        "a full Sentry address is in the source, so each environment reports to one project. Read it from the environment",
+    ),
+    (
         "server-list-broken",
         "a client cannot start with this list. Repair the entry that the line below the findings names",
     ),
@@ -134,6 +154,10 @@ const RULES: &[(&str, &str)] = &[
         "a colour is written by hand. Use the colour token of the design",
     ),
     (
+        "ui-delayed-choice",
+        "the part passes a choice on only after a timer, so a quick save can use the old value. Call the callback at once",
+    ),
+    (
         "ui-disclosure-part",
         "a part that opens and closes is made by hand. Use the shared component for it",
     ),
@@ -144,6 +168,18 @@ const RULES: &[(&str, &str)] = &[
     (
         "ui-duplicate-react-key",
         "two elements of one list have the same key. Give each its own stable key",
+    ),
+    (
+        "ui-faint-text",
+        "no colour of DESIGN.md makes this text readable. Raise its opacity, or use a colour of the design that is made for quiet text",
+    ),
+    (
+        "ui-font-family",
+        "DESIGN.md does not name this font. Use a font of the design",
+    ),
+    (
+        "ui-loading-text",
+        "the screen shows a loading text. Show a skeleton with the shape of the content",
     ),
     (
         "ui-loading-states",
@@ -168,6 +204,10 @@ const RULES: &[(&str, &str)] = &[
     (
         "workflow-secret-upload",
         "a failed run uploads files that can hold a secret. Upload only named report files",
+    ),
+    (
+        "skill-form",
+        "a skill needs a header that each host reads. Give it a YAML header with the name of its folder and a description of up to 1024 characters",
     ),
     (
         "starter-readme",

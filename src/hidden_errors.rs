@@ -1,16 +1,13 @@
-use crate::git::{self, GitError};
-use crate::rules;
-use crate::work::has_modules_folder;
-use ast_grep_language::{Language as _, LanguageExt, SupportLang as Language};
+use crate::added_places::{self, children, has, lines};
+use crate::git::GitError;
+use ast_grep_language::SupportLang as Language;
 use std::ops::RangeInclusive;
 use std::path::Path;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 const LISTED: usize = 10;
 const QUESTION: &str = "Can the caller tell this failure from a normal answer? If not, what does the user or operator see during an outage? Answer this for each place below, where an added line turns the error of an outside call into an empty or fixed result. Report a place only when the answer is a defect: a harmless fallback is none, and a comment beside the code does not settle it.";
 
-const TEST_FOLDERS: &str =
-    "test tests __tests__ integration_test test_driver e2e fixtures __mocks__ cypress";
 const FUNCTIONS: &str = "arrow_function function_expression function_declaration generator_function generator_function_declaration method_definition local_function_declaration function_definition lambda";
 const CALLS: &str = "call_expression call cascade_call_expression";
 const NAMES: &str = "identifier property_identifier private_property_identifier shorthand_property_identifier shorthand_property_identifier_pattern";
@@ -36,66 +33,13 @@ const LEVELS: usize = 400;
 
 /// The question of the brief with the added places that hide the error of an outside call, or an empty text without one.
 pub(crate) fn question(root: &Path, from: &str, to: &str) -> Result<String, GitError> {
-    let mut places = Vec::new();
-    for file in git::texts_between(root, from, to, is_read)? {
-        let found = hidden(&file.path, &file.text);
-        if found.is_empty() || rules::is_generated(&file.path, &file.text) {
-            continue;
-        }
-        let added = file.added();
-        places.extend(found.into_iter().filter_map(|lines| {
-            let line = added.range(lines).next()?;
-            Some(format!("  {}:{line}\n", file.path))
-        }));
-    }
-    places.dedup();
-    if places.is_empty() {
-        return Ok(String::new());
-    }
-    let more = places.len().saturating_sub(LISTED);
-    let shown: String = places.into_iter().take(LISTED).collect();
-    let rest = match more {
-        0 => String::new(),
-        _ => format!("  and {more} more\n"),
-    };
-    Ok(format!("{QUESTION}\n{shown}{rest}\n"))
-}
-
-pub(crate) fn has(list: &str, name: &str) -> bool {
-    list.split(' ').any(|one| one == name)
-}
-
-pub(crate) fn language(path: &str) -> Option<Language> {
-    Language::from_path(path).filter(|language| {
-        matches!(
-            language,
-            Language::TypeScript
-                | Language::Tsx
-                | Language::JavaScript
-                | Language::Python
-                | Language::Dart
-        )
-    })
-}
-
-pub(crate) fn is_read(path: &str) -> bool {
-    language(path).is_some() && !has_modules_folder(path) && !is_test(path)
-}
-
-fn is_test(path: &str) -> bool {
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    folders.split('/').any(|folder| has(TEST_FOLDERS, folder))
-        || [".test", ".spec", ".e2e", "_test", "_spec"]
-            .iter()
-            .any(|end| stem.ends_with(end))
-        || name.starts_with("test_")
-        || name == "conftest.py"
+    let [places] = added_places::added(root, from, to, |path, text| [hidden(path, text)])?;
+    Ok(added_places::asked(QUESTION, places, LISTED))
 }
 
 /// The first and the last line of each handler that hides an error, in the order of the text.
 fn hidden(path: &str, text: &str) -> Vec<RangeInclusive<u32>> {
-    let Some(language) = language(path) else {
+    let Some(language) = added_places::language(path) else {
         return Vec::new();
     };
     let is_possible = match language {
@@ -103,11 +47,8 @@ fn hidden(path: &str, text: &str) -> Vec<RangeInclusive<u32>> {
         Language::Dart => text.contains("catch") || text.contains("on "),
         _ => text.contains("catch"),
     };
-    let mut parser = Parser::new();
-    if !is_possible || parser.set_language(&language.get_ts_language()).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
+    let tree = is_possible.then(|| added_places::parse(language, text));
+    let Some(tree) = tree.flatten() else {
         return Vec::new();
     };
     let source = Source { text, language };
@@ -121,19 +62,7 @@ fn hidden(path: &str, text: &str) -> Vec<RangeInclusive<u32>> {
             _ => {}
         }
     }
-    found.sort_by_key(|lines| (*lines.start(), *lines.end()));
     found
-}
-
-pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    node.named_children(&mut node.walk())
-        .filter(|child| !child.kind().contains("comment"))
-        .collect()
-}
-
-pub(crate) fn lines(first: Node<'_>, last: Node<'_>) -> RangeInclusive<u32> {
-    let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
-    line(first.start_position().row)..=line(last.end_position().row)
 }
 
 fn is_cleanup(name: &str) -> bool {

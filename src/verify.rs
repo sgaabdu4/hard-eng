@@ -1225,7 +1225,7 @@ fn own_disk(
 
 fn diff_key(loaded: &work::Loaded, tree: &str, job: &str, disk: &key::Disk) -> String {
     let diff = (loaded.diff_identity.as_str(), loaded.passed.as_slice());
-    crate::check::diff_key(job, tree, &loaded.base, diff, disk)
+    crate::check::diff_key(job, &loaded.root, tree, &loaded.base, diff, disk)
 }
 
 fn dart_key(

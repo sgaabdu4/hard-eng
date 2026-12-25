@@ -1,6 +1,6 @@
 //! Which values of a file a call uses, such as `const MODEL = "x"`. It follows plain names from the nearest block outwards.
 
-use crate::hidden_errors::{children, lines};
+use crate::added_places::{children, lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use tree_sitter::Node;

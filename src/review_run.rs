@@ -25,6 +25,7 @@ use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
     Point, Step, decide,
 };
+use crate::review_forms;
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -1254,6 +1255,7 @@ Write a file name from the top folder as in the list of changed files. In a name
         Part::New { from, .. } => from,
     };
     out.push_str(&hidden_errors::question(top, seen, head)?);
+    out.push_str(&review_forms::questions(top, seen, head)?);
     out.push_str(&model_calls::questions(root, top, seen, head)?);
     out.push_str(&made_images::question(top, seen, head)?);
     out.push_str("Changed files:\n");

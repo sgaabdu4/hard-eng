@@ -40,9 +40,14 @@ fn folder_of(file: &str) -> &str {
 
 /// The nearest package folder that holds the path.
 fn holder<'a>(dirs: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
+    let longest = dirs.iter().map(|dir| dir.len()).max().unwrap_or_default();
     let mut folder = path;
     loop {
-        if let Some(found) = dirs.get(folder) {
+        // A long text with many slashes would else be hashed once for each of them.
+        if let Some(found) = (folder.len() <= longest)
+            .then(|| dirs.get(folder))
+            .flatten()
+        {
             return Some(found);
         }
         if folder.is_empty() {

@@ -1,0 +1,44 @@
+id: ui-loading-text
+language: JavaScript
+scope: jsx
+tokens: text
+rule:
+  kind: jsx_text
+  pattern: $TEXT
+  any:
+    - regex: '^\s*Loading(?:\s*$|(?:\s+[\w-]+){0,3}\s*(?:\.\.\.|…|&hellip;))|\b[Ll]oading\s*(?:\.\.\.|…|&hellip;)\s*$'
+    - regex: '^\s*(?:[\w-]+\s+){0,3}[Ll]oading\s*$|^\s*Loading(?:\s+[\w-]+){0,3}\s*$'
+      precedes: {regex: '^&hellip;$'}
+  not:
+    inside:
+      stopBy: end
+      kind: jsx_element
+      has:
+        kind: jsx_opening_element
+        regex: '\bsr-only\b|[Vv]isually-?[Hh]idden|\bSrOnly\b|^<(?:[\w.]*[Bb]utton|[\w.]*Option|option|title|textarea)\b|^<(?:a|Link)\b[^>]*\bclass(?:Name)?="[^"]*\b(?:btn|button)\b'
+when:
+  TEXT: {exceptStemSuffix: .stories}
+---
+bad:
+  - source: |-
+      const a = <><p>Loading...</p>
+      <p>Loading</p></>;
+    path: src/a.jsx
+    lines: [1, 2]
+  - source: |-
+      const a = <p>
+        Still loading&hellip;
+      </p>;
+    path: src/a.jsx
+    lines: [2]
+good:
+  - source: 'const a = <Skeleton aria-label="Loading" />;'
+    path: src/a.jsx
+near:
+  - source: |-
+      const a = <><h2>Loading bay</h2>
+      <p>Downloading</p>
+      <Button disabled>Loading…</Button>
+      <span className="sr-only">Loading</span>
+      <p>{t("Loading...")}</p></>;
+    path: src/a.jsx

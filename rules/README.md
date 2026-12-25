@@ -196,6 +196,9 @@ bad, good and near examples. Each rule and grammar has a row in
 `tests/data/rule_matrix.tsv`. The columns select path suffixes, bindings,
 enclosing sites, syntax, parse errors, literals and multi-line sites.
 Each selector must generate a case. An empty dimension needs a reason.
+A rule that the pinned hooks do not have, or have in a wider form, has no
+reference answer and no row. `OWN_RULES` in `tests/rule_variants/matrix.rs`
+lists it, and its examples and the tests in `tests/rules.rs` hold it.
 `tests/data/rule_sites.jsonl` supplies import and review cases. The
 other cases come from the embedded examples, including located
 examples for each folder and suffix. The generator checks parsing.
@@ -319,7 +322,8 @@ Library examples supply library membership and UI examples supply UI membership.
 Test checks accept all eight JS and TS extensions. Use `test` for test
 names and folders, `test-or-e2e` to include the E2E suite, `owned` for
 helpers as well as tests, and `journey` for files importing
-`@playwright/test` anywhere in the tree. All four skip tool roots and
+`@playwright/test` anywhere in the tree, or importing `test` by a
+relative path where a `test(...)` callback takes `page`. All four skip tool roots and
 generated sources. A branch restricted by `when: {WAIT: uiTest}` needs
 an E2E folder, JSX or TSX extension or UI library import. `uiSelector`
 also accepts Cypress files and calls. Test-or-E2E snippets run as a plain

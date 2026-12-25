@@ -48,6 +48,8 @@ reference answers.
 
 ## Single-file limits
 
+- The Python `real-clock-tests` rule does not read `conftest.py`. A fake clock that a fixture there installs for a test is not seen.
+- `ui-loading-text` and `ui-loading-states` can both name one loading text where the second rule reads the file.
 The Python import resolver joins branches without evaluating conditions.
 It does not follow exports. A package
 prefix on a Dart palette can therefore report a different class of the

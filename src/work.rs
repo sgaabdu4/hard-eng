@@ -178,6 +178,15 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    pub(crate) fn project(&self) -> crate::docs::Project<'_> {
+        crate::docs::Project {
+            root: &self.root,
+            changes: &self.changes,
+            listed: &self.listed,
+            base_files: &self.base_files,
+        }
+    }
+
     /// A branch can send text that no file holds any more.
     pub(crate) fn is_unchanged(&self) -> bool {
         self.changes.is_empty() && self.passed.is_empty()

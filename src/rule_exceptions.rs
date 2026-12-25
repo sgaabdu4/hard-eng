@@ -4,17 +4,20 @@ use tree_sitter::Node;
 
 mod claims;
 mod clock;
+mod querysets;
+pub(crate) mod screens;
 mod waits;
 mod writes;
 
 type Check = for<'t> fn(Code<'t>, usize) -> bool;
 
 /// For each rule, the forms that it names and that are no fault, read from the syntax of the file.
-const CHECKS: [(&str, Check); 4] = [
+const CHECKS: [(&str, Check); 5] = [
     ("e2e-writes-through-ui", writes::are_no_step),
     ("fixed-waits-tests", waits::are_limits),
     ("real-clock-tests", clock::is_spare),
     ("hot-path-json-column", claims::are_read),
+    ("hot-path-whole-rows", querysets::are_lazy),
 ];
 
 /// For each place, given as file, rule and line: whether each finding of the rule there has a form that is no fault.

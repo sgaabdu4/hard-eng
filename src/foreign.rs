@@ -1,5 +1,7 @@
 //! Files that a tool installed for agents belong to the tool. No job but secrets and packages judges them, and a check names them.
+//! The rules for documents ask their own question and read the pages of a skill that no installer's record names.
 
+use crate::docs;
 use crate::git::{self, Change};
 use crate::unjudged::{NO_JOB, START, places};
 use crate::work::{self, CheckError, has_modules_folder};
@@ -81,7 +83,10 @@ pub(crate) fn lines(root: &Path, changes: &[Change]) -> Vec<String> {
             "the older Hard Eng",
             changed(&|path| is_of_older(root, path)),
         ),
-        ("skills of agents", changed(&is_in_skills)),
+        (
+            "skills of agents",
+            changed(&|path| is_in_skills(path) && !docs::is_judged_skill_page(root, path)),
+        ),
     ];
     causes
         .into_iter()

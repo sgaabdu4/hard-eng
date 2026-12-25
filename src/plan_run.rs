@@ -8,6 +8,7 @@ use crate::outside;
 use crate::own_rules;
 use crate::plan_text;
 use crate::prepared::Copied;
+use crate::project::{Project, Screens};
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
 use crate::service;
@@ -51,6 +52,8 @@ pub(crate) fn run_and_name_copies(
             config.file
         )));
     }
+    // A broken `hard-eng.json` names no folders, as in the job `own-rules`.
+    let screens = Project::screens(&root).ok().flatten().unwrap_or_default();
     let named_rules = rules_named(&text);
     let rules = if named_rules.is_empty() {
         BTreeSet::new()
@@ -58,6 +61,7 @@ pub(crate) fn run_and_name_copies(
         // Before the work a rule can wait for the first file that it reads.
         own_rules::read_of(
             named_rules,
+            &screens,
             (config.moment == Moment::Verify).then_some(&head),
         )?
     };
@@ -65,6 +69,7 @@ pub(crate) fn run_and_name_copies(
         base: plain(git::files_at(&root, &base, ".")?),
         head,
         rules,
+        screens,
     };
     let mut landings = vec![trees.landing(&root, &base, &config.file)?];
     for commit in landed_elsewhere(&root, &base)? {
@@ -161,6 +166,7 @@ struct Trees {
     base: BTreeSet<String>,
     head: BTreeSet<String>,
     rules: BTreeSet<String>,
+    screens: Screens,
 }
 
 impl Trees {
@@ -193,6 +199,7 @@ impl Trees {
             base: held.clone(),
             head: held,
             rules: self.rules.clone(),
+            screens: self.screens.clone(),
         };
         trees.add_gone(fixes_named(&text).iter());
         let reading = criteria::judge(&text, Moment::Verify, &trees.facts()?);
@@ -215,7 +222,12 @@ impl Trees {
     }
 
     fn facts(&self) -> Result<criteria::Facts, CheckError> {
-        let Trees { base, head, rules } = self;
+        let Trees {
+            base,
+            head,
+            rules,
+            screens: _,
+        } = self;
         criteria::Facts::new(base.clone(), head.clone(), rules.clone()).map_err(|bad| {
             CheckError(format!(
                 "{} file names of the project cannot be judged. Next step: report this as a fault of hard-eng.",
@@ -253,8 +265,9 @@ fn row_name(row: usize, result: &RowResult) -> String {
     }
 }
 
-fn criteria_faults(reading: &Reading) -> Vec<String> {
-    let of_file = reading.faults().iter().map(plan_text::criteria_fault);
+fn criteria_faults(reading: &Reading, screens: &Screens) -> Vec<String> {
+    let text = |fault| plan_text::criteria_fault(fault, screens);
+    let of_file = reading.faults().iter().map(text);
     let of_rows = reading.rows().iter().enumerate().flat_map(|(at, row)| {
         let faults = match row {
             RowResult::Faulty { faults, .. } => faults.as_slice(),
@@ -263,7 +276,7 @@ fn criteria_faults(reading: &Reading) -> Vec<String> {
         let name = row_name(at, row);
         faults
             .iter()
-            .map(move |fault| format!("{name}: {}", plan_text::criteria_fault(fault)))
+            .map(move |fault| format!("{name}: {}", text(fault)))
     });
     of_file.chain(of_rows).collect()
 }
@@ -305,7 +318,10 @@ impl Verifying<'_> {
             .lost
             .iter()
             .map(|name| plan_text::lost_commit(name));
-        criteria_faults(reading).into_iter().chain(lost).collect()
+        criteria_faults(reading, &self.trees.screens)
+            .into_iter()
+            .chain(lost)
+            .collect()
     }
 
     fn plan(&self) -> Result<Summary, CheckError> {

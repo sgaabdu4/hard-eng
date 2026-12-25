@@ -698,8 +698,12 @@ fn criteria_texts(root: &Path, from: &str) -> Result<(Vec<String>, Vec<String>),
         let reading = criteria::judge(text, Moment::Plan, &facts);
         let Some(header) = reading.header() else {
             let why = reading.faults().first();
+            let screens = crate::project::Project::screens(root)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             let why = why
-                .map(crate::plan_text::criteria_fault)
+                .map(|fault| crate::plan_text::criteria_fault(fault, &screens))
                 .unwrap_or_default();
             return Err(format!("{file}: {why}"));
         };
