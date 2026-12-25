@@ -30,7 +30,7 @@ A project has the old version when `.hooks/hard-eng.py` is there. On a branch of
 2. Repair what it lists as left for you, by file and line. See that something still runs each command of yours that it names: `check` and `verify` run the tests, types and lint of each package, and not your own scripts. A script folder with tests needs a `package.json` with a name, listed in `workspaces`, or no job runs them.
 3. Give `hard-eng.json` what its last lines ask for, such as the exact Dart or Flutter version, and run `.he/hard-eng install` again, which then writes the workflow.
 4. Go on with the first steps, from `tools install` through `setup`.
-5. Write down the findings of today. From then on only new ones stop a change, but for the three things after this list. `whole` ends with exit 1 when it finds something:
+5. Repair the type findings that `setup` told you to repair first, and commit. Only then write down the findings of today: a type finding of `setup` in these counts makes the host refuse the request. From then on only new ones stop a change, but for the two things after this list. `whole` ends with exit 1 when it finds something:
 
    ```sh
    .he/hard-eng packages refresh
@@ -41,7 +41,7 @@ A project has the old version when `.hooks/hard-eng.py` is there. On a branch of
 
 6. Run `check`, `verify` and the push of the first steps, and open the pull request. In the rules of the branch on the host, ask for the checks `stage`, `check` and `verify` in place of `hard-eng`.
 
-Three things stop the push of this request also after `old start`, so repair them in it: findings in a workflow of your own that got a new name, because Git sees a new file; the type findings that `setup` tells you to repair first; and a package whose tests run less than 70% of its lines, when `setup` changed a file of it.
+Two things stop the push of this request also after `old start`, so repair them in it: findings in a workflow of your own that got a new name, because Git sees a new file; and a package whose tests run less than 70% of its lines, when `setup` changed a file of it.
 
 In each other clone, run `.he/hard-eng install` once after the pull: it puts the new hook of Git in place of the old ones. A branch or worktree that still holds the old version can be pushed at all times, because the hook then starts that version.
 
