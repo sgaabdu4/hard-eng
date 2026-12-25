@@ -2975,6 +2975,29 @@ fn a_file_with_few_old_lines_or_beside_its_old_place_did_not_move() -> Result<()
 }
 
 #[test]
+fn a_file_that_no_test_loads_owes_none_for_a_comment() -> Result<(), Box<dyn Error>> {
+    const START: &str = "import { toCents } from \"./money\";\n\nexport function run(count: number): number {\n  const twice = count * 2;\n  return toCents(twice);\n}\n";
+    let mut repo = ready("verify-comment")?;
+    let start = "packages/shared/src/start.ts";
+    put(&repo.root, start, START)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let noted = START.replace("  return", "\n  // In cents.\n  return");
+    put(&repo.root, start, &format!("// Starts it.\n{noted}"))?;
+    answer(&repo, 0, "0 failed")?;
+    for (text, line) in [
+        (START.replace("* 2", "* 3"), 4),
+        (START.replace("twice", "double"), 4),
+        (noted.replace("* 2", "* 3"), 4),
+    ] {
+        put(&repo.root, start, &text)?;
+        answer(&repo, 1, &format!("{start}:{line} no test loads this file"))?;
+    }
+    Ok(())
+}
+
+#[test]
 fn a_file_that_only_passes_names_on_owes_no_test() -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-index-file")?;
     let index = "packages/app-two/src/index.ts";
