@@ -1383,7 +1383,7 @@ fn dart_checks(
     )?);
     let sdk = crate::analyzer::dart_sdk(&context.root, context.store)?;
     dart.outside(&context.root, context.store);
-    if let Some(why) = dart.stale(&context.root, &sdk)? {
+    if let Some(why) = dart.stale(&context.root, &sdk, context.store)? {
         let names = [
             (!dart.format.is_empty()).then_some(jobs::DART_FORMAT),
             (!dart.roots.is_empty()).then_some(jobs::ANALYZE),
@@ -1403,22 +1403,34 @@ fn dart_checks(
         }
         return Ok(done);
     }
-    if !dart.format.is_empty() {
-        let (job, line) = dart_format_job(context, &sdk, &dart.format)?;
+    let (root, dir) = (&context.root, &context.dir);
+    let (format, analyzed) = std::thread::scope(|scope| {
+        let format = (!dart.format.is_empty())
+            .then(|| scope.spawn(|| dart_format_job(root, dir, &sdk, &dart.format)));
+        let analyzed = (!dart.roots.is_empty()).then(|| {
+            crate::analyzer::Run {
+                project: &context.root,
+                roots: &dart.roots,
+                dir: &context.dir,
+                tree: &context.tree,
+                base: &context.base,
+                store: context.store,
+                lints: &dart.lints,
+            }
+            .job()
+        });
+        let ended = |_| CheckError("the job for the format of Dart stopped".to_owned());
+        let format = format.map(|job| job.join().map_err(ended).and_then(|done| done));
+        (format, analyzed)
+    });
+    if let Some(format) = format {
+        let (job, line) = format?;
         notes.extend(line);
         let lines = describe(&job);
         done.push((job, false, Some(lines)));
     }
-    if !dart.roots.is_empty() {
-        let found = crate::analyzer::Run {
-            project: &context.root,
-            roots: &dart.roots,
-            dir: &context.dir,
-            tree: &context.tree,
-            base: &context.base,
-            store: context.store,
-        }
-        .job()?;
+    if let Some(found) = analyzed {
+        let found = found?;
         notes.extend(found.notes);
         done.push((
             found.job,
@@ -1430,24 +1442,23 @@ fn dart_checks(
 }
 
 fn dart_format_job(
-    context: &Context<'_>,
+    root: &Path,
+    dir: &Path,
     sdk: &crate::analyzer::Sdk,
     files: &[String],
 ) -> Result<(Job, Option<String>), CheckError> {
     let is_unresolved = |file: &&String| {
-        let place = context.root.join(file.as_str());
+        let place = root.join(file.as_str());
         !place.parent().is_some_and(crate::dart_format::resolved)
     };
     let unresolved = files.iter().find(is_unresolved);
     let format = || {
         booking::run(
-            &context.root,
+            root,
             jobs::DART_FORMAT,
             std::iter::empty::<&str>(),
             |lease| {
-                crate::dart_format::run(&sdk.dart(), &context.root, files, |command| {
-                    lease.output(command)
-                })
+                crate::dart_format::run(&sdk.dart(), root, files, |command| lease.output(command))
             },
         )
     };
@@ -1458,7 +1469,7 @@ fn dart_format_job(
         }
         None => format()?,
     };
-    let evidence = context.dir.join("dart-format.txt");
+    let evidence = dir.join("dart-format.txt");
     let job = Job {
         name: jobs::DART_FORMAT,
         outcome,

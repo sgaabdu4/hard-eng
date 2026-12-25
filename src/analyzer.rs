@@ -459,10 +459,16 @@ fn placed(outcome: Outcome, root: &Path) -> Outcome {
     Outcome::Findings { count, locations }
 }
 
-fn plugins(roots: &[PathBuf]) -> Result<Option<String>, CheckError> {
+/// The job `dart-lint` runs its rules for the settings files in `ruled`.
+fn plugins(roots: &[PathBuf], ruled: &BTreeSet<PathBuf>) -> Result<Option<String>, CheckError> {
     let mut names = BTreeSet::new();
     for root in roots {
-        names.extend(Packages::plugins(root, &git::repository(root)?));
+        for (file, mut found) in Packages::plugins_by_file(root, &git::repository(root)?) {
+            if file.canonicalize().is_ok_and(|file| ruled.contains(&file)) {
+                found.remove(crate::dart_lints::TOOL);
+            }
+            names.extend(found);
+        }
     }
     // The job `dart-lint` judges by these rules.
     names.remove(crate::dart_lints::TOOL);
@@ -490,6 +496,7 @@ pub(crate) struct Run<'a> {
     pub(crate) tree: &'a str,
     pub(crate) base: &'a str,
     pub(crate) store: Option<&'a Store>,
+    pub(crate) lints: &'a crate::dart_lints::Judged,
 }
 
 pub(crate) struct Analyzed {
@@ -753,7 +760,10 @@ impl Run<'_> {
             lines.extend(work::describe(&part.job));
         }
         if flags(&sdk.0)?.1 {
-            notes.extend(plugins(&roots)?);
+            notes.extend(plugins(
+                &roots,
+                &crate::dart_lints::settings(self.project, self.lints),
+            )?);
         }
         Ok(Analyzed {
             is_hit: parts.iter().all(|part| part.is_hit),
