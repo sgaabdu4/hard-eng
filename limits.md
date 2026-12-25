@@ -1033,6 +1033,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - Only the format of the pinned `bun fmt` counts. A change that another formatter makes is a change.
 - A file in which only a few lines have the format, and most are as in the base, is not closer to the formatted base. Each line that Git shows as added counts there.
 - Which of two lines with one text is the new one comes from a comparison of two texts, so a finding can name the other one.
+- An old line with another indent owes no test in `changed-lines-covered`, also inside a text of several lines, where the indent is a part of the text. An old line that a change splits or joins counts as added, and so does each line of a file that moved and got another indent.
 - Where the format tool rewrites the text inside a tagged template, that rewrite is format too.
 
 ## Limits of the build and fetch step
