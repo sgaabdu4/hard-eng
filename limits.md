@@ -1032,6 +1032,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A column counts as known when any table holds it, because the code does not say in one place which table a query is for. So a query that names a column of another table passes.
 - Only a name that is written in the query is read. A name from a constant, a variable or a text that is put together is passed over.
 - In a file that uses `Users`, `Teams`, `Storage`, `Messaging`, `Functions` or `Account`, the fields of that service count as known in the whole file.
+- A name that the query itself makes is refused too: the name of a sum or a count (`Query.sum('amount', 'total')` with `Query.orderDesc('total')`), the name of a join, and a field of an object in a list.
 - With no table in the config nothing is judged. Tests are not read.
 - Tables and columns of Supabase are not compared.
 
