@@ -229,6 +229,8 @@ fn text_that_a_box_cuts_off_with_no_scroll_is_new() -> Fine {
         "<span style='padding:8px'>a chip</span>".repeat(12)
     );
     let crop = "<div style='width:300px;height:200px;overflow:hidden'><img src=/a.svg alt=map width=300 height=200 style='display:block'><img src=/a.svg alt=map width=300 height=200 style='display:block'></div>";
+    let rolling = "<main style='padding:16px'><div style='height:48px;overflow:hidden;font-size:32px'><div style='translate:0 0'><p style='height:48px'>Fresh</p><p style='height:48px'>Warm</p><p style='height:48px'>Dark</p></div></div></main>";
+    let rolled = rolling.replace("translate:0 0", "transform:translateY(0)");
     judge(
         "of its text",
         &[("/pane", &pane), ("/held", &held)],
@@ -246,6 +248,8 @@ fn text_that_a_box_cuts_off_with_no_scroll_is_new() -> Fine {
             ("/controlled", &controlled),
             ("/chips", &chips),
             ("/crop", crop),
+            ("/rolling", rolling),
+            ("/rolled", &rolled),
         ],
     )
 }
@@ -374,6 +378,8 @@ fn two_drawn_blocks_with_no_gap_are_new_when_one_is_round() -> Fine {
     let over = pair("background:#dde", "", "border-radius:12px");
     let inside = "<main style='padding:16px;width:400px'><div style='display:flex;justify-content:flex-end'><p style='flex:1'>Orders</p><button style='border-radius:8px'>New order</button></div><div style='border:1px solid #777;border-radius:8px;padding:16px'>Order 7</div></main>";
     let links = "<main style='padding:16px;width:400px'><p><a href=/a style='display:block;border-radius:8px;padding:12px'><span>Order 7</span></a></p><p><a href=/b style='display:block;border-radius:8px;padding:12px'><span>Order 8</span></a></p></main>";
+    let hero = "<main><div style='background:#1e3a8a;color:#fff;padding:48px 16px;border-radius:0 0 32px 32px'>Fresh bread</div><div style='background:#dde;padding:48px 16px'>Our shops</div></main>";
+    let steps = "<main style='padding:16px'><div style='display:flex;flex-direction:column;align-items:center;width:40px'><span style='width:32px;height:32px;border-radius:50%;background:#1e3a8a;color:#fff;text-align:center'>1</span><span style='width:4px;height:48px;background:#555'></span><span style='width:32px;height:32px;border-radius:50%;background:#1e3a8a;color:#fff;text-align:center'>2</span></div></main>";
     let label = "<main style='padding:16px;width:400px'><label for=n style='display:block;background:#dde;border-radius:8px;padding:12px'>Name</label><input id=n style='display:block;width:300px;height:44px;font-size:16px;border-radius:8px'></main>";
     judge(
         "touches the drawn block above it",
@@ -398,6 +404,8 @@ fn two_drawn_blocks_with_no_gap_are_new_when_one_is_round() -> Fine {
             ("/pile", &pile),
             ("/bubbles", &bubbles),
             ("/links", links),
+            ("/hero", hero),
+            ("/steps", steps),
             ("/label", label),
         ],
     )
