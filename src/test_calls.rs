@@ -44,6 +44,33 @@ pub(crate) fn runner(path: &str) -> Option<Runner> {
     }
 }
 
+/// Kinds of files that `runner` knows by their names, and kinds that hold no test in any language.
+const NO_OTHER_TEST: &[&str] = &[
+    "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "dart", "py", "md", "mdx", "txt", "json",
+    "jsonc", "yaml", "yml", "toml", "lock", "html", "css", "scss", "xml", "csv", "svg", "png",
+    "jpg", "pdf",
+];
+
+/// Whether the file can hold tests in a language that nothing here reads, such as Rust, Swift or Go.
+pub(crate) fn is_unread(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
+    !is_test_file(path) && kind.is_some_and(|kind| !NO_OTHER_TEST.contains(&kind.as_str()))
+}
+
+/// Whether a text holds the name as a whole word. For a language with no reader nothing more is known.
+pub(crate) fn has_name(source: &str, name: &str) -> bool {
+    let goes_on =
+        |letter: Option<char>| letter.is_some_and(|one| one.is_alphanumeric() || one == '_');
+    source.match_indices(name).any(|(at, found)| {
+        let before = source.get(..at).and_then(|text| text.chars().next_back());
+        let after = source
+            .get(at + found.len()..)
+            .and_then(|text| text.chars().next());
+        !goes_on(before) && !goes_on(after)
+    })
+}
+
 fn is_dart(path: &str) -> bool {
     let mut folders = path.split('/').rev().skip(1);
     path.ends_with("_test.dart") && folders.any(|part| ["test", ON_A_DEVICE].contains(&part))

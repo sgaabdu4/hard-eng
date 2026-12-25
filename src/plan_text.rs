@@ -243,6 +243,24 @@ pub(crate) fn language_fault(file: &str) -> String {
     )
 }
 
+pub(crate) fn no_name(file: &str) -> String {
+    format!(
+        "{file} does not hold the name of this test. Next step: write the name in proof.test exactly as the file has it, or add the test."
+    )
+}
+
+pub(crate) fn not_read(file: &str) -> String {
+    format!(
+        "not read and not run: no command of hard-eng reads the tests of {file}; only the name of the test was found there. Next step: run it yourself, and tell the reviewer the result."
+    )
+}
+
+pub(crate) fn unread_regression(file: &str) -> String {
+    format!(
+        "no command of hard-eng runs the tests of {file} on the old code, so nothing here proves a regression row. Next step: give this row the kind test, run the test yourself without and with the fix, and tell the reviewer both results."
+    )
+}
+
 pub(crate) fn needs_a_device(file: &str) -> String {
     format!(
         "not run: {file} needs a device, and no command of hard-eng starts one. Next step: run it yourself with flutter test, and tell the reviewer the result."

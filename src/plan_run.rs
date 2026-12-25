@@ -334,23 +334,25 @@ impl Verifying<'_> {
                 RowResult::Ready(ready) => {
                     waits.extend(service::waiting(&self.trees.head, ready.proof()));
                     if let Some(test) = test_of(ready.proof()) {
-                        if is_test_file(&test.file) {
+                        if let Some(fault) = language_fault(
+                            matches!(ready.proof(), Proof::Regression { .. }),
+                            &test.file,
+                        ) {
+                            faults.push(fault);
+                        } else {
                             waits.extend(self.test_fault(test));
                             faults.extend(self.pin_fault(ready)?);
                             faults.extend(self.hopeless(ready, test)?);
-                        } else {
-                            faults.push(plan_text::language_fault(&test.file));
                         }
                     }
                 }
                 RowResult::Waiting(missing) | RowResult::Faulty { missing, .. } => {
                     waits.extend(missing.iter().map(plan_text::missing));
-                    let tests = missing
-                        .iter()
-                        .filter(|one| one.field.name == "proof.file" && !is_test_file(&one.path));
-                    faults.extend(tests.map(|one| plan_text::language_fault(&one.path)));
                     let proof = &rows.get(at).unwrap_or(&serde_json::Value::Null)["proof"];
-                    if proof["kind"] == "regression" {
+                    let is_regression = proof["kind"] == "regression";
+                    let tests = missing.iter().filter(|one| one.field.name == "proof.file");
+                    faults.extend(tests.filter_map(|one| language_fault(is_regression, &one.path)));
+                    if is_regression {
                         let fixes = proof["fixes"].as_array().into_iter().flatten();
                         let fixes: Vec<String> = fixes
                             .filter_map(|one| one.as_str().map(str::to_owned))
@@ -460,7 +462,9 @@ impl Verifying<'_> {
         };
         rows.iter()
             .filter_map(|(at, row, test)| {
-                let line = if test_calls::needs_a_device(&test.file) {
+                let line = if test_calls::is_unread(&test.file) {
+                    plan_text::not_read(&test.file)
+                } else if test_calls::needs_a_device(&test.file) {
                     plan_text::needs_a_device(&test.file)
                 } else if played.contains(&test.file) {
                     plan_text::not_run(&test.file)
@@ -491,6 +495,11 @@ impl Verifying<'_> {
             let Some(test) = test_of(row.proof()) else {
                 continue;
             };
+            let is_regression = matches!(row.proof(), Proof::Regression { .. });
+            if let Some(fault) = language_fault(is_regression, &test.file) {
+                judged.faults.push(format!("{name}: {fault}"));
+                continue;
+            }
             if let Proof::Regression { fixes, .. } = row.proof() {
                 match self.kept(row.id(), test, fixes)? {
                     Some(kept) => {
@@ -704,6 +713,9 @@ impl Verifying<'_> {
     fn holds(&self, commit: &str, test: &TestFacts) -> Result<bool, CheckError> {
         let source = self.source_at(commit, &test.file)?;
         Ok(source.is_some_and(|source| {
+            if test_calls::is_unread(&test.file) {
+                return test_calls::has_name(&source, &test.name);
+            }
             test_calls::named(&test.file, &source, &test.name)
                 .is_ok_and(|calls| calls != Calls::None)
         }))
@@ -745,14 +757,15 @@ impl Verifying<'_> {
     }
 
     fn test_fault(&self, test: &NamedTest) -> Option<String> {
-        if !is_test_file(&test.file) {
-            return Some(plan_text::language_fault(&test.file));
-        }
         let source = match text_of(self.root, &test.file) {
             Ok(source) => source,
             Err(NoText::NotUtf8) => return Some(plan_text::not_utf8(&test.file)),
             Err(NoText::NoFile) => return Some(plan_text::not_regular(&test.file)),
         };
+        if test_calls::is_unread(&test.file) {
+            let is_there = test_calls::has_name(&source, &test.name);
+            return (!is_there).then(|| plan_text::no_name(&test.file));
+        }
         match test_calls::named(&test.file, &source, &test.name) {
             Ok(calls) => plan_text::test_fault(calls, &test.file),
             Err(test_calls::NotParsed) => Some(format!(
@@ -832,6 +845,17 @@ fn test_of(proof: &Proof) -> Option<&NamedTest> {
         Proof::Test(test) | Proof::Journey(test) | Proof::Pin(test) => Some(test),
         Proof::Regression { test, .. } => Some(test),
         Proof::Rule { .. } | Proof::Service { .. } => None,
+    }
+}
+
+/// Why a row cannot name a test of this file at all.
+fn language_fault(is_regression: bool, file: &str) -> Option<String> {
+    if is_test_file(file) {
+        None
+    } else if !test_calls::is_unread(file) {
+        Some(plan_text::language_fault(file))
+    } else {
+        is_regression.then(|| plan_text::unread_regression(file))
     }
 }
 
