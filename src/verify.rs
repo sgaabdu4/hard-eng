@@ -11,6 +11,7 @@ use crate::languages;
 use crate::origin;
 use crate::owed::Why;
 use crate::record::{Evidence, Writer, decimal};
+use crate::reformatted::Reformatted;
 use crate::report::{self, Location, Outcome};
 use crate::screen_job::{self, Look};
 use crate::store::{Lookup, Output, Store};
@@ -87,6 +88,8 @@ pub struct Scope {
     pub vanished: Vec<String>,
     /// Test files in no package, in a folder where the change touches a script that lies in no package either.
     pub(crate) stray: BTreeSet<String>,
+    /// The change gave the folders of such tests only the format.
+    is_format_only: bool,
     /// Playwright runs these files, so no start of Bun gets them.
     pub(crate) played: BTreeSet<String>,
 }
@@ -99,6 +102,25 @@ impl Scope {
     /// Tests that must run have no start.
     fn is_short(&self) -> bool {
         !self.vanished.is_empty() || !self.stray.is_empty()
+    }
+
+    /// A folder outside of each package that only got the format of the tool asks for no package.
+    fn leave_out_format(
+        &mut self,
+        loaded: &work::Loaded,
+        bun: &work::Tool,
+    ) -> Result<(), CheckError> {
+        if self.stray.is_empty() {
+            return Ok(());
+        }
+        let loose = loose_sources(loaded);
+        let mut tidy = Reformatted::new(&loaded.root, &loaded.base, bun).sides(&loose)?;
+        tidy.retain(|_, sides| sides.is_format_only());
+        let touched = loose.into_iter().filter(|file| !tidy.contains_key(*file));
+        let touched: BTreeSet<Option<&str>> = touched.map(top).collect();
+        self.stray.retain(|file| touched.contains(&top(file)));
+        self.is_format_only = self.stray.is_empty();
+        Ok(())
     }
 
     /// The findings that no report of a start holds.
@@ -134,6 +156,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         tests: BTreeSet::new(),
         vanished: Vec::new(),
         stray: BTreeSet::new(),
+        is_format_only: false,
         played: BTreeSet::new(),
     };
     if !loaded.has_package {
@@ -187,14 +210,24 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     Ok(found)
 }
 
-fn stray(loaded: &work::Loaded, played: &BTreeSet<String>) -> BTreeSet<String> {
-    let is_unowned = |file: &str| graph::owner(loaded.head_packages.iter(), file).is_none();
-    let top = |file: &str| file.split_once('/').map(|(top, _)| top.to_owned());
+fn is_unowned(loaded: &work::Loaded, file: &str) -> bool {
+    graph::owner(loaded.head_packages.iter(), file).is_none()
+}
+
+fn top(file: &str) -> Option<&str> {
+    file.split_once('/').map(|(top, _)| top)
+}
+
+/// The changed scripts that lie in no package.
+fn loose_sources(loaded: &work::Loaded) -> BTreeSet<&str> {
     let changed = loaded.changes.iter().map(|change| change.path.as_str());
-    let touched: BTreeSet<Option<String>> = changed
-        .filter(|file| work::is_own_source(&loaded.root, file) && is_unowned(file))
-        .map(top)
-        .collect();
+    changed
+        .filter(|file| work::is_own_source(&loaded.root, file) && is_unowned(loaded, file))
+        .collect()
+}
+
+fn stray(loaded: &work::Loaded, played: &BTreeSet<String>) -> BTreeSet<String> {
+    let touched: BTreeSet<Option<&str>> = loose_sources(loaded).into_iter().map(top).collect();
     if touched.is_empty() {
         return BTreeSet::new();
     }
@@ -207,7 +240,7 @@ fn stray(loaded: &work::Loaded, played: &BTreeSet<String>) -> BTreeSet<String> {
     };
     let is_left = |file: &&String| {
         is_counted_test(&loaded.root, "", file)
-            && is_unowned(file)
+            && is_unowned(loaded, file)
             && touched.contains(&top(file))
             && !played.contains(*file)
             && git::is_project_file(&loaded.root, file)
@@ -749,7 +782,8 @@ fn verify_changed(
     let records = work::absolute(&options.records)?;
     fs::create_dir_all(&records).map_err(io)?;
 
-    let scope = scope(loaded)?;
+    let mut scope = scope(loaded)?;
+    scope.leave_out_format(loaded, &options.tools.bun)?;
     let (plans, owners) = plan_starts(loaded, &scope);
     if !plans.is_empty()
         && let Some(why) = bun_pin::refusal(&loaded.root)?
@@ -1791,11 +1825,17 @@ fn test_job(
     let Some(ran) = ran else {
         let evidence = dir.join("js-test.txt");
         if !scope.is_short() {
-            fs::write(&evidence, "no test file in a picked package\n").map_err(io)?;
+            // `check` planned this job without the format tool, so a merge waits for its record.
+            let said = if scope.is_format_only {
+                "tests in no package, and their folders only got the format\n"
+            } else {
+                "no test file in a picked package\n"
+            };
+            fs::write(&evidence, said).map_err(io)?;
             return Ok(Job {
                 name: jobs::TEST,
                 outcome: Outcome::Pass,
-                skipped: true,
+                skipped: !scope.is_format_only,
                 evidence,
                 inputs,
             });
