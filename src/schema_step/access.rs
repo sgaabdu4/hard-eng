@@ -4,7 +4,7 @@
 //! The SQL files of a project run in their order, once as they were at the base and once as they are
 //! now. Only what the change brings is a finding.
 
-use super::definitions::read::{Code, Lines};
+use super::definitions::read::{Code, Lines, is_blank};
 use super::folders::{is_in, is_rollback, is_schema, is_sql, natural};
 use super::pieces::{self, Dialect};
 use super::{Judged, UNREAD, dumps, files, foreign, texts_at};
@@ -12,7 +12,7 @@ use crate::git::{self, Change};
 use crate::work::CheckError;
 use names::{Key, shown};
 pub(crate) use project::is_supabase_config;
-use sqlparser::tokenizer::{Token, Tokenizer};
+use sqlparser::tokenizer::Tokenizer;
 use state::{Place, State};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -216,22 +216,17 @@ impl Sides<'_> {
         if said != Some(Dialect::Postgres) {
             return Ok(said);
         }
-        let mut is_light = None;
+        let mut signs = project::Signs::default();
         for text in now.values() {
             let grammar = sqlparser::dialect::PostgreSqlDialect {};
             let mut tokens = Vec::new();
             // The words in front of an error are enough to tell.
             let _ = Tokenizer::new(&grammar, text).tokenize_with_location_into_buf(&mut tokens);
-            let words = tokens.iter().filter_map(|one| match &one.token {
-                Token::Word(word) if word.quote_style.is_none() || word.value == "pg_catalog" => {
-                    Some(word.value.as_str())
-                }
-                _ => None,
-            });
-            match project::is_sqlite_by_words(words) {
-                Some(false) => return Ok(said),
-                other => is_light = is_light.or(other),
-            }
+            let solid = tokens.iter().filter(|one| !is_blank(one));
+            signs.read(&solid.map(|one| &one.token).collect::<Vec<_>>());
+        }
+        if signs.is_postgres {
+            return Ok(said);
         }
         for path in project::settings_of(scope) {
             let text = git::read_project_file(self.root, &path);
@@ -240,10 +235,13 @@ impl Sides<'_> {
                 return Ok(if told { Some(Dialect::Sqlite) } else { said });
             }
         }
-        let is_named = paths
-            .iter()
-            .any(|path| path.to_lowercase().contains("sqlite"));
-        Ok(if is_named || is_light == Some(true) {
+        let is_named = || {
+            paths
+                .iter()
+                .any(|path| path.to_lowercase().contains("sqlite"))
+        };
+        let is_light = signs.is_sqlite || !signs.has_postgres_type && is_named();
+        Ok(if is_light {
             Some(Dialect::Sqlite)
         } else {
             said
