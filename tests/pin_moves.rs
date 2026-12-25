@@ -897,7 +897,7 @@ fn a_link_in_the_python_packages_is_never_written_through() -> Fine {
 
 #[test]
 fn a_base_that_the_new_version_cannot_judge_does_not_stop_the_request_that_repairs_it() -> Fine {
-    const TOLD: &str = "old findings: this version cannot judge the base commit, so no first count rises, and a finding above the first counts must go in this request";
+    const TOLD: &str = "old findings: this version cannot judge the base commit, so no first count rises, and a finding above what they still allow must go in this request";
     const STARTER: &str = "# app\n\nA new Flutter project.\n";
     for (name, file, bad, good) in [
         (
@@ -916,7 +916,7 @@ fn a_base_that_the_new_version_cannot_judge_does_not_stop_the_request_that_repai
         let said = world.check()?;
         said.ends(1);
         said.shows(&[
-            "missing starter-readme: it is not known if 1 finding in the present files is old",
+            "missing starter-readme: it is not known if this is old in the present files: 1 finding",
         ]);
 
         world.put("README.md", "# app\n")?;
