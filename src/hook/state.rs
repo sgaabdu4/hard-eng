@@ -256,7 +256,7 @@ impl Subject<'_> {
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 
-    /// The names of the test jobs that have no passed record for these files and this base, and the line for the person.
+    /// The names of the jobs that no turn end starts and that have no passed record for these files and this base, and the line for the person.
     pub(super) fn owed(&self, lines: &[String]) -> Option<(String, String)> {
         let (_, owed) = lines.last()?.split_once(" owed: ")?;
         let records = data_dir_from_env().map(|data| data.join("records").join(self.tree));
@@ -265,7 +265,9 @@ impl Subject<'_> {
             let record = Record::from_json(&text?).ok()?;
             Some(record.subject.base == self.base && record.result == Outcome::Success)
         };
-        let jobs = [
+        let jobs: Vec<&str> = [
+            jobs::DART_DEAD_CODE,
+            jobs::DART_LINT,
             jobs::TEST,
             jobs::COVERED,
             jobs::TEST_RULES,
@@ -276,11 +278,15 @@ impl Subject<'_> {
         ]
         .into_iter()
         .filter(|job| owed.contains(&format!("{job} (")) && is_passed(job) != Some(true))
-        .collect::<Vec<_>>()
-        .join(", ");
-        let command = owed::command(jobs::TEST, self.base, Some(self.root), None)?;
-        let line =
-            format!("hard-eng check passes. Still owed: {jobs}. Next step: run `{command}`.");
+        .collect();
+        let mut commands: Vec<String> = jobs
+            .iter()
+            .filter_map(|job| owed::command(job, self.base, Some(self.root), None))
+            .map(|command| format!("`{command}`"))
+            .collect();
+        commands.dedup();
+        let (jobs, commands) = (jobs.join(", "), commands.join(", then "));
+        let line = format!("hard-eng check passes. Still owed: {jobs}. Next step: run {commands}.");
         (!jobs.is_empty()).then_some((jobs, line))
     }
 

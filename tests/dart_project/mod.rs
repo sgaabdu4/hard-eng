@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Command, Output};
 
 type Fine = Result<(), Box<dyn Error>>;
 pub type Files<'a> = &'a [(&'a str, &'a str)];
@@ -87,6 +87,14 @@ impl Project {
     }
 
     pub fn check(&self) -> Result<String, Box<dyn Error>> {
+        let records = self.root.with_file_name("records");
+        let mut check = self.program()?;
+        check.args(["check", "--base", &self.base, "--records"]);
+        Ok(said(&check.arg(records).output()?))
+    }
+
+    /// The program with the stand-ins of this project.
+    pub fn program(&self) -> Result<Command, Box<dyn Error>> {
         let place = |name| self.root.with_file_name(name);
         let path = format!(
             "{}/bin:/usr/bin:/bin",
@@ -96,16 +104,14 @@ impl Project {
         if !xdg.exists() {
             command::link_tree(&command::bun_dir()?, &xdg.join("hard-eng/tools/bun"))?;
         }
-        let out = command::program()?
-            .args(["check", "--base", &self.base, "--records"])
-            .arg(place("records"))
+        let mut program = command::program()?;
+        program
             .env("PATH", path)
             .env("HOME", place("home"))
             .env("XDG_DATA_HOME", xdg)
             .env("HARD_ENG_STATS", "1")
             .env(command::SCANNERS.0, place("scanners"))
-            .current_dir(&self.root)
-            .output()?;
-        Ok(said(&out))
+            .current_dir(&self.root);
+        Ok(program)
     }
 }

@@ -178,7 +178,12 @@ fn the_second_failure_of_a_cause_asks_for_the_shared_assumption_and_the_third_sa
             .env("XDG_DATA_HOME", &app.data)
             .env("PATH", &app.path)
             .output()?;
-        assert_eq!(text(&check.stderr), format!("{first}\n"), "as today");
+        let findings = |all: &str| all.rsplit_once('\n').map(|(lines, _)| lines.to_owned());
+        assert_eq!(
+            findings(text(&check.stderr).trim_end()),
+            findings(&first),
+            "as today"
+        );
 
         let second = app.fails(&session)?;
         let line = last_asks(&second, "unused_import", MAIN)?;
@@ -318,7 +323,8 @@ fn a_pass_starts_the_count_again_and_keeps_the_record() -> Tested {
     app.edit()?;
     let passed = session.told()?;
     assert!(
-        passed.starts_with("hard-eng check passes. Still owed: dart-lines-covered."),
+        passed
+            .starts_with("hard-eng check passes. Still owed: dart-dead-code, dart-lines-covered."),
         "{passed}"
     );
     let told = app.learn(&[])?;

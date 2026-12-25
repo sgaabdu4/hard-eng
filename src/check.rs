@@ -510,7 +510,7 @@ fn attempt(
             Language::Script => (&context.head_packages, digest.map(str::to_owned)),
             Language::Dart | Language::DartRules => (
                 &dart.packages,
-                digest.and_then(|digest| dart_outside(&context, &dart, digest)),
+                digest.and_then(|_| dart_outside(&context, &dart, "")),
             ),
         };
         dead_code::Beside::start(dead_code::Run {
@@ -531,6 +531,7 @@ fn attempt(
             store: store.cloned(),
             key: key.clone(),
             installed,
+            is_stored_only: options.tools.is_turn_end && *language != Language::Script,
         })
     };
     let beside: Vec<dead_code::Beside> = dead_keys.iter().map(besides).collect();

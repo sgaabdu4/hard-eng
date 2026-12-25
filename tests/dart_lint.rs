@@ -25,6 +25,8 @@ const BASE: Files = &[PUBSPEC, NAMED, OLD];
 const STAND_IN: &str = r#"#!/usr/bin/python3
 import json, os, re, sys
 asked = json.load(sys.stdin)
+with open("RUNS", "a") as runs:
+    print("run", file=runs)
 assert os.path.isfile(asked["sdk"] + "/version"), "no SDK"
 files, findings, ignored = [], [], []
 for root in asked["roots"]:
@@ -51,7 +53,11 @@ fn project(name: &str, base: Files, edits: Files) -> Result<Project, Box<dyn Err
     let project = Project::new(name, base)?;
     let program = project.root.with_file_name("stand-in");
     let text = STAND_IN.replace("VERSION", hard_eng::dart_lints::VERSION);
-    fs::write(&program, text)?;
+    let runs = project.root.with_file_name("runs");
+    fs::write(
+        &program,
+        text.replace("RUNS", hard_eng::git::path_text(&runs)?),
+    )?;
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
     project.tool("flutter_skill_lints", &program)?;
     let decimate = std::path::Path::new(command::SCANNERS.1).join("dart-decimate");
@@ -87,6 +93,90 @@ fn a_changed_file_that_breaks_a_rule_is_named_and_an_old_finding_is_counted() ->
     assert!(all.contains("Repair lib/b.dart"), "{all}");
     assert!(all.contains("dart-lint: 1 old finding"), "{all}");
     assert!(!started(&project.check()?), "the same state");
+    Ok(())
+}
+
+/// What the program says at a turn end of this session.
+fn turn_end(project: &Project, session: &str) -> Result<String, Box<dyn Error>> {
+    let input = serde_json::json!({
+        "session_id": session,
+        "cwd": project.root,
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+    });
+    let file = project.root.with_file_name("input");
+    fs::write(&file, input.to_string())?;
+    let mut hook = project.program()?;
+    let hook = hook.arg("hook").stdin(fs::File::open(&file)?);
+    Ok(dart_project::said(&hook.output()?))
+}
+
+#[test]
+fn a_turn_end_starts_no_slow_tool_and_uses_an_answer_that_is_there() -> Fine {
+    let block = hard_eng::install::marked_block();
+    let files = [PUBSPEC, NAMED, OLD, ("AGENTS.md", &block)];
+    let fine = ("lib/b.dart", "int second() => first();\n");
+    let project = project("dart-lint-turn-end", &files, &[fine])?;
+    for args in [
+        ["update-ref", "refs/remotes/origin/main", "HEAD"],
+        [
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    ] {
+        dart_project::git(&project.root, &args)?;
+    }
+    let kingfisher = project.root.with_file_name("scanners/kingfisher");
+    let data = project.root.with_file_name("xdg/hard-eng");
+    let rules = hard_eng::secrets::rules_folder(&data, &kingfisher);
+    fs::create_dir_all(&rules)?;
+    fs::write(rules.join("rules.vscdb"), "")?;
+    command::link_tree(&command::bun_dir()?, &data.join("tools/bun"))?;
+    let all = turn_end(&project, "one")?;
+    assert!(!all.contains("not judged by"), "{all}");
+    assert!(
+        !started(&all) && !all.contains("starts, dart-dead-code"),
+        "{all}"
+    );
+    assert!(
+        all.contains("Still owed: dart-dead-code, dart-lint"),
+        "{all}"
+    );
+    assert!(
+        all.contains("Next step: run `hard-eng check --base "),
+        "{all}"
+    );
+
+    let bad = ("lib/b.dart", "int second() => 2; // BAD avoid_null_bang\n");
+    project.edit(&[bad])?;
+    assert_eq!(places(&project.check()?).len(), 1);
+    let all = turn_end(&project, "two")?;
+    assert!(!started(&all) && all.contains("\"block\""), "{all}");
+    assert!(all.contains("lib/b.dart:1 flutter_skill_lints/"), "{all}");
+    Ok(())
+}
+
+#[test]
+fn an_edit_judges_the_base_no_second_time_and_a_new_ignored_file_does() -> Fine {
+    let ignored = (".gitignore", ".dart_tool/\n*.g.dart\n");
+    let bad = ("lib/b.dart", "int second() => 2; // BAD avoid_null_bang\n");
+    let project = project("dart-lint-base", &[PUBSPEC, NAMED, OLD, ignored], &[bad])?;
+    let starts = || fs::read_to_string(project.root.with_file_name("runs"));
+    project.check()?;
+    project.edit(&[("lib/c.dart", "int c() => 1;\n")])?;
+    project.check()?;
+    let known = starts()?.lines().count();
+    project.edit(&[("lib/c.dart", "int c() => 2;\n")])?;
+    project.check()?;
+    assert_eq!(
+        starts()?.lines().count(),
+        known + 1,
+        "only the present files"
+    );
+    project.edit(&[("lib/new.g.dart", "int d() => 2;\n")])?;
+    project.check()?;
+    assert_eq!(starts()?.lines().count(), known + 3, "the base too");
     Ok(())
 }
 
