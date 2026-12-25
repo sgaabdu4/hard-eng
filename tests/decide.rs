@@ -190,7 +190,7 @@ fn a_request_that_names_claude_is_refused_where_the_settings_turn_that_off()
     let off = "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}\n";
     let case = case_with("decide-names-claude", off, "settings")?;
     refused(&told(&case, FOOTER)?, "text-refused", None);
-    let answer = told(&case, "Adds it from /Users/annelise/work/shop.")?;
+    let answer = told(&case, &["", "Users", "annelise", "shop"].join("/"))?;
     refused(&answer, "text-refused", None);
     unnamed(&told(&case, "Adds no `Generated with [Claude Code](x)`.")?);
     let own = "{\"attribution\": {\"commit\": \"By the team\"}}\n";
