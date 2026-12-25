@@ -626,10 +626,6 @@ fn row(one: &Judged) -> String {
     format!("{rule}: {said}{new}")
 }
 
-fn is_of(rule: &str, job: &str) -> bool {
-    rule.split(' ').next() == Some(job)
-}
-
 fn told(
     root: &Path,
     asked: &Asked,
@@ -663,8 +659,6 @@ fn told(
         }
         if one.fate == Fate::Cleared {
             lines.push("  repaired in this request, by the stored run of the present files".into());
-        } else if is_of(&one.rule, jobs::LINT) {
-            lines.push("  with their first count in the base commit, js-lint counts these as old in a changed file, and until then they stop its first change".into());
         }
     }
     let own: Vec<String> = judged
