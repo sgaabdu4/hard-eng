@@ -115,6 +115,13 @@ const FIRST_TEST_WORKER: Cost = Cost {
     worker: 13 * 1024 * 1024 / 4,
 };
 
+/// The same for the tests of Dart. The compiler of Flutter runs once beside all workers: whole test sets of ten apps
+/// took 1.5 to 2.8 GiB with one worker and 3.8 GiB with four, and up to 4.5 GiB when all files shared one process.
+const FIRST_DART_TEST: Cost = Cost {
+    shared: 3 * 1024 * 1024 / 2,
+    worker: 1024 * 1024,
+};
+
 /// What a first test run leaves free, so that four small jobs can start beside its guess.
 const ROOM_BESIDE: u64 = 2 * 1024 * 1024;
 
@@ -124,12 +131,17 @@ fn guesses(ci: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// The cost and the most workers of a job that has no complete run yet.
-fn first_run(facts: Facts, guesses: bool, used: u64) -> (Cost, u64) {
+fn first_run(facts: Facts, job: &str, guesses: bool, used: u64) -> (Cost, u64) {
+    let guess = if job == jobs::DART_TEST {
+        FIRST_DART_TEST
+    } else {
+        FIRST_TEST_WORKER
+    };
     if guesses
         && let Decision::Start(workers @ 2..) =
-            decide(facts, FIRST_TEST_WORKER, used.saturating_add(ROOM_BESIDE))
+            decide(facts, guess, used.saturating_add(ROOM_BESIDE))
     {
-        return (FIRST_TEST_WORKER, workers);
+        return (guess, workers);
     }
     (Cost::default(), 1)
 }
@@ -250,7 +262,7 @@ impl Scheduler {
                     let history = table.costs.get(&key);
                     let (cost, most) = match history {
                         Some(record) => (record.cost, facts.cpus),
-                        None => first_run(facts, guesses, used),
+                        None => first_run(facts, job, guesses, used),
                     };
                     facts.cpus = most;
                     if ONE_PROCESS.contains(&job) {
