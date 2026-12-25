@@ -1384,9 +1384,13 @@ fn a_recorded_page_of_the_tests_is_no_page_and_a_bare_and_in_a_text_hides_no_imp
         next.after("", "src/a.ts", "export const a = 2;\n")?,
         ["/work"]
     );
-    // What cannot be read still counts for each change.
+    // What cannot be read counts for each change.
+    next.reset()?;
     next.write("src/part.tsx", "export const = <h1>;\n")?;
-    next.write("app/page.tsx", other)?;
-    assert_eq!(routes(&next.owed("")?), ["/", "/work"]);
+    next.git(&["commit", "--quiet", "--all", "--message", "part"])?;
+    next.write("src/unused.ts", "export const b = 2;\n")?;
+    let base = next.git(&["rev-parse", "HEAD"])?;
+    let found = owed(next.folder.path(), base.trim(), "", &[])?;
+    assert_eq!(routes(&found), ["/work"]);
     Ok(())
 }
