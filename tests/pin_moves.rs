@@ -802,6 +802,26 @@ fn the_base_commit_is_judged_with_the_generated_files_and_the_python_packages_of
 }
 
 #[test]
+fn a_link_in_the_python_packages_is_never_written_through() -> Fine {
+    let files = [
+        (".gitignore", ".venv/\n"),
+        ("requirements.txt", "attrs==25.4.0\n"),
+        ("one.py", "import attrs\n\nprint(attrs)\n"),
+    ];
+    let world = World::new("pin-python-link", &files)?;
+    world.put(LOCK, &newer()?)?;
+    world.put(".venv/pyvenv.cfg", "version = 3.12.0\n")?;
+    let beside = world.root.with_file_name("beside");
+    fs::write(&beside, "own text\n")?;
+    std::os::unix::fs::symlink(&beside, world.root.join(".venv/.gitignore"))?;
+    world
+        .pin(&[])?
+        .shows(&["hard-eng pin: judges that commit with the Python packages of now, because Git holds none of its own"]);
+    assert_eq!(fs::read_to_string(&beside)?, "own text\n");
+    Ok(())
+}
+
+#[test]
 fn own_text_in_a_file_of_install_is_an_other_file() -> Fine {
     let world = World::new("pin-own-text", &[(PAGES, &waits(0))])?;
     world.put(LOCK, &newer()?)?;
