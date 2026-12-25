@@ -9,7 +9,7 @@ use super::{actions, bun, packages};
 use crate::cli;
 use crate::git;
 use crate::host::Host;
-use crate::packages::{Advisory, Scanner, lock, usable};
+use crate::packages::{Advisory, List, Scanner, lock, usable};
 use crate::plain;
 use crate::registry;
 use crate::supply;
@@ -222,7 +222,7 @@ fn add_faults(root: &Path, asked: &Asked<'_>, names: &mut Names, read: u64) -> R
     let list = supply::list_folder()?;
     let now = UNIX_EPOCH + Duration::from_secs(read);
     let stop = |why: String| format!("{}. {REPAIR}", why.trim_end_matches('.'));
-    usable(&list, now).map_err(stop)?;
+    usable(&list, List::Npm, now).map_err(stop)?;
     let program = supply::program("osv-scanner")
         .map_err(|why| format!("{why}. Next step: run hard-eng tools install osv-scanner"))?;
     let entries = wanted.values().flat_map(|(name, versions)| {

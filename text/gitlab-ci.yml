@@ -53,10 +53,7 @@
 check:
   <<: *hard-eng
   script:
-    - |
-      if [ -f bun.lock ]; then
-        "$HOME/.hard-eng/hard-eng" packages refresh --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
-      fi
+    - '"$HOME/.hard-eng/hard-eng" packages refresh --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"'
     - '"$HOME/.hard-eng/hard-eng" check --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --records "$HOME/hard-eng-records/$CI_JOB_ID"'
 
 verify:
