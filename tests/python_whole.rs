@@ -237,6 +237,52 @@ fn a_package_that_is_used_but_not_listed_and_one_that_is_listed_but_not_used_are
 }
 
 #[test]
+fn a_package_that_the_project_uses_unlisted_already_stops_no_new_file() -> Tested {
+    let asks = "\"\"\"Asks.\"\"\"\n\nimport boxes\n\nboxes.get(\"\")\n";
+    let repo = shop("whole-old-package", &[("src/shop/ask.py", asks)])?;
+    write(&repo.root, "src/shop/again.py", asks)?;
+    has(&said(&repo, "check", 0)?, &["py-whole: 1 old finding"]);
+    let own = asks.replace("import boxes", "import parcels");
+    write(
+        &repo.root,
+        "src/shop/again.py",
+        &own.replace("boxes.get", "parcels.get"),
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/again.py:3 package-not-listed"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_script_that_lists_its_own_packages_needs_no_other_list() -> Tested {
+    let repo = shop("whole-script", &[])?;
+    let asks = "\"\"\"Asks.\"\"\"\n\nimport boxes\n\nboxes.get(\"\")\n";
+    let list = "# /// script\n# dependencies = [\"boxes\"]\n# ///\n";
+    write(&repo.root, "scripts/ask.py", asks)?;
+    has(&said(&repo, "check", 1)?, &["package-not-listed"]);
+    write(&repo.root, "scripts/ask.py", &format!("{list}{asks}"))?;
+    let heard = said(&repo, "check", 0)?;
+    has(&heard, &["0 failed"]);
+    Ok(())
+}
+
+#[test]
+fn a_value_for_the_object_of_another_package_is_used_and_an_own_one_is_not() -> Tested {
+    let repo = shop("whole-attributes", &[])?;
+    let text = "\"\"\"Holds.\"\"\"\n\nimport httpx\n\nhttpx.timeout = 3\n\n\nclass Box:\n    \"\"\"Holds one.\"\"\"\n\n    def __init__(self) -> None:\n        \"\"\"Start.\"\"\"\n        self.size = 1\n\n\nBox()\n";
+    write(&repo.root, "src/shop/box.py", text)?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &["src/shop/box.py:13 unused-attribute", "nothing uses size"],
+    );
+    assert!(!heard.contains("nothing uses timeout"), "{heard}");
+    Ok(())
+}
+
+#[test]
 fn a_switch_off_in_a_comment_or_in_the_settings_hides_nothing() -> Tested {
     let repo = shop("whole-switch-offs", &[])?;
     let asks = "\"\"\"Asks.\"\"\"\n\nimport boxes  # deptry: ignore\n\nboxes.get(\"\")\n";
