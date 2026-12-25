@@ -39,8 +39,12 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
         let mut tests = SCRIPTS.iter().filter(|script| is_test(script));
         tests.any(|script| has_script(root, dir, script))
     };
-    // Such a journey opens an app that it does not name.
-    if played.difference(&picked).any(has_test) {
+    // A journey can open an app that it does not name.
+    let is_journey = |dir: &String| {
+        let named = [dir.as_str(), ONE_PACKAGE];
+        !picked.contains(dir) || named.iter().any(|dir| names_playwright(root, dir))
+    };
+    if played.iter().any(|dir| has_test(dir) && is_journey(dir)) {
         built.extend(all);
     }
     let bun = &options.tools.bun.path()?;
