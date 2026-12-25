@@ -1873,6 +1873,224 @@ fn a_rename_that_changes_what_the_code_does_owes_a_dart_test() -> Fine {
     Ok(())
 }
 
+/// Changes `lib/a.dart` in a project whose other Dart file is `lib/b.dart`, and runs no line of either.
+fn owes_after(name: &str, (old, new): (&str, &str), beside: &str) -> Result<bool, Box<dyn Error>> {
+    let files = [
+        ("pubspec.yaml", "name: own\n"),
+        ("lib/a.dart", old),
+        ("lib/b.dart", beside),
+        ("test/a_test.dart", TEST),
+    ];
+    let project = Project::new(&format!("dart-name-{name}"), &files, &[])?;
+    write(&project.root, "lib/a.dart", new)?;
+    let lines = (1..=new.lines().count()).map(|line| format!("DA:{line},0\n"));
+    let lcov = format!(
+        "SF:lib/a.dart\n{}end_of_record\n",
+        lines.collect::<String>()
+    );
+    project.tests("project", "test/a_test.dart", true, &lcov)?;
+    let mut program = project.program()?;
+    let records = project.root.with_file_name("records");
+    program.args(["verify", "--base", &project.base, "--records"]);
+    let out = program.arg(records).output()?;
+    let said = text(&out)?;
+    let is_owed = said.contains("lib/a.dart:");
+    assert_eq!(is_owed, !out.status.success(), "{name}: {said}");
+    Ok(is_owed)
+}
+
+/// Each name with the old and the new text of a file, and the text of the file beside it.
+type Renaming = (&'static str, (&'static str, &'static str), &'static str);
+
+fn check_renames(cases: &[Renaming], is_owed: bool) -> Fine {
+    let mut wrong = Vec::new();
+    for (name, texts, beside) in cases {
+        if owes_after(name, *texts, beside)? != is_owed {
+            wrong.push(*name);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+    Ok(())
+}
+
+#[test]
+fn a_rename_that_leaves_the_old_name_to_another_declaration_owes_a_dart_test() -> Fine {
+    let cases: &[Renaming] = &[
+        (
+            "parameter",
+            (
+                "const rate = 5;\nint f(int rate) => rate * 2;\n",
+                "const rate = 5;\nint f(int own) => rate * 2;\n",
+            ),
+            "",
+        ),
+        (
+            "local",
+            (
+                "const rate = 5;\nint f(int by) {\n  final rate = by;\n  print(by);\n  return rate;\n}\n",
+                "const rate = 5;\nint f(int by) {\n  final own = by;\n  print(by);\n  return rate;\n}\n",
+            ),
+            "",
+        ),
+        (
+            "forgotten",
+            (
+                "const rate = 5;\nint f(int by) {\n  final rate = by;\n  print(rate);\n  return rate;\n}\n",
+                "const rate = 5;\nint f(int by) {\n  final own = by;\n  print(own);\n  return rate;\n}\n",
+            ),
+            "",
+        ),
+        (
+            "hidden-field",
+            (
+                "import 'b.dart';\n\nclass B extends A {\n  int size = 2;\n  int area() => size;\n}\n",
+                "import 'b.dart';\n\nclass B extends A {\n  int own = 2;\n  int area() => size;\n}\n",
+            ),
+            "class A {\n  int size = 1;\n}\n",
+        ),
+        (
+            "own-field",
+            (
+                "import 'b.dart';\n\nclass B extends A {\n  int size = 2;\n  int area() => this.size;\n}\n",
+                "import 'b.dart';\n\nclass B extends A {\n  int own = 2;\n  int area() => this.size;\n}\n",
+            ),
+            "class A {\n  int size = 1;\n}\n",
+        ),
+        (
+            "child",
+            (
+                "class A {\n  int size() => 1;\n}\n\nint f(A a) => a.size();\n",
+                "class A {\n  int own() => 1;\n}\n\nint f(A a) => a.own();\n",
+            ),
+            "import 'a.dart';\n\nclass B extends A {\n  int size() => 2;\n}\n",
+        ),
+        (
+            "other-file",
+            (
+                "class A {\n  int size() => 1;\n}\n",
+                "class A {\n  int own() => 1;\n}\n",
+            ),
+            "import 'a.dart';\nimport 'package:c/c.dart';\n\nclass B extends A {\n  int f() => size();\n}\n",
+        ),
+    ];
+    check_renames(cases, true)
+}
+
+#[test]
+fn a_new_name_for_what_other_code_calls_unseen_owes_a_dart_test() -> Fine {
+    let cases: &[Renaming] = &[
+        (
+            "json",
+            (
+                "class A {\n  Map toJson() => {};\n}\n",
+                "class A {\n  Map asMap() => {};\n}\n",
+            ),
+            "",
+        ),
+        (
+            "text",
+            (
+                "class A {\n  String toString() => 'a';\n}\n",
+                "class A {\n  String asText() => 'a';\n}\n",
+            ),
+            "",
+        ),
+        (
+            "main",
+            ("void main() => print(1);\n", "void start() => print(1);\n"),
+            "",
+        ),
+        (
+            "parent",
+            (
+                "class A extends m.State<B> {\n  void begin() => print(1);\n}\n",
+                "class A extends m.State<B> {\n  void dispose() => print(1);\n}\n",
+            ),
+            "",
+        ),
+        (
+            "far-parent",
+            (
+                "class A extends Own {\n  void begin() => print(1);\n}\n",
+                "class A extends Own {\n  void dispose() => print(1);\n}\n",
+            ),
+            "abstract class Own with ChangeNotifier {}\n",
+        ),
+        (
+            "column",
+            (
+                "class Users extends Table {\n  IntColumn get age => integer()();\n}\n",
+                "class Users extends Table {\n  IntColumn get years => integer()();\n}\n",
+            ),
+            "",
+        ),
+        (
+            "extension",
+            (
+                "extension X on String {\n  bool get isBlank => true;\n}\n\nbool f(String a) => a.isBlank;\n",
+                "extension X on String {\n  bool get isEmpty => true;\n}\n\nbool f(String a) => a.isEmpty;\n",
+            ),
+            "",
+        ),
+        (
+            "pattern",
+            (
+                "double f(Size a) {\n  final Size(:width) = a;\n  return width;\n}\n",
+                "double f(Size a) {\n  final Size(:height) = a;\n  return height;\n}\n",
+            ),
+            "",
+        ),
+    ];
+    check_renames(cases, true)
+}
+
+#[test]
+fn a_whole_rename_owes_no_dart_test_when_the_old_name_lives_on_elsewhere() -> Fine {
+    let cases: &[Renaming] = &[
+        (
+            "own-parameter",
+            (
+                "int f(int rate) => rate * 2;\nint g(int rate) => rate * 3;\n",
+                "int f(int own) => own * 2;\nint g(int rate) => rate * 3;\n",
+            ),
+            "",
+        ),
+        (
+            "field",
+            (
+                "class A extends Base {\n  final int _size = 1;\n  int size() => _size;\n}\n",
+                "class A extends Base {\n  final int _own = 1;\n  int size() => _own;\n}\n",
+            ),
+            "abstract class Base {}\n\nclass C extends Far {\n  final int _size = 2;\n  int f() => _size;\n}\n",
+        ),
+        (
+            "member",
+            (
+                "class A extends Base {\n  int size() => 1;\n}\n\nint f(A a) => a.size();\n",
+                "class A extends Base {\n  int own() => 1;\n}\n\nint f(A a) => a.own();\n",
+            ),
+            "abstract class Base {}\n\nint g(int size) => size + 1;\n",
+        ),
+        (
+            "override",
+            (
+                "class A extends Far {\n  @override\n  int f(int by) {\n    final rate = by;\n    return rate;\n  }\n}\n",
+                "class A extends Far {\n  @override\n  int f(int to) {\n    final own = to;\n    return own;\n  }\n}\n",
+            ),
+            "",
+        ),
+        (
+            "static",
+            (
+                "class A extends Far {\n  static int size() => 1;\n}\n\nint f() => A.size();\n",
+                "class A extends Far {\n  static int own() => 1;\n}\n\nint f() => A.own();\n",
+            ),
+            "",
+        ),
+    ];
+    check_renames(cases, false)
+}
+
 /// `feed` holds tests that read files of the web package, of a folder with no package and of another Dart package.
 const READING: Named = &[
     ("web/package.json", "{\"name\":\"web\"}\n"),
