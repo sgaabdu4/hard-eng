@@ -451,7 +451,9 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 ## Plan limits
 
-- Only JavaScript and TypeScript tests of the pinned Bun and Dart tests can be named. A test file of another language or another runner is refused by name.
+- Only JavaScript and TypeScript tests of the pinned Bun, Dart tests and Python tests that pytest starts can be named. A test file of another language or another runner is refused by name.
+- Both runs of a Python test use the packages that are installed now, not the ones of the old lock. When the old code needs another version, its test stops on an error, and the row is not proved. A test function that a class takes from another file, or whose name a loop makes, cannot be named.
+- A Python test fails by its check when an `assert`, `pytest.fail` or a `pytest.raises` that saw no error ends it, also when the `assert` stands in the code of the product.
 - A Dart test file ends in `_test.dart` and stands below a folder `test` or `integration_test`. One below `integration_test/` needs a device, so no command runs it. A title in three quotes, in a raw text or of two joined texts is not found.
 - The Dart parser knows less than Dart does, and a part that it does not know does not stop the reading of the file. A test inside such a part can be told as not there.
 - A Dart project that ignores its `pubspec.lock` gets the present one in both checkouts, or none when it has none. The old code can then run with other packages than it had, and a new lock alone does not take the stored result back. The same is true for a new version of the Dart SDK.

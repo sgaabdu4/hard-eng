@@ -16,6 +16,9 @@ FOUND = {}
 FILES = set()
 # The file, the first line and the name of each test function that pytest found.
 CASES = set()
+# The classes and the name of each collected test, by its ID, and the ends of all cases of one test function.
+NAMES = {}
+ENDS = {}
 
 
 # Classes that look like tests, by file and name.
@@ -175,6 +178,9 @@ def is_named(name):
 
 
 def pytest_itemcollected(item):
+    kinds = getattr(item, "cls", None)
+    groups = tuple(kinds.__qualname__.split(".")) if kinds else ()
+    NAMES[item.nodeid] = (str(item.path), groups, getattr(item, "originalname", None) or item.name)
     place = FOUND[item.nodeid] = place_of(item)
     CASES.add((place["file"], place["line"], case_of(item).partition("::")[2]))
     FILES.add(str(item.path))
@@ -205,7 +211,37 @@ def pytest_collectreport(report):
         )
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(call):
+    outcome = yield
+    outcome.get_result().hard_eng_end = kind_of(call)
+
+
+def kind_of(call):
+    """How a failed phase ended: by a check of the test, by a time limit or by another error."""
+    error = getattr(call.excinfo, "value", None)
+    if call.when != "call":
+        return "error"
+    if isinstance(error, pytest.fail.Exception):
+        said = str(error)
+        return "time" if said.startswith("Timeout") or said == "does not end" else "check"
+    return "check" if isinstance(error, AssertionError) else "error"
+
+
+def end_of(report):
+    if report.failed:
+        return getattr(report, "hard_eng_end", "error")
+    if report.skipped or hasattr(report, "wasxfail"):
+        return "skipped"
+    if not report.passed:
+        return "error"
+    return "passed" if report.when == "call" else None
+
+
 def pytest_runtest_logreport(report):
+    end = end_of(report)
+    if end and report.nodeid in NAMES:
+        ENDS.setdefault(NAMES[report.nodeid], set()).add(end)
     if report.when == "call" or not report.passed:
         FOUND.pop(report.nodeid, None)
     place = WANTED.get(report.nodeid) or {"file": report.location[0], "line": (report.location[1] or 0) + 1}
@@ -238,6 +274,10 @@ def pytest_sessionfinish(session, exitstatus):
     told = {**SEEN, "files": sorted(FILES), "left_out": [left(place) for place in FOUND.values()] + unused()}
     # A class of another run can be made of one that this run leaves out.
     told["cases"] = sorted(CASES)
+    told["ends"] = [
+        {"file": file, "groups": groups, "name": name, "ends": sorted(ends)}
+        for (file, groups, name), ends in ENDS.items()
+    ]
     told["used"] = sorted({name_of(one) for one in USED if is_named(one.__name__)})
     path = Path(os.environ["HARD_ENG_PYTEST_REPORT"])
     path.write_text(json.dumps({**told, "exit": int(exitstatus)}), encoding="utf-8")

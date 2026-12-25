@@ -1,4 +1,5 @@
 mod removed;
+pub(crate) mod replay;
 
 use super::python::{
     MANIFEST, imported_from_root, is_source, lowest, module_of, projects, takes_from_root,
@@ -722,6 +723,7 @@ fn read(
     found.left_out.retain(|one| !is_used(one));
     if let Some(raw) = raw.as_object_mut() {
         raw.remove("cases");
+        raw.remove("ends");
     }
     let ended = output.status.code();
     if ended != Some(found.exit) || !matches!(found.exit, 0..=2 | 5) {
