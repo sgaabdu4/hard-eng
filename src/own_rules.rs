@@ -1,6 +1,7 @@
 use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
+use crate::file_length;
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
@@ -168,6 +169,9 @@ pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
     // A lost file of the pin is a finding too.
     ruled(root, changes).next().is_some()
         || changes.iter().any(|change| pin_files::is_one(&change.path))
+        || changes
+            .iter()
+            .any(|change| !change.deleted && file_length::is_sized(root, &change.path))
         || local_backend::reads(changes)
 }
 
@@ -738,6 +742,9 @@ fn reformat(
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let engine = Engine::embedded_for(languages(run.root, run.changes)).map_err(CheckError)?;
     let mut judged = Judged::default();
+    for (path, line) in file_length::findings(run.root, run.base, run.changes, run.reformatted)? {
+        judged.block(&path, line, file_length::RULE);
+    }
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
     let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;

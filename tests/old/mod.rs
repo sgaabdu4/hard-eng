@@ -1353,7 +1353,7 @@ fn five_thousand_findings_are_counted_and_twenty_are_told() -> Fine {
         "{}",
         said.text
     );
-    assert!(said.has("and 4980 more"), "{}", said.text);
+    assert!(said.has("and 4981 more"), "{}", said.text);
     let told = said.text.lines().filter(|line| line.ends_with(WAITS));
     assert_eq!(told.count(), 20, "{}", said.text);
     let again = old(&repo, &["--base", &base])?;
