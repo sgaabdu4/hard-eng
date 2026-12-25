@@ -266,6 +266,137 @@ fn a_widened_pick_gives_every_unit() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+const BASE_SETTINGS: &str = "tsconfig.base.json";
+const ONE_SETTINGS: &str = "packages/app-one/tsconfig.json";
+const LISTED: &str = r#"// shared settings
+{ "compilerOptions": { "paths": { "@two/*": ["./packages/app-two/src/*"], "@shared/*": ["./packages/shared/src/*"] }, }, }
+"#;
+const REFERRED: &str =
+    r#"{ "references": [{ "path": "./packages/app-two" }, { "path": "./packages/shared" }] }"#;
+const USES: (&str, &str) = (
+    "packages/app-one/src/user.ts",
+    "export { step } from \"@two/counter\";\n",
+);
+
+fn reached_after(name: &str, files: &[(&str, &str)]) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut repo = repo(name, false)?;
+    for (path, body) in files {
+        let path = repo.root.join(path);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, body)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "settings"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(
+        "packages/app-two/src/counter.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    reached(&repo)
+}
+
+#[test]
+fn a_settings_file_that_only_lists_the_packages_makes_no_dependency() -> Result<(), Box<dyn Error>>
+{
+    let own = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "paths": { "@two/*": ["../app-two/src/*"] } }, "include": ["src"] }"#;
+    for (name, file, body) in [
+        ("units-root-paths", BASE_SETTINGS, LISTED),
+        ("units-root-references", BASE_SETTINGS, REFERRED),
+        ("units-own-unused", ONE_SETTINGS, own),
+    ] {
+        let found = reached_after(name, &[(file, body)])?;
+        assert_eq!(found, set(&["app-two"]), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_that_uses_what_its_settings_name_is_reached() -> Result<(), Box<dyn Error>> {
+    let extends = |base: &str| format!("{{ \"extends\": {base}, \"include\": [\"src\"] }}");
+    let own = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "paths": { "@two/*": ["../app-two/src/*"] } }, "include": ["src"] }"#;
+    let any = r#"{ "extends": "../../tsconfig.base.json", "compilerOptions": { "paths": { "*": ["../app-two/src/*"] } }, "include": ["src"] }"#;
+    let referred = r#"{ "extends": "../../tsconfig.base.json", "references": [{ "path": "../app-two" }], "include": ["src"] }"#;
+    let installed = extends("[\"@acme/strict/tsconfig.json\", \"../../tsconfig.base.json\"]");
+    let by_name = extends("\"@fixture/consumer/base.json\"");
+    let member = r#"{ "compilerOptions": { "paths": { "@two/*": ["../app-two/src/*"] } } }"#;
+    let vue = (
+        "packages/app-one/src/view.vue",
+        "<script setup>\nimport { step } from \"@two/counter\";\n</script>\n",
+    );
+    let relative = (
+        "packages/app-one/src/user.ts",
+        "export { step } from \"../../app-two/src/counter\";\n",
+    );
+    let changed = ("tsconfig.base.json", "{ \"compilerOptions\": {} }\n");
+    let runtime = r#"{ "compilerOptions": { "jsxImportSource": "@two", "paths": { "@two/*": ["./packages/app-two/src/*"] } } }"#;
+    let source = r#"{ "compilerOptions": { "jsxImportSource": "@two" } }"#;
+    let pragma = (
+        "packages/app-one/src/view.tsx",
+        "/** @jsxImportSource @two */\nexport const view = <b />;\n",
+    );
+    let sheet = |path, body| vec![(BASE_SETTINGS, LISTED), (path, body)];
+    for (name, files) in [
+        ("units-jsx-settings", vec![(BASE_SETTINGS, runtime)]),
+        (
+            "units-jsx-own-paths",
+            vec![(BASE_SETTINGS, source), (ONE_SETTINGS, own)],
+        ),
+        ("units-jsx-comment", vec![(BASE_SETTINGS, LISTED), pragma]),
+        (
+            "units-css-bare",
+            sheet(
+                "packages/app-one/src/a.css",
+                "a { background: url(@two/a.png) }\n",
+            ),
+        ),
+        (
+            "units-scss-tilde",
+            sheet("packages/app-one/src/a.scss", "@use '~@two/theme';\n"),
+        ),
+        (
+            "units-sass",
+            sheet("packages/app-one/src/a.sass", "@use \"@two/theme\"\n"),
+        ),
+        (
+            "units-pcss",
+            sheet(
+                "packages/app-one/src/a.pcss",
+                "@import \"@two/theme.css\";\n",
+            ),
+        ),
+        (
+            "units-styl",
+            sheet("packages/app-one/src/a.styl", "@import @two/theme\n"),
+        ),
+        ("units-used", vec![(BASE_SETTINGS, LISTED), USES]),
+        ("units-used-vue", vec![(BASE_SETTINGS, LISTED), vue]),
+        (
+            "units-used-list",
+            vec![(BASE_SETTINGS, LISTED), (ONE_SETTINGS, &installed), USES],
+        ),
+        (
+            "units-used-member",
+            vec![
+                ("packages/consumer/tsconfig.base.json", member),
+                (ONE_SETTINGS, &by_name),
+                USES,
+            ],
+        ),
+        ("units-used-own", vec![(ONE_SETTINGS, own), USES]),
+        ("units-any-name", vec![(ONE_SETTINGS, any)]),
+        ("units-referred", vec![(ONE_SETTINGS, referred)]),
+        ("units-relative", vec![(BASE_SETTINGS, LISTED), relative]),
+    ] {
+        let found = reached_after(name, &files)?;
+        assert_eq!(found, set(&["app-one", "app-two"]), "{name}");
+    }
+    let mut repo = repo("units-root-changed", false)?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::write(repo.root.join(changed.0), changed.1)?;
+    assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
+    Ok(())
+}
+
 #[test]
 fn a_project_file_that_is_missing_or_wrong_is_refused() -> Result<(), Box<dyn Error>> {
     let repo = repo("units-bad-file", false)?;
