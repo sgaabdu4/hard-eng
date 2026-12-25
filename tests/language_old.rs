@@ -400,6 +400,9 @@ fn a_check_and_a_turn_end_change_no_file_of_the_project_and_no_time() -> Tested 
         &["symbolic-ref", "refs/remotes/origin/HEAD", main],
     )?;
     let before = held(&repo.root)?;
+    // The types are judged here with no limit, so that a busy machine does not end the turn end below at its ten seconds.
+    has(&said(&repo, "check", 1)?, &["pkg/far.py:3 bad-assignment"]);
+    assert_eq!(held(&repo.root)?, before, "check with a finding");
     let mut child = command::program()?
         .arg("hook")
         .current_dir(&repo.root)

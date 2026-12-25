@@ -193,9 +193,12 @@
     const put = (map, key, edge) => (map.get(key) ?? map.set(key, []).get(key)).push(edge);
     // Only an edge at the height of the item can be near it, so that a long column of boxes stays cheap.
     const BAND = 200;
+    // A transform can make a box so high that its bands would fill the memory.
+    const MOST_BANDS = 50000;
+    const bandOf = (height) => Math.min(MOST_BANDS, Math.max(-MOST_BANDS, Math.floor(height / BAND)));
     const bandsOf = ({ top, bottom }) => {
-      const first = Math.floor(top / BAND);
-      return Array.from({ length: Math.floor(bottom / BAND) - first + 1 }, (_, at) => first + at);
+      const first = bandOf(top);
+      return Array.from({ length: bandOf(bottom) - first + 1 }, (_, at) => first + at);
     };
     for (const edge of edges()) {
       put(owned, edge.owner, edge);
