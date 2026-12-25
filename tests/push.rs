@@ -777,6 +777,75 @@ fn a_commit_that_names_claude_passes_when_it_landed_or_only_tells_of_the_rule_or
 }
 
 #[test]
+fn a_change_of_the_base_branch_with_no_pull_request_is_refused() -> Fine {
+    const WORDS: &str = "main: refused, this changes the base branch with no pull request";
+    let mut project = plain("push-to-the-base")?;
+    project.compiled_rules()?;
+    let held = project.publish_main()?;
+    let new = project.commit("README.md", "# Shop\n\nSells bread.\n")?;
+    let line = |commit: &str, name: &str| format!("HEAD {commit} refs/heads/{name} {held}\n");
+    has(&project.push_lines(&line(&new, "main"))?, false, &[WORDS]);
+    let both = line(&new, "feature") + &line(&new, "main");
+    has(&project.push_lines(&both)?, false, &[WORDS]);
+    has(&project.push_lines(&line(&new, "feature"))?, true, &[]);
+    has(
+        &project.push_lines(&line(NONE, "main"))?,
+        false,
+        &["main: refused, this deletes the base branch"],
+    );
+    has(&project.push_lines(&line(NONE, "feature"))?, true, &[]);
+    let by_address = ["push", "../origin.git", "../origin.git"];
+    let out = project.push_with(&by_address, &line(&new, "main"))?;
+    has(&out, false, &[WORDS]);
+
+    write(
+        &project.root,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"base_branch\": \"develop\"}\n",
+    )?;
+    project.commit_all("settings")?;
+    git(
+        &project.root,
+        &["push", "-q", "origin", "HEAD:main", "HEAD:develop"],
+    )?;
+    let new = project.commit("README.md", "# Shop\n\nSells milk.\n")?;
+    let out = project.push_lines(&line(&new, "develop"))?;
+    has(
+        &out,
+        false,
+        &["develop: refused, this changes the base branch"],
+    );
+    let out = project.push_lines(&line(&new, "main"))?;
+    has(&out, true, &["main: pass"]);
+    Ok(())
+}
+
+#[test]
+fn a_forced_push_that_takes_a_landed_commit_away_is_stopped_by_the_hook_of_git() -> Fine {
+    let mut project = plain("push-forced-to-the-base")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    has(&project.install()?, true, &[]);
+    let landed = git(&project.root, &["rev-parse", "origin/main"])?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    git(
+        &project.root,
+        &["commit", "-q", "--amend", "-m", "Another base"],
+    )?;
+    let out = project.git_push(
+        &["push", "--force", "origin", "main"],
+        program_on_path()?.as_str(),
+    )?;
+    has(
+        &out,
+        false,
+        &["this changes the base branch with no pull request"],
+    );
+    assert_eq!(project.remote_branch("main")?, landed);
+    Ok(())
+}
+
+#[test]
 fn an_empty_remote_is_judged_against_the_empty_tree() -> Fine {
     let project = plain("push-empty-remote")?;
     let refused = project.push("main")?;
