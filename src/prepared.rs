@@ -315,7 +315,12 @@ pub(crate) fn lend_python(root: &Path, checkout: &Path) -> Result<bool, CheckErr
         // The digest refuses a link that leads out of the checkout.
         copy_folder(&from, &to)?;
         // The checkout can lack the line that ignores the folder.
-        std::fs::write(to.join(".gitignore"), "*\n").map_err(work::io)?;
+        let ignore = to.join(".gitignore");
+        // The copy can hold a link there, and a write would go through it.
+        if ignore.symlink_metadata().is_ok() {
+            std::fs::remove_file(&ignore).map_err(work::io)?;
+        }
+        std::fs::write(ignore, "*\n").map_err(work::io)?;
         has_one = true;
     }
     Ok(has_one)
