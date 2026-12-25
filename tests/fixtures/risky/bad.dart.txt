@@ -16,6 +16,8 @@ Future<void> open(HttpClient client, String name) async {
   client.badCertificateCallback = (cert, host, port) { return true; }; // dart-accept-invalid-certificate
   await SecureSocket.connect('shop.example', 443, onBadCertificate: (cert) => true); // dart-accept-invalid-certificate
   await SecureSocket.connect('shop.example', 443, onBadCertificate: (cert) { return true; }); // dart-accept-invalid-certificate
+  client.badCertificateCallback = (cert, host, port) { print(host); return true; }; // dart-accept-invalid-certificate
+  config.onBadCertificate = (_) => true; // dart-accept-invalid-certificate
   await Process.run('ls $name', [], runInShell: true); // dart-shell-process
   Process.runSync('ls', [name], runInShell: true); // dart-shell-process
   await Process.start('ls', [name], runInShell: true, workingDirectory: '/'); // dart-shell-process
