@@ -218,49 +218,122 @@ fn bindings(
 /// The one module that exports each name since the change.
 pub(super) type Arrived = BTreeMap<String, String>;
 
-/// The exported names that the module declares. An index only passes on those of other modules.
-fn own_names(file: &str, source: &str) -> Option<Names> {
+/// Each name that a module exports. With a module of the project and the name there when it only passes the name on.
+type Given = BTreeMap<String, Option<(String, String)>>;
+
+fn given(files: &Paths, file: &str, source: &str) -> Option<Given> {
     let tree = parsed(file, source).ok()?;
-    let imported = links(&Paths::new(), file, source);
-    let mut names = Names::new();
+    let imported = links(files, file, source);
+    let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default().to_owned();
+    let mut found = Given::new();
     let root = tree.root_node();
     let mut cursor = root.walk();
     for statement in root.named_children(&mut cursor) {
-        let is_own = statement.child_by_field_name("source").is_none();
-        if is_own && statement.kind() == "export_statement" {
-            exported(source, statement, &mut names)?;
+        if statement.kind() != "export_statement" {
+            continue;
+        }
+        let mut names = Names::new();
+        exported(source, statement, &mut names)?;
+        found.extend(names.into_iter().map(|name| (name, None)));
+        let from = statement
+            .child_by_field_name("source")
+            .and_then(|node| literal(node, source))
+            .map(|spec| module_of(files, file, spec));
+        let mut inner = statement.walk();
+        let clause = statement
+            .named_children(&mut inner)
+            .find(|part| part.kind() == "export_clause");
+        let mut inner = statement.walk();
+        for one in clause
+            .into_iter()
+            .flat_map(|clause| clause.named_children(&mut inner).collect::<Vec<_>>())
+        {
+            let Some(local) = one.child_by_field_name("name") else {
+                continue;
+            };
+            let name = text(one.child_by_field_name("alias").unwrap_or(local));
+            let origin = match &from {
+                Some(module) => Some((module.clone(), text(local))),
+                None => imported.get(&text(local)).cloned(),
+            };
+            found.insert(name, origin);
         }
     }
-    names.retain(|name| !imported.contains_key(name));
-    Some(names)
+    Some(found)
 }
 
-/// The names that a changed module exports and did not at the base. A name that two modules got leads nowhere.
+/// The names that a changed module exports and did not at the base, and those that it passed on at the base and no
+/// longer does. A name that leads to two modules leads nowhere, but an index and the module behind it are one.
 pub(super) fn arrived<'f>(
-    files: impl Iterator<Item = &'f str>,
+    files: &Paths,
+    changed: impl Iterator<Item = &'f str>,
     before: &dyn Fn(&str) -> Option<String>,
     now: &dyn Fn(&str) -> Option<String>,
 ) -> Arrived {
-    let mut found: BTreeMap<String, Paths> = BTreeMap::new();
-    for file in files.filter(|file| is_code(file)) {
-        let names = |text: Option<String>| own_names(file, &text?);
+    let mut found: BTreeMap<String, Given> = BTreeMap::new();
+    let mut passed = BTreeMap::new();
+    for file in changed.filter(|file| is_code(file)) {
+        let names = |text: Option<String>| text.and_then(|text| given(files, file, &text));
         let old = names(before(file)).unwrap_or_default();
-        for name in names(now(file)).unwrap_or_default().difference(&old) {
-            found
-                .entry(name.clone())
-                .or_default()
-                .insert(file.to_owned());
+        let new = names(now(file)).unwrap_or_default();
+        for (name, origin) in &old {
+            if let (false, Some((module, there))) = (new.contains_key(name), origin)
+                && name == there
+            {
+                passed.insert(name.clone(), module.clone());
+            }
+        }
+        for (name, origin) in new {
+            if !old.contains_key(&name) {
+                found
+                    .entry(name)
+                    .or_default()
+                    .insert(file.to_owned(), origin);
+            }
         }
     }
-    let one = |(name, files): (String, Paths)| {
-        let is_one = files.len() == 1 && name != "default";
-        files
-            .into_iter()
-            .next()
-            .filter(|_| is_one)
-            .map(|file| (name, file))
+    let mut one: Arrived = found
+        .into_iter()
+        .filter_map(|(name, modules)| Some((name.clone(), first_of(files, now, &name, &modules)?)))
+        .collect();
+    for (name, module) in passed {
+        let is_there = now(&module)
+            .and_then(|text| given(files, &module, &text))
+            .is_some_and(|names| names.contains_key(&name));
+        if is_there {
+            one.entry(name).or_insert(module);
+        }
+    }
+    one.remove("default");
+    one
+}
+
+/// The module that the others take the name from, or the first one of those that pass on the same thing.
+fn first_of(
+    files: &Paths,
+    now: &dyn Fn(&str) -> Option<String>,
+    name: &str,
+    modules: &Given,
+) -> Option<String> {
+    let takes = |file: &String, origin: &Option<(String, String)>| {
+        let is_other = |(module, there): &(String, String)| {
+            there == name && module != file && modules.contains_key(module)
+        };
+        match origin {
+            Some(origin) => is_other(origin),
+            // `export const rate = inner`
+            None => now(file).is_some_and(|text| links(files, file, &text).values().any(is_other)),
+        }
     };
-    found.into_iter().filter_map(one).collect()
+    let mut left = modules.iter().filter(|(file, origin)| !takes(file, origin));
+    let (first, origin) = left.next()?;
+    left.all(|(_, other)| origin.is_some() && other == origin)
+        .then(|| first.clone())
+}
+
+fn module_of(files: &Paths, file: &str, spec: &str) -> String {
+    let module = meant(files, file, spec).and_then(|all| all.into_iter().next());
+    module.unwrap_or_else(|| spec.to_owned())
 }
 
 /// The module and the name there of each imported name. A module of the project is its path.
@@ -276,8 +349,7 @@ pub(super) fn links(files: &Paths, file: &str, source: &str) -> BTreeMap<String,
         let Some((spec, Some(clause))) = value_import(source, statement) else {
             continue;
         };
-        let module = meant(files, file, spec).and_then(|all| all.into_iter().next());
-        let module = module.unwrap_or_else(|| spec.to_owned());
+        let module = module_of(files, file, spec);
         walk(clause, |node| {
             let (local, name) = match node.kind() {
                 "import_specifier" => {

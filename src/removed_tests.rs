@@ -205,6 +205,8 @@ struct Judge<'a> {
     broken: Vec<String>,
     unloaded: Vec<String>,
     left: usize,
+    /// The time of the first tests that did not catch a fault. All others were asked too then.
+    asked_twice: Duration,
 }
 
 /// Removed cases of one file that fail against the new code, with the lines that they ran there.
@@ -252,7 +254,7 @@ impl<'a> Judge<'a> {
             String::from_utf8(bytes).ok()
         };
         let code = changed.filter(|file| !support.contains(*file));
-        let arrived = gone::arrived(code, &before, &|file| bench.text(file));
+        let arrived = gone::arrived(bench.files(), code, &before, &|file| bench.text(file));
         Ok(Judge {
             loaded,
             bench,
@@ -270,6 +272,7 @@ impl<'a> Judge<'a> {
             broken: Vec::new(),
             unloaded: Vec::new(),
             left: 0,
+            asked_twice: Duration::ZERO,
         })
     }
 
@@ -559,7 +562,12 @@ impl<'a> Judge<'a> {
         let Some(clean) = self.clean.get(&near) else {
             return Ok(false);
         };
-        Ok(self.bench.planted(file, fault, &near, clean)?.0 == Verdict::Killed)
+        let started = Instant::now();
+        let is_caught = self.bench.planted(file, fault, &near, clean)?.0 == Verdict::Killed;
+        if !is_caught {
+            self.asked_twice += started.elapsed();
+        }
+        Ok(is_caught)
     }
 
     /// What the tests that stay say about a fault. Those in the files of `near` come first, because the others can be all tests of the project.
@@ -797,8 +805,10 @@ impl<'a> Judge<'a> {
             Err(why) => return Ok(Some(why)),
         };
         let started = Instant::now();
+        self.asked_twice = Duration::ZERO;
         for (number, (file, fault, case)) in caught.into_iter().enumerate() {
-            if number > 0 && started.elapsed() > ROUND {
+            let limit = ROUND + self.asked_twice.min(ROUND);
+            if number > 0 && started.elapsed() > limit {
                 self.left += 1;
                 continue;
             }
