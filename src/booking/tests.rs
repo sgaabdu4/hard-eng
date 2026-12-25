@@ -103,8 +103,8 @@ fn schedule(dir: PathBuf) -> Scheduler {
 #[test]
 fn damaged_table_and_reused_pid_keep_only_the_live_reservations() -> Test {
     let s = schedule(temp());
-    let first = s.acquire("one", jobs::TEST)?;
-    let other = s.acquire("two", jobs::TEST)?;
+    let first = s.acquire("one", jobs::TEST, false)?;
+    let other = s.acquire("two", jobs::TEST, false)?;
     s.update(|t| {
         assert_eq!(t.leases.len(), 2);
         let old = t
@@ -116,8 +116,8 @@ fn damaged_table_and_reused_pid_keep_only_the_live_reservations() -> Test {
     })?;
     fs::write(s.dir.join("table.json"), b"{")?;
     fs::write(s.dir.join("writing"), b"half written")?;
-    let second = s.acquire("one", jobs::TEST)?;
-    let third = s.acquire("two", jobs::TEST)?;
+    let second = s.acquire("one", jobs::TEST, false)?;
+    let third = s.acquire("two", jobs::TEST, false)?;
     s.update(|t| {
         assert!(!t.leases.contains_key(&first.id));
         assert!(t.leases.contains_key(&other.id));
@@ -157,19 +157,21 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
             })
         },
     };
-    for (job, workers) in [
-        (jobs::TEST, 2),
-        (jobs::PY_TEST, 2),
-        (jobs::DART_TEST, 2),
-        (jobs::LINT, 1),
-        (jobs::COVERED, 1),
+    for (job, guesses, workers) in [
+        (jobs::TEST, true, 2),
+        (jobs::DART_TEST, true, 2),
+        // An install books under the name of the tests too, and is never measured as one.
+        (jobs::PY_TEST, false, 1),
     ] {
-        let first = s.acquire("one", job)?;
+        let first = s.acquire("one", job, guesses)?;
         assert_eq!(first.workers, workers, "{job}");
+        if !guesses {
+            assert_eq!(first.booked, 512 * 1024);
+        }
         // The guess is booked, so another job sees the memory as taken.
         if job == jobs::TEST {
             assert_eq!(first.booked, 8 * 1024 * 1024 + 384 * 1024);
-            let beside = s.acquire("two", jobs::TEST)?;
+            let beside = s.acquire("two", jobs::TEST, false)?;
             assert_eq!((beside.workers, beside.booked), (1, 512 * 1024));
             beside.finish(Cost::default())?;
         }
@@ -197,7 +199,15 @@ fn a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker() {
         hard: hard * 1024 * 1024,
         cpus,
     };
-    let workers = |facts, used| first_run(facts, jobs::TEST, used).1;
+    let workers = |facts, used| {
+        let (cost, workers) = first_run(facts, true, used);
+        assert_eq!(
+            cost.worker > 0,
+            workers > 1,
+            "a guess is booked with its workers only"
+        );
+        workers
+    };
     // A small machine, one processor, and a machine where another job holds 1 GiB.
     assert_eq!(workers(gib(12, 4), 0), 1);
     assert_eq!(workers(gib(15, 1), 0), 1);
@@ -208,16 +218,23 @@ fn a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker() {
 }
 
 #[test]
+fn only_a_machine_that_is_new_for_each_run_guesses() {
+    let on = |ci: Option<&str>| guesses(ci.map(std::ffi::OsStr::new));
+    assert!(on(Some("true")) && on(Some("1")));
+    assert!(!on(None) && !on(Some("")) && !on(Some("false")) && !on(Some("0")));
+}
+
+#[test]
 fn part_runs_can_only_raise_an_existing_record() -> Test {
     let s = schedule(temp());
-    let mut part = s.acquire("one", jobs::TEST)?;
+    let mut part = s.acquire("one", jobs::TEST, false)?;
     part.partial();
     let cost = Cost {
         shared: 0,
         worker: 200_000,
     };
     part.finish(cost)?;
-    let full = s.acquire("one", jobs::TEST)?;
+    let full = s.acquire("one", jobs::TEST, false)?;
     assert_eq!(full.workers, 1);
     s.update(|table| {
         assert!(table.costs.is_empty());
@@ -227,10 +244,10 @@ fn part_runs_can_only_raise_an_existing_record() -> Test {
         shared: 1,
         worker: 50_000,
     })?;
-    let mut part = s.acquire("one", jobs::TEST)?;
+    let mut part = s.acquire("one", jobs::TEST, false)?;
     part.partial();
     part.finish(cost)?;
-    let last = s.acquire("one", jobs::TEST)?;
+    let last = s.acquire("one", jobs::TEST, false)?;
     s.update(|table| {
         let lease = &table.leases[&last.id];
         assert_eq!(lease.cost.worker, cost.worker);
@@ -246,7 +263,7 @@ fn part_runs_can_only_raise_an_existing_record() -> Test {
 #[test]
 fn a_live_overrun_changes_the_next_decision_before_the_job_finishes() -> Test {
     let s = schedule(temp());
-    let b = s.acquire("one", jobs::TEST)?;
+    let b = s.acquire("one", jobs::TEST, false)?;
     let mut held = 524_288;
     Booking::correct(&s, &b.id, 7_000_000, &mut held)?;
     let facts = (s.facts)()?;
@@ -257,7 +274,7 @@ fn a_live_overrun_changes_the_next_decision_before_the_job_finishes() -> Test {
         Ok(())
     })?;
     b.finish(Cost::default())?;
-    let second = s.acquire("two", jobs::TEST)?;
+    let second = s.acquire("two", jobs::TEST, false)?;
     second.finish(Cost::default())?;
     fs::remove_dir_all(s.dir)?;
     Ok(())
@@ -266,7 +283,7 @@ fn a_live_overrun_changes_the_next_decision_before_the_job_finishes() -> Test {
 #[test]
 fn first_run_measures_a_child_and_smaller_runs_keep_the_highest_peak() -> Test {
     let s = schedule(temp());
-    let first = s.acquire("one", jobs::TEST)?;
+    let first = s.acquire("one", jobs::TEST, false)?;
     assert_eq!(first.workers, 1);
     first.measure(|b| {
         let mut cmd = Command::new("python3");
@@ -278,12 +295,12 @@ fn first_run_measures_a_child_and_smaller_runs_keep_the_highest_peak() -> Test {
         assert!(output.status.success());
         Ok(())
     })?;
-    let next = s.acquire("one", jobs::TEST)?;
+    let next = s.acquire("one", jobs::TEST, false)?;
     assert_eq!(next.workers, 4);
     let peak = s.update(|table| Ok(table.leases[&next.id].cost.worker))?;
     assert!(peak >= 16 * 1024, "{peak}");
     next.finish(Cost::default())?;
-    let last = s.acquire("one", jobs::TEST)?;
+    let last = s.acquire("one", jobs::TEST, false)?;
     s.update(|table| {
         assert_eq!(table.leases[&last.id].cost.worker, peak);
         Ok(())
@@ -292,7 +309,7 @@ fn first_run_measures_a_child_and_smaller_runs_keep_the_highest_peak() -> Test {
         shared: 0,
         worker: 13 * 1024 * 1024,
     })?;
-    let Err(e) = s.acquire("one", jobs::TEST) else {
+    let Err(e) = s.acquire("one", jobs::TEST, false) else {
         return Err("accepted impossible job".into());
     };
     for word in ["refused", "13631488", "12582912"] {
@@ -310,7 +327,7 @@ fn two_processes_contend_and_an_orphan_keeps_the_winning_lease() -> Test {
         let s = schedule(path.into());
         let mut input = String::new();
         std::io::stdin().read_line(&mut input)?;
-        let booking = s.acquire("one", jobs::TEST)?;
+        let booking = s.acquire("one", jobs::TEST, false)?;
         let mut cmd = Command::new("sh");
         cmd.current_dir(&s.dir)
             .args(["-c", "(echo ready > started; cat < release) & wait"]);
@@ -426,7 +443,7 @@ fn interrupting_the_controller_reaps_the_tool_and_ends_the_lease() -> Test {
     const CHILD: &str = "BOOKING_INTERRUPT_DIR";
     if let Some(path) = std::env::var_os(CHILD) {
         let s = schedule(path.into());
-        let b = s.acquire("one", jobs::TEST)?;
+        let b = s.acquire("one", jobs::TEST, false)?;
         b.measure(|lease| {
             let mut cmd = Command::new("sh");
             cmd.current_dir(&s.dir)
@@ -468,7 +485,7 @@ fn interrupting_the_controller_reaps_the_tool_and_ends_the_lease() -> Test {
 #[test]
 fn the_spawning_thread_waits_while_other_workers_exit() -> Test {
     let s = schedule(temp());
-    let b = s.acquire("one", jobs::TEST)?;
+    let b = s.acquire("one", jobs::TEST, false)?;
     let mut cmd = Command::new("sh");
     cmd.current_dir(&s.dir).args([
         "-c",
@@ -510,7 +527,7 @@ fn the_spawning_thread_waits_while_other_workers_exit() -> Test {
 #[test]
 fn a_different_group_with_the_same_id_cannot_keep_a_finished_lease() -> Test {
     let s = schedule(temp());
-    let b = s.acquire("one", jobs::TEST)?;
+    let b = s.acquire("one", jobs::TEST, false)?;
     let mut tool = Command::new("cat")
         .process_group(0)
         .stdin(Stdio::piped())
@@ -560,7 +577,7 @@ fn a_nested_group_uses_the_lowest_parent_ceiling_or_system_ram() -> Test {
 #[test]
 fn the_time_before_a_booked_start_is_no_silence_of_the_tool() -> Test {
     let s = schedule(temp());
-    let mut booking = s.acquire("one", jobs::TEST)?;
+    let mut booking = s.acquire("one", jobs::TEST, false)?;
     booking.meter = limited(60, 2, 60).meter;
     let out = booking.measure(|lease| {
         std::thread::sleep(Duration::from_millis(1500));
