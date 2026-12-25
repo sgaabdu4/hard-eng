@@ -64,6 +64,13 @@ fn place_of(place: &str, files: &[String]) -> Option<(String, Option<u32>)> {
     Some((file.clone(), line))
 }
 
+/// Whether the tool read each file, and each cause that it named has its place.
+fn is_read(code: Option<i32>, said: &str, places: usize) -> bool {
+    let causes = said.lines().filter(|line| line.starts_with(CAUSE)).count();
+    matches!(code, Some(0 | 1)) && causes == 0
+        || code == Some(UNREAD) && causes > 0 && causes == places
+}
+
 fn found(
     run: &Run<'_>,
     tools: &Tools<'_, '_>,
@@ -78,10 +85,7 @@ fn found(
     };
     let findings = places(&said, files);
     let code = output.status.code();
-    let causes = said.lines().filter(|line| line.starts_with(CAUSE)).count();
-    let is_read = matches!(code, Some(0 | 1)) && causes == 0
-        || code == Some(UNREAD) && causes > 0 && causes == findings.len();
-    if is_read {
+    if is_read(code, &said, findings.len()) {
         return Ok(Ok((findings, said)));
     }
     let said = crate::check::escaped_output(said.as_bytes());
@@ -110,4 +114,19 @@ pub(super) fn judge(
         Ok(found.map(|(findings, _)| findings).unwrap_or_default())
     })?;
     Ok(told)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_read, places};
+
+    #[test]
+    fn a_cause_with_no_place_is_no_pass() {
+        let files = ["a.css".to_owned()];
+        let is_read = |code, said: &str| is_read(Some(code), said, places(said, &files).len());
+        let named = "error: Unexpected end\n    at a.css:3:1\n";
+        assert!(is_read(0, "") && is_read(1, "a.css\n") && is_read(2, named));
+        assert!(!is_read(2, &format!("{named}error: Out of memory\n")));
+        assert!(!is_read(2, "") && !is_read(1, named));
+    }
 }
