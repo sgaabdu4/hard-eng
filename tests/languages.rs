@@ -1001,6 +1001,10 @@ fn a_request_that_reaches_a_shell_or_a_database_command_is_a_finding() -> Tested
         ),
         ("await db.$queryRawUnsafe(name);", query),
         (
+            "res.json({ message: \"ok\", rows: await db.query(`SELECT a FROM t WHERE id = ${name}`) });",
+            query,
+        ),
+        (
             "process.env.NODE_TLS_REJECT_UNAUTHORIZED = \"0\";",
             "server.js:11 certificate-check-off",
         ),
@@ -1017,6 +1021,7 @@ fn a_request_that_reaches_a_shell_or_a_database_command_is_a_finding() -> Tested
         "await db.query(\"SELECT a FROM t WHERE id = $1\", [name]);",
         "await sql`SELECT a FROM t WHERE id = ${name}`;",
         "db.log(`Select one from ${name} of all`);",
+        "res.json({ error: `select one from ${name} failed`, code: 1 });",
         "db.note = /a(b)/.exec(req.url);",
         "process.env.NODE_TLS_REJECT_UNAUTHORIZED = \"1\";",
     ] {
