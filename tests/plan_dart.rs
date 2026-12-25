@@ -1,0 +1,326 @@
+//! `hard-eng plan` with Dart tests. A stand-in for the SDK writes the events that Dart 3.14.5 and Flutter 3.50.4 wrote.
+
+#[path = "command/mod.rs"]
+mod command;
+mod scratch;
+
+use scratch::scratch;
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const CRITERIA: &str = "features/total/criteria.json";
+const BROKEN: &str = "int sum(int a, int b) => a - b;\n";
+const FIXED: &str = "int sum(int a, int b) => a + b;\n";
+const TEST: &str = "import 'package:own/sum.dart';\nimport 'package:test/test.dart';\n\nvoid main() {\n  group('sum', () {\n    test('keeps the total', () {\n      expect(sum(2, 3), 5);\n    });\n  });\n}\n";
+const NAME: &str = "sum > keeps the total";
+
+/// It writes down each start. A test loads when each file that `lib/sum.dart` imports is there, fails by its check while
+/// the code holds `a - b`, and stops on an error while it holds `throw`.
+const SDK: &str = r#"#!/bin/sh
+lock=none; [ -f pubspec.lock ] && lock=$(cat pubspec.lock)
+printf '%s | %s\n' "$*" "$lock" >> "$HOME/starts"
+case "$*" in
+  *"pub get"*)
+    case "$*" in *--offline*) [ ! -e "$HOME/online" ] || exit 69;; esac
+    [ ! -e "$HOME/pub" ] || { cat "$HOME/pub" >&2; exit 65; }
+    mkdir -p .dart_tool; echo '{}' > .dart_tool/package_config.json
+    exit 0;;
+esac
+report=/dev/stdout
+for file in "$@"; do
+  case "$file" in --file-reporter=json:*) report=${file#--file-reporter=json:};; esac
+done
+say() { printf '%s\n' "$1" >> "$report"; }
+end() { say '{"testID":4,"result":"'"$1"'","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":4}'; say '{"success":'"$2"',"type":"done","time":5}'; exit "$3"; }
+say '{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":1,"type":"start","time":0}'
+say '{"suite":{"id":0,"platform":"vm","path":"'"$file"'"},"type":"suite","time":0}'
+say '{"count":1,"time":0,"type":"allSuites"}'
+for name in $(sed -n "s/^import '\(.*\)';/\1/p" lib/sum.dart); do
+  if [ ! -f "lib/$name" ]; then
+    say '{"test":{"id":4,"name":"loading '"$file"'","suiteID":0,"groupIDs":[],"line":null,"url":null},"type":"testStart","time":1}'
+    say '{"testID":4,"error":"Failed to load","stackTrace":"","isFailure":false,"type":"error","time":3}'
+    end error false 1
+  fi
+done
+say '{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","testCount":1,"line":null,"url":null},"type":"group","time":1}'
+say '{"group":{"id":3,"suiteID":0,"parentID":2,"name":"sum","testCount":1,"line":5,"url":null},"type":"group","time":1}'
+say '{"test":{"id":4,"name":"sum keeps the total","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+if grep -q "a - b" lib/sum.dart; then
+  if [ -e "$HOME/widget" ]; then
+    say '{"testID":4,"messageType":"print","message":"══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══\nThe following '"$(cat "$HOME/widget")"' was thrown running a test:\nx","type":"print","time":2}'
+    say '{"testID":4,"error":"Test failed. See exception logs above.","stackTrace":"","isFailure":false,"type":"error","time":3}'
+    end error false 1
+  fi
+  say '{"testID":4,"error":"Expected: <5>\n  Actual: <-1>\n","stackTrace":"","isFailure":true,"type":"error","time":3}'
+  end failure false 1
+fi
+if grep -q "throw" lib/sum.dart; then
+  say '{"testID":4,"error":"Bad state: x","stackTrace":"","isFailure":false,"type":"error","time":3}'
+  end error false 1
+fi
+end success true 0
+"#;
+
+struct Project {
+    /// The folder of the package.
+    root: PathBuf,
+    top: PathBuf,
+    base: String,
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", out.stderr.escape_ascii()).into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn write(root: &Path, files: &[(&str, &str)]) -> Tested {
+    for (path, text) in files {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().ok_or("a file has a folder")?)?;
+        fs::write(path, text)?;
+    }
+    Ok(())
+}
+
+fn criteria(kind: &str, file: &str, name: &str) -> String {
+    let more = if kind == "regression" {
+        r#","fixes":["lib/sum.dart"],"same_cause":["other"]"#
+    } else {
+        ""
+    };
+    format!(
+        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","criteria":[{{"id":"total","text":"The total is the sum","proof":{{"kind":"{kind}","file":"{file}","test":"{name}"{more}}}}}]}}"#
+    )
+}
+
+fn row() -> String {
+    criteria("regression", "test/sum_test.dart", NAME)
+}
+
+impl Project {
+    fn new(name: &str, folder: &str, manifest: &str) -> Result<Project, Box<dyn Error>> {
+        let top = scratch(name)?;
+        let sdk = top.join("flutter/bin/cache/dart-sdk");
+        write(&sdk, &[("version", "3.14.5\n"), ("bin/dart", SDK)])?;
+        write(&top, &[("flutter/bin/flutter", SDK), ("home/none", "")])?;
+        for program in ["cache/dart-sdk/bin/dart", "flutter"] {
+            let place = top.join("flutter/bin").join(program);
+            fs::set_permissions(place, fs::Permissions::from_mode(0o755))?;
+        }
+        let mut project = Project {
+            root: top.join("repo").join(folder),
+            top,
+            base: String::new(),
+        };
+        fs::create_dir_all(&project.root)?;
+        git(&project.top.join("repo"), &["init", "-q", "-b", "main"])?;
+        project.base = project.commit(&[
+            (".gitignore", ".dart_tool\noptions.dart\n"),
+            ("pubspec.yaml", manifest),
+            ("pubspec.lock", "packages: {}\n"),
+            ("lib/sum.dart", BROKEN),
+        ])?;
+        Ok(project)
+    }
+
+    fn commit(&self, files: &[(&str, &str)]) -> Result<String, Box<dyn Error>> {
+        write(&self.root, files)?;
+        git(&self.root, &["add", "-A"])?;
+        git(
+            &self.root,
+            &["commit", "-q", "--allow-empty", "-m", "change"],
+        )?;
+        git(&self.root, &["rev-parse", "HEAD"])
+    }
+
+    fn plan(&self, moment: &str) -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let bin = self.top.join("flutter/bin");
+        let path = format!("{}:/usr/bin:/bin", hard_eng::git::path_text(&bin)?);
+        let out = command::program()?
+            .args(["plan", "--base", &self.base, "--file", CRITERIA])
+            .args(["--moment", moment])
+            .env("PATH", path)
+            .env("HOME", self.top.join("home"))
+            .current_dir(&self.root)
+            .output()?;
+        let said = String::from_utf8([out.stdout, out.stderr].concat())?;
+        Ok((out.status.code(), said))
+    }
+
+    /// The test comes first, and the fix behind it.
+    fn proved(&self, fix: &str) -> Result<(Option<i32>, String), Box<dyn Error>> {
+        self.commit(&[(CRITERIA, &row()), ("test/sum_test.dart", TEST)])?;
+        self.commit(&[("lib/sum.dart", fix)])?;
+        self.plan("verify")
+    }
+
+    fn starts(&self) -> Result<String, Box<dyn Error>> {
+        Ok(fs::read_to_string(self.top.join("home/starts"))?)
+    }
+}
+
+fn says((code, said): &(Option<i32>, String), wanted: i32, texts: &[&str]) {
+    assert_eq!(*code, Some(wanted), "{said}");
+    for text in texts {
+        assert!(said.contains(text), "no {text:?} in:\n{said}");
+    }
+}
+
+const DART: &str = "name: own\ndev_dependencies:\n  test: any\n";
+const FLUTTER: &str = "name: own\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n";
+
+#[test]
+fn a_dart_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -> Tested {
+    let project = Project::new("dart-proved", "", DART)?;
+    let told = project.proved(FIXED)?;
+    says(
+        &told,
+        0,
+        &[
+            "row 1 (total): proved; the test of test/sum_test.dart fails on the old code",
+            "verified 1 rows",
+        ],
+    );
+    let starts = project.starts()?;
+    let tests: Vec<&str> = starts
+        .lines()
+        .filter(|one| one.contains(" test "))
+        .collect();
+    // The old code runs two times, and the head one time.
+    assert_eq!(tests.len(), 3, "{starts}");
+    assert!(!starts.contains("coverage"), "{starts}");
+    assert!(starts.contains("--enforce-lockfile"), "{starts}");
+    let inside = Project::new("dart-proved-inside", "apps/own app", DART)?;
+    says(&inside.proved(FIXED)?, 0, &["row 1 (total): proved"]);
+    Ok(())
+}
+
+#[test]
+fn each_other_end_of_a_dart_test_on_the_old_code_is_told_and_proves_nothing() -> Tested {
+    let project = Project::new("dart-ends", "", DART)?;
+    project.commit(&[("lib/sum.dart", "int sum(int a, int b) => throw 'x';\n")])?;
+    says(
+        &project.proved(FIXED)?,
+        1,
+        &[
+            "row 1 (total): ",
+            "the test stops on an error before its own check fails",
+        ],
+    );
+    let project = Project::new("dart-passes", "", DART)?;
+    project.commit(&[("lib/sum.dart", FIXED)])?;
+    let told = project.proved("int sum(int a, int b) => b + a;\n")?;
+    says(&told, 1, &["the test passes"]);
+    let project = Project::new("dart-head-fails", "", DART)?;
+    let told = project.proved("int sum(int a, int b) => a - b - 0;\n")?;
+    says(&told, 1, &["on the head", "the test fails, "]);
+    Ok(())
+}
+
+#[test]
+fn a_widget_test_fails_by_its_check_only_when_flutter_says_so() -> Tested {
+    let project = Project::new("flutter-check", "", FLUTTER)?;
+    write(&project.top, &[("home/widget", "TestFailure")])?;
+    says(&project.proved(FIXED)?, 0, &["row 1 (total): proved"]);
+    let starts = project.starts()?;
+    assert!(starts.contains("test --no-pub"), "{starts}");
+    let project = Project::new("flutter-error", "", FLUTTER)?;
+    write(&project.top, &[("home/widget", "StateError")])?;
+    let told = project.proved(FIXED)?;
+    says(&told, 1, &["stops on an error before its own check fails"]);
+    Ok(())
+}
+
+#[test]
+fn a_dart_test_gets_a_copy_of_an_ignored_source_file_on_both_sides() -> Tested {
+    let project = Project::new("dart-ignored", "", DART)?;
+    let with = |code: &str| format!("import 'options.dart';\n{code}");
+    write(&project.root, &[("lib/options.dart", "const key = 1;\n")])?;
+    project.commit(&[("lib/sum.dart", &with(BROKEN))])?;
+    says(
+        &project.proved(&with(FIXED))?,
+        0,
+        &[
+            "row 1 (total): proved",
+            "Both runs had a copy of 1 file that Git ignores: lib/options.dart",
+        ],
+    );
+    fs::remove_file(project.root.join("lib/options.dart"))?;
+    says(&project.plan("verify")?, 1, &["stops on an error"]);
+    Ok(())
+}
+
+#[test]
+fn the_packages_of_a_dart_commit_come_from_its_lock_or_from_the_ignored_one() -> Tested {
+    let project = Project::new("dart-lock", "", DART)?;
+    git(&project.root, &["rm", "-q", "--cached", "pubspec.lock"])?;
+    write(&project.root, &[("pubspec.lock", "own: lock\n")])?;
+    project.commit(&[(".gitignore", ".dart_tool\npubspec.lock\n")])?;
+    write(&project.top, &[("home/online", "")])?;
+    says(&project.proved(FIXED)?, 0, &["row 1 (total): proved"]);
+    let starts = project.starts()?;
+    assert!(!starts.contains("--enforce-lockfile"), "{starts}");
+    assert!(!starts.contains("| none"), "{starts}");
+    write(&project.top, &[("home/pub", "version solving failed.\n")])?;
+    project.commit(&[("lib/more.dart", "int one = 1;\n")])?;
+    says(
+        &project.plan("verify")?,
+        1,
+        &["cannot be resolved: version solving failed.", "Next step: "],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_plan_reads_dart_tests_and_tells_the_ones_that_need_a_device() -> Tested {
+    let project = Project::new("dart-plan", "", DART)?;
+    write(&project.root, &[(CRITERIA, &row())])?;
+    let waits = "row 1: waiting: proof.file names test/sum_test.dart";
+    says(&project.plan("plan")?, 0, &[waits]);
+    let several = TEST.replace("  });\n}\n", "  });\n  test('raw $x', () {});\n}\n");
+    write(&project.root, &[("test/sum_test.dart", &several)])?;
+    says(&project.plan("plan")?, 0, &["0 wait"]);
+    let other = criteria("test", "test/sum_test.dart", "raw $x");
+    write(&project.root, &[(CRITERIA, &other)])?;
+    says(&project.plan("plan")?, 0, &["holds no test of this name"]);
+
+    let device = "integration_test/app_test.dart";
+    let journey = "import 'package:flutter_test/flutter_test.dart';\n\nvoid main() {\n  testWidgets('a person adds', (tester) async {});\n}\n";
+    let files = [
+        (CRITERIA, &*criteria("journey", device, "a person adds")),
+        (device, journey),
+    ];
+    project.commit(&files)?;
+    let told = project.plan("verify")?;
+    says(
+        &told,
+        0,
+        &["not run: integration_test/app_test.dart needs a device"],
+    );
+    write(
+        &project.root,
+        &[(
+            CRITERIA,
+            &criteria("regression", device, "a person removes"),
+        )],
+    )?;
+    let told = project.plan("plan")?;
+    says(&told, 1, &["integration_test/app_test.dart needs a device"]);
+
+    let fix = row().replace("lib/sum.dart", "test/help_test.dart");
+    write(&project.root, &[(CRITERIA, &fix)])?;
+    let told = project.plan("plan")?;
+    says(&told, 1, &["names the test file test/help_test.dart"]);
+    Ok(())
+}
