@@ -1,3 +1,4 @@
+mod command;
 mod named;
 mod scratch;
 mod support;
@@ -236,6 +237,19 @@ fn install_gives_a_project_with_its_own_apple_code_a_job_on_a_mac() -> Tested {
         assert_eq!(has_flutter, name == "apple-own", "{name}");
         let text = fs::read_to_string(world.root.join(WORKFLOW))?;
         assert!(!text.contains("@VERIFY") && !text.contains("@APPLE") && !text.contains("@MAC"));
+        assert!(!text.contains("@SHARED"), "{name}");
+        let judged = command::program()?
+            .current_dir(&world.root)
+            .env("PATH", "/usr/bin:/bin")
+            .env_remove("GIT_DIR")
+            .args(["check", "--base", "HEAD^"])
+            .output()?;
+        // No Dart SDK is here, so those jobs stay open.
+        assert!(
+            said(&judged).contains(" 0 failed"),
+            "{name}: {}",
+            said(&judged)
+        );
     }
     Ok(())
 }

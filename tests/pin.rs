@@ -747,6 +747,62 @@ fn checked(project: &Project) -> Result<(Option<i32>, String), Box<dyn Error>> {
     Ok((out.status.code(), said(&out)))
 }
 
+#[test]
+fn check_passes_each_form_of_the_workflow_that_install_writes() -> Tested {
+    let web = "{\"name\": \"app\", \"scripts\": {\"build\": \"echo built\", \"test:ui\": \"echo seen\"}}\n";
+    let manifest = "[project]\nname = \"tools\"\nversion = \"1\"\nrequires-python = \">=3.12\"\n";
+    for (name, settings, files) in [
+        ("web", "", vec![("package.json", web)]),
+        (
+            "python",
+            ", \"prepare\": [\"cd a && ls\", \"./b\"], \"prepare_variables\": [\"ONE\", \"TWO\"]",
+            vec![
+                ("tools/pyproject.toml", manifest),
+                ("tools/requirements.txt", "attrs==25.4.0\n"),
+                ("tools/one.py", "ONE = 1\n"),
+            ],
+        ),
+        (
+            "dart",
+            ", \"dart\": \"3.13.1\"",
+            vec![
+                ("package.json", web),
+                (
+                    "api/pubspec.yaml",
+                    "name: api\nenvironment:\n  sdk: ^3.9.0\n",
+                ),
+                ("api/lib/a.dart", "void main() {}\n"),
+            ],
+        ),
+        (
+            "flutter",
+            ", \"flutter\": \"3.47.9\", \"prepare\": [\"ls\"], \"prepare_variables\": [\"ONE\"]",
+            vec![
+                (
+                    "pubspec.yaml",
+                    "name: app\nenvironment:\n  sdk: ^3.9.0\ndependencies:\n  flutter:\n    sdk: flutter\n",
+                ),
+                ("lib/main.dart", "void main() {}\n"),
+            ],
+        ),
+    ] {
+        let project = Project::new(&format!("pin-form-{name}"))?;
+        for (path, text) in files {
+            write(&project.root, path, text)?;
+        }
+        let settings =
+            format!("{{ \"schema_version\": 1, \"base_branch\": \"develop\"{settings} }}\n");
+        write(&project.root, "hard-eng.json", &settings)?;
+        project.git(&["add", "-A"])?;
+        project.git(&["commit", "-q", "-m", "files"])?;
+        assert!(project.installed()?.contains(WORKFLOW), "{name}");
+        let (_, told) = checked(&project)?;
+        assert!(told.contains(" 0 failed"), "{name}: {told}");
+        assert!(!told.contains("workflows ("), "{name}: {told}");
+    }
+    Ok(())
+}
+
 const STRANGE: &str = "pinned-program-files: this file is not what `install` of the pinned program writes, or it is gone. Run `.he/hard-eng install` and commit what it writes (own-rules)";
 
 #[test]

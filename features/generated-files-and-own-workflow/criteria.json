@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "A Flutter app with iPhone code and generated files can move to Hard Eng and later take a new version of it.",
+  "scope": "The workflow that install writes, and the folder in which check and pin judge the base commit. A generated file of now can be wrong for an older base when the request changes what it is made from; the text then says to split the request.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "own-workflow-apple",
+      "text": "The check passes the workflow that install writes for a project with iPhone or Mac code, and for one without.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/apple.rs",
+        "test": "install_gives_a_project_with_its_own_apple_code_a_job_on_a_mac"
+      }
+    },
+    {
+      "id": "own-workflow-others",
+      "text": "The check passes the workflow that install writes for a web, Python, Dart and Flutter project.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/pin.rs",
+        "test": "check_passes_each_form_of_the_workflow_that_install_writes"
+      }
+    },
+    {
+      "id": "base-has-generated-files",
+      "text": "The base commit is judged with the generated files and the Python packages that the project has now.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/pin_moves.rs",
+        "test": "the_base_commit_is_judged_with_the_generated_files_and_the_python_packages_of_now"
+      }
+    }
+  ]
+}
