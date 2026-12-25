@@ -3141,7 +3141,9 @@ fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
     write(&lab.root, SUM_TEST, &sum_test(TITLE, 5))?;
     lab.commit(SUM, &sum("+"))?;
     lab.case("1", TITLE)?;
-    lab.show()?.refuses("does not catch the fault");
+    let said = lab.show()?;
+    said.refuses("does not catch the fault");
+    said.refuses("--case <point> --reason <text>");
     lab.case("1", "another title")?;
     lab.show()?
         .refuses("no commit of this branch brings the test");
