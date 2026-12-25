@@ -1184,12 +1184,14 @@ fn a_path_of_one_machine_is_named_with_the_way_to_write_it() -> Result<(), Box<d
         folder_of("\"D:\\\\Us", "ers\\\\marla\\\\shop\""),
         folder_of("c:/Us", "ers/marla/shop"),
         folder_of("/private/var/fol", "ders/x1/0123456789abcdefghijklmnop/T/a"),
+        // An account of an image has no folder on a Mac, but a person can have this name.
+        folder_of("/Us", "ers/ruby/shop/x"),
     ];
     let lines: Vec<String> = paths.iter().map(|path| format!("See {path}\n")).collect();
     let found = private_lines("private-paths", &lines)?;
     let rule =
         "hard-eng.private-path, a folder of one machine: write the path from the project root";
-    let all: Vec<_> = (1..=8).map(|line| (line, rule.to_owned())).collect();
+    let all: Vec<_> = (1..=9).map(|line| (line, rule.to_owned())).collect();
     assert_eq!(found, all);
     Ok(())
 }
@@ -1199,6 +1201,8 @@ fn a_path_behind_a_text_tag_a_shell_sign_a_flag_or_with_escaped_slashes_is_named
 -> Result<(), Box<dyn Error>> {
     let paths = [
         folder_of("<code>/Us", "ers/marla/shop/x</code>"),
+        folder_of("<string>/Us", "ers/marla/shop</string>"),
+        folder_of("<CODE>/Us", "ers/marla/shop</CODE>"),
         folder_of("<td class=\"x\">/ho", "me/marla/projects/x</td>"),
         folder_of("a<br/>/Us", "ers/marla/shop"),
         folder_of("make >/Us", "ers/marla/log"),
@@ -1211,12 +1215,15 @@ fn a_path_behind_a_text_tag_a_shell_sign_a_flag_or_with_escaped_slashes_is_named
     let lines: Vec<String> = paths.iter().map(|path| format!("{path}\n")).collect();
     let found = private_lines("private-paths-signs", &lines)?;
     let numbers: Vec<_> = found.iter().map(|(line, _)| *line).collect();
-    assert_eq!(numbers, (1..=9).collect::<Vec<_>>());
+    assert_eq!(numbers, (1..=11).collect::<Vec<_>>());
     let others = [
         folder_of("<root>/Us", "ers/marla/shop"),
         folder_of("<site-code>/Us", "ers/marla/shop"),
         folder_of("${base}-I/Us", "ers/marla/shop"),
         folder_of("x-Lab/Us", "ers/marla/shop"),
+        // An address of an app behind a text, and the pattern of one.
+        folder_of("<b>shop.example</b>/Us", "ers/marla/edit"),
+        folder_of("/^\\/Us", "ers\\/marla\\/edit$/"),
         folder_of("api\\/Us", "ers\\/marla\\/shop"),
     ];
     let lines: Vec<String> = others.iter().map(|path| format!("{path}\n")).collect();
@@ -1258,6 +1265,7 @@ fn a_path_that_stands_for_anyone_and_a_path_of_a_site_are_no_finding() -> Result
         folder_of("C:\\Us", "ers\\firstname\\AppData\\x"),
         folder_of("/Us", "ers/first.last/x"),
         folder_of("/Us", "ers/XXXX/x"),
+        folder_of("/ho", "me/ruby/.cache/x"),
         folder_of("/ho", "me/nextjs/.cache/x"),
         folder_of("/ho", "me/pptruser/.cache/puppeteer"),
     ];
@@ -1317,12 +1325,9 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         ".gitlab-ci.yml",
         ".circleci/config.yml",
         ".devcontainer/setup.sh",
-        ".devcontainer.json",
         "Jenkinsfile",
         "Dockerfile-dev",
         "docker/dockerfile_test",
-        "docker/entrypoint.sh",
-        "docker-entrypoint.sh",
         "azure-pipelines.yml",
         "azure-pipelines-release.yml",
         "bitbucket-pipelines.yml",
@@ -1341,18 +1346,31 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         "composer.yml",
         "docs/entrypoint.md",
         "src/entrypoint.ts",
+        "src/dockerfile-parser.ts",
+        "src/dockerfile_parser.py",
         "action.md",
         "k8s/values.md",
     ] {
         let found = private_lines_in("private-paths-no-machine", path, &lines)?;
         assert_eq!(found.len(), 2, "{path}");
     }
-    let kubernetes = [
-        &["apiVersion: v1\n".to_owned(), "kind: Pod\n".to_owned()],
-        &lines[..],
-    ];
-    for (path, count) in [("deploy/web.yaml", 0), ("web.yml", 0), ("docs/web.md", 2)] {
-        let found = private_lines_in("private-paths-kubernetes", path, &kubernetes.concat())?;
+    // Such a file names folders in a container, which is a Linux. A folder of a Mac is a person's.
+    let start = |kind: &str| ["apiVersion: v1\n".to_owned(), format!("kind: {kind}\n")];
+    let of = |start: &[String]| [start, &lines[..]].concat();
+    let (pod, config) = (of(&start("Pod")), of(&start("Config")));
+    let (no_kind, no_version) = (of(&start("Pod")[..1]), of(&start("Pod")[1..]));
+    for (path, lines, count) in [
+        (".devcontainer.json", &lines[..], 1),
+        ("docker/entrypoint.sh", &lines, 1),
+        ("docker-entrypoint.sh", &lines, 1),
+        ("deploy/web.yaml", &pod, 1),
+        ("web.yml", &pod, 1),
+        ("docs/web.md", &pod, 2),
+        ("kubeconfig.yaml", &config, 2),
+        ("other.yaml", &no_kind, 2),
+        ("other.yaml", &no_version, 2),
+    ] {
+        let found = private_lines_in("private-paths-container", path, lines)?;
         assert_eq!(found.len(), count, "{path}");
     }
     Ok(())
@@ -1392,11 +1410,14 @@ fn the_id_of_an_agent_session_is_named_and_no_other_id_of_an_app() -> Result<(),
         // The ID of a product: a ULID and a TypeID, each with its time in front.
         folder_of("id = session", "_01H93ZY4F80QPBEZ1R5B2SHQG8\n"),
         folder_of("id = session", "_01h455vb4pex5vsknk084sn02q\n"),
+        // No ULID and no TypeID: both letter forms, or another length.
+        folder_of("id = session", "_01h455vb4pex5vsknk084sn02Q\n"),
+        folder_of("id = session", "_01h455vb4pex5vsknk084sn0\n"),
     ];
     let rule = "hard-eng.session-id, the ID of an agent session: leave it out";
     assert_eq!(
         private_lines("private-session", &lines)?,
-        [(1, rule.to_owned()), (2, rule.to_owned())]
+        [1, 2, 8, 9].map(|line| (line, rule.to_owned()))
     );
     Ok(())
 }

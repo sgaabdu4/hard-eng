@@ -776,8 +776,13 @@ fn a_lock_that_only_loses_a_package_of_another_registry_needs_no_list() -> Fine 
     repo.base = base;
     has(&check(&repo)?, true, &[]);
     let put = |old: &str, new: &str| repo.edit("bun.lock", |text| text.replacen(old, new, 1));
-    put(&one, &private("own-one", "npm.other.test"))?;
-    has(&check(&repo)?, false, &["packages (no-list) run"]);
+    // The same name on another host is another package, also with an equal hash.
+    let public = entry("own-one", "1.0.0");
+    for new in [private("own-one", "npm.other.test"), public] {
+        put(&one, &new)?;
+        has(&check(&repo)?, false, &["packages (no-list) run"]);
+        put(&new, &one)?;
+    }
     Ok(())
 }
 
