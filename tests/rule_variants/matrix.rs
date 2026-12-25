@@ -5,6 +5,12 @@ use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
 
 pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
+/// Rules that the pinned hooks lack or have in a wider form, by rule and language. They have no reference answer.
+const OWN_RULES: [(&str, &str); 2] = [
+    ("hot-path-await-in-loop", "javascript"),
+    ("hot-path-await-in-loop", "typescript"),
+];
+
 pub(super) type Case = (String, String, String, String, String);
 
 fn paths(source: &str, suffixes: &str) -> Result<Vec<String>, String> {
@@ -177,6 +183,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
             ));
         }
     }
+    let mut own = OWN_RULES.to_vec();
     for entry in fs::read_dir("rules").map_err(|e| e.to_string())? {
         let file = entry.map_err(|e| e.to_string())?.path();
         if file.extension().is_none_or(|ext| ext != "yml") {
@@ -188,6 +195,10 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
         let e: Value = from_str(examples).map_err(|e| e.to_string())?;
         let id = c["id"].as_str().ok_or("id")?;
         let language = c["language"].as_str().ok_or("language")?.to_lowercase();
+        if let Some(at) = own.iter().position(|rule| *rule == (id, &*language)) {
+            own.swap_remove(at);
+            continue;
+        }
         let scope = c["scope"].as_str().unwrap_or("production");
         let grammars = match language.as_str() {
             "typescript" if matches!(scope, "jsx" | "loading") => vec!["tsx"],
@@ -383,6 +394,9 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
     }
     if !matrix.is_empty() {
         return Err(format!("unused rules {:?}", matrix.keys()));
+    }
+    if !own.is_empty() {
+        return Err(format!("no rule file for {own:?}"));
     }
     output.sort();
     Ok(output)
