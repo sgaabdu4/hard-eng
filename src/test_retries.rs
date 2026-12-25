@@ -365,6 +365,12 @@ mod tests {
                 "describe('a', function () { this.retries(2); });",
             ),
             ("jest.setup.ts", "jest.retryTimes(3);"),
+            ("test/setup.ts", "jest.retryTimes(3);"),
+            ("scripts/t.sh", "node_modules/.bin/jest --retry 2"),
+            (
+                "test/a_test.dart",
+                "import 'package:test/test.dart' as t; void main() { t.test('a', () {}, retry: 1); }",
+            ),
             (
                 "playwright.config.ts",
                 "export default { retries: process.env.CI ? 2 : 0 };",
@@ -452,6 +458,14 @@ mod tests {
                 "void main() { test('a', () {}, retry: 0); }",
             ),
             ("lib/a.dart", "final a = load(retry: 3);"),
+            (
+                "test/a_test.dart",
+                "final a = ProviderContainer.test(retry: (_, __) => null);",
+            ),
+            ("test/a_test.dart", "final a = createTest(retry: 3);"),
+            ("test/fake.ts", "export const load = { retry: 5 };"),
+            ("scripts/t.sh", "curl \"$BASE/api/test\" --retry 3"),
+            ("scripts/t.sh", "curl https://a.test/jest --retry 3"),
             ("tests/test_a.py", "def test_flaky_network(): ..."),
             ("pyproject.toml", "retries = 3"),
             ("pyproject.toml", "# addopts = \"--reruns 3\""),
