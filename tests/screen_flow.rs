@@ -70,6 +70,25 @@ fn a_blank_busy_region_and_a_blank_main_are_new() -> Fine {
     )
 }
 
+#[test]
+fn the_parts_of_a_program_that_a_page_fetches_are_no_data() -> Fine {
+    // A Flutter page draws nothing before its engine and its fonts are there, and nothing without them.
+    let engine = |then: &str| {
+        page(&format!(
+            "<div id=rows></div><script type=module>for (const part of ['/engine.wasm', '/assets/FontManifest.json', '/assets/fonts/Roboto.ttf']) await fetch(part); {then}</script>"
+        ))
+    };
+    let drawn = engine("rows.innerHTML = '<p>Three plots</p>';");
+    let empty = engine(&format!(
+        "fetch('/rows.json').then((reply) => reply.json()).then((data) => {{ {SHOW} }}, () => {{ {TELL} }});"
+    ));
+    assert_lines(
+        vec![("/drawn", drawn), ("/empty", empty)],
+        &[],
+        &[("/empty", "shows nothing while its data loads")],
+    )
+}
+
 /// A button that is added to the head row when the rows are there, before or after the field.
 fn adds_button(head: &str, place: &str) -> String {
     let add = format!("{SHOW} title.insertAdjacentHTML('{place}', '<button>New plot</button>');");
