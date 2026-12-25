@@ -9,7 +9,7 @@
   const hasRange = (element, axis) => canScroll(element, axis) && element[axis.content] > element[axis.view] + 1;
   const isParked = (element, holder) => {
     for (let at = element; at && at !== holder; at = above(at)) {
-      if (style(at).transform !== "none" || ["absolute", "fixed"].includes(style(at).position)) return true;
+      if (style(at).transform !== "none" || style(at).translate !== "none" || ["absolute", "fixed"].includes(style(at).position)) return true;
     }
     return false;
   };
@@ -202,7 +202,9 @@
     const isSquare = (element) => ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].every((corner) => parseFloat(style(element)[`border${corner}Radius`]) === 0);
     /** Square boxes are often stacked on purpose, as bands, rows and panes. */
     const isRound = ({ element }, corners) => corners.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) >= 2);
-    const isBlock = (end) => end?.isDrawn && box(end.element).height >= 24;
+    // A thin line, such as the one between two steps, is no block.
+    const isBlock = (end) => end?.isDrawn && Math.min(box(end.element).height, box(end.element).width) >= 24;
+    const isBand = (end) => box(end.element).width >= pageWidth - 1;
     const share = (one, two) => Math.min(one.right, two.right) - Math.max(one.left, two.left);
     for (const element of shown) {
       let before = element.previousElementSibling;
@@ -216,7 +218,7 @@
       if (isAlike && isSquare(before) && isSquare(element)) continue;
       const upper = drawnEnd(before, "bottom");
       const lower = drawnEnd(element, "top");
-      if (!isBlock(upper) || !isBlock(lower)) continue;
+      if (!isBlock(upper) || !isBlock(lower) || (isBand(upper) && isBand(lower))) continue;
       if (!isRound(upper, ["BottomLeft", "BottomRight"]) && !isRound(lower, ["TopLeft", "TopRight"])) continue;
       const gap = lower.at - upper.at;
       if (gap >= -0.5 && gap < 1 && share(box(upper.element), box(lower.element)) > 1) add(element, "touching", 1);
