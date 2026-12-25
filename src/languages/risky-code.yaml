@@ -308,8 +308,14 @@ rules:
           - pattern: "`...`"
           - pattern-not-inside: $TAG`...`
           - pattern-not-inside: new Error(...)
-          - pattern-not-inside: "{ ..., error: $SAID, ... }"
-          - pattern-not-inside: "{ ..., message: $SAID, ... }"
+          - pattern-not:
+              patterns:
+                - pattern: "{ ..., error: $SAID, ... }"
+                - focus-metavariable: $SAID
+          - pattern-not:
+              patterns:
+                - pattern: "{ ..., message: $SAID, ... }"
+                - focus-metavariable: $SAID
           - pattern-not-inside: console.$SAY(...)
           - pattern-not-inside: logger.$SAY(...)
           - pattern-not-inside: log.$SAY(...)
@@ -323,8 +329,14 @@ rules:
               - pattern: '"$SQL" + $VALUE'
           - pattern-not-inside: $TAG`...`
           - pattern-not-inside: new Error(...)
-          - pattern-not-inside: "{ ..., error: $SAID, ... }"
-          - pattern-not-inside: "{ ..., message: $SAID, ... }"
+          - pattern-not:
+              patterns:
+                - pattern: "{ ..., error: $SAID, ... }"
+                - focus-metavariable: $SAID
+          - pattern-not:
+              patterns:
+                - pattern: "{ ..., message: $SAID, ... }"
+                - focus-metavariable: $SAID
           - pattern-not-inside: console.$SAY(...)
           - pattern-not-inside: logger.$SAY(...)
           - pattern-not-inside: log.$SAY(...)
