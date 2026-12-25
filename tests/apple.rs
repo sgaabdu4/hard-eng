@@ -546,7 +546,7 @@ fn swift_code_can_go_with_all_that_judges_it() -> Tested {
         world.git(&["add", "-A"])?;
         world.git(&["commit", "-qa", "--amend", "-m", "change"])?;
         let out = world.verify(Some("skipped"), true)?;
-        assert!(!said(&out).contains(OWN.0), "{to}: {}", said(&out));
+        assert!(!said(&out).contains("still names"), "{to}: {}", said(&out));
         assert!(!said(&out).contains("takes away"), "{to}: {}", said(&out));
         world.git(&["rm", "-q", "-f", to])?;
     }

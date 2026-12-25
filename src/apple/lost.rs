@@ -1,11 +1,14 @@
 //! Swift code that a change leaves in the project with nothing that judges it.
 
-use super::{Kind, PROJECT, Place, Side, is_generated, is_starter, is_swift, places};
+use super::{
+    Kind, PROJECT, Place, Side, below, is_generated, is_starter, is_swift, places,
+    reach::named_paths,
+};
 use crate::git;
 use crate::graph::join;
 use crate::report::Location;
 use crate::work::{CheckError, Loaded};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -29,8 +32,16 @@ pub(super) fn lost(
     {
         return Ok(Vec::new());
     }
-    let read = |path: &str| git::file_at(&loaded.root, &loaded.base, path).ok()?;
-    let listed = loaded.base_files.iter().cloned().collect();
+    let listed: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
+    // One start of Git for all of them.
+    let ends = [".swift", "project.pbxproj"];
+    let read = listed.iter().map(String::as_str);
+    let read: Vec<&str> = read
+        .filter(|path| ends.iter().any(|end| path.ends_with(end)))
+        .collect();
+    let bytes = git::bytes_at(&loaded.root, &loaded.base, &read)?;
+    let held: BTreeMap<&str, Vec<u8>> = read.into_iter().zip(bytes).collect();
+    let read = |path: &str| held.get(path).cloned();
     let base = Side {
         listed: &listed,
         read: &read,
@@ -51,8 +62,13 @@ pub(super) fn lost(
         let project = join(&old.folder, PROJECT);
         if matches!(old.kind, Kind::Runner { .. }) && side.listed.contains(&project) {
             let text = side.text(&project);
+            let names: BTreeSet<&str> = named_paths(&text).map(name_of).collect();
+            let is_elsewhere = |name: &str| side.listed.iter().any(|path| name_of(path) == name);
             let taken = old.sources.iter().filter(|path| gone.contains(path));
-            let named = taken.filter(|path| text.contains(name_of(path)));
+            let named = taken.filter(|path| {
+                let name = name_of(path);
+                names.contains(name) && !is_elsewhere(name)
+            });
             found.extend(named.map(|path| Location {
                 file: project.clone(),
                 line: None,
@@ -62,12 +78,17 @@ pub(super) fn lost(
                 )),
             }));
         }
+        let is_empty = !side
+            .listed
+            .iter()
+            .any(|path| below(&old.folder, path).is_some());
+        // Where the whole folder went, its code can stand in another one under other names.
         let is_left = |path: &&String| {
-            let is_moved = changed.contains(path)
-                && old.sources.iter().any(|one| name_of(one) == name_of(path));
+            let is_new = !listed.contains(*path);
             is_swift(path)
                 && !judged.contains(path)
-                && (old.sources.contains(*path) || is_moved)
+                && (old.sources.contains(*path)
+                    || is_new && (is_empty || below(&old.folder, path).is_some()))
                 && !is_generated(side, path)
                 && !is_starter(path, &side.text(path), &BTreeSet::new())
         };
