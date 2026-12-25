@@ -48,7 +48,10 @@ fn a_mount_in_a_worktree_keeps_it_and_a_mount_beside_it_does_not() -> Result<(),
         assert!(kept.next.contains("umount"), "{}", kept.next);
         assert!(!kept.next.contains("delete"), "{}", kept.next);
         let line = line()?;
-        assert!(line.contains("mounted") && !line.contains("delete"), "{line}");
+        assert!(
+            line.contains("mounted") && !line.contains("delete"),
+            "{line}"
+        );
     }
     for point in [main.clone(), tree.with_file_name("wt two-b")] {
         mounted_at(&table, &point)?;
