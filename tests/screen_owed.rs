@@ -1339,3 +1339,54 @@ fn a_server_that_starts_through_more_steps_owes_each_page_and_a_followed_one_doe
     assert_eq!(owed(&["bunx", "serve", "."], "tools/seed.ts")?, none);
     Ok(())
 }
+
+/// F36 and F37 of the runs on real projects: recorded pages of the tests and a bare `&` in a text asked for pages that no change touched.
+#[test]
+fn a_recorded_page_of_the_tests_is_no_page_and_a_bare_and_in_a_text_hides_no_import() -> Fine {
+    let vite = Repo::new(&[
+        (
+            "package.json",
+            r#"{"dependencies":{"react":"19.0.0"},"devDependencies":{"vite":"7.0.0"}}"#,
+        ),
+        (
+            "index.html",
+            "<script type=\"module\" src=\"/src/main.tsx\"></script>\n",
+        ),
+        ("src/main.tsx", PAGE),
+        ("tests/helper/pages/a.html", "<p>a</p>\n"),
+        ("src/__fixtures__/b.html", "<p>b</p>\n"),
+        ("latest/tests.html", "<p>c</p>\n"),
+    ])?;
+    let more = r#"{"dependencies":{"react":"19.0.1"},"devDependencies":{"vite":"7.0.0"}}"#;
+    let pages = ["/", "/latest/tests.html"];
+    assert_eq!(vite.after("", "package.json", more)?, pages);
+    let recorded = vite.after("", "tests/helper/pages/a.html", "<p>b</p>\n")?;
+    assert_eq!(recorded, Vec::<String>::new());
+
+    let part = |text: &str| {
+        format!(
+            "import {{ a }} from './a';\nexport const Part = () => <h1 title=\"b&c=1\">{text}{{a}}</h1>;\n"
+        )
+    };
+    let next = Repo::new(&[
+        ("package.json", NEXT),
+        ("app/page.tsx", PAGE),
+        (
+            "app/work/page.tsx",
+            "import { Part } from '../../src/part';\nexport default Part;\n",
+        ),
+        ("src/part.tsx", &part("Targets & Progress")),
+        ("src/a.ts", "export const a = 1;\n"),
+    ])?;
+    let other = "export default function Page() { return <main>two</main>; }\n";
+    assert_eq!(next.after("", "app/page.tsx", other)?, ["/"]);
+    assert_eq!(
+        next.after("", "src/a.ts", "export const a = 2;\n")?,
+        ["/work"]
+    );
+    // What cannot be read still counts for each change.
+    next.write("src/part.tsx", "export const = <h1>;\n")?;
+    next.write("app/page.tsx", other)?;
+    assert_eq!(routes(&next.owed("")?), ["/", "/work"]);
+    Ok(())
+}
