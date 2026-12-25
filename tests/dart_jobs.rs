@@ -1791,6 +1791,88 @@ fn an_untested_dart_file_owes_a_test_for_a_changed_value_or_another_call() -> Fi
     Ok(())
 }
 
+const LOADED: Named = &[
+    ("pubspec.yaml", "name: own\n"),
+    (
+        "lib/close.dart",
+        "enum Kind { near, far }\n\nabstract class Page {\n  int shut();\n}\n\nint close(int by) {\n  return by - 1;\n}\n",
+    ),
+    (
+        "lib/screen.dart",
+        "import 'close.dart';\n\nclass Screen extends Page {\n  @override\n  int shut() {\n    return 1;\n  }\n\n  @override\n  String toString() {\n    return Kind.near.name;\n  }\n\n  int back(int by) {\n    return close(by) + shut();\n  }\n}\n",
+    ),
+    ("test/a_test.dart", TEST),
+];
+
+/// Changes both files of `LOADED`, which a test loads, and runs no line of them.
+fn renamed(name: &str, words: &[(&str, &str)]) -> Result<(bool, String), Box<dyn Error>> {
+    let project = Project::new(&format!("dart-renamed-{name}"), LOADED, &[])?;
+    let mut lcov = String::new();
+    for (file, text) in LOADED.iter().filter(|(file, _)| file.starts_with("lib/")) {
+        let mut text = (*text).to_owned();
+        for (from, to) in words {
+            text = text.replace(from, to);
+        }
+        write(&project.root, file, &text)?;
+        let lines = (1..=text.lines().count()).map(|line| format!("DA:{line},0\n"));
+        lcov += &format!(
+            "SF:{file}\nDA:1,1\n{}end_of_record\n",
+            lines.collect::<String>()
+        );
+    }
+    project.tests("project", "test/a_test.dart", true, &lcov)?;
+    let mut program = project.program()?;
+    let records = project.root.with_file_name("records");
+    program.args(["verify", "--base", &project.base, "--records"]);
+    let out = program.arg(records).output()?;
+    Ok((out.status.success(), text(&out)?))
+}
+
+#[test]
+fn a_pure_rename_owes_no_dart_test_in_a_file_that_a_test_loads() -> Fine {
+    for (name, words) in [
+        ("function", &[("close(", "closeOne(")][..]),
+        ("method", &[("shut(", "shutAll(")]),
+        ("class", &[("Screen", "Window")]),
+    ] {
+        let (is_fine, said) = renamed(name, words)?;
+        assert!(is_fine, "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_rename_that_changes_what_the_code_does_owes_a_dart_test() -> Fine {
+    for (name, words, line) in [
+        (
+            "act",
+            &[("close(by) +", "close(by) -")][..],
+            "lib/screen.dart:15 ",
+        ),
+        (
+            "both",
+            &[("close(", "closeOne("), ("+ shut", "- shut")],
+            "lib/screen.dart:15 ",
+        ),
+        ("value", &[("near", "beside")], "lib/screen.dart:11 "),
+        (
+            "framework",
+            &[("toString", "asText")],
+            "lib/screen.dart:10 ",
+        ),
+        ("taken", &[("close(", "back(")], "lib/screen.dart:15 "),
+        (
+            "call",
+            &[("return close(", "return open(")],
+            "lib/screen.dart:15 ",
+        ),
+    ] {
+        let (is_fine, said) = renamed(name, words)?;
+        assert!(!is_fine && said.contains(line), "{name}: {said}");
+    }
+    Ok(())
+}
+
 /// `feed` holds tests that read files of the web package, of a folder with no package and of another Dart package.
 const READING: Named = &[
     ("web/package.json", "{\"name\":\"web\"}\n"),
