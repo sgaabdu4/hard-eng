@@ -1,4 +1,5 @@
 //! The added Dart lines that owe a test: a line that only the format moved or split holds no new token,
+//! a line with nothing but new names of renamed code does the same as before,
 //! and in a file that no test loads, a directive, an annotation or a renamed name runs nothing new.
 
 use crate::git::{self, Added, Change, GitError};
@@ -34,8 +35,33 @@ const DECLARING: [&str; 16] = [
     "type_alias",
     "variable_pattern",
 ];
+/// An annotation that no generator and no other code reads to find the name below it.
+const HARMLESS: [&str; 12] = [
+    "deprecated",
+    "Deprecated",
+    "experimental",
+    "immutable",
+    "internal",
+    "mustCallSuper",
+    "nonVirtual",
+    "protected",
+    "riverpod",
+    "sealed",
+    "useResult",
+    "visibleForTesting",
+];
 /// How many later hunks can close a move of the format tool that one hunk alone does not.
 const REACH: usize = 50;
+
+/// What else than the calls in the code can depend on a declared name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Bond {
+    Nothing,
+    /// The name of the parent class.
+    Parent,
+    /// The name is a value or a tool reads it, as with an entry of an enum.
+    Fixed,
+}
 
 struct Token {
     text: String,
@@ -44,17 +70,27 @@ struct Token {
     is_silent: bool,
     is_name: bool,
     is_declared: bool,
+    bond: Bond,
 }
 
 /// An old name and the new one at the same place.
 type Pair = (String, String);
+
+struct Renamed {
+    row: usize,
+    pair: Pair,
+    /// What depends on the name, when this place declares it.
+    declares: Option<Bond>,
+}
 
 /// What one file changed, by rows of the new text.
 #[derive(Default)]
 struct Diffed {
     rows: BTreeSet<usize>,
     owing: BTreeSet<usize>,
-    renamed: Vec<(usize, Pair, bool)>,
+    /// The rows with another change than a new name.
+    changed: BTreeSet<usize>,
+    renamed: Vec<Renamed>,
 }
 
 pub(crate) struct Narrowed {
@@ -79,6 +115,7 @@ fn push(node: Node<'_>, from: usize, to: usize, text: &str, found: &mut Vec<Toke
         is_silent: is_silent(node),
         is_name: node.kind().contains("identifier"),
         is_declared: is_declared(node),
+        bond: bond(node, text),
     });
 }
 
@@ -95,6 +132,36 @@ fn is_declared(node: Node<'_>) -> bool {
     let name = parent.child_by_field_name("name");
     let name = name.or_else(|| parent.children(&mut cursor).find(is_name));
     DECLARING.contains(&parent.kind()) && name == Some(node)
+}
+
+fn bond(node: Node<'_>, text: &str) -> Bond {
+    if !is_declared(node) {
+        return Bond::Nothing;
+    }
+    let is_entry = node.parent().is_some_and(|one| one.kind() == "enum_entry");
+    let mut found = if is_entry { Bond::Fixed } else { Bond::Nothing };
+    for one in std::iter::successors(Some(node), Node::parent) {
+        let before = std::iter::successors(one.prev_sibling(), Node::prev_sibling)
+            .take_while(|one| one.kind() == "annotation" || one.kind().ends_with("comment"));
+        let mut cursor = one.walk();
+        let inside: Vec<Node<'_>> = one.children(&mut cursor).collect();
+        for note in before
+            .chain(inside)
+            .filter(|one| one.kind() == "annotation")
+        {
+            let words = text.get(note.byte_range()).unwrap_or_default();
+            let name = words.trim_start_matches('@').trim_start();
+            let name = name
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next();
+            found = found.max(match name {
+                Some("override") => Bond::Parent,
+                Some(name) if HARMLESS.contains(&name) => Bond::Nothing,
+                _ => Bond::Fixed,
+            });
+        }
+    }
+    found
 }
 
 fn walk(node: Node<'_>, text: &str, found: &mut Vec<Token>) {
@@ -167,6 +234,7 @@ fn between(tokens: &[Token], rows: (usize, usize)) -> (usize, Vec<&str>) {
 impl Diffed {
     fn mark(&mut self, token: &Token, is_silent: bool) {
         self.rows.extend(token.rows.0..=token.rows.1);
+        self.changed.extend(token.rows.0..=token.rows.1);
         if !is_silent {
             self.owing.extend(token.rows.0..=token.rows.1);
         }
@@ -204,10 +272,13 @@ impl Diffed {
                     let was = gone.get(number).filter(|_| is_renaming);
                     match was {
                         Some(was) if was.text != token.text => {
-                            self.mark(token, true);
-                            let pair = (was.text.clone(), token.text.clone());
+                            self.rows.extend(token.rows.0..=token.rows.1);
                             let is_declaration = was.is_declared && token.is_declared;
-                            self.renamed.push((token.rows.0, pair, is_declaration));
+                            self.renamed.push(Renamed {
+                                row: token.rows.0,
+                                pair: (was.text.clone(), token.text.clone()),
+                                declares: is_declaration.then(|| was.bond.max(token.bond)),
+                            });
                         }
                         Some(_) => {}
                         None => self.mark(token, is_all_silent && token.is_silent),
@@ -258,13 +329,13 @@ fn diffed(old: &str, new: &str) -> Option<Diffed> {
     Some(found)
 }
 
-/// Whether the text at `base` of a Dart file declares `name`, or may do so.
-fn is_declared_at_base(
+/// Which of the names a Dart file at `base` holds, or may hold, each with whether one declares it.
+fn held_at_base(
     root: &Path,
     base: &str,
     names: &BTreeSet<&str>,
-) -> Result<BTreeSet<String>, GitError> {
-    let mut found = BTreeSet::new();
+) -> Result<BTreeMap<String, bool>, GitError> {
+    let mut found = BTreeMap::new();
     let mut files = git::files_at(root, base, ".")?;
     files.retain(|file| file.ends_with(".dart"));
     for part in files.chunks(500) {
@@ -282,39 +353,53 @@ fn is_declared_at_base(
                 continue;
             }
             let tokens = tokens(&text);
-            let declares = |name: &&str| {
-                tokens.as_ref().is_none_or(|tokens| {
-                    tokens
-                        .iter()
-                        .any(|token| token.is_declared && token.text == *name)
-                })
-            };
-            found.extend(held.into_iter().filter(declares).map(str::to_owned));
+            for name in held {
+                let Some(tokens) = &tokens else {
+                    found.insert(name.to_owned(), true);
+                    continue;
+                };
+                let same = tokens
+                    .iter()
+                    .filter(|token| token.is_name && token.text == name);
+                if let Some(is_declared) = same.map(|token| token.is_declared).max() {
+                    *found.entry(name.to_owned()).or_default() |= is_declared;
+                }
+            }
         }
     }
     Ok(found)
 }
 
-/// The names that the whole change renamed, their declaration included. A name that was declared
-/// before is another thing that exists, so a change to it is a swap.
-fn renames(
-    root: &Path,
-    base: &str,
-    files: &BTreeMap<&str, Diffed>,
-) -> Result<BTreeSet<Pair>, GitError> {
+/// What the whole change renamed, the declaration included.
+struct Renames {
+    /// A name that was declared before is another thing that exists, so a change to it is a swap.
+    all: BTreeSet<Pair>,
+    /// Those after which the code does the same.
+    pure: BTreeSet<Pair>,
+}
+
+fn renames(root: &Path, base: &str, files: &BTreeMap<&str, Diffed>) -> Result<Renames, GitError> {
     let every = || files.values().flat_map(|file| &file.renamed);
-    let is_one =
-        |pair: &Pair| every().all(|(_, other, _)| (other.0 == pair.0) == (other.1 == pair.1));
-    let mut found: BTreeSet<Pair> = every()
-        .filter(|(_, pair, is_declaration)| *is_declaration && is_one(pair))
-        .map(|(_, pair, _)| pair.clone())
+    let is_one = |pair: &Pair| every().all(|one| (one.pair.0 == pair.0) == (one.pair.1 == pair.1));
+    let mut all: BTreeSet<Pair> = every()
+        .filter(|one| one.declares.is_some() && is_one(&one.pair))
+        .map(|one| one.pair.clone())
         .collect();
-    if !found.is_empty() {
-        let names = found.iter().map(|pair| pair.1.as_str()).collect();
-        let old = is_declared_at_base(root, base, &names)?;
-        found.retain(|pair| !old.contains(&pair.1));
+    let mut pure = BTreeSet::new();
+    if !all.is_empty() {
+        let names = all.iter().map(|pair| pair.1.as_str()).collect();
+        let old = held_at_base(root, base, &names)?;
+        all.retain(|pair| old.get(&pair.1) != Some(&true));
+        // An override alone leaves the name of a parent that keeps the old one.
+        let is_free = |pair: &&Pair| {
+            let places = every().filter(|one| one.pair == **pair);
+            let bonds: BTreeSet<Bond> = places.filter_map(|one| one.declares).collect();
+            bonds.contains(&Bond::Nothing) && !bonds.contains(&Bond::Fixed)
+        };
+        let is_new = |pair: &&Pair| !old.contains_key(&pair.1);
+        pure = all.iter().filter(is_new).filter(is_free).cloned().collect();
     }
-    Ok(found)
+    Ok(Renames { all, pure })
 }
 
 /// The text at the base of each file, also of one that moved, as long as each test moved or stayed.
@@ -368,8 +453,14 @@ pub(crate) fn narrowed(
         if !file.rows.contains(&row) {
             continue;
         }
-        let mut here = file.renamed.iter().filter(|(at, ..)| *at == row);
-        if !file.owing.contains(&row) && here.all(|(_, pair, _)| renames.contains(pair)) {
+        let are_all = |known: &BTreeSet<Pair>| {
+            let mut here = file.renamed.iter().filter(|one| one.row == row);
+            here.all(|one| known.contains(&one.pair))
+        };
+        if !file.changed.contains(&row) && are_all(&renames.pure) {
+            continue;
+        }
+        if !file.owing.contains(&row) && are_all(&renames.all) {
             quiet
                 .entry(line.path.clone())
                 .or_default()
