@@ -1756,6 +1756,30 @@ pub(crate) fn moved_texts(
     Ok(found)
 }
 
+/// The same as `moved_texts`, but nothing when a test went away with the move.
+pub(crate) fn moved_texts_beside_their_tests(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>, GitError> {
+    let moved = |wanted| moved_texts(root, base, changes, wanted);
+    let olds = moved(wanted)?;
+    // The old place can have had a test, so a test that went away with the move takes nothing off.
+    let is_test = |change: &&Change| {
+        crate::verify::is_test_file(&change.path) || change.path.ends_with("_test.dart")
+    };
+    let tests = changes.iter().filter(is_test);
+    let (gone, left): (Vec<_>, Vec<_>) = tests.partition(|change| change.deleted);
+    if !olds.is_empty() && !gone.is_empty() {
+        let left = left.iter().map(|change| change.path.as_str()).collect();
+        if moved(&left)?.len() < gone.len() {
+            return Ok(BTreeMap::new());
+        }
+    }
+    Ok(olds)
+}
+
 /// How often each line stands in a text, without the lines that hold no word.
 fn counted(text: &str) -> std::collections::HashMap<&str, usize> {
     let mut lines = std::collections::HashMap::new();
