@@ -30,6 +30,8 @@ const OPEN: [&str; 2] = ["screen: not judged: ", UNPROVED];
 /// The entries of `hard-eng.json` whose app has a page that the change can alter.
 pub(crate) struct Due {
     entries: Vec<Entry>,
+    /// The changed apps that need an entry first, each with what to add.
+    unnamed: Vec<(String, String)>,
     key: String,
 }
 
@@ -60,6 +62,7 @@ struct Reach {
     is_due: bool,
     pages: usize,
     first: Option<(String, String)>,
+    drawn: Option<String>,
 }
 
 /// The look of one run of `verify` at the apps of a change.
@@ -71,10 +74,19 @@ pub(crate) struct Look<'a> {
     fresh: RefCell<Vec<(String, Vec<u8>)>>,
     before: Before,
     around: OnceCell<String>,
+    unnamed: OnceCell<Unnamed>,
+}
+
+/// The changed web apps that no entry names.
+#[derive(Default)]
+struct Unnamed {
+    lines: Vec<String>,
+    stops: Vec<(String, String)>,
 }
 
 pub(crate) fn is_due(loaded: &Loaded) -> Result<bool, CheckError> {
-    Ok(!Look::new(loaded, "", None).entries()?.is_empty())
+    let look = Look::new(loaded, "", None);
+    Ok(!look.entries()?.is_empty() || !look.unnamed()?.stops.is_empty())
 }
 
 /// Whether the job is due though no file of the project changed: a page can use a changed file beside its folder.
@@ -98,6 +110,7 @@ impl<'a> Look<'a> {
             fresh: RefCell::default(),
             before: Before::new(),
             around: OnceCell::new(),
+            unnamed: OnceCell::new(),
         }
     }
 
@@ -140,6 +153,7 @@ impl<'a> Look<'a> {
         let reach = Reach {
             is_due: !owed.pages.is_empty() || owed.all.is_some(),
             pages: owed.pages.len(),
+            drawn: owed.drawn,
             first: owed
                 .pages
                 .into_iter()
@@ -163,7 +177,7 @@ impl<'a> Look<'a> {
             Vec::new()
         };
         let mut due = Vec::new();
-        for now in named {
+        for now in named.into_iter().filter(|entry| entry.none.is_none()) {
             let other = |old: &&ScreenApp| old.app == now.app && old.commands() != now.commands();
             let before = old.iter().find(other).cloned();
             let entry = Entry { now, before };
@@ -183,7 +197,8 @@ impl<'a> Look<'a> {
 
     pub(crate) fn due(&self) -> Result<Option<Due>, CheckError> {
         let entries = self.entries()?;
-        if entries.is_empty() {
+        let unnamed = self.unnamed()?.stops.clone();
+        if entries.is_empty() && unnamed.is_empty() {
             return Ok(None);
         }
         let parts = [
@@ -193,10 +208,14 @@ impl<'a> Look<'a> {
             &git::prefix(&self.loaded.root)?,
             self.around()?,
             &self.loaded.base,
-            &format!("{entries:?}"),
+            &format!("{entries:?} {unnamed:?}"),
         ];
         let key = sha256_hex(format!("{parts:?}").as_bytes());
-        Ok(Some(Due { entries, key }))
+        Ok(Some(Due {
+            entries,
+            unnamed,
+            key,
+        }))
     }
 
     /// Runs the check when it is due, writes its record and tells the ledger. A refused result counts for nothing, so then no browser starts.
@@ -209,7 +228,7 @@ impl<'a> Look<'a> {
     ) -> Result<Told, CheckError> {
         let loaded = self.loaded;
         let mut told = Told {
-            notes: self.unnamed()?,
+            notes: self.unnamed()?.lines.clone(),
             ..Told::default()
         };
         if is_refused {
@@ -245,17 +264,40 @@ impl<'a> Look<'a> {
         told.jobs = 1;
         told.findings = describe(&job);
         let text = fs::read(&job.evidence).map_err(io)?;
-        told.notes.extend(open_lines(&escaped_output(&text)));
+        let mut lines = open_lines(&escaped_output(&text));
+        lines.retain(|line| !line.ends_with(screen_owed::NATIVE));
+        told.notes.extend(lines);
         Ok(told)
     }
 
-    /// One line for each changed web app that no entry names, so that its pages do not pass in silence.
-    fn unnamed(&self) -> Result<Vec<String>, CheckError> {
+    fn unnamed(&self) -> Result<&Unnamed, CheckError> {
+        if let Some(found) = self.unnamed.get() {
+            return Ok(found);
+        }
+        let found = self.look_for_unnamed()?;
+        Ok(self.unnamed.get_or_init(|| found))
+    }
+
+    /// One line for each changed screen that nothing looks at, so that it does not pass in silence. A changed screen of a web app stops when the entry that it needs can be written down.
+    fn look_for_unnamed(&self) -> Result<Unnamed, CheckError> {
         let loaded = self.loaded;
-        let named: BTreeSet<String> = configured(&loaded.root)?
-            .into_iter()
-            .map(|entry| entry.app)
-            .collect();
+        let mut found = Unnamed::default();
+        let entries = configured(&loaded.root)?;
+        let kept = loaded.changes.iter().filter(|change| !change.deleted);
+        let paths = kept.map(|change| change.path.as_str());
+        let native = screen_owed::native_screens(&loaded.root, paths);
+        if let Some(first) = native.first() {
+            let count = native.len();
+            let word = if count == 1 {
+                "screen file"
+            } else {
+                "screen files"
+            };
+            found.lines.push(format!(
+                "{START}screens: {count} changed Flutter or native {word}, first {first}: no check looks at them. Next step: open them on a device or an emulator, and tell the person what you saw"
+            ));
+        }
+        let named: BTreeSet<String> = entries.iter().map(|entry| entry.app.clone()).collect();
         let mut folders: BTreeSet<&str> = loaded.pick.packages();
         for change in &loaded.changes {
             // An app can lie outside the workspaces, and a folder of plain pages has no package.
@@ -278,21 +320,52 @@ impl<'a> Look<'a> {
                 above.any(|dir| folders.iter().any(|folder| Path::new(folder) == dir))
                     || named.iter().any(|app| Path::new(path).starts_with(app))
             };
-            if !loaded.changes.iter().all(|change| is_in(&change.path)) {
+            let mut paths = loaded.changes.iter().map(|change| change.path.as_str());
+            if !paths.all(|path| path == FILE || is_in(path)) {
                 folders.insert(graph::ONE_PACKAGE);
             }
         }
-        let mut lines = Vec::new();
         for folder in folders {
             let app = if folder.is_empty() { "." } else { folder };
-            if named.contains(app) {
+            let reason = entries.iter().find(|entry| entry.app == app);
+            let reason = reason.and_then(|entry| entry.none.as_ref());
+            if named.contains(app) && reason.is_none() {
                 continue;
             }
             let Some(unnamed) = screen_owed::web_app(&loaded.root, folder, &loaded.listed) else {
                 continue;
             };
             // A line that never blocks cannot stop the run either.
-            let what = match (self.reach(app, [&[], &[]]), unnamed) {
+            let reach = self.reach(app, [&[], &[]]);
+            if let Some(reason) = reason {
+                if !matches!(reach, Ok(Reach { is_due: false, .. })) {
+                    found.lines.push(format!(
+                        "{START}screens: the entry of the app {app} in screens.apps turns the check off: {reason}"
+                    ));
+                }
+                continue;
+            }
+            if let Ok(Reach {
+                is_due: true,
+                drawn: Some(drawn),
+                ..
+            }) = &reach
+                && let Some(words) =
+                    screen_owed::entry_words(&loaded.root, folder, unnamed.is_none())
+            {
+                let entry = serde_json::json!({"app": app, "words": words});
+                found.stops.push((
+                    app.to_owned(),
+                    format!(
+                        "{drawn} changes a screen, and no entry of hard-eng.json starts this app, so no check looked at it. Next step: add the entry that a line below gives"
+                    ),
+                ));
+                found.lines.push(format!(
+                    "{START}screens: the app {app}. Add this to the list apps of screens in hard-eng.json, commit and run hard-eng verify again: {entry} An app that cannot start alone gets {{\"app\":\"{app}\",\"none\":\"<why>\"}} in its place"
+                ));
+                continue;
+            }
+            let what = match (reach, unnamed) {
                 (Err(error), _) => format!("and its pages cannot be read: {error}"),
                 (Ok(Reach { is_due: false, .. }), _) => continue,
                 (Ok(_), Some(reason)) => format!("and its pages cannot be named: {reason}"),
@@ -306,11 +379,11 @@ impl<'a> Look<'a> {
                     )
                 }
             };
-            lines.push(format!(
+            found.lines.push(format!(
                 "{START}screens: hard-eng.json has no entry in screens.apps for the app {app}, {what}"
             ));
         }
-        Ok(lines)
+        Ok(found)
     }
 }
 
@@ -386,6 +459,26 @@ impl Due {
             evidence: evidence.clone(),
             inputs: self.key.clone(),
         };
+        // The run after the entry is there starts all apps, so none starts now.
+        if !self.unnamed.is_empty() {
+            let places: Vec<Location> = self
+                .unnamed
+                .iter()
+                .map(|(app, what)| Location {
+                    file: app.clone(),
+                    line: None,
+                    rule: None,
+                    message: Some(what.clone()),
+                })
+                .collect();
+            let lines: Vec<&str> = self.unnamed.iter().map(|(_, what)| what.as_str()).collect();
+            fs::write(&evidence, lines.join("\n") + "\n").map_err(io)?;
+            let found = Outcome::Findings {
+                count: places.len(),
+                locations: places,
+            };
+            return Ok(Some((job(found), false)));
+        }
         let kept = store.zip(self.stored_under(&loaded.root));
         if let Some((store, under)) = &kept
             && let Lookup::Report(bytes) = store.lookup(under)

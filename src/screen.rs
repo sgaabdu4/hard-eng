@@ -61,6 +61,8 @@ pub enum Fault {
     TouchSpace { element: String, pixels: u32 },
     /// The audit could not decide this check, so it proves nothing.
     Undecided { element: String, check: Check },
+    /// The element breaks another rule of the audit.
+    Audit { element: String, rule: String },
     /// A measure of the standing page. `resized` is the width that the open page was resized to before it.
     Layout {
         element: String,
@@ -99,17 +101,18 @@ pub enum Check {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Kind {
+enum Kind<'a> {
     Overflow,
     Contrast,
     TouchSize,
     TouchSpace,
     Undecided(Check),
+    Audit(&'a str),
     Layout(Rule, Option<u32>),
     ConsoleError,
 }
 
-type Key<'a> = (&'a str, &'a str, Kind);
+type Key<'a> = (&'a str, &'a str, Kind<'a>);
 
 impl Finding {
     fn key(&self) -> Key<'_> {
@@ -119,6 +122,7 @@ impl Finding {
             Fault::TouchSize { element, .. } => (element, Kind::TouchSize),
             Fault::TouchSpace { element, .. } => (element, Kind::TouchSpace),
             Fault::Undecided { element, check } => (element, Kind::Undecided(*check)),
+            Fault::Audit { element, rule } => (element, Kind::Audit(rule)),
             Fault::Layout {
                 element,
                 rule,
@@ -172,7 +176,10 @@ impl Finding {
             Fault::TouchSize { pixels, .. } | Fault::TouchSpace { pixels, .. } => {
                 -i64::from(pixels)
             }
-            Fault::Undecided { .. } | Fault::ConsoleError { .. } | Fault::FailedRequest { .. } => 0,
+            Fault::Undecided { .. }
+            | Fault::Audit { .. }
+            | Fault::ConsoleError { .. }
+            | Fault::FailedRequest { .. } => 0,
         }
     }
 }
@@ -328,6 +335,9 @@ fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mu
             | Fault::TouchSpace { element, .. }
             | Fault::Undecided { element, .. }
             | Fault::Layout { element, .. } => (is_name(element), FindingField::Element),
+            Fault::Audit { element, rule } => {
+                (is_name(element) && is_name(rule), FindingField::Element)
+            }
             Fault::ConsoleError { digest } | Fault::FailedRequest { digest, .. } => {
                 (is_digest(digest), FindingField::Digest)
             }
@@ -341,6 +351,7 @@ fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mu
             Fault::TouchSize { .. }
             | Fault::TouchSpace { .. }
             | Fault::Undecided { .. }
+            | Fault::Audit { .. }
             | Fault::ConsoleError { .. }
             | Fault::FailedRequest { .. } => true,
         };

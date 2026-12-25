@@ -2289,6 +2289,9 @@ fn fault_text(fault: &Fault) -> String {
             };
             format!("the audit cannot decide the {check} of {element}")
         }
+        Fault::Audit { element, rule } => {
+            format!("{element} breaks the accessibility rule {rule}")
+        }
         Fault::ConsoleError { digest } => format!("a console error with the digest {digest}"),
         Fault::FailedRequest {
             digest,
@@ -2343,6 +2346,7 @@ fn element_of(finding: &Finding) -> Option<&str> {
         | Fault::TouchSize { element, .. }
         | Fault::TouchSpace { element, .. }
         | Fault::Undecided { element, .. }
+        | Fault::Audit { element, .. }
         | Fault::Layout { element, .. } => Some(element),
         Fault::FailedRequest { digest, .. } => Some(digest),
         Fault::ConsoleError { .. } => None,

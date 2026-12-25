@@ -70,7 +70,11 @@ impl Delivery {
 pub struct ScreenApp {
     pub app: String,
     /// The words of `hard-eng screen` after `--from`, `--root` and `--app`.
+    #[serde(default)]
     pub words: Vec<String>,
+    /// Why no screen check runs for this app, in place of the words.
+    #[serde(default)]
+    pub none: Option<String>,
 }
 
 impl ScreenApp {
@@ -97,6 +101,14 @@ impl ScreenApp {
     fn fault(&self) -> Option<String> {
         if is_outside(&self.app) {
             return Some("needs an app folder inside the project, as apps/web or .".into());
+        }
+        if let Some(reason) = &self.none {
+            let is_reason = reason.split_whitespace().count() >= 3;
+            return if !self.words.is_empty() {
+                Some("holds none and words, and only one of them can count".into())
+            } else {
+                (!is_reason).then(|| "needs a reason of three words or more in none".into())
+            };
         }
         if let Some(word) = self
             .words
