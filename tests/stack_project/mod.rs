@@ -186,11 +186,15 @@ impl Project {
         self.state.join(name).exists()
     }
 
-    /// The calls of the stand-ins in order, then forgotten.
+    /// The calls of the stand-ins so far. A stand-in can still run and write.
+    pub fn calls(&self) -> String {
+        fs::read_to_string(self.state.join("log")).unwrap_or_default()
+    }
+
+    /// The calls of the stand-ins in order, then forgotten. Only when none runs: a line that comes in between is lost.
     pub fn log(&self) -> String {
-        let path = self.state.join("log");
-        let text = fs::read_to_string(&path).unwrap_or_default();
-        let _ = fs::remove_file(path);
+        let text = self.calls();
+        let _ = fs::remove_file(self.state.join("log"));
         text
     }
 
