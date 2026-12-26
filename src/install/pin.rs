@@ -33,6 +33,9 @@ const BROWSER: &str = "      - name: Install the pinned browser where the machin
         shell: bash
         run: command -v google-chrome google-chrome-stable chromium chromium-browser || .he/hard-eng tools install chrome-headless-shell
 ";
+const STORED: &str =
+    "        if: steps.tools.outputs.cache-hit != 'true' || steps.machine.outputs.tools != ''
+";
 const SCRIPTS: &str = r#"      - name: Run the build and the browser tests of the project
         env:
           COMMAND: ${{ github.job }}
@@ -449,13 +452,19 @@ fn hosted_text(
         None => ("stage", " &env", " *env"),
     };
     // A cache from before the project had screens holds no browser, and one of an own machine holds a browser that a hosted one cannot start.
-    let (browser, key) = if has_screens {
-        (BROWSER, "-screens-${{ runner.environment }}")
+    // The job `tools` only names a store that is there, so it needs no browser then.
+    let (browser, stored, key) = if has_screens {
+        (
+            BROWSER,
+            [BROWSER, STORED].concat(),
+            "-screens-${{ runner.environment }}",
+        )
     } else {
-        ("", "")
+        ("", String::new(), "")
     };
     WORKFLOW_TEXT
         .replace("@BROWSER_KEY@", key)
+        .replace("@STORED_BROWSER@", &stored)
         .replace("@BROWSER@", browser)
         .replace("@APPLE@", apple.as_deref().unwrap_or_default())
         .replace("@VERIFY_NEEDS@", needs)

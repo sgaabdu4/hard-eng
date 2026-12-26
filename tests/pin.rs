@@ -560,7 +560,10 @@ fn a_push_to_the_base_branch_fills_the_tool_cache_that_each_request_reads() -> T
         .and_then(|steps| steps.last())
         .ok_or("no step")?;
     assert_eq!(last["run"], ".he/hard-eng tools install");
-    assert_eq!(last["if"], "steps.tools.outputs.cache-hit != 'true'");
+    assert_eq!(
+        last["if"],
+        "steps.tools.outputs.cache-hit != 'true' || steps.machine.outputs.tools != ''"
+    );
     Ok(())
 }
 
@@ -625,9 +628,17 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
         let condition = step.get("if").and_then(Value::as_str);
         condition.is_some_and(|condition| condition != "success()")
     });
-    // Only the store of the fault list, which verify does not read.
+    // Only the stores: of the tools, which the machine can keep, and of the fault list, which verify does not read.
     let skipped: Vec<&Value> = skipped.map(|step| &step["with"]["path"]).collect();
-    assert_eq!(skipped, ["~/.local/share/hard-eng/advisories"]);
+    let [tools, faults] = skipped[..] else {
+        return Err(format!("{skipped:?}").into());
+    };
+    assert!(
+        tools
+            .as_str()
+            .is_some_and(|path| path.ends_with("/secret-rules\n"))
+    );
+    assert_eq!(faults, "~/.local/share/hard-eng/advisories");
     Ok(())
 }
 
@@ -765,6 +776,14 @@ fn a_machine_without_a_browser_gets_the_pinned_one_when_the_project_names_an_app
     let text = flow(&format!(", \"screens\": {{\"apps\": [{reason}, {app}]}}"))?;
     let step = "        run: .he/hard-eng tools install\n      - name: Install the pinned browser where the machine has none\n        shell: bash\n        run: ";
     // One in the job that fills the cache, one in the steps that check and verify share.
+    assert_eq!(
+        text.matches(
+            "chrome-headless-shell\n        if: steps.tools.outputs.cache-hit != 'true' ||"
+        )
+        .count(),
+        1,
+        "{text}"
+    );
     assert_eq!(text.matches(step).count(), 2, "{text}");
     let caches = |key: &str| {
         text.matches(&format!("key: {key}-${{{{ runner.os }}}}"))
@@ -819,9 +838,51 @@ fn each_job_of_the_written_workflow_loads_only_the_stores_that_it_reads() -> Tes
     let [all, faults] = stores("check")[..] else {
         return Err("check and verify name two stores".into());
     };
-    assert!(all.get("if").is_none(), "{all}");
+    assert_eq!(all["if"], "steps.machine.outputs.tools != 'kept'");
     assert_eq!(faults["with"]["path"], "~/.local/share/hard-eng/advisories");
     assert_eq!(faults["if"], "github.job == 'check'");
+    Ok(())
+}
+
+/// A machine of the owner can keep the data folder, so its jobs load no store.
+#[test]
+fn the_written_workflow_sees_which_tools_the_machine_keeps() -> Tested {
+    let project = Project::new("pin-machine")?;
+    project.installed()?;
+    let flow: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    for job in ["tools", "check", "verify"] {
+        let steps = flow["jobs"][job]["steps"].as_array().ok_or("no steps")?;
+        let place = |found: &dyn Fn(&Value) -> bool| steps.iter().position(found);
+        let machine = place(&|step| step["id"] == "machine").ok_or("no machine step")?;
+        let store = place(&|step| {
+            step["if"] == "steps.machine.outputs.tools != 'kept'"
+                && step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("actions/cache@"))
+        });
+        assert!(store.is_some_and(|store| machine < store), "{job}");
+        let words = steps[machine]["run"].as_str().ok_or("no words")?;
+        for (folders, said) in [
+            (None, ""),
+            (Some("tools/bun"), "tools=empty\n"),
+            (Some("secret-rules"), "tools=kept\n"),
+        ] {
+            let home = project.root.join("home");
+            if let Some(folder) = folders {
+                fs::create_dir_all(home.join(".local/share/hard-eng").join(folder))?;
+            }
+            let output = project.root.join("output");
+            fs::write(&output, "")?;
+            let run = Command::new("bash")
+                .args(["-e", "-c", words])
+                .env("HOME", &home)
+                .env("GITHUB_OUTPUT", &output)
+                .status()?;
+            assert!(run.success());
+            assert_eq!(fs::read_to_string(&output)?, said, "{job}");
+        }
+        fs::remove_dir_all(project.root.join("home"))?;
+    }
     Ok(())
 }
 
