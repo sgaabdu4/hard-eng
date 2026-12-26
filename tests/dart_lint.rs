@@ -227,6 +227,33 @@ fn a_plugin_that_a_file_of_a_package_names_is_judged() -> Fine {
 }
 
 #[test]
+fn a_new_package_may_leave_the_plugin_out_and_an_old_one_stays_judged() -> Fine {
+    let bad = (
+        "server/lib/b.dart",
+        "int two() => 2; // BAD avoid_null_bang\n",
+    );
+    let manifest = ("server/pubspec.yaml", "name: server\n");
+    let place = "server/lib/b.dart:1 flutter_skill_lints/avoid_null_bang";
+    let named = [PUBSPEC, NAMED, OLD, manifest];
+    for (name, text) in [("rules", "linter:\n"), ("empty", "plugins:\n")] {
+        let settings = ("server/analysis_options.yaml", text);
+        let new = project(
+            &format!("dart-lint-new-{name}"),
+            BASE,
+            &[manifest, settings, bad],
+        )?;
+        let all = new.check()?;
+        assert!(places(&all).is_empty(), "{all}");
+        let old = project(&format!("dart-lint-old-{name}"), &named, &[settings, bad])?;
+        let all = old.check()?;
+        assert_eq!(places(&all), [place], "{all}");
+    }
+    let all = project("dart-lint-new-below", BASE, &[manifest, bad])?.check()?;
+    assert_eq!(places(&all), [place], "{all}");
+    Ok(())
+}
+
+#[test]
 fn a_plugin_that_the_rules_cannot_run_is_told_as_not_judged() -> Fine {
     let other = format!("{}  another_lint: ^1.0.0\n", NAMED.1);
     let files = [PUBSPEC, ("analysis_options.yaml", other.as_str()), OLD];

@@ -169,7 +169,7 @@ fn nearest(folder: &str, is_there: impl Fn(&str) -> bool) -> Option<String> {
     }
 }
 
-/// A change that takes the plugin out of the settings is still judged by it.
+/// A change that takes the plugin out of the settings of a package is still judged by it. A new package may leave it out.
 pub(crate) fn judged(
     root: &Path,
     base: &str,
@@ -188,7 +188,10 @@ pub(crate) fn judged(
             commit: None,
         };
         let mut plugins = now.named()?;
-        if is_changed && plugins.len() < PLUGINS.len() {
+        if is_changed
+            && plugins.len() < PLUGINS.len()
+            && git::file_at(root, base, &graph::join(package, "pubspec.yaml"))?.is_some()
+        {
             let before = Settings {
                 commit: Some(base),
                 ..now
