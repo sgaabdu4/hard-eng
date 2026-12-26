@@ -77,6 +77,13 @@ impl Names {
         all.into_iter().flatten().flatten()
     }
 
+    /// The other packages with the name of this one.
+    pub(super) fn beside(&self, dir: &str) -> impl Iterator<Item = &String> {
+        let mut own = self.own.values();
+        let twins = own.find(|dirs| dirs.contains(dir)).into_iter().flatten();
+        twins.filter(move |other| *other != dir)
+    }
+
     /// The one folder behind each name, or none when two packages share one or a package has none.
     pub(super) fn single(&self, packages: &Dirs) -> Option<&BTreeMap<String, Dirs>> {
         (self.own.len() == packages.len())

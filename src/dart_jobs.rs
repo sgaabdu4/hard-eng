@@ -11,6 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use yaml_serde::Value;
 
+mod copies;
 mod platform;
 mod reach;
 pub(crate) mod resolved;
@@ -99,6 +100,8 @@ pub(crate) struct Scope {
     /// Packages that are not picked and have tests that name a changed file by its path.
     reading: BTreeSet<String>,
     names: Arc<uses::Names>,
+    /// The changed files of an exact copy, each with the file that the tests of another package judge.
+    originals: BTreeMap<String, String>,
     pub(crate) lints: crate::dart_lints::Judged,
 }
 
@@ -392,6 +395,20 @@ impl Scope {
         } else {
             uses::Manifests::read(files.root, &packages)?
         };
+        let originals = copies::originals(files, &packages, &data, &manifests.names);
+        let mut changes = files.changes.to_vec();
+        for path in originals.values() {
+            if !changes.iter().any(|change| change.path == *path) {
+                changes.push(Change {
+                    path: path.clone(),
+                    deleted: false,
+                });
+            }
+        }
+        let files = &Files {
+            changes: &changes,
+            ..*files
+        };
         let mut scope = Scope {
             picked: picked(files, &packages, &before, &data, &manifests),
             lints: crate::dart_lints::judged(files.root, files.commit, &packages, files.changes)?,
@@ -400,6 +417,7 @@ impl Scope {
             broken,
             manifests: resolved::manifests(files.changes),
             names: Arc::clone(&manifests.names),
+            originals,
             ..Scope::default()
         };
         let text = |file: &str| {
