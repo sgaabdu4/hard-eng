@@ -1,5 +1,5 @@
 use crate::booking::{self, Booking};
-use crate::by_tool::ByTool;
+use crate::by_tool::{self, ByTool};
 use crate::conflict_markers;
 use crate::covered;
 use crate::dead_code::{self, Language};
@@ -509,6 +509,25 @@ fn attempt(
         first_rules_key = own_rules_key(&context);
         refusal = refusal.or_else(|| context.fault());
     }
+    let mut secrets_key = (!is_first)
+        .then(|| own_key(&context, jobs::SECRETS))
+        .flatten();
+    let supply = crate::supply::Started::new(crate::supply::Own {
+        root: context.root.clone(),
+        dir: context.dir.clone(),
+        base: context.base.clone(),
+        tree: context.tree.clone(),
+        added: added.clone(),
+        store: store.cloned(),
+        key: secrets_key
+            .as_deref()
+            .map(|key| secrets_report(key, &commits)),
+        changes: context.changes.clone(),
+        passed: commits.clone(),
+        expected: expected.clone(),
+        named_root: options.root.clone(),
+        is_turn_end: options.tools.is_turn_end,
+    });
     let dead_key = |context: &Context<'_>, language: Language| {
         let key = own_key(context, language.job())?;
         match language {
@@ -568,28 +587,6 @@ fn attempt(
         })
     };
     let beside: Vec<dead_code::Beside> = dead_keys.iter().map(besides).collect();
-    let mut secrets_key = (!is_first)
-        .then(|| own_key(&context, jobs::SECRETS))
-        .flatten();
-    let has_secrets_report = store
-        .zip(secrets_key.as_deref())
-        .is_some_and(|(store, key)| {
-            matches!(
-                store.lookup(&secrets_report(key, &commits)),
-                Lookup::Report(_)
-            )
-        });
-    let early = if has_secrets_report || !expected.iter().any(|item| item.job == jobs::SECRETS) {
-        crate::supply::Early::none()
-    } else {
-        crate::supply::Early::start(
-            context.root.clone(),
-            context.base.clone(),
-            added.clone(),
-            (context.changes.clone(), commits.clone()),
-            options.tools.is_turn_end,
-        )
-    };
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -736,7 +733,14 @@ fn attempt(
         finished.push((job, false, None));
     }
     // On the first run the key of the secrets waits for the reading that runs beside the jobs.
-    let keep = |report: &[u8]| {
+    let keep = |supply: &crate::supply::Started, report: &[u8]| {
+        // With no other job left, the end of this run reads the files anyway and stores the report.
+        if !supply.has_packages()
+            && others.is_over()
+            && beside.iter().all(dead_code::Beside::is_over)
+        {
+            return;
+        }
         let key = if is_first && context.fault().is_none() {
             own_key(&context, jobs::SECRETS)
         } else {
@@ -760,22 +764,7 @@ fn attempt(
             let _ = store.save_report(&secrets_report(&key, &commits), report);
         }
     };
-    let supply = crate::supply::Run {
-        root: &context.root,
-        dir: &context.dir,
-        base: &context.base,
-        added: &added,
-        store,
-        key: secrets_key
-            .as_deref()
-            .map(|key| secrets_report(key, &commits)),
-        changes: &context.changes,
-        passed: &commits,
-        expected: &expected,
-        named_root: &options.root,
-        is_turn_end: options.tools.is_turn_end,
-    };
-    let answers = crate::supply::run(&supply, &context.reformatted, &keep, &early);
+    let answers = supply.ended(&context.reformatted, &keep);
     let others = others.ended();
     if is_first {
         // A file moved while the jobs ran, so nobody knows which bytes they saw.
@@ -825,25 +814,32 @@ fn attempt(
             }
         }
     }
+    let has_entry = finished
+        .iter()
+        .any(|(_, hit, entry)| !hit && entry.is_some());
+    let types = finished.iter().find(|(job, ..)| job.name == jobs::TYPES);
+    let read = match types {
+        Some((_, false, _)) => context.read_by(&compiled),
+        // A stored result and a change with no types read no file now.
+        _ => Some(BTreeSet::new()),
+    };
+    // Both read the state after the last job, so neither waits for the other.
+    let (tree, look) = std::thread::scope(|scope| {
+        let is_due = !is_tree_checked && !finished.is_empty();
+        let tree = is_due.then(|| scope.spawn(|| hasher.hash()));
+        let look = has_entry.then(|| context.look_again(read.as_ref()));
+        (tree.map(git::joined), look)
+    });
     if let Some((job, ..)) = finished.last()
-        && !is_tree_checked
-        && hasher.hash()? != context.tree
+        && let Some(tree) = tree
+        && tree? != context.tree
     {
         let mut stopped = changed(job.name, ledger);
         stopped.lines.splice(0..0, lines);
         return Ok(stopped);
     }
-    if finished
-        .iter()
-        .any(|(_, hit, entry)| !hit && entry.is_some())
-    {
-        let types = finished.iter().find(|(job, ..)| job.name == jobs::TYPES);
-        let read = match types {
-            Some((_, false, _)) => context.read_by(&compiled),
-            // A stored result and a change with no types read no file now.
-            _ => Some(BTreeSet::new()),
-        };
-        match context.look_again(read.as_ref())? {
+    if let Some(look) = look {
+        match look? {
             // No job counts beside a refusal, so another run would only say less.
             Look::Back if refusal.is_some() => {}
             Look::Back if may_start_early => {
@@ -978,6 +974,7 @@ fn attempt(
     notes.extend(context.format.notes());
     notes.extend(crate::old_format::note(&context.dir.join(FORMAT_REPORT)));
     notes.extend(crate::old_lint::note(&context.dir.join(LINT_REPORT)));
+    notes.extend(crate::old_types::note(&context.dir.join(TYPE_REPORT)));
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
@@ -1225,7 +1222,7 @@ impl Context<'_> {
     }
 
     fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
-        let files = files_of(name, &self.lintable, &self.format);
+        let files = files_of(name, &self.lintable, &self.format)?;
         let recipe = recipe(
             name,
             files.len(),
@@ -1870,7 +1867,8 @@ fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe>
             rules: serde_json::to_string(&(pick.packages(), tsc::JOB_FLAGS, tsc::DECLARATION))
                 .ok()?,
         }),
-        jobs::FORMAT if count > 0 => Some(Recipe {
+        // With a count of 0 each file is one that a tool wrote.
+        jobs::FORMAT => Some(Recipe {
             file: FORMAT_REPORT,
             format: Format::BunFmt(count),
             flags: [FORMAT_ARGS, &[FORMAT_MODE, "--"]].concat(),
@@ -1888,11 +1886,13 @@ fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe>
 
 const KEYED: [&str; 3] = [jobs::FORMAT, jobs::LINT, jobs::TYPES];
 
-fn files_of<'a>(name: &str, lintable: &'a [String], format: &'a Split) -> &'a [String] {
+/// `None`: the job has no file to judge.
+fn files_of<'a>(name: &str, lintable: &'a [String], format: &'a Split) -> Option<&'a [String]> {
     match name {
-        jobs::FORMAT => &format.judged,
-        jobs::LINT => &format.linted,
-        _ => lintable,
+        jobs::FORMAT | jobs::LINT if lintable.is_empty() => None,
+        jobs::FORMAT => Some(&format.judged),
+        jobs::LINT => Some(&format.linted),
+        _ => Some(lintable),
     }
 }
 
@@ -1966,7 +1966,7 @@ impl Owner<'_> {
         if name == jobs::TYPES && !self.loaded.has_types() {
             return None;
         }
-        let files = files_of(name, self.files, self.format);
+        let files = files_of(name, self.files, self.format)?;
         let recipe = recipe(name, files.len(), &self.loaded.pick, self.inside)?;
         Some(hash.clone().and_then(|hash| {
             let inputs = key::Check {
@@ -2310,9 +2310,9 @@ const OUTSIDE: &str =
     "is outside the project or in .git, but the type job reads it. Move the file into the project.";
 const LIST_ONLY: &str = "--listFilesOnly";
 
-fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
+fn project_args(root: &Path, file: &str, own_report: &str) -> Vec<OsString> {
     let mut args = os(TYPE_ARGS);
-    args.push(context.root.join(file).into_os_string());
+    args.push(root.join(file).into_os_string());
     args.extend(tsc::job_flags(own_report).into_iter().map(OsString::from));
     args
 }
@@ -2506,6 +2506,94 @@ fn refusal(file: String, why: String) -> Location {
     }
 }
 
+/// Takes the findings out that the base commit has on the same lines, and gives back what names them.
+fn without_old_types(
+    context: &Context<'_>,
+    lease: &Booking<'_>,
+    top: &Path,
+    compiled: &mut [Compiled],
+) -> Result<Option<String>, CheckError> {
+    let is_trusted = |run: &Compiled| !matches!(run.verdict, Outcome::Invalid(_));
+    if context.base == git::EMPTY_TREE || !compiled.iter().all(is_trusted) {
+        return Ok(None);
+    }
+    let mut found: Vec<&mut Compiled> = compiled
+        .iter_mut()
+        .filter(|run| matches!(run.verdict, Outcome::Findings { .. }))
+        .collect();
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let settings: Vec<String> = found.iter().map(|run| run.file.clone()).collect();
+    let settings: Vec<&str> = settings.iter().map(String::as_str).collect();
+    // Before the first reading of the installed files has ended, no lookup is worth the wait.
+    let disk = context.disk.get().and_then(|disk| disk.as_ref().ok());
+    let run = crate::old_types::Run {
+        root: &context.root,
+        base: &context.base,
+        changes: &context.changes,
+        bun: &context.bun.path()?,
+        settings: &settings,
+        packages: &context.head_packages,
+        tidied: &|files| context.reformatted.tidied(files),
+        store: context.store.zip(disk.map(key::Disk::digest)),
+    };
+    let mut reports: Vec<&mut String> = found.iter_mut().map(|run| &mut run.text).collect();
+    let old = crate::old_types::leave_old(
+        &run,
+        &mut reports,
+        |install| lease.output(install),
+        |root, file| base_types(context, lease, (root, top), file),
+    )?;
+    for run in found {
+        if old.is_some() && report::type_errors(&run.text).is_empty() {
+            let alone = context.dir.join(format!("js-types.{}.txt", unique()));
+            fs::write(&alone, &run.text).map_err(io)?;
+            if report::read(&Format::BunCheck, Some(0), &alone) == Outcome::Pass {
+                run.code = Some(0);
+            }
+        }
+    }
+    Ok(old)
+}
+
+/// The report of one settings file of the base commit in its checkout `root`. None when it is not known
+/// or when a link leads the compiler to a source of now.
+fn base_types(
+    context: &Context<'_>,
+    lease: &Booking<'_>,
+    (root, top): (&Path, &Path),
+    file: &str,
+) -> Result<Option<String>, CheckError> {
+    let Ok(shown) = tsc::settings(root, file) else {
+        return Ok(None);
+    };
+    let start = |more: Option<&str>| {
+        let mut command = work::tool_command(&context.bun.path()?, root);
+        command
+            .args(project_args(root, file, &shown))
+            .args(more)
+            .arg(format!("--threads={}", lease.workers));
+        lease.output(command).map_err(work::bun_error)
+    };
+    let listing = start(Some(LIST_ONLY))?;
+    let files = git::strict_text(&listing.stdout, "the compiler's file list")?;
+    let is_of_now = |file: &str| {
+        let inside = Path::new(file).strip_prefix(top);
+        inside.is_ok_and(|inside| !inside.iter().any(|part| part == "node_modules"))
+    };
+    if listing.status.code() != Some(0) || files.lines().any(is_of_now) {
+        return Ok(None);
+    }
+    let output = start(None)?;
+    let mut text = git::strict_text(&output.stdout, "the compiler's output")?.to_owned();
+    text.push_str(git::strict_text(&output.stderr, "the compiler's summary")?);
+    let alone = context.dir.join(format!("js-types.base.{}.txt", unique()));
+    fs::write(&alone, &text).map_err(io)?;
+    let verdict = report::read(&Format::BunCheck, output.status.code(), &alone);
+    Ok((!matches!(verdict, Outcome::Invalid(_))).then_some(text))
+}
+
 fn types_job(
     context: &Context<'_>,
     (inputs, states): (&mut BTreeSet<String>, &mut Vec<KeptTypes>),
@@ -2555,6 +2643,7 @@ fn types_job(
         ));
     }
     for package in &packages {
+        lease.begin_part(graph::shown(package));
         if context.untyped.contains(package) {
             reports.push(format!("{package} is not judged"));
             continue;
@@ -2584,7 +2673,7 @@ fn types_job(
         let mut listed = String::new();
         let mut cannot_list = false;
         for (file, shown) in &projects.found {
-            let mut args = project_args(context, file, shown);
+            let mut args = project_args(&context.root, file, shown);
             args.push(LIST.into());
             let kept = KeptTypes::of(context, file, shown)?;
             args.extend(kept.iter().flat_map(KeptTypes::flags));
@@ -2599,7 +2688,7 @@ fn types_job(
             states.extend(kept.filter(|_| !matches!(verdict, Outcome::Invalid(_))));
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
-                let mut args = project_args(context, file, shown);
+                let mut args = project_args(&context.root, file, shown);
                 args.push(OsString::from(LIST_ONLY));
                 let listing = exec(context, lease, &args)?;
                 if listing.code != Some(0) {
@@ -2635,9 +2724,15 @@ fn types_job(
             continue;
         }
         let sources = package_sources(context, package)?;
+        let left = tsc::left_out(&context.root, &listed, &sources);
+        // Which program takes the types of a tool is up to the project.
+        let made = left
+            .iter()
+            .filter(|file| by_tool::is_made_types(&context.root, file));
+        let made = ByTool::of(&context.root, &context.base, made.cloned().collect())?.written;
         refusals.extend(
-            tsc::left_out(&context.root, &listed, &sources)
-                .into_iter()
+            left.into_iter()
+                .filter(|file| !made.contains(file))
                 .map(|file| refusal(file, UNLISTED.into())),
         );
     }
@@ -2686,6 +2781,7 @@ fn types_job(
         });
     }
 
+    let old = without_old_types(context, lease, &top, &mut compiled)?;
     let mut combined = Vec::new();
     let mut code = Some(0);
     for run in &compiled {
@@ -2704,6 +2800,7 @@ fn types_job(
             code = run.code;
         }
     }
+    combined.extend_from_slice(old.unwrap_or_default().as_bytes());
     fs::write(&evidence, &combined).map_err(io)?;
     let mut inputs = context
         .changes

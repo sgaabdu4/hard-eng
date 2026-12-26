@@ -4,6 +4,7 @@ mod above;
 pub(crate) mod actions;
 mod age;
 mod bun;
+mod dart;
 mod holds;
 mod manifest;
 mod move_actions;

@@ -5,6 +5,7 @@ use tree_sitter::Node;
 mod claims;
 mod clock;
 mod patterns;
+mod querysets;
 mod screens;
 mod waits;
 mod writes;
@@ -12,11 +13,12 @@ mod writes;
 type Check = for<'t> fn(Code<'t>, usize) -> bool;
 
 /// For each rule, the forms that it names and that are no fault, read from the syntax of the file.
-const CHECKS: [(&str, Check); 7] = [
+const CHECKS: [(&str, Check); 8] = [
     ("e2e-writes-through-ui", writes::are_no_step),
     ("fixed-waits-tests", waits::are_limits),
     ("real-clock-tests", clock::is_spare),
     ("hot-path-json-column", claims::are_read),
+    ("hot-path-whole-rows", querysets::are_lazy),
     ("hot-path-regex-in-function", patterns::are_outside_loops),
     ("ui-screen-styling", screens::are_unseen),
     ("ui-loading-states", screens::show_content),

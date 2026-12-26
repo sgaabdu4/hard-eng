@@ -14,7 +14,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
-const MESSAGE: &str = "Hard Eng setup: format all files and set the type settings";
+const MESSAGE: &str = "chore: format all files and set the type settings (hard-eng setup)";
 const NAMED: usize = 20;
 const DART: &str = "hard-eng setup: there is nothing for setup to do in a Dart app, because it formats JavaScript and TypeScript files and sets their type settings. To judge the app, run hard-eng check --base <commit>.";
 
@@ -88,6 +88,9 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             (file, Change { old, new })
         },
     ));
+    for file in only_line_ends(&root, &changes)? {
+        changes.remove(&file);
+    }
     if before.is_none() {
         lines.push("hard-eng setup: no type job applies to this project.".into());
     }
@@ -113,6 +116,23 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         passed: is_formatted && is_kept && is_done,
         lines,
     })
+}
+
+/// The files whose new text HEAD holds already: Git writes CRLF into the checkout and LF into a commit.
+fn only_line_ends(
+    root: &Path,
+    changes: &BTreeMap<String, Change>,
+) -> Result<Vec<String>, CheckError> {
+    let has_crlf = |text: &Vec<u8>| text.windows(2).any(|two| two == b"\r\n");
+    let mut found = Vec::new();
+    for (file, change) in changes {
+        if change.old.as_ref().is_some_and(has_crlf)
+            && git::file_at(root, "HEAD", file)?.as_ref() == Some(&change.new)
+        {
+            found.push(file.clone());
+        }
+    }
+    Ok(found)
 }
 
 fn counted(count: usize, one: &str) -> String {
@@ -155,7 +175,7 @@ fn judged(
     };
     if !left.is_empty() {
         lines.push(format!(
-            "{} of js-types {} left. Each one stops the first change in its package, so repair them first:",
+            "{} of js-types {} left. Each one stops the request that brings new type settings, so repair them first:",
             counted(left.len(), "finding"),
             if left.len() == 1 { "is" } else { "are" }
         ));

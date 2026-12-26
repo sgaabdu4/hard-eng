@@ -52,6 +52,11 @@ const BUILT_IN: [&str; 40] = [
     "zlib",
 ];
 
+/// Bun takes its own module for such a name, also when a package has it.
+pub(crate) fn is_built_in(name: &str) -> bool {
+    BUILT_IN.contains(&name)
+}
+
 pub(crate) fn is_script(file: &str) -> bool {
     file.rsplit_once('.')
         .is_some_and(|(_, ending)| SCRIPTS.contains(&ending))

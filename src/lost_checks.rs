@@ -5,7 +5,7 @@ use crate::code::{self, ancestors, field};
 use crate::fallow::plain;
 use crate::git::{self, Change, GitError};
 use crate::tool_output::is_generated;
-use crate::{foreign, hidden_errors, work};
+use crate::{added_places, foreign, work};
 use serde_json::Value;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -203,14 +203,14 @@ fn is_ours(root: &Path, file: &str) -> bool {
 
 /// A test, or a file beside the tests that can hold the checks of a helper.
 fn is_test(file: &str) -> bool {
-    hidden_errors::language(file).is_some() && hidden_errors::is_test(file)
+    added_places::is_code(file) && added_places::is_test(file)
 }
 
 fn is_product(file: &str) -> bool {
     let is_text = [".arb", ".json", ".css", ".html", ".sql", ".svelte", ".vue"]
         .iter()
         .any(|end| file.ends_with(end));
-    (is_text || hidden_errors::language(file).is_some()) && !hidden_errors::is_test(file)
+    (is_text || added_places::is_code(file)) && !added_places::is_test(file)
 }
 
 /// Whether the text has the word, not as a part of a longer one.

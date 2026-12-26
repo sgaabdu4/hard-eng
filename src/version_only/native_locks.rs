@@ -10,6 +10,10 @@ const LOCK: &str = "pubspec.lock";
 pub(super) const PODS: &str = "Podfile.lock";
 pub(super) const SWIFT: &str = "Package.resolved";
 
+pub(super) fn is_lock(path: &str) -> bool {
+    split(path).1 == LOCK
+}
+
 /// The folder of the app and the platform that a lock file belongs to.
 fn owner(file: &str, is_app: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
     let (mut folder, name) = split(file);
@@ -40,15 +44,23 @@ pub(crate) fn told(asked: &Path, base: &str, is_project: bool) -> Result<Vec<Str
         return Ok(Vec::new());
     };
     let tree = TreeHasher::new(&root).hash()?;
-    let changed: BTreeSet<String> = git::paths_between(&root, &from, &tree)?
-        .into_iter()
-        .collect();
-    if !changed.iter().any(|path| split(path).1 == LOCK) {
+    between(asked, &root, (&from, &tree), is_project)
+}
+
+/// The same between two commits or trees, for the folder `root`.
+pub(super) fn between(
+    asked: &Path,
+    root: &Path,
+    (from, tree): (&str, &str),
+    is_project: bool,
+) -> Result<Vec<String>, CheckError> {
+    let changed: BTreeSet<String> = git::paths_between(root, from, tree)?.into_iter().collect();
+    if !changed.iter().any(|path| is_lock(path)) {
         return Ok(Vec::new());
     }
-    let top = git::repository(&root)?;
-    let place = git::prefix(&root)?;
-    let files: BTreeSet<String> = git::files_at(&top, &tree, ".")?.into_iter().collect();
+    let top = git::repository(root)?;
+    let place = git::prefix(root)?;
+    let files: BTreeSet<String> = git::files_at(&top, tree, ".")?.into_iter().collect();
     let has_changed = |path: &str| changed.contains(&git::plain_path(path.as_bytes()));
     let mut lines = Vec::new();
     for file in &files {
@@ -60,10 +72,10 @@ pub(crate) fn told(asked: &Path, base: &str, is_project: bool) -> Result<Vec<Str
         let Some((lock, inner)) = above(&spec, LOCK, |lock| files.contains(lock)) else {
             continue;
         };
-        if has_changed(file) || !has_changed(&lock) || !has_moved((&top, &from, &tree), &lock)? {
+        if has_changed(file) || !has_changed(&lock) || !has_moved((&top, from, tree), &lock)? {
             continue;
         }
-        if !inner.is_empty() && !is_member(&git::blob_at(&top, &tree, &spec)?) {
+        if !inner.is_empty() && !is_member(&git::blob_at(&top, tree, &spec)?) {
             continue;
         }
         let own = file.strip_prefix(&place);

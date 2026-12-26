@@ -79,7 +79,8 @@ const PROBE_KEPT: [&str; 6] = [
 /// The sections of settings that say who the person is and how to sign in. A machine in the cloud
 /// gives them to each command this way. The answers that the program reads do not follow from them,
 /// and its own calls of Git do not get them.
-const OF_THE_PERSON: [&str; 7] = [
+const OF_THE_PERSON: [&str; 8] = [
+    "advice",
     "user",
     "author",
     "committer",
@@ -122,9 +123,17 @@ fn command_scope_fault(given: &BTreeMap<OsString, OsString>) -> Option<String> {
             // What stands between the two can hold a password, so no message shows it.
             let last = rest.rsplit('.').next().unwrap_or(rest);
             let (section, last) = (section.to_lowercase(), last.to_lowercase());
-            let signs = ["commit", "tag"].contains(&section.as_str())
-                && rest.eq_ignore_ascii_case("gpgsign");
-            if !signs && !OF_THE_PERSON.contains(&section.as_str()) {
+            let whole = format!("{section}.{}", rest.to_lowercase());
+            let is_known = OF_THE_PERSON.contains(&section.as_str())
+                || [
+                    "commit.gpgsign",
+                    "tag.gpgsign",
+                    "core.askpass",
+                    "core.sshcommand",
+                    "init.defaultbranch",
+                ]
+                .contains(&whole.as_str());
+            if !is_known {
                 return Some(format!(
                     "{text} sets {}.{}",
                     section.escape_debug(),
@@ -1741,28 +1750,37 @@ pub(crate) fn text_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The lines of a text that another form of it does not hold. Where the other form only has a line
-/// more, these are the lines on both sides of it.
-pub(crate) fn other_lines(text: &str, form: &str) -> BTreeSet<u32> {
+/// The lines of a text that another form of it does not hold, and the lines behind which the other
+/// form only has a line more. The place before the first line is 0. Lines are laid beside each other without their
+/// blanks, so a line does not stand beside an equal one of another depth.
+pub(crate) fn other_lines(text: &str, form: &str) -> (BTreeSet<u32>, BTreeSet<u32>) {
     let (text, form) = (text.replace("\r\n", "\n"), form.replace("\r\n", "\n"));
     let text: Vec<_> = text.split_inclusive('\n').collect();
     let form: Vec<_> = form.split_inclusive('\n').collect();
-    let mut found = BTreeSet::new();
-    for op in similar::TextDiff::from_slices(&text, &form).ops() {
+    let bare = |lines: &[&str]| -> Vec<String> {
+        let lines = lines.iter().map(|line| line.split_whitespace());
+        lines.map(Iterator::collect).collect()
+    };
+    let (mut found, mut gaps) = (Vec::new(), Vec::new());
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, &bare(&text), &bare(&form)) {
         let here = op.old_range();
         match op.tag() {
-            similar::DiffTag::Equal => {}
-            similar::DiffTag::Insert => {
-                let sides = [here.start, here.start + 1].into_iter();
-                found.extend(sides.filter(|line| (1..=text.len()).contains(line)));
+            similar::DiffTag::Equal => {
+                let pairs = here.zip(op.new_range());
+                let other = pairs.filter(|(at, to)| text.get(*at) != form.get(*to));
+                found.extend(other.map(|(at, _)| at + 1));
             }
+            similar::DiffTag::Insert => gaps.push(here.start),
             similar::DiffTag::Delete | similar::DiffTag::Replace => {
                 found.extend(here.map(|index| index + 1));
             }
         }
     }
-    let lines = found.into_iter();
-    lines.filter_map(|line| u32::try_from(line).ok()).collect()
+    let numbers = |all: Vec<usize>| {
+        let all = all.into_iter();
+        all.filter_map(|line| u32::try_from(line).ok()).collect()
+    };
+    (numbers(found), numbers(gaps))
 }
 
 /// The lines that the head has and the base has not, with their number.
@@ -2106,6 +2124,60 @@ pub(crate) fn moved_texts(
     Ok(found)
 }
 
+/// Each file in `wanted` that took the text of a file whose place now holds another one, as when
+/// `git mv` frees a name for a new file. It gives the old path and text, as `renamed` does. `held`
+/// is the base text of the changed files.
+pub(crate) fn moved_aside(
+    root: &Path,
+    base: &str,
+    held: &BTreeMap<String, Vec<u8>>,
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
+    let text = |bytes: Option<Vec<u8>>| bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+    let shared = |old: &str, now: &str| {
+        let old = counted(old);
+        let lines = counted(now).into_iter();
+        let shared = lines.map(|(line, count)| old.get(&line).map_or(0, |held| count.min(*held)));
+        shared.sum::<usize>()
+    };
+    if wanted.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut others = Vec::new();
+    for (path, bytes) in held {
+        let old = text(Some(bytes.clone()));
+        let now = text(read_project_file(root, path));
+        if let (Some(old), Some(now)) = (old, now)
+            && shared(&old, &now) * 2 < counted(&now).values().sum()
+        {
+            others.push((path, old, now));
+        }
+    }
+    if others.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let gone: Vec<Change> = others
+        .iter()
+        .map(|(path, ..)| Change {
+            path: (*path).clone(),
+            deleted: true,
+        })
+        .collect();
+    let mut found = BTreeMap::new();
+    for (file, old) in moved_texts(root, base, &gone, wanted)? {
+        let Some(now) = text(read_project_file(root, &file)) else {
+            continue;
+        };
+        let from = others
+            .iter()
+            .position(|(_, held, left)| *held == old && shared(&old, &now) > shared(&old, left));
+        if let Some(from) = from {
+            found.insert(file, (others.swap_remove(from).0.clone(), Some(old)));
+        }
+    }
+    Ok(found)
+}
+
 /// The same as `moved_texts`, but nothing when a test went away with the move.
 pub(crate) fn moved_texts_beside_their_tests(
     root: &Path,
@@ -2130,11 +2202,14 @@ pub(crate) fn moved_texts_beside_their_tests(
     Ok(olds)
 }
 
-/// How often each line stands in a text, without the lines that hold no word.
-fn counted(text: &str) -> std::collections::HashMap<&str, usize> {
+/// How often each line stands in a text, without the lines that hold no word. What a formatter
+/// changes in a line does not count.
+fn counted(text: &str) -> std::collections::HashMap<String, usize> {
     let mut lines = std::collections::HashMap::new();
     let has_word = |line: &&str| line.contains(char::is_alphanumeric);
+    let is_kept = |one: &char| !one.is_whitespace() && ![';', ',', '(', ')'].contains(one);
     for line in text.lines().filter(has_word) {
+        let line = line.replace('\'', "\"").chars().filter(is_kept).collect();
         *lines.entry(line).or_default() += 1;
     }
     lines
@@ -2265,6 +2340,38 @@ fn guard_test_repo() -> Result<(crate::work::TempFolder, TreeHasher), Box<dyn st
         real: OnceLock::new(),
     };
     Ok((folder, hasher))
+}
+
+#[test]
+fn a_checkout_that_git_had_half_made_is_forgotten_and_no_entry_of_another_one()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (folder, hasher) = guard_test_repo()?;
+    let run = |args: &[&str]| -> Result<(), Box<dyn std::error::Error>> {
+        let mut command = crate::work::tool_command(Path::new("git"), &hasher.root);
+        let name = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"];
+        assert!(command.args(name).args(args).status()?.success());
+        Ok(())
+    };
+    run(&["commit", "-q", "--allow-empty", "-m", "one"])?;
+    let list = hasher.root.canonicalize()?.join(".git/worktrees");
+    let make = |name: &str| -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let tree = folder.path().join(name);
+        run(&["worktree", "add", "-q", "--detach", path_text(&tree)?])?;
+        // A kill leaves the lock, and the files that Git writes last are not there.
+        fs::write(list.join(name).join("locked"), "initializing")?;
+        for file in ["HEAD", "commondir"] {
+            fs::remove_file(list.join(name).join(file))?;
+        }
+        Ok(tree)
+    };
+    forget_checkout(&make("half")?)?;
+    assert!(!list.join("half").exists());
+
+    let (one, two) = (make("one")?, make("two")?);
+    fs::copy(two.join(".git"), one.join(".git"))?;
+    assert!(forget_checkout(&one).is_err());
+    assert!(list.join("one").exists() && list.join("two").exists());
+    Ok(())
 }
 
 #[test]
@@ -2700,6 +2807,47 @@ impl Drop for IndexCopy {
 /// The branch that `origin/HEAD` names in the clone.
 pub fn origin_default(root: &Path) -> Result<Option<String>, GitError> {
     remote_default(root, "origin")
+}
+
+/// Those of the commits that nothing in `held` reaches. A name of `held` that this clone does not know counts for nothing.
+pub(crate) fn unreached<'c>(
+    root: &Path,
+    commits: &[&'c str],
+    held: &[&str],
+) -> Result<Vec<&'c str>, GitError> {
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = [
+        &["rev-list", "--ignore-missing"],
+        commits,
+        &["--not"],
+        held,
+        &["--"],
+    ]
+    .concat();
+    let out = git(root, &args, None)?;
+    let left: BTreeSet<&str> = utf8(&out)?.lines().collect();
+    let is_left = |id: &&&str| left.contains(**id);
+    Ok(commits.iter().filter(is_left).copied().collect())
+}
+
+/// The commit that each name stands for, from one start of Git.
+pub(crate) fn commits_named(root: &Path, names: &[&str]) -> Result<Vec<Option<String>>, GitError> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = ["cat-file", "--batch-check=%(objectname)"];
+    let asked: String = names
+        .iter()
+        .map(|name| format!("{name}^{{commit}}\n"))
+        .collect();
+    let out = succeeded(&args, fed(root, &args, asked)?)?;
+    // For a name of no commit Git writes the name and a word.
+    let found = utf8(&out)?.lines();
+    Ok(found
+        .map(|line| (!line.contains(' ')).then(|| line.to_owned()))
+        .collect())
 }
 
 /// The branch that `refs/remotes/<remote>/HEAD` names.
@@ -3202,6 +3350,14 @@ pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
         .trim_end_matches('\n')
         .strip_prefix("refs/heads/")
         .map(str::to_owned))
+}
+
+/// The branch that the file `HEAD` of this working tree names, read with no start of Git.
+pub(crate) fn branch_on_disk(root: &Path) -> Option<String> {
+    let index = accepted(&trusted_git(root).ok()?, root).ok()?.index;
+    let head = fs::read_to_string(index.with_file_name("HEAD")).ok()?;
+    let name = head.strip_prefix("ref:")?.trim();
+    name.strip_prefix("refs/heads/").map(str::to_owned)
 }
 
 /// Whether the word is the whole name of a tag, or of a local or remote branch not named `own`.
@@ -3834,6 +3990,68 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
+/// The objects of a tree, to tell whether bytes are the ones of a file in it.
+pub(crate) struct Held<'a> {
+    root: &'a Path,
+    ids: BTreeMap<Vec<u8>, String>,
+}
+
+impl<'a> Held<'a> {
+    pub(crate) fn of(root: &'a Path, tree: &str) -> Result<Held<'a>, GitError> {
+        let out = git(root, &["ls-tree", "-r", "-z", tree], None)?;
+        let mut ids = BTreeMap::new();
+        for row in out.split(|byte| *byte == 0).filter(|row| !row.is_empty()) {
+            let mut halves = row.splitn(2, |byte| *byte == b'\t');
+            let facts = utf8(halves.next().unwrap_or_default())?;
+            if let (Some(id), Some(name)) = (facts.split(' ').nth(2), halves.next()) {
+                ids.insert(name.to_owned(), id.to_owned());
+            }
+        }
+        Ok(Held { root, ids })
+    }
+
+    /// A file that the tree lacks counts as the same. A filter or `core.autocrlf` can stand between
+    /// a file and its object, so Git tells the object of bytes that differ.
+    pub(crate) fn is_same(&self, path: &str, bytes: &[u8]) -> Result<bool, GitError> {
+        let Some(id) = self.ids.get(path.as_bytes()) else {
+            return Ok(true);
+        };
+        // The same text with other line ends needs no start of Git.
+        if object_id(bytes, id.len()) == *id || object_id(&without_returns(bytes), id.len()) == *id
+        {
+            return Ok(true);
+        }
+        let args = ["hash-object", "--stdin", "--path", path];
+        let now = succeeded(&args, fed(self.root, &args, bytes)?)?;
+        Ok(utf8(&now)?.trim() == id)
+    }
+}
+
+/// The name that Git gives to a file with these bytes. Its length tells the kind of the repository.
+fn object_id(bytes: &[u8], length: usize) -> String {
+    fn hashed<D: sha2::Digest>(bytes: &[u8]) -> String {
+        let head = format!("blob {}\0", bytes.len());
+        let hash = D::new().chain_update(head).chain_update(bytes).finalize();
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+    if length == 64 {
+        hashed::<sha2::Sha256>(bytes)
+    } else {
+        hashed::<sha1::Sha1>(bytes)
+    }
+}
+
+fn without_returns(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if !bytes.windows(2).any(|pair| pair == b"\r\n") {
+        return bytes.into();
+    }
+    let next = bytes.iter().skip(1).map(Some).chain([None]);
+    let kept = bytes.iter().zip(next);
+    kept.filter(|(byte, next)| **byte != b'\r' || *next != Some(&b'\n'))
+        .map(|(byte, _)| *byte)
+        .collect()
+}
+
 /// The bytes of each file at `rev`, in the same order, from one start of Git.
 pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
     if paths.is_empty() {
@@ -3925,6 +4143,9 @@ pub(crate) fn blobs_here(
         finished(command, &args)
     };
     run(&["add", "--force", "--sparse"])?;
+    // Git leaves a file with one of these marks as it is, and says nothing.
+    let marked = run(&["ls-files", "-v", "-z"])?;
+    refuse_each_hidden(root, &hidden_of(&tagged(&marked)?))?;
     let mut blobs = BTreeMap::new();
     for row in split_nul(&run(&["ls-files", "--stage", "-z"])?)? {
         let (facts, name) = row.split_once('\t').unwrap_or_default();
@@ -4338,37 +4559,50 @@ impl ObjectGit {
 
     /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
     pub(crate) fn join(&self, from: &str, onto: &str, head: &str) -> Result<TreeJoin, GitError> {
-        self.merged(self.command(), onto, [from, onto, head])
+        self.merged(self.command(), onto, Some(from), [onto, head])
     }
 
     /// The join of a change that a reviewer read. With `empty`, the empty tree, no attribute such as `merge=union`
     /// hides a conflict. A line that the base adds to a renamed file is a conflict, because no brief showed it.
-    pub(crate) fn join_read(&self, empty: &str, change: [&str; 3]) -> Result<TreeJoin, GitError> {
+    pub(crate) fn join_read(
+        &self,
+        empty: &str,
+        [from, onto, head]: [&str; 3],
+    ) -> Result<TreeJoin, GitError> {
         let mut command = self.command();
         command.args(["-c", "merge.renames=false"]);
-        self.merged(command, empty, change)
+        self.merged(command, empty, Some(from), [onto, head])
+    }
+
+    /// Git's own merge of two commits, on the merge bases that it finds. No attribute hides a conflict.
+    pub(crate) fn join_parents(
+        &self,
+        empty: &str,
+        parents: [&str; 2],
+    ) -> Result<TreeJoin, GitError> {
+        self.merged(self.command(), empty, None, parents)
     }
 
     fn merged(
         &self,
         mut command: Command,
         attributes: &str,
-        [from, onto, head]: [&str; 3],
+        from: Option<&str>,
+        [onto, head]: [&str; 2],
     ) -> Result<TreeJoin, GitError> {
-        let merge_base = format!("--merge-base={from}");
-        let args = [
+        let merge_base = from.map(|from| format!("--merge-base={from}"));
+        let mut args = vec![
             "merge-tree",
             "--write-tree",
             "-z",
             "--name-only",
             "--messages",
-            &merge_base,
-            onto,
-            head,
         ];
+        args.extend(merge_base.as_deref());
+        args.extend([onto, head]);
         command
             .arg(format!("--attr-source={attributes}"))
-            .args(args);
+            .args(&args);
         let output = booking::output(&mut command, Stdio::null()).map_err(cannot_start)?;
         let conflict = output.status.code() == Some(1);
         let mut words = output.stdout.split(|byte| *byte == 0);
@@ -4489,6 +4723,24 @@ impl DetachedCheckout {
 
 /// Removes a checkout whose run was killed, also one that Git was still making.
 pub(crate) fn forget_checkout(tree: &Path) -> Result<(), GitError> {
+    removed_by_git(tree).or_else(|error| forget_half_made(tree).ok_or(error))
+}
+
+/// Git cannot read a checkout that lacks a file, so it does not remove it, and its entry in the
+/// repository stays locked. The entry must name this folder, or it belongs to another checkout.
+fn forget_half_made(tree: &Path) -> Option<()> {
+    let link = fs::read_to_string(tree.join(".git")).ok()?;
+    let entry = Path::new(link.strip_prefix("gitdir: ")?.trim_end_matches('\n'));
+    let named = fs::read_to_string(entry.join("gitdir")).ok()?;
+    let named = Path::new(named.trim_end_matches('\n')).parent()?;
+    let is_its_own = entry.is_absolute()
+        && entry.parent()?.ends_with("worktrees")
+        && fs::symlink_metadata(entry).ok()?.is_dir()
+        && named.canonicalize().ok()? == tree.canonicalize().ok()?;
+    is_its_own.then(|| fs::remove_dir_all(entry).ok())?
+}
+
+fn removed_by_git(tree: &Path) -> Result<(), GitError> {
     let program = trusted_git(tree)?;
     let target = path_text(tree)?;
     let trust = format!("safe.directory={target}");

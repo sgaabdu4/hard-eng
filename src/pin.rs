@@ -196,6 +196,35 @@ pub(crate) fn refused(root: &Path, base: &str) -> Option<String> {
         .err()
 }
 
+/// What the lock file of a commit pins, when that is not known to be this program or an older one.
+pub(crate) fn later_than_this(root: &Path, commit: &str) -> Result<Option<String>, CheckError> {
+    let Some(lock) = git::file_at(root, commit, LOCK)? else {
+        return Ok(None);
+    };
+    let Ok(builds) = read_builds(lock) else {
+        return Ok(Some(format!("a {LOCK} that this program cannot read")));
+    };
+    let version = release(&builds).ok().map(|(_, version)| version);
+    let read = version.as_deref().and_then(Version::read);
+    if read.is_some_and(|there| {
+        Version::read(env!("CARGO_PKG_VERSION")).is_some_and(|own| there <= own)
+    }) {
+        return Ok(None);
+    }
+    let own = std::env::current_exe()
+        .and_then(std::fs::read)
+        .map_err(io)?;
+    let own = sha256_hex(&own);
+    let pinned = platform().and_then(|name| builds.get(name));
+    if pinned.is_some_and(|pinned| pinned.program == own) {
+        return Ok(None);
+    }
+    Ok(Some(version.map_or_else(
+        || "another version of the program".to_owned(),
+        |version| format!("hard-eng {version}"),
+    )))
+}
+
 /// The repository and the version of the one release that all lines name.
 pub(crate) fn release(builds: &Builds) -> Result<(String, String), String> {
     let mut found = BTreeSet::new();

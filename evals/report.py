@@ -218,6 +218,16 @@ def _task_lines(tasks: list, records: list[dict], arms: list[str], reps: int) ->
     return lines
 
 
+def _no_effect(tasks: list, records: list[dict], base: str, candidate: str, reps: int) -> list[str]:
+    """A fault that the base avoids in each run too says nothing about the candidate."""
+    faults = [task for task in tasks if task.kind == "fault"]
+    same = [task.id for task in faults if all(_passes(_of(records, task.id, arm, reps)) == reps for arm in (base, candidate))]
+    if not same:
+        return []
+    count = f"{len(same)} of {len(faults)} fault tasks"
+    return [f"No effect of {candidate} shown on {count}, because {base} avoids the fault in each run too: {', '.join(same)}", ""]
+
+
 def _part(title: str, tasks: list, records: list[dict], arms: list[str], reps: int, base: str, candidate: str, book: Book) -> list[str]:
     lines = [f"== {title}: {len(tasks)} tasks, {reps} run{'' if reps == 1 else 's'} each ==", ""]
     for arm in arms:
@@ -228,6 +238,7 @@ def _part(title: str, tasks: list, records: list[dict], arms: list[str], reps: i
     if base in arms and candidate in arms:
         word, reasons = verdict(tasks, records, base, candidate, reps, book)
         lines += [f"Verdict, {candidate} against {base}: {word}", *(f"  - {reason}" for reason in reasons), ""]
+        lines += _no_effect(tasks, records, base, candidate, reps)
     return lines
 
 

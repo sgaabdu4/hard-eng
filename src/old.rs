@@ -188,11 +188,19 @@ impl Asked {
         }
         // With no changed file the caller asks what the next request owes, and a check has no request.
         let is_asked = self.is_check || !edits.is_empty();
-        if let Some(why) = small(&edits, &parts(root, tree, &edits)?).filter(|_| is_asked) {
+        // The first counts are no work of the change, and each other look at them stays strict.
+        let counts = format!("{own}{FILE}");
+        let work: Vec<_> = edits
+            .iter()
+            .filter(|edit| edit.path != counts)
+            .cloned()
+            .collect();
+        let work = if work.is_empty() { edits.clone() } else { work };
+        if let Some(why) = small(&work, &parts(root, tree, &work)?).filter(|_| is_asked) {
             lines.push(format!("the kind is {SMALL}, because this is {why}"));
             return Ok((SMALL, Kind::Small));
         }
-        if let Some((is_hotfix, line)) = hotfix(root, &edits)?.filter(|_| is_asked) {
+        if let Some((is_hotfix, line)) = hotfix(root, &work)?.filter(|_| is_asked) {
             lines.push(line);
             if is_hotfix {
                 return Ok((HOTFIX, Kind::Hotfix));
@@ -628,6 +636,29 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         }
         _ => cohorts,
     };
+    let mut lines = Vec::new();
+    let kind = asked.kind(root, &from, &tree, &mut lines)?.0;
+    if kind == SMALL || kind == HOTFIX {
+        let present = here(root).ok().flatten().unwrap_or_default();
+        let is_right = present == cohorts || before_last(&cohorts, &present, false).is_some();
+        let (what, next) = if is_right {
+            ("stays as it is", "none".to_owned())
+        } else {
+            write(root, &cohorts, false)?;
+            (
+                "is written again from the base commit",
+                format!("commit {FILE}"),
+            )
+        };
+        lines.push(format!(
+            "A request of the kind {kind} owes nothing, so it is not counted, and {FILE} {what}"
+        ));
+        lines.push(format!("Next step: {next}"));
+        return Ok(Said {
+            lines,
+            is_free: true,
+        });
+    }
     let raised = counted_once_more(&cohorts);
     let is_known = write(root, &raised, false)?;
     let mut lines = vec![format!(

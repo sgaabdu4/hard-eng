@@ -12,6 +12,7 @@ use crate::install::{self, PushHookGap, START};
 use crate::live_data;
 use crate::live_run;
 use crate::others;
+use crate::plain::one_line;
 use crate::project::Project;
 use crate::push::{self, RemoteHead};
 use crate::question_card;
@@ -130,9 +131,8 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 })
                 .map(Reply::Deny)
         }
-        Kind::Start { is_new } => {
-            session_start(&event, *is_new).map(|line| Reply::Context("SessionStart", line))
-        }
+        Kind::Start { is_new, is_helper } => session_start(&event, *is_new, *is_helper)
+            .map(|line| Reply::Context("SessionStart", line)),
         Kind::Heard {
             words,
             host,
@@ -215,7 +215,7 @@ fn install_step(event: &Event, root: &Path) -> String {
 /// The place of the tree in the stored start of a session that went on: no tree is known to be from before it.
 const RESUMED: &str = "resumed";
 
-fn session_start(event: &Event, is_new: bool) -> Option<String> {
+fn session_start(event: &Event, is_new: bool, is_helper: bool) -> Option<String> {
     let root = project(event).ok()?;
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
@@ -258,7 +258,10 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
         open.unwrap_or_default(),
         gap.unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default(),
-        versions::start_line(&root).unwrap_or_default()
+        (!is_helper)
+            .then(|| versions::start_line(&root))
+            .flatten()
+            .unwrap_or_default()
     ))
 }
 
@@ -663,6 +666,17 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         }
     };
     progress.note(&root, None);
+    if let Some(branch) = git::branch_on_disk(&root).filter(|branch| push::is_proto(branch)) {
+        return Some(Failure {
+            state: "proto".into(),
+            lines: vec![format!(
+                "Hard Eng checked nothing at this turn end: `{}` is a prototype branch, and no request from it is merged. Next step: build what you keep again on a task branch, where each turn end is checked.",
+                one_line(&branch)
+            )],
+            same_files: false,
+            answer: Answer::TellOnce,
+        });
+    }
     let tree = git::TreeHasher::new(&root).hash().ok();
     let start = Slot::start(&event.session);
     let began = start.read().unwrap_or_default();

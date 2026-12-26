@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [@BASE@]
+    branches: @BRANCHES@
   pull_request:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
 @PACKAGES@      - name: Say which part is covered
         id: stage
         env:
-          BASE_BRANCH: @BASE@
+          BASE_BRANCH: ${{ github.ref_name }}
           BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: .he/hard-eng stage --root . --base "$BEFORE" --base-branch "$BASE_BRANCH" --keep "$RUNNER_TEMP/stage-replies"
