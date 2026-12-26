@@ -4885,8 +4885,8 @@ fn public_program() -> Value {
         "name": "Fetch the pinned public program",
         "timeout-minutes": 1,
         "env": {
-            "PROGRAM": "https://github.com/sgaabdu4/hard-eng/releases/download/hard-eng-0.1.1/hard-eng-0.1.1-linux-x64.gz",
-            "PROGRAM_SHA256": "c629017a98756cbbcd0032f67905be429bdc7a7385941089b880fc912691ff70"
+            "PROGRAM": "https://github.com/sgaabdu4/hard-eng/releases/download/hard-eng-0.1.2/hard-eng-0.1.2-linux-x64.gz",
+            "PROGRAM_SHA256": "1ae4d53ec3b6e54ff0153753e21b29f2af7889c12981eebd67204e34e15a3ea8"
         },
         "run": "curl --fail --silent --show-error --location --retry 3 --output \"$RUNNER_TEMP/hard-eng.gz\" \"$PROGRAM\"\necho \"$PROGRAM_SHA256  $RUNNER_TEMP/hard-eng.gz\" | sha256sum -c\ngunzip \"$RUNNER_TEMP/hard-eng.gz\"\nchmod +x \"$RUNNER_TEMP/hard-eng\"\n"
     })
