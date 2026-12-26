@@ -50,6 +50,28 @@ const MERGE: Form = Form {
     short_forms: false,
 };
 
+/// `glab mr create`, `update` and `note`.
+const REQUEST: Form = Form {
+    values: "abdHilmRst",
+    attached: "",
+    long: &[
+        "assignee",
+        "description",
+        "head",
+        "label",
+        "message",
+        "milestone",
+        "related-issue",
+        "repo",
+        "reviewer",
+        "source-branch",
+        "target-branch",
+        "template",
+        "title",
+    ],
+    short_forms: false,
+};
+
 const REVIEW: Form = Form {
     values: "bFRs",
     attached: "",
@@ -177,6 +199,9 @@ pub(super) fn judge(
         return (approves && !arguments.iter().any(is_help))
             .then(|| approve_refusal(program, &what));
     }
+    if program == "glab" && matches!(&*second.text, "create" | "new" | "update" | "note") {
+        return quick_merge(&second.text, words, input);
+    }
     if !merges.contains(&&*second.text) {
         return None;
     }
@@ -192,6 +217,43 @@ pub(super) fn judge(
         program,
         &format!("{program} {group} {}", second.text),
     ))
+}
+
+/// GitLab merges by an option of its request, and by a line of a text that is a command to it.
+fn quick_merge(command: &str, words: &[Word], input: &[Word]) -> Option<Refusal> {
+    let (arguments, _) = scan(words, REQUEST, false);
+    if arguments.iter().any(is_help) {
+        return None;
+    }
+    let is_auto = |argument: &Argument| match argument {
+        Argument::Flag(name) => name == "--auto-merge",
+        Argument::Value(name, value) => &**name == "--auto-merge" && !is_off(&value.text),
+        _ => false,
+    };
+    if arguments.iter().any(is_auto) {
+        let what = format!("glab mr {command} --auto-merge");
+        return Some(merge_refusal("glab", &what));
+    }
+    let texts = arguments.iter().filter_map(|argument| match argument {
+        Argument::Value(name, value) => {
+            matches!(&**name, "-d" | "-m" | "--description" | "--message").then_some(value)
+        }
+        _ => None,
+    });
+    let mut texts = texts.chain(input).map(|word| &*word.text);
+    texts.find_map(quick_action)
+}
+
+/// A line of a text for a request that GitLab takes as a command and that merges or approves.
+pub(super) fn quick_action(text: &str) -> Option<Refusal> {
+    let first = |line: &str| line.split_whitespace().next().map(str::to_ascii_lowercase);
+    text.lines()
+        .filter_map(first)
+        .find_map(|word| match &*word {
+            "/merge" => Some(merge_refusal("glab", "/merge")),
+            "/approve" => Some(approve_refusal("glab", "/approve")),
+            _ => None,
+        })
 }
 
 fn is_help(argument: &Argument) -> bool {
@@ -316,7 +378,7 @@ pub(super) fn group_name(program: &str) -> &'static str {
     }
 }
 
-fn merge_refusal(program: &str, what: &str) -> Refusal {
+pub(super) fn merge_refusal(program: &str, what: &str) -> Refusal {
     let step = if program == "gh" {
         "Run `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`, which merges only what the checks judged."
     } else {
@@ -334,6 +396,15 @@ fn approve_refusal(program: &str, what: &str) -> Refusal {
     Refusal::Named(format!(
         "`{what}` approves in the name of the person, and only they can give that. Leave a comment: `{step}`."
     ))
+}
+
+/// The text of a comment, in a field or in JSON.
+fn body(text: &str) -> Option<String> {
+    if let Some(text) = text.strip_prefix("body=") {
+        return Some(text.to_owned());
+    }
+    let whole: serde_json::Value = serde_json::from_str(text).ok()?;
+    Some(whole.get("body")?.as_str()?.to_owned())
 }
 
 /// A field, or a body in JSON, with the event that approves.
@@ -560,6 +631,18 @@ fn write(
             program,
             &format!("{program} api {}", shown(&path.text)),
         ));
+    }
+    let is_note = parts.contains(&"merge_requests")
+        && (parts.contains(&"notes") || parts.contains(&"discussions"));
+    if program == "glab" && is_note {
+        let bodies = fields
+            .iter()
+            .chain(given)
+            .filter_map(|word| body(&word.text));
+        let refusal = bodies.into_iter().find_map(|text| quick_action(&text));
+        if refusal.is_some() {
+            return refusal;
+        }
     }
     let is_approval = pair("merge_requests", "approve")
         || pair("pulls", "reviews") && fields.iter().chain(given).any(|word| approves(word));

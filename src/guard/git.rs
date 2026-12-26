@@ -1,6 +1,6 @@
-use super::Refusal;
 use super::options::{Argument, Form, scan};
 use super::shell::{RUN_TIME, Word};
+use super::{Refusal, host};
 use std::path::{Path, PathBuf};
 
 const HOOKS_PATH: &str = "core.hookspath";
@@ -307,6 +307,25 @@ fn hook_skip(subcommand: &str, words: &[Word]) -> Option<Refusal> {
     skip_refusal(subcommand, &arguments)
 }
 
+/// What GitLab does with the request of this push: it can merge it by itself.
+fn host_option(option: &str) -> Option<Refusal> {
+    let (key, value) = option.split_once('=').unwrap_or((option, ""));
+    let key = key.to_ascii_lowercase();
+    let name = key.strip_prefix("merge_request.")?;
+    if name.contains(RUN_TIME) {
+        return Some(Refusal::Hidden("the option after `-o`"));
+    }
+    if name.contains("merge") {
+        let what = format!("git push -o {}", host::shown(option));
+        return Some(host::merge_refusal("glab", &what));
+    }
+    // Git sends the text in one line, with `\\n` for a new one.
+    let text = value.replace("\\n", "\n");
+    (name == "description")
+        .then(|| host::quick_action(&text))
+        .flatten()
+}
+
 fn push(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
     let (arguments, _) = scan(words, form("push")?, false);
     if let Some(refusal) = skip_refusal("push", &arguments) {
@@ -325,6 +344,12 @@ fn push(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
             Argument::Flag(name) | Argument::Value(name, _) => name.as_str(),
             Argument::Unreadable => continue,
         };
+        if let Argument::Value(_, value) = argument
+            && (name == "-o" || name.starts_with("--pu") && "--push-option".starts_with(name))
+            && let Some(refusal) = host_option(&value.text)
+        {
+            return Some(refusal);
+        }
         let is = |full: &str, shortest: &str| name.starts_with(shortest) && full.starts_with(name);
         if name == "-n" || is("--dry-run", "--dr") {
             return None;
