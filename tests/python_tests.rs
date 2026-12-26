@@ -2330,3 +2330,47 @@ fn a_file_of_another_language_starts_the_python_tests_that_name_its_path() -> Te
     }
     Ok(())
 }
+
+/// The host reads the plan in a clean checkout, and the packages of the project stand beside the real one alone.
+#[test]
+fn a_run_of_the_host_proves_a_python_regression_row_with_the_packages_of_the_project() -> Tested {
+    let manifest =
+        "[project]\nname = \"shop\"\nversion = \"1\"\ndependencies = [\"coverage\", \"pytest\"]\n";
+    let wrong = MONEY.replace('+', "-");
+    let files = [
+        ("pyproject.toml", manifest),
+        ("money.py", &wrong),
+        (
+            "test_money.py",
+            "def test_none() -> None:\n    assert True\n",
+        ),
+    ];
+    let plan = "features/add/criteria.json";
+    let row = r#"{"schema_version":1,"outcome":"The sum is right","scope":"money","undo":"revert","criteria":[{"id":"sum","text":"Two numbers are added","proof":{"kind":"regression","file":"test_money.py","test":"test_add","fixes":["money.py"],"same_cause":["other"]}}]}"#;
+    let mut repo = project("py-host-proof", &files)?;
+    let base = repo.base.clone();
+    write(&repo.root, plan, row)?;
+    write(&repo.root, "test_money.py", TEST)?;
+    commit(&mut repo)?;
+    write(&repo.root, "money.py", MONEY)?;
+    commit(&mut repo)?;
+    let head = std::mem::replace(&mut repo.base, base);
+    let payload = repo.root.with_file_name("event.json");
+    fs::write(&payload, r#"{"repository":{"default_branch":"main"}}"#)?;
+    let host = [
+        ("GITHUB_ACTIONS", "true"),
+        ("GITHUB_EVENT_NAME", "pull_request"),
+        ("GITHUB_EVENT_PATH", hard_eng::git::path_text(&payload)?),
+        (
+            "GITHUB_WORKFLOW_REF",
+            "shop/shop/.github/workflows/ci.yml@refs/pull/7/merge",
+        ),
+        ("GITHUB_RUN_ID", "100"),
+        ("GITHUB_RUN_ATTEMPT", "1"),
+        ("GITHUB_SHA", &head),
+    ];
+    let out = repo.run_with_env("verify", &host)?;
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    has(&said, &[&format!("proof: the criteria file {plan} holds")]);
+    Ok(())
+}

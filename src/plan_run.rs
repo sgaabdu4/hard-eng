@@ -44,6 +44,7 @@ pub(crate) fn run_and_name_copies(
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<(Summary, Copied), CheckError> {
     let root = config.root.canonicalize().map_err(crate::work::io)?;
+    let disk = config.disk.canonicalize().map_err(crate::work::io)?;
     let base = git::compared(&root, &config.base)?.from;
     git::refuse_hidden(&root)?;
     let text = head_text(&root, &config.file)?;
@@ -86,7 +87,7 @@ pub(crate) fn run_and_name_copies(
     }
     let verifying = Verifying {
         root: &root,
-        disk: &config.disk,
+        disk: &disk,
         base: &base,
         file: &config.file,
         text: &text,
@@ -821,7 +822,8 @@ impl Verifying<'_> {
         } else {
             None
         };
-        let answers = regression_run::run(self.root, head, bun.as_ref(), &wanted)?;
+        // The packages of the project stand on the disk, and a checkout of the head has none.
+        let answers = regression_run::run(self.disk, head, bun.as_ref(), &wanted)?;
         let mut proved = 0;
         for ((name, ask), answer) in asks.iter().zip(answers) {
             if answer.state == State::Proved {
