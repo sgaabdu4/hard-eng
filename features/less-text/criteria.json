@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "The repository holds only texts and records that a person, the program or an agent still uses.",
+  "scope": "Old counts and tables in rules/, records of finished trials in proofs/, the comparison in lint-owners.md, and the plans of landed requests. No code, no rule and no limit of today changes.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "every-rule-stays",
+      "text": "Each rule file is still in the program and passes its own examples.",
+      "proof": {
+        "kind": "test",
+        "file": "src/rules/tests.rs",
+        "test": "every_rule_in_the_folder_runs_its_examples"
+      }
+    },
+    {
+      "id": "limits-stay",
+      "text": "The document of the limits still names the read positions that the scans prove.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/rules.rs",
+        "test": "dart_map_keys_and_set_entries_still_default_to_unknown"
+      }
+    }
+  ]
+}

@@ -293,7 +293,7 @@ When Dart files name generated files that are missing and that Git ignores, the 
 
 ### Warm verification on Linux
 
-The [parallel directory trial](proofs/step-1b.md#parallel-directory-trial) compares the current walk with the previous one on the same fixtures. The measurements below predate that change.
+The measurements below predate the walk of folders side by side.
 
 Run 26 used `python3 26-workers.py parallel 2 4 8` with release build `909849b34`. It timed `hard-eng verify --base HEAD --records <folder>` in the generated fixture. The comparison with digest reuse alone used `python3 25-scale.py 26-scale-aggregate 26-aggregate` with `9ae776393`.
 

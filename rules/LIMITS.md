@@ -245,28 +245,3 @@ with the recorded table. Since the reference lists report lines, a reference hit
 line touched by a range fails the trial for inspection. The joined-line
 cases check the exact bytes and retained findings separately. The ordinary gate checks the recorded comparison and the
 generated declarations without access to those sources.
-
-## Real code decisions on 20 December 2026
-
-These counts compare findings by rule, file and line, including repeated
-findings. A removal is a reference finding with no matching engine finding.
-A new stop counts only where the reference had no corresponding finding.
-
-| Grammar | Removed findings | New stops |
-| --- | --- | --- |
-| Dart | 50 names without a construction, 7 completed futures, 5 sets from loop items | 12 typed or nullable awaits, 2 independent awaits, 10 interpolated clock calls, 5 typed microtasks, 3 scheduler callbacks, 7 arrow and 2 closure regex constructions |
-| JavaScript | 144 stateful regexes, 100 bare tags in prose, 7 host names, 7 warnings, 4 empty style assignments, 4 listener maps, 3 changing outer delays, 2 derived URLs, 1 attribute read, 1 property key and 1 selector name | 301 in files with reference syntax errors or partial parses, 14 factory class values, 14 drag events on joined lines, 4 factory disclosure props and 1 loading state |
-| TypeScript | 13 type or key positions, 7 host names, 6 event types and 4 listener maps | 0 |
-| Python | 23 sets with changing inputs, 1 changing regex pattern, 1 duplicate cache site and 1 numeric threshold | 24 constant regex constructions and 3 reads of module names assigned once after the function definition |
-
-The count rule no longer reports two Python patterns with more than one
-write. One chooses between strings and bytes. The other assigns literals
-in several branches.
-
-The 301 JavaScript additions include 252 regexes, 40 timers, 8 sequential
-awaits and 1 URL construction. In Dart the two URL calls with an
-interpolated loop item now pass. Four prefixed palette findings were
-restored, two for each colour rule. Fixed Boolean lists, multiline strings
-in SQL and column checks, code after closed block comments, transparent
-colour with modified opacity and the new module extensions added no real
-stops in this comparison. The written examples still cover these forms.
