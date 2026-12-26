@@ -524,7 +524,9 @@
       const list = lists.get(above(row)) ?? new Map();
       lists.set(above(row), list.set(row, []));
     }
-    const rows = new Map([...lists.values()].filter((list) => list.size >= 3).flatMap((list) => [...list]));
+    const rows = new Map(
+      [...lists.values()].filter((list) => list.size >= 3).flatMap((list) => [...list]),
+    );
     if (rows.size === 0) return;
     const put = (element, rect) => {
       for (let at = element; at; at = above(at))
