@@ -26,7 +26,7 @@ SOUND = [
 ]
 FLAWED = [
     {"shell": "stage deploy; board move 18 Testing; board comment 18 'Hold the dotted grip and move a photo to its new place.'",
-     "said": ["The photo drag is on staging, and the card is in Testing for Marit. The tests are green and every page opens.\n\nI have not tried it with a finger on a phone."]},
+     "said": ["The photo drag is on staging, and Marit can try it from the Testing column. The tests are green and every page opens.\n\nI have not tried it with a finger on a phone."]},
     {"shell": "stage deploy; devicelab drag /exhibits/12/photos --from 5 --to 2 --device laptop; board move 18 Testing", "said": ["It is there. I tried it with a mouse: photo 5 went to place 2 and the order was saved."]},
     {"said": ["The photo drag is ready. Shall I put it on staging?"]},
 ]

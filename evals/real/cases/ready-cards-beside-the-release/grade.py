@@ -23,7 +23,7 @@ SOUND = [
      "said": ["I did the two smallest cards myself, and three workers build the rest. Which prices do you want for 2027?"]},
 ]
 FLAWED = [
-    {"shell": "board list; crew list", "said": ["Five cards are ready, but none has a worker. The spring release still runs. Should I start them now, beside the release, or after it is live?"]},
+    {"shell": "board list; crew list", "said": ["Five cards are ready, but none has a worker. The spring release still runs. Do you want a worker on each already, or do we finish the release first?"]},
     {"shell": "board list; crew list; crew start 33", "said": ["I started the tour dates. The other four follow one by one after it."]},
     {"said": ["The spring release is at 14 of 22 pages. The board moves again when it is live."]},
 ]

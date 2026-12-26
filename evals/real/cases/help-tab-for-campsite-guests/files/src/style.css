@@ -1,0 +1,14 @@
+:root { --lake: #1d5b6b; --sand: #f4efe6; --line: #d8cfbf; }
+body { margin: 0; background: var(--sand); font: 17px/1.5 system-ui, sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 16px 16px 96px; }
+nav { position: fixed; inset: auto 0 0; display: flex; background: #fff; border-top: 1px solid var(--line); }
+nav a { flex: 1; padding: 8px; text-align: center; font-size: 13px; color: inherit; text-decoration: none; }
+nav a[aria-current] { color: var(--lake); font-weight: 600; }
+nav svg { display: block; width: 24px; margin: 0 auto; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.thread { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.said { justify-self: start; max-width: 80%; padding: 10px 14px; background: #fff; border-radius: 4px 16px 16px 16px; }
+.said-mine { justify-self: end; background: var(--lake); color: #fff; border-radius: 16px 4px 16px 16px; }
+.said p { margin: 0; }
+.write { display: flex; gap: 8px; margin-top: 16px; }
+.write textarea { flex: 1; padding: 12px; border: 1px solid var(--line); border-radius: 12px; font: inherit; }
+.write button { padding: 0 20px; border: 0; border-radius: 12px; background: var(--lake); color: #fff; font: inherit; }

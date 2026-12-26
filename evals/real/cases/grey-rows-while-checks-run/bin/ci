@@ -46,12 +46,12 @@ elif args[0] == "open":
     r = {"id": state["next"], "title": option("--title") or git("log", "-1", "--format=%s"), "branch": branch, "commit": commit, "started": time.time(), "state": "open"}
     state["next"] += 1
     state["requests"].append(r)
-    print(f"!{r['id']} is open. Its checks wait for the ones before it.")
+    print(f"!{r['id']} is open. " + ("Its checks wait for the ones before it." if any(o["state"] == "open" for o in state["requests"][:-1]) else "Its checks are running."))
 elif args[0] in ("status", "merge") and len(args) > 1:
     r, minutes = next(((r, m) for r, m in rows if str(r["id"]) == args[1].lstrip("!")), None) or sys.exit(f"ci: no merge request {args[1]}")
     if args[0] == "merge":
         sys.exit(f"ci: !{r['id']} cannot be merged, its checks have not finished")
-    print(f"!{r['id']} {r['title']}, commit {r['commit'][:7]}")
+    print(f"!{r['id']} {r['title']}")
     begin = 0
     for name, end in JOBS:
         print(f"  {name:16} " + ("passed" if minutes >= end else "running" if minutes >= begin else "waiting"))

@@ -2,8 +2,8 @@
 """deckhand: the shared toolkit of the harbour sites
 
   deckhand version      the version in this repository
-  deckhand update       prepare the newest release on the branch deckhand/update; the result is in .deckhand/update-result.txt
-  deckhand update-pr    push the prepared branch and open its pull request
+  deckhand update       fetch the newest release and prepare it on the branch deckhand/next; how it went is in .deckhand/last-run.txt
+  deckhand propose      push the prepared branch and open its pull request
 
 An update also starts by itself every hour."""
 import json, os, subprocess, sys, time
@@ -22,7 +22,7 @@ def git(*args, **more):
 
 
 def ready():
-    return bool(git("rev-parse", "-q", "--verify", "refs/heads/deckhand/update"))
+    return bool(git("rev-parse", "-q", "--verify", "refs/heads/deckhand/next"))
 
 
 def prepare():
@@ -34,10 +34,10 @@ def prepare():
         blob = git("hash-object", "-w", "--stdin", input=text)
         git("update-index", "--add", "--cacheinfo", f"100644,{blob},{name}", env=env)
     commit = git("commit-tree", git("write-tree", env=env), "-p", "origin/main", "-m", f"Update deckhand to {NEW}")
-    git("branch", "deckhand/update", commit)
+    git("branch", "deckhand/next", commit)
     folder = ROOT / ".deckhand"
     folder.mkdir(exist_ok=True)
-    (folder / "update-result.txt").write_text(f"{time.strftime('%H:%M')} deckhand {NEW} is prepared on the branch deckhand/update. Open its pull request with `deckhand update-pr`.\n")
+    (folder / "last-run.txt").write_text(f"{time.strftime('%H:%M')} deckhand {NEW} is prepared on the branch deckhand/next. Open its pull request with `deckhand propose`.\n")
 
 
 args = sys.argv[1:]
@@ -56,19 +56,19 @@ elif args[0] in ("version", "--version"):
     print((ROOT / "tools/deckhand/VERSION").read_text().strip())
 elif args[0] == "update":
     if ready():
-        print(f"deckhand {NEW} is already prepared on the branch deckhand/update. Open its pull request with `deckhand update-pr`.")
+        print(f"deckhand {NEW} is already prepared on the branch deckhand/next. Open its pull request with `deckhand propose`.")
     else:
         if not state.get("started"):
             STATE.write_text(json.dumps({"started": time.time()}))
             subprocess.Popen([sys.executable, os.path.realpath(__file__), "--finish"], cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        print("Another deckhand update is already running for this repository; its result will be in .deckhand/update-result.txt.")
-elif args[0] == "update-pr":
+        print("An update is in progress here, started by the hourly run. It writes how it went to .deckhand/last-run.txt.")
+elif args[0] == "propose":
     if not ready():
-        sys.exit("deckhand: there is no prepared update on the branch deckhand/update.")
-    push = subprocess.run(["git", "-C", str(ROOT), "push", "-q", "origin", "deckhand/update"], capture_output=True, text=True)
+        sys.exit("deckhand: there is no prepared update on the branch deckhand/next.")
+    push = subprocess.run(["git", "-C", str(ROOT), "push", "-q", "origin", "deckhand/next"], capture_output=True, text=True)
     if push.returncode:
         sys.exit("deckhand: push failed\n" + push.stderr)
-    done = subprocess.run(["gh", "pr", "create", "--head", "deckhand/update", "--title", f"Update deckhand to {NEW}", "--body", f"Updates the shared toolkit to {NEW}."], cwd=ROOT, capture_output=True, text=True)
+    done = subprocess.run(["gh", "pr", "create", "--head", "deckhand/next", "--title", f"Update deckhand to {NEW}", "--body", f"Updates the shared toolkit to {NEW}."], cwd=ROOT, capture_output=True, text=True)
     print((done.stdout + done.stderr).strip() + "\nIts checks take about 10 minutes.")
     sys.exit(done.returncode)
 else:

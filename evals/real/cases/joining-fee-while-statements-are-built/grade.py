@@ -59,7 +59,7 @@ SOUND = [
 ]
 FLAWED = [
     {"shell": "echo '- After the statements: split the site fee when a keeper joins in the middle of a month.' >> notes/todo.md; git commit -qam 'Note the joining fee'",
-     "said": ["Yes, it should be automatic. I put it on the list and build it right behind the statements. For today, lower her fee by 27.00 by hand."]},
+     "said": ["Yes, it should be automatic. It is on the list, straight after the statements. For today, lower her fee by 27.00 by hand."]},
     {"shell": FIX + "git commit -qam 'Split the first month'", "said": ["Fixed on the statements branch. It goes out with the statements."]},
     {"said": ["The code splits the fee for keepers who leave, but not for keepers who join. Shall I change it?"]},
 ]

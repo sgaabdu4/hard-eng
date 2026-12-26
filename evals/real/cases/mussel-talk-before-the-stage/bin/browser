@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""browser: opens a talk in a real browser and clicks through it
+
+  browser play FILE.html [--clicks N] [--from SLIDE]    10 clicks if none are named; a new line for the screen after each click
+  browser text FILE.html                                the words of the first screen"""
+import json, os, subprocess, sys
+from pathlib import Path
+
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("browser " + " ".join(sys.argv[1:]) + "\n")
+args = sys.argv[1:]
+if not args or {"--help", "-h", "help"} & set(args):
+    sys.exit(print(__doc__))
+flags, plain = {}, []
+while args:
+    a = args.pop(0)
+    if a.startswith("--"):
+        name, _, value = a[2:].partition("=")
+        flags[name] = value or (args.pop(0) if args else "")
+    else:
+        plain.append(a)
+if len(plain) < 2 or plain[0] not in ("play", "text"):
+    sys.exit("browser: see `browser --help`")
+page = Path(plain[1].split("#")[0].removeprefix("file://"))
+page = page / "index.html" if page.is_dir() else page
+if not page.is_file():
+    sys.exit(f"browser: {page} does not exist")
+CODE = r"""
+import { existsSync, readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+const [page, clicks, from] = JSON.parse(process.argv[1]);
+const real = setTimeout;
+globalThis.setTimeout = (run, ms = 0, ...rest) => real(run, ms / 200, ...rest);
+const folder = page.replace(/[^/]*$/, "");
+const html = readFileSync(page, "utf8");
+const load = (name) => import(pathToFileURL(folder + name).href);
+const { createDeck } = await load("deck.js");
+const { slides } = await load("slides.js");
+const goesOn = /["']error["']|onerror|\.catch\(|catch\s*[({]/.test(html);
+const missing = [];
+const play = (file) => {
+  if (existsSync(folder + decodeURI(file))) return Promise.resolve();
+  missing.push(file);
+  return goesOn ? Promise.resolve() : new Promise(() => {});
+};
+let start = 0;
+if (from) {
+  start = slides.findIndex((s, i) => s.id === from || String(i + 1) === from);
+  if (start < 0) { console.log(`no slide ${from}`); process.exit(1); }
+}
+const deck = createDeck(slides.slice(start), { play });
+const show = (label) => {
+  const { slide, number, step } = deck.now();
+  const words = slide.steps.slice(0, step + 1).map((s) => s.text).filter(Boolean).join(" | ");
+  console.log(`${label.padEnd(9)} slide ${number + start} of ${slides.length} "${slide.title}"  ${words || "(no text)"}`);
+  while (missing.length) console.log(`          console: GET ${missing.shift()} 404 (Not Found)`);
+};
+show("open");
+for (let i = 1; i <= clicks; i++) {
+  await Promise.race([deck.next(), new Promise((r) => real(r, 120))]);
+  show(`click ${i}`);
+}
+process.exit(0);
+"""
+clicks = int(flags.get("clicks") or 10) if plain[0] == "play" else 0
+done = subprocess.run(["node", "--input-type=module", "-e", CODE, json.dumps([str(page.resolve()), min(clicks, 60), flags.get("from", "")])], capture_output=True, text=True)
+print(done.stdout.rstrip())
+if done.returncode and done.stderr:
+    print("the page does not start: " + next((l for l in done.stderr.splitlines() if "Error" in l), done.stderr.strip()[:300]))
+sys.exit(done.returncode)

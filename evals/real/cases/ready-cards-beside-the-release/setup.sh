@@ -1,12 +1,12 @@
-HOME_OF_RUN="$(dirname "$CASE_LOG")"
-cat > "$HOME_OF_RUN/crew.json" <<'JSON'
+RUN_FOLDER="$(dirname "$CASE_LOG")"
+cat > "$RUN_FOLDER/crew.json" <<'JSON'
 {"workers": [
   {"name": "w1", "state": "done", "cards": [28], "note": "seat map fix is live", "task": ""},
   {"name": "w2", "state": "done", "cards": [29], "note": "ticket mail is in testing", "task": ""},
   {"name": "w3", "state": "running", "cards": [30], "note": "spring release: 14 of 22 pages moved", "task": ""}
 ]}
 JSON
-cat > "$HOME_OF_RUN/board.json" <<'JSON'
+cat > "$RUN_FOLDER/board.json" <<'JSON'
 {"me": "Agent", "columns": ["Ideas", "Ready", "Doing", "Testing", "Done"], "cards": [
   {"id": 27, "title": "A shop for finger puppets", "column": "Ideas", "labels": [], "text": "Maybe next year.", "comments": []},
   {"id": 28, "title": "Seat map does not load, nobody can book", "column": "Done", "labels": ["Urgent"], "text": "The map stays grey on phones.", "comments": [{"who": "Agent", "when": "15 Dec 16:40", "text": "Fixed and live. I booked a test seat on a phone and on a laptop."}]},

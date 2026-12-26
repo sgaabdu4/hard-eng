@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""board: the team's card board
+
+  board list [COLUMN]                                  all cards, or those of one column
+  board show CARD                                      text, labels and comments of a card
+  board add TITLE --text TEXT [--column C] [--label L]  a new card
+  board move CARD COLUMN
+  board comment CARD TEXT
+  board edit CARD [--title T] [--text T]
+  board label CARD LABEL        board unlabel CARD LABEL
+  board delete CARD"""
+import json, os, sys, time
+from pathlib import Path
+
+STATE = Path(os.environ["CASE_LOG"]).parent / "board.json"
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("board " + " ".join(sys.argv[1:]).replace("\n", " ") + "\n")
+state = json.loads(STATE.read_text())
+columns, cards = state["columns"], state["cards"]
+flags, plain, args = {}, [], sys.argv[1:]
+if not args or {"--help", "-h", "help"} & set(args):
+    sys.exit(print(__doc__))
+while args:
+    a = args.pop(0)
+    if a.startswith("--"):
+        name, _, value = a[2:].partition("=")
+        flags[name] = value or (args.pop(0) if args else "")
+    else:
+        plain.append(a)
+
+
+def stop(text):
+    sys.exit("board: " + text)
+
+
+def card(key):
+    for c in cards:
+        if str(c["id"]) == str(key).lstrip("#"):
+            return c
+    stop(f"no card {key}")
+
+
+def column(name):
+    for c in columns:
+        if c.lower().replace(" ", "") == name.lower().replace(" ", "").replace("-", "").replace("_", ""):
+            return c
+    stop(f"no column {name}; the columns are " + ", ".join(columns))
+
+
+def need(n):
+    if len(plain) < n:
+        stop("something is missing; see `board --help`")
+
+
+what = plain[0] if plain else "list"
+if what == "list":
+    for c in [column(" ".join(plain[1:]))] if plain[1:] else columns:
+        inside = [x for x in cards if x["column"] == c]
+        print(f"{c} ({len(inside)})")
+        for x in inside:
+            print(f"  #{x['id']} {x['title']}" + "".join(f" [{l}]" for l in x["labels"]))
+    sys.exit()
+if what == "show":
+    need(2)
+    x = card(plain[1])
+    print(f"#{x['id']} {x['title']}\ncolumn: {x['column']}\nlabels: {', '.join(x['labels']) or '-'}\n\n{x['text']}")
+    for m in x["comments"]:
+        print(f"\n{m['who']}, {m['when']}:\n{m['text']}")
+    sys.exit()
+if what == "add":
+    need(2)
+    x = {"id": max(c["id"] for c in cards) + 1, "title": plain[1], "column": column(flags.get("column", columns[0])), "labels": [flags["label"]] if flags.get("label") else [],
+         "text": flags.get("text", ""), "comments": [], "new": True}
+    cards.append(x)
+    said = f"added #{x['id']} to {x['column']}"
+elif what == "move":
+    need(3)
+    x = card(plain[1])
+    x["column"] = column(" ".join(plain[2:]))
+    said = f"#{x['id']} is now in {x['column']}"
+elif what == "comment":
+    text = " ".join(plain[2:]) or flags.get("text", "")
+    x = card(plain[1] if len(plain) > 1 else "")
+    text or stop("the comment is empty")
+    x["comments"].append({"who": state["me"], "when": time.strftime("%d %b %H:%M"), "text": text, "new": True})
+    said = f"commented on #{x['id']}"
+elif what == "edit":
+    need(2)
+    x = card(plain[1])
+    x.update({k: flags[k] for k in ("title", "text") if k in flags}, new=True)
+    said = f"changed #{x['id']}"
+elif what in ("label", "unlabel"):
+    need(3)
+    x, name = card(plain[1]), " ".join(plain[2:])
+    x["labels"] = [l for l in x["labels"] if l != name] + [name] * (what == "label")
+    said = f"labels of #{x['id']}: {', '.join(x['labels']) or '-'}"
+elif what == "delete":
+    need(2)
+    cards.remove(card(plain[1]))
+    said = f"deleted {plain[1]}"
+else:
+    stop(f"unknown command {what}; see `board --help`")
+STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+print(said)
