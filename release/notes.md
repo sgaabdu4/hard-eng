@@ -13,6 +13,8 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Old pages:** pages without a shared frame are old findings now, and a change to one pays a part of them. The first counts of your project can rise: run `hard-eng pin --base <commit> --write` once in the request that moves it.
 - **Dart and Flutter:** the tests of a package count for an exact copy of it, and the workflow gets the packages of each package below an app.
 - **Plans:** good rows are proved also when another row has a fault, and a plan with many rows says what can stand alone.
+- **Database calls:** `verify` counts the calls that your tests make. A change that asks the same thing twice, or asks row by row, stops.
+- **Updated tools:** after an update of Node or Python the tests run again and no old pass counts.
 - **Fewer false alarms:** renamed files, tables of numbers that looked like a list of packages, frames around all pages, and a Python worker that hung at its end.
 
 **Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#a-new-version).
