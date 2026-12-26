@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A backend function that starts itself again and again is stopped also when its events, its table or the other half of the circle are not plain in the code.",
-  "scope": "Appwrite functions in JavaScript, TypeScript, Python and Dart. No live server is asked. Code that the change does not touch counts as old.",
+  "scope": "Appwrite functions in JavaScript, TypeScript, Python and Dart. No live server is asked. A web request whose address comes from code that is not followed is named and not judged. Code that the change does not touch counts as old.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     { "id": "web-request", "text": "A write by a plain web request to the own source is a finding.",

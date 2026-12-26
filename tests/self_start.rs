@@ -624,6 +624,10 @@ export default async (t, id) => {
             ("lib/__init__.py", "from .ids import POSTS\n"),
             ("lib/ids.py", "POSTS = 'posts'\n"),
             ("main.py", python),
+            (
+                "whole.js",
+                "import * as urls from './lib/posts.js';\nexport default (id) => fetch(urls.postsUrl(id), { method: 'PATCH' });\n",
+            ),
         ],
     )?;
     let own = [
@@ -632,6 +636,7 @@ export default async (t, id) => {
         "main.js:9",
         "main.py:5",
         "start.js:2",
+        "whole.js:2",
     ];
     let wanted: Vec<String> = own
         .iter()
@@ -640,6 +645,35 @@ export default async (t, id) => {
     let (lines, notes, _) = said(&repo)?;
     assert_eq!(lines, wanted, "{notes:?}");
     Ok(())
+}
+
+#[test]
+fn a_request_whose_address_comes_from_code_that_is_not_followed_is_named() -> Fine {
+    let urls = "exports.row = (id) => '/tablesdb/main/tables/posts/rows/' + id;\n";
+    let main = "const { row } = require('./lib');
+const { hook } = require('./settings');
+module.exports = async (id, other) => {
+  await fetch(row(id), { method: 'PATCH' });
+  await fetch(other, { method: 'PATCH' });
+  await fetch(hook, { method: 'PATCH' });
+};
+";
+    let other =
+        "const { row } = require('./lib');\nmodule.exports = (id, http) => http.patch(row(id));\n";
+    let settings = "const hook = process.env.HOOK;\nmodule.exports = { hook };\nmodule.exports.send = (http) => http.put(hook);\n";
+    let repo = feed(
+        "self-not-followed",
+        &[
+            ("lib/urls.js", urls),
+            ("lib/index.js", "module.exports = require('./urls');\n"),
+            ("settings.js", settings),
+            ("main.js", main),
+            ("other.js", other),
+        ],
+    )?;
+    let notes = [("main.js", "PATCH"), ("other.js", "patch")];
+    let notes = notes.map(|(file, method)| unsure(&format!("functions/a/{file}"), "a", method));
+    assert_said(&repo, &[], &notes)
 }
 
 #[test]
