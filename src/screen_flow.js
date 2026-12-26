@@ -703,6 +703,8 @@
         }
       : null;
     kept.toggle = toggleAt(target);
+    kept.switch = pressed.switchAt(target);
+    kept.grounds = pressed.grounds();
     kept.mark = { time: performance.now() };
     kept.watch = {
       isOver: false,
@@ -766,6 +768,24 @@
     const part = document.getElementById(decodeURIComponent(hash.slice(1)));
     return part !== null && isInSight(box(part));
   };
+  /** A window this wide has a scroll bar that takes room. That of a phone lies over the page. */
+  const judgeWidth = (had) => {
+    const bar = scrollBar();
+    if (innerWidth >= 640 && had !== null && bar !== null && bar !== had) screen("widthJump", 1);
+  };
+  const least = (...shifts) => Math.min(...shifts.map(Math.abs));
+  const pressed = SWITCH_RULES({
+    above,
+    blame,
+    box,
+    isClear,
+    isMovingNow,
+    isShown,
+    judgeWidth,
+    least,
+    screen,
+    POPUPS,
+  });
   /** What a new view keeps in its place: the width of the page, each header and menu, and the top of a new page. */
   const judgeViewChange = (from, target) => {
     if (viewKey() === from.key) return;
@@ -778,19 +798,16 @@
         continue;
       const rect = box(now);
       if (Math.abs(rect.width - was.width) > 1 || Math.abs(rect.height - was.height) > 1) continue;
-      const off = (...shifts) => Math.min(...shifts.map(Math.abs));
       const far = Math.max(
-        off(rect.x - was.x, rect.x + scrollX - was.x - scroll[0], rect.x - rest.x),
-        off(rect.y - was.y, rect.y + scrollY - was.y - scroll[1], rect.y - rest.y),
+        least(rect.x - was.x, rect.x + scrollX - was.x - scroll[0], rect.x - rest.x),
+        least(rect.y - was.y, rect.y + scrollY - was.y - scroll[1], rect.y - rest.y),
       );
       if (far > 1) {
         moved.push(now);
         add(place, "barMoved", Math.round(far), path);
       }
     }
-    const bar = scrollBar();
-    if (innerWidth >= 1024 && from.bar !== null && bar !== null && bar !== from.bar)
-      screen("widthJump", 1);
+    judgeWidth(from.bar);
     const isNewPage = from.link && pageAt() !== from.page && !kept.views.has(viewKey());
     if (isNewPage && target && scrollY > 4 && !showsPart(from.link)) {
       add(target.place, "notAtTop", 1, target.way);
@@ -851,6 +868,8 @@
       });
     }
     judgeViewChange(kept.from, kept.target);
+    if (kept.switch && viewKey() === kept.from.key) pressed.judgeSwitch(kept.switch, kept.from.bar);
+    pressed.judgeGround(kept.grounds);
     const entrance = kept.watch.entrance;
     if (entrance && viewKey() !== kept.from.key && kept.views.has(viewKey()))
       blame(entrance.element, "entranceAgain", entrance.pale);

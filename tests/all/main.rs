@@ -302,6 +302,8 @@ mod screen_run;
 mod screen_safari;
 #[path = "../screen_steps.rs"]
 mod screen_steps;
+#[path = "../screen_switch.rs"]
+mod screen_switch;
 #[path = "../screen_waits.rs"]
 mod screen_waits;
 #[path = "../secrets.rs"]

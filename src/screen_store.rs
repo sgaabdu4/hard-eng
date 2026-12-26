@@ -1,5 +1,6 @@
 use crate::forms::is_digest;
 use crate::screen_flow::HOLD_SCRIPT;
+use crate::screen_flow::SWITCH_SCRIPT;
 use crate::screen_layout::BOXES_SCRIPT;
 use crate::screen_page::{
     AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT, START_SCRIPT,
@@ -26,7 +27,7 @@ const OTHERS: [&str; 8] = [
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 21] = [
+const SOURCES: [(&str, &str); 22] = [
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_boxes.js", BOXES_SCRIPT),
@@ -46,6 +47,7 @@ const SOURCES: [(&str, &str); 21] = [
     ("screen_settle.js", SETTLE_SCRIPT),
     ("screen_start.js", START_SCRIPT),
     ("screen_state.rs", include_str!("screen_state.rs")),
+    ("screen_switch.js", SWITCH_SCRIPT),
     ("screen_store.rs", include_str!("screen_store.rs")),
     ("forms.rs", include_str!("forms.rs")),
 ];
