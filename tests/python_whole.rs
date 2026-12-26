@@ -219,21 +219,40 @@ fn equal_decorators_over_two_functions_are_a_copy() -> Tested {
 
 /// The import does not hide the table beside it.
 #[test]
-fn an_equal_table_beside_an_import_is_a_copy() -> Tested {
-    let rows: String = (0..12)
-        .map(|row| format!("        \"row {row}\": {row},\n"))
-        .collect();
-    let file = |name: &str| {
+fn equal_work_beside_an_import_is_a_copy() -> Tested {
+    let rows = |row: &dyn Fn(u32) -> String| (0..12).map(row).collect::<String>();
+    let colors = (0..30)
+        .map(|row| format!("    COLOR_{row} = \"#ff00{row}\"\n"))
+        .collect::<String>();
+    let table = rows(&|row| format!("        \"row {row}\": {row},\n"));
+    let words = rows(&|row| format!("    line {row} of the text\n"));
+    let bodies = [
+        format!("try:\n    import yaml\n\n{colors}except ImportError:\n    yaml = None\n"),
         format!(
-            "\"\"\"Asks.\"\"\"\n\ntry:\n    import yaml\n\n    TABLE = {{\n{rows}    }}\nexcept ImportError:\n    TABLE = {{}}\n\nprint(yaml, TABLE, \"{name}\")\n"
-        )
-    };
-    let repo = shop("whole-table", &[("src/shop/one.py", &file("one"))])?;
-    write(&repo.root, "src/shop/two.py", &file("two"))?;
-    has(
-        &said(&repo, "check", 1)?,
-        &["src/shop/two.py:", "copied-code", "src/shop/one.py"],
-    );
+            "try:\n    import yaml\n\n    TABLE = {{\n{table}    }}\nexcept ImportError:\n    TABLE = None\n"
+        ),
+        format!(
+            "try:\n    import yaml\n\n    SQL = \"\"\"\n{words}    \"\"\"\nexcept ImportError:\n    SQL = \"\"\n"
+        ),
+        format!(
+            "if (\n    __name__\n{}):\n    import yaml\nelse:\n    yaml = None\n",
+            rows(&|row| format!("    and len(__name__) > {row}\n"))
+        ),
+    ];
+    let name = |side: &str, body: usize| format!("src/shop/{side}{body}.py");
+    let file =
+        |side: &str, body: &str| format!("\"\"\"Asks {side}.\"\"\"\n\n{body}\nprint(\"{side}\")\n");
+    let repo = shop("whole-beside", &[])?;
+    for (at, body) in bodies.iter().enumerate() {
+        write(&repo.root, &name("one", at), &file("one", body))?;
+        write(&repo.root, &name("two", at), &file("two", body))?;
+    }
+    let heard = said(&repo, "check", 1)?;
+    for at in 0..bodies.len() {
+        let two = name("two", at);
+        let named = |line: &str| line.starts_with(&two) && line.contains("copied-code");
+        assert!(heard.lines().any(named), "{two}\n{heard}");
+    }
     Ok(())
 }
 
