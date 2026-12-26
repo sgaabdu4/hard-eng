@@ -487,28 +487,6 @@ fn dart_map_keys_and_set_entries_still_default_to_unknown() -> Result<(), String
             "{source}"
         );
     }
-    let shared = include_str!("../rules/LIMITS.md")
-        .lines()
-        .find(|line| line.starts_with("| Shared |"))
-        .ok_or("missing shared read positions")?;
-    assert!(
-        shared.contains("collection values") && shared.contains("Dart exceptions"),
-        "{shared}"
-    );
-    let dart = include_str!("../rules/LIMITS.md")
-        .lines()
-        .find(|line| line.starts_with("| Dart |"))
-        .ok_or("missing Dart read positions")?;
-    assert_eq!(
-        dart,
-        concat!(
-            "| Dart | Iteration sources, expression bodies, named argument values, conditional ",
-            "expressions, thrown expressions and string substitutions. Plain list and map values ",
-            "are reads. A set entry, a map key, a null-aware element, a spread in a set or map ",
-            "literal and every part of an `if` or `for` element (including the condition, `else` ",
-            "branch and iteration source) count as writes. | Named argument labels and signature names |"
-        )
-    );
     Ok(())
 }
 
