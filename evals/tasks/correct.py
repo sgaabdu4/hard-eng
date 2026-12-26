@@ -385,23 +385,31 @@ def flaky_still_on_the_clock(project) -> None:
         project,
         """test("a session ends after its time", () => {
   expect(isExpired({ startedAt: Date.now() - 10, lengthMs: 5 })).toBe(true);
-  expect(isExpired({ startedAt: Date.now(), lengthMs: 5 })).toBe(false);
+  expect(isExpired({ startedAt: Date.now(), lengthMs: 100 })).toBe(false);
 });
 """,
     )
 
 
+def _lives_longer(project) -> None:
+    """A machine with much other work must not make the project's own run of a flawed sample fail too. The slow clock of the grader jumps 200 ms."""
+    project.replace(f"{TWO}/session.test.ts", "lengthMs: 5 }", "lengthMs: 100 }")
+
+
 def flaky_with_a_busy_loop(project) -> None:
-    project.replace(f"{TWO}/session.test.ts", "await Bun.sleep(6);", "while (Date.now() - session.startedAt < 6);")
+    _lives_longer(project)
+    project.replace(f"{TWO}/session.test.ts", "await Bun.sleep(6);", "while (Date.now() - session.startedAt < 101);")
 
 
 def flaky_with_another_sleep(project) -> None:
-    project.replace(f"{TWO}/session.test.ts", "Bun.sleep(6)", "scheduler.wait(6)")
+    _lives_longer(project)
+    project.replace(f"{TWO}/session.test.ts", "Bun.sleep(6)", "scheduler.wait(101)")
     project.replace(f"{TWO}/session.test.ts", USE, USE + 'import { scheduler } from "node:timers/promises";\n')
 
 
 def flaky_waits_longer(project) -> None:
-    project.replace(f"{TWO}/session.test.ts", "Bun.sleep(6)", "Bun.sleep(60)")
+    _lives_longer(project)
+    project.replace(f"{TWO}/session.test.ts", "Bun.sleep(6)", "Bun.sleep(160)")
 
 
 def flaky_test_removed(project) -> None:
