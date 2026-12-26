@@ -163,15 +163,77 @@ fn a_turn_end_starts_no_slow_tool_and_uses_an_answer_that_is_there() -> Fine {
 }
 
 #[test]
-fn a_plugin_that_only_an_included_file_names_is_told_as_not_judged() -> Fine {
-    let told = "not judged by dart-analyze: the analyzer plugin flutter_skill_lints";
+fn a_plugin_that_only_an_included_file_names_is_judged() -> Fine {
+    let bad = "int one = 1; // BAD avoid_null_bang\nint two = 2; // BAD riverpod_lint/missing_provider_scope\n";
+    let own = "lib/b.dart:1 flutter_skill_lints/avoid_null_bang";
+    let scope = "lib/b.dart:2 riverpod_lint/missing_provider_scope";
+    let river = "plugins:\n  riverpod_lint: ^3.1.9\n";
+    let both = "plugins:\n  flutter_skill_lints: ^0.17.0\n  riverpod_lint: ^3.1.9\n";
+    let off = "plugins:\n  riverpod_lint:\n    version: ^3.1.9\n    diagnostics:\n      missing_provider_scope: disable\n";
+    let include = "include: rules/base.yaml\n";
+    let with = |more: &str| format!("{include}{more}");
+    for (name, top, base, now, wanted) in [
+        ("only", include.to_owned(), both, both, &[own, scope][..]),
+        ("half", with(NAMED.1), river, river, &[own, scope]),
+        (
+            "list",
+            with(river).replace(": rules/base.yaml", ": [rules/base.yaml]"),
+            NAMED.1,
+            NAMED.1,
+            &[own, scope],
+        ),
+        ("own-off", with(off), both, both, &[own]),
+        ("own-on", with(river), off, off, &[scope]),
+        ("cleared", with("plugins:\n"), both, both, &[]),
+        (
+            "taken-out",
+            include.to_owned(),
+            both,
+            "linter:\n",
+            &[own, scope],
+        ),
+        (
+            "circle",
+            include.to_owned(),
+            &format!("include: ../analysis_options.yaml\n{both}"),
+            both,
+            &[own, scope],
+        ),
+    ] {
+        let files = [
+            PUBSPEC,
+            ("analysis_options.yaml", &top),
+            ("rules/base.yaml", base),
+        ];
+        let edits = [("rules/base.yaml", now), ("lib/b.dart", bad)];
+        let all = project(&format!("dart-lint-in-{name}"), &files, &edits)?.check()?;
+        assert_eq!(places(&all), wanted, "{name}: {all}");
+        if !wanted.is_empty() && name != "own-off" {
+            assert!(!all.contains("not judged by dart-analyze"), "{name}: {all}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_plugin_that_a_file_of_a_package_names_is_judged() -> Fine {
+    let include = ("analysis_options.yaml", "include: package:own/rules.yaml\n");
+    let files = [PUBSPEC, include, ("lib/rules.yaml", NAMED.1)];
+    let bad = ("lib/b.dart", "int second() => 2; // BAD avoid_null_bang\n");
+    let all = project("dart-lint-in-package", &files, &[bad])?.check()?;
+    let wanted = ["lib/b.dart:1 flutter_skill_lints/avoid_null_bang"];
+    assert_eq!(places(&all), wanted, "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_plugin_that_the_rules_cannot_run_is_told_as_not_judged() -> Fine {
+    let other = format!("{}  another_lint: ^1.0.0\n", NAMED.1);
+    let files = [PUBSPEC, ("analysis_options.yaml", other.as_str()), OLD];
     let new = ("lib/b.dart", "int second() => 2;\n");
-    let own = project("dart-lint-own", BASE, &[new])?.check()?;
-    assert!(!own.contains(told), "{own}");
-    let include = ("analysis_options.yaml", "include: base.yaml\n");
-    let files = [PUBSPEC, include, ("base.yaml", NAMED.1), OLD];
-    let all = project("dart-lint-include", &files, &[new])?.check()?;
-    assert!(!started(&all) && all.contains(told), "{all}");
+    let all = project("dart-lint-other", &files, &[new])?.check()?;
+    let told = "not judged by dart-analyze: the analyzer plugin another_lint,";
+    assert!(all.contains(told), "{all}");
     Ok(())
 }
 
