@@ -258,24 +258,6 @@ impl Bench<'_> {
         graph::script_edges(&self.root, &self.loaded.listed)
     }
 
-    fn starts<'b>(&self, tests: &'b BTreeSet<String>) -> BTreeMap<&str, Vec<&'b str>> {
-        let mut starts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for file in tests {
-            let inner = graph::owner(self.loaded.head_packages.iter(), file)
-                .filter(|package| {
-                    let settings = format!("{package}/bunfig.toml");
-                    self.loaded.bunfigs.contains(&settings)
-                })
-                .and_then(|package| {
-                    let inner = file.strip_prefix(package.as_str())?.strip_prefix('/')?;
-                    Some((package.as_str(), inner))
-                });
-            let (folder, inner) = inner.unwrap_or(("", file));
-            starts.entry(folder).or_default().push(inner);
-        }
-        starts
-    }
-
     pub(crate) fn run(
         &self,
         tests: &BTreeSet<String>,
@@ -284,7 +266,7 @@ impl Bench<'_> {
     ) -> Result<Tested, CheckError> {
         let mut tested = Tested::default();
         let started = Instant::now();
-        for (number, (folder, files)) in self.starts(tests).into_iter().enumerate() {
+        for (number, (folder, files)) in starts(&self.loaded, tests).into_iter().enumerate() {
             let out = self.reports.path().join(number.to_string());
             match fs::remove_dir_all(&out) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -435,6 +417,28 @@ impl Bench<'_> {
         };
         Ok((verdict, tested))
     }
+}
+
+/// The test files by the folder that they start in: a package with settings of its own, or the root.
+pub(crate) fn starts<'a>(
+    loaded: &'a work::Loaded,
+    tests: &'a BTreeSet<String>,
+) -> BTreeMap<&'a str, Vec<&'a str>> {
+    let mut starts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for file in tests {
+        let inner = graph::owner(loaded.head_packages.iter(), file)
+            .filter(|package| {
+                let settings = format!("{package}/bunfig.toml");
+                loaded.bunfigs.contains(&settings)
+            })
+            .and_then(|package| {
+                let inner = file.strip_prefix(package.as_str())?.strip_prefix('/')?;
+                Some((package.as_str(), inner))
+            });
+        let (folder, inner) = inner.unwrap_or(("", file));
+        starts.entry(folder).or_default().push(inner);
+    }
+    starts
 }
 
 type Placed = Vec<(String, Fault)>;
