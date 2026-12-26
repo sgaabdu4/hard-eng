@@ -1,4 +1,5 @@
 //! The job `dead-code` through the real `check`, with the pinned Fallow.
+mod faults;
 mod scratch;
 mod ws;
 
@@ -221,6 +222,54 @@ fn a_second_copy_is_named_with_the_first_one_and_an_old_copy_passes() -> Fine {
     let (lines, passed) = project.judged()?;
     let is_new = |line: &String| line.starts_with("packages/shared/src/three.ts:");
     assert!(!passed && lines.iter().all(is_new), "{lines:#?}");
+    Ok(())
+}
+
+/// The whole project is judged too, so old findings get a first count. Each place of a copy is one
+/// of them, so one repaired place of three is no other finding.
+#[test]
+fn old_findings_get_a_first_count_and_one_repaired_copy_of_three_leaves_two() -> Fine {
+    let mut project = Project::new("dead-first-count")?;
+    faults::store_list(&project.repo.xdg, faults::NONE_KNOWN, 0)?;
+    for name in ["one", "two", "three"] {
+        project.write(&format!("packages/shared/src/{name}.ts"), &long(name, 8))?;
+    }
+    project.write(INDEX, &used(&["one", "two", "three"])?)?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.commit()?;
+    let run = |words: &[&str]| -> Result<String, Box<dyn Error>> {
+        let out = ws::program()?
+            .args(words)
+            .env("XDG_DATA_HOME", &project.repo.xdg)
+            .env(ws::command::SCANNERS.0, &project.tools)
+            .current_dir(&project.repo.root)
+            .output()?;
+        Ok(said(&out))
+    };
+    let whole = run(&["whole"])?;
+    assert!(
+        whole.contains("count: 3 dead-code fallow/code-duplication"),
+        "{whole}"
+    );
+    assert!(
+        whole.contains("count: 1 dead-code fallow/unused-file"),
+        "{whole}"
+    );
+    let started = run(&["old", "start"])?;
+    assert!(
+        started.contains("hard-eng.old.json is written"),
+        "{started}"
+    );
+    git(&project.repo.root, &["add", "-A"])?;
+    git(&project.repo.root, &["commit", "-qm", "first counts"])?;
+    project.write(
+        "packages/shared/src/three.ts",
+        "export function three(n: number): number {\n  return n;\n}\n",
+    )?;
+    run(&["whole"])?;
+    let told = run(&["old", "--base", "HEAD"])?;
+    let row = "dead-code fallow/code-duplication: first 3, counted 0, now 2, ";
+    assert!(told.contains(row), "{told}");
     Ok(())
 }
 
@@ -991,6 +1040,57 @@ fn a_manifest_inside_a_package_or_with_no_name_hides_no_unused_export() -> Fine 
     }
     let wanted = places.map(|place| format!("{place}:2 fallow/unused-export"));
     project.names(&wanted.each_ref().map(String::as_str))
+}
+
+/// Fallow cannot tell what uses the files of a package whose manifest names a built file that no source gives.
+#[test]
+fn a_package_with_an_unbuilt_entry_is_told_and_the_rest_is_judged() -> Fine {
+    const RATE: &str = "vendor/rates/src/rate.ts";
+    const START: &str = "packages/app-two/src/start.ts";
+    let mut project = Project::new("dead-unbuilt")?;
+    for (file, text) in [
+        (
+            "vendor/rates/package.json",
+            r#"{ "name": "rates", "main": "dist/a.js" }"#,
+        ),
+        (
+            "vendor/rates/index.ts",
+            "import { part } from \"./part\";\n\nconsole.log(part);\n",
+        ),
+        ("vendor/rates/part.ts", "export const part = 1;\n"),
+        (RATE, "export const rate = 1;\n"),
+        (START, "export const start = 1;\n"),
+    ] {
+        project.write(file, text)?;
+    }
+    project.repo.edit("packages/app-two/package.json", |text| {
+        text.replace("./src/index.ts", "./dist/a.js")
+    })?;
+    project.commit()?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    project.passes()?;
+    let told = "dead-code: a manifest names a built file";
+    let all = said(&project.check()?);
+    assert!(!all.contains(told), "{all}");
+    // The source of the built file can use a file of another package.
+    project.write("packages/shared/src/only.ts", "export const only = 1;\n")?;
+    let uses = "import { only } from \"../../../packages/shared/src/only\";\n";
+    project.write(RATE, &format!("{uses}\nexport const rate = only;\n"))?;
+    project.write(START, "export const start = 2;\n")?;
+    project.passes()?;
+    let all = said(&project.check()?);
+    for part in [
+        told,
+        "packages/app-two/src/start.ts (packages/app-two/package.json: ./dist/a.js)",
+        "vendor/rates/src/rate.ts (vendor/rates/package.json: dist/a.js)",
+    ] {
+        assert!(all.contains(part), "no {part} in {all}");
+    }
+    project
+        .repo
+        .append("vendor/rates/part.ts", "export const spare = 2;\n")?;
+    project.repo.append(MONEY, "\nexport const extra = 1;\n")?;
+    project.names(&["vendor/rates/part.ts:2 fallow/unused-export", MONEY])
 }
 
 #[test]

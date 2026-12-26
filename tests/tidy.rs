@@ -3,6 +3,8 @@ mod command;
 mod scratch;
 mod tidy_world;
 
+#[path = "tidy/rest.rs"]
+mod rest;
 #[path = "tidy/safe.rs"]
 mod safe;
 

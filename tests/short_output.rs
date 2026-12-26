@@ -109,6 +109,8 @@ fn each_own_rule_has_words_that_fit_on_a_line() -> Fine {
         "doc-removed-name",
         "file-length",
         "skill-form",
+        "ui-faint-text",
+        "ui-font-family",
         "switch-off",
         "unread-file",
         "unread-syntax",

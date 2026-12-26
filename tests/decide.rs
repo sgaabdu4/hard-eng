@@ -1592,13 +1592,38 @@ fn a_head_with_no_review_is_refused_and_the_printed_commands_start_one()
     let brief = case.follow(line)?;
     let wanted = format!("Review brief: round 1 of {}", case.head);
     assert!(brief.contains(&wanted), "{brief}");
-    let brief = case.follow(judged(&case)?.line("review-missing: ")?)?;
-    assert!(
-        brief.contains(&wanted) && !brief.contains("switch"),
-        "{brief}"
-    );
+    let answer = judged(&case)?;
+    let line = answer.line("review-missing: ")?;
+    assert!(!line.contains("switch"), "{line}");
+    let brief = case.follow(line)?;
+    assert!(brief.contains(&wanted), "{brief}");
     case.review("[]")?;
     judged(&case)?.allows("Review: the stored review of this tree has no open must-fix point.");
+    Ok(())
+}
+
+#[test]
+fn a_join_of_landed_commits_of_the_default_branch_lands_with_no_review()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-landed")?;
+    let root = case.repo.root.clone();
+    fs::write(root.join("packages/shared/src/second.ts"), "export {};\n")?;
+    let case = case.with_commit(&["-m", "second"])?;
+    judged(&case)?.line("review-missing: ")?;
+    let landed = case.head.clone();
+    git(&root, &["update-ref", "refs/remotes/origin/main", &landed])?;
+    let head = "refs/remotes/origin/HEAD";
+    git(&root, &["symbolic-ref", head, "refs/remotes/origin/main"])?;
+    let join = |tree: &str| {
+        let parents = ["-p", &case.repo.base, "-p", &landed, "-m", "join", tree];
+        git(&root, &[&["commit-tree"][..], &parents].concat())
+    };
+    let head = join(&case.tree)?;
+    let joined = Case { head, ..case };
+    judged(&joined)?.allows("not needed, because each commit of this change is on origin/main");
+    fs::write(root.join("packages/shared/src/own.ts"), "export {};\n")?;
+    let own = joined.with_commit(&["-m", "own"])?;
+    judged(&own)?.line("review-missing: ")?;
     Ok(())
 }
 

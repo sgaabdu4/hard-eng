@@ -163,6 +163,54 @@ fn an_urgent_repair_waits_for_no_old_finding_and_a_large_change_owes_under_each_
     Ok(())
 }
 
+/// The counts are no work of the change, so they do not turn a small one into one that owes.
+#[test]
+fn a_small_change_is_not_counted_and_one_that_counted_itself_still_owes_nothing() -> Fine {
+    let repo = plain("check-small-count")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "src/steps.py", "print(1)\n")?;
+    let base = started(&repo)?;
+    let counts = fs::read_to_string(repo.root.join(FILE))?;
+    put(&repo, "src/steps.py", "print(2)\n")?;
+    let said = old(&repo, &["count", "--base", &base])?;
+    assert!(
+        said.code == Some(0) && said.holds("so it is not counted"),
+        "{}",
+        said.text
+    );
+    assert_eq!(fs::read_to_string(repo.root.join(FILE))?, counts);
+    for (count, code) in [(1, 0), (2, 1)] {
+        put(&repo, FILE, &entries(&[(WAITS, 20, count)]))?;
+        whole(&repo)?;
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "counted {count}: {}", said.text);
+    }
+    // `check` names this command for a file that is not that of the base commit.
+    for other in [None, Some(entries(&[(WAITS, 25, 0)]))] {
+        match &other {
+            Some(other) => put(&repo, FILE, other)?,
+            None => fs::remove_file(repo.root.join(FILE))?,
+        }
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(1), "{other:?}: {}", said.text);
+        assert!(said.holds("hard-eng old count --base"), "{}", said.text);
+        let said = old(&repo, &["count", "--base", &base])?;
+        assert!(
+            said.has("Next step: commit hard-eng.old.json"),
+            "{}",
+            said.text
+        );
+        assert_eq!(fs::read_to_string(repo.root.join(FILE))?, counts);
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(0), "{other:?}: {}", said.text);
+    }
+    work(&repo)?;
+    put(&repo, FILE, &entries(&[(WAITS, 20, 1)]))?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "no small change: {}", said.text);
+    Ok(())
+}
+
 const PUSH: &[(&str, &str)] = &[
     ("CI_PIPELINE_SOURCE", "push"),
     ("CI", "true"),
@@ -225,6 +273,38 @@ fn a_release_with_several_requests_owes_what_they_owed_together() -> Fine {
             said.text
         );
     }
+    Ok(())
+}
+
+/// The first counts come on the default branch, go into the branch that joins the requests, are
+/// counted there two times and come back.
+#[test]
+fn the_first_counts_go_over_an_integration_branch_and_back() -> Fine {
+    let repo = plain("check-integration")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let start = commit(&repo)?;
+    let main = started(&repo)?;
+    git(&repo.root, &["switch", "-q", "-c", "next", &start])?;
+    work(&repo)?;
+    commit(&repo)?;
+    git(&repo.root, &["merge", "-q", "--no-edit", &main])?;
+    let mut base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    for (request, first) in [("one", 3), ("two", 5)] {
+        git(&repo.root, &["switch", "-q", "-c", request])?;
+        put(&repo, "tests/pages.py", &waits(first..=20))?;
+        let steps = (0..30).map(|step| format!("print(\"{request} {step}\")\n"));
+        put(&repo, "src/more.py", &steps.collect::<String>())?;
+        whole(&repo)?;
+        let said = old(&repo, &["count", "--base", &base])?;
+        assert_eq!(said.code, Some(0), "{request}: {}", said.text);
+        base = commit(&repo)?;
+        let said = check(&repo, &format!("{base}~1"), CI)?;
+        assert_eq!(said.code, Some(0), "{request}: {}", said.text);
+    }
+    let counts = fs::read_to_string(repo.root.join(FILE))?;
+    assert_eq!(counts, entries(&[(WAITS, 20, 2)]));
+    let said = check(&repo, &main, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
     Ok(())
 }
 

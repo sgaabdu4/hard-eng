@@ -1,5 +1,6 @@
 mod docs;
 mod scratch;
+mod style;
 mod ui_rule_cases;
 mod ws;
 
@@ -875,6 +876,13 @@ fn a_read_of_the_sign_in_claims_in_an_sql_text_is_free_and_one_of_a_column_is_no
             "exists (select 1 from jsonb_array_elements(auth.jwt() -> 'a') row where row ->> 'x' = '1') and row ->> 'q' = '1'",
             true,
         ),
+        ("jsonb_each(to_jsonb(new))", false),
+        ("jsonb_path_exists(settings, path)", true),
+        (
+            "select jsonb_path_query_first(new.settings, path) from t",
+            true,
+        ),
+        ("jsonb_path_exists(auth.jwt(), path)", false),
     ];
     let mut wanted = Vec::new();
     let lines = |head: &str, mark: &str, end: &str| -> String {
@@ -898,6 +906,46 @@ fn a_read_of_the_sign_in_claims_in_an_sql_text_is_free_and_one_of_a_column_is_no
         let bad = texts.iter().enumerate().filter(|(_, (_, is_bad))| *is_bad);
         wanted.extend(bad.map(|(line, _)| at(path, line + 1, "hot-path-json-column")));
     }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_lazy_queryset_as_a_class_value_of_a_view_is_free_and_a_read_of_the_rows_is_not() -> Fine {
+    let repo = ready("own-queryset")?;
+    let good = [
+        "class OrderViewSet(viewsets.ModelViewSet):",
+        "    queryset = Order.objects.all()",
+        "",
+        "class OpenOrders(generics.ListAPIView):",
+        "    queryset = Order.objects.filter(open=True).order_by(\"id\")",
+        "",
+        "class LinedViewSet(BaseViewSet):",
+        "    queryset = (",
+        "        Order.objects.all()",
+        "        .select_related(\"user\")",
+        "    )",
+    ];
+    put(&repo, "shop/views.py", good.join("\n") + "\n")?;
+    assert_own(&repo, &[], true)?;
+    let bad = [
+        "class OrderViewSet(viewsets.ModelViewSet):",
+        "    rows = list(Order.objects.all())",
+        "    queryset = list(Order.objects.all())",
+        "    queryset = Order.objects.get(pk=1)",
+        "    queryset = Order.objects.all().first()",
+        "    queryset = Order.objects.filter(user=User.objects.get(pk=1))",
+        "",
+        "    def list(self, request):",
+        "        queryset = Order.objects.all()",
+        "",
+        "class Report:",
+        "    queryset = Order.objects.all()",
+        "",
+        "queryset = Order.objects.all()",
+    ];
+    put(&repo, "shop/reads.py", bad.join("\n") + "\n")?;
+    let wanted =
+        [2, 3, 4, 5, 6, 9, 12, 14].map(|line| at("shop/reads.py", line, "hot-path-whole-rows"));
     assert_own(&repo, &wanted, false)
 }
 
@@ -947,6 +995,19 @@ fn a_dart_loop_that_asks_and_then_pauses_has_no_finding() -> Fine {
         5,
         "fixed-waits-tests",
     )];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_position_in_a_short_playwright_query_is_reported_and_a_test_id_is_not() -> Fine {
+    let repo = ready("own-short-query")?;
+    let body = "import { test } from \"@playwright/test\";\ntest(\"a\", async ({ page }) => {\n  await page.$(\"li:nth-child(2)\");\n});\ntest(\"b\", async ({ page }) => {\n  await page.$$(\"li:nth-child(2) a\");\n});\ntest(\"c\", async ({ page }) => {\n  await page.$(\"[data-testid=row]\");\n});\n";
+    let files = ["tests/e2e/query.spec.ts", "tests/e2e/query.spec.mjs"];
+    let mut wanted = Vec::new();
+    for file in files {
+        put(&repo, file, body)?;
+        wanted.extend([3, 6].map(|line| at(file, line, "positional-selectors")));
+    }
     assert_own(&repo, &wanted, false)
 }
 
@@ -1526,6 +1587,7 @@ fn a_file_that_is_no_longer_marked_as_written_by_a_tool_keeps_its_old_findings()
 }
 
 /// Counts the Git processes of one check with a `git` that writes a line and starts the real one.
+/// Those that hash the tree are left out: how often a check does it depends on which job ends first.
 fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
     use std::os::unix::fs::PermissionsExt;
     let top = repo.root.parent().ok_or("no parent")?;
@@ -1550,7 +1612,13 @@ fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
         said: text(&out.stdout) + &text(&out.stderr),
         result: None,
     };
-    Ok((fs::read_to_string(&log)?.lines().count(), ran))
+    let log = fs::read_to_string(&log)?;
+    let hashes_tree = |line: &&str| {
+        [" add -A -- .", " ls-files -v -z", " write-tree"]
+            .iter()
+            .any(|end| line.ends_with(end))
+    };
+    Ok((log.lines().filter(|line| !hashes_tree(line)).count(), ran))
 }
 
 #[test]

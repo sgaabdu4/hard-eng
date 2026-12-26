@@ -30,7 +30,20 @@ case "$1 $2" in
     "volume inspect") /bin/cat "$state/volumes.json" ;;
     "network rm") if [ -f "$state/busy-network" ]; then echo 'network is in use' >&2; exit 1; fi ;;
     "network ls") [ -f "$state/networks-$project" ] && /bin/cat "$state/networks-$project" ;;
-    "stop "*) [ -f "$state/on-stop" ] && . "$state/on-stop" ;;
+    "stop "*)
+        [ -f "$state/on-stop" ] && . "$state/on-stop"
+        shift
+        for id; do
+            [ -f "$state/once-$id" ] || continue
+            /bin/sed -i "/^$id\$/d" "$state/ids"
+        done ;;
+    "rm "*)
+        shift
+        for id; do
+            /bin/grep -qx -- "$id" "$state/ids" && continue
+            echo "No such container: $id" >&2
+            exit 1
+        done ;;
 esac
 exit 0
 "#;
@@ -398,6 +411,7 @@ impl World {
         let mut all: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&file)?)?;
         let one = all.iter_mut().find(|one| one["Id"] == id);
         one.ok_or("no such container")?["HostConfig"] = serde_json::json!({"AutoRemove": true});
+        fs::write(self.docker.join(format!("once-{id}")), "")?;
         Ok(fs::write(file, serde_json::to_vec(&all)?)?)
     }
 

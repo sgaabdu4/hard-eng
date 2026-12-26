@@ -95,6 +95,7 @@ struct Pull {
     base: String,
     branch: String,
     draft: bool,
+    state: &'static str,
     conclusion: &'static str,
     archives: [Vec<u8>; 2],
 }
@@ -227,6 +228,7 @@ impl Project {
             base: base.to_owned(),
             branch: BRANCH.to_owned(),
             draft: false,
+            state: "open",
             conclusion: "success",
             archives: [packed("check")?, packed("verify")?],
         })
@@ -237,6 +239,14 @@ impl Project {
     }
 
     fn batch_on(&self, tip: &str, pulls: &[Pull]) -> Result<Told, Box<dyn Error>> {
+        self.batch_with(tip, pulls, &[])
+    }
+
+    fn early(&self, pulls: &[Pull]) -> Result<Told, Box<dyn Error>> {
+        self.batch_with(&self.base, pulls, &["--early"])
+    }
+
+    fn batch_with(&self, tip: &str, pulls: &[Pull], more: &[&str]) -> Result<Told, Box<dyn Error>> {
         let before = self.names()?;
         let fake = start(tip, pulls)?;
         let mut command = program()?;
@@ -245,6 +255,7 @@ impl Project {
             command.args(["--pr", &pull.number.to_string()]);
         }
         let out = command
+            .args(more)
             .current_dir(&self.root)
             .env("GITHUB_ACTIONS", "true")
             .env("GITHUB_API_URL", fake.address())
@@ -343,7 +354,7 @@ fn route(tip: &str, pulls: &[Pull], call: &Seen, port: u16) -> Option<Reply> {
     if let Some(number) = rest.strip_prefix("/pulls/") {
         let pull = numbered(number)?;
         return Some(Reply::json(&json!({
-            "state": "open", "draft": pull.draft, "merged": false, "merge_commit_sha": null,
+            "state": pull.state, "draft": pull.draft, "merged": false, "merge_commit_sha": null,
             "head": {"ref": "work", "sha": pull.head, "repo": {"full_name": REPO}},
             "base": {"ref": pull.branch, "sha": pull.base, "repo": {"full_name": REPO}},
         })));
@@ -550,6 +561,53 @@ fn a_member_in_conflict_is_set_aside_with_its_path() -> Tested {
     project.batch(&[first, second, third])?.stays(&[
         "stays: pull requests 7, 9. ",
         "set-aside: pull request 8 conflicts in packages/sum/index.ts with pull request 7.",
+    ]);
+    Ok(())
+}
+
+#[test]
+fn an_early_join_takes_requests_that_nobody_approved_and_runs_no_check_here() -> Tested {
+    let project = Project::new("batch-early")?;
+    let sum = Pull {
+        draft: true,
+        ..project.unread(7, &[(SUM, breaking_sum())])?
+    };
+    let test = Pull {
+        conclusion: "failure",
+        ..project.unread(8, &[(NEW_TEST, &five())])?
+    };
+    let clash = project.unread(9, &[(SUM, PLAIN_SUM.trim_end())])?;
+    let clash = Pull {
+        head: project.commit(&[(SUM, "export const sum = 1;\n")])?,
+        ..clash
+    };
+    let told = project.early(&[sum.clone(), test.clone(), clash])?;
+    told.stays(&[
+        "set-aside: pull request 9 conflicts in packages/sum/index.ts with pull request 7.",
+        "joined: pull requests 7, 8. ",
+        "Nothing in it is checked or approved yet.",
+        "Next step: run git commit-tree ",
+        &format!(" -p {} -p {} -p {} ", project.base, sum.head, test.head),
+    ]);
+    told.lacks(&["stays:", "js-test and js-types"]);
+    Ok(())
+}
+
+#[test]
+fn an_early_join_refuses_a_request_that_is_not_open_or_goes_into_another_branch() -> Tested {
+    let project = Project::new("batch-early-refused")?;
+    let good = project.unread(7, &[(NEW_TEST, &five())])?;
+    let closed = Pull {
+        state: "closed",
+        ..project.unread(8, &[(SUM, breaking_sum())])?
+    };
+    let elsewhere = Pull {
+        branch: "main".into(),
+        ..project.unread(9, &[(SUM, breaking_sum())])?
+    };
+    project.early(&[good, closed, elsewhere])?.stops(&[
+        "pull request 8: not-open: ",
+        "pull request 9: other-base-branch: ",
     ]);
     Ok(())
 }
