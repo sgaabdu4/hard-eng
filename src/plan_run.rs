@@ -401,25 +401,31 @@ impl Verifying<'_> {
         let Judged {
             mut faults,
             settled,
-            asks,
+            mut asks,
         } = self.judge(&reading, &head)?;
         let mut lines = self.faults(&reading);
         lines.append(&mut faults);
-        if !lines.is_empty() {
-            if !asks.is_empty() {
+        let is_faulty = !lines.is_empty();
+        let mut copied = Copied::default();
+        // The rows with no fault of their own run too, so that all is told at one time.
+        asks.retain(|(name, _)| !lines.iter().any(|line| line.contains(name.as_str())));
+        let proved = match self.prove(&head, bun, &asks, (&mut lines, &mut copied)) {
+            Err(CheckError(why)) if is_faulty => {
                 let names: Vec<&str> = asks.iter().map(|(name, _)| name.as_str()).collect();
                 let runs = if names.len() == 1 { "run" } else { "runs" };
-                lines.push(format!("owed: the {runs} of {}", names.join(", ")));
+                lines.push(format!("owed: the {runs} of {}: {why}", names.join(", ")));
+                0
             }
+            proved => proved?,
+        };
+        if is_faulty {
             lines.push("hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into());
             let told = Summary {
                 passed: false,
                 lines,
             };
-            return Ok((told, Copied::default()));
+            return Ok((told, copied));
         }
-        let mut copied = Copied::default();
-        let proved = self.prove(&head, bun, &asks, (&mut lines, &mut copied))?;
         lines.extend(settled);
         let passed = proved == asks.len();
         let not_run = self.not_run(&reading);
