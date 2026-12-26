@@ -199,6 +199,63 @@ fn old_faults_of_a_workflow_stop_no_edit_and_a_new_one_does() -> Tested {
 }
 
 #[test]
+fn a_workflow_moved_away_for_a_new_file_at_its_place_keeps_its_old_faults_old() -> Tested {
+    let ci = ".github/workflows/ci.yml";
+    let own = ".github/workflows/project.yml";
+    let switched = "echo two\n          # shellcheck disable=SC2015\n          echo three\n";
+    let old = WORKFLOW.replace("echo two\n", switched);
+    let repo = project("old-workflow-moved", &[(ci, &old)])?;
+    git(&repo.root, &["mv", ci, own])?;
+    let neat = workflow("run: echo one", "ubuntu-latest");
+    write(&repo.root, ci, &neat)?;
+    let heard = said(&repo, "check", 0)?;
+    has(&heard, &["0 failed", "old findings", "project.yml:"]);
+    edit(&repo, own, "echo one", "cat $HOME/c d")?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["SC2086"]);
+    lacks(
+        &heard,
+        &["dangerous-triggers:", "unpinned-uses:", "switch-off"],
+    );
+    write(&repo.root, ci, &old)?;
+    write(&repo.root, own, &old)?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &["project.yml:2 dangerous-triggers", "switches a check off"],
+    );
+    Ok(())
+}
+
+/// The old place then holds more new lines than old ones, and the new file has most of the old ones.
+#[test]
+fn a_script_that_is_split_keeps_its_old_fault_and_a_second_one_is_new() -> Tested {
+    let steps: String = (1..9)
+        .map(|step| format!("step_{step}() {{ printf '%s\\n' \"part {step} of the work\"; }}\n"))
+        .collect();
+    let start = "#!/usr/bin/env bash\nset -euo pipefail\n";
+    let fault = "target=$1\nrm $target\n";
+    let repo = project("old-split", &[("a.sh", &format!("{start}{steps}{fault}"))])?;
+    write(&repo.root, "b.sh", &format!("{start}{steps}"))?;
+    let calls: String = (1..7)
+        .map(|call| format!("printf '%s' 'call {call}'\n"))
+        .collect();
+    write(&repo.root, "a.sh", &format!("{start}{calls}{fault}"))?;
+    has(
+        &said(&repo, "check", 0)?,
+        &["1 old finding", "a.sh:10 SC2086"],
+    );
+    // The new file has the old fault too now, and only one of the two is old.
+    write(&repo.root, "b.sh", &format!("{start}{steps}{fault}"))?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &["a.sh:10 SC2086: Double quote", "left out: b.sh:12"],
+    );
+    Ok(())
+}
+
+#[test]
 fn old_faults_of_a_shell_script_stop_no_edit_and_a_new_one_does() -> Tested {
     let text = "#!/bin/bash\ncat $1\necho one\n";
     let repo = project("old-shell", &[("tool.sh", text)])?;

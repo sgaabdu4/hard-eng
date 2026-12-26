@@ -556,6 +556,64 @@ fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
     Ok(())
 }
 
+/// #1484: an open update, or one that landed after the branch began, stops no request of a task.
+#[test]
+fn a_task_passes_while_an_update_waits_and_after_it_landed() -> Fine {
+    let rows = entries(&[(WAITS, 20, 0)]);
+    let world = World::new("pin-task-beside", &[(PAGES, &waits(20)), (FILE, &rows)])?;
+    git(&world.root, &["branch", "main"])?;
+    git(&world.root, &["switch", "-q", "-c", "update", "main"])?;
+    world.put(LOCK, &older_release("1.10.0")?)?;
+    world.commit()?;
+    git(&world.root, &["switch", "-q", "work"])?;
+    world.put("README.md", "a\n")?;
+    world.commit()?;
+    for has_landed in [false, true] {
+        if has_landed {
+            git(&world.root, &["branch", "-f", "main", "update"])?;
+        }
+        world.run(&["check", "--base", "main"])?.ends(0);
+    }
+    Ok(())
+}
+
+/// #1484: the update owes nothing of the old findings, and the push of its merge owes nothing too.
+#[test]
+fn neither_an_update_nor_the_push_of_its_merge_owes_old_findings() -> Fine {
+    let rows = entries(&[(WAITS, 20, 0)]);
+    let mut world = World::new("pin-push", &[(PAGES, &waits(20)), (FILE, &rows)])?;
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
+    world.pin(&["--write"])?.ends(0);
+    world.commit()?;
+    let run = |event: &str| {
+        let gitlab = [
+            ("CI", "true"),
+            ("GITLAB_CI", "true"),
+            ("CI_PIPELINE_SOURCE", event),
+            ("CI_PROJECT_PATH", "group/project"),
+            ("CI_PIPELINE_ID", "1"),
+            ("CI_JOB_ID", "2"),
+            ("CI_JOB_NAME", "check"),
+            ("CI_COMMIT_SHA", "0123456789012345678901234567890123456789"),
+        ];
+        gitlab.map(|(name, value)| (name.to_owned(), value.to_owned()))
+    };
+    for (event, told) in [
+        (
+            "merge_request_event",
+            "A request of the kind version-only owes nothing",
+        ),
+        ("push", "only a request that is not merged yet is asked"),
+    ] {
+        world.env = run(event).to_vec();
+        let said = world.run(&["check", "--base", "HEAD~1"])?;
+        said.ends(0);
+        assert!(said.text.contains(told), "{event}: {}", said.text);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_release_whose_order_is_not_known_is_refused_with_its_reason() -> Fine {
     let world = World::new("pin-order", &[(PAGES, &waits(1))])?;
@@ -1067,10 +1125,12 @@ fn a_project_in_a_folder_is_judged_there_and_a_secret_is_never_counted() -> Fine
         "a finding of the jobs secrets and switch-offs-added is never old. Clear it in this request, then run hard-eng whole",
     ]);
     assert_eq!(world.held()?, entries(&[(WAITS, 1, 0)]));
-    world.put("notes.txt", "no key\n")?;
+    world.old()?.ends(1);
+    world.put("notes.txt", "key\n")?;
     world.whole()?;
     world.pin(&["--write"])?.ends(0);
     assert_eq!(world.held()?, entries(&[(WAITS, 1, 0)]));
+    world.old()?.ends(0);
     Ok(())
 }
 
@@ -1143,5 +1203,57 @@ fn repaired_settings_and_the_new_version_pass_together_in_a_project_with_old_cou
         let line = "hard-eng pin: this version refuses the hard-eng.json of the base commit, so it judges that commit with the present one";
         assert!(said.text.contains(line), "{}", said.text);
     }
+    Ok(())
+}
+
+#[test]
+fn a_move_with_a_change_of_the_project_is_judged_by_the_jobs_of_check() -> Fine {
+    let world = World::new("pin-mixed", &[("src/a.py", "one = 1\n")])?;
+    world.put(LOCK, &older_release("1.10.0")?)?;
+    world.commit()?;
+    world.put(LOCK, &newer_release("1.11.0")?)?;
+    world.run(&["install"])?.ends(0);
+    world.put(PAGES, &waits(1))?;
+    let said = world.run(&["check", "--base", "HEAD"])?;
+    said.ends(1);
+    let found = "tests/pages.py:2 fixed-waits-tests: the test waits a fixed time.";
+    assert!(said.text.contains(found), "{}", said.text);
+    world.put(PAGES, &waits(0))?;
+    world.run(&["check", "--base", "HEAD"])?.ends(0);
+    Ok(())
+}
+
+#[test]
+fn a_move_that_changes_a_tracked_hook_is_judged_alike_with_and_without_its_hooks_path() -> Fine {
+    let files = [
+        (PAGES, waits(2)),
+        (".githooks/pre-push", "#!/bin/sh\ntrue\n".to_owned()),
+    ];
+    let files = files.each_ref().map(|(file, text)| (*file, text.as_str()));
+    let world = World::new("pin-hook", &files)?;
+    let hook = world.root.join(".githooks/pre-push");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+    world.commit()?;
+    git(&world.root, &["config", "core.hooksPath", ".githooks"])?;
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
+    let written = fs::read_to_string(&hook)?;
+    assert!(written.contains("# hard-eng pre-push"), "{written}");
+    world.whole()?;
+    world.pin(&["--write"])?.ends(0);
+    world.whole()?;
+    let judged = || -> Result<[String; 3], Box<dyn Error>> {
+        let checked = world.run(&["check", "--base", "HEAD"])?;
+        checked.ends(0);
+        let pinned = world.pin(&[])?;
+        pinned.ends(0);
+        let old = world.old()?;
+        old.ends(0);
+        Ok([checked.text, pinned.text, old.text])
+    };
+    let here = judged()?;
+    git(&world.root, &["config", "--unset", "core.hooksPath"])?;
+    let there = judged()?;
+    assert_eq!(here, there);
     Ok(())
 }

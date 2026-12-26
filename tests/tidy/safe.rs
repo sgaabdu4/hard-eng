@@ -10,7 +10,7 @@ const NEW: &str = "2099-01-01T00:00:00Z";
 const MORE_IGNORED: &str = "dist/\n.cache/\nPods/\nDerivedData/\ntest-results/\nplaywright-report/\n.next/\n.venv/\n.gradle/\n";
 
 /// A repository with these tracked files, and a merged worktree for each branch.
-fn world(
+pub fn world(
     name: &str,
     tracked: &[&str],
     branches: &[&str],
@@ -31,7 +31,7 @@ fn world(
     Ok((world, trees))
 }
 
-fn made_at(tree: &Path, name: &str, seconds_ago: u64) -> Tested {
+pub fn made_at(tree: &Path, name: &str, seconds_ago: u64) -> Tested {
     let path = tree.join(name);
     fs::create_dir_all(path.parent().ok_or("no folder")?)?;
     fs::write(&path, "made\n")?;
@@ -41,7 +41,7 @@ fn made_at(tree: &Path, name: &str, seconds_ago: u64) -> Tested {
 }
 
 /// The file alone keeps the worktree and is named. It is taken away again.
-fn keeps(world: &World, tree: &Path, file: &str, named: &str) -> Tested {
+pub fn keeps(world: &World, tree: &Path, file: &str, named: &str) -> Tested {
     world.write(tree, file, "only here\n")?;
     let out = world.tidy_from(&world.main, &["--dry-run"])?;
     out.kept(tree, named)?;
@@ -102,6 +102,9 @@ fn data_and_a_file_of_a_person_in_a_tool_folder_keep_the_worktree() -> Tested {
         "local.sqlite",
         "local.sqlite-wal",
         "local.sqlite3",
+        "local.db-wal",
+        "local.db-shm",
+        "local.db-journal",
         "a.mdb",
         "a.realm",
         ".env",
@@ -181,6 +184,19 @@ fn installed_packages_are_asked_at_their_top_only() -> Tested {
 }
 
 #[test]
+fn a_folder_that_ignores_itself_is_asked_as_one_folder() -> Tested {
+    let (world, trees) = world("tidy-safe-self", &[], &["venv"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    // `python -m venv` writes this, and then Git lists each name in the folder on its own.
+    world.write(&world.main, ".git/info/exclude", "")?;
+    world.write(tree, ".venv/.gitignore", "*\n")?;
+    world.write(tree, ".venv/lib/certifi/cacert.pem", "of a package\n")?;
+    keeps(&world, tree, ".venv/.env", ".venv/.env")?;
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
 fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Tested {
     let (world, trees) = world(
         "tidy-safe-copy",
@@ -206,7 +222,7 @@ fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Test
     mode(0o755)?;
     let out = out?;
     out.gone(copy)?;
-    out.kept(shut, "build/shut")?;
+    out.kept(shut, "only it has: build/shut")?;
     out.kept(many, "build/a.db, build/b.db, build/c.db, and maybe more")?;
     assert!(!out.out.contains("d.db"), "{}", out.all);
     assert!(outside.join("own.db").exists());
@@ -218,30 +234,38 @@ fn a_script_that_is_older_than_the_build_or_stands_alone_keeps_the_worktree() ->
     let (world, trees) = world(
         "tidy-safe-scripts",
         &["package.json"],
-        &["older", "alone", "made"],
+        &["older", "alone", "made", "typed"],
     )?;
-    let [older, alone, made] = &trees[..] else {
-        return Err("not three worktrees".into());
+    let [older, alone, made, typed] = &trees[..] else {
+        return Err("not four worktrees".into());
     };
     made_at(older, "build/deploy.sh", 7_200)?;
     made_at(older, "build/app/out.o", 60)?;
     made_at(alone, "dist/webpack.config.js", 0)?;
     made_at(alone, "dist/tools/run.py", 0)?;
-    // A source map or a type file beside a script is the mark of the tool that wrote it.
+    // A source map is a file of the build, so a script of the same age is not older than it.
     made_at(made, "dist/app.js", 7_200)?;
     made_at(made, "dist/app.js.map", 7_200)?;
-    made_at(made, "dist/lib.mjs", 7_200)?;
-    made_at(made, "dist/lib.d.ts", 7_200)?;
-    made_at(made, "dist/only.d.ts", 7_200)?;
     // Written by the same build.
     made_at(made, "build/first.sh", 62)?;
     made_at(made, "build/out.o", 60)?;
     made_at(made, "build/last.cjs", 0)?;
+    made_at(alone, "dist/x.py", 0)?;
+    made_at(alone, "dist/y.py", 0)?;
+    // A type file, and the script beside it, are of the tool that wrote them.
+    made_at(typed, "dist/lib.js", 0)?;
+    made_at(typed, "dist/lib.d.ts", 0)?;
+    made_at(typed, "dist/index.mjs", 20)?;
+    made_at(typed, "dist/index.d.mts", 0)?;
+    made_at(typed, "dist/index.cjs", 20)?;
+    made_at(typed, "dist/index.d.cts", 0)?;
     let out = world.tidy()?;
     out.kept(older, "build/deploy.sh")?;
     out.kept(alone, "dist/tools/run.py")?;
     out.kept(alone, "dist/webpack.config.js")?;
+    assert!(!out.out.contains("dist/y.py"), "{}", out.all);
     out.gone(made)?;
+    out.gone(typed)?;
     Ok(())
 }
 

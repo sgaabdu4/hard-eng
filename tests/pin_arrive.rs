@@ -165,7 +165,7 @@ fn a_new_version_is_one_commit_on_the_remote_base_and_open_work_stays() -> Fine 
     assert_eq!(world.git(&folder, &["rev-parse", "HEAD^"])?, tip);
     assert_eq!(
         world.git(&folder, &["show", "--format=%s", "--name-only", "HEAD"])?,
-        format!("Move Hard Eng to 1.3.0\n\n{LOCK}\nAGENTS.md")
+        format!("chore: move Hard Eng to 1.3.0\n\n{LOCK}\nAGENTS.md")
     );
     assert_eq!(world.git(&folder, &["status", "--porcelain"])?, "");
     assert_eq!(
@@ -213,14 +213,28 @@ fn a_version_that_the_base_holds_opens_nothing_and_an_older_one_is_refused() -> 
 fn the_base_is_the_one_that_the_project_names_and_never_a_guess() -> Fine {
     let world = World::new("arrive-base")?;
     world.git(&world.peer, &["push", "-q", "origin", "HEAD:develop"])?;
-    world.git(&world.root, &["remote", "set-head", "origin", "--delete"])?;
-    world.refused(&["the base branch of this project is not known", "--base"])?;
     let settings = "{\"schema_version\": 1, \"base_branch\": \"develop\"}\n";
+    let words = ["worktree", "remove", "../new"];
+    // #1484: before the first release only the branch of the work names it, and the default branch does not.
+    let default = world.git(&world.root, &["symbolic-ref", "refs/remotes/origin/HEAD"])?;
+    assert_eq!(default, "refs/remotes/origin/main");
     fs::write(world.root.join("hard-eng.json"), settings)?;
     let (code, said) = world.moved(&[])?;
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("one commit on origin/develop"), "{said}");
-    let words = ["worktree", "remove", "../new"];
+    world.git(&world.root, &words)?;
+    world.git(
+        &world.root,
+        &["branch", "-D", "hard-eng-1.3.0-into-develop"],
+    )?;
+    fs::remove_file(world.root.join("hard-eng.json"))?;
+
+    world.git(&world.root, &["remote", "set-head", "origin", "--delete"])?;
+    world.refused(&["the base branch of this project is not known", "--base"])?;
+    fs::write(world.root.join("hard-eng.json"), settings)?;
+    let (code, said) = world.moved(&[])?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("one commit on origin/develop"), "{said}");
     world.git(&world.root, &words)?;
     let (code, said) = world.moved(&["--base", "main"])?;
     assert_eq!(code, Some(0), "{said}");
@@ -402,5 +416,29 @@ fn what_is_no_release_or_no_new_folder_is_refused_before_anything_is_written() -
     world.on_base(&[])?;
     world.refused(&["there is no version to move"])?;
     assert!(!world.new_folder().exists());
+    Ok(())
+}
+
+#[test]
+fn a_branch_of_this_version_on_the_remote_is_the_one_change_for_each_clone() -> Fine {
+    let world = World::new("arrive-shared")?;
+    let (code, said) = world.moved(&[])?;
+    assert_eq!(code, Some(0), "{said}");
+    let folder = world.new_folder();
+    world.git(&folder, &["push", "-q", "origin", NEW])?;
+    // As another clone is: with no branch and no folder of the first run.
+    world.git(&world.root, &["worktree", "remove", "../new"])?;
+    world.git(&world.root, &["branch", "-q", "-D", NEW])?;
+    world.refused(&[
+        &format!("origin holds the branch {NEW} already"),
+        "Next step: finish the request of that branch into main, or open it",
+        "a check of it that failed is named there",
+    ])?;
+    assert!(!world.new_folder().exists());
+
+    // With the branch gone from origin, the version moves again.
+    world.git(&world.root, &["push", "-q", "origin", &format!(":{NEW}")])?;
+    let (code, said) = world.moved(&[])?;
+    assert_eq!(code, Some(0), "{said}");
     Ok(())
 }

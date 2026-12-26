@@ -385,6 +385,8 @@ fn a_file_that_only_the_secret_scan_reads_is_not_said_to_be_read_by_no_job() -> 
     );
 
     fs::remove_dir_all(&repo.records)?;
+    // The stored answer of the scan would still hold for these files.
+    fs::remove_dir_all(repo.xdg.join("hard-eng/store"))?;
     let none = repo.root.with_file_name("no-scanners");
     fs::create_dir(&none)?;
     let without = whole_with(
@@ -455,5 +457,111 @@ fn a_records_folder_in_the_project_is_refused_unless_git_ignores_it() -> Fine {
         "{}",
         told.said
     );
+    Ok(())
+}
+
+/// The jobs that started a tool, as the booking of memory tells them.
+#[cfg(target_os = "linux")]
+fn started(said: &str) -> Vec<&'static str> {
+    ["js-format", "js-lint", "js-types"]
+        .into_iter()
+        .filter(|job| {
+            said.lines().any(|line| {
+                line.starts_with("memory booking: ") && line.contains(&format!(", {job} project "))
+            })
+        })
+        .collect()
+}
+
+const STATS: [(&str, &str); 1] = [("HARD_ENG_STATS", "1")];
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_run_does_not_repeat_the_jobs_that_finished_and_a_change_repeats_them() -> Fine {
+    let repo = ready("whole-again")?;
+    fs::write(repo.root.join("packages/shared/src/load.ts"), DROP_NONE)?;
+    commit(&repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let first = whole_with(&repo, &STATS)?;
+    let all = ["js-format", "js-lint", "js-types"];
+    assert_eq!(started(&first.said), all, "{}", first.said);
+    fs::remove_dir_all(&repo.records)?;
+    let second = whole_with(&repo, &STATS)?;
+    assert!(started(&second.said).is_empty(), "{}", second.said);
+    assert_eq!(second.code, first.code, "{}", second.said);
+    for part in ["counts", "findings", "stopped", "jobs", "not_judged"] {
+        assert_eq!(second.report[part], first.report[part], "{part}");
+    }
+    repo.append("packages/shared/src/load.ts", "export const size = 8;\n")?;
+    commit(&repo)?;
+    fs::remove_dir_all(&repo.records)?;
+    let changed = whole_with(&repo, &STATS)?;
+    assert_eq!(started(&changed.said), all, "{}", changed.said);
+    fs::remove_dir_all(&repo.records)?;
+    let in_ci = whole_with(&repo, &[STATS[0], ("CI", "true")])?;
+    assert_eq!(started(&in_ci.said), all, "{}", in_ci.said);
+    Ok(())
+}
+
+/// The process of the type job below this run.
+#[cfg(target_os = "linux")]
+fn has_compiler(run: u32) -> bool {
+    let children = fs::read_dir("/proc").into_iter().flatten().flatten();
+    children.map(|entry| entry.path()).any(|process| {
+        let is_child = fs::read_to_string(process.join("status"))
+            .is_ok_and(|status| status.lines().any(|line| line == format!("PPid:\t{run}")));
+        let words = fs::read(process.join("cmdline")).unwrap_or_default();
+        is_child
+            && words
+                .split(|byte| *byte == 0)
+                .any(|word| word == b"--listFiles")
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_stopped_run_keeps_its_finished_jobs_and_stores_no_findings() -> Fine {
+    let repo = ready("whole-stopped")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let mut run = ws::program()?
+        .args([
+            "whole",
+            "--records",
+            hard_eng::git::path_text(&repo.records)?,
+        ])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    let id = run.id();
+    while !has_compiler(id) {
+        assert!(run.try_wait()?.is_none(), "no type job was seen");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let sent = std::process::Command::new("kill")
+        .args(["-INT", &id.to_string()])
+        .status()?;
+    assert!(sent.success());
+    let out = run.wait_with_output()?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(said.contains("stopped: "), "{said}");
+    let start = ws::program()?
+        .args(["old", "start"])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .output()?;
+    let refused = text(&start.stderr);
+    assert!(!start.status.success(), "{refused}");
+    assert!(
+        refused.contains("no finished run of hard-eng whole"),
+        "{refused}"
+    );
+    if repo.records.exists() {
+        fs::remove_dir_all(&repo.records)?;
+    }
+    let next = whole_with(&repo, &STATS)?;
+    assert_eq!(started(&next.said), ["js-types"], "{}", next.said);
+    assert!(!next.said.contains("stopped: "), "{}", next.said);
     Ok(())
 }

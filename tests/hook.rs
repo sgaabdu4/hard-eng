@@ -2742,6 +2742,41 @@ fn a_half_done_rebase_or_merge_is_told_once_and_not_judged() -> Tested {
 }
 
 #[test]
+fn a_turn_end_on_a_proto_branch_starts_no_check_and_each_other_name_gets_it() -> Tested {
+    let (root, data) = plain("hook-proto")?;
+    let tree = data.with_file_name("tree");
+    let place = hard_eng::git::path_text(&tree)?;
+    git(&root, &["worktree", "add", "-q", "-b", "proto/y", place])?;
+    git(&root, &["switch", "-q", "-c", "proto/x"])?;
+    for (folder, branch) in [(&root, "proto/x"), (&tree, "proto/y")] {
+        let mut session = Session::new(Client::Claude, folder, &data);
+        session.id = format!("on {branch}");
+        write(folder, "a.txt", "one\n")?;
+        let told = session.told()?;
+        let start = format!("Hard Eng checked nothing at this turn end: `{branch}` is a prototype");
+        assert!(told.starts_with(&start), "{told}");
+        assert_eq!(told.matches("Next step: ").count(), 1, "{told}");
+        write(folder, "a.txt", "two\n")?;
+        assert_eq!(session.turn_end()?, Value::Null, "{branch} is told once");
+        let base = git(folder, &["rev-parse", "HEAD"])?;
+        let mut check = program()?;
+        check.args(["check", "--base", &base]).current_dir(folder);
+        let check = check.env("XDG_DATA_HOME", &data).output()?;
+        assert_eq!(check.status.code(), Some(1), "a check by hand still runs");
+    }
+    let session = Session::new(Client::Claude, &root, &data);
+    for branch in ["fix/proto-x", "feature/proto/x", "proto-x", "Proto/z"] {
+        git(&root, &["switch", "-q", "-c", branch])?;
+        write(&root, "a.txt", branch)?;
+        session.blocked()?;
+    }
+    git(&root, &["switch", "-q", "--detach", "proto/x"])?;
+    write(&root, "a.txt", "no branch\n")?;
+    session.blocked()?;
+    Ok(())
+}
+
+#[test]
 fn the_base_follows_a_rebase_and_a_new_branch() -> Tested {
     let repo = workspace("hook-base-follows")?;
     let root = &repo.root;

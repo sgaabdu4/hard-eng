@@ -1804,6 +1804,24 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
 }
 
 #[test]
+fn a_plan_in_form_names_the_limits_for_code_before_the_work() -> Tested {
+    let project = Project::new("plan-limits")?;
+    project.write(&[(CRITERIA, &criteria(&[total_row()]))])?;
+    let limits = "A function that is new or became more complex, with more than 20 branches or a cognitive complexity above 15, does not pass hard-eng check.";
+    let risk = "does not pass hard-eng verify when branches² × untested³ + branches reaches 30";
+    let told = project.plan("plan")?;
+    told.says(0, &["in form", limits, risk]);
+    project.write(&[(CRITERIA, &criteria(&[]))])?;
+    project.plan("plan")?.lacks(&[limits]);
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project.plan("verify")?.lacks(&[limits]);
+    fs::remove_file(project.root.join("package.json"))?;
+    project.plan("plan")?.lacks(&[limits]);
+    Ok(())
+}
+
+#[test]
 fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Tested {
     let project = Project::new("plan-which-rule")?;
     let with = |rule: &str| {
