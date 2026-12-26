@@ -14,6 +14,7 @@ use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
 use support::write;
 use ws::command::{SCANNERS, link_tools};
 use ws::{Repo, git, ready, text};
@@ -2525,7 +2526,12 @@ fn filtered_change(name: &str, stored: &str) -> Result<(Project, PathBuf), Box<d
         format!("[filter \"held\"]\n\tclean = \"cat >/dev/null; cat {at}\"\n"),
     )?;
     write(&project.root, "logo.png", "the picture itself\n")?;
-    // As after a checkout with the filter: the index knows the size of the file on the disk.
+    // As after a checkout with the filter: the index knows the size and the time of the file on the disk.
+    // Git reads a file again that is as new as the index, so this one is older.
+    fs::File::options()
+        .write(true)
+        .open(project.root.join("logo.png"))?
+        .set_modified(SystemTime::now() - Duration::from_secs(10))?;
     let clean = format!("filter.held.clean=cat >/dev/null; cat {at}");
     git(&project.root, &["-c", &clean, "add", "logo.png"])?;
     Ok((project, settings))

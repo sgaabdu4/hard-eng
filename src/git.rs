@@ -3958,11 +3958,21 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
 /// The objects of a tree, to tell whether bytes are the ones of a file in it.
 pub(crate) struct Held<'a> {
     root: &'a Path,
+    tree: &'a str,
     ids: BTreeMap<Vec<u8>, String>,
+    /// The files that are other than in the tree by what the index knows of them, read one time.
+    edited: std::cell::OnceCell<BTreeSet<String>>,
+}
+
+pub(crate) enum Match {
+    Same,
+    Other,
+    /// A filter of the person made this object of the file, and the next push sends the object.
+    Filtered(Vec<u8>),
 }
 
 impl<'a> Held<'a> {
-    pub(crate) fn of(root: &'a Path, tree: &str) -> Result<Held<'a>, GitError> {
+    pub(crate) fn of(root: &'a Path, tree: &'a str) -> Result<Held<'a>, GitError> {
         let out = git(root, &["ls-tree", "-r", "-z", tree], None)?;
         let mut ids = BTreeMap::new();
         for row in out.split(|byte| *byte == 0).filter(|row| !row.is_empty()) {
@@ -3972,23 +3982,55 @@ impl<'a> Held<'a> {
                 ids.insert(name.to_owned(), id.to_owned());
             }
         }
-        Ok(Held { root, ids })
+        let edited = std::cell::OnceCell::new();
+        Ok(Held {
+            root,
+            tree,
+            ids,
+            edited,
+        })
     }
 
     /// A file that the tree lacks counts as the same. A filter or `core.autocrlf` can stand between
     /// a file and its object, so Git tells the object of bytes that differ.
-    pub(crate) fn is_same(&self, path: &str, bytes: &[u8]) -> Result<bool, GitError> {
+    pub(crate) fn compare(&self, path: &str, bytes: &[u8]) -> Result<Match, GitError> {
         let Some(id) = self.ids.get(path.as_bytes()) else {
-            return Ok(true);
+            return Ok(Match::Same);
         };
         // The same text with other line ends needs no start of Git.
         if object_id(bytes, id.len()) == *id || object_id(&without_returns(bytes), id.len()) == *id
         {
-            return Ok(true);
+            return Ok(Match::Same);
         }
         let args = ["hash-object", "--stdin", "--path", path];
         let now = succeeded(&args, fed(self.root, &args, bytes)?)?;
-        Ok(utf8(&now)?.trim() == id)
+        if utf8(&now)?.trim() == id {
+            return Ok(Match::Same);
+        }
+        if !self.is_as_filtered(path)? {
+            return Ok(Match::Other);
+        }
+        let object = git(self.root, &["cat-file", "blob", id], None)?;
+        Ok(Match::Filtered(object))
+    }
+
+    /// Git here never runs a filter of the person, such as that of Git LFS, so no bytes give the object
+    /// that it made. The tree has that object from the index, and the index knows the file by its times.
+    fn is_as_filtered(&self, path: &str) -> Result<bool, GitError> {
+        let told = git(self.root, &["check-attr", "-z", "filter", "--", path], None)?;
+        let value = told.split(|byte| *byte == 0).nth(2).unwrap_or_default();
+        if matches!(value, b"" | b"unspecified" | b"unset") {
+            return Ok(false);
+        }
+        let edited = match self.edited.get() {
+            Some(edited) => edited,
+            None => {
+                let entries = compared_entries(self.root, &[self.tree])?.into_iter();
+                let paths = entries.map(|(entry, _)| entry.path).collect();
+                self.edited.get_or_init(|| paths)
+            }
+        };
+        Ok(!edited.contains(path))
     }
 }
 
