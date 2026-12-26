@@ -1,6 +1,6 @@
 //! The added lines that start a failed test again. A pass at a later try hides a fault that shows from time to time.
 
-use crate::code::{self, Code, Index, WRAPPERS, ancestors, below, field};
+use crate::code::{self, Code, Index, WRAPPERS, below, field};
 use crate::git::{self, AddedLine};
 use crate::{foreign, verify, work};
 use std::collections::{BTreeMap, BTreeSet};
@@ -234,13 +234,20 @@ fn is_dart_retry(code: Code<'_>, node: Node<'_>) -> bool {
         "annotation" | "marker_annotation" => said.starts_with("@Retry("),
         "named_argument" => {
             let is_of_test = || {
-                let call = ancestors(node).find(|outer| outer.kind() == "call_expression");
+                // The call whose own list holds the argument. A constructor and a cascade are none.
+                let call = node.parent().and_then(|list| list.parent());
+                let call = call.filter(|outer| outer.kind() == "call_expression");
                 let called = call.and_then(|call| field(call, "function"));
                 called.is_some_and(|called| {
                     let word = code.said(called).split('<').next().unwrap_or_default();
-                    let (library, word) = word.split_once('.').unwrap_or(("", word));
-                    let is_library = || code.text.contains(&format!(" as {library};"));
-                    DART_TESTS.contains(&word) && (library.is_empty() || is_library())
+                    // `.test()` is a constructor of the type that the place wants.
+                    let is_library = |name: &str| code.text.contains(&format!(" as {name};"));
+                    match word.split_once('.') {
+                        Some((library, word)) => {
+                            !library.is_empty() && DART_TESTS.contains(&word) && is_library(library)
+                        }
+                        None => DART_TESTS.contains(&word),
+                    }
                 })
             };
             is_set(said, "retry") && is_of_test()
@@ -426,6 +433,14 @@ mod tests {
                 "test/a_test.dart",
                 "void main() { group('a', () {}, retry: 1); }",
             ),
+            (
+                "test/a_test.dart",
+                "void main() { group('a', () { test('b', () { f(const A(retry: true)); }, retry: 2); }); }",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { testWidgets('a', (t) async { h..handle(e, retry: true); }, retry: 1); }",
+            ),
             ("test/a_test.dart", "@Retry(2)\nimport 'a.dart';"),
             ("tests/test_a.py", "@pytest.mark.flaky(reruns=3)"),
             ("pyproject.toml", "addopts = \"--reruns 3\""),
@@ -490,6 +505,34 @@ mod tests {
                 "final a = ProviderContainer.test(retry: (_, __) => null);",
             ),
             ("test/a_test.dart", "final a = createTest(retry: 3);"),
+            (
+                "test/a_test.dart",
+                "ProviderContainer make() => .test(retry: noRetry);",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { test('a', () { f({const A(): const .new(retry: true)}); }); }",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { test('a', () { f(.new(retry: true)); }); }",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { testWidgets('a', (t) async { await t.pumpWidget(const Panel(retry: true)); }); }",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { test('a', () { new Panel(retry: true); }); }",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { test('a', () { f(Panel<int>.of(retry: true)); }); }",
+            ),
+            (
+                "test/a_test.dart",
+                "void main() { test('a', () { handler..handle(error, retry: true); }); }",
+            ),
             ("test/fake.ts", "export const load = { retry: 5 };"),
             ("scripts/t.sh", "curl \"$BASE/api/test\" --retry 3"),
             ("scripts/t.sh", "curl https://a.test/jest --retry 3"),
