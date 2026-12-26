@@ -3,8 +3,8 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.10
 
 - **Flowcharts that stay whole:** the text of a request is refused when GitHub can cut off a line of its flowcharts. The message names the line and how to break it.
-- **Python repairs without GitHub:** `verify` on your own machine proves that a repair has a test that failed before, with the packages of the project. Before, only GitHub could.
-- **No calls to the outside while it looks at screens:** the browser tool, a local Cloudflare worker and `wrangler` no longer ask the internet for newer versions or for the place of your machine.
+- **Python repairs on GitHub:** `verify` proves there too that a repair has a test that failed before, with the packages of the project. Before, only a run on your own machine could.
+- **No calls to the outside while it looks at screens:** the browser tool, a local Cloudflare worker and `wrangler` no longer look for a newer version, or for the place of your machine, at each start.
 - **Packages of Deno:** a package that a `deno.json` names is no longer counted as unlisted.
 - **Functions that start themselves:** a file with very deep nesting is judged at once. Before, it took 20 seconds.
 

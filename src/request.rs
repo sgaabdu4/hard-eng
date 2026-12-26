@@ -475,7 +475,9 @@ fn cut_label(drawing: &str) -> Option<(usize, &str, usize)> {
         .chain(arrows.map(|one| (one, ARROW_LETTERS)));
     let cut = texts.filter_map(|((at, text), most)| {
         let before = drawing.get(..at)?;
-        let is_long = !is(NO_BOX, before.rsplit('\n').next()?) && longest_line(text) > most;
+        let is_setting = before.rfind("%%{") > before.rfind("}%%");
+        let has_text = !is_setting && !is(NO_BOX, before.rsplit('\n').next()?);
+        let is_long = has_text && longest_line(text) > most;
         is_long.then(|| (at, text.trim(), most))
     });
     cut.min_by_key(|(at, ..)| *at)
