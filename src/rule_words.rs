@@ -207,7 +207,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "ui-drag-source",
-        "this drag code leaves out keyboard, touch or text input. Use a maintained drag library with a keyboard sensor, drag by a handle, and try it with `hard-eng screen --drag`",
+        "this drag code leaves out keyboard, touch or text input. Use a library with a keyboard sensor and a handle, then try `hard-eng screen --drag`",
     ),
     (
         "ui-duplicate-react-key",
