@@ -389,7 +389,9 @@ fn the_workflow_leaves_out_only_the_gate_parts_of_a_proved_push() -> Tested {
     let jobs = &file["jobs"];
     assert_eq!(
         jobs["proved"]["if"],
-        json!("github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'")
+        json!(
+            "github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebuild/from-scratch')"
+        )
     );
     for part in ["lint", "build"] {
         assert_eq!(jobs[part]["needs"], json!("proved"), "{part}");

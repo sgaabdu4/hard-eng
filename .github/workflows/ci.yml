@@ -2,9 +2,9 @@ name: ci
 
 on:
   push:
-    branches: ["rebuild/from-scratch"]
+    branches: ["main", "rebuild/from-scratch"]
   pull_request:
-    branches: ["rebuild/**"]
+    branches: ["main", "rebuild/**"]
   workflow_dispatch:
     inputs:
       BASE_SHA:
@@ -29,7 +29,7 @@ env:
 
 jobs:
   proved:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebuild/from-scratch')
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
@@ -346,7 +346,7 @@ jobs:
           if test -s requests || test -s removed; then echo 'replay=true' >> "$GITHUB_OUTPUT"; fi
 
   stage:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebuild/from-scratch')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     outputs:
@@ -388,7 +388,7 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: '"$RUNNER_TEMP/hard-eng" stage --root . --base "$BEFORE" --base-branch rebuild/from-scratch --keep "$RUNNER_TEMP/stage-replies"'
+        run: '"$RUNNER_TEMP/hard-eng" stage --root . --base "$BEFORE" --base-branch "$GITHUB_REF_NAME" --keep "$RUNNER_TEMP/stage-replies"'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         timeout-minutes: 1
