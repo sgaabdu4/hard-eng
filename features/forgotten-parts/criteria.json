@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "outcome": "The checks find more real faults, stop less good work, and repeat less work that is already done.",
+  "scope": "Small parts for the plan, the packages, the secrets, reviews, old findings, Python, `tidy`, setup and the evals. No part asks a person anything.",
+  "undo": "Revert the commits of this branch. A stored result of the version before is read again or made again.",
+  "criteria": [
+    { "id": "limits-before-work", "text": "A plan names the limits for code before the work starts.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_plan_in_form_names_the_limits_for_code_before_the_work" } },
+    { "id": "early-join", "text": "Open requests can be joined and checked while they are still being read.",
+      "proof": { "kind": "test", "file": "tests/batch_run.rs", "test": "an_early_join_takes_requests_that_nobody_approved_and_runs_no_check_here" } },
+    { "id": "clean-join", "text": "A clean join of landed commits owes no new review.",
+      "proof": { "kind": "test", "file": "tests/fold.rs", "test": "a_clean_join_of_two_landed_hotfixes_into_another_branch_owes_no_review" } },
+    { "id": "reviewer-cause", "text": "A reviewer that ends with an error text is named with its cause.",
+      "proof": { "kind": "test", "file": "tests/review_run.rs", "test": "an_error_text_of_the_provider_is_named_with_its_line_and_the_step_that_records_it" } },
+    { "id": "python-old-call", "text": "A removed Python test of code that is still called the old way is a finding.",
+      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_removed_python_test_of_code_that_still_calls_a_function_the_old_way_is_a_finding" } },
+    { "id": "tidy-keeps-keys", "text": "`tidy` keeps a worktree with a private key or a shell environment.",
+      "proof": { "kind": "test", "file": "tests/tidy/rest.rs", "test": "a_private_key_with_no_ending_and_a_shell_environment_keep_the_worktree" } },
+    { "id": "tidy-keeps-repositories", "text": "`tidy` keeps a worktree with another repository in a tool folder.",
+      "proof": { "kind": "test", "file": "tests/tidy/rest.rs", "test": "a_repository_in_a_tool_folder_keeps_the_worktree" } },
+    { "id": "hooks-off", "text": "`install` names the settings of this machine that turn the hooks off.",
+      "proof": { "kind": "test", "file": "tests/install.rs", "test": "install_names_the_settings_of_this_machine_that_turn_the_hooks_off" } },
+    { "id": "lost-commit", "text": "A request text that names a commit which no branch holds is refused.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_commit_that_no_branch_holds_is_named_with_its_line" } },
+    { "id": "default-branch-checks", "text": "A push to the default branch starts the checks when the work lands on another one.",
+      "proof": { "kind": "test", "file": "tests/pin.rs", "test": "a_push_to_the_default_branch_starts_the_checks_too_when_work_lands_on_another_one" } },
+    { "id": "review-questions", "text": "A review asks about an await in a loop, an index as a key and a state copied from a prop.",
+      "proof": { "kind": "test", "file": "tests/review_forms/mod.rs", "test": "an_index_key_and_a_state_copied_from_a_prop_are_asked_about" } },
+    { "id": "hidden-eval-file", "text": "An eval refuses a listed file that Git hides from it, by name.",
+      "proof": { "kind": "test", "file": "tests/evals.rs", "test": "a_changed_listed_file_that_the_index_hides_is_refused_by_name" } }
+  ]
+}

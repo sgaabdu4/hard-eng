@@ -744,6 +744,31 @@ fn an_index_mark_set_during_the_test_run_is_refused_by_the_final_tree_calculatio
 }
 
 #[test]
+fn a_text_that_only_the_commit_or_the_index_holds_is_told() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-unheld")?;
+    let clock = "packages/shared/src/clock.ts";
+    let held = fs::read_to_string(repo.root.join(clock))?;
+    let told = "HEAD or what is staged holds another text than the file on the disk, 1 file, first packages/shared/src/clock.ts";
+    let is_told = |wanted: bool| -> Result<(), Box<dyn Error>> {
+        for command in ["check", "verify"] {
+            let out = repo.run(command)?;
+            let said = text(&out.stdout) + &text(&out.stderr);
+            assert_eq!(said.contains(told), wanted, "{command}: {said}");
+        }
+        Ok(())
+    };
+    repo.append(clock, "const wrong: number = \"a\";\n")?;
+    git(&repo.root, &["add", clock])?;
+    is_told(false)?;
+    put(&repo.root, clock, &held)?;
+    is_told(true)?;
+    git(&repo.root, &["commit", "-qm", "wrong"])?;
+    is_told(true)?;
+    git(&repo.root, &["commit", "-qam", "right"])?;
+    is_told(false)
+}
+
+#[test]
 fn a_change_with_no_file_passes_and_runs_nothing() -> Result<(), Box<dyn Error>> {
     let repo = repo("verify-nothing", false)?;
     let out = repo.run("verify")?;
@@ -3016,6 +3041,15 @@ fn a_worktree_inside_the_repository_is_judged_when_it_has_its_own_packages()
     answer(&repo, 0, "0 failed")?;
     let clock = "packages/shared/src/clock.ts";
     let held = fs::read_to_string(inner.join(clock))?;
+    repo.append(clock, "// a title \"ghost\"\n")?;
+    put(
+        &inner,
+        helper,
+        "{ \"peerDependencies\": { \"ghost\": \"*\" }, \"peerDependenciesMeta\": { \"ghost\": { \"optional\": true } } }\n",
+    )?;
+    put(&main.root, "node_modules/events/package.json", "{}\n")?;
+    repo.append(clock, "// import(\"events\")\n")?;
+    answer(&repo, 0, "0 failed")?;
     repo.append(clock, "// import(\"ghost/part\")\n")?;
     answer(&repo, 1, lacked)?;
     put(&inner, clock, &held)?;
@@ -3043,11 +3077,21 @@ fn a_renamed_file_owes_a_test_only_for_its_changed_lines() -> Result<(), Box<dyn
     let mut repo = ready("verify-renamed")?;
     let folder = "packages/shared/src";
     put(&repo.root, &format!("{folder}/raw.ts"), OLD)?;
+    let loose = "export const list = [1,2]\nexport const kept = 1;\nexport const more = 2;\n";
+    put(&repo.root, &format!("{folder}/loose.ts"), loose)?;
+    let wide = "export const three = (a: number) => {\n    const b = a + a\n    const c = b - a\n    return b + c\n}\n";
+    put(&repo.root, &format!("{folder}/wide.ts"), wide)?;
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-qm", "old"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     let plain = format!("{folder}/plain.ts");
     git(&repo.root, &["mv", &format!("{folder}/raw.ts"), &plain])?;
+    fs::remove_file(repo.root.join(format!("{folder}/loose.ts")))?;
+    let tidy = loose.replace("[1,2]", "[1, 2];");
+    put(&repo.root, &format!("{folder}/tidy.ts"), &tidy)?;
+    fs::remove_file(repo.root.join(format!("{folder}/wide.ts")))?;
+    let narrow = "export const three = (a: number) => {\n  const b = a + a;\n  const c = b - a;\n  return b + c;\n};\n";
+    put(&repo.root, &format!("{folder}/narrow.ts"), narrow)?;
     answer(&repo, 0, "0 failed")?;
     put(&repo.root, &plain, &OLD.replace("return 1", "return 2"))?;
     answer(&repo, 1, &format!("{plain}:2 no test loads this file"))?;
@@ -3517,4 +3561,139 @@ fn an_old_line_with_a_new_indent_and_the_format_owes_no_test() -> Result<(), Box
     answer(&repo, 0, "0 failed")?;
     put(&repo.root, &path("part.ts"), &new.replace("none", "no"))?;
     answer(&repo, 1, "part.ts:4 no test reaches this line")
+}
+
+/// The lines of one command that ends with `code`.
+fn said_by(repo: &Repo, command: &str, code: i32) -> Result<String, Box<dyn Error>> {
+    let out = repo.run(command)?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(code), "{command}: {said}");
+    Ok(said)
+}
+
+#[test]
+fn hooks_and_stricter_settings_that_a_change_takes_out_are_told() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-weaker")?;
+    hard_eng::install::install(&repo.root, "hard-eng install", false)?;
+    let push = ".githooks/pre-push";
+    put(&repo.root, push, "#!/bin/sh\nhard-eng check\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "install"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let clock = "packages/shared/src/clock.ts";
+    repo.append(clock, "// a note\n")?;
+    assert!(!said_by(&repo, "check", 0)?.contains("takes out"));
+
+    let settings = ".claude/settings.json";
+    repo.edit(settings, |text| {
+        text.replacen('{', "{ \"disableAllHooks\": true,", 1)
+    })?;
+    let told = said_by(&repo, "check", 0)?;
+    let line = format!("takes out of {settings}: each hook, by disableAllHooks");
+    assert!(told.contains(&line), "{told}");
+
+    // The only file of its folder.
+    for alone in [settings, push] {
+        let text = fs::read_to_string(repo.root.join(alone))?;
+        fs::remove_file(repo.root.join(alone))?;
+        let told = said_by(&repo, "check", 0)?;
+        let line = format!("takes out of {alone}: ");
+        assert!(told.contains(&line), "{told}");
+        put(&repo.root, alone, &text)?;
+    }
+
+    put(&repo.root, settings, "{}\n")?;
+    put(&repo.root, push, "#!/bin/sh\nexit 0\n")?;
+    fs::remove_file(repo.root.join("AGENTS.md"))?;
+    repo.edit("tsconfig.base.json", |text| {
+        text.replace("\"noUncheckedIndexedAccess\": true,", "")
+    })?;
+    let told = said_by(&repo, "check", 0)?;
+    for part in [
+        ".claude/settings.json: the hooks of Hard Eng for ",
+        ".githooks/pre-push: the push hook of Hard Eng",
+        "AGENTS.md: the block of Hard Eng",
+        "tsconfig.base.json: the stricter setting noUncheckedIndexedAccess",
+    ] {
+        assert!(told.contains(&format!("takes out of {part}")), "{told}");
+    }
+    let own = "\"compilerOptions\": { \"noUncheckedIndexedAccess\": true },\n  \"include\"";
+    repo.edit("packages/shared/tsconfig.json", |text| {
+        text.replacen("\"include\"", own, 1)
+    })?;
+    assert!(!said_by(&repo, "check", 0)?.contains("stricter setting"));
+    Ok(())
+}
+
+#[test]
+fn more_languages_are_told_and_a_change_of_only_generated_files_leaves_nothing_owed()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-generated")?;
+    let routes = "packages/shared/src/routes.gen.ts";
+    put(
+        &repo.root,
+        ".gitattributes",
+        "*.gen.ts linguist-generated\n",
+    )?;
+    put(&repo.root, routes, "export const routes = [\"/a\"];\n")?;
+    let test = "import { expect, test } from \"bun:test\";\nimport { routes } from \"./routes.gen\";\n\ntest(\"one\", () => {\n  expect(routes).toContain(\"/a\");\n});\n";
+    put(&repo.root, "packages/shared/src/routes.test.ts", test)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "routes"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(
+        &repo.root,
+        routes,
+        "export const routes = [\"/a\", \"/b\"];\n",
+    )?;
+    said_by(&repo, "check", 0)?;
+    assert!(said_by(&repo, "verify", 0)?.contains(" 0 owed"));
+    for (file, name) in [
+        ("tools/a.tf", "Terraform"),
+        ("tools/a.R", "R"),
+        ("tools/a.m", "Objective-C"),
+        ("tools/a.TS", "Script with an ending in capital letters"),
+    ] {
+        put(&repo.root, file, "x = 1\n")?;
+        let line = format!("not judged by any job: {name}, 1 changed file, first {file}");
+        let told = said_by(&repo, "check", 0)?;
+        assert!(told.contains(&line), "{told}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_that_asks_for_a_new_snapshot_is_told_how_to_write_it() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-snapshot")?;
+    let source = "import { expect, test } from \"bun:test\";\nimport { toCents } from \"./money\";\n\ntest(\"one\", () => {\n  expect(toCents(1)).toMatchSnapshot();\n});\n";
+    let inline = source.replace("toMatchSnapshot", "toMatchInlineSnapshot");
+    for text in [source, inline.as_str()] {
+        put(&repo.root, "packages/shared/src/snap.test.ts", text)?;
+        let told = said_by(&repo, "verify", 1)?;
+        assert!(
+            told.contains("snapshot") && told.contains("bun test"),
+            "{told}"
+        );
+        assert!(
+            !told.contains("changed during the run") && !told.contains("CI=false"),
+            "{told}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_file_that_git_ignores_and_a_changed_file_imports_is_told() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-hidden")?;
+    put(&repo.root, ".gitignore", "node_modules/\nlib/\n")?;
+    let hidden = "packages/shared/src/lib/up.ts";
+    put(&repo.root, hidden, "export const up = 1;\n")?;
+    let clock = "packages/shared/src/clock.ts";
+    repo.append(clock, "// \"./lib/none\"\n")?;
+    let line = "imports what Git ignores, 1 ignored file, first packages/shared/src/lib/up.ts";
+    assert!(!said_by(&repo, "check", 0)?.contains("Git ignores"));
+    repo.append(clock, "export { up } from \"./lib/up\";\n")?;
+    let told = said_by(&repo, "check", 0)?;
+    assert!(told.contains(line), "{told}");
+    Ok(())
 }

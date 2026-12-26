@@ -426,6 +426,12 @@ fn a_workflow_of_the_project_is_never_overwritten() -> Tested {
     let step = written.replace("  verify:\n", "  mine:\n    runs-on: x\n  verify:\n");
     write(&project.root, WORKFLOW, &step)?;
     project.refused("it was changed after that")?;
+    project.refused("That change is not in a commit.")?;
+    project.git(&["add", "-A"])?;
+    project.git(&["commit", "-q", "-m", "own job"])?;
+    project.refused(&format!("The commit that changed {WORKFLOW} last is "))?;
+    project.git(&["reset", "-q", "--soft", "HEAD~1"])?;
+    project.git(&["reset", "-q"])?;
     let group = "waiting run.\n  group:";
     assert!(written.contains(group));
     for other in [
@@ -492,6 +498,46 @@ fn a_project_that_gets_no_workflow_is_told_why() -> Tested {
 }
 
 #[test]
+fn the_printed_steps_for_a_missing_workflow_end_with_it() -> Tested {
+    let project = Project::new("pin-workflow-later")?;
+    project.git(&["symbolic-ref", "-d", "refs/remotes/origin/HEAD"])?;
+    write(&project.root, ".gitignore", "node_modules/\n.github/\n")?;
+    let told = project.installed()?;
+    let named = told
+        .split('`')
+        .find(|part| part.starts_with("git check-ignore "));
+    let words: Vec<&str> = named.ok_or(told.clone())?.split(' ').skip(1).collect();
+    let out = project.command("git").args(words).output()?;
+    let line = said(&out);
+    let number: usize = line.split(':').nth(1).ok_or(line.clone())?.parse()?;
+    let ignored = project.read(".gitignore")?;
+    let kept = ignored
+        .lines()
+        .enumerate()
+        .filter(|(at, _)| at + 1 != number);
+    let kept: String = kept.map(|(_, line)| format!("{line}\n")).collect();
+    write(&project.root, ".gitignore", &kept)?;
+
+    let told = project.installed()?;
+    let (_, settings) = told
+        .split_once("name it in hard-eng.json: ")
+        .ok_or(told.clone())?;
+    let (settings, after) = settings
+        .split_once(". Then run install again")
+        .ok_or(told.clone())?;
+    assert!(!after.contains("Next step"), "{told}");
+    assert!(!project.root.join(WORKFLOW).exists());
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings.replace("<branch>", "develop"),
+    )?;
+    project.installed()?;
+    assert!(project.read(WORKFLOW)?.contains("branches: [\"develop\"]"));
+    Ok(())
+}
+
+#[test]
 fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Tested {
     let project = Project::new("pin-below")?;
     let app = project.root.join("apps/one");
@@ -521,11 +567,60 @@ fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Test
 #[test]
 fn settings_of_the_project_stay_as_they_are() -> Tested {
     let project = Project::new("pin-own-settings")?;
-    let own = "{ \"schema_version\": 1 }\n";
+    let own = "{\r\n\t\"schema_version\": 1,\r\n\t\"prepare\": [\"true\", \"true\"]\r\n}\r\n";
     write(&project.root, "hard-eng.json", own)?;
-    project.installed()?;
-    assert_eq!(project.read("hard-eng.json")?, own);
+    for _ in 0..2 {
+        project.installed()?;
+        assert_eq!(project.read("hard-eng.json")?, own);
+    }
     assert!(project.read(WORKFLOW)?.contains("branches: [\"develop\"]"));
+    Ok(())
+}
+
+/// `delivered` of a release waits for the push run of the default branch.
+#[test]
+fn a_push_to_the_default_branch_starts_the_checks_too_when_work_lands_on_another_one() -> Tested {
+    let project = Project::new("pin-release-push")?;
+    let branches = |project: &Project| -> Result<Value, Box<dyn Error>> {
+        let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+        Ok(written["on"]["push"]["branches"].clone())
+    };
+    project.installed()?;
+    assert_eq!(branches(&project)?, serde_json::json!(["develop"]));
+    let installed_before = project.read(WORKFLOW)?;
+    project.git(&["add", "-A"])?;
+    project.git(&["commit", "-q", "-m", "installed"])?;
+
+    let default = "refs/remotes/origin/HEAD";
+    let main = "refs/remotes/origin/main";
+    project.git(&["update-ref", main, "HEAD"])?;
+    project.git(&["symbolic-ref", default, main])?;
+    project.installed()?;
+    let both = serde_json::json!(["develop", "main"]);
+    assert_eq!(branches(&project)?, both);
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let steps = written["jobs"]["stage"]["steps"].as_array().cloned();
+    let judged = steps
+        .into_iter()
+        .flatten()
+        .find(|step| step["id"] == "stage");
+    let base = &judged.ok_or("no stage step")?["env"]["BASE_BRANCH"];
+    assert_eq!(base, "${{ github.ref_name }}");
+
+    // A clone whose default branch is an old one, or a hosted checkout with none, takes nothing away.
+    project.git(&["symbolic-ref", default, "refs/remotes/origin/develop"])?;
+    assert!(project.installed()?.contains("unchanged"));
+    project.git(&["symbolic-ref", "-d", default])?;
+    assert!(project.installed()?.contains("unchanged"));
+    assert_eq!(branches(&project)?, both);
+    let (_, said) = checked(&project)?;
+    assert!(!said.contains(STRANGE), "{said}");
+
+    // The file of an install before this one gets the second branch.
+    project.git(&["symbolic-ref", default, main])?;
+    write(&project.root, WORKFLOW, &installed_before)?;
+    project.installed()?;
+    assert_eq!(branches(&project)?, both);
     Ok(())
 }
 
@@ -1061,6 +1156,80 @@ fn a_change_of_a_file_that_belongs_to_install_blocks_until_install_writes_it_aga
     Ok(())
 }
 
+/// The workflow is written from these files, so it is old after a change of one of them.
+#[test]
+fn a_change_of_a_file_that_the_workflow_is_written_from_asks_for_install() -> Tested {
+    let project = Project::new("pin-inputs")?;
+    write(&project.root, "app/pubspec.yaml", "name: app\n")?;
+    write(&project.root, "one.py", "ONE = 1\n")?;
+    let dart = |version: &str| settings(&format!(", \"dart\": \"{version}\""));
+    write(&project.root, "hard-eng.json", &dart("3.13.1"))?;
+    project.installed()?;
+    project.git(&["add", "-A"])?;
+    project.git(&["commit", "-q", "-m", "installed"])?;
+    let asked = format!("{WORKFLOW}:1 {STRANGE}");
+    let newer = dart("3.13.2");
+    for (name, text) in [
+        ("tools/one/pubspec.yaml", Some("name: one\n")),
+        ("app/pubspec.yaml", None),
+        ("app/pubspec.lock", Some("packages: {}\n")),
+        ("requirements.txt", Some("attrs==25.4.0\n")),
+        ("hard-eng.json", Some(newer.as_str())),
+    ] {
+        match text {
+            Some(text) => write(&project.root, name, text)?,
+            None => fs::remove_file(project.root.join(name))?,
+        }
+        let (code, told) = checked(&project)?;
+        assert_eq!(code, Some(1), "{name}: {told}");
+        assert!(told.contains(&asked), "{name}: {told}");
+        project.installed()?;
+        let (_, told) = checked(&project)?;
+        assert!(!told.contains(STRANGE), "{name}: {told}");
+        project.git(&["reset", "-q", "--hard"])?;
+        project.git(&["clean", "-q", "-f", "-d"])?;
+    }
+    // A change that leaves the workflow as it is asks for nothing.
+    write(
+        &project.root,
+        "app/pubspec.yaml",
+        "name: app\ndescription: one\n",
+    )?;
+    let (_, told) = checked(&project)?;
+    assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
+
+/// With two versions that do not fit, install writes no workflow, and the old one stays.
+#[test]
+fn a_new_flutter_version_asks_for_install_also_when_it_cannot_write_the_workflow() -> Tested {
+    let project = Project::new("pin-inputs-flutter")?;
+    write(&project.root, "pubspec.yaml", FLUTTER_APP)?;
+    write(&project.root, ".fvmrc", "{\"flutter\": \"3.47.9\"}\n")?;
+    project.installed()?;
+    project.git(&["add", "-A"])?;
+    project.git(&["commit", "-q", "-m", "installed"])?;
+    let asked = format!("{WORKFLOW}:1 {STRANGE}");
+    write(&project.root, ".fvmrc", "{\"flutter\": \"3.50.0\"}\n")?;
+    let (_, told) = checked(&project)?;
+    assert!(told.contains(&asked), "{told}");
+
+    project.git(&["reset", "-q", "--hard"])?;
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"flutter\": \"3.47.9\""),
+    )?;
+    project.installed()?;
+    project.git(&["commit", "-q", "-a", "-m", "named"])?;
+    write(&project.root, ".fvmrc", "{\"flutter\": \"3.50.0\"}\n")?;
+    let (_, told) = checked(&project)?;
+    assert!(told.contains(&asked), "{told}");
+    let why = ".fvmrc states Flutter 3.50.0";
+    assert!(told.contains(why), "{told}");
+    Ok(())
+}
+
 #[test]
 fn a_new_lock_file_blocks_while_the_files_beside_it_are_of_another_version() -> Tested {
     let project = Project::new("pin-half")?;
@@ -1329,6 +1498,66 @@ fn a_dart_project_with_no_one_version_gets_no_workflow_and_is_told_the_next_step
     write(&project.root, "hard-eng.json", &settings(""))?;
     project.installed()?;
     assert!(!run_of(&project, "Install Flutter 3.47.9")?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_exact_stable_version_is_taken_from_each_file_that_a_version_manager_reads() -> Tested {
+    let project = Project::new("pin-version-files")?;
+    write(&project.root, "pubspec.yaml", FLUTTER_APP)?;
+    fs::create_dir(project.root.join(".fvm"))?;
+    for (name, text) in [
+        (".fvmrc", "{\"flutter\": \"3.47.9@stable\"}\n"),
+        (
+            ".fvm/fvm_config.json",
+            "{\"flutterSdkVersion\": \"3.47.9\"}\n",
+        ),
+        (
+            ".tool-versions",
+            "dart 3.13.1\nflutter 3.47.9-stable # own\n",
+        ),
+        (".tool-versions", "flutter 3.47.9\n"),
+    ] {
+        write(&project.root, name, text)?;
+        let told = project.installed()?;
+        assert!(
+            project.root.join(WORKFLOW).exists(),
+            "{name} {text}: {told}"
+        );
+        let sdk = run_of(&project, "Install Flutter 3.47.9")?;
+        assert!(sdk.contains("\"3.47.9\""), "{name} {text}: {sdk}");
+        fs::remove_file(project.root.join(name))?;
+        fs::remove_file(project.root.join(WORKFLOW))?;
+    }
+    for (name, text, named) in [
+        (".fvmrc", "{\"flutter\": \"3.47.9@beta\"}\n", "3.47.9@beta"),
+        (
+            ".fvm/fvm_config.json",
+            "{\"flutterSdkVersion\": \"stable\"}\n",
+            "stable",
+        ),
+        (
+            ".tool-versions",
+            "flutter 3.48.0-0.1.pre-beta\n",
+            "3.48.0-0.1.pre-beta",
+        ),
+    ] {
+        write(&project.root, name, text)?;
+        let told = project.installed()?;
+        let wanted = format!("({name} names {named})");
+        assert!(told.contains(&wanted), "{wanted}: {told}");
+        assert!(!project.root.join(WORKFLOW).exists(), "{told}");
+        fs::remove_file(project.root.join(name))?;
+    }
+    // No clone gets a file that Git ignores.
+    write(&project.root, ".gitignore", ".fvm/\n")?;
+    write(
+        &project.root,
+        ".fvm/fvm_config.json",
+        "{\"flutterSdkVersion\": \"3.47.9\"}\n",
+    )?;
+    project.installed()?;
+    assert!(!project.root.join(WORKFLOW).exists());
     Ok(())
 }
 

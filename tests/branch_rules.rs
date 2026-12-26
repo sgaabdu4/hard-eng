@@ -172,9 +172,21 @@ impl Answer {
         }
     }
 
+    /// The guard refuses each change of branch rules by an agent, so the text gives them to a person.
     fn commands(&self) -> Vec<&str> {
-        let lines = self.out.lines();
-        lines.filter(|line| line.starts_with("  gh api ")).collect()
+        let mut lines = self.out.lines().skip_while(|line| {
+            !line.starts_with(
+                "repair: a person runs these commands, because the guard of hard-eng refuses",
+            )
+        });
+        lines.next();
+        let all = self.out.lines();
+        let count = all.filter(|line| line.starts_with("  gh api ")).count();
+        let found: Vec<&str> = lines
+            .take_while(|line| line.starts_with("  gh api "))
+            .collect();
+        assert_eq!(found.len(), count, "{}", self.out);
+        found
     }
 }
 

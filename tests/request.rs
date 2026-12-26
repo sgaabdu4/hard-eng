@@ -343,6 +343,86 @@ fn a_home_folder_path_is_refused_and_each_fault_is_named_at_once() -> Tested {
     )
 }
 
+/// A project whose task branch lost its first commit to an amend, with the ID of that commit.
+fn amended(name: &str) -> Result<(PathBuf, String), Box<dyn Error>> {
+    let root = project(name, "x", &[])?;
+    let lost = hard_eng::git::resolve(&root, "HEAD")?;
+    git(&root, &["commit", "-q", "--amend", "-m", "another text"])?;
+    Ok((root, lost))
+}
+
+#[test]
+fn a_commit_that_no_branch_holds_is_named_with_its_line() -> Tested {
+    let (root, lost) = amended("request-lost-commit")?;
+    let short = lost.get(..9).ok_or("a commit has 40 digits")?;
+    for text in [
+        format!("It follows {lost}."),
+        format!("- made in `{short}`"),
+        format!("| a |\n| --- |\n| {short} |"),
+        format!("Range {short}..HEAD holds it."),
+    ] {
+        let last = 8 + text.lines().count();
+        refuses(
+            &root,
+            "main",
+            &format!("{GOOD}\n{text}\n"),
+            &[
+                &format!("line {last}: "),
+                "which no branch or tag of this clone holds",
+            ],
+        )?;
+    }
+    let list = format!("{GOOD}\n- add\n- {short}\n- fed\n");
+    refuses(&root, "main", &list, &["line 10: "])?;
+    support::write(&root, "lost.md", &format!("{GOOD}\nIt follows {lost}.\n"))?;
+    let create = "gh pr create --base main --title x --body-file lost.md";
+    let part = "which no branch or tag of this clone holds";
+    judged(&root, &[(create, Some(part))])
+}
+
+#[test]
+fn an_id_that_a_reader_can_find_or_that_names_no_commit_here_passes() -> Tested {
+    let (root, lost) = amended("request-other-ids")?;
+    let task = hard_eng::git::resolve(&root, "HEAD")?;
+    let main = hard_eng::git::resolve(&root, "main")?;
+    let digest = "4a5b6c7d".repeat(8);
+    let elsewhere = "0123456789abcdef0123456789abcdef01234567";
+    for text in [
+        format!("It holds {task} and {main}."),
+        format!("Moved to {elsewhere}, digest {digest}, colour decade0."),
+        format!("See https://example.invalid/o/r/commit/{lost} for it."),
+        format!("See [the fix {lost}](https://example.invalid/o/r/commit/{lost})."),
+        format!("The fork has o/r@{lost}."),
+        format!("```\nHEAD is now at {lost} x\n```"),
+        format!("<!-- made from {lost} -->"),
+    ] {
+        passes(&root, "main", &format!("{GOOD}\n{text}\n"))?;
+    }
+    let body = format!("{GOOD}\nIt follows {lost}.\n");
+    refuses(&root, "main", &body, &["line 9: "])?;
+    git(&root, &["update-ref", "refs/remotes/origin/theirs", &lost])?;
+    passes(&root, "main", &body)
+}
+
+#[test]
+fn the_id_of_an_agent_session_is_refused_in_the_text_and_passes_in_a_link() -> Tested {
+    let root = project("request-session", "x", &[])?;
+    let session = format!("session_{}", "01AbCdEfGhJkLmNpQrStUvWx");
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nMade in {session}.\n"),
+        &["line 9: ", "ID of an agent session"],
+    )?;
+    for text in [
+        format!("https://example.invalid/code/{session}"),
+        "The field session_01 is new.".into(),
+    ] {
+        passes(&root, "main", &format!("{GOOD}\n{text}\n"))?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_picture_with_a_local_path_passes_when_the_file_exists() -> Tested {
     let root = project("request-picture", "x", &[("shots/after.png", "png")])?;

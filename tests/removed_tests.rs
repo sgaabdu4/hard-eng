@@ -4,6 +4,7 @@ mod planted_project;
 use fallow_tool::{named, tool};
 use hard_eng::removed_tests::judge;
 use hard_eng::report::Outcome;
+use hard_eng::test_calls::{Calls, NotParsed, named as called};
 use hard_eng::work::Tool;
 use planted_project::Project;
 use std::error::Error;
@@ -1320,6 +1321,96 @@ fn a_case_of_a_function_that_an_index_gives_another_name_is_removed() -> Fine {
     Ok(())
 }
 
+/// The line passed the function on under another name. It goes, and the function stays where it was.
+#[test]
+fn a_case_of_a_name_whose_renaming_line_goes_away_is_still_judged() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let other = "export const other = 1;\n";
+    let named = PRICE.replace("price", "priceOf");
+    let default = PRICE.replace("export function", "export default function");
+    let there = file(&[BULK]).replace(USE, "import { priceOf as price } from \"./impl\";\n");
+    let by_default = file(&[BULK]).replace(USE, "import price from \"./impl\";\n");
+    for (name, index, line, module, test) in [
+        (
+            "from",
+            "src/price.ts",
+            "export { priceOf as price } from \"./impl\";\n",
+            &named,
+            &there,
+        ),
+        (
+            "local",
+            "src/price.ts",
+            "import { priceOf } from \"./impl\";\nexport { priceOf as price };\n",
+            &named,
+            &there,
+        ),
+        (
+            "default",
+            "src/price.ts",
+            "export { default as price } from \"./impl\";\n",
+            &default,
+            &by_default,
+        ),
+        (
+            "file-goes",
+            "src/price/index.ts",
+            "export { priceOf as price } from \"../impl\";\n",
+            &named,
+            &there,
+        ),
+    ] {
+        let project = Project::new(
+            &format!("removed-renaming-{name}"),
+            &[
+                ("src/impl.ts", module),
+                (index, &format!("{line}{other}")),
+                ("src/price.test.ts", &file(&[BULK, EDGE])),
+            ],
+        )?;
+        if name == "file-goes" {
+            std::fs::remove_file(project.root.join(index))?;
+        } else {
+            project.write(index, other)?;
+        }
+        std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+        project.write("src/impl.test.ts", test)?;
+        let found = judged(&project)?;
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+    }
+    Ok(())
+}
+
+/// Another module had the same name for its own function, and that one is gone.
+#[test]
+fn a_gone_name_of_another_module_is_not_led_to_a_renaming_line() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let tax = TAX.replace("tax", "price");
+    let tax_case = "test(\"tax\", () => expect(price(1)).toBe(true));\n";
+    let tax_test = file(&[tax_case]).replace(USE, "import { price } from \"./tax\";\n");
+    let project = Project::new(
+        "removed-renaming-other",
+        &[
+            ("src/impl.ts", &PRICE.replace("price", "priceOf")),
+            (
+                "src/index.ts",
+                "export { priceOf as price } from \"./impl\";\n",
+            ),
+            ("src/tax.ts", &tax),
+            ("src/tax.test.ts", &tax_test),
+        ],
+    )?;
+    project.write("src/index.ts", "export const other = 1;\n")?;
+    std::fs::remove_file(project.root.join("src/tax.ts"))?;
+    std::fs::remove_file(project.root.join("src/tax.test.ts"))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 #[test]
 fn a_removed_case_that_neither_the_changed_nor_another_test_file_replaces_is_found() -> Fine {
     if ran_apart()? {
@@ -1362,6 +1453,55 @@ fn an_and_sign_in_an_element_hides_no_removed_case_of_the_file() -> Fine {
     assert_eq!(
         judged(&project)?,
         [finding("src/price.test.tsx", 6, message)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_test_file_that_takes_using_as_a_name_is_read() -> Fine {
+    for form in [
+        "f(using, 1)",
+        "f([using])",
+        "(using = 1) => using",
+        "(using: A) => 1",
+        "using(1); using = 2; using.at += 1",
+        "if (using) return using",
+        "for (using of list) f(`${using}`)",
+        "f(using in set, using as A, using /* one */)",
+        "using held = open(); await using file = open(); f(using)",
+    ] {
+        let call = format!("test('sum', async () => {{ {form}; }})");
+        let found = called("a.test.ts", &call, "sum");
+        assert_eq!(found, Ok(Calls::One(&call)), "{form}");
+    }
+    for faulty in [
+        "f(using 1)",
+        "f(using, 1",
+        "using using",
+        "using held value; f(using)",
+        "f(using); a(;",
+        "using(using) {}",
+    ] {
+        let source = format!("test('sum', () => {{ {faulty}; }})");
+        let found = called("a.test.ts", &source, "sum");
+        assert_eq!(found, Err(NotParsed), "{faulty}");
+    }
+    if ran_apart()? {
+        return Ok(());
+    }
+    let helper = "const at = (using: number) => price(using);\ntest(\"at\", () => expect(at(11)).toBe(1));\n";
+    let project = Project::new(
+        "removed-using",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[helper, EDGE])),
+        ],
+    )?;
+    project.write("src/price.test.ts", &file(&[helper]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 5, message)]
     );
     Ok(())
 }

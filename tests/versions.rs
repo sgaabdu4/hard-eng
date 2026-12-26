@@ -8,6 +8,8 @@ mod back;
 mod copy;
 #[path = "versions/covered.rs"]
 mod covered;
+#[path = "versions/dart.rs"]
+mod dart;
 mod fake_host;
 #[path = "versions/ground.rs"]
 mod ground;

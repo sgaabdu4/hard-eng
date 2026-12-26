@@ -6,7 +6,12 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
 /// Rules that the pinned hooks lack or have in a wider form, by rule and language. They have no reference answer.
-const OWN_RULES: [(&str, &str); 2] = [
+const OWN_RULES: [(&str, &str); 7] = [
+    ("sentry-dsn-in-source", "typescript"),
+    ("sentry-dsn-in-source", "javascript"),
+    ("sentry-dsn-in-source", "python"),
+    ("sentry-dsn-in-source", "dart"),
+    ("real-clock-tests", "python"),
     ("hot-path-await-in-loop", "javascript"),
     ("hot-path-await-in-loop", "typescript"),
 ];

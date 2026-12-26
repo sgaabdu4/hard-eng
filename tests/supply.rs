@@ -1024,6 +1024,31 @@ fn a_young_package_blocks_and_an_unknown_release_time_is_owed() -> Fine {
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     let young = check(&repo)?;
     has(&young, false, &["brand-new@9.0.0: published", "(packages)"]);
+
+    // The parts of one package for each platform are one finding. Another version is its own, and so is a stranger with the same one.
+    let parts =
+        ["linux-arm64", "linux-x64", "darwin-arm64"].map(|part| format!("brand-new-{part}"));
+    let all: Vec<(&str, &str)> = parts
+        .iter()
+        .map(|name| (name.as_str(), "9.0.0"))
+        .chain([("brand-new-too", "9.1.0"), ("stranger", "9.0.0")])
+        .collect();
+    lock(&repo, &all)?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    let young = said(&check(&repo)?);
+    let lines: Vec<&str> = young
+        .lines()
+        .filter(|line| line.contains(": published"))
+        .collect();
+    let named = "brand-new@9.0.0 (also brand-new-darwin-arm64, brand-new-linux-arm64, brand-new-linux-x64): published";
+    assert_eq!(lines.len(), 3, "{young}");
+    assert!(lines.iter().any(|line| line.contains(named)), "{young}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains(" brand-new-too@9.1.0: published")),
+        "{young}"
+    );
     Ok(())
 }
 
