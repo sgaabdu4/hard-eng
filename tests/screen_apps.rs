@@ -455,6 +455,22 @@ fn a_new_page_does_not_pay_for_an_old_fault_of_a_part_that_it_shares() -> Tested
     Ok(())
 }
 
+#[test]
+fn an_added_old_page_that_leads_on_to_another_stops_nothing() -> Tested {
+    let project = Project::plain("sa-leads")?;
+    let leads = page("<script>location.replace('/a.html')</script>", "home");
+    let base = project.commit(&[("index.html", &leads)])?;
+    project.commit(&[("offer.html", &page("", "offer"))])?;
+    let words = form(&base, &["--setting", "MARK", "--width", "390"]);
+    let left_out = ["left out the added --route /,"];
+    project.run(&words)?.says(0, &left_out, &[]);
+    let own = "<div style='width:800px;height:20px;background:#eee'>own</div>";
+    project.commit(&[("offer.html", &page("", own))])?;
+    let told = project.run(&words)?;
+    told.says(1, &left_out, &["new: /offer.html at 390 px"]);
+    Ok(())
+}
+
 /// #1046 and #1516
 #[test]
 fn a_commit_of_the_same_bytes_takes_no_base_capture_and_another_base_commit_does() -> Tested {

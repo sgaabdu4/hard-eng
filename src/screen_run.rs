@@ -230,6 +230,8 @@ pub struct Plan {
     has_views: bool,
     /// Where the pictures of the changed screens go.
     pictures: Option<PathBuf>,
+    /// The old page that the program added by itself, to know the old faults of shared parts.
+    beside: Option<String>,
 }
 
 impl Plan {
@@ -422,6 +424,7 @@ impl Plan {
                 lists_old,
                 has_views,
                 pictures,
+                beside: None,
             }),
             _ => {
                 bad.sort_unstable();
@@ -435,6 +438,11 @@ impl Plan {
     /// Each app has up to `count` browsers at once.
     pub fn at_once(mut self, count: usize) -> Self {
         self.browsers = count;
+        self
+    }
+
+    pub fn beside(mut self, route: Option<String>) -> Self {
+        self.beside = route;
         self
     }
 }
@@ -1641,6 +1649,16 @@ impl Taken {
         self.found.push(facts);
     }
 
+    fn forget(&mut self, route: &str) {
+        self.missed.retain(|one| one.route != route);
+        self.alone.retain(|one| one.route != route);
+        self.found.retain(|one| one.route != route);
+        self.no_error_view.retain(|(one, ..)| one != route);
+        self.looks.retain(|(one, ..), _| one != route);
+        self.shapes.retain(|(one, ..), _| one != route);
+        self.shared.retain(|(one, ..), _| one != route);
+    }
+
     fn miss(&mut self, app: App, shown: &Shown<'_>, all: Vec<Why>, is_new: bool) {
         let list = if is_new {
             &mut self.alone
@@ -1667,6 +1685,16 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
     });
     let mut base = base.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
     let mut head = head?;
+    // Nobody asked for this page, so one that the base cannot show, such as a page that leads on to another, stops nothing.
+    if let Some(route) = &plan.beside
+        && let Some(missed) = base.missed.iter().find(|one| one.route == *route)
+    {
+        println!(
+            "screen: left out the added --route {route}, so an old fault of a shared part can count as new: {missed}"
+        );
+        base.forget(route);
+        head.forget(route);
+    }
     let is_old = |one: &NotMeasured| {
         let same = |old: &NotMeasured| {
             (&old.route, &old.state, old.width, &old.why)
