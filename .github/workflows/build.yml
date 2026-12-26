@@ -69,6 +69,7 @@ jobs:
         run: rustup toolchain install
       - name: Limits, processes, pack and fetch on a Mac
         env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 0
           # A socket path holds at most 103 bytes there, and the usual temporary folder is long.
           TMPDIR: /private/tmp
         run: cargo test --locked --no-fail-fast --lib --test release
@@ -128,17 +129,19 @@ jobs:
         with:
           name: hard-eng-darwin-arm64
           path: ${{ runner.temp }}/packed
-      - name: Install Flutter
+      - name: Install Flutter and the tools side by side
         run: |
-          curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/flutter.zip" "$ARCHIVE"
-          echo "$ARCHIVE_SHA256  $RUNNER_TEMP/flutter.zip" | shasum -a 256 -c
-          unzip -q "$RUNNER_TEMP/flutter.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/flutter/bin" >>"$GITHUB_PATH"
-      - name: Install the tools
-        run: |
+          flutter() {
+            curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/flutter.zip" "$ARCHIVE"
+            echo "$ARCHIVE_SHA256  $RUNNER_TEMP/flutter.zip" | shasum -a 256 -c
+            unzip -q "$RUNNER_TEMP/flutter.zip" -d "$RUNNER_TEMP"
+          }
+          flutter &
           program="$RUNNER_TEMP/tools/hard-eng"
           release/fetch.sh "$RUNNER_TEMP/packed/hard-eng-darwin-arm64.lock" "$program" "$RUNNER_TEMP/packed/"*.gz
           "$program" tools install
+          wait "$!"
+          echo "$RUNNER_TEMP/flutter/bin" >>"$GITHUB_PATH"
       - name: Walk a day of work through a new app
         run: |
           flutter create --platforms=ios --org com.example "$RUNNER_TEMP/app"
