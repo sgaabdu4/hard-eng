@@ -952,8 +952,8 @@ def leave(*_: object) -> None:
 
 def worker(ready: Connection) -> None:
     signal.signal(signal.SIGTERM, leave)
-    ready.send(1)
     try:
+        ready.send(1)
         while True:
             time.sleep(0.01)
     finally:
