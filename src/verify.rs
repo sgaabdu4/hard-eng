@@ -897,15 +897,15 @@ type Coverage = (Job, bool, BTreeSet<String>, Option<Vec<covered::Changed>>);
 /// The starts of the scope with what is known of their results. When the settings of the tests are refused, the scope takes `all` tests back.
 fn opened(
     options: &Options,
-    ci: bool,
+    (in_ci, no_reuse): (bool, bool),
     loaded: &work::Loaded,
     (scope, all): (&mut Scope, BTreeSet<String>),
     records: &Path,
     hasher: &TreeHasher,
 ) -> Result<(Started, String, Reuse), CheckError> {
     let open = |started: &Started| {
-        let naming = Naming::of(options, loaded, started, records);
-        Reuse::open(options, ci, &naming, hasher)
+        let naming = Naming::of(options, loaded, started, records, in_ci);
+        Reuse::open(options, no_reuse, &naming, hasher)
     };
     let mut started = plan_starts(loaded, scope);
     let (mut tree, mut reuse) = open(&started)?;
@@ -949,8 +949,9 @@ fn verify_changed(
         return Err(CheckError(why));
     }
     let narrowed = (&mut scope, all);
-    let (started, tree, mut reuse) = opened(options, in_ci, loaded, narrowed, &records, &hasher)?;
-    let naming = Naming::of(options, loaded, &started, &records);
+    let (started, tree, mut reuse) =
+        opened(options, (in_ci, in_ci), loaded, narrowed, &records, &hasher)?;
+    let naming = Naming::of(options, loaded, &started, &records, in_ci);
     let plans = naming.plans;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
@@ -1244,6 +1245,7 @@ fn left_out(options: &Options, records: &Path) -> Vec<PathBuf> {
 }
 
 struct Naming<'a> {
+    in_ci: bool,
     options: &'a Options,
     loaded: &'a work::Loaded,
     plans: &'a [Plan],
@@ -1260,8 +1262,10 @@ impl<'a> Naming<'a> {
         loaded: &'a work::Loaded,
         started: &'a Started,
         records: &Path,
+        in_ci: bool,
     ) -> Self {
         Self {
+            in_ci,
             options,
             loaded,
             plans: &started.0,
@@ -1294,6 +1298,11 @@ impl<'a> Naming<'a> {
                     })
                     .collect(),
                 left_out: &self.left_out,
+                programs: if self.in_ci {
+                    Vec::new()
+                } else {
+                    crate::machine_programs::named(&self.loaded.root)
+                },
             },
             store,
         )
@@ -1351,7 +1360,8 @@ pub(crate) fn keys_of(
     }
     let records = work::absolute(&options.records)?;
     let narrowed = (&mut scope, all);
-    let ((plans, _), tree, reuse) = opened(options, true, &loaded, narrowed, &records, &hasher)?;
+    let ((plans, _), tree, reuse) =
+        opened(options, (in_ci, true), &loaded, narrowed, &records, &hasher)?;
     let (test, [coverage, rules]) = match &reuse.named {
         None => (
             Ok(test_identity(&loaded, &scope.tests)),

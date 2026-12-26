@@ -4496,7 +4496,7 @@ fn base_workflow() -> Value {
                     },
                     {
                         "name": "Install the engine of Safari where a test of this part starts it",
-                        "run": "./gate.sh files ${{ matrix.part }}/16 \"$RUNNER_TEMP/programs\" > \"$RUNNER_TEMP/files\"\nif grep -qx screen_safari \"$RUNNER_TEMP/files\"; then\n  program=$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools install webkit > /dev/null && \"$CARGO_TARGET_DIR/debug/hard-eng\" tools path webkit)\n  sudo bash \"${program%/bin/*}/install-dependencies.sh\" --autoinstall\nfi\n"
+                        "run": "./gate.sh files ${{ matrix.part }}/32 \"$RUNNER_TEMP/programs\" > \"$RUNNER_TEMP/files\"\nif grep -qx screen_safari \"$RUNNER_TEMP/files\"; then\n  program=$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools install webkit > /dev/null && \"$CARGO_TARGET_DIR/debug/hard-eng\" tools path webkit)\n  sudo bash \"${program%/bin/*}/install-dependencies.sh\" --autoinstall\nfi\n"
                     },
                     {
                         "name": "Install the fixture's locked packages",

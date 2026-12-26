@@ -1461,6 +1461,7 @@ fn snapshot(repo: &ws::Repo) -> Result<hard_eng::key::Snapshot, hard_eng::key::U
             })
             .into(),
         left_out: std::slice::from_ref(&repo.records),
+        programs: Vec::new(),
     };
     hard_eng::key::snapshot(&inputs, None)
 }
