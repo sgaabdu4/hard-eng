@@ -60,6 +60,8 @@ pub enum Rule {
     WrappedLabel,
     LateMedia,
     OpenJump,
+    FlushBlock,
+    FixedLost,
     /// Neither the audit nor the page script can tell the contrast of the text.
     ContrastUnchecked,
     BarMoved,
@@ -196,6 +198,12 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
             "{element} has no size of its own, so what stands around it moves by up to {amount} px when it comes"
         ),
         Rule::OpenJump => format!("{element} jumps by {amount} px while the page opens"),
+        Rule::FlushBlock => format!(
+            "{element} is a coloured block on the line of its card, and what stands beside it is not"
+        ),
+        Rule::FixedLost => format!(
+            "{element} is fixed to a parent that is transformed or filtered, so it moves with the page"
+        ),
         Rule::ContrastUnchecked => format!("contrast not checked for {element}"),
         Rule::BarMoved => format!("{element} moves by {amount} px when the view changes"),
         Rule::WidthJump => "the page changes its width when the view changes, because one view has a scroll bar and the other has none; set scrollbar-gutter: stable on the root element".to_owned(),
