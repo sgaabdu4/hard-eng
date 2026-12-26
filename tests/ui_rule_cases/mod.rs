@@ -671,9 +671,9 @@ fn a_class_with_a_colour_that_the_theme_does_not_define_draws_nothing_and_is_nam
         .map(|line| at(CHIP, line, "ui-unknown-colour"))
         .collect();
     assert_own(&repo, &wanted, false)?;
-    let forms = "const TONES = { soft: \"bg-blush-100\", hard: \"bg-blush-300\" };\nexport const Chip = ({ on }: Props) => (\n  <i className={`flex\n    bg-blush-100 ${on ? \"text-blush-100\" : \"\"}`} title={TONES.soft} />\n);\nexport const Two = () => <i className={cn(\"flex\", on && \"ring-blush-1\")} />;\nexport const Three = () => <i className={cn({ \"bg-blush-2\": on })} />;\nconst rowClass = \"bg-blush-3\";\nconst LOOK = \"flex items-center bg-blush-4\";\nconst look = cva(\"\", { variants: { kind: { \"outline-blush\": [\"bg-blush-5\"] } }, defaultVariants: { kind: \"outline-blush\" } });\n";
+    let forms = "const TONES = { soft: \"bg-blush-100\", hard: \"bg-blush-300\" };\nexport const Chip = ({ on }: Props) => (\n  <i className={`flex\n    bg-blush-100 ${on ? \"text-blush-100\" : \"\"}`} title={TONES.soft} />\n);\nexport const Two = () => <i className={cn(\"flex\", on && \"ring-blush-1\")} />;\nexport const Three = () => <i className={cn({ \"bg-blush-2\": on })} />;\nconst rowClass = \"bg-blush-3\";\nconst LOOK = \"flex items-center bg-blush-4\";\nconst look = cva(\"\", { variants: { kind: { \"outline-blush\": [\"bg-blush-5\"] } }, defaultVariants: { kind: \"outline-blush\" } });\nexport const tones = cva(\"p-2\", { variants: { tone: { solid: \"bg-blush-6 p-1\" } } });\n";
     put(&repo, CHIP, forms)?;
-    let wanted = [1, 4, 6, 7, 8, 9, 10].map(|line| at(CHIP, line, "ui-unknown-colour"));
+    let wanted = [1, 4, 6, 7, 8, 9, 10, 11].map(|line| at(CHIP, line, "ui-unknown-colour"));
     assert_own(&repo, &wanted, false)
 }
 
