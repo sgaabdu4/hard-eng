@@ -1,5 +1,6 @@
 use crate::check::{self, Options};
-use crate::git::{self, Change, TreeHasher};
+use crate::docs::Project;
+use crate::git::{self, TreeHasher};
 use crate::old::{self, Found, Place, Set};
 use crate::own_rules;
 use crate::reformatted::Reformatted;
@@ -69,9 +70,18 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         .outcomes
         .iter()
         .any(|(job, _)| *job == jobs::OWN_RULES);
-    if own_rules::reads(&root, &changes) && !has_rules {
+    let listed: BTreeSet<String> = git::tree_paths(&root, ".")?.into_iter().collect();
+    let removed: Vec<String> = git::removed_ever(&root)?.into_iter().collect();
+    let project = Project {
+        root: &root,
+        changes: &changes,
+        listed: &listed,
+        // A document can still name a file that an older commit removed.
+        base_files: &removed,
+    };
+    if own_rules::reads(&project) && !has_rules {
         let reformatted = Reformatted::new(&root, &base, &options.tools.bun);
-        match rules_alone(&root, &dir, &reformatted, &base, &tree, &changes) {
+        match rules_alone(project, &dir, &reformatted, &base, &tree) {
             Ok(outcome) => ledger.outcomes.push((jobs::OWN_RULES, outcome)),
             Err(error) => seen.stopped.push(format!("{}: {error}", jobs::OWN_RULES)),
         }
@@ -151,26 +161,27 @@ fn refuse_records(root: &Path, options: &Options) -> Result<(), CheckError> {
 
 /// The rules need no package and no tool, so they also judge a project that the other jobs refuse.
 fn rules_alone(
-    root: &Path,
+    project: Project<'_>,
     dir: &Path,
     reformatted: &Reformatted<'_>,
     base: &str,
     tree: &str,
-    changes: &[Change],
 ) -> Result<Outcome, CheckError> {
     let (added, texts) = git::added_lines_keeping(
-        root,
+        project.root,
         base,
-        changes,
-        |path| own_rules::is_ruled(root, path),
-        |path| own_rules::is_ruled(root, path),
+        project.changes,
+        |path| own_rules::keeps(project.root, path),
+        |path| own_rules::keeps(project.root, path),
     )?;
     let (job, _) = own_rules::job(own_rules::Run {
-        root,
+        root: project.root,
         dir,
         base,
         tree,
-        changes,
+        changes: project.changes,
+        listed: project.listed,
+        base_files: project.base_files,
         added: &added,
         reformatted,
         texts,

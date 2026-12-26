@@ -216,6 +216,15 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    pub(crate) fn project(&self) -> crate::docs::Project<'_> {
+        crate::docs::Project {
+            root: &self.root,
+            changes: &self.changes,
+            listed: &self.listed,
+            base_files: &self.base_files,
+        }
+    }
+
     /// A branch can send text that no file holds any more.
     pub(crate) fn is_unchanged(&self) -> bool {
         self.changes.is_empty() && self.passed.is_empty()
@@ -294,7 +303,8 @@ impl Loaded {
     }
 
     pub(crate) fn unjudged(&self) -> Vec<String> {
-        let mut lines = unjudged::lines(
+        let mut lines = foreign::lines(&self.root, &self.changes, &self.base_files);
+        lines.extend(unjudged::lines(
             &self.root,
             &self.changes,
             &self.known_packages(),
@@ -302,7 +312,7 @@ impl Loaded {
             &self.dart,
             &languages::untested(self),
             &crate::apple::judged(self),
-        );
+        ));
         lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());
         lines.extend(self.dart.unjudged(&self.changes));

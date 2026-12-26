@@ -1125,7 +1125,7 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
@@ -1135,7 +1135,11 @@ fn verify_changed(
     lines.extend(scope.said.clone());
     lines.extend(loaded.freed());
     lines.extend(scope.unjudged(&loaded.changes));
-    lines.extend(foreign::lines(&loaded.root, &loaded.changes));
+    lines.extend(foreign::lines(
+        &loaded.root,
+        &loaded.changes,
+        &loaded.base_files,
+    ));
     lines.extend(loaded.dart.unjudged(&loaded.changes));
     lines.extend(screens.notes);
     lines.extend(ledger.told.clone());
@@ -1348,7 +1352,7 @@ fn own_disk(
 
 fn diff_key(loaded: &work::Loaded, tree: &str, job: &str, disk: &key::Disk) -> String {
     let diff = (loaded.diff_identity.as_str(), loaded.passed.as_slice());
-    crate::check::diff_key(job, tree, &loaded.base, diff, disk)
+    crate::check::diff_key(job, &loaded.root, tree, &loaded.base, diff, disk)
 }
 
 fn dart_key(

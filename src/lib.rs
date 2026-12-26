@@ -69,6 +69,7 @@ mod design_parts;
 mod design_proof;
 mod design_styles;
 mod design_yes;
+mod docs;
 mod documents;
 mod environments;
 pub mod evals;
