@@ -4,9 +4,11 @@ use crate::decision::Decision;
 use crate::forms::is_object_id;
 use crate::git;
 use crate::gitlab;
-use crate::host::Host;
+use crate::host::{Host, Run};
 use crate::host_write::{MergePull, Put, WriteHost};
 use crate::settled_review::Settled;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -122,6 +124,37 @@ fn still_to_come(config: &decide::Config, branch: &str) -> String {
         "The run of the base branch {} on it is still to come: `hard-eng delivered --repo {repo} --pr {pull}{root}`",
         branch.escape_default()
     )
+}
+
+/// A job that a clock starts fails where nobody looks, so a merge names each one that is red.
+fn red_schedules(repo: &str, reader: &Host) -> Vec<String> {
+    let runs = match reader.scheduled(repo) {
+        Ok(runs) => runs,
+        Err(error) => return vec![format!("not checked: the scheduled workflows: {error}")],
+    };
+    let mut by_file: BTreeMap<&str, Vec<&Run>> = BTreeMap::new();
+    for run in runs.iter().filter(|run| run.event == "schedule") {
+        by_file.entry(&run.path).or_default().push(run);
+    }
+    let is_red = |run: &&&Run| {
+        matches!(
+            run.conclusion.as_deref(),
+            Some("failure" | "timed_out" | "startup_failure")
+        )
+    };
+    let red = by_file.into_iter().filter_map(|(file, mut runs)| {
+        runs.sort_by_key(|run| Reverse(run.id));
+        let count = runs.iter().take_while(is_red).count();
+        let newest = runs.first().filter(|_| count > 0)?;
+        let times = if count == 1 { "run" } else { "runs in a row" };
+        Some(format!(
+            "The scheduled workflow {} is red: its last {count} {times} failed, the newest is run {}. Next step: `gh run view {} --repo {repo} --log-failed`",
+            file.escape_default(),
+            newest.id,
+            newest.id
+        ))
+    });
+    red.collect()
 }
 
 pub(crate) fn not_merged(why: String) -> Vec<String> {
@@ -304,6 +337,7 @@ pub fn command(words: &[&str]) -> ExitCode {
     } else {
         "pull request"
     };
+    let mut red = Vec::new();
     let told = match address {
         Some(address) => cli::gitlab_host(address, "api")
             .map_err(not_merged)
@@ -311,12 +345,19 @@ pub fn command(words: &[&str]) -> ExitCode {
         None => cli::access(RIGHTS).map_err(not_merged).and_then(|access| {
             let reader = Host::new(access.api.clone(), access.loopback, access.token.clone());
             let host = WriteHost::new(access.api, access.loopback, access.token);
-            run(&config, method, &reader, &host)
+            let landed = run(&config, method, &reader, &host);
+            if landed.is_ok() {
+                red = red_schedules(&config.repo, &reader);
+            }
+            landed
         }),
     };
     match told {
         Ok((line, head, base)) => {
             println!("{line}");
+            for line in red {
+                println!("{line}");
+            }
             let here = std::env::current_dir().ok();
             if let Some(more) = here.and_then(|here| crate::tidy::after_merge(&here, &head, &base))
             {
