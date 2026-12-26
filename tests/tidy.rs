@@ -378,6 +378,7 @@ fn a_booking_and_a_lock_of_the_program_each_keep_a_worktree() -> Tested {
     let booked = world.merged("booked")?;
     let reviewed = world.merged("reviewed")?;
     let free = world.merged("free")?;
+    let unread = world.merged("unread")?;
     let temp = world.top.join("tmp");
     let run = temp.join(format!(
         "hard-eng-regression-1-{}",
@@ -401,6 +402,10 @@ fn a_booking_and_a_lock_of_the_program_each_keep_a_worktree() -> Tested {
     let data = world.data()?;
     world.plant_booking(&data, &booked, std::process::id())?;
     world.plant_booking(&data, &free, u32::MAX - 7)?;
+    world.plant_booking(&data, &unread, u32::MAX - 8)?;
+    let guard = hard_eng::tools::sha256_hex(format!("{}-1", u32::MAX - 8).as_bytes());
+    let guard = data.join("bookings").join(guard);
+    std::os::unix::fs::symlink(&guard, &guard)?;
     let shelf = world.review_lock(&data, "reviewed")?;
     let held = File::create(shelf)?;
     held.lock()?;
@@ -410,6 +415,7 @@ fn a_booking_and_a_lock_of_the_program_each_keep_a_worktree() -> Tested {
     out.kept(&booked, "booking")?;
     out.kept(&reviewed, "review")?;
     out.kept(&scratch, "a run of hard-eng")?;
+    out.kept(&unread, "")?;
     out.gone(&free)?;
     drop((held, run_lock));
     fs::remove_dir_all(data.join("bookings"))?;
