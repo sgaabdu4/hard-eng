@@ -895,18 +895,28 @@ fn copy_changes(
     let mut shared = UNPACKED_BYTES;
     let held = tree.map(|tree| git::Held::of(root, tree)).transpose();
     let held = held.map_err(|error| error.0)?;
-    let now = changed.into_iter().map(|(path, lines)| {
+    let now = |(path, lines): (_, Option<BTreeSet<u32>>)| {
         let content = fs::read(root.join(path))
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
         // A file can change and come back before the end of the run, and only these bytes are scanned.
-        if let Some(held) = &held
-            && !held.is_same(path, &content).map_err(|error| error.0)?
-        {
-            return Err(format!(
-                "{path} changed while the secret check read it. Next step: run the check again"
-            ));
-        }
-        Ok::<_, String>((path, None, content, lines, Arc::default()))
+        let found = held.as_ref().map(|held| held.compare(path, &content));
+        let object = match found.transpose().map_err(|error| error.0)? {
+            None | Some(git::Match::Same) => None,
+            Some(git::Match::Filtered(object)) => Some((Some(git::STAGED), object)),
+            Some(git::Match::Other) => {
+                return Err(format!(
+                    "{path} changed while the secret check read it. Next step: run the check again"
+                ));
+            }
+        };
+        let object = object.map(|(of, bytes)| (path, of, bytes, lines.clone(), Arc::default()));
+        let own = (path, None, content, lines, Arc::default());
+        Ok::<_, String>(std::iter::once(own).chain(object))
+    };
+    // One file at a time, because all of them together can be large.
+    let now = changed.into_iter().flat_map(|one| match now(one) {
+        Ok(all) => all.map(Ok).collect(),
+        Err(why) => vec![Err(why)],
     });
     let earlier = earlier.iter().map(|one| {
         let commit = Some(one.commit.as_str());

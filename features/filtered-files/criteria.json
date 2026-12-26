@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A changed file that Git stores through a filter, such as a picture of Git LFS, stops no good work, and a secret in the stored form is found.",
+  "scope": "How the secret check compares a changed file with the state that is judged. Files without a filter are compared as before.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "no-false-stop",
+      "text": "A file that only a filter changes passes the check and the push.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_file_that_only_a_filter_of_the_person_changes_stops_no_push"
+      }
+    },
+    {
+      "id": "stored-form-is-read",
+      "text": "A secret that only the stored form holds is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_secret_that_only_the_commit_holds_behind_a_filter_is_refused"
+      }
+    }
+  ]
+}

@@ -2526,6 +2526,7 @@ fn filtered_change(name: &str, stored: &str) -> Result<(Project, PathBuf), Box<d
     )?;
     write(&project.root, "logo.png", "the picture itself\n")?;
     // As after a checkout with the filter: the index knows the size of the file on the disk.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
     let clean = format!("filter.held.clean=cat >/dev/null; cat {at}");
     git(&project.root, &["-c", &clean, "add", "logo.png"])?;
     Ok((project, settings))
