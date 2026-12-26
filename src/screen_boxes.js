@@ -487,20 +487,29 @@
       if (rect.width < (inner.right - inner.left) / 2) continue;
       if (!ink.some((item) => item.kind === "text" && holds(element, item.element))) continue;
       const sides = ["left", "right"].filter((side) => drawsSide(card, side));
-      const gap = (one, side) => (side === "left" ? one.left - inner.left : inner.right - one.right);
+      const gap = (one, side) =>
+        side === "left" ? one.left - inner.left : inner.right - one.right;
       const isDrawnAt = (side) => fills(element) || drawsSide(element, side);
-      const flush = sides.filter((side) => isDrawnAt(side) && gap(rect, side) > -0.5 && gap(rect, side) < NEAR);
+      const flush = sides.filter(
+        (side) => isDrawnAt(side) && gap(rect, side) > -0.5 && gap(rect, side) < NEAR,
+      );
       // From edge to edge is a band, a header or a chosen row.
       const reached = ["left", "right"].filter((side) => gap(rect, side) < NEAR);
       if (flush.length !== 1 || reached.length !== 1) continue;
       const [side] = flush;
-      const others = [...card.children].filter((other) => other !== element && isSeen(other) && !isPlaced(other, card));
-      const isStacked = (other) => box(other).bottom <= rect.top + 1 || box(other).top >= rect.bottom - 1;
+      const others = [...card.children].filter(
+        (other) => other !== element && isSeen(other) && !isPlaced(other, card),
+      );
+      const isStacked = (other) =>
+        box(other).bottom <= rect.top + 1 || box(other).top >= rect.bottom - 1;
       const keeps = (other) => {
-        const inside = ink.filter((item) => holds(other, item.element)).map((item) => gap(item.rect, side));
+        const inside = ink
+          .filter((item) => holds(other, item.element))
+          .map((item) => gap(item.rect, side));
         return inside.length > 0 && Math.min(...inside) >= 8;
       };
-      if (others.length > 0 && others.every(isStacked) && others.every(keeps)) add(element, "flushBlock", NEAR - Math.max(0, gap(rect, side)));
+      if (others.length > 0 && others.every(isStacked) && others.every(keeps))
+        add(element, "flushBlock", NEAR - Math.max(0, gap(rect, side)));
     }
   };
 
@@ -510,7 +519,15 @@
       for (let at = above(element); at && at !== document.documentElement; at = above(at)) {
         const own = style(at);
         const isHolder =
-          ["transform", "translate", "scale", "rotate", "perspective", "filter", "backdropFilter"].some((name) => own[name] !== "none") ||
+          [
+            "transform",
+            "translate",
+            "scale",
+            "rotate",
+            "perspective",
+            "filter",
+            "backdropFilter",
+          ].some((name) => own[name] !== "none") ||
           /transform|perspective|filter|translate|scale|rotate/.test(own.willChange) ||
           /paint|layout|strict|content/.test(own.contain);
         if (isHolder) return at;
@@ -519,7 +536,8 @@
     };
     const isHeld = (element) => {
       // A sticky header stands still too, and so does the menu inside it.
-      for (let at = element; at; at = above(at)) if (["fixed", "sticky"].includes(style(at).position)) return true;
+      for (let at = element; at; at = above(at))
+        if (["fixed", "sticky"].includes(style(at).position)) return true;
       return false;
     };
     const root = document.documentElement;
@@ -528,9 +546,23 @@
       const parent = holder(element);
       if (!parent || isHeld(parent)) continue;
       const rect = box(parent);
-      const isWindow = Math.abs(rect.top) < 1 && Math.abs(rect.height - innerHeight) < 1 && root.scrollHeight <= innerHeight + 1;
+      const isWindow =
+        Math.abs(rect.top) < 1 &&
+        Math.abs(rect.height - innerHeight) < 1 &&
+        root.scrollHeight <= innerHeight + 1;
       if (!isWindow) add(element, "fixedLost", 1);
     }
   };
-  return [nestedScroll, lostEnd, lostText, noCue, touching, smallText, wrappedLabel, lateMedia, flushBlock, fixedLost];
+  return [
+    nestedScroll,
+    lostEnd,
+    lostText,
+    noCue,
+    touching,
+    smallText,
+    wrappedLabel,
+    lateMedia,
+    flushBlock,
+    fixedLost,
+  ];
 };
