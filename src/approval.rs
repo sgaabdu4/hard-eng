@@ -2,8 +2,8 @@ mod question;
 mod reader;
 mod shelf;
 
+pub(crate) use question::shows_nothing;
 use question::{Kind, Question};
-pub(crate) use question::{is_hidden, shows_nothing};
 use reader::Verdict;
 pub(crate) use reader::{agrees, is_notice, plain, prompts};
 use serde_json::Value;

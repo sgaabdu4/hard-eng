@@ -68,7 +68,7 @@ pub(crate) fn shows_nothing(c: char) -> bool {
 
 /// Characters that change what a terminal or a person sees around them. The sign that only asks for
 /// the coloured form of an emoji is none.
-pub(crate) fn is_hidden(c: char) -> bool {
+fn is_hidden(c: char) -> bool {
     c.is_control() || c != '\u{fe0f}' && shows_nothing(c)
 }
 
