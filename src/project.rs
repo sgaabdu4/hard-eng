@@ -41,7 +41,40 @@ pub struct Project {
     /// Commands that say which commit is live, started by `delivered`.
     #[serde(default)]
     pub delivery: Vec<Delivery>,
+    /// What the settings and the code of a backend function do not tell.
+    #[serde(default)]
+    pub functions: Vec<BackendFunction>,
     pub deploy_units: Vec<DeployUnit>,
+}
+
+/// What one backend function listens to and writes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendFunction {
+    pub folder: String,
+    /// The events that its settings in another repository name.
+    #[serde(default)]
+    pub events: Vec<String>,
+    /// The tables and buckets that it writes, where the code does not show them.
+    #[serde(default)]
+    pub writes: Vec<String>,
+}
+
+impl BackendFunction {
+    fn is_whole(&self) -> bool {
+        let is_place = |name: &String| {
+            let words: Vec<&str> = name.split('.').collect();
+            let is_known = matches!(
+                words.as_slice(),
+                ["databases" | "tablesdb", _, "tables" | "collections", _] | ["buckets", _]
+            );
+            is_known && words.iter().all(|word| !word.is_empty() && *word != "*")
+        };
+        let folder = self.folder.strip_prefix("./").unwrap_or(&self.folder);
+        !is_outside(folder.strip_suffix('/').unwrap_or(folder))
+            && !(self.events.is_empty() && self.writes.is_empty())
+            && self.writes.iter().all(is_place)
+    }
 }
 
 /// A command of the project that looks at the live version after a merge.
@@ -443,6 +476,12 @@ impl Project {
             return Err(ProjectError(format!(
                 "the entry {:?} of delivery needs a name, a command as a list of words, and a branch by its short name when it has one",
                 step.name
+            )));
+        }
+        if let Some(one) = project.functions.iter().find(|one| !one.is_whole()) {
+            return Err(ProjectError(format!(
+                "the entry {:?} of functions needs a folder inside the project, or ., and its events or the tables that it writes, each like databases.main.tables.log or buckets.media",
+                one.folder
             )));
         }
         if project.flutter.is_some() && project.dart.is_some() {

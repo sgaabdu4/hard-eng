@@ -890,7 +890,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(&path, line, file_length::RULE);
     }
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
-    let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
+    let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts)?;
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;
     let documents = documents(&run, &mut judged)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
@@ -983,7 +983,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .retain(|(path, _)| !partial.contains_key(path));
     judged.old += starts.old.len();
     for found in &starts.new {
-        judged.block(&found.file, found.line, self_start::RULE);
+        judged.block(&found.file, found.line, found.rule.name());
     }
     judged.self_starts = starts;
     judged.old += servers.old;
