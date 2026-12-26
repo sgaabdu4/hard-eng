@@ -569,3 +569,36 @@ fn settings_above_a_package_that_check_javascript_keep_its_type_job() -> Tested 
     assert!(!heard.contains(UNTYPED), "{heard}");
     Ok(())
 }
+
+#[test]
+fn a_run_below_the_top_names_the_changed_files_that_it_did_not_look_at() -> Tested {
+    let files = [("docs/page.md", "one\n"), ("app/list.txt", "one\n")];
+    let repo = project("below-top", &files)?;
+    let docs = repo.root.join("docs");
+    let top = fs::canonicalize(&repo.root)?;
+    let top = hard_eng::git::shell_word(&top);
+    for command in ["check", "verify"] {
+        let out = ws::hard_eng(&docs, &[command, "--base", &repo.base])?;
+        let heard = text(&out.stdout);
+        assert!(out.status.success(), "{command}: {heard}");
+        assert!(!heard.contains("not looked at"), "{command}: {heard}");
+    }
+    write(&repo.root, "app/list.txt", "two\n")?;
+    write(&repo.root, "new.txt", "one\n")?;
+    let from_top = ["--base", &repo.base, "--root", "docs"];
+    for command in ["check", "verify"] {
+        for (folder, words) in [(&docs, &from_top[..2]), (&repo.root, &from_top[..])] {
+            let out = ws::hard_eng(folder, &[&[command], words].concat())?;
+            let heard = text(&out.stdout);
+            assert!(out.status.success(), "{command} {words:?}: {heard}");
+            for part in [
+                "pass, no file changed",
+                "not looked at: 2 changed files outside docs/, first app/list.txt",
+                &format!("{command} --base {} --root {top}`", repo.base),
+            ] {
+                assert!(heard.contains(part), "no {part:?} in {heard}");
+            }
+        }
+    }
+    Ok(())
+}

@@ -173,3 +173,126 @@ fn a_product_file_that_only_a_browser_test_loads_owes_its_test() -> Fine {
     change(&repo, SPEC, import, &both)?;
     is_refused(&repo, "src/label.ts:1 no test loads this file")
 }
+
+#[test]
+fn a_browser_test_that_takes_using_as_a_name_is_read() -> Fine {
+    let repo = project("browser-using", &[])?;
+    let import = "import { pageAnswer } from \"../test/fake\";";
+    let named = format!("{import}\n\nexport const used = (using: string) => pageAnswer(using);");
+    change(&repo, SPEC, import, &named)?;
+    git(&repo.root, &["commit", "-q", "-a", "-m", "using"])?;
+    change(&repo, FAKE, "is saved", "was saved")?;
+    passes(&repo, "test/fake.ts")
+}
+
+const STARTED: &str = "not judged by tests: tests name these scripts by their path to start them, and no report shows them, ";
+
+#[test]
+fn a_script_of_a_test_folder_that_a_test_names_by_its_path_owes_no_unit_test() -> Fine {
+    let mut repo = ready("started-scripts")?;
+    let manifest = |scripts: &str| {
+        format!(
+            "{{ \"name\": \"@fixture/shared\", \"version\": \"1.0.0\", \"private\": true, \"type\": \"module\", \"exports\": {{ \".\": \"./src/index.ts\" }}, \"scripts\": {{ \"test\": \"bun test\", {scripts} }} }}\n"
+        )
+    };
+    let start = "import { expect, test } from \"bun:test\";\n\n// node tests/npm/lone.cjs\nconst NAMED = [\n  `${import.meta.dir}/../tests/npm/tool.cjs`,\n  \"tests/npm/lone.json\",\n  \"other/tests/npm/lone.cjs\",\n  \"tests/npm/lone.cjs.map\",\n];\n\ntest(\"named\", () => {\n  expect(NAMED.length).toBe(4);\n});\n";
+    let files = [
+        (
+            "packages/shared/tests/npm/tool.cjs",
+            "const { said } = require(\"./support.cjs\");\nconsole.log(said());\n",
+        ),
+        (
+            "packages/shared/tests/npm/support.cjs",
+            "exports.said = () => \"a\";\n",
+        ),
+        ("packages/shared/tests/npm/lone.cjs", "console.log(1);\n"),
+        (
+            "packages/shared/src/paths.ts",
+            "export const LONE = \"tests/npm/lone.cjs\";\n",
+        ),
+        ("packages/shared/src/start.test.ts", start),
+        (
+            "packages/shared/package.json",
+            &manifest("\"build\": \"node tests/npm/lone.cjs\""),
+        ),
+    ];
+    for (file, body) in files {
+        write(&repo.root, file, body)?;
+    }
+    let commit = |repo: &mut Repo| -> Fine {
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "scripts"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        Ok(())
+    };
+    commit(&mut repo)?;
+    let undo = |repo: &Repo| git(&repo.root, &["checkout", "-q", "--", "."]);
+    let is_freed = |repo: &Repo, files: &str| -> Fine {
+        let (is_good, said) = verified(repo)?;
+        assert!(
+            is_good && said.contains(&format!("{STARTED}{files}")),
+            "{said}"
+        );
+        Ok(())
+    };
+    let is_owed = |repo: &Repo, finding: &str| -> Fine {
+        let (is_good, said) = verified(repo)?;
+        assert!(!is_good && said.contains(finding), "{said}");
+        assert!(!said.contains(STARTED), "{said}");
+        Ok(())
+    };
+    change(
+        &repo,
+        "packages/shared/tests/npm/tool.cjs",
+        "said());",
+        "said(), 2);",
+    )?;
+    change(
+        &repo,
+        "packages/shared/tests/npm/support.cjs",
+        "\"a\"",
+        "\"b\"",
+    )?;
+    is_freed(
+        &repo,
+        "2 changed files, first packages/shared/tests/npm/support.cjs",
+    )?;
+    undo(&repo)?;
+    change(&repo, "packages/shared/tests/npm/lone.cjs", "(1)", "(2)")?;
+    is_owed(&repo, "tests/npm/lone.cjs:1 no test loads this file")?;
+    undo(&repo)?;
+
+    let loaded = manifest("\"test:npm\": \"bun test --preload ./tests/npm/lone.cjs\"");
+    write(&repo.root, "packages/shared/package.json", &loaded)?;
+    commit(&mut repo)?;
+    change(&repo, "packages/shared/tests/npm/lone.cjs", "(1)", "(2)")?;
+    is_owed(&repo, "tests/npm/lone.cjs:1 no test loads this file")?;
+    undo(&repo)?;
+
+    let named = manifest("\"test:npm\": \"node ./tests/npm/lone.cjs\"");
+    write(&repo.root, "packages/shared/package.json", &named)?;
+    commit(&mut repo)?;
+    change(&repo, "packages/shared/tests/npm/lone.cjs", "(1)", "(2)")?;
+    is_freed(
+        &repo,
+        "1 changed file, first packages/shared/tests/npm/lone.cjs",
+    )?;
+    undo(&repo)?;
+
+    repo.edit("packages/shared/src/start.test.ts", |text| {
+        format!("import \"../tests/npm/support.cjs\";\n{text}")
+    })?;
+    commit(&mut repo)?;
+    repo.append(
+        "packages/shared/tests/npm/support.cjs",
+        "exports.more = () => {\n  return 1;\n};\n",
+    )?;
+    is_owed(&repo, "tests/npm/support.cjs:3 no test reaches this line")?;
+    undo(&repo)?;
+
+    let used = "import \"../tests/npm/lone.cjs\";\n";
+    write(&repo.root, "packages/shared/src/used.ts", used)?;
+    commit(&mut repo)?;
+    change(&repo, "packages/shared/tests/npm/lone.cjs", "(1)", "(2)")?;
+    is_owed(&repo, "tests/npm/lone.cjs:1 no test loads this file")
+}

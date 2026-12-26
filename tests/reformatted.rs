@@ -379,3 +379,28 @@ export const gap = `a  b`
     assert!(said.contains(&loose), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_moved_font_line_of_a_reformatted_file_stays_old() -> Fine {
+    const LOOK: &str = "packages/shared/src/look.ts";
+    let files = [
+        (
+            LOOK,
+            "export const look  =  'font-family: Other'\nexport const size  =  1\n",
+        ),
+        ("DESIGN.md", "---\nfontFamily: Plain Sans\n---\n"),
+    ];
+    let repo = project("reformatted-font", &files)?;
+    setup(&repo)?;
+    let font = "export const look = \"font-family: Other\";\n";
+    repo.edit(LOOK, |text| text.replace(font, "") + font)?;
+    let (_, said) = run(&repo, "check")?;
+    assert_eq!(places(&said, "own-rules"), [""; 0], "{said}");
+
+    repo.append(LOOK, "export const more = \"font-family: Third\";\n")?;
+    let (passed, said) = run(&repo, "check")?;
+    assert!(!passed, "{said}");
+    let named = place(&repo, LOOK, "Third")?;
+    assert_eq!(places(&said, "own-rules"), [named], "{said}");
+    Ok(())
+}

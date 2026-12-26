@@ -280,6 +280,77 @@ fn told(command: &mut Command) -> Result<Told, Box<dyn Error>> {
     })
 }
 
+/// Starts a process with a group of its own, tells its number, and never ends.
+const ENDLESS: &str = r#"
+import { spawn } from "node:child_process";
+const own = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+await Bun.write(process.env.MARK, String(own.pid));
+if (process.env.SHADE === "loop") for (;;) {}
+await Bun.sleep(60_000);
+"#;
+
+fn is_running(pid: &str) -> Result<bool, Box<dyn Error>> {
+    let state = Command::new("ps")
+        .args(["-o", "state=", "-p", pid])
+        .output()?;
+    let state = String::from_utf8(state.stdout)?;
+    Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
+}
+
+/// Runs apps with `endless.ts` as the words of `flag`, and tells that nothing of it runs on.
+fn endless(name: &str, words: &[&str], shade: &str, limits: &str) -> Result<Told, Box<dyn Error>> {
+    let mut project = Project::new(name)?;
+    project.base = project.commit(&[("endless.ts", ENDLESS)])?;
+    let mark = project.top.join("mark");
+    let named = ["--setting", "SHADE", "--setting", "MARK"];
+    let mut judged = project.judged(&[words, &named].concat(), "zero", shade)?;
+    judged.env("MARK", &mark);
+    judged.env("HARD_ENG_TEST_LIMITS", limits);
+    let told = told(&mut judged)?;
+    project.nothing_is_left(&told)?;
+    let pid = fs::read_to_string(mark).map_err(|_| told.err.clone())?;
+    assert!(!is_running(&pid)?, "{pid} runs on\n{}", told.err);
+    assert!(!told.out.contains("at "), "it was judged: {}", told.out);
+    Ok(told)
+}
+
+#[test]
+fn a_build_that_never_ends_is_stopped_by_a_named_limit_with_all_it_started() -> Tested {
+    for (shade, limits, said) in [
+        ("sleep", "60,3,60", "a tool that hangs"),
+        ("loop", "4,60,60", "4 s of processor time"),
+    ] {
+        let name = format!("apps-endless-build-{shade}");
+        let told = endless(&name, &["--build", "endless.ts"], shade, limits)?;
+        told.says(
+            1,
+            &[
+                "the build of the base app was stopped by the limit",
+                said,
+                "Next step: look for",
+                "nothing is judged",
+            ],
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn an_app_that_never_gets_ready_is_stopped_with_all_it_started() -> Tested {
+    let words = ["--start", "endless.ts {port}", "--wait", "2"];
+    let told = endless("apps-endless-start", &words, "sleep", "60,60,60")?;
+    told.says(
+        1,
+        &[
+            "the base app was not ready",
+            "in 2 seconds",
+            "Next step:",
+            "nothing is judged",
+        ],
+    );
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn the_memory_of_a_build_is_counted_in_its_booking() -> Tested {
