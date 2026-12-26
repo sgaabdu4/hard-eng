@@ -447,13 +447,35 @@ impl State {
 
 /// Whether a screen of the head still needs a look. A project that names no app is asked for none.
 pub(crate) fn is_owed(root: &Path, start: &str, head: &str) -> Result<bool, CheckError> {
-    let is_missing = || -> Result<bool, CheckError> {
-        let why = unsettled(root, start, head)?;
-        Ok(matches!(why, Some(Reason::LookMissing { .. })))
-    };
-    Ok(screen_job::names_an_app(root)?
-        && is_missing()?
-        && screen_job::is_due(&load(&root.canonicalize().map_err(io)?, start)?)?)
+    let open = of_an_app(root, start, head)?;
+    Ok(matches!(open, Some(Reason::LookMissing { .. })))
+}
+
+/// What the looks still lack, when the project names an app and the change alters one of its screens.
+fn of_an_app(root: &Path, start: &str, head: &str) -> Result<Option<Reason>, CheckError> {
+    if !screen_job::names_an_app(root)? {
+        return Ok(None);
+    }
+    let open = unsettled(root, start, head)?;
+    if matches!(open, Some(Reason::LookMissing { .. }))
+        && !screen_job::is_due(&load(&root.canonicalize().map_err(io)?, start)?)?
+    {
+        return Ok(None);
+    }
+    Ok(open)
+}
+
+/// The same at a push. Which screens a change alters is read from the files on the disk, so nothing is told while
+/// another commit is checked out.
+pub(crate) fn owed_at_push(
+    root: &Path,
+    start: &str,
+    head: &str,
+) -> Result<Option<Reason>, CheckError> {
+    if !screen_job::names_an_app(root)? || git::resolve(root, "HEAD")? != head {
+        return Ok(None);
+    }
+    of_an_app(root, start, head)
 }
 
 /// The same, where no pictures of any head over this start were taken or tried.

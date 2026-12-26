@@ -2,6 +2,7 @@
 mod counted;
 mod dart_sdk;
 mod named;
+mod reviewed;
 mod scratch;
 mod support;
 mod ws;
@@ -208,7 +209,10 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
     assert_eq!(records["js-test"].result, Outcome::Success);
 
     let out = project.push("feature")?;
-    has(&out, true, &["hard-eng push: feature: pass"]);
+    let review = format!(
+        "not settled yet: this machine holds no review of the head commit. Next step: run `hard-eng review --base {base} --root "
+    );
+    has(&out, true, &["hard-eng push: feature: pass", &review]);
     assert!(!marker.exists(), "a test started: {}", said(&out));
 
     project.append("packages/shared/src/list.ts", "\n")?;
@@ -237,9 +241,33 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
             "(no-record)",
             &format!("hard-eng check --base {base}"),
             &format!("hard-eng verify --base {base}"),
+            &review,
         ],
     );
     assert!(!marker.exists());
+
+    let reviewed = |findings: &str| {
+        let program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        reviewed::reviewed(program, &project.root, &base, &project.head()?, findings)
+    };
+    let point = r#"[{"place":{"file":"packages/shared/src/money.ts","line":1},"kind":"must_fix","claim":"The sign is wrong.","trigger":"Every call.","remedy":"Turn it."}]"#;
+    reviewed(point)?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["not settled yet: the review of the head commit has 1 open must-fix point."],
+    );
+    project.append("packages/shared/src/money.ts", "\nexport const zero = 0;\n")?;
+    project.commit_all("one more value")?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["not settled yet: the last review read the commit "],
+    );
+    reviewed("[]")?;
+    let read = project.push("feature")?;
+    has(&read, false, &["(no-record)"]);
+    assert!(!said(&read).contains("not settled yet"), "{}", said(&read));
     Ok(())
 }
 
@@ -323,9 +351,9 @@ fn a_work_folder_of_an_agent_in_the_project_stops_no_push_and_no_command() -> Fi
 
 /// The exact count of Git starts of a push whose results are stored, and the most the processor time
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
-/// The last one added reads who made the pushed commits.
+/// The last ones added ask what a merge would still lack beside the jobs, and run beside the reading of the results.
 #[cfg(target_os = "linux")]
-const MOST: (usize, u64) = (65, 30);
+const MOST: (usize, u64) = (73, 30);
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -383,13 +411,65 @@ fn a_service_row_with_no_run_on_record_is_named_with_the_command_that_proves_it(
 }
 
 #[test]
+fn the_first_refused_push_names_each_answer_that_a_merge_still_needs() -> Fine {
+    let (mut project, _) = workspace("push-all-owed")?;
+    let settings = r#"{"schema_version": 1, "screens": {"apps": [{"app": "site", "words": ["--start", "server.ts", "--width", "390", "--closed"]}]}}"#;
+    for (file, body) in [
+        ("hard-eng.json", settings),
+        (
+            "site/package.json",
+            "{\"name\":\"site\",\"private\":true}\n",
+        ),
+        (
+            "site/server.ts",
+            "Bun.serve({ fetch: () => new Response(Bun.file(\"./index.html\")) });\n",
+        ),
+        (
+            "site/index.html",
+            "<!doctype html><title>t</title><main>Your order</main>\n",
+        ),
+        ("DESIGN.md", "Quiet blue pages.\n"),
+    ] {
+        write(&project.root, file, body)?;
+    }
+    project.commit_all("site")?;
+    git(&project.root, &["branch", "-m", "before"])?;
+    let base = project.publish_main()?;
+    let page = "<!doctype html><title>t</title><main>Your order for the week</main>\n";
+    write(&project.root, "site/index.html", page)?;
+    write(&project.root, "DESIGN.md", "Loud red cards.\n")?;
+    let head = project.commit("evals/prices/hard-eng-eval.json", "{}\n")?;
+    let named = [
+        "(no-record)",
+        "not settled yet: this machine holds no review of the head commit.",
+        "not settled yet: the new look in DESIGN.md needs a yes of the person",
+        "not settled yet: evals/prices/hard-eng-eval.json cannot be used",
+        "not settled yet: the change alters screens, and this machine holds no look",
+    ];
+    has(&project.push("feature")?, false, &named);
+
+    // With other files on the disk nobody knows which screens it alters.
+    git(&project.root, &["checkout", "-q", "--detach", &base])?;
+    let out = project.push_lines(&format!("feature {head} refs/heads/feature {NONE}\n"))?;
+    has(&out, false, &["is not the checked-out commit", named[1]]);
+    assert!(!said(&out).contains("alters screens"), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
 fn a_big_change_with_no_plan_is_told_before_its_pull_request() -> Fine {
     let (project, _) = workspace("push-no-plan")?;
     let money = "packages/shared/src/money.ts";
     project.append(money, "// more\n")?;
     project.commit_all("small")?;
     let said_of = |out: &std::process::Output| said(out).contains("no plan yet");
-    assert!(!said_of(&project.push("feature")?));
+    let small = project.push("feature")?;
+    assert!(!said_of(&small));
+    assert!(
+        !said(&small).contains("not settled yet"),
+        "{}",
+        said(&small)
+    );
     project.commit("packages/shared/src/more.ts", "export const more = 1;\n")?;
     let named = "no plan yet: the change is big, because it adds, deletes or renames packages/shared/src/more.ts";
     let out = project.push("feature")?;

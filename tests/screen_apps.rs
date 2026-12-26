@@ -836,7 +836,7 @@ fn a_push_takes_the_stored_pass_of_the_screens_and_no_other_one() -> Tested {
         .says(0, &["1 passed here, 0 failed"], &[]);
     let told = pushed()?;
     assert!(
-        told.contains("1 passed here") && !told.contains("screens"),
+        told.contains("1 passed here, 0 failed") && !told.contains("screens ("),
         "{told}"
     );
     Ok(())
