@@ -2,6 +2,7 @@ mod check;
 mod first;
 mod lint;
 mod others;
+mod types;
 
 use std::error::Error;
 use std::fmt::Write as _;

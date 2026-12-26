@@ -5,6 +5,7 @@ mod ws;
 
 use hard_eng::install::{START, marked_block};
 use hard_eng::jobs;
+use hard_eng::work::tool_command;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -368,6 +369,22 @@ fn override_block() -> String {
         .replace('\n', "\n\n")
         .replace("-->\n\n", "-->\n")
         .replacen(START, &format!("{START}\n"), 1)
+}
+
+#[test]
+fn install_names_the_settings_of_this_machine_that_turn_the_hooks_off() -> Tested {
+    let root = scratch::scratch("install-silent")?;
+    let git = |args: &[&str]| tool_command(Path::new("git"), &root).args(args).status();
+    assert!(git(&["init", "-q"])?.success());
+    let own = ".claude/settings.local.json";
+    support::write(&root, own, "{ \"disableAllHooks\": false }")?;
+    assert!(!installed(&root)?.contains(own));
+    support::write(&root, own, "{ \"disableAllHooks\": true }")?;
+    for _ in 0..2 {
+        let said = installed(&root)?;
+        assert!(said.contains(own), "{said}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -2121,6 +2138,62 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
 }
 
 #[test]
+fn install_keeps_the_tabs_line_ends_and_short_lists_of_each_json_file() -> Tested {
+    let root = scratch::scratch("install-json-form")?;
+    let group = r#"{"hooks": [{"type": "command", "command": "./mine.sh", "args": ["x", "y"]}]}"#;
+    let end = "\r\n}\r\n";
+    // Each file as what stands before the first place that install adds to, and what ends it.
+    let files = [
+        (
+            HOOK_FILES[0],
+            "{\r\n\t\"permissions\": {\"allow\": [\"Read\", \"Edit\"], \"deny\": []},\r\n\t\"env\": {\"A\": \"1\"}".to_owned(),
+            "",
+        ),
+        (
+            HOOK_FILES[1],
+            format!("{{\r\n\t\"note\": [\"a\", \"b\"],\r\n\t\"hooks\": {{\r\n\t\t\"Stop\": [{group}"),
+            "]\r\n\t}",
+        ),
+        (
+            ANTIGRAVITY,
+            format!("{{\r\n\t\"mine\": {{\"Stop\": [{group}]}}"),
+            "",
+        ),
+    ];
+    for (name, head, close) in &files {
+        support::write(&root, name, &format!("{head}{close}{end}"))?;
+    }
+    let servers = "{\r\n\t\"mcpServers\": {\"a\": {\"command\": \"npx\", \"args\": [\"-y\", \"b\"]}}\r\n}\r\n";
+    support::write(&root, ".mcp.json", servers)?;
+    installed(&root)?;
+    let mut written = Vec::new();
+    for (name, head, close) in &files {
+        let now = read(&root, name)?;
+        assert!(now.starts_with(head.as_str()), "{name}: {now:?}");
+        let tail = if close.is_empty() {
+            end.to_owned()
+        } else {
+            format!("\r\n\t}}{end}")
+        };
+        assert!(now.ends_with(&tail), "{name}: {now:?}");
+        assert!(now.contains("hard-eng hook"), "{name}: {now:?}");
+        assert!(
+            !now.replace("\r\n", "").contains(['\r', '\n']),
+            "{name}: {now:?}"
+        );
+        let spaced = now.split("\r\n").any(|line| line.starts_with(' '));
+        assert!(!spaced, "{name}: {now:?}");
+        written.push(now);
+    }
+    assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    for ((name, ..), first) in files.iter().zip(written) {
+        assert_eq!(read(&root, name)?, first, "{name}");
+    }
+    assert_eq!(read(&root, ".mcp.json")?, servers);
+    Ok(())
+}
+
+#[test]
 fn a_hook_file_with_a_byte_order_mark_is_refused_with_that_word() -> Tested {
     for name in HOOK_FILES {
         let root = scratch::scratch("install-hooks-mark")?;
@@ -3344,6 +3417,129 @@ fn each_claude_reason_holds_for_every_refused_file_and_names_every_accepted_spel
                 );
             }
         }
+    }
+    Ok(())
+}
+
+const DATED: &str = "2020-03-04T10:00:00Z";
+
+fn git_in(root: &Path, words: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = tool_command(Path::new("git"), root)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_AUTHOR_DATE", DATED)
+        .env("GIT_COMMITTER_DATE", DATED)
+        // Its work in the background would write beside the files that a test compares.
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
+        .args(["-c", "user.name=Some Author", "-c"])
+        .args(["user.email=a@b.invalid", "-c", "commit.gpgsign=false"])
+        .args(words)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert!(out.status.success(), "{words:?}: {said}");
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn commit_all(root: &Path, message: &str) -> Result<String, Box<dyn Error>> {
+    git_in(root, &["add", "-A"])?;
+    git_in(root, &["commit", "-q", "-m", message])?;
+    git_in(root, &["log", "-1", "--format=%h"])
+}
+
+/// A repository with the installed block, committed.
+fn committed(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    git_in(&root, &["init", "-q", "-b", "main"])?;
+    installed(&root)?;
+    commit_all(&root, "installed")?;
+    Ok(root)
+}
+
+fn change_block(root: &Path, name: &str) -> Tested {
+    let text = read(root, name)?;
+    let changed = text.replacen("This codebase is yours", "This codebase is ours", 1);
+    assert_ne!(changed, text);
+    support::write(root, name, &changed)
+}
+
+const NOT_COMMITTED: &str = "That change is not in a commit.";
+
+#[test]
+fn a_changed_block_names_the_commit_that_changed_it_and_the_base_when_it_is_there() -> Tested {
+    let root = committed("install-changed-by")?;
+    let origin = scratch::scratch("install-changed-by-origin")?;
+    git_in(&origin, &["init", "-q", "--bare", "-b", "main"])?;
+    let address = origin.to_str().ok_or("origin path")?;
+    git_in(&root, &["remote", "add", "origin", address])?;
+    change_block(&root, "AGENTS.md")?;
+    let said = refused(&root, "not committed")?;
+    assert!(said.contains(NOT_COMMITTED), "{said}");
+    assert!(!said.contains("commit that changed"), "{said}");
+
+    let bad = commit_all(&root, "edit")?;
+    let named = format!("The commit that changed AGENTS.md last is {bad} of 2020-03-04.");
+    let said = refused(&root, "committed, not pushed")?;
+    assert!(said.contains(&named), "{said}");
+    assert!(!said.contains("base branch"), "{said}");
+    assert!(!said.contains("Some Author"), "{said}");
+    // A checkout with other line ends is no change of its own.
+    git_in(&root, &["config", "core.autocrlf", "true"])?;
+    fs::remove_file(root.join("AGENTS.md"))?;
+    git_in(&root, &["checkout", "--", "AGENTS.md"])?;
+    assert!(read(&root, "AGENTS.md")?.contains("\r\n"));
+    let said = refused(&root, "other line ends")?;
+    assert!(said.contains(&named), "{said}");
+    assert!(!said.contains("not in a commit"), "{said}");
+    git_in(&root, &["config", "core.autocrlf", "false"])?;
+    fs::remove_file(root.join("AGENTS.md"))?;
+    git_in(&root, &["checkout", "--", "AGENTS.md"])?;
+
+    // The hook of the push would ask for a program on the PATH.
+    git_in(&root, &["push", "-q", "--no-verify", "origin", "main"])?;
+    git_in(&root, &["remote", "set-head", "origin", "main"])?;
+    support::write(&root, "other.txt", "1\n")?;
+    commit_all(&root, "later, of another file")?;
+    let said = refused(&root, "on the base")?;
+    let on_base = format!("{named} It is on the base branch `main` already.");
+    assert!(said.contains(&on_base), "{said}");
+
+    // An edit on top of the commit: both are told.
+    support::write(&root, "AGENTS.md", &(read(&root, "AGENTS.md")? + "own\n"))?;
+    let said = refused(&root, "edit on top")?;
+    let both = format!("{on_base} AGENTS.md has changes after it that are not in a commit.");
+    assert!(said.contains(&both), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_block_that_git_does_not_hold_is_said_to_be_in_no_commit() -> Tested {
+    let root = committed("install-changed-untracked")?;
+    git_in(&root, &["rm", "-q", "--cached", "AGENTS.md"])?;
+    git_in(&root, &["commit", "-q", "-m", "without the block"])?;
+    change_block(&root, "AGENTS.md")?;
+    let said = refused(&root, "untracked")?;
+    assert!(said.contains(NOT_COMMITTED), "{said}");
+    assert!(!said.contains("commit that changed"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_shallow_clone_names_no_commit_that_its_history_does_not_reach() -> Tested {
+    let whole = committed("install-changed-shallow")?;
+    change_block(&whole, "AGENTS.md")?;
+    let bad = commit_all(&whole, "edit")?;
+    support::write(&whole, "other.txt", "1\n")?;
+    let tip = commit_all(&whole, "later")?;
+    let from = format!("file://{}", whole.to_str().ok_or("path")?);
+    for (depth, reaches) in [("1", false), ("2", false), ("3", true)] {
+        let under = scratch::scratch("install-changed-clone")?;
+        git_in(&under, &["clone", "-q", "--depth", depth, &from, "c"])?;
+        let said = refused(&under.join("c"), depth)?;
+        assert!(!said.contains(&tip), "{depth}: {said}");
+        let named = format!("last is {bad} of 2020-03-04.");
+        assert_eq!(said.contains(&named), reaches, "{depth}: {said}");
+        let fetch = said.contains("`git fetch --unshallow`");
+        assert_eq!(fetch, !reaches, "{depth}: {said}");
     }
     Ok(())
 }

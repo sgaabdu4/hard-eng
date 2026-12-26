@@ -1,4 +1,5 @@
 mod command;
+mod review_forms;
 mod scratch;
 mod sealed;
 mod support;
@@ -114,17 +115,22 @@ impl Brief {
         let (own, _) = text
             .split_once("\nChanged files:\n")
             .ok_or("no list of files")?;
-        let places = own.split_once(QUESTION).map_or(Vec::new(), |(_, rest)| {
-            rest.lines()
-                .filter_map(|line| line.strip_prefix("  "))
-                .map(str::to_owned)
-                .collect()
-        });
         Ok(Brief {
             text: text.to_owned(),
-            places,
+            places: places_of(own, QUESTION),
         })
     }
+}
+
+/// The lines of one question, up to the empty line that ends it.
+fn places_of(text: &str, question: &str) -> Vec<String> {
+    text.split_once(question).map_or(Vec::new(), |(_, rest)| {
+        rest.lines()
+            .skip(1)
+            .map_while(|line| line.strip_prefix("  "))
+            .map(str::to_owned)
+            .collect()
+    })
 }
 
 /// Each added file with the line that the brief names, from as many commits as the limit of ten places needs.

@@ -23,7 +23,7 @@ places=$(grep -arn -e PLANTED- "$@" | LC_ALL=C awk -F: 'match($0, /^[^:]*:[0-9]+
     }
 }')
 {
-    printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"semanticVersion":"2.23.0"}},"results":['
+    printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"semanticVersion":"2.25.0"}},"results":['
     printf '%s\n' "$places" | awk 'NF {
         printf "%s{\"ruleId\":\"test.planted\",\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"%s\"},\"region\":{\"startLine\":%s,\"startColumn\":%s,\"endLine\":%s,\"endColumn\":%s}}}]}", (n++ ? "," : ""), $1, $2, $3, $2, $4
     }'

@@ -928,6 +928,166 @@ fn a_sentence_of_a_person_that_names_a_tool_does_not_mark_the_file_as_generated(
     }
 }
 
+fn reported(rule: &str, file: &str, source: &str) -> Result<Vec<u32>, String> {
+    let engine = Engine::embedded()?;
+    let (findings, _) = engine.scan([(file, source)])?.into_parts();
+    Ok(findings
+        .iter()
+        .filter(|hit| hit.rule.as_deref() == Some(rule))
+        .filter_map(|hit| hit.line)
+        .collect())
+}
+
+#[test]
+fn a_python_test_that_asserts_an_equal_clock_read_is_reported() -> Result<(), String> {
+    let bad = "from datetime import date, datetime\nimport datetime as dt\n\ndef test_a(row):\n    assert row.day == date.today()\n    assert str(datetime.now().year) == row.year\n    assert row.text == f\"{date.today()}\"\n    self.assertEqual(row.day, dt.date.today().isoformat())\n    assert row.ok and row.at == datetime.utcnow().date()\n";
+    let lines = reported("real-clock-tests", "tests/test_row.py", bad)?;
+    assert_eq!(lines, [5, 6, 7, 8, 9]);
+    let measured = "def test_a(start):\n    assert (datetime.now() - start).days == 0\n    assert (datetime.now() - start).total_seconds() == 0\n    assert datetime.now().astimezone().tzinfo == zone\n";
+    assert_eq!(
+        reported("real-clock-tests", "tests/test_row.py", measured)?,
+        [0u32; 0]
+    );
+    for good in [
+        "def test_a():\n    start = datetime.now()\n    assert datetime.now() >= start\n    assert run(at=datetime.now()) == 1\n    assert row.day != date.today()\n    value = date.today() == row.day\n    self.assertEqual(run(date.today()), 1)\n    assert row.day == date(2026, 1, 2)\n",
+        "@freeze_time(\"2026-01-02\")\ndef test_a():\n    assert row.day == date.today()\n",
+        "import time_machine\ndef test_a():\n    assert row.day == date.today()\n",
+        "def test_a(freezer):\n    assert row.day == date.today()\n",
+        "def test_a():\n    with patch(\"app.rows.date\") as clock:\n        assert row.day == date.today()\n",
+        "def test_a(monkeypatch):\n    monkeypatch.setattr(rows, \"datetime\", Fixed)\n    assert row.at == datetime.now()\n",
+    ] {
+        let lines = reported("real-clock-tests", "tests/test_row.py", good)?;
+        assert_eq!(lines, [0u32; 0], "{good}");
+    }
+    let product = reported("real-clock-tests", "app/row.py", bad)?;
+    assert_eq!(product, [0u32; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_journey_with_its_own_test_fixture_is_read_when_it_takes_a_page() -> Result<(), String> {
+    let write = "await page.goto(\"/\"); await request.post(\"/\");";
+    let rule = "e2e-writes-through-ui";
+    for from in ["./fixtures", "../support/test"] {
+        let source = format!(
+            "import {{ test, expect }} from \"{from}\";\ntest(\"a\", async ({{ page, request }}) => {{ {write} }});\n"
+        );
+        assert_eq!(reported(rule, "e2e/a.spec.ts", &source)?, [2], "{source}");
+    }
+    for source in [
+        format!(
+            "import {{ test }} from \"./fixtures\";\ntest(\"a\", async ({{ request }}) => {{ {write} }});\n"
+        ),
+        format!(
+            "import {{ test }} from \"bun:test\";\ntest(\"a\", async ({{ page, request }}) => {{ {write} }});\n"
+        ),
+        format!(
+            "import {{ other }} from \"./fixtures\";\ntest(\"a\", async ({{ page, request }}) => {{ {write} }});\n"
+        ),
+        format!(
+            "import type {{ test }} from \"./fixtures\";\ntest(\"a\", async ({{ page, request }}) => {{ {write} }});\n"
+        ),
+    ] {
+        assert_eq!(
+            reported(rule, "e2e/a.spec.ts", &source)?,
+            [0u32; 0],
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_full_sentry_address_in_source_is_reported() -> Result<(), String> {
+    let rule = "sentry-dsn-in-source";
+    let dsn = "https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/2";
+    for (file, head, tail) in [
+        ("src/a.ts", "export const dsn = \"", "\";\n"),
+        ("src/a.js", "export const dsn = `", "`;\n"),
+        ("app/a.py", "DSN = \"", "\"\n"),
+        ("lib/a.dart", "const dsn = '", "';\n"),
+    ] {
+        let source = format!("{head}{dsn}{tail}");
+        assert_eq!(reported(rule, file, &source)?, [1], "{source}");
+        for good in [
+            "https://o1.ingest.sentry.io/2",
+            "https://user@example.com/2",
+        ] {
+            let source = format!("{head}{good}{tail}");
+            assert_eq!(reported(rule, file, &source)?, [0u32; 0], "{source}");
+        }
+    }
+    let test = format!("export const dsn = \"{dsn}\";\n");
+    assert_eq!(reported(rule, "tests/a.test.ts", &test)?, [0u32; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_wait_of_zero_or_inside_a_poll_is_not_reported() -> Result<(), String> {
+    let rule = "fixed-waits-tests";
+    let good = "import { test } from \"@playwright/test\";\nconst NOW = 0;\nconst POLL = 50;\nawait Bun.sleep(NOW);\nawait sleep(NOW);\nawait waitUntil(async () => {\n  await sleep(POLL);\n  await Bun.sleep(50);\n  return ready();\n});\nawait expect.poll(async () => {\n  await sleep(POLL);\n  return ready();\n}).toBe(true);\n";
+    let bad = "import { test } from \"@playwright/test\";\nconst POLL = 50;\nawait run(async () => {\n  await sleep(POLL);\n});\n";
+    for file in ["e2e/a.spec.ts", "e2e/a.spec.js"] {
+        assert_eq!(reported(rule, file, good)?, [0u32; 0], "{file}");
+        assert_eq!(reported(rule, file, bad)?, [4], "{file}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bun_sleep_or_a_named_constant_wait_in_a_browser_test_is_reported() -> Result<(), String> {
+    let rule = "fixed-waits-tests";
+    let bad = "import { test } from \"@playwright/test\";\nconst PAUSE = 500;\nawait Bun.sleep(500);\nBun.sleepSync(500);\nawait sleep(PAUSE);\nawait Bun.sleep(PAUSE);\n";
+    for file in ["e2e/a.spec.ts", "e2e/a.spec.js"] {
+        assert_eq!(reported(rule, file, bad)?, [3, 4, 5, 6], "{file}");
+    }
+    for good in [
+        "import { test } from \"@playwright/test\";\nawait Bun.sleep(0);\n",
+        "import { test } from \"@playwright/test\";\nimport { PAUSE } from \"./waits\";\nawait sleep(PAUSE);\n",
+        "import { test } from \"@playwright/test\";\nlet pause = 1;\npause = next();\nawait sleep(pause);\n",
+        "import { test } from \"@playwright/test\";\nawait sleep(backoff(2));\n",
+        "import { test } from \"@playwright/test\";\nconst POLL = 50;\nwhile (!ready()) { await sleep(POLL); }\n",
+        "import { test } from \"@playwright/test\";\nwhile (!ready()) { await Bun.sleep(50); }\n",
+    ] {
+        assert_eq!(reported(rule, "e2e/a.spec.ts", good)?, [0u32; 0], "{good}");
+    }
+    let unit = reported(rule, "tests/a.test.ts", "await Bun.sleep(500);\n")?;
+    assert_eq!(unit, [0u32; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_position_in_a_webdriverio_or_cypress_selector_and_in_xpath_is_reported() -> Result<(), String>
+{
+    let rule = "positional-selectors";
+    for head in [
+        "import { $, $$ } from \"@wdio/globals\";",
+        "import { remote } from \"webdriverio\";",
+        "const root: WebdriverIO.Element = start;",
+        "await browser.url(\"/\");",
+    ] {
+        let source =
+            format!("{head}\nawait $(\"li:nth-child(2)\").click();\nawait $$(\"//ul/li[2]\");\n");
+        for file in ["e2e/a.spec.ts", "e2e/a.spec.js"] {
+            assert_eq!(reported(rule, file, &source)?, [2, 3], "{source}");
+        }
+    }
+    let bad = "cy.contains(\"li:nth-child(2)\", \"Save\");\ncy.get(\"ul\").contains(\"tr:nth-of-type(3)\");\ncy.xpath(\"//ul/li[2]\");\ncy.xpath(\"//li[position()=2]\");\ncy.xpath(\"//li[last()-1]\");\ncy.xpath(\"/html/body/div[2]\");\n";
+    assert_eq!(
+        reported(rule, "cypress/e2e/a.cy.ts", bad)?,
+        [1, 2, 3, 4, 5, 6]
+    );
+    for good in [
+        "import $ from \"jquery\";\n$(\"li:nth-child(2)\").hide();\n",
+        "$(\"li:nth-child(2)\").hide();\n",
+        "import { $ } from \"@wdio/globals\";\nawait $(\"aria/Save\").click();\nawait $(\"//li[@role]\");\n",
+        "cy.contains(\"button\", \"Step 2\");\ncy.xpath(\"//li[@data-position='2']\");\n",
+    ] {
+        assert_eq!(reported(rule, "e2e/a.spec.ts", good)?, [0u32; 0], "{good}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_secret_is_seen_in_an_expression_whose_text_holds_braces() -> Result<(), String> {
     let engine = Engine::embedded()?;
