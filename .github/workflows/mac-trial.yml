@@ -1,0 +1,32 @@
+name: mac-trial
+on:
+  push:
+    branches: ["claude/project-thread-ci81pa"]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy: { fail-fast: false, matrix: { image: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: cargo build --locked --bin hard-eng 2>&1 | tail -3
+      - name: Without the block
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          unset CI; sw_vers
+          (cd "$RUNNER_TEMP"; gh release download hard-eng-0.1.9 -R "$GITHUB_REPOSITORY" -p '*darwin-arm64.gz'; gunzip hard-eng-*.gz; mv hard-eng-0.1.9-darwin-arm64 he; chmod +x he)
+          "$RUNNER_TEMP/he" tools install | tail -2; "$RUNNER_TEMP/he" tools install chrome-headless-shell | tail -1
+          release/try.sh "$RUNNER_TEMP/he" tests/fixtures/ts-workspace && echo "NOT RED" || echo "red, as wanted"
+      - name: With the block
+        run: |
+          unset CI
+          p=$(find "$PWD/target" -name hard-eng -type f -perm +111 | head -1); "$p" tools install | tail -2; "$p" tools install chrome-headless-shell | tail -1
+          time release/try.sh "$p" tests/fixtures/ts-workspace
+          echo "inside another sandbox:"; cd "$RUNNER_TEMP"; mkdir z; cd z; git init -q; git config user.name a; git config user.email a@example.invalid; echo '{}' > package.json; git add -A; git commit -qm a; git commit -q --allow-empty -m b
+          sandbox-exec -p '(version 1)(allow default)' true && sandbox-exec -p '(version 1)(allow default)(deny file-write* (literal "/x"))' "$p" apps --base HEAD~1 --start x.ts -- true || echo "exit $?"
