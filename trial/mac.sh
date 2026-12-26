@@ -23,6 +23,9 @@ look open ''
 look all-denied "$ALL"
 look only-this-mac "$OUT"
 look only-this-mac-no-own-sandbox "$OUT" ',--no-sandbox'
+C="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"; ls -d "$C"
+look chrome-only-this-mac "$OUT"
+look chrome-only-this-mac-no-own-sandbox "$OUT" ',--no-sandbox'
 echo "== what gets out"
 for p in open "$OUT"; do box=(); [ "$p" = open ] || box=(sandbox-exec -p "$p"); echo "-- ${p:0:12}"
   "${box[@]}" curl -sS -m 5 -o /dev/null -w '%{http_code}\n' https://example.com 2>&1

@@ -18,5 +18,5 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"; gh release download hard-eng-0.1.9 -R "$GITHUB_REPOSITORY" -p '*darwin-arm64.gz'
           gunzip hard-eng-*.gz; mv hard-eng-0.1.9-darwin-arm64 he; chmod +x he
-          ./he tools install agent-browser chrome-headless-shell || ./he tools install
+          ./he tools install; ./he tools install chrome-headless-shell
           bash "$GITHUB_WORKSPACE/trial/mac.sh"
