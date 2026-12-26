@@ -684,23 +684,22 @@ fn resolve(
     let own = own.iter().map(|folder| (folder, false));
     for (folder, is_member) in own.chain(members.iter().map(|folder| (folder, true))) {
         let place = root.join(folder);
-        // The `pub get` of a package also gets the packages of its `example` folder.
         if dart_format::has_list(&place) || is_member && dart_format::resolved(&place) {
             continue;
         }
         let sdk = analyzer::dart_sdk(root, None)?;
         let program = sdk.flutter().unwrap_or_else(|| sdk.dart());
         let has_lock = git::is_project_file(&place, "pubspec.lock");
+        // The `example` folder is a package of its own here, with its own lock file.
         let mut get = tool_command(&program, &place);
-        get.args(["pub", "get"]);
+        get.args(["pub", "get", "--no-example"]);
         if has_lock {
             get.arg("--enforce-lockfile");
         }
         let done = start(get).map_err(io)?;
         let mut is_resolved = done.status.success();
         if !is_resolved && has_lock && does_not_fit(&done) {
-            // The base commit is landed, so no request can repair its lock file. The `example` folder is a package
-            // of its own here, with its own lock file.
+            // The base commit is landed, so no request can repair its lock file.
             let mut get = tool_command(&program, &place);
             get.args(["pub", "get", "--no-example"]);
             is_resolved = start(get).map_err(io)?.status.success();
