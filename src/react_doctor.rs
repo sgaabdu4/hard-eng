@@ -187,10 +187,8 @@ pub(crate) fn near(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -
                 .any(|folder| above(file).any(|one| one == *folder))
     };
     let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (from, to) in graph::script_edges(root, &files).imports {
-        if changed.contains(to.as_str()) {
-            importers.entry(to).or_default().insert(from);
-        }
+    for (from, to) in graph::script_imports_of(root, &files, &changed) {
+        importers.entry(to).or_default().insert(from);
     }
     let few = importers
         .into_values()
