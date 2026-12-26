@@ -4,7 +4,7 @@ use super::shell::{RUN_TIME, Word};
 use super::{Refusal, host};
 
 /// Writes below one repository that change no more than their own piece of work. `*` is one name, `**` any number of them. With `true` a deletion passes too.
-const GITHUB: [(&str, bool); 57] = [
+const GITHUB: [(&str, bool); 56] = [
     ("issues", false),
     ("issues/*/**", true),
     ("pulls", false),
@@ -58,7 +58,6 @@ const GITHUB: [(&str, bool); 57] = [
     ("topics", false),
     ("subscription", true),
     ("forks", false),
-    ("generate", false),
     ("pages/builds", false),
     ("vulnerability-alerts", false),
     ("automated-security-fixes", false),
@@ -185,15 +184,34 @@ const SETTINGS: [&str; 46] = [
 
 const HELD_MUTATIONS: [&str; 3] = ["approveDeployments", "approveDeployment", "jobPlay"];
 
-const WHOLE_MUTATIONS: [&str; 2] = ["archiveRepository", "unarchiveRepository"];
+const NEW_MUTATIONS: [&str; 2] = ["createRepository", "cloneTemplateRepository"];
+
+const PLACE_MUTATIONS: [&str; 3] = ["deleteEnvironment", "environmentDelete", "environmentStop"];
 
 /// The mutations that no agent sends, and what they do.
-pub(super) fn mutation(program: &str, calls: impl Fn(&str) -> bool) -> Option<Refusal> {
+pub(super) fn mutation(
+    program: &str,
+    calls: impl Fn(&str) -> bool,
+    texts: &[&Word],
+) -> Option<Refusal> {
     if let Some(name) = HELD_MUTATIONS.iter().find(|name| calls(name)) {
         return Some(held_refusal(program, name));
     }
-    let whole = WHOLE_MUTATIONS.iter().find(|name| calls(name))?;
-    Some(whole_refusal(whole))
+    let says = |word: &str| {
+        let mut texts = texts.iter();
+        texts.any(|text| {
+            let mut words = text.text.split(|c: char| !c.is_ascii_alphanumeric());
+            words.any(|one| one == word)
+        })
+    };
+    if let Some(name) = NEW_MUTATIONS.iter().find(|name| calls(name)) {
+        let is_private = (says("PRIVATE") || says("INTERNAL")) && !says("PUBLIC");
+        return (!is_private).then(|| public_refusal(name));
+    }
+    if let Some(name) = PLACE_MUTATIONS.iter().find(|name| calls(name)) {
+        return Some(other_refusal(name));
+    }
+    calls("archiveRepository").then(|| whole_refusal("archiveRepository"))
 }
 
 /// Refuses a write through `gh api` or `glab api` that is on no list above.
@@ -234,22 +252,23 @@ pub(super) fn judge(
     {
         return Some(held_refusal(program, &what));
     }
-    if matches!(
+    let creates = matches!(
         parts,
         ["user", "repos"] | ["orgs", _, "repos"] | ["projects"]
-    ) && !removes
-    {
+    ) || program == "gh" && tails.iter().any(|tail| **tail == ["generate"]);
+    if creates && !removes {
         return (!is_private(program, fields)).then(|| public_refusal(&what));
     }
     if tails.iter().any(|tail| passes(below, tail)) || passes(alone, parts) {
         return None;
     }
     if !tails.iter().any(|tail| tail.is_empty()) {
-        return Some(Refusal::Named(format!(
-            "`{what}` is not one of the plain writes to the host, such as a change of an issue, a request, a comment or a label. Leave it to the person: say what it changes and why."
-        )));
+        return Some(other_refusal(&what));
     }
-    let is_known = |(name, _): &(String, String)| SETTINGS.contains(&&*name.to_ascii_lowercase());
+    let is_known = |(name, value): &(String, String)| {
+        let name = name.to_ascii_lowercase();
+        SETTINGS.contains(&&*name) || name == "archived" && value == "false"
+    };
     let changes = if program == "gh" { "PATCH" } else { "PUT" };
     let is_plain = method == changes && fields.is_some_and(|fields| fields.iter().all(is_known));
     (!is_plain).then(|| whole_refusal(&what))
@@ -379,6 +398,7 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
             "fork",
             "sync",
             "set-default",
+            "unarchive",
             "gitignore",
             "license",
             "autolink",
@@ -442,6 +462,12 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
         .all(|(at, word)| word.is_known() || at == 0 && operands.len() < arguments.len());
     let edits = ["edit", "update"].contains(&name) && is_named && arguments.iter().all(is_plain);
     (!edits).then(|| whole_refusal(&format!("{program} repo {name}")))
+}
+
+fn other_refusal(what: &str) -> Refusal {
+    Refusal::Named(format!(
+        "`{what}` is not one of the plain writes to the host, such as a change of an issue, a request, a comment or a label. Leave it to the person: say what it changes and why."
+    ))
 }
 
 fn public_refusal(what: &str) -> Refusal {
