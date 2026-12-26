@@ -3,6 +3,7 @@ mod ws;
 
 use hard_eng::record::Outcome;
 use std::error::Error;
+use std::fs;
 use ws::{Repo, git, ready, text};
 
 fn lost(repo: &Repo) -> Result<Vec<String>, Box<dyn Error>> {
@@ -65,5 +66,48 @@ fn a_check_goes_with_its_code_and_not_while_the_code_stays() -> Result<(), Box<d
     );
     repo.edit(code, |text| text.replace(vat, ""))?;
     assert_eq!(lost(&repo)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_dart_test_goes_with_its_part_and_not_with_a_new_name_or_a_helper() -> Result<(), Box<dyn Error>>
+{
+    let mut repo = ready("lost-check-dart")?;
+    let card = "class Card {\n  final int size = 4;\n  int get edge => size * 4;\n}\n";
+    let test = "void main() {\n  test('card', () {\n    final card = Card();\n    expect(card.size, 4);\n  });\n}\n";
+    let files = [
+        ("lib/card.dart", card),
+        ("lib/cart.dart", "class Cart {\n  int count = 0;\n}\n"),
+        ("test/card_test.dart", test),
+        (
+            "test/cart_test.dart",
+            "void main() {\n  test('cart', () {\n    final card = Card();\n    final cart = Cart(card);\n    expect(cart.count, 0);\n  });\n}\n",
+        ),
+    ];
+    for (file, text) in files {
+        let path = repo.root.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, text)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "cards"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?.trim().to_owned();
+
+    fs::remove_file(repo.root.join("test/card_test.dart"))?;
+    assert_eq!(lost(&repo)?.len(), 1, "the part stays");
+    fs::write(
+        repo.root.join("lib/card.dart"),
+        card.replace("Card", "Tile"),
+    )?;
+    assert_eq!(lost(&repo)?.len(), 1, "a new name");
+    fs::remove_file(repo.root.join("lib/card.dart"))?;
+    assert_eq!(lost(&repo)?, Vec::<String>::new());
+    fs::remove_file(repo.root.join("test/cart_test.dart"))?;
+    let found = lost(&repo)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found.iter().all(|line| line.contains("Test: cart")),
+        "{found:?}"
+    );
     Ok(())
 }

@@ -48,6 +48,18 @@ pub(crate) fn strange(
     }
     let is_written = |name: &str| HOSTED.contains(&name);
     found.retain(|(name, _)| is_changed(LOCK) || is_changed(name) || is_behind && is_written(name));
+    // With them the project stops to look like one on GitLab, and nothing else misses its jobs.
+    let is_gone = |change: &Change| change.deleted && change.path == gitlab::PIPELINE;
+    if changes.iter().any(is_gone)
+        && root.join(LOCK).is_file()
+        && !pin::has_workflow(root)
+        && found.iter().all(|(name, _)| name != gitlab::PIPELINE)
+    {
+        found.push((
+            gitlab::PIPELINE.to_owned(),
+            "it is not there, and no other file starts the jobs of Hard Eng".to_owned(),
+        ));
+    }
     let is_told = found.iter().any(|(name, _)| name == PROGRAM);
     if !is_told
         && is_changed(PROGRAM)

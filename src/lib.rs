@@ -90,6 +90,7 @@ mod foreign;
 pub mod forms;
 pub mod git;
 pub mod gitlab;
+mod gone_parts;
 pub mod graph;
 pub mod guard;
 pub mod guides;

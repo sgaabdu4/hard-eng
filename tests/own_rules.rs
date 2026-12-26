@@ -339,6 +339,72 @@ fn a_text_for_screen_readers_and_a_page_that_waits_with_its_content_are_free() -
 }
 
 #[test]
+fn a_loading_finding_names_the_shared_skeleton_part_of_its_package_and_no_other() -> Fine {
+    let repo = ready("own-loading-skeleton")?;
+    let screen =
+        "export const View = ({ rows }) => (isLoading ? <Dot /> : <List rows={rows} />);\n";
+    put(&repo, "packages/app-two/src/screens/View.jsx", screen)?;
+    let part = |name: &str| format!("const {name} = () => <div className=\"animate-pulse\" />;\n");
+    let shown = |name: &str| format!("export {}", part(name));
+    let others = [
+        (
+            "packages/app-two/src/screens/ASkeleton.jsx",
+            shown("ASkeleton"),
+        ),
+        (
+            "packages/app-two/src/components/ui/table.jsx",
+            part("BSkeleton"),
+        ),
+        (
+            "packages/app-two/src/components/ui/gap.jsx",
+            "export const SkeletonGap = 4;\n".to_owned(),
+        ),
+        (
+            "packages/app-two/src/components/ui/c.stories.jsx",
+            shown("CSkeleton"),
+        ),
+        (
+            "packages/app-one/src/components/ui/d.jsx",
+            shown("DSkeleton"),
+        ),
+        (
+            "packages/app-one/src/screens/Other.jsx",
+            "export {};\n".to_owned(),
+        ),
+    ];
+    for (file, text) in &others {
+        put(&repo, file, text)?;
+    }
+    let said = |repo: &Repo| -> Result<String, Box<dyn Error>> {
+        let ran = check(repo)?;
+        let mut lines = ran
+            .said
+            .lines()
+            .filter(|line| line.contains("ui-loading-states"));
+        Ok(lines.next().unwrap_or_default().to_owned())
+    };
+    let none = said(&repo)?;
+    assert!(none.contains("View.jsx:1"), "{none}");
+    assert!(!none.contains("This project has"), "{none}");
+    let shared = "packages/shared/src/components/ui/skeleton.jsx";
+    let listed = format!("{}\nexport {{ TableSkeleton }};\n", part("TableSkeleton"));
+    put(&repo, shared, listed)?;
+    let far = said(&repo)?;
+    assert!(
+        far.contains(&format!("This project has TableSkeleton in {shared}")),
+        "{far}"
+    );
+    let own = "packages/app-two/src/components/ui/long.jsx";
+    put(&repo, own, shown("LongerTableRowSkeleton"))?;
+    let near = said(&repo)?;
+    assert!(
+        near.contains(&format!("LongerTableRowSkeleton in {own}")),
+        "{near}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_clock_in_a_test_of_the_whole_product_and_a_wait_in_a_poll_are_free_and_others_are_not() -> Fine
 {
     let repo = ready("own-clock-wait")?;
