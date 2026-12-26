@@ -801,7 +801,13 @@ fn each_dart_package_gets_its_own_packages_on_the_base_commit() -> Fine {
     let log = fs::read_to_string(log)?;
     let mut lines: Vec<&str> = log.lines().collect();
     lines.sort_unstable();
-    assert_eq!(lines, ["foo pub get", "tree pub get --enforce-lockfile"]);
+    assert_eq!(
+        lines,
+        [
+            "foo pub get --no-example",
+            "tree pub get --no-example --enforce-lockfile"
+        ]
+    );
     Ok(())
 }
 
@@ -865,7 +871,7 @@ fn a_lock_file_that_does_not_fit_on_the_base_commit_stops_no_request() -> Fine {
     );
     assert_eq!(
         fs::read_to_string(log)?,
-        "tree pub get --enforce-lockfile\ntree pub get --no-example\nfoo pub get\n"
+        "tree pub get --no-example --enforce-lockfile\ntree pub get --no-example\nfoo pub get --no-example\n"
     );
     // The folder of the person gets no packages and no other lock file. The second package has none, also on the base.
     assert!(!world.root.join("packages/foo/pubspec.lock").exists());
