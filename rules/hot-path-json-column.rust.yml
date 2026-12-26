@@ -7,6 +7,7 @@ rule:
     - any:
         - regex: '(?i)\bjsonb\b'
           not: {regex: '(?i)(?:::|\breturns\b)\s*jsonb\b|\bas\s+jsonb\s*\)'}
+        - regex: '(?i)\bjsonb_path_(?:exists|match|query(?:_array|_first)?)\s*\(\s*[A-Za-z_][\w.]*\s*,'
         - regex: '->>|#>>'
           any:
             - not: {regex: '(?i)\bauth\s*\.\s*jwt\s*\(|\braw_(?:user|app)_meta_data\b'}

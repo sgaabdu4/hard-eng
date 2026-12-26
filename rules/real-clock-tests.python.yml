@@ -1,0 +1,82 @@
+id: real-clock-tests
+language: Python
+scope: test
+rule:
+  kind: call
+  has:
+    field: function
+    regex: '^(?:\w+\s*\.\s*)?(?:date\s*\.\s*today|datetime\s*\.\s*(?:now|utcnow|today))$'
+  inside:
+    # The first parent that does not only pass the value on.
+    stopBy:
+      not:
+        any:
+          - kind: attribute
+          - kind: call
+          - kind: parenthesized_expression
+          - kind: binary_operator
+          - kind: subscript
+          - kind: interpolation
+          - kind: string
+          - kind: argument_list
+            inside: {kind: call, has: {field: function, regex: '^(?:str|int|repr)$'}}
+    any:
+      - kind: comparison_operator
+        has: {regex: '^==$'}
+        inside:
+          kind: assert_statement
+          stopBy: end
+      - kind: argument_list
+        inside:
+          kind: call
+          has: {field: function, regex: '(?:^|\.)assertEqual$'}
+  not:
+    any:
+      # A time span or the time zone of a reading is no calendar date.
+      - inside:
+          stopBy: end
+          kind: attribute
+          regex: '\.\s*(?:days|seconds|microseconds|total_seconds|tzinfo)$'
+      - inside:
+          kind: module
+          stopBy: end
+          has:
+            stopBy: end
+            any:
+              - kind: identifier
+                regex: '^(?:freeze_time|freezegun|time_machine|freezer|libfaketime|faketime)$'
+              - kind: call
+                all:
+                  - has: {field: function, regex: '(?:^|\.)(?:patch|patch\.object|setattr)$'}
+                  - has: {field: arguments, regex: '\b(?:date|datetime)\b'}
+---
+bad:
+  - source: |-
+      assert row.day == date.today()
+      assert datetime.datetime.now().year == row.year
+    path: tests/test_row.py
+    lines: [1, 2]
+  - source: self.assertEqual(row.at, datetime.now(timezone.utc).date())
+    path: tests/test_row.py
+    lines: [1]
+good:
+  - source: assert row.day == date(2026, 1, 2)
+    path: tests/test_row.py
+near:
+  - source: |-
+      assert datetime.now() >= start
+      assert run(at=datetime.now()) == 1
+      assert row.day != date.today()
+      value = row.day == date.today()
+    path: tests/test_row.py
+  - source: |-
+      @freeze_time("2026-01-02")
+      def test_a():
+          assert row.day == date.today()
+    path: tests/test_row.py
+  - source: |-
+      mocker.patch("app.rows.datetime", Fixed)
+      assert row.at == datetime.now()
+    path: tests/test_row.py
+  - source: assert row.day == date.today()
+    path: app/rows.py

@@ -25,8 +25,11 @@ const DATA: [&str; 17] = [
     "pth",
 ];
 const MORE_DATA: [&str; 3] = ["realm", "safetensors", "symbols"];
+/// Private keys that have no ending, and settings of a shell that can hold them.
+const NAMES: [&[u8]; 5] = [b".envrc", b"id_dsa", b"id_ecdsa", b"id_ed25519", b"id_rsa"];
+/// What a database writes beside itself holds data too.
+const BESIDE: [&str; 3] = ["db-journal", "db-shm", "db-wal"];
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
-const TYPES: [&str; 3] = ["d.cts", "d.mts", "d.ts"];
 /// The files of one build are written close together.
 const ONE_BUILD: Duration = Duration::from_secs(10);
 
@@ -104,15 +107,40 @@ pub(crate) fn is_personal(path: &Path) -> bool {
     let is_data = DATA
         .iter()
         .chain(&MORE_DATA)
+        .chain(&BESIDE)
         .any(|one| end == one.as_bytes())
         || end.starts_with(b"sqlite")
-        || name.ends_with(b".sql.gz");
+        || name.ends_with(b".sql.gz")
+        || NAMES.contains(&name.as_slice());
     let is_recording = [b"mp4".as_slice(), b"mov"].contains(&end.as_slice())
         && !parts(path).any(|one| one == b"test-results" || one == b"playwright-report");
-    let mut below_next = parts(path).skip_while(|one| one != b".next");
-    let is_upload = below_next.next().is_some() && below_next.any(|one| one == b"uploads");
     let is_symbols = parts(path).any(|one| one.ends_with(b".dsym"));
-    is_env(&name) || is_data || is_recording || is_upload || is_symbols
+    is_env(&name) || is_data || is_recording || is_upload(path) || is_symbols
+}
+
+/// What a build of Next.js writes for one route.
+const ROUTE_ENDINGS: [&str; 6] = [".js", ".nft.json", ".ts", ".html", ".rsc", ".meta"];
+
+/// A file in an `uploads` folder of `.next`. A route with that name is output of the build, which
+/// lies below `server`, `static` or `types` and is known by its ending: a server can save the file
+/// of a person beside its own route.
+fn is_upload(path: &Path) -> bool {
+    let all: Vec<Vec<u8>> = parts(path).collect();
+    let is_next = |one: &Vec<u8>| one == b".next";
+    let (Some(first), Some(last)) = (all.iter().position(is_next), all.iter().rposition(is_next))
+    else {
+        return false;
+    };
+    let built = all[last + 1..].iter().find(|one| *one != b"dev");
+    let is_below = built
+        .is_some_and(|one| [b"server".as_slice(), b"static", b"types"].contains(&one.as_slice()));
+    let is_route = is_below
+        && all.last().is_some_and(|name| {
+            ROUTE_ENDINGS
+                .iter()
+                .any(|end| name.ends_with(end.as_bytes()))
+        });
+    !is_route && all[first + 1..].iter().any(|one| one == b"uploads")
 }
 
 fn is_script(path: &Path) -> bool {
@@ -120,18 +148,14 @@ fn is_script(path: &Path) -> bool {
     SCRIPTS.iter().any(|one| end == one.as_bytes())
 }
 
-/// A tool writes a type file, or a source map or a type file beside its script.
+/// A type file, and a script with one beside it, are written by a tool.
 fn is_built(path: &Path) -> bool {
     let name = path.file_name().map(lower).unwrap_or_default();
-    if TYPES
+    let types = ["d.ts", "d.mts", "d.cts"];
+    let is_types = types
         .iter()
-        .any(|end| name.ends_with(format!(".{end}").as_bytes()))
-    {
-        return true;
-    }
-    let mut map = path.as_os_str().to_owned();
-    map.push(".map");
-    Path::new(&map).is_file() || TYPES.iter().any(|end| path.with_extension(end).is_file())
+        .any(|end| name.ends_with(format!(".{end}").as_bytes()));
+    is_types || types.iter().any(|end| path.with_extension(end).is_file())
 }
 
 #[derive(Default)]

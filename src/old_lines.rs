@@ -6,12 +6,14 @@ use crate::git::{self, Change, TreeHasher};
 use crate::report::Location;
 use crate::work::{CheckError, TempFolder, io};
 use places::Places;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
+use std::rc::Rc;
 
 /// How many of the findings to name, so a person can look at them.
-const NAMED: usize = 3;
+pub(crate) const NAMED: usize = 3;
 
 /// A file, a line of it, a rule and what the finding says.
 type Key<'a> = (&'a str, u32, &'a str, &'a str);
@@ -38,17 +40,29 @@ fn counted<'a>(all: impl Iterator<Item = &'a Location>) -> BTreeMap<Key<'a>, usi
 /// The numbers of the old findings in `now`. One is old when the base commit has the same rule
 /// with the same words on that very line, at least as often. When it is not clear which line it
 /// was, each one that it can be must have it.
-fn weigh(now: &[Location], before: &[Location], was: &BTreeMap<String, Was>) -> BTreeSet<usize> {
+fn weigh<'a>(
+    now: &'a [Location],
+    before: &[Location],
+    was: &'a BTreeMap<String, Was>,
+) -> BTreeSet<usize> {
     let had = counted(before.iter());
     let have = counted(now.iter());
-    let is_old = |at: &Location| {
+    // Lines that share their places share the answer. The places stay, so no other gets their address.
+    let all_there = RefCell::new(HashMap::new());
+    let is_old = |at: &'a Location| {
         let line = at.line?;
         let (rule, said) = (at.rule.as_deref()?, at.message.as_deref()?);
         let count = have.get(&(at.file.as_str(), line, rule, said))?;
         let Was { file, places, .. } = was.get(&at.file)?;
         let old = places.of(line);
         let is_there = |old: &u32| had.get(&(file.as_str(), *old, rule, said)) >= Some(count);
-        Some(!old.is_empty() && old.iter().all(is_there))
+        let key = (Rc::as_ptr(&old), file.as_str(), rule, said, *count);
+        let mut all = all_there.borrow_mut();
+        let (_, answer) = all.entry(key).or_insert_with(|| {
+            let answer = !old.is_empty() && old.iter().all(is_there);
+            (old, answer)
+        });
+        Some(*answer)
     };
     let all = now.iter().enumerate();
     all.filter(|(_, at)| is_old(at) == Some(true))
@@ -145,11 +159,24 @@ impl Before {
         let Some(was) = self.was.get(file) else {
             return now.clone();
         };
-        let is_new = |line: &u32| {
+        let mut answers = HashMap::new();
+        let mut is_new = |line: &u32| {
             let old = was.places.of(*line);
-            old.is_empty() || !old.iter().all(|line| before.contains(line))
+            let (_, is_new) = answers.entry(Rc::as_ptr(&old)).or_insert_with(|| {
+                let is_new = old.is_empty() || !old.iter().all(|line| before.contains(line));
+                (old, is_new)
+            });
+            *is_new
         };
-        now.iter().copied().filter(is_new).collect()
+        now.iter().copied().filter(|line| is_new(line)).collect()
+    }
+
+    /// If this line of now and the next one stood one behind the other on the base commit too.
+    pub(crate) fn has_pair(&self, file: &str, line: u32) -> bool {
+        self.was.get(file).is_some_and(|was| {
+            let (one, next) = (was.places.of(line), was.places.of(line + 1));
+            !one.is_empty() && one.iter().map(|line| line + 1).eq(next.iter().copied())
+        })
     }
 
     /// The numbers of the old ones in `now`. `before` holds the findings of the tool in `folder`.
@@ -315,5 +342,59 @@ mod tests {
         let line = "a(b, b);\n";
         assert_eq!(old((line, &[at(1)]), (line, &[at(1)])).len(), 1);
         assert!(old((line, &[at(1)]), (line, &[at(1), at(1)])).is_empty());
+    }
+
+    #[test]
+    fn a_line_that_the_format_adds_is_a_place_and_no_line() {
+        let (lines, places) = git::other_lines("a\nb\nc\n", "a\nnew\nb\nc\n");
+        assert_eq!((lines, places), (BTreeSet::new(), BTreeSet::from([1])));
+    }
+
+    /// The repaired function keeps its first line, so the one with its old line is another one.
+    #[test]
+    fn a_line_that_stands_once_is_not_old_below_the_first_line_of_a_new_block() {
+        let block = |name: &str, line: &str| format!("function {name}() {{\n  {line}\n}}\n\n");
+        let was = block("size", "return value;");
+        let (repaired, new) = (
+            block("size", "return value.length;"),
+            block("width", "return value;"),
+        );
+        for (is, line) in [
+            (format!("{repaired}{new}"), 6),
+            (format!("{new}{repaired}"), 2),
+        ] {
+            assert!(old((&was, &[at(2)]), (&is, &[at(line)])).is_empty(), "{is}");
+        }
+        // A line of another indent above it begins no block that anybody knows.
+        let is = was.replace("  return", " size;\n  return");
+        assert_eq!(old((&was, &[at(2)]), (&is, &[at(3)])).len(), 1);
+        // The first line of the block changed, and no other block has it.
+        for name in ["sizes", "size"] {
+            let is = format!("start();\n{}", block(name, "return value;"));
+            assert_eq!(old((&was, &[at(2)]), (&is, &[at(3)])).len(), 1, "{is}");
+        }
+    }
+
+    /// Each finding once read each line, so this took minutes.
+    #[test]
+    fn a_long_file_of_few_texts_with_a_finding_on_each_line_is_judged_in_a_moment() {
+        const LINES: usize = 40_000;
+        let texts = ["a;", "b;", "c;"].into_iter().cycle();
+        let mut lines: Vec<&str> = texts.take(LINES).collect();
+        let base = lines.join("\n") + "\n";
+        let changed = [90, LINES - 90];
+        for index in changed {
+            if let Some(line) = lines.get_mut(index) {
+                *line = "z;";
+            }
+        }
+        let head = lines.join("\n") + "\n";
+        let all: Vec<Location> = (1..=LINES).map(at).collect();
+        let start = std::time::Instant::now();
+        let found = old((&base, &all), (&head, &all));
+        assert_eq!(found.len(), LINES - changed.len());
+        assert!(!changed.iter().any(|index| found.contains(index)));
+        let time = start.elapsed();
+        assert!(time < std::time::Duration::from_secs(20), "{time:?}");
     }
 }

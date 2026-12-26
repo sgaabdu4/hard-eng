@@ -435,10 +435,10 @@ pub(crate) fn visit(
     parser.set_language(&grammar).ok()?;
     let mut tree = parser.parse(source, None)?;
     if tree.root_node().has_error() {
-        let has_jsx = grammar.id_for_node_kind("jsx_text", true) != 0;
-        let bytes = source.as_bytes().to_vec();
-        tree = has_jsx
-            .then(|| test_calls::without_ands(&mut parser, bytes))
+        // Only the grammars of TypeScript have this node.
+        let is_script = grammar.id_for_node_kind("satisfies_expression", true) != 0;
+        tree = is_script
+            .then(|| test_calls::reread(&grammar, source))
             .flatten()?;
     }
     walk(tree.root_node(), &mut read)

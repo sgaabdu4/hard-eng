@@ -1,9 +1,11 @@
 use crate::built;
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
+use crate::fallow::{MOST_BRANCHES, MOST_COGNITIVE};
 use crate::own_rules;
 use crate::plan_run::Kept;
 use crate::prepared::Digests;
 use crate::regression::{self, Run, Side, State};
+use crate::risk::LIMIT;
 use crate::test_calls::Calls;
 use std::collections::BTreeSet;
 
@@ -99,6 +101,13 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
         ),
     };
     format!("{place} {what}")
+}
+
+/// The numbers that `check` and `verify` judge with, so the work can keep them from its start.
+pub(crate) fn limits() -> String {
+    format!(
+        "limits for JavaScript and TypeScript: A function that is new or became more complex, with more than {MOST_BRANCHES} branches or a cognitive complexity above {MOST_COGNITIVE}, does not pass hard-eng check. A function that the change writes or changes does not pass hard-eng verify when branches² × untested³ + branches reaches {LIMIT}, where untested is the part of its lines that no test runs."
+    )
 }
 
 pub(crate) fn missing(missing: &Missing) -> String {

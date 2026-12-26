@@ -1,0 +1,17 @@
+id: sentry-dsn-in-source
+language: python
+rule:
+  kind: string
+  regex: 'https?://[0-9a-f]{32}(?::[0-9a-f]{32})?@[\w.-]+(?::\d+)?/(?:[\w-]+/)*\d+'
+---
+bad:
+  - source: |-
+      DSN = "https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/2"
+      DSN = "https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/2"
+    lines: [1, 2]
+good:
+  - |-
+    DSN = "https://o1.ingest.sentry.io/2"
+near:
+  - |-
+    DSN = "https://user@example.com/2"

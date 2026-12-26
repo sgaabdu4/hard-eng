@@ -1,4 +1,6 @@
-use super::{Existing, InstallError, Target, failed, hosted_dart, read, refuse_no_folder};
+use super::{
+    Existing, InstallError, Target, changed_by, failed, hosted_dart, read, refuse_no_folder,
+};
 use crate::git::{self, GitError, shell_word, shown};
 use crate::jobs::WORKFLOW;
 use crate::pin::{Builds, builds};
@@ -168,6 +170,41 @@ pub(crate) fn without_execute_bit(root: &Path) -> Result<Option<String>, GitErro
     Ok((!has_bit).then(|| {
         format!("Git gets {PROGRAM} without its execute bit, so no other clone can start it. Next step: {step}, then commit it")
     }))
+}
+
+/// The files that the workflow is written from, so a change of one of them can leave it old.
+pub(crate) fn is_input(path: &str) -> bool {
+    const TOP_ONLY: [&str; 5] = [
+        project::FILE,
+        "package.json",
+        ".fvmrc",
+        ".fvm/fvm_config.json",
+        ".tool-versions",
+    ];
+    const IN_EACH_FOLDER: [&str; 7] = [
+        "pubspec.yaml",
+        "pubspec.lock",
+        "pubspec_overrides.yaml",
+        "pyproject.toml",
+        "requirements.txt",
+        "uv.lock",
+        "poetry.lock",
+    ];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    TOP_ONLY.contains(&path) || IN_EACH_FOLDER.contains(&name)
+}
+
+/// Whether a project with a lock file holds a workflow that install wrote.
+pub(crate) fn has_workflow(root: &Path) -> bool {
+    root.join(LOCK).is_file()
+        && fs::read_to_string(root.join(WORKFLOW)).is_ok_and(|text| text.starts_with(STAMP))
+}
+
+/// Why install cannot write the SDK steps of the workflow any more.
+pub(crate) fn unwritable(root: &Path) -> Option<String> {
+    let project = Project::optional(root).ok()?;
+    let place = root.canonicalize().ok()?;
+    hosted_dart::steps(&place, project.as_ref()).ok()?.err()
 }
 
 /// Each file of the pin that is not as install writes it, with the reason.
@@ -398,7 +435,7 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     let listed = git::tree_files(&place, ".").map_err(failed)?;
     let is_apple = crate::apple::has_code(&place, &listed.into_iter().collect());
     let steps = (steps.as_str(), is_apple.then_some(on_mac.as_str()));
-    let workflow = hosted_text(&base, steps, &scripts, has_screens);
+    let workflow = hosted_text(&pushed_branches(root, &base)?, steps, &scripts, has_screens);
     files.push(owned_workflow(root, &workflow)?);
     Ok((files, None))
 }
@@ -458,7 +495,7 @@ fn passed_on(variables: &[String]) -> String {
 
 /// `on_mac`: the steps that prepare the project on a Mac, when it has code for one.
 fn hosted_text(
-    base: &str,
+    branches: &str,
     (steps, on_mac): (&str, Option<&str>),
     scripts: &str,
     has_screens: bool,
@@ -488,7 +525,8 @@ fn hosted_text(
         .replace("@VERIFY_NEEDS@", needs)
         .replace("@SHARED_ENV@", shared)
         .replace(" @VERIFY_ENV@", env)
-        .replace("@BASE@", &serde_json::Value::from(base).to_string())
+        .replace("[@BASE@]", branches)
+        .replace("@BASE@", "${{ github.ref_name }}")
         .replace("@PACKAGES@", steps)
         .replace("@SCRIPTS@", scripts)
 }
@@ -497,24 +535,30 @@ fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {
     for folder in [".github", ".github/workflows"] {
         refuse_no_folder(root, folder)?;
     }
-    let first_line = stamp(body);
-    let text = format!("{first_line}\n{body}");
     let path = root.join(WORKFLOW);
     let old = read(&path, WORKFLOW)?;
-    if let Some(old) = &old {
-        let (first, rest) = old.text.split_once('\n').unwrap_or((&old.text, ""));
-        if first.trim_end() != stamp(rest) {
-            return Err(InstallError::new(
-                format!(
-                    "{WORKFLOW} is not the file that install wrote, or it was changed after that. The program trusts only a run of this file, so it holds the jobs of Hard Eng alone."
-                ),
-                format!(
-                    "name the commands that the project needs before the checks in `prepare` of {}, and move your own jobs to another file, such as with `git mv {WORKFLOW} {}`",
-                    project::FILE,
-                    shell_word(Path::new(".github/workflows/project.yml"))
-                ),
-            ));
-        }
+    let first_line = stamp(body);
+    let text = format!("{first_line}\n{body}");
+    if let Some(old) = &old
+        && is_changed(&old.text)
+    {
+        let error = InstallError::new(
+            format!(
+                "{WORKFLOW} is not the file that install wrote, or it was changed after that. The program trusts only a run of this file, so it holds the jobs of Hard Eng alone."
+            ),
+            format!(
+                "name the commands that the project needs before the checks in `prepare` of {}, and move your own jobs to another file, such as with `git mv {WORKFLOW} {}`",
+                project::FILE,
+                shell_word(Path::new(".github/workflows/project.yml"))
+            ),
+        );
+        return Err(changed_by::told(
+            root,
+            WORKFLOW,
+            &old.text,
+            &is_changed,
+            error,
+        ));
     }
     let new = old
         .as_ref()
@@ -526,6 +570,32 @@ fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {
         old,
         new,
     })
+}
+
+/// The branches whose pushes start the workflow: the one that work lands on, and the default branch, which releases go to.
+fn pushed_branches(root: &Path, base: &str) -> Result<String, InstallError> {
+    let default = git::origin_default(root).map_err(failed)?;
+    let old = read(&root.join(WORKFLOW), WORKFLOW)?;
+    let kept = || released(&old.as_ref()?.text, base);
+    let mut branches = vec![base.to_owned()];
+    branches.extend(default.filter(|branch| branch != base).or_else(kept));
+    let branches = serde_json::Value::from(branches).to_string();
+    Ok(branches.replace("\",\"", "\", \""))
+}
+
+/// The second branch of the push trigger that install wrote. A clone can know no default branch, or an old one.
+fn released(workflow: &str, base: &str) -> Option<String> {
+    let said: serde_json::Value = yaml_serde::from_str(workflow).ok()?;
+    match said.pointer("/on/push/branches")?.as_array()?.as_slice() {
+        [first, second] if first == base => second.as_str().map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// Whether the workflow says another thing than its first line was written for.
+fn is_changed(text: &str) -> bool {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    first.trim_end() != stamp(rest)
 }
 
 const STAMP: &str = "# Written by `hard-eng install`, sha256:";

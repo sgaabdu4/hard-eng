@@ -1,3 +1,4 @@
+use super::before::old_texts;
 use super::{Files, Run, text_of};
 use crate::git;
 use crate::report::Location;
@@ -154,16 +155,20 @@ pub(super) fn added_in_shell(run: &Run<'_>, files: &Files) -> Result<Vec<Locatio
 
 /// A line that came with its file from another path is old.
 fn not_moved(run: &Run<'_>, mut found: Vec<Location>) -> Result<Vec<Location>, CheckError> {
-    if found.is_empty() || !run.changes.iter().any(|change| change.deleted) {
+    if found.is_empty() {
         return Ok(found);
     }
+    let texts = old_texts(run)?;
     let files: BTreeSet<&str> = found.iter().map(|one| one.file.as_str()).collect();
-    let moved = git::renamed(run.root, run.base, run.tree, &files)?;
-    let own: BTreeMap<String, BTreeSet<u32>> = moved
+    let own: BTreeMap<String, BTreeSet<u32>> = files
         .into_iter()
-        .filter_map(|(file, (_, before))| {
-            let text = text_of(run.root, &file)?;
-            Some((file, git::inserted_lines(&before?, &text)))
+        .filter_map(|file| {
+            let (_, before) = texts.moved.get(file)?;
+            let text = text_of(run.root, file)?;
+            Some((
+                file.to_owned(),
+                git::inserted_lines(before.as_ref()?, &text),
+            ))
         })
         .collect();
     found.retain(|one| {

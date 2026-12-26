@@ -1,4 +1,4 @@
-//! The changed helper files of browser tests. No job starts a browser test, so no report can show a line of such a file.
+//! The changed files of test folders of which no report can show a line: helpers of browser tests, which no job starts, and scripts that a test starts with Node.
 
 use crate::graph::{
     self, dependencies, join, literal, local, relative, script_grammar, script_spec,
@@ -24,27 +24,35 @@ const FOLDERS: [&str; 9] = [
 /// In these folders the name of a folder is an address of the app.
 const ROUTES: [&str; 4] = ["app", "pages", "routes", "api"];
 const PAGES: [&str; 5] = [".vue", ".svelte", ".astro", ".html", ".mdx"];
+/// Behind these words of a command stands a file that is loaded before the tests.
+const LOADS: [&str; 4] = ["--preload", "--require", "--import", "-r"];
 /// The fields of a manifest that hand a file to the users of the package.
 const HANDED_OUT: [&str; 6] = ["main", "module", "browser", "exports", "imports", "bin"];
 
-/// The files of `changed` in a test folder that a browser test loads and no code of the product.
-pub(crate) fn found(loaded: &Loaded, changed: &BTreeSet<String>) -> BTreeSet<String> {
+/// The files of `changed` in a test folder that no code of the product uses: first those that a browser test loads, then those that a test starts by their path.
+pub(crate) fn found(loaded: &Loaded, changed: &BTreeSet<String>) -> [BTreeSet<String>; 2] {
     let wanted: Vec<&String> = changed
         .iter()
         .filter(|file| is_in_test_folder(loaded, file))
         .collect();
-    if wanted.is_empty() || !loaded.names_playwright() {
-        return BTreeSet::new();
+    let mut found = [BTreeSet::new(), BTreeSet::new()];
+    if wanted.is_empty() {
+        return found;
     }
     let users = Users::new(loaded);
-    wanted
-        .into_iter()
-        .filter(|file| {
-            let seen = users.only_tests(file);
-            seen.is_some_and(|seen| users.has_browser_test(&seen))
-        })
-        .cloned()
-        .collect()
+    let [helpers, started] = &mut found;
+    for file in wanted {
+        let Some(seen) = users.only_tests(file) else {
+            continue;
+        };
+        if loaded.names_playwright() && users.has_browser_test(&seen) {
+            helpers.insert(file.clone());
+        } else if !seen.iter().any(|one| is_test_file(one)) && users.is_named(&seen) {
+            // A test that imports the file puts its lines into the report.
+            started.insert(file.clone());
+        }
+    }
+    found
 }
 
 /// `files` without those in a test folder that no code of the product uses. A package whose own folder has the name of one is
@@ -134,6 +142,10 @@ struct Users<'a> {
     pages: Vec<String>,
     /// The folder of each manifest with the fields that hand files out.
     manifests: Vec<(&'a str, String)>,
+    /// The folder of each manifest with each of its test scripts.
+    test_scripts: Vec<(&'a str, String)>,
+    /// The paths that tests and test scripts name, read one time and only when a script asks.
+    named: OnceCell<BTreeSet<String>>,
 }
 
 impl<'a> Users<'a> {
@@ -147,6 +159,8 @@ impl<'a> Users<'a> {
             own: BTreeSet::new(),
             pages: Vec::new(),
             manifests: Vec::new(),
+            test_scripts: Vec::new(),
+            named: OnceCell::new(),
         };
         for file in loaded
             .listed
@@ -162,8 +176,12 @@ impl<'a> Users<'a> {
             } else if PAGES.iter().any(|end| file.ends_with(end)) {
                 users.pages.extend(loaded.text(file));
             } else if let Some(dir) = file.strip_suffix("package.json") {
-                let fields = loaded.text(file).and_then(|text| handed_out(&text));
-                users.manifests.extend(fields.map(|fields| (dir, fields)));
+                let text = loaded.text(file).unwrap_or_default();
+                users
+                    .manifests
+                    .extend(handed_out(&text).map(|fields| (dir, fields)));
+                let scripts = test_scripts(&text).into_iter();
+                users.test_scripts.extend(scripts.map(|one| (dir, one)));
             }
         }
         for dir in &loaded.head_packages {
@@ -201,6 +219,45 @@ impl<'a> Users<'a> {
             }
         }
         Some(seen)
+    }
+
+    /// Whether a test or a test script names one of these files by its path, as it does to start it.
+    fn is_named(&self, files: &BTreeSet<String>) -> bool {
+        let named = self.named.get_or_init(|| self.named_paths());
+        !files.is_disjoint(named)
+    }
+
+    fn named_paths(&self) -> BTreeSet<String> {
+        let mut found = BTreeSet::new();
+        for (file, script) in self.scripts.iter().filter(|(file, _)| is_test_file(file)) {
+            let packages = self.loaded.head_packages.iter();
+            let package = graph::owner(packages, file).map_or("", String::as_str);
+            let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+            graph::visit(&script.text, script_grammar(file), |node| {
+                if matches!(node.kind(), "string" | "template_string") {
+                    for word in words(script.text.get(node.byte_range())?) {
+                        let from = [
+                            Some(""),
+                            Some(package),
+                            word.starts_with('.').then_some(folder),
+                        ];
+                        let paths = from.into_iter().flatten();
+                        found.extend(paths.filter_map(|dir| local(Path::new(dir), word)));
+                    }
+                }
+                Some(())
+            });
+        }
+        for (dir, command) in &self.test_scripts {
+            let mut before = "";
+            found.extend(words(command).filter_map(|word| {
+                let flag = std::mem::replace(&mut before, word);
+                // The runner loads such a file itself, so its lines can be in the report.
+                let path = (!LOADS.contains(&flag)).then(|| local(Path::new(dir), word));
+                path.flatten()
+            }));
+        }
+        found
     }
 
     fn has_browser_test(&self, files: &BTreeSet<String>) -> bool {
@@ -328,4 +385,20 @@ fn handed_out(manifest: &str) -> Option<String> {
     let fields = HANDED_OUT.iter().filter_map(|field| manifest.get(field));
     let fields: Vec<String> = fields.map(ToString::to_string).collect();
     (!fields.is_empty()).then(|| fields.join(" "))
+}
+
+/// The parts of a command or of a text that can be a path.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| c.is_whitespace() || "\"'`(){}=,;&|<>".contains(c))
+        .map(|word| word.trim_start_matches('/'))
+        .filter(|word| !word.is_empty())
+}
+
+fn test_scripts(manifest: &str) -> Vec<String> {
+    let manifest: Value = serde_json::from_str(manifest).unwrap_or_default();
+    let scripts = manifest["scripts"].as_object().into_iter().flatten();
+    scripts
+        .filter(|(name, _)| name.starts_with("test"))
+        .filter_map(|(_, command)| command.as_str().map(str::to_owned))
+        .collect()
 }

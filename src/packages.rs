@@ -10,6 +10,7 @@ use crate::tools::sha256_hex;
 use crate::work;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
@@ -1034,6 +1035,10 @@ pub struct Young {
     pub published: String,
     pub age: u64,
     pub required: u64,
+    /// How long until the version is old enough.
+    pub wait: u64,
+    /// Packages with the same version that are too young as well.
+    pub others: BTreeSet<String>,
 }
 
 impl fmt::Display for Young {
@@ -1044,11 +1049,84 @@ impl fmt::Display for Young {
             published,
             age,
             required,
+            wait,
+            others: _,
         } = self;
         write!(
             out,
-            "{package}@{version}: published {published}, {age} seconds ago; the check asks for {required}"
+            "{package}@{version}{}: published {published}, {} ago; the check asks for {}. Next step: wait {}, or take an older version.",
+            self.also(),
+            span(*age),
+            span(*required),
+            span(rounded_up(*wait)),
         )
+    }
+}
+
+impl Young {
+    fn also(&self) -> String {
+        if self.others.is_empty() {
+            return String::new();
+        }
+        let names: Vec<&str> = self.others.iter().map(String::as_str).collect();
+        format!(" (also {})", names.join(", "))
+    }
+
+    /// The parts of one package for each platform come out together with one version. They are one
+    /// finding, and the newest of them says how long to wait.
+    pub(crate) fn joined(all: Vec<Self>) -> Vec<Self> {
+        let mut groups: BTreeMap<(String, String, u64), Self> = BTreeMap::new();
+        for one in all {
+            let key = (
+                family(&one.package).to_owned(),
+                one.version.clone(),
+                one.required,
+            );
+            match groups.entry(key) {
+                Entry::Vacant(place) => {
+                    place.insert(one);
+                }
+                Entry::Occupied(mut place) => {
+                    let first = place.get_mut();
+                    if one.age < first.age {
+                        (first.age, first.published) = (one.age, one.published);
+                        first.wait = one.wait;
+                    }
+                    first.others.insert(one.package);
+                }
+            }
+        }
+        groups.into_values().collect()
+    }
+}
+
+/// The scope of a package, or the first word of its name: `esbuild` and `@esbuild/linux-x64` are one family.
+fn family(package: &str) -> &str {
+    let name = package.strip_prefix('@').unwrap_or(package);
+    name.split(['/', '-']).next().unwrap_or(name)
+}
+
+const MINUTE: u64 = 60;
+const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+
+/// Who waits as long as the text says must not come back too early.
+fn rounded_up(seconds: u64) -> u64 {
+    let unit = if seconds < HOUR { MINUTE } else { HOUR };
+    seconds.div_ceil(unit) * unit
+}
+
+fn span(seconds: u64) -> String {
+    let count = |many: u64, unit: &str| {
+        let end = if many == 1 { "" } else { "s" };
+        format!("{many} {unit}{end}")
+    };
+    let (days, hours) = (seconds / DAY, seconds % DAY / HOUR);
+    match (days, hours) {
+        (0, 0) => count(seconds / MINUTE, "minute"),
+        (0, _) => count(hours, "hour"),
+        (_, 0) => count(days, "day"),
+        _ => format!("{} and {}", count(days, "day"), count(hours, "hour")),
     }
 }
 
@@ -1119,13 +1197,17 @@ pub(crate) fn judge_age(
 ) -> Result<Option<Young>, String> {
     let at = unix_seconds(published).ok_or_else(|| no_time(package))?;
     let now = seconds(now)?;
-    let age = u64::try_from(at).map_or(now, |at| now.saturating_sub(at));
+    let at = u64::try_from(at).unwrap_or(0);
+    let age = now.saturating_sub(at);
+    let wait = (at + required).saturating_sub(now);
     Ok((age < required).then(|| Young {
         package: package.name.clone(),
         version: package.version.clone(),
         published: published.to_owned(),
         age,
         required,
+        wait,
+        others: BTreeSet::new(),
     }))
 }
 
