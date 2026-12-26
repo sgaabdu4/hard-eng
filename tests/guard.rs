@@ -779,6 +779,157 @@ fn a_read_or_a_text_about_a_merge_passes() -> Tested {
 }
 
 #[test]
+fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
+    let mut rows = all(
+        &[
+            "gh repo delete a/b --yes",
+            "gh repo archive a/b --yes",
+            "gh repo rename new --yes",
+            "gh -R a/b repo delete --yes",
+            "gh repo edit a/b --visibility public --accept-visibility-change-consequences",
+            "gh repo edit a/b --visibility=public",
+            "gh repo edit a/b --description x --visibility private",
+            "glab repo delete a/b",
+            "glab repo transfer a/b --target-namespace c",
+            "glab repo update a/b --archive",
+            "for r in a b; do gh repo delete x/$r --yes; done",
+            "gh api -X DELETE repos/a/b",
+            "gh api -X DELETE /repos/a/b",
+            "gh api -X DELETE \"repos/$REPO\"",
+            "gh api -X DELETE \"repos/a/$REPO\"",
+            "gh api -X DELETE repos/{owner}/{repo}",
+            "gh api -X DELETE repositories/7",
+            "gh api -X \"$METHOD\" repos/a/b",
+            "gh api -X DELETE https://api.github.com/repos/a/b",
+            "gh api --method delete repos/a/b/issues/..",
+            "gh api -X PATCH repos/a/b -F private=false",
+            "gh api -X PATCH repos/a/b -f visibility=public",
+            "gh api -X PATCH repos/a/b -F archived=true",
+            "gh api -X PATCH repos/a/b --input body.json",
+            "gh api -X PATCH repos/a/b --input - <<'EOF'\n{\"description\": \"x\", \"private\": false}\nEOF",
+            "gh api -X PATCH repos/a/b -f \"$FIELD=x\"",
+            "glab api -X DELETE projects/7",
+            "glab api -X DELETE projects/a%2Fb",
+            "glab api -X PUT projects/7 -f visibility=public",
+            "glab api -X PUT 'projects/7?visibility=public'",
+            "gh api graphql -f query='mutation { archiveRepository(input: {repositoryId: \"x\"}) { clientMutationId } }'",
+        ],
+        Some("a whole repository"),
+    );
+    rows.extend(all(
+        &[
+            "gh api -X POST repos/a/b/actions/runs/9/approve",
+            "gh api --method POST \"repos/$REPO/actions/runs/$RUN/approve\"",
+            "gh api -X POST repos/a/b/actions/runs/9/pending_deployments -f state=approved",
+            "gh api repos/a/b/actions/runs/9/pending_deployments --input body.json",
+            "gh api -X POST repos/a/b/actions/runs/9/deployment_protection_rule -f state=approved",
+            "gh api graphql -f query='mutation { approveDeployments(input: {}) { clientMutationId } }'",
+            "glab api -X POST projects/7/deployments/3/approval -f status=approved",
+            "glab api -X POST projects/7/jobs/5/play",
+            "glab api graphql -f query='mutation { jobPlay(input: {id: \"x\"}) { errors } }'",
+        ],
+        Some("waits for a person"),
+    ));
+    rows.extend(all(
+        &[
+            "gh api -X POST repos/a/b/transfer -f new_owner=c",
+            "gh api -X DELETE repos/a/b/environments/site-test",
+            "gh api -X DELETE repos/a/b/actions/secrets/KEY",
+            "gh api -X PUT repos/a/b/actions/secrets/KEY -f encrypted_value=x",
+            "gh api -X DELETE repos/a/b/releases/5",
+            "gh api -X PUT repos/a/b/collaborators/c",
+            "gh api -X POST repos/a/b/keys -f key=x",
+            "gh api -X POST repos/a/b/hooks -f name=web",
+            "gh api -X DELETE \"repos/a/b/$WHAT\"",
+            "gh api -X DELETE orgs/a",
+            "gh api -X DELETE user/packages/npm/x",
+            "gh api -X DELETE repos/a/b/issues",
+            "glab api -X POST projects/7/archive",
+            "glab api -X PUT projects/7/transfer -f namespace=c",
+            "glab api -X DELETE projects/7/jobs/5/artifacts",
+            "glab api -X POST projects/7/variables -f key=KEY -f value=x",
+            "glab api -X DELETE groups/7/projects/3",
+        ],
+        Some("not one of the plain writes"),
+    ));
+    rows.extend(all(
+        &["gh repo \"$DO\" a/b --yes", "gh repo \"$x\""],
+        Some("the gh subcommand"),
+    ));
+    rows.push(("gh api -X DELETE repos/$O/$R", Some("a whole repository")));
+    rows.push((
+        "gh api -X DELETE repos/$O/$R/environments/$E",
+        Some("not one of the plain writes"),
+    ));
+    judge("whole-repository", &rows)
+}
+
+#[test]
+fn a_plain_write_to_the_host_passes() -> Tested {
+    let rows = all(
+        &[
+            "gh repo view a/b --json visibility",
+            "gh repo clone a/b",
+            "gh repo create a/b --private",
+            "gh repo fork a/b",
+            "gh repo delete --help",
+            "gh repo edit a/b --description 'gh repo delete' -h https://example.com --add-topic x",
+            "gh repo edit a/b --delete-branch-on-merge --enable-auto-merge=false",
+            "gh repo deploy-key list",
+            "gh project item-add 1 --owner a --url u",
+            "glab repo archive a/b",
+            "glab repo view a/b",
+            "gh api repos/a/b",
+            "gh api -X GET repos/a/b -f x=1",
+            "gh api repos/a/b/actions/runs/9/pending_deployments",
+            "gh api repos/a/b/environments/site-test",
+            "gh api -X PATCH repos/a/b -f description=\"$TEXT\" -F delete_branch_on_merge=true",
+            "gh api -X PATCH repos/a/b --input - <<'EOF'\n{\"description\": \"private\"}\nEOF",
+            "gh api -X POST repos/a/b/issues -f title=x --input body.json",
+            "gh api -X POST repos/a/b/issues/5/comments -F body=@reply.md",
+            "gh api -X POST \"repos/$REPO/issues/$N/comments\" -f body=x",
+            "gh api -X POST \"$BASE/issues/$N/comments\" -f body=x",
+            "gh api -X DELETE repos/a/b/issues/5/labels/x",
+            "gh api -X DELETE repos/a/b/issues/comments/7",
+            "gh api -X PATCH repos/a/b/issues/comments/7 -f body=x",
+            "gh api repos/a/b/pulls -f title=x -f head=y -f base=main -F body=@reply.md",
+            "gh api -X POST repos/a/b/pulls/5/comments/7/replies -f body=x",
+            "gh api -X POST repos/a/b/pulls/5/reviews -f event=COMMENT -f body=x",
+            "gh api -X POST repos/a/b/pulls/5/requested_reviewers -f 'reviewers[]=c'",
+            "gh api -X PUT repos/a/b/pulls/5/update-branch",
+            "gh api -X POST repos/a/b/pulls/5/ccr/ready_for_review",
+            "gh api -X POST repos/a/b/actions/runs/9/rerun-failed-jobs",
+            "gh api -X POST repos/a/b/actions/runs/9/cancel",
+            "gh api -X POST repos/a/b/actions/jobs/9/rerun",
+            "gh api -X POST repos/a/b/actions/workflows/ci.yml/dispatches -f ref=main",
+            "gh api -X POST repos/a/b/dispatches -f event_type=x",
+            "gh api -X DELETE repos/a/b/actions/caches/7",
+            "gh api -X POST repos/a/b/git/refs -f ref=refs/heads/x -f sha=y",
+            "gh api -X POST repos/a/b/git/trees --input tree.json",
+            "gh api -X DELETE repos/a/b/git/refs/heads/fix/list",
+            "gh api -X POST repos/a/b/releases -f tag_name=v1",
+            "gh api -X PATCH repos/a/b/releases/5 -F draft=false",
+            "gh api -X POST repos/a/b/labels -f name=x",
+            "gh api --method POST repos/a/b/stacks/3/unstack",
+            "gh api -X PUT repos/a/b/topics -f 'names[]=x'",
+            "gh api user/repos -f name=x -F private=true",
+            "gh api -X PATCH notifications/threads/5",
+            "gh api -X POST https://api.github.com/repos/a/b/issues -f title=x",
+            "gh api -X POST https://git.example.com/api/v3/repos/a/b/issues -f title=x",
+            "gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: \"x\"}) { thread { id } } }'",
+            "glab api -X POST projects/7/issues -f title=x",
+            "glab api -X POST projects/a%2Fb/merge_requests/5/notes -f body=x",
+            "glab api -X POST projects/7/pipelines/5/retry",
+            "glab api -X POST projects/7/jobs/5/retry",
+            "glab api -X POST projects/7/pipeline -f ref=main",
+            "glab api -X PUT projects/7 -F remove_source_branch_after_merge=true",
+        ],
+        None,
+    );
+    judge("plain-write", &rows)
+}
+
+#[test]
 fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
     let mut rows = all(
         &[
@@ -1035,7 +1186,6 @@ fn a_host_api_write_to_a_branch_is_judged_as_a_push() -> Tested {
             "gh repo sync --force --branch feature",
             "gh repo view a/b --branch main",
             "gh repo clone a/b -- --force",
-            "gh repo \"$x\"",
         ],
         None,
     ));

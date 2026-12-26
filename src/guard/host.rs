@@ -2,10 +2,11 @@ use super::Refusal;
 use super::deploy::names_production;
 use super::git::destination;
 use super::options::{Argument, Form, is_off, is_on, scan};
+use super::plain_write;
 use super::shell::{RUN_TIME, Word};
 use crate::deploy_start::is_deploy_name;
 
-const BEFORE: Form = Form {
+pub(super) const BEFORE: Form = Form {
     values: "R",
     attached: "",
     long: &["repo", "hostname", "group"],
@@ -133,8 +134,8 @@ pub(super) fn judge(
     if first.text == "api" {
         return api(program, rest, input, base);
     }
-    if first.text == "repo" {
-        return sync(rest, base);
+    if ["repo", "project"].contains(&&*first.text) && (program, &*first.text) != ("gh", "project") {
+        return sync(rest, base).or_else(|| plain_write::repo(program, rest));
     }
     if first.text != group && (program, &*first.text) != ("gh", "workflow") {
         return None;
@@ -293,7 +294,7 @@ fn sync(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
     None
 }
 
-fn group_name(program: &str) -> &'static str {
+pub(super) fn group_name(program: &str) -> &'static str {
     match program {
         "gh" => "the gh subcommand",
         _ => "the glab subcommand",
@@ -504,7 +505,14 @@ fn api(
     let rules = parts.contains(&"rulesets")
         || parts.contains(&"protected_branches")
         || pair("branches", "protection");
-    rules.then(rule_refusal)
+    if rules {
+        return Some(rule_refusal());
+    }
+    let given: Vec<&Word> = texts.into_iter().filter(|word| word.text != "-").collect();
+    let query = path.text.split_once('?').map_or("", |(_, query)| query);
+    let names = plain_write::field_names(&given, query);
+    let names = names.filter(|names| !from_input || !names.is_empty());
+    plain_write::judge(program, &path.text, method, names.as_deref())
 }
 
 /// Fields that switch the workflows on for each action, or give their token fewer rights. A name or a value that is not here is refused.
@@ -567,7 +575,7 @@ fn project_refusal(path: &str, texts: &[&Word]) -> Option<Refusal> {
     (sets(&merge_rules, &on) || sets(&skipped, &["false", "0"])).then(rule_refusal)
 }
 
-fn shown(path: &str) -> String {
+pub(super) fn shown(path: &str) -> String {
     path.replace(RUN_TIME, "<…>")
 }
 
@@ -692,6 +700,10 @@ fn graphql(program: &str, texts: &[&Word]) -> Option<Refusal> {
             .any(|name| calls(&name))
         {
             return Some(rule_refusal());
+        }
+        let refusal = plain_write::mutation(program, |name| names.contains(&name) && calls(&&name));
+        if refusal.is_some() {
+            return refusal;
         }
     }
     None
