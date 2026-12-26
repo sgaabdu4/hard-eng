@@ -1,5 +1,6 @@
 //! A page of a Next, SvelteKit or Astro app uses a template of the library, itself or through its layout.
 
+use crate::design_carriers::carriers;
 use crate::design_imports::{ALL, Module, Target, Tree, folders_of, join};
 use crate::design_parts::{self as parts, ending};
 use crate::verify::is_test_file;
@@ -333,8 +334,12 @@ pub(crate) fn templates(folders: &[String], files: &[(String, Option<String>)]) 
             above.any(|part| names.contains(&part))
         };
         let is_templates = in_folder(&["templates", "template"]);
+        let carriers = carriers(file, text.as_deref().unwrap_or_default());
         for part in read.parts.into_iter().filter(|part| part.is_declared) {
             let name = part.name;
+            if carriers.contains(&name) {
+                continue;
+            }
             let ends = |words: &[&str]| words.iter().any(|word| name.ends_with(word));
             let is_frame = is_templates
                 || name == "Page"
@@ -405,6 +410,7 @@ pub(crate) struct Walker<'a> {
     pub tree: Tree<'a>,
     by_file: BTreeMap<String, BTreeSet<String>>,
     modules: BTreeMap<String, Rc<Module>>,
+    carriers: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Default)]
@@ -428,6 +434,7 @@ impl<'a> Walker<'a> {
             tree,
             by_file,
             modules: BTreeMap::new(),
+            carriers: BTreeMap::new(),
         }
     }
 
@@ -436,7 +443,11 @@ impl<'a> Walker<'a> {
             return Rc::clone(found);
         }
         let module = match (self.tree.read)(file) {
-            Some(source) => Module::read(file, &source),
+            Some(source) => {
+                self.carriers
+                    .insert(file.to_owned(), carriers(file, &source));
+                Module::read(file, &source)
+            }
             None => Module {
                 unread: Some("a file that is no regular text file".into()),
                 ..Module::default()
@@ -486,6 +497,14 @@ impl<'a> Walker<'a> {
             return;
         }
         let module = self.module(file);
+        // Its error view is a template too, but no page stands in that one.
+        if self
+            .carriers
+            .get(file)
+            .is_some_and(|all| all.contains(name))
+        {
+            return;
+        }
         if name != ALL && !module.declared.contains(name) {
             let steps: Vec<_> = module.handed.iter().filter(|step| step.0 == name).collect();
             if !steps.is_empty() {
