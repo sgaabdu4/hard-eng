@@ -138,13 +138,31 @@ fn is_any_function(node: Node<'_>) -> bool {
     }
 }
 
+/// `all.map<bool>` as `all.map`. A `<` further to the front belongs to another call.
+fn without_types(said: &str) -> &str {
+    let mut open = 0_usize;
+    for (at, letter) in said.char_indices().rev() {
+        match letter {
+            '>' => open += 1,
+            '<' => open = open.saturating_sub(1),
+            _ => {}
+        }
+        if open == 0 {
+            return if letter == '<' {
+                said.get(..at).unwrap_or(said)
+            } else {
+                said
+            };
+        }
+    }
+    said
+}
+
 /// `list.map(...)` and `map(..., list)`, seen from the arguments.
 fn is_for_each(code: Code<'_>, call: Node<'_>, arguments: Node<'_>) -> bool {
     field(call, "arguments") == Some(arguments)
         && field(call, "function").is_some_and(|called| {
-            let said = code.said(called);
-            let bare = said.split('<').next().unwrap_or(said);
-            let word = bare.rsplit(['.', '?']).next();
+            let word = without_types(code.said(called)).rsplit(['.', '?']).next();
             word.is_some_and(|word| EACH.contains(&word))
         })
 }
