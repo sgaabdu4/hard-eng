@@ -3,7 +3,7 @@ mod scratch;
 
 use hard_eng::cli::usages;
 use hard_eng::guard::{self, Place};
-use hard_eng::guides::GUIDES;
+use hard_eng::guides::{GUIDES, PAGES};
 use hard_eng::install::marked_block;
 use hard_eng::web_guide::{maker_topics, text};
 use hard_eng::work::tool_command;
@@ -83,9 +83,31 @@ fn each_file_of_the_folder_is_a_guide_with_a_limit() -> Tested {
     Ok(())
 }
 
+#[test]
+fn each_page_of_the_set_up_is_listed_and_printed_as_it_is() -> Tested {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("text/pages");
+    let mut files: BTreeSet<OsString> = BTreeSet::new();
+    for file in fs::read_dir(folder)? {
+        files.insert(file?.file_name());
+    }
+    let named: BTreeSet<OsString> = PAGES
+        .iter()
+        .map(|page| format!("{}.md", page.name).into())
+        .collect();
+    assert_eq!(files, named);
+    let list = passed(read(&[], Path::new("."))?)?;
+    for page in PAGES {
+        assert!(GUIDES.iter().all(|guide| guide.name != page.name));
+        assert!(list.contains(&format!("- {}: {}.", page.name, page.about)));
+        assert_eq!(passed(read(&[page.name], Path::new("/"))?)?, page.text);
+    }
+    Ok(())
+}
+
 /// Every text for agents that is part of the program.
 fn texts() -> Vec<(&'static str, String)> {
     let mut all: Vec<_> = GUIDES.iter().map(|g| (g.name, g.text.to_owned())).collect();
+    all.extend(PAGES.iter().map(|page| (page.name, page.text.to_owned())));
     all.push(("block", marked_block()));
     all
 }
