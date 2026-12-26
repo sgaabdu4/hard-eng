@@ -795,6 +795,9 @@ fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
             "gh api -X POST repos/a/b -H 'X-HTTP-Method-Override: DELETE'",
             "gh api repos/a/b -H 'x-http-method-override:DELETE'",
             "gh api -X POST repos/a/b",
+            "gh api -X DELETE repos/a/b -H 'X-HTTP-Method-Override: GET'",
+            "gh api -X GET repos/a/b -H 'X-HTTP-Method-Override: GET' -H 'X-HTTP-Method-Override: DELETE'",
+            "gh api graphql -f query='mutation { createRepository(input: {name: \"x\", visibility: PRIVATE}) { id } archiveRepository(input: {repositoryId: \"x\"}) { id } }'",
             "gh api -X PUT repos/a/b",
             "glab repo delete a/b",
             "glab repo transfer a/b --target-namespace c",
@@ -844,6 +847,14 @@ fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
     rows.extend(all(
         &[
             "gh api -X POST repos/a/b/transfer -f new_owner=c",
+            "gh api -X PUT repos/a/b/collaborators/c -H 'X-HTTP-Method-Override: GET'",
+            "gh api -X PUT repos/a/b/pulls/5/reviews/3/dismissals -f message=x",
+            "gh api -X POST repos/a/b/environments/production/variables -f name=x -f value=y",
+            "gh api -X PATCH repos/a/b/check-suites/preferences --input body.json",
+            "gh api graphql -f query='mutation { updateEnvironment(input: {environmentId: \"x\", reviewers: []}) { clientMutationId } }'",
+            "gh api graphql -f query='mutation { createDeployment(input: {}) { clientMutationId } }'",
+            "glab api -X DELETE projects/7/merge_requests/5/approval_rules/3",
+            "glab api -X POST projects/7/merge_requests/5/approvals -f approvals_required=0",
             "glab api graphql -f query='mutation { environmentStop(input: {id: \"x\"}) { errors } }'",
             "gh api -X DELETE repos/a/b/environments/site-test",
             "gh api -X PUT repos/a/b/environments/site-test",
@@ -869,6 +880,7 @@ fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
         &[
             "gh repo create a --public --source=. --push",
             "gh repo create a --public=\"$P\"",
+            "gh repo create a $VIS",
             "gh api user/repos -f name=x -F private=false",
             "gh api user/repos -f name=x",
             "gh api -X POST orgs/a/repos -f name=x -f visibility=public",
@@ -896,6 +908,28 @@ fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
     ));
     rows.push(("gh api -X DELETE repos/$O/$R", Some("a whole repository")));
     rows.push((
+        "gh api -X POST repos/a/b/branches/main/rename -f new_name=x",
+        Some("deletes the base branch"),
+    ));
+    rows.push((
+        "gh api -X DELETE repos/a/b/git/refs/heads/main -H 'X-HTTP-Method-Override: GET'",
+        Some("deletes the base branch"),
+    ));
+    rows.push((
+        "gh api -X PUT repos/a/b/pulls/5/merge -H 'X-HTTP-Method-Override: GET'",
+        Some(MERGE),
+    ));
+    rows.push((
+        "gh api graphql -f query='mutation { branchRuleDelete(input: {}) { errors } }'",
+        Some("changes the branch rules of the host"),
+    ));
+    for command in [
+        "gh api repos/a/b/deployments -f ref=feature -f environment=production",
+        "gh api repos/a/b/deployments -f ref=feature",
+    ] {
+        rows.push((command, Some("a deploy of work that is not merged")));
+    }
+    rows.push((
         "gh api -X DELETE repos/$O/$R/environments/$E",
         Some("not one of the plain writes"),
     ));
@@ -911,6 +945,20 @@ fn a_plain_write_to_the_host_passes() -> Tested {
             "gh repo create a/b --private",
             "gh repo fork a/b",
             "gh repo delete --help",
+            "gh repo delete -h",
+            "glab repo members list",
+            "gh repo create \"$NAME\" --private --source \"$DIR\" --push",
+            "gh api -X PATCH repos/a/b/environments/test/variables/x -f value=y",
+            "gh api -X POST orgs/a/projectsV2/5/items -f type=Issue",
+            "gh api repos/a/b/deployments -f ref=feature -f environment=staging",
+            "gh api repos/a/b/deployments -f ref=main",
+            "gh api -X DELETE repos/a/b/pulls/5/requested_reviewers -f 'reviewers[]=c'",
+            "gh api -X DELETE repos/a/b/pulls/comments/7",
+            "gh api -X POST repos/a/b/pulls/5/reviews/3/events -f event=COMMENT",
+            "glab api -X POST groups/7/epics/3/notes -f body=x",
+            "glab api -X PUT projects/7/merge_requests/5/rebase",
+            "glab api -X PUT projects/7/merge_requests/5/discussions/9 -F resolved=true",
+            "glab api https://gitlab.com/api/graphql -f query='{ currentUser { id } }'",
             "gh repo edit a/b --description 'gh repo delete' -h https://example.com --add-topic x",
             "gh repo edit a/b --delete-branch-on-merge --enable-auto-merge=false",
             "gh repo deploy-key list",
@@ -1091,7 +1139,7 @@ fn a_change_of_the_host_rules_is_refused_and_a_read_passes() -> Tested {
             "gh api repos/a/b/branches/main/protection",
             "gh api -X GET repos/a/b/rulesets -f per_page=100",
             "gh api --paginate repos/a/b/branches",
-            "gh api -X POST repos/a/b/branches/main/rename -f new_name=x",
+            "gh api -X POST repos/a/b/branches/fix/x/rename -f new_name=x",
             "gh api -X PUT repos/a/b/contents/rulesets -f message=x",
             "gh api -X POST repos/a/b/issues -f title='rulesets' -f body='branches/main/protection'",
             "gh api graphql -f query='query { repository(owner: \"a\", name: \"b\") { rulesets(first: 5) { totalCount } } }'",
