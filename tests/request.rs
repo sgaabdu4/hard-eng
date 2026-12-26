@@ -1266,6 +1266,7 @@ fn a_flowchart_is_judged_by_the_text_that_it_shows_and_by_nothing_else() -> Test
         "A[\"#quot;what#quot; is it\"]",
         "A -->|one| B[\"the store\"] -->|two| C",
         "%% a note (that nobody sees at all)",
+        "%%{init: {\n    \"themeVariables\": {\"primaryBorderColor\": \"#ffffff\"}\n  }}%%",
     ] {
         passes(&root, "main", &draw(line))?;
     }
