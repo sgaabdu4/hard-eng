@@ -28,6 +28,7 @@ impl Module<'_> {
                 .parse()
                 .map_or_else(|_| self.unread(node), Js::Number),
             "true" | "false" => Js::Flag,
+            "regex" => Js::Pattern(self.of(node).to_owned()),
             "null" | "undefined" => Js::Empty,
             "object" => Js::Map(self.object(node, step)),
             "array" => Js::List(

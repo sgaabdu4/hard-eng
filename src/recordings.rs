@@ -6,6 +6,7 @@ mod expr;
 mod github;
 mod gitlab;
 mod idle;
+mod left_out;
 mod module;
 mod need;
 mod suites;
@@ -40,10 +41,18 @@ pub(crate) struct Found {
 pub(crate) struct Project<'a> {
     root: &'a Path,
     files: BTreeSet<String>,
+    /// The base, and the files that have their text of that time.
+    old: Option<(&'a str, BTreeSet<&'a str>)>,
 }
 
 impl Project<'_> {
     fn text(&self, path: &str) -> Option<String> {
+        if let Some((base, changed)) = &self.old
+            && changed.contains(path)
+        {
+            let text = git::file_at(self.root, base, path).ok()??;
+            return String::from_utf8(text).ok();
+        }
         if !self.files.contains(path) {
             return None;
         }
@@ -120,7 +129,18 @@ pub(crate) fn judge(
     let project = Project {
         root,
         files: git::files_at(root, tree, ".")?.into_iter().collect(),
+        old: None,
     };
+    if !settings.is_empty() {
+        let before = Project {
+            root,
+            files: git::files_at(root, base, ".")?.into_iter().collect(),
+            old: Some((base, changed.clone())),
+        };
+        found
+            .findings
+            .extend(left_out::findings(&before, &project, &settings));
+    }
     for path in settings {
         let Some(read) = config::read(&project, path) else {
             continue;
@@ -170,6 +190,7 @@ pub(crate) fn drop_open_uploads(
     let open = gitlab::open_lines(&Project {
         root,
         files: git::files_at(root, tree, ".")?.into_iter().collect(),
+        old: None,
     });
     found.retain(|place| !is_named(place) || !place.line.is_some_and(|at| open.contains(&at)));
     Ok(())
