@@ -117,21 +117,21 @@
       }
     },
     "flutter_skill_lints": {
-      "version": "0.17.1",
+      "version": "0.18.0",
       "platforms": {
         "linux-x64": {
-          "url": "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-linux-x64.tar.gz",
-          "sha256": "38769392fa9560b077cc73ddafd80cce2dfb31c04705db65dc9a49df245aeca5",
+          "url": "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.18.0/flutter_skill_lints-linux-x64.tar.gz",
+          "sha256": "de4d6ef64e3ab53cf6a0ee1168d2726446e261c3b7fd749be7c10c7f7320cfa0",
           "root": "",
           "binary": "flutter_skill_lints",
-          "content_sha256": "3d4c5c7a500518157ed40017d4391d234cb890f0bd14c94877e091a053f88416"
+          "content_sha256": "d86522bf4c4a686d3ee89022bcd8d08f1743620de46fac95ac5e9a250ac130b8"
         },
         "darwin-arm64": {
-          "url": "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-macos-arm64.tar.gz",
-          "sha256": "e909ab895daa5dc3c56e31a4cb99d57d02c6960843f50bbc8b8f7a3b51ff8fd7",
+          "url": "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.18.0/flutter_skill_lints-macos-arm64.tar.gz",
+          "sha256": "683197c0ff3bb09815066f357f3a2caa6372854a76ab234a7388bc4378c09001",
           "root": "",
           "binary": "flutter_skill_lints",
-          "content_sha256": "09dcf6fa98538a83ebbfd2fecee35ff7f2609483ca90aec958deda135bfb8d58"
+          "content_sha256": "5fdd6a711be8e1754def138b28f52c9761c9f3e862c599f7f48bdbd03daf9275"
         }
       }
     },

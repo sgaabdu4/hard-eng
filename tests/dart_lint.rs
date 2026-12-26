@@ -27,7 +27,7 @@ import json, os, re, sys
 asked = json.load(sys.stdin)
 with open("RUNS", "a") as runs:
     print(*(one.split("/project/")[-1].split("/tree/")[-1] for one in asked.get("files", ["whole"])), file=runs)
-assert os.path.isdir(asked["store"]), "no store"
+assert set(asked) <= {"roots", "sdk", "rules", "files"}, "a key that the program refuses"
 assert os.path.isfile(asked["sdk"] + "/version"), "no SDK"
 files, findings, ignored = [], [], []
 for root in asked["roots"]:

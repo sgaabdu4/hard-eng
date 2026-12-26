@@ -3,7 +3,6 @@
 use crate::fallow::{Mark, Marked, add};
 use crate::git::{self, Change};
 use crate::graph;
-use crate::tools;
 use crate::work::{CheckError, TempFolder, has_dot_folder, io};
 use serde::Deserialize;
 use serde_json::json;
@@ -11,9 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::SystemTime;
 
-pub const VERSION: &str = "0.17.1";
+pub const VERSION: &str = "0.18.0";
 pub(crate) const TOOL: &str = "flutter_skill_lints";
 /// The plugins of the analyzer whose rules the program holds.
 pub(crate) const PLUGINS: [&str; 2] = [TOOL, "riverpod_lint"];
@@ -22,10 +20,6 @@ const OPTIONS: &str = "analysis_options.yaml";
 const RULES: &str = include_str!("dart_lints_rules.txt");
 /// The program reads its request only from the standard input.
 const READ_REQUEST: &str = r#"exec "$0" < "$1""#;
-
-/// The folder of what the analyzer worked out in earlier runs, each entry named by the content that it comes from.
-const STORE: &str = "dart-lints";
-const STORE_LIMIT: u64 = 1 << 30;
 
 /// The judged packages, each with the rules that its settings switch off.
 pub(crate) type Judged = BTreeMap<String, BTreeSet<String>>;
@@ -253,49 +247,6 @@ pub(crate) fn reads(changes: &[Change], judged: &Judged) -> bool {
         })
 }
 
-/// None when the folder cannot be written.
-fn store() -> Option<PathBuf> {
-    let all = tools::data_dir_from_env().ok()?.join(STORE);
-    let path = all.join(VERSION);
-    fs::create_dir_all(&path).ok()?;
-    keep_newest(&all, STORE_LIMIT);
-    path.canonicalize().ok()
-}
-
-/// Removes the files that no run used for the longest time, until the folder holds at most `limit` bytes.
-fn keep_newest(all: &Path, limit: u64) {
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
-    let mut folders = vec![all.to_owned()];
-    while let Some(folder) = folders.pop() {
-        for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-            let Ok(about) = entry.metadata() else {
-                continue;
-            };
-            if about.is_dir() {
-                folders.push(entry.path());
-            } else {
-                let used = [about.accessed(), about.modified()];
-                let used = used.into_iter().flatten().max();
-                let used = used.unwrap_or(SystemTime::UNIX_EPOCH);
-                files.push((used, about.len(), entry.path()));
-            }
-        }
-    }
-    let mut size: u64 = files.iter().map(|(_, size, _)| size).sum();
-    if size <= limit {
-        return;
-    }
-    files.sort();
-    for (_, own, path) in files {
-        if size <= limit {
-            break;
-        }
-        // Another run can have removed it.
-        let _ = fs::remove_file(path);
-        size -= own;
-    }
-}
-
 /// The files of one run and what is asked of them.
 pub(crate) struct Sources<'a> {
     pub(crate) files: &'a BTreeSet<String>,
@@ -330,7 +281,6 @@ pub(crate) fn marked(
         groups.entry(&judged[*package]).or_default().push(package);
     }
     let mut marked = Marked::new();
-    let store = store();
     for (off, packages) in groups {
         let own = TempFolder::create("hard-eng-dart-lints")?;
         let request = own.path().join("request.json");
@@ -345,9 +295,6 @@ pub(crate) fn marked(
         if sources.asked.is_some() {
             let files: Vec<PathBuf> = wanted.iter().map(|file| root.join(file)).collect();
             body["files"] = json!(files);
-        }
-        if let Some(store) = &store {
-            body["store"] = json!(store);
         }
         fs::write(&request, body.to_string()).map_err(io)?;
         let mut command = crate::work::tool_command(Path::new("/bin/sh"), &root);
@@ -419,39 +366,4 @@ fn read(
         Some((file, one))
     };
     Ok(report.findings.into_iter().filter_map(inside).collect())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::keep_newest;
-    use crate::work::TempFolder;
-    use std::fs::{self, File, FileTimes};
-    use std::time::{Duration, SystemTime};
-
-    #[test]
-    fn a_full_store_loses_what_was_not_used_for_the_longest_time() -> Result<(), String> {
-        let folder = TempFolder::create("hard-eng-store").map_err(|error| error.0)?;
-        let failed = |error: std::io::Error| error.to_string();
-        fs::create_dir(folder.path().join("old")).map_err(failed)?;
-        for (name, age) in [("old/a", 3), ("b", 2), ("c", 1)] {
-            let path = folder.path().join(name);
-            fs::write(&path, "1234").map_err(failed)?;
-            let then = SystemTime::now() - Duration::from_secs(age * 60);
-            let times = FileTimes::new().set_accessed(then).set_modified(then);
-            let file = File::options().write(true).open(&path);
-            let set = file.and_then(|file| file.set_times(times));
-            set.map_err(failed)?;
-        }
-        let left = || {
-            let is_there = |name: &&str| folder.path().join(name).exists();
-            ["old/a", "b", "c"].into_iter().filter(is_there).collect()
-        };
-        keep_newest(folder.path(), 12);
-        let all: Vec<&str> = left();
-        assert_eq!(all, ["old/a", "b", "c"]);
-        keep_newest(folder.path(), 9);
-        let newest: Vec<&str> = left();
-        assert_eq!(newest, ["b", "c"]);
-        Ok(())
-    }
 }
