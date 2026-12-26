@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "Nobody takes a pass for a proof of browser tests that Hard Eng never started.",
+  "scope": "Two lines of text. No new test is started and nothing new stops a change.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "not-run", "text": "The command scripts names each script of the package that starts Playwright and that it does not start.",
+      "proof": { "kind": "test", "file": "tests/own_scripts.rs", "test": "a_browser_test_under_another_name_is_named_as_not_run" } },
+    { "id": "test-not-helper", "text": "A changed browser test is called a test and not a helper.",
+      "proof": { "kind": "test", "file": "tests/browser_helpers.rs", "test": "a_changed_browser_test_is_named_as_a_test_and_not_as_a_helper" } }
+  ]
+}
