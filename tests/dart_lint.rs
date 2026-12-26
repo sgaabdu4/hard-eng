@@ -43,7 +43,7 @@ for root in asked["roots"]:
                 continue
             files.append(file)
             for at, line in enumerate(text.splitlines(), 1):
-                found = re.search(r"(BAD|HID) (\w+)", line)
+                found = re.search(r"(BAD|HID) ([\w/]+)", line)
                 if found and found[2] in asked["rules"]:
                     one = {"file": file, "line": at, "column": 1, "rule": found[2], "severity": "error", "message": "Repair " + file}
                     findings.append(one)
@@ -248,6 +248,32 @@ fn a_change_that_takes_the_plugin_away_is_still_judged_by_it() -> Fine {
     let all = project("dart-lint-gone", BASE, &edits)?.check()?;
     let wanted = ["lib/b.dart:1 flutter_skill_lints/avoid_null_bang"];
     assert_eq!(places(&all), wanted, "{all}");
+    Ok(())
+}
+
+#[test]
+fn the_rules_of_riverpod_lint_run_for_a_project_that_names_that_plugin() -> Fine {
+    let bad = "int one = 1; // BAD avoid_null_bang\nint two = 2; // BAD riverpod_lint/missing_provider_scope\nint three = 3; // BAD riverpod_lint/notifier_build\n";
+    let own = "lib/b.dart:1 flutter_skill_lints/avoid_null_bang";
+    let scope = "lib/b.dart:2 riverpod_lint/missing_provider_scope";
+    let build = "lib/b.dart:3 riverpod_lint/notifier_build";
+    let both = "plugins:\n  flutter_skill_lints: ^0.17.0\n  riverpod_lint: ^3.1.9\n";
+    let alone = "plugins:\n  riverpod_lint: ^3.1.9\n";
+    let off = "plugins:\n  riverpod_lint:\n    version: ^3.1.9\n    diagnostics:\n      notifier_build: false\n";
+    for (name, base, now, wanted) in [
+        ("both", both, both, &[own, scope, build][..]),
+        ("alone", alone, alone, &[scope, build]),
+        ("off", off, off, &[scope]),
+        ("own", NAMED.1, NAMED.1, &[own]),
+        ("gone", both, NAMED.1, &[own, scope, build]),
+        ("half-gone", off, NAMED.1, &[own, scope]),
+    ] {
+        let base = [PUBSPEC, ("analysis_options.yaml", base)];
+        let edits = [("analysis_options.yaml", now), ("lib/b.dart", bad)];
+        let all = project(&format!("dart-lint-river-{name}"), &base, &edits)?.check()?;
+        assert_eq!(places(&all), wanted, "{name}: {all}");
+        assert!(!all.contains("runs without plugins"), "{name}: {all}");
+    }
     Ok(())
 }
 

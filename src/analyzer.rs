@@ -486,7 +486,7 @@ fn plugins(roots: &[PathBuf], ruled: &BTreeSet<PathBuf>) -> Result<Option<String
     for root in roots {
         for (file, mut found) in Packages::plugins_by_file(root, &git::repository(root)?) {
             if file.canonicalize().is_ok_and(|file| ruled.contains(&file)) {
-                found.remove(crate::dart_lints::TOOL);
+                found.retain(|name| !crate::dart_lints::PLUGINS.contains(&name.as_str()));
             }
             names.extend(found);
         }
