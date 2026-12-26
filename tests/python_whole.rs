@@ -217,6 +217,26 @@ fn equal_decorators_over_two_functions_are_a_copy() -> Tested {
     Ok(())
 }
 
+/// The import does not hide the table beside it.
+#[test]
+fn an_equal_table_beside_an_import_is_a_copy() -> Tested {
+    let rows: String = (0..12)
+        .map(|row| format!("        \"row {row}\": {row},\n"))
+        .collect();
+    let file = |name: &str| {
+        format!(
+            "\"\"\"Asks.\"\"\"\n\ntry:\n    import yaml\n\n    TABLE = {{\n{rows}    }}\nexcept ImportError:\n    TABLE = {{}}\n\nprint(yaml, TABLE, \"{name}\")\n"
+        )
+    };
+    let repo = shop("whole-table", &[("src/shop/one.py", &file("one"))])?;
+    write(&repo.root, "src/shop/two.py", &file("two"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/two.py:", "copied-code", "src/shop/one.py"],
+    );
+    Ok(())
+}
+
 #[test]
 fn files_that_import_each_other_in_a_circle_are_stopped_also_through_two_folders() -> Tested {
     let give = |name: &str| {
