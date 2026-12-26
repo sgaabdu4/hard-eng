@@ -640,3 +640,34 @@ fn rows_whose_ends_are_far_apart_on_a_wide_screen_are_new() -> Fine {
         ],
     )
 }
+
+/// The bars around a table are no rows of one list.
+#[test]
+fn bars_with_two_ends_around_the_main_part_are_no_list() -> Fine {
+    let bar = |tag: &str, left: &str, right: &str| {
+        format!(
+            "<{tag} style='display:flex;justify-content:space-between;align-items:center;padding:12px 24px'>{left}{right}</{tag}>"
+        )
+    };
+    let button = |text: &str| {
+        format!("<button style='height:40px;padding:0 16px;font-size:16px'>{text}</button>")
+    };
+    let title = bar("div", "<h1 style='margin:0'>Orders</h1>", &button("New"));
+    let tools = bar("div", &button("Filter"), &button("Export"));
+    let pager = bar("div", "<span>1 to 20 of 300</span>", &button("Next"));
+    let table = "<div style='height:400px;padding:24px;border:1px solid #777'>Orders</div>";
+    let admin = format!("<div>{title}{tools}{table}{pager}</div>");
+    // The same form three times, with the main part between them.
+    let parted = format!("<div>{tools}{tools}{table}{tools}</div>");
+    let shell = format!(
+        "{}{}<main style='height:500px;padding:24px'>Text</main>{}",
+        bar("header", "<b>Shop</b>", "<span>Ana</span>"),
+        bar("nav", "<span>Home</span>", "<span>Help</span>"),
+        bar("footer", "<span>2026 Shop</span>", "<span>Terms</span>"),
+    );
+    judge(
+        "between their first and last content",
+        &[],
+        &[("/admin", &admin), ("/parted", &parted), ("/shell", &shell)],
+    )
+}
