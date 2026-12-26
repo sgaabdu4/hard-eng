@@ -581,8 +581,8 @@ fn an_earlier_commit_answers_only_for_the_secrets_that_it_brought() -> Fine {
     git(&repo.root, &["commit", "-qm", "moved"])?;
     commit(&repo, "new.txt", Some("old\n"))?;
     let path = ["cd /ho", "me/marla/projects/shop\n"].concat();
-    commit(&repo, "guide.md", Some(&path))?;
-    commit(&repo, "guide.md", Some("cd shop\n"))?;
+    commit(&repo, "SUPPORT.md", Some(&path))?;
+    commit(&repo, "SUPPORT.md", Some("cd shop\n"))?;
     has(&check(&repo)?, true, &[]);
 
     let brought = commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
