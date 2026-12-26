@@ -1138,9 +1138,7 @@ impl<'a> Browser<'a> {
                 found.extend(screen_flow::loading(&page)?);
             }
         }
-        capture.note(found)?;
-        *capture = without_effects(capture);
-        Ok(())
+        Ok(capture.note(found)?)
     }
 
     /// A resize costs far less than a load. A fault that it shows is read again on a fresh page, because a script can set a width at load. False when that would run steps that may not run again.
@@ -1222,7 +1220,7 @@ impl Browser<'_> {
             return self.perform(step);
         }
         // A chain of timers or frames ends first, so that the step comes at the same moment of each opening.
-        self.told(READY_SCRIPT)?;
+        self.told(STEP_SCRIPT)?;
         match self.perform(step) {
             // What the step is for can come late, with an answer or with a timer that is held.
             Err(Why::Unread(Unread::ToolFailed)) => {
@@ -2207,29 +2205,10 @@ fn split_way(way: &str) -> (&str, Option<[&str; 4]>) {
     split.map_or((way, None), |(way, places)| (way, Some(places)))
 }
 
-/// A control that came, or a heading with other words, is told as the cause of what it moved.
-fn without_effects(capture: &Capture) -> Capture {
-    let is_cause = |one: &Finding| {
-        matches!(
-            one.fault,
-            Fault::Layout {
-                rule: Rule::LateControl | Rule::ChangedHeading,
-                ..
-            }
-        )
-    };
-    let all = &capture.facts.findings;
-    if !all.iter().any(is_cause) {
-        return capture.clone();
-    }
-    let jumps: Vec<&Finding> = all.iter().filter(|one| one.is_jump()).collect();
-    without(capture, Finding::is_jump, &jumps)
-}
-
-/// The capture with no trace of the findings that are left out, at each of the places of `times`.
-fn without(capture: &Capture, is_out: impl Fn(&Finding) -> bool, times: &[&Finding]) -> Capture {
+/// The capture with no trace of the times of its steps, at each of the places of `times`.
+fn without_times(capture: &Capture, times: &[&Finding]) -> Capture {
     let mut left = capture.clone();
-    left.facts.findings.retain(|one| !is_out(one));
+    left.facts.findings.retain(|one| !is_time(one));
     for way in left.ways.values_mut() {
         *way = split_way(way).0.to_owned();
     }
@@ -2257,7 +2236,7 @@ fn without(capture: &Capture, is_out: impl Fn(&Finding) -> bool, times: &[&Findi
 fn agreed(app: App, first: &Capture, second: &Capture) -> Option<Capture> {
     let found = first.facts.findings.iter().chain(&second.facts.findings);
     let times: Vec<&Finding> = found.filter(|one| is_time(one)).collect();
-    if without(first, is_time, &times) != without(second, is_time, &times) {
+    if without_times(first, &times) != without_times(second, &times) {
         return None;
     }
     let is_in = |capture: &Capture, one: &Finding| {
@@ -2504,6 +2483,7 @@ const BROWSER: &str = "chrome-headless-shell";
 const FREE_SCRIPT: &str = "window[Symbol.for('hard-eng')]?.freeTimers?.()";
 /// Ends when no chain of timers or frames of the page still runs.
 const READY_SCRIPT: &str = "window[Symbol.for('hard-eng')].ready()";
+const STEP_SCRIPT: &str = "window[Symbol.for('hard-eng')].ready(true)";
 const FLUSH_SCRIPT: &str = "window[Symbol.for('hard-eng')].flush()";
 /// Whether the page holds a timer that can still bring content.
 const LATE_SCRIPT: &str = "String(window[Symbol.for('hard-eng')].late())";
