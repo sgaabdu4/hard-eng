@@ -138,6 +138,16 @@ impl Place {
         other_locks::format(path).map(|_| Place::Other(path.to_owned()))
     }
 
+    /// A link to another lock of the project holds the packages of that one, so that one is judged.
+    fn at(root: &Path, path: &str) -> Option<Place> {
+        match Place::of(path)? {
+            Place::Other(link) => {
+                Some(linked_lock(root, &link).map_or(Place::Other(link), Place::Other))
+            }
+            bun @ Place::Bun(_) => Some(bun),
+        }
+    }
+
     fn list(&self) -> List {
         match self {
             Place::Bun(_) => List::Npm,
@@ -171,6 +181,21 @@ impl Place {
     }
 }
 
+/// `None` for a target that the commit may not hold: nobody else would see its packages.
+fn linked_lock(root: &Path, link: &str) -> Option<String> {
+    let place = root.join(link);
+    if !fs::symlink_metadata(&place).ok()?.is_symlink() {
+        return None;
+    }
+    let target = fs::canonicalize(place).ok()?;
+    let target = target.strip_prefix(fs::canonicalize(root).ok()?).ok()?;
+    let target = target.to_str()?;
+    let is_judged = other_locks::format(target) == other_locks::format(link)
+        && git::is_project_file(root, target)
+        && matches!(git::is_ignored(root, Path::new(target)), Ok(false));
+    is_judged.then(|| target.to_owned())
+}
+
 fn scanned_text(lock: &Lock) -> String {
     let packages = lock.published.iter();
     let packages = packages.map(|one| (one.name.as_str(), one.version.as_str()));
@@ -181,7 +206,7 @@ fn scanned_text(lock: &Lock) -> String {
 fn changed_places(root: &Path, changes: &[Change]) -> BTreeSet<Place> {
     let bun = lock_folders(root, changes).into_iter().map(Place::Bun);
     let others = changes.iter().filter(|change| !change.deleted);
-    let others = others.filter_map(|change| match Place::of(&change.path) {
+    let others = others.filter_map(|change| match Place::at(root, &change.path) {
         Some(Place::Other(path)) => Some(Place::Other(path)),
         _ => None,
     });
@@ -753,6 +778,32 @@ fn needed_list(run: &Run<'_>, of: List) -> Result<String, Unread> {
     }
 }
 
+/// The locks of the base that this change made a link to `target`. A package that one of them lacks
+/// is new at that place.
+fn replaced_locks(
+    run: &Run<'_>,
+    target: &str,
+    format: other_locks::Format,
+) -> Result<Vec<Lock>, String> {
+    let said = |error: git::GitError| error.0;
+    let mut found = Vec::new();
+    for change in run.changes.iter().filter(|change| !change.deleted) {
+        let link = change.path.as_str();
+        if linked_lock(run.root, link).as_deref() != Some(target) {
+            continue;
+        }
+        let from = git::compared(run.root, run.base).map_err(said)?.from;
+        if git::is_link_at(run.root, &from, link).map_err(said)? {
+            continue;
+        }
+        if let Some(text) = packages::base_text(run.root, run.base, link)? {
+            // One that cannot be read excuses nothing.
+            found.push(other_locks::read(link, format, &text).unwrap_or_default());
+        }
+    }
+    Ok(found)
+}
+
 /// The known faults in a lock of another language. The age of a release is not asked there.
 fn judge_other(
     run: &Run<'_>,
@@ -776,7 +827,16 @@ fn judge_other(
         Ok(text) => text.and_then(|text| other_locks::read(path, format, &text).ok()),
         Err(why) => return refuse(why),
     };
-    let base = base.unwrap_or_default();
+    let mut base = base.unwrap_or_default();
+    match replaced_locks(run, path, format) {
+        Ok(replaced) => {
+            for lock in replaced {
+                base.published
+                    .retain(|package| lock.published.contains(package));
+            }
+        }
+        Err(why) => return refuse(why),
+    }
     let mut part = Part {
         text,
         packages: head.published.len(),

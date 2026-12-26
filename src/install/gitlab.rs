@@ -31,6 +31,8 @@ const SCRIPTS: &str =
     "if [ \"$COMMAND\" = check ]; then .he/hard-eng scripts --base \"$base\"; fi\n";
 /// The programs beside Git and curl that a step can call and a small image lacks.
 const CALLED: [&str; 3] = ["jq", "unzip", "xz"];
+/// A push, and each way to start the pipeline of a branch with none, as to deploy again.
+const STARTS: &str = "push|web|schedule|api|trigger";
 const END: &str = "HARD_ENG_STEP";
 /// An own job with one of these runs something else.
 const REPLACES: [&str; 4] = ["script", "extends", "run", "trigger"];
@@ -227,7 +229,8 @@ fn pipeline(needs: &Needs<'_>, stage: Option<&str>) -> String {
     };
     let stage = stage.map(|stage| format!("  stage: {}\n", quoted(stage)));
     let pushed = needs.branches.iter().map(|branch| {
-        let rule = format!("$CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH == \"{branch}\"");
+        let rule =
+            format!("$CI_PIPELINE_SOURCE =~ /^({STARTS})$/ && $CI_COMMIT_BRANCH == \"{branch}\"");
         format!("    - if: {}\n", quoted(&rule))
     });
     PIPELINE_TEXT

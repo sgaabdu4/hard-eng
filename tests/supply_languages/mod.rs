@@ -3,6 +3,7 @@ use super::faults::{NONE_KNOWN, store_list, store_list_of};
 use super::ws::{Repo, git, ready};
 use super::{Fine, has, refresh};
 use std::fs;
+use std::os::unix::fs::symlink;
 
 const PROGRAM_LOCK: &str = ".he/hard-eng.lock";
 
@@ -109,6 +110,60 @@ fn a_new_faulty_package_blocks_in_the_lock_of_each_language_and_an_old_one_does_
             false,
             &[&format!("{file} cannot be read")],
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_link_to_a_lock_of_the_project_is_judged_as_that_lock_and_any_other_link_is_refused() -> Fine {
+    let mut repo = ready("supply-linked-lock")?;
+    let pinned = "paint==1.0.0\n";
+    write(&repo, "requirements.txt", pinned)?;
+    write(&repo, "delete/main.py", "print(1)\n")?;
+    symlink(
+        "../requirements.txt",
+        repo.root.join("delete/requirements.txt"),
+    )?;
+    let known = "paint@1.0.0 GHSA-a CWE-79 2001-01-01\n";
+    store_list_of(&repo.xdg, "PyPI", known, 0)?;
+    let found = "requirements.txt:1 paint@1.0.0: GHSA-a (HIGH), fixed in 99.0.0 (packages)";
+    let first = repo.run("check")?;
+    has(&first, false, &[found]);
+    assert!(!super::said(&first).contains("delete/requirements.txt"));
+
+    // The lock alone stays, and the change brings only the link.
+    fs::remove_file(repo.root.join("delete/requirements.txt"))?;
+    commit(&mut repo)?;
+    symlink(
+        "../requirements.txt",
+        repo.root.join("delete/requirements.txt"),
+    )?;
+    has(&repo.run("check")?, true, &[]);
+
+    // A clean lock that becomes the link brings the fault to its place.
+    let link = repo.root.join("delete/requirements.txt");
+    fs::remove_file(&link)?;
+    write(&repo, "delete/requirements.txt", "paint==2.0.0\n")?;
+    commit(&mut repo)?;
+    fs::remove_file(&link)?;
+    symlink("../requirements.txt", &link)?;
+    has(&repo.run("check")?, false, &[found]);
+
+    let outside = repo.xdg.join("outside.txt");
+    fs::write(&outside, pinned)?;
+    fs::write(repo.root.join("notes.txt"), pinned)?;
+    write(&repo, ".gitignore", "node_modules\nhidden/\n")?;
+    write(&repo, "hidden/requirements.txt", "paint==2.0.0\n")?;
+    for target in [
+        "../hidden/requirements.txt".as_ref(),
+        outside.as_path(),
+        "../notes.txt".as_ref(),
+        "gone.txt".as_ref(),
+    ] {
+        fs::remove_file(&link)?;
+        symlink(target, &link)?;
+        let refused = "delete/requirements.txt is not a regular UTF-8 file";
+        has(&repo.run("check")?, false, &[refused]);
     }
     Ok(())
 }
