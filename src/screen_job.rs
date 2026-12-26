@@ -237,7 +237,7 @@ impl<'a> Look<'a> {
         }))
     }
 
-    /// Starts the apps and their browsers. They use commits in folders of their own, so the tests can run at the same time.
+    /// Starts the apps and their browsers.
     pub(crate) fn begin(&self, due: &Due) -> Result<Begun, CheckError> {
         due.begin(self.loaded, self.tree, self.store.as_ref())
     }
@@ -454,17 +454,23 @@ pub(crate) fn commands(loaded: &Loaded) -> Result<Vec<(String, Command)>, CheckE
 }
 
 impl Due {
+    /// Whether every app reads nothing but its own commit, its settings and its data files. An app that is not closed can read a database that the tests empty and fill, so it starts after them.
+    pub(crate) fn is_closed(&self) -> bool {
+        let is_closed = |entry: &Entry| entry.now.words.iter().any(|word| word == "--closed");
+        self.entries.iter().all(is_closed)
+    }
+
     pub(crate) fn key(&self) -> &str {
         &self.key
     }
 
     /// The values of the settings and the files of `--data` change what the apps show, and a record can go to a host that has other ones. So they are only in this key. A folder of data has none, and neither has an app that is not closed: what it shows can change with no file.
     fn stored_under(&self, root: &Path) -> Option<String> {
+        if !self.is_closed() {
+            return None;
+        }
         let mut parts = vec![self.key.clone()];
         for Entry { now: entry, .. } in &self.entries {
-            if !entry.words.iter().any(|word| word == "--closed") {
-                return None;
-            }
             let names = entry.after("--setting", 1);
             for name in names.chain(entry.after("--fill-secret", 2)) {
                 let value = std::env::var_os(name).unwrap_or_default();
