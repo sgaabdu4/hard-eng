@@ -1,6 +1,6 @@
 # Screens
 
-Before you build a page, a pop-up or a card, `hard-eng parts "<job in plain words>"` lists the parts and templates that fit. The plan names the template, the parts and the states that you use. Use the parts and tokens that the project has. A new color, size or part goes into the shared library first, with every state: empty, loading, error, long text, no right.
+Before you build a page, a pop-up or a card, `hard-eng parts "<job in plain words>"` lists the parts and templates that fit. The plan names the template, the parts and the states that you use. Use the parts and tokens that the project has. A new color, size or part goes into the shared library first, with every state: empty, loading, error, long text, no right. Above a new part, a comment says why each close part cannot do its job: `Not Select: it holds one value only, and this step needs several.` Say it with the prop, size or step that is missing.
 
 Nothing flashes or jumps between two screens:
 - The shared frame stays in place when the page changes, and the old page stays until the next one can draw.

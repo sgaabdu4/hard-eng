@@ -58,13 +58,6 @@ pub fn answer(repo: &Repo, record: &Value, number: u8) -> Fine {
     Ok(())
 }
 
-/// The acts of the printed records, in their order.
-pub fn acts(ran: &Ran) -> Vec<String> {
-    let records = records(ran);
-    let acts = records.iter().filter_map(|record| record["act"].as_str());
-    acts.map(str::to_owned).collect()
-}
-
 /// Commits the files of the work tree on a branch as one new commit, as a squash does.
 pub fn land(repo: &Repo, branch: &str) -> Fine {
     git(&repo.root, &["add", "-A"])?;

@@ -197,7 +197,7 @@ impl Reason {
             Reason::ReviewUnreadable { file, next } => format!("the stored review {file} is damaged, so no stored review counts. Next step: {next}"),
             Reason::LookMissing { next } => format!("the change alters screens, and this machine holds no look of a separate reader at each of them. Next step: {next}"),
             Reason::LookOpen { points, next } => format!("the look at the changed screens has {points} open point{}. Next step: {next}", if *points == 1 { "" } else { "s" }),
-            Reason::DesignUnapproved { what, next } => format!("{what} of the design library needs a yes of the person, and this machine holds none. Next step: {next}"),
+            Reason::DesignUnapproved { what, next } => format!("{what} needs a yes of the person, and this machine holds none. Next step: {next}"),
             Reason::PlanMissing { why, next } => crate::plan_owed::told(why, next),
             Reason::ProofMissing { file, next } => format!("no stored run proves the regression rows of {file} for the tree and the base of this pull request. Next step: {next}"),
             Reason::ProofFailed { file, why } => format!("the criteria file {file} does not hold at the head commit: {why}"),

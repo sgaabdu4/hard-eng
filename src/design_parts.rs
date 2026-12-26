@@ -168,16 +168,6 @@ fn is_mixed(name: &str) -> bool {
     is_capital(name) && name.contains(|c: char| c.is_lowercase())
 }
 
-/// The language of the parts of a file, by its ending.
-pub(crate) fn lang_of(path: &str) -> Option<Lang> {
-    match ending(path) {
-        "dart" => Some(Lang::Dart),
-        "swift" => Some(Lang::Swift),
-        "vue" | "svelte" | "astro" => Some(Lang::Web),
-        _ => script(path).map(|_| Lang::Web),
-    }
-}
-
 /// The parts of one file of a library folder, and nothing for a file that is no code.
 pub(crate) fn read(path: &str, source: &str) -> Option<Read> {
     if is_aside(path) {

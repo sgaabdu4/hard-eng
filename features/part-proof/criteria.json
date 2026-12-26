@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "outcome": "A new shared part lands without a question to the person, when the agent shows why the present parts cannot do its job.",
+  "scope": "The job design, the brief of the review, decide and request write. The other rules on pages, dialogs and styles stay as they are.",
+  "undo": "Revert the commits of this branch. The lines in the comments of parts do no harm to the older version.",
+  "criteria": [
+    {
+      "id": "exact-line",
+      "text": "A new part beside a close one needs one exact line for it. A short, general or repeated line is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_new_part_beside_a_close_one_says_what_that_one_cannot_do"
+      }
+    },
+    {
+      "id": "on-a-screen",
+      "text": "A new part to which nothing outside the library leads is refused. What code cannot tell for certain passes, and the review is asked.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_new_part_is_used_by_a_screen_also_through_another_part"
+      }
+    },
+    {
+      "id": "no-copy",
+      "text": "A near copy of a present part is refused, and a renamed part is no new one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_near_copy_of_a_part_is_refused_and_a_part_with_another_name_is_none"
+      }
+    },
+    {
+      "id": "variant-line",
+      "text": "A new variant needs a line too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_new_variant_says_why_no_present_one_does_the_job_and_a_refactor_does_not"
+      }
+    },
+    {
+      "id": "folders-stay",
+      "text": "A folder of the settings cannot leave while it holds files.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_folder_stays_in_the_settings_while_it_holds_files"
+      }
+    },
+    {
+      "id": "landed-once",
+      "text": "A part that landed in a task is not judged again in the release.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_part_that_landed_owes_nothing_in_the_release"
+      }
+    },
+    {
+      "id": "new-look",
+      "text": "More than half of the design rules change only with a yes of the person.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_plainly_new_look_needs_the_yes_of_the_person_and_another_change_of_the_rules_does_not"
+      }
+    },
+    {
+      "id": "new-look-merge",
+      "text": "Without that yes the merge is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_new_look_lands_only_with_a_yes_of_the_person"
+      }
+    },
+    {
+      "id": "brief",
+      "text": "The review reads each new part with its lines.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/model_calls.rs",
+        "test": "the_brief_names_each_new_part_with_its_sentences_and_a_change_of_the_design_rules"
+      }
+    },
+    {
+      "id": "second-part",
+      "text": "A part of another job in the same file needs its own line.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_second_part_in_the_same_file_is_judged_by_its_own_name"
+      }
+    }
+  ]
+}

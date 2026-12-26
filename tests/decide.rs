@@ -2808,22 +2808,20 @@ fn landed_rows_whose_test_and_file_moved_since_are_not_judged_again() -> Result<
 }
 
 #[test]
-fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
--> Result<(), Box<dyn Error>> {
+fn a_new_look_lands_only_with_a_yes_of_the_person() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("decide-design", false)?;
     let file = repo.root.join("hard-eng.json");
     let mut project: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
     project["screens"] = json!({"library": ["packages/shared/src/ui"]});
     project["base_branch"] = json!("develop");
     fs::write(&file, project.to_string())?;
+    let rules = repo.root.join("DESIGN.md");
+    fs::write(&rules, "Quiet blue pages.\n")?;
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "screens"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     let case = case_from(repo, "", |repo| {
-        let folder = repo.root.join("packages/shared/src/ui");
-        fs::create_dir_all(&folder)?;
-        let part = "export function Promo() {\n  return null;\n}\n";
-        Ok(fs::write(folder.join("promo.tsx"), part)?)
+        Ok(fs::write(repo.root.join("DESIGN.md"), "Loud red cards.\n")?)
     })?;
     git(
         &case.repo.root,
@@ -2831,15 +2829,24 @@ fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
     )?;
     let owed = judged(&case)?;
     let line = owed.line("design-yes-missing: ")?;
-    assert!(line.contains("new part Promo"), "{line}");
+    assert!(line.contains("new look in DESIGN.md"), "{line}");
 
+    let digest = |text: &str| -> String {
+        let digest = hard_eng::tools::sha256_hex(text.as_bytes());
+        digest.chars().take(12).collect()
+    };
+    let texts = format!(
+        "{}-{}",
+        digest("Quiet blue pages."),
+        digest("Loud red cards.")
+    );
     let question = json!({
-        "act": "design-part:Promo",
+        "act": format!("design-rules:{texts}"),
         "scope": "branch task/promo",
-        "question": "Add the new part Promo (packages/shared/src/ui/promo.tsx) to the design library? The library holds no other part.",
+        "question": "Give the product a new look, as this change of DESIGN.md says?",
         "options": [
-            {"label": "Yes", "consequence": "The part stays in the library."},
-            {"label": "No", "consequence": "The task uses the parts that exist."},
+            {"label": "Yes", "consequence": "Each screen follows the new rules."},
+            {"label": "No", "consequence": "The design rules stay as they are."},
         ],
         "recommended": 2,
         "kind": "act",
