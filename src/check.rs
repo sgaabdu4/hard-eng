@@ -563,6 +563,28 @@ fn attempt(
         })
     };
     let beside: Vec<dead_code::Beside> = dead_keys.iter().map(besides).collect();
+    let mut secrets_key = (!is_first)
+        .then(|| own_key(&context, jobs::SECRETS))
+        .flatten();
+    let has_secrets_report = store
+        .zip(secrets_key.as_deref())
+        .is_some_and(|(store, key)| {
+            matches!(
+                store.lookup(&secrets_report(key, &commits)),
+                Lookup::Report(_)
+            )
+        });
+    let early = if has_secrets_report || !expected.iter().any(|item| item.job == jobs::SECRETS) {
+        crate::supply::Early::none()
+    } else {
+        crate::supply::Early::start(
+            context.root.clone(),
+            context.base.clone(),
+            added.clone(),
+            (context.changes.clone(), commits.clone()),
+            options.tools.is_turn_end,
+        )
+    };
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -708,9 +730,6 @@ fn attempt(
         lines.extend(describe(&job));
         finished.push((job, false, None));
     }
-    let mut secrets_key = (!is_first)
-        .then(|| own_key(&context, jobs::SECRETS))
-        .flatten();
     // On the first run the key of the secrets waits for the reading that runs beside the jobs.
     let keep = |report: &[u8]| {
         let key = if is_first && context.fault().is_none() {
@@ -751,7 +770,7 @@ fn attempt(
         named_root: &options.root,
         is_turn_end: options.tools.is_turn_end,
     };
-    let answers = crate::supply::run(&supply, &context.reformatted, &keep);
+    let answers = crate::supply::run(&supply, &context.reformatted, &keep, &early);
     let others = others.ended();
     if is_first {
         // A file moved while the jobs ran, so nobody knows which bytes they saw.
