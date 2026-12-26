@@ -1047,6 +1047,9 @@ impl<'a> Browser<'a> {
         let start = Instant::now();
         let mut last = (0, start);
         let mut waits = None;
+        // The number of requests at which the page last had no work left.
+        let mut idle = None;
+        let mut has_left = false;
         let mut workers = Vec::new();
         loop {
             let requests = self.call(&["network", "requests"], "")?;
@@ -1064,8 +1067,21 @@ impl<'a> Browser<'a> {
             } else {
                 waits = None;
                 // A page that asks again and again is never quiet, and stands between two of its requests.
-                if last.1.elapsed() > QUIET_TIME && now.0 == last.0 || start.elapsed() > limit {
+                if start.elapsed() > limit || idle == Some(now.0) {
                     return Ok(true);
+                }
+                if last.1.elapsed() > QUIET_TIME && now.0 == last.0 {
+                    // Scripts that still work can ask for more, so the requests are read once more after them.
+                    match self.told(screen_page::IDLE_SCRIPT) {
+                        Ok(_) => {
+                            idle = Some(now.0);
+                            continue;
+                        }
+                        // A page that goes to another address at this moment has no answer, one time.
+                        Err(_) if !has_left => has_left = true,
+                        Err(why) => return Err(why),
+                    }
+                    last = (now.0, Instant::now());
                 }
             }
             if now.1 || now.0 != last.0 {

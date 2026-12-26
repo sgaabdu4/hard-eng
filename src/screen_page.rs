@@ -28,6 +28,10 @@ pub(crate) const LATE_VIEW: &str = "data-fails-late";
 /// Ends when the page has made its last try to get its data.
 pub(crate) const LAST_TRY_SCRIPT: &str = "window[Symbol.for('hard-eng')].quiet()";
 
+/// Ends when the scripts of the page have no work left, or after five seconds for a page that never rests.
+pub(crate) const IDLE_SCRIPT: &str =
+    "new Promise((done) => requestIdleCallback(() => done('idle'), { timeout: 5000 }))";
+
 /// The addresses of the workers that the page started.
 pub(crate) const WORKERS_SCRIPT: &str = "JSON.stringify(window[Symbol.for('hard-eng')].workers)";
 
