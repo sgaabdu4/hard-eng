@@ -14,6 +14,8 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Dart and Flutter:** the tests of a package count for an exact copy of it, and the workflow gets the packages of each package below an app.
 - **Plans:** good rows are proved also when another row has a fault, and a plan with many rows says what can stand alone.
 - **Database calls:** `verify` counts the calls that your tests make. A change that asks the same thing twice, or asks row by row, stops.
+- **Safari:** the changed pages open in the engine of Safari too. A script that breaks there, a missing part or a page that is too wide is named. The first time, GitHub fetches it (152 MB) and keeps it.
+- **Python tests with your own names:** a test file that `python_files` names runs and counts, whatever its name is.
 - **Updated tools:** after an update of Node or Python the tests run again and no old pass counts.
 - **Fewer false alarms:** renamed files, tables of numbers that looked like a list of packages, frames around all pages, and a Python worker that hung at its end.
 

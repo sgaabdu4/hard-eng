@@ -231,7 +231,7 @@ fn a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part() -> T
     tests.sort_unstable();
     let world = World::new("gate-timed", &tests)?;
     let programs = hard_eng::git::path_text(&world.dir)?;
-    for (word, wanted) in [("timed", TIMED), ("alone", ALONE)] {
+    for (word, wanted) in [("timed", &TIMED[..]), ("alone", &ALONE[..])] {
         let ran = world.gate(&[word, programs], &[])?;
         assert_eq!(ran.code, Some(0), "{}", ran.err);
         let mut told = names_of(&ran);
