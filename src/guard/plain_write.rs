@@ -1,0 +1,433 @@
+use super::host::{segments, shown};
+use super::options::{Argument, Form, scan};
+use super::shell::{RUN_TIME, Word};
+use super::{Refusal, host};
+
+/// Writes below one repository that change no more than their own piece of work. `*` is one name, `**` any number of them. With `true` a deletion passes too.
+const GITHUB: [(&str, bool); 51] = [
+    ("issues", false),
+    ("issues/*/**", true),
+    ("pulls", false),
+    ("pulls/*/**", true),
+    ("labels", false),
+    ("labels/*", true),
+    ("milestones", false),
+    ("milestones/*", true),
+    ("comments/*/**", true),
+    ("commits/*/comments", false),
+    ("releases", false),
+    ("releases/generate-notes", false),
+    ("releases/*", false),
+    ("releases/*/assets", false),
+    ("releases/*/reactions/**", true),
+    ("releases/assets/*", true),
+    ("contents/**", true),
+    ("git/refs/**", true),
+    ("git/tags", false),
+    ("git/trees", false),
+    ("git/blobs", false),
+    ("git/commits", false),
+    ("merge-upstream", false),
+    ("branches/*/rename", false),
+    ("actions/runs/*/rerun", false),
+    ("actions/runs/*/rerun-failed-jobs", false),
+    ("actions/runs/*/cancel", false),
+    ("actions/runs/*/force-cancel", false),
+    ("actions/jobs/*/rerun", false),
+    ("actions/workflows/*/dispatches", false),
+    ("actions/workflows/*/enable", false),
+    ("actions/variables", false),
+    ("actions/variables/*", false),
+    ("actions/caches", true),
+    ("actions/caches/*", true),
+    ("check-runs/*/rerequest", false),
+    ("check-suites", false),
+    ("check-suites/*/rerequest", false),
+    ("check-suites/preferences", false),
+    ("dispatches", false),
+    ("deployments", false),
+    ("deployments/*/statuses", false),
+    ("stacks", false),
+    ("stacks/**", false),
+    ("topics", false),
+    ("subscription", true),
+    ("forks", false),
+    ("generate", false),
+    ("pages/builds", false),
+    ("vulnerability-alerts", false),
+    ("automated-security-fixes", false),
+];
+
+const GITHUB_ALONE: [(&str, bool); 14] = [
+    ("graphql", false),
+    ("user/repos", false),
+    ("orgs/*/repos", false),
+    ("markdown", false),
+    ("markdown/raw", false),
+    ("gists", false),
+    ("gists/*", false),
+    ("gists/*/comments/**", true),
+    ("gists/*/star", true),
+    ("notifications", false),
+    ("notifications/threads/**", true),
+    ("user/starred/**", true),
+    ("user/subscriptions/**", true),
+    ("projects/**", false),
+];
+
+const GITLAB: [(&str, bool); 31] = [
+    ("issues", false),
+    ("issues/*/**", true),
+    ("merge_requests", false),
+    ("merge_requests/*/**", true),
+    ("labels", false),
+    ("labels/*/**", true),
+    ("milestones", false),
+    ("milestones/*", true),
+    ("snippets", false),
+    ("snippets/*/**", false),
+    ("wikis", false),
+    ("wikis/*", false),
+    ("uploads", false),
+    ("releases", false),
+    ("releases/*", false),
+    ("releases/*/assets/links/**", true),
+    ("repository/files/**", true),
+    ("repository/branches", false),
+    ("repository/branches/**", true),
+    ("repository/commits", false),
+    ("repository/commits/*/**", true),
+    ("repository/tags", false),
+    ("repository/tags/**", true),
+    ("pipeline", false),
+    ("pipelines/*/retry", false),
+    ("pipelines/*/cancel", false),
+    ("pipelines/*/metadata", false),
+    ("jobs/*/retry", false),
+    ("jobs/*/cancel", false),
+    ("trigger/pipeline", false),
+    ("fork", false),
+];
+
+const GITLAB_ALONE: [(&str, bool); 7] = [
+    ("graphql", false),
+    ("projects", false),
+    ("markdown", false),
+    ("todos/**", false),
+    ("snippets", false),
+    ("snippets/*", false),
+    ("ci/lint", false),
+];
+
+/// Writes that let a run or a deploy go on which the host holds for a person.
+const HELD: [&str; 6] = [
+    "actions/runs/*/approve",
+    "actions/runs/*/pending_deployments",
+    "actions/runs/*/deployment_protection_rule",
+    "deployments/*/approval",
+    "jobs/*/play",
+    "pipeline_schedules/*/play",
+];
+
+/// Settings of a repository that a person can set back, and that show it to nobody else.
+const SETTINGS: [&str; 46] = [
+    "description",
+    "homepage",
+    "default_branch",
+    "topics",
+    "tag_list",
+    "has_issues",
+    "has_projects",
+    "has_wiki",
+    "has_downloads",
+    "has_discussions",
+    "allow_squash_merge",
+    "allow_merge_commit",
+    "allow_rebase_merge",
+    "allow_auto_merge",
+    "allow_update_branch",
+    "delete_branch_on_merge",
+    "squash_merge_commit_title",
+    "squash_merge_commit_message",
+    "merge_commit_title",
+    "merge_commit_message",
+    "use_squash_pr_title_as_default",
+    "web_commit_signoff_required",
+    "merge_method",
+    "squash_option",
+    "squash_commit_template",
+    "merge_commit_template",
+    "remove_source_branch_after_merge",
+    "only_allow_merge_if_pipeline_succeeds",
+    "only_allow_merge_if_all_discussions_are_resolved",
+    "allow_merge_on_skipped_pipeline",
+    "resolve_outdated_diff_discussions",
+    "suggestion_commit_message",
+    "issue_branch_template",
+    "issues_template",
+    "merge_requests_template",
+    "auto_cancel_pending_pipelines",
+    "builds_access_level",
+    "jobs_enabled",
+    "issues_enabled",
+    "merge_requests_enabled",
+    "wiki_enabled",
+    "snippets_enabled",
+    "ci_config_path",
+    "ci_default_git_depth",
+    "build_timeout",
+    "build_git_strategy",
+];
+
+const HELD_MUTATIONS: [&str; 3] = ["approveDeployments", "approveDeployment", "jobPlay"];
+
+const WHOLE_MUTATIONS: [&str; 2] = ["archiveRepository", "unarchiveRepository"];
+
+/// The mutations that no agent sends, and what they do.
+pub(super) fn mutation(program: &str, calls: impl Fn(&str) -> bool) -> Option<Refusal> {
+    if let Some(name) = HELD_MUTATIONS.iter().find(|name| calls(name)) {
+        return Some(held_refusal(program, name));
+    }
+    let whole = WHOLE_MUTATIONS.iter().find(|name| calls(name))?;
+    Some(whole_refusal(whole))
+}
+
+/// Refuses a write through `gh api` or `glab api` that is on no list above.
+pub(super) fn judge(
+    program: &str,
+    path: &str,
+    method: Option<&str>,
+    names: Option<&[String]>,
+) -> Option<Refusal> {
+    // The grammar tears `$a/$b/c` at a bare sign, and the whole word is judged as a text of its own.
+    if path.contains(&format!("${RUN_TIME}")) {
+        return None;
+    }
+    let parts: Vec<String> = segments(path)
+        .iter()
+        .map(|part| part.to_ascii_lowercase())
+        .collect();
+    let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let parts = match parts.as_slice() {
+        ["api", version, rest @ ..] if version.starts_with('v') => rest,
+        all => all,
+    };
+    let method = method.map_or_else(|| "POST".to_owned(), str::to_ascii_uppercase);
+    let removes = !["POST", "PUT", "PATCH"].contains(&&*method);
+    let (below, alone): (&[_], &[_]) = match program {
+        "gh" => (&GITHUB, &GITHUB_ALONE),
+        _ => (&GITLAB, &GITLAB_ALONE),
+    };
+    let passes = |list: &[(&str, bool)], tail: &[&str]| {
+        let mut list = list.iter();
+        list.any(|(shape, deletes)| (*deletes || !removes) && fits(shape, tail))
+    };
+    let tails = tails(program, parts);
+    let what = format!("{program} api -X {} {}", shown(&method), shown(path));
+    if tails
+        .iter()
+        .any(|tail| HELD.iter().any(|shape| fits(shape, tail)))
+    {
+        return Some(held_refusal(program, &what));
+    }
+    if tails.iter().any(|tail| passes(below, tail)) || passes(alone, parts) {
+        return None;
+    }
+    if !tails.iter().any(|tail| tail.is_empty()) {
+        return Some(Refusal::Named(format!(
+            "`{what}` is not one of the plain writes to the host, such as a change of an issue, a request, a comment or a label. Leave it to the person: say what it changes and why."
+        )));
+    }
+    let is_known = |name: &String| SETTINGS.contains(&&*name.to_ascii_lowercase());
+    let is_plain = !removes && names.is_some_and(|names| names.iter().all(is_known));
+    (!is_plain).then(|| whole_refusal(&what))
+}
+
+/// What stands behind the name of the repository, once for each place where that name can end.
+fn tails<'p>(program: &str, parts: &'p [&'p str]) -> Vec<&'p [&'p str]> {
+    let from = |ats: &[usize]| ats.iter().filter_map(|at| parts.get(*at..)).collect();
+    let is_open = |at: usize| parts.get(at).is_some_and(|part| part.contains(RUN_TIME));
+    match parts.first() {
+        Some(first) if first.contains(RUN_TIME) => {
+            (1..=parts.len()).filter_map(|at| parts.get(at..)).collect()
+        }
+        Some(&"repos") if is_open(1) => from(&[2, 3]),
+        Some(&"repos") => from(&[3]),
+        Some(&"repositories") => from(&[2]),
+        Some(&("projects" | "groups")) if program == "glab" && is_open(1) => from(&[2, 3]),
+        Some(&("projects" | "groups")) if program == "glab" => from(&[2]),
+        _ => Vec::new(),
+    }
+}
+
+fn fits(shape: &str, tail: &[&str]) -> bool {
+    let shape: Vec<&str> = shape.split('/').collect();
+    let (shape, is_open) = match shape.as_slice() {
+        [first @ .., "**"] => (first, true),
+        all => (all, false),
+    };
+    let is_long = if is_open {
+        tail.len() >= shape.len()
+    } else {
+        tail.len() == shape.len()
+    };
+    is_long
+        && shape
+            .iter()
+            .zip(tail)
+            .all(|(asked, given)| *asked == "*" || asked == given)
+}
+
+const EDIT: Form = Form {
+    values: "dh",
+    attached: "",
+    long: &[
+        "description",
+        "homepage",
+        "add-topic",
+        "remove-topic",
+        "default-branch",
+        "visibility",
+        "squash-merge-commit-message",
+        "defaultBranch",
+        "repo",
+    ],
+    short_forms: false,
+};
+
+const EDIT_OPTIONS: [&str; 28] = [
+    "-d",
+    "-h",
+    "--help",
+    "--description",
+    "--homepage",
+    "--add-topic",
+    "--remove-topic",
+    "--default-branch",
+    "--defaultBranch",
+    "--squash-merge-commit-message",
+    "--delete-branch-on-merge",
+    "--allow-forking",
+    "--allow-update-branch",
+    "--enable-auto-merge",
+    "--enable-discussions",
+    "--enable-issues",
+    "--enable-merge-commit",
+    "--enable-projects",
+    "--enable-rebase-merge",
+    "--enable-squash-merge",
+    "--enable-wiki",
+    "--enable-advanced-security",
+    "--enable-secret-scanning",
+    "--enable-secret-scanning-push-protection",
+    "--template",
+    "--repo",
+    "-R",
+    "--",
+];
+
+/// Refuses each `gh repo` and `glab repo` command that changes a whole repository.
+pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
+    let (_, at) = scan(words, host::BEFORE, true);
+    let subcommand = words.get(at)?;
+    if !subcommand.is_known() {
+        return Some(Refusal::Hidden(host::group_name(program)));
+    }
+    let (arguments, _) = scan(words.get(at + 1..).unwrap_or_default(), EDIT, false);
+    let name = &*subcommand.text;
+    let is_help =
+        |argument: &Argument| matches!(argument, Argument::Flag(name) if name == "--help");
+    if name.starts_with('-') || arguments.iter().any(is_help) {
+        return None;
+    }
+    let plain: &[&str] = match program {
+        "gh" => &[
+            "view",
+            "list",
+            "ls",
+            "clone",
+            "create",
+            "new",
+            "fork",
+            "sync",
+            "set-default",
+            "gitignore",
+            "license",
+            "autolink",
+            "read-file",
+            "read-dir",
+        ],
+        _ => &[
+            "view",
+            "list",
+            "ls",
+            "clone",
+            "create",
+            "new",
+            "fork",
+            "search",
+            "find",
+            "lookup",
+            "archive",
+            "contributors",
+            "users",
+        ],
+    };
+    if plain.contains(&name) {
+        return None;
+    }
+    let lists = arguments.iter().find_map(|argument| match argument {
+        Argument::Operand(word) => Some(word.text == "list"),
+        _ => None,
+    });
+    if name == "deploy-key" && lists == Some(true) {
+        return None;
+    }
+    let is_plain = |argument: &Argument| match argument {
+        Argument::Flag(name) | Argument::Value(name, _) => EDIT_OPTIONS.contains(&&**name),
+        Argument::Operand(_) => true,
+        Argument::Unreadable => false,
+    };
+    let edits = ["edit", "update"].contains(&name) && arguments.iter().all(is_plain);
+    (!edits).then(|| whole_refusal(&format!("{program} repo {name}")))
+}
+
+fn whole_refusal(what: &str) -> Refusal {
+    Refusal::Named(format!(
+        "`{what}` can delete, archive, move or publish a whole repository. Leave that to the person: say which repository and why."
+    ))
+}
+
+fn held_refusal(program: &str, what: &str) -> Refusal {
+    let step = if program == "gh" {
+        "gh run view <run id>"
+    } else {
+        "glab ci view"
+    };
+    Refusal::Named(format!(
+        "`{what}` lets a run or a deploy go on that waits for a person, and only they can give that. Tell them which one waits: `{step}` shows it."
+    ))
+}
+
+/// The names of the fields that a call gives; none when one cannot be read.
+pub(super) fn field_names(texts: &[&Word], query: &str) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for word in texts {
+        if let Ok(serde_json::Value::Object(body)) = serde_json::from_str(&word.text) {
+            names.extend(body.into_iter().map(|(name, _)| name));
+            continue;
+        }
+        let (name, _) = word.text.split_once('=')?;
+        let name = name.split('[').next().unwrap_or_default();
+        if name.contains(RUN_TIME) || name.contains('{') {
+            return None;
+        }
+        names.push(name.to_owned());
+    }
+    names.extend(
+        url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .map(|(name, _)| name),
+    );
+    Some(names)
+}

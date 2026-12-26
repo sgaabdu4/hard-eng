@@ -7,6 +7,7 @@ mod host;
 mod kill;
 mod live;
 mod options;
+mod plain_write;
 mod record;
 mod request;
 mod settings;
