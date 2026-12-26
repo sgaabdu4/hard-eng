@@ -137,6 +137,12 @@ pub(super) fn judge(
     if ["repo", "project"].contains(&&*first.text) && (program, &*first.text) != ("gh", "project") {
         return sync(rest, base).or_else(|| plain_write::repo(program, rest));
     }
+    if first.text == "alias" {
+        return plain_write::alias(program, rest);
+    }
+    if program == "glab" && ["ci", "pipe", "pipeline", "job"].contains(&&*first.text) {
+        return plain_write::play(&first.text, rest);
+    }
     if first.text != group && (program, &*first.text) != ("gh", "workflow") {
         return None;
     }
@@ -368,6 +374,18 @@ fn sets_force(text: &str) -> bool {
     )
 }
 
+/// The method that a header asks for in place of the one of the call.
+fn overriding(header: &str) -> Option<&str> {
+    let (name, value) = header.split_once(':')?;
+    let name = name.trim().to_ascii_lowercase();
+    let names = [
+        "x-http-method-override",
+        "x-http-method",
+        "x-method-override",
+    ];
+    names.contains(&&*name).then(|| value.trim())
+}
+
 fn api(
     program: &str,
     words: &[Word],
@@ -376,6 +394,7 @@ fn api(
 ) -> Option<Refusal> {
     let (arguments, _) = scan(words, API, false);
     let mut method: Option<&str> = None;
+    let mut overridden = None;
     let mut fields = Vec::new();
     let mut from_input = false;
     let mut path = None;
@@ -386,6 +405,7 @@ fn api(
             }
             Argument::Value(name, value) => match &**name {
                 "-X" | "--method" => method = Some(&value.text),
+                "-H" | "--header" => overridden = overridden.or(overriding(&value.text)),
                 "-f" | "-F" | "--field" | "--raw-field" | "--form" => {
                     from_input |= value.text.ends_with("=@-");
                     fields.push(value);
@@ -399,6 +419,7 @@ fn api(
             _ => {}
         }
     }
+    let method = overridden.or(method);
     let path = path?;
     let segments: Vec<String> = segments(&path.text)
         .iter()
@@ -510,9 +531,9 @@ fn api(
     }
     let given: Vec<&Word> = texts.into_iter().filter(|word| word.text != "-").collect();
     let query = path.text.split_once('?').map_or("", |(_, query)| query);
-    let names = plain_write::field_names(&given, query);
-    let names = names.filter(|names| !from_input || !names.is_empty());
-    plain_write::judge(program, &path.text, method, names.as_deref())
+    let fields = plain_write::fields(&given, query);
+    let fields = fields.filter(|fields| !from_input || !fields.is_empty());
+    plain_write::judge(program, &path.text, method, fields.as_deref())
 }
 
 /// Fields that switch the workflows on for each action, or give their token fewer rights. A name or a value that is not here is refused.
