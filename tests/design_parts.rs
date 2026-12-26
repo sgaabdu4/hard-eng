@@ -192,6 +192,57 @@ fn a_row_of_a_list_is_not_held_against_the_row_of_a_table() -> Fine {
 }
 
 #[test]
+fn a_last_word_that_many_parts_share_is_no_like_job_without_like_code() -> Fine {
+    let row = |name: &str, inside: &str| {
+        format!(
+            "export function {name}() {{\n  return <div className=\"row\">{inside}</div>;\n}}\n"
+        )
+    };
+    let toggle = row(
+        "ToggleRow",
+        "<label>On<input type=\"checkbox\" role=\"switch\" /></label>",
+    );
+    let price = row("PriceRow", "<b>12</b><i>a month</i><s>14</s>");
+    let person = row(
+        "PersonRow",
+        "<img alt=\"\" src=\"/me.png\" /><h3>Her name</h3>",
+    );
+    let paths = ["toggle", "price", "person"].map(|name| format!("{UI}/{name}-row.tsx"));
+    for (count, wanted) in [(2, true), (3, false)] {
+        let mut files = base_files();
+        let all = paths.iter().zip([&toggle, &price, &person]);
+        files.extend(
+            all.take(count)
+                .map(|(path, text)| (path.as_str(), text.as_str())),
+        );
+        let repo = based(&format!("design-kind-{count}"), &library(), &files)?;
+        put(&repo, HOME, "export const Home = () => <AskRow />;\n")?;
+        let ask = format!("{UI}/ask-row.tsx");
+        put(
+            &repo,
+            &ask,
+            "export function AskRow() {\n  return <details><summary>Why?</summary>Because.</details>;\n}\n",
+        )?;
+        let ran = check(&repo)?;
+        assert_eq!(
+            ran.told().contains("Close are: "),
+            wanted,
+            "{count} {}",
+            ran.said
+        );
+        // A general part of the kind and a part with like code stay close.
+        put(
+            &repo,
+            &ask,
+            &toggle.replace("ToggleRow", "AskRow").replace("On<", "Yes<"),
+        )?;
+        let ran = check(&repo)?;
+        assert!(ran.told().contains("ToggleRow"), "{count} {}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_new_part_is_used_by_a_screen_also_through_another_part() -> Fine {
     let repo = based("design-used", &library(), &base_files())?;
     put(&repo, &format!("{UI}/tile.tsx"), &part("Tile"))?;
