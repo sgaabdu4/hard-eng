@@ -190,31 +190,52 @@ fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     }
 }
 
+/// A `try` or `if` that only picks what to import, such as `try: import yaml` with `yaml = None` below `except`.
+fn guards_imports(node: &Node<'_>) -> bool {
+    let mut imports = false;
+    let mut open: Vec<_> = node.children().collect();
+    while let Some(one) = open.pop() {
+        let kind = one.kind();
+        if kind == "block" || kind.ends_with("_clause") {
+            open.extend(one.children());
+        } else if kind.contains("import") {
+            imports = true;
+        } else if kind.ends_with("_definition") || kind.ends_with("_statement") {
+            let gives = one.children().all(|child| child.kind() == "assignment");
+            if kind != "pass_statement" && !(kind == "expression_statement" && gives) {
+                return false;
+            }
+        }
+    }
+    imports
+}
+
 /// The lines that do something. Files can start in the same way, and two functions can take the same parameters, with nothing that one place could own.
 pub(super) fn working_lines(text: &str) -> BTreeSet<u32> {
-    fn add(node: &Node<'_>, lines: &mut BTreeSet<u32>) {
+    let tree = AstGrep::new(text, SupportLang::Python);
+    let mut lines = BTreeSet::new();
+    let mut open = vec![tree.root()];
+    while let Some(node) = open.pop() {
         let kind = node.kind();
         let is_text =
             kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
-        if is_text || kind == "comment" || kind == "decorator" || kind.contains("import") {
-            return;
+        let guard = ["try_statement", "if_statement"].contains(&kind.as_ref());
+        if is_text || kind == "comment" || kind.contains("import") {
+            continue;
+        }
+        if guard && guards_imports(&node) {
+            continue;
         }
         if ["function_definition", "class_definition"].contains(&kind.as_ref()) {
-            if let Some(body) = node.field("body") {
-                add(&body, lines);
-            }
-            return;
+            open.extend(node.field("body"));
+            continue;
         }
         if node.is_leaf() {
             let line = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
             lines.extend(line(node.start_pos().line())..=line(node.end_pos().line()));
         }
-        for child in node.children() {
-            add(&child, lines);
-        }
+        open.extend(node.children());
     }
-    let mut lines = BTreeSet::new();
-    add(&AstGrep::new(text, SupportLang::Python).root(), &mut lines);
     lines
 }
 
