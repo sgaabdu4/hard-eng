@@ -513,6 +513,30 @@ fn a_workflow_of_the_older_version_with_an_own_setting_stays_and_is_named() -> F
     Ok(())
 }
 
+/// The older version once put its own launcher aside too, as if it were a hook of the project.
+#[test]
+fn a_launcher_that_stands_beside_a_launcher_goes_with_it() -> Fine {
+    let root = old_project("launcher-beside")?;
+    let hooks = root.join(".git/hooks");
+    std::os::unix::fs::symlink("../../.hooks/hard-eng.py", hooks.join("post-checkout"))?;
+    std::os::unix::fs::symlink(
+        "../../.hooks/hard-eng.py",
+        hooks.join("post-checkout.project"),
+    )?;
+    write(&root, ".git/hooks/pre-push.project", LAUNCHER)?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    for gone in ["post-checkout", "post-checkout.project", "pre-push.project"] {
+        assert!(fs::symlink_metadata(hooks.join(gone)).is_err(), "{gone}");
+    }
+    let push = fs::read_to_string(hooks.join("pre-push"))?;
+    assert!(push.contains("# hard-eng pre-push"), "{push}");
+    let kept = fs::read_to_string(hooks.join("post-merge"))?;
+    assert_eq!(kept, "#!/bin/sh\n", "the own hook of the project is back");
+    Ok(())
+}
+
 /// The older version is back then, so its launcher stands where the own hook was.
 #[test]
 fn the_step_for_an_own_push_hook_names_the_file_that_holds_it() -> Fine {
