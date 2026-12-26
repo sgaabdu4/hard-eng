@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "The whole check on GitHub answers in about half the time, and every test still runs.",
-  "scope": "How GitHub builds the program for the tests, which build of Chrome opens the pages of the tests, how often the tests read the installed tools, and how the parts are filled. No test is left out, no limit is changed, and the released program is the same.",
+  "outcome": "The whole check on GitHub answers in about half the time, and every test still runs. The release build ends some minutes sooner.",
+  "scope": "How GitHub builds the program for the tests, which build of Chrome opens the pages of the tests, how often the tests read the installed tools, how the parts are filled, and which store of built packages a job starts from. The release build leaves out one joining pass, which made the program no quicker. No test is left out and no limit is changed.",
   "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
   "criteria": [
     {
