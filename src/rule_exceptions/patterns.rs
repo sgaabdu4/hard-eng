@@ -1,5 +1,5 @@
 use super::each;
-use crate::code::{Code, ancestors, field};
+use crate::code::{Code, ancestors, children, field, is_function};
 use tree_sitter::Node;
 
 const LOOPS: [&str; 9] = [
@@ -16,7 +16,19 @@ const LOOPS: [&str; 9] = [
 /// The part of a loop head that runs one time.
 const ONE_TIME: [&str; 4] = ["right", "initializer", "init", "value"];
 /// Calls that run the function they get for each element.
-const EACH: [&str; 24] = [
+const EACH: [&str; 36] = [
+    "from",
+    "generate",
+    "apply",
+    "applymap",
+    "transform",
+    "each",
+    "groupBy",
+    "takeWhile",
+    "skipWhile",
+    "indexWhere",
+    "lastIndexWhere",
+    "replaceAllMapped",
     "map",
     "flatMap",
     "forEach",
@@ -43,6 +55,19 @@ const EACH: [&str; 24] = [
     "sorted",
 ];
 
+/// The functions of `re` that build a pattern.
+const PYTHON: [&str; 9] = [
+    "compile",
+    "match",
+    "fullmatch",
+    "search",
+    "sub",
+    "subn",
+    "split",
+    "findall",
+    "finditer",
+];
+
 /// Each pattern on the line is built outside of a loop. One call then costs less than a millionth of a second.
 pub(super) fn are_outside_loops(code: Code<'_>, row: usize) -> bool {
     let built: Vec<_> = code
@@ -57,7 +82,11 @@ pub(super) fn are_outside_loops(code: Code<'_>, row: usize) -> bool {
 fn builds(code: Code<'_>, node: Node<'_>) -> bool {
     let called = field(node, "function").or_else(|| field(node, "constructor"));
     match node.kind() {
-        "regex" | "call" => true,
+        "regex" => true,
+        "call" => called.is_some_and(|called| {
+            let word = code.said(called).rsplit('.').next();
+            word.is_some_and(|word| PYTHON.contains(&word))
+        }),
         "call_expression" | "new_expression" => {
             code.said(node).starts_with("new")
                 || called.is_some_and(|called| code.said(called).ends_with("RegExp"))
@@ -69,19 +98,38 @@ fn builds(code: Code<'_>, node: Node<'_>) -> bool {
 fn is_repeated(code: Code<'_>, node: Node<'_>) -> bool {
     let mut inner = node;
     let mut is_list = false;
+    let mut is_in_function = false;
     for outer in ancestors(node) {
         let is_one_time = is_list
             || ONE_TIME
                 .iter()
                 .any(|part| field(outer, part) == Some(inner));
         // The list of a comprehension stands in a part of its own.
-        is_list = is_one_time && outer.kind() == "for_in_clause";
-        if LOOPS.contains(&outer.kind()) && !is_one_time || is_for_each(code, outer, inner) {
+        is_list = is_one_time && is_first_list(outer);
+        if LOOPS.contains(&outer.kind()) && !is_one_time
+            || is_in_function && is_for_each(code, outer, inner)
+        {
             return true;
+        }
+        if matches!(outer.kind(), "arguments" | "argument_list") {
+            is_in_function = is_any_function(inner);
         }
         inner = outer;
     }
     false
+}
+
+/// The list of the first `for` of a comprehension is read one time, and that of a second `for` on each pass of the first.
+fn is_first_list(clause: Node<'_>) -> bool {
+    let is_clause = |node: &Node<'_>| node.kind() == "for_in_clause";
+    let first = clause
+        .parent()
+        .and_then(|whole| children(whole).into_iter().find(is_clause));
+    first == Some(clause)
+}
+
+fn is_any_function(node: Node<'_>) -> bool {
+    is_function(node) || matches!(node.kind(), "lambda" | "function_literal")
 }
 
 /// `list.map(...)` and `map(..., list)`, seen from the arguments.

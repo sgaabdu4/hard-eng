@@ -1,33 +1,19 @@
 use super::each;
-use crate::code::{Code, ancestors, below, children, field};
+use crate::code::{Code, ancestors, below, children, field, taker};
 use tree_sitter::Node;
 
 /// Words in the name of a part that only fills the time.
-const WAITING: [&str; 9] = [
+const WAITING: [&str; 7] = [
     "load",
     "spin",
     "progress",
+    "indicator",
     "busy",
-    "wait",
     "pending",
     "placeholder",
-    "blank",
-    "empty",
 ];
-/// Attributes that only change how a part looks.
-const LOOKS: [&str; 11] = [
-    "className",
-    "style",
-    "size",
-    "width",
-    "height",
-    "label",
-    "title",
-    "variant",
-    "color",
-    "tone",
-    "key",
-];
+/// Calls that join class names.
+const JOINS: [&str; 4] = ["cn", "clsx", "classNames", "twMerge"];
 
 /// The only styling on the line is `className="sr-only"`: a text for screen readers has no look.
 pub(super) fn are_unseen(code: Code<'_>, row: usize) -> bool {
@@ -49,8 +35,16 @@ fn is_unseen<'t>(code: Code<'t>, text: Node<'t>) -> bool {
         && code.said(text).trim_matches(['"', '\'']).trim() == "sr-only"
 }
 
+/// A text of another attribute, or of a call such as `t("saved")` that joins no class names.
 fn is_plain<'t>(code: Code<'t>, text: Node<'t>) -> bool {
-    attribute(code, text).is_some_and(|name| !name.to_lowercase().contains("class"))
+    let is_class = ancestors(text)
+        .find(|outer| outer.kind() == "jsx_attribute")
+        .and_then(|outer| outer.named_child(0))
+        .is_some_and(|name| code.said(name).to_lowercase().contains("class"));
+    let is_told = taker(text)
+        .and_then(|call| field(call, "function"))
+        .is_some_and(|called| !JOINS.contains(&code.said(called)));
+    !is_class && (is_told || attribute(code, text).is_some())
 }
 
 /// The name of the attribute of which `value` is the whole value.
@@ -61,83 +55,77 @@ fn attribute<'t>(code: Code<'t>, value: Node<'t>) -> Option<&'t str> {
     parent.named_child(0).map(|name| code.said(name))
 }
 
-/// Each `Suspense` on the line shows real content while it waits, a part that gets data of the page.
+/// Each `Suspense` on the line waits with real content: a part that gets the same data as a part it waits for.
 pub(super) fn show_content(code: Code<'_>, row: usize) -> bool {
-    let line = code.text.split('\n').nth(row).unwrap_or_default();
-    if tells_to_wait(line) {
-        return false;
-    }
-    let waits: Vec<_> = code
-        .on_row(row)
+    let nodes = code.on_row(row);
+    let is_other = nodes.iter().any(|node| match node.kind() {
+        "ternary_expression" | "if_statement" | "binary_expression" => true,
+        "jsx_text" | "string_fragment" => code.said(*node).contains("oading"),
+        _ => false,
+    });
+    let waits: Vec<_> = nodes
         .iter()
         .copied()
         .filter(|node| {
-            matches!(
-                node.kind(),
-                "jsx_opening_element" | "ternary_expression" | "if_statement" | "binary_expression"
-            )
-        })
-        .filter(|node| {
-            node.kind() != "jsx_opening_element"
-                || code.said(*node).starts_with("<Suspense")
-                || code.said(*node).starts_with("<React.Suspense")
+            node.kind() == "jsx_opening_element"
+                && matches!(name(code, *node), "Suspense" | "React.Suspense")
         })
         .collect();
-    each(&waits, |one| {
-        children(one)
-            .into_iter()
-            .find(|part| {
-                part.kind() == "jsx_attribute"
-                    && part.named_child(0).map(|name| code.said(name)) == Some("fallback")
+    !is_other && each(&waits, |one| gets_same_data(code, one))
+}
+
+fn name<'t>(code: Code<'t>, part: Node<'t>) -> &'t str {
+    field(part, "name").map_or("", |name| code.said(name))
+}
+
+fn is_part(node: &Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "jsx_self_closing_element" | "jsx_opening_element"
+    )
+}
+
+/// The attributes that hand on a value by its name, such as `rows={rows}`.
+fn data<'t>(code: Code<'t>, part: Node<'t>) -> Vec<&'t str> {
+    let hands_on = |one: &Node<'t>| {
+        let value = one.named_child(1).and_then(|value| value.named_child(0));
+        one.kind() == "jsx_attribute"
+            && value.is_some_and(|value| matches!(value.kind(), "identifier" | "member_expression"))
+            && one.named_child(0).is_some_and(|name| {
+                !matches!(code.said(name), "className" | "style" | "key" | "size")
             })
-            .is_some_and(|fallback| is_content(code, fallback))
-    })
-}
-
-fn tells_to_wait(text: &str) -> bool {
-    let text = text.to_lowercase();
-    text.contains("loading") || text.contains("pending")
-}
-
-fn is_content(code: Code<'_>, fallback: Node<'_>) -> bool {
-    let part = fallback
-        .named_child(1)
-        .and_then(|value| value.named_child(0))
-        .map(|part| match part.kind() {
-            "jsx_element" => field(part, "open_tag").unwrap_or(part),
-            _ => part,
-        });
-    let is_part = |part: &Node<'_>| {
-        matches!(
-            part.kind(),
-            "jsx_self_closing_element" | "jsx_opening_element"
-        ) && field(*part, "name").is_some_and(|name| {
-            let name = code.said(name);
-            let small = name.to_lowercase();
-            name.starts_with(|c: char| c.is_uppercase())
-                && !WAITING.iter().any(|word| small.contains(word))
-        })
     };
-    let gets_data = |part: Node<'_>| {
-        children(part).into_iter().any(|one| {
-            let name = one.named_child(0).map_or("", |name| code.said(name));
-            one.kind() == "jsx_attribute"
-                && !LOOKS.contains(&name)
-                && one
-                    .named_child(1)
-                    .is_some_and(|value| value.kind() == "jsx_expression" && is_data(code, value))
-        })
-    };
-    !tells_to_wait(code.said(fallback)) && part.filter(is_part).is_some_and(gets_data)
+    let all = children(part).into_iter().filter(hands_on);
+    all.map(|one| code.said(one)).collect()
 }
 
-/// A number, a text or a function is no data of the page.
-fn is_data(code: Code<'_>, value: Node<'_>) -> bool {
-    below(value).iter().any(|node| {
-        node.kind() == "identifier"
-            && !ancestors(*node)
-                .take_while(|outer| *outer != value)
-                .any(crate::code::is_function)
-            && !code.said(*node).starts_with("on")
-    })
+fn gets_same_data<'t>(code: Code<'t>, suspense: Node<'t>) -> bool {
+    let is_fallback = |part: &Node<'t>| {
+        part.kind() == "jsx_attribute"
+            && part.named_child(0).map(|name| code.said(name)) == Some("fallback")
+    };
+    let Some(whole) = suspense.parent() else {
+        return false;
+    };
+    let Some(fallback) = children(suspense).into_iter().find(is_fallback) else {
+        return false;
+    };
+    let shown: Vec<_> = below(fallback).into_iter().filter(is_part).collect();
+    let is_filler = |part: &Node<'t>| {
+        let name = name(code, *part).to_lowercase();
+        WAITING.iter().any(|word| name.contains(word))
+    };
+    let waited: Vec<_> = children(whole)
+        .into_iter()
+        .filter(|part| *part != suspense)
+        .flat_map(below)
+        .filter(is_part)
+        .flat_map(|part| data(code, part))
+        .collect();
+    !shown.iter().any(is_filler)
+        && !code.said(fallback).contains("oading")
+        && shown
+            .into_iter()
+            .flat_map(|part| data(code, part))
+            .any(|one| waited.contains(&one))
 }

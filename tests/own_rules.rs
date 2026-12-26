@@ -213,6 +213,7 @@ export function walk(texts) {
   while (new RegExp(\"c+\").test(texts[0])) texts.shift();
   return new RegExp(\"d+\").test(texts[0]);
 }
+export const all = (texts) => Array.from(texts, (text) => new RegExp(\"e+\").test(text));
 ";
     let dart = "bool one(String text) => RegExp('a+').hasMatch(text);
 void walk(String text) {
@@ -220,6 +221,7 @@ void walk(String text) {
     print(part[0]!.replaceAll(RegExp('b+'), ''));
   }
 }
+final all = List.generate(3, (at) => RegExp('c+').hasMatch('$at'));
 ";
     let python = "import re
 
@@ -232,6 +234,10 @@ def walk(text):
     for part in re.findall(\"a+\", text):
         print(re.sub(\"b+\", \"\", part))
     names = [part for part in re.findall(\"c+\", text)]
+    pairs = [two for one in names for two in re.findall(\"e+\", one)]
+    pairs += map(int, re.findall(\"f+\", text))
+    pairs += [part.strip() for part in re.findall(\"g+\", text)]
+    pairs += names.apply(lambda one: re.sub(\"h+\", \"\", one))
     return [re.sub(\"d+\", \"\", name) for name in names]
 ";
     let rust = "use regex::Regex;
@@ -249,12 +255,16 @@ pub fn one(text: &str) -> bool {
     }
     let wanted = [
         regex_at("app/lib/loops.dart", 4),
+        regex_at("app/lib/loops.dart", 7),
         regex_at("native/src/loops.rs", 3),
         regex_at("packages/shared/src/loops.mjs", 2),
         regex_at("packages/shared/src/loops.mjs", 5),
         regex_at("packages/shared/src/loops.mjs", 7),
+        regex_at("packages/shared/src/loops.mjs", 10),
         regex_at("tools/loops.py", 10),
         regex_at("tools/loops.py", 12),
+        regex_at("tools/loops.py", 15),
+        regex_at("tools/loops.py", 16),
     ];
     assert_own(&repo, &wanted, false)
 }
@@ -279,15 +289,23 @@ fn a_text_for_screen_readers_and_a_page_that_waits_with_its_content_are_free() -
     >
       <Browser rows={rows} />
     </React.Suspense>
+    <Suspense fallback={<Notice text={t(\"one_moment\")} />}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={<ActivityIndicator rows={rows} />}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={<Rows rows={rows} />}>
+      Loading rows…
+      <Browser rows={rows} />
+    </Suspense>
+    <p className=\"sr-only\">{t(\"saved\")}</p>
+    <p className={cn(\"sr-only\", \"p-4\")}>{saved}</p>
   </main>
 );
 ";
     let path = "ui/screens/View.jsx";
     put(&repo, path, body)?;
-    let mut wanted: Vec<String> = [8, 9, 10, 11, 12]
+    let mut wanted: Vec<String> = [8, 9, 10, 11, 12, 18, 19, 20]
         .map(|line| at(path, line, "ui-loading-states"))
         .into();
-    wanted.extend([4, 5, 6].map(|line| at(path, line, "ui-screen-styling")));
+    wanted.extend([4, 5, 6, 25].map(|line| at(path, line, "ui-screen-styling")));
     wanted.sort();
     let ran = check(&repo)?;
     let mut found: Vec<String> = ran
@@ -663,7 +681,15 @@ fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is
             &[1],
         ),
         (
-            "expect(show({ text: \"a\", createdAt: new Date().toISOString() })).toBe(\"a\");\n",
+            "const row = { text: \"a\", createdAt: new Date().toISOString() };\nexpect(show({ ...row, text: \"b\" })).toEqual({ text: \"b\" });\n",
+            &[],
+        ),
+        (
+            "const row = { text: \"a\", createdAt: new Date().toISOString() };\nexpect(show()).toEqual(plain(row));\n",
+            &[1],
+        ),
+        (
+            "expect({ text: \"a\", createdAt: new Date().toISOString() }).toEqual(got);\n",
             &[1],
         ),
         (
@@ -672,6 +698,26 @@ fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is
         ),
         (
             "show({ text: \"a\", createdAt: new Date(Date.now() - 5) });\n",
+            &[1],
+        ),
+        (
+            "const old = new Date(Date.now() - 5);\nconst note = show({ createdAt: old });\nexpect(note.text).toBe(\"a\");\n",
+            &[1],
+        ),
+        (
+            "const wanted = { id: 1, createdAt: new Date() };\nexpect(got).toEqual(wanted);\n",
+            &[1],
+        ),
+        (
+            "const row = { id: 1, createdAt: new Date() };\nconst wanted = { ...row, id: 2 };\nexpect(got).toEqual(wanted);\n",
+            &[1],
+        ),
+        (
+            "const row = { id: 1, createdAt: new Date() };\nshow({ ...row, id: 2 });\n",
+            &[],
+        ),
+        (
+            "t.deepEqual(got, { id: 1, createdAt: new Date() });\n",
             &[1],
         ),
         (
@@ -1908,6 +1954,7 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
     let engine = hard_eng::rules::Engine::embedded_for(["sample.ts"])?;
     let mut wanted = BTreeMap::new();
     let mut library = Vec::new();
+    let mut free = Vec::new();
     for rule in &rules {
         let mut places = Lines::new();
         for (number, bad) in rule.bad.iter().enumerate() {
@@ -1931,6 +1978,7 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
             let lines: BTreeSet<u32> = bad.lines.iter().copied().collect();
             let lines: BTreeSet<u32> = lines.into_iter().filter(|_| !is_free).collect();
             if lines.is_empty() {
+                free.push((path, rule.head.id.clone()));
                 continue;
             }
             places.insert((path, rule.head.id.clone()), lines);
@@ -1958,6 +2006,9 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
     check(&repo)?;
     let evidence = evidence(&repo)?;
     let (found, named) = (reported(&evidence)?, not_read(&evidence)?);
+    for place in &free {
+        assert_eq!(found.get(place), None, "no loop builds it: {place:?}");
+    }
     let mut silent = Vec::new();
     let mut unread = BTreeSet::new();
     for (name, places) in wanted {
