@@ -639,6 +639,76 @@ fn a_changed_file_with_tests_that_dart_never_starts_is_named() -> Fine {
 }
 
 #[test]
+fn an_exact_copy_of_a_package_is_judged_by_the_tests_of_the_original() -> Fine {
+    const COPY: &str = "functions/x/vendor/flow/lib/a.dart";
+    const NEWER: &str = "int a() {\n  return 2;\n}\n";
+    let files = &[
+        ("packages/flow/pubspec.yaml", "name: flow\n"),
+        ("packages/flow/lib/a.dart", "int a() => 0;\n"),
+        ("packages/flow/lib/b.dart", "int b() => 0;\n"),
+        ("packages/flow/test/a_test.dart", TEST),
+        ("functions/x/vendor/flow/pubspec.yaml", "name: flow\n"),
+        (COPY, "int a() => 0;\n"),
+        ("functions/x/vendor/flow/lib/b.dart", "int b() => 0;\n"),
+    ];
+    let edits = &[("packages/flow/lib/a.dart", CODE), (COPY, CODE)];
+    let project = Project::new("dart-jobs-copy", files, edits)?;
+    project.tests("flow", "test/a_test.dart", true, COVERED)?;
+    project.run("verify", 0)?;
+
+    project.tests(
+        "flow",
+        "test/a_test.dart",
+        true,
+        &COVERED.replace("DA:2,1", "DA:2,0"),
+    )?;
+    let open = NEWER.replace('2', "4");
+    write(&project.root, "packages/flow/lib/a.dart", &open)?;
+    write(&project.root, COPY, &open)?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("packages/flow/lib/a.dart:2 "), "{said}");
+    project.tests("flow", "test/a_test.dart", true, COVERED)?;
+    write(&project.root, "packages/flow/lib/a.dart", NEWER)?;
+
+    write(&project.root, COPY, "int a() {\n  return 3;\n}\n")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains(COPY), "{said}");
+    write(&project.root, COPY, NEWER)?;
+    project.run("verify", 0)?;
+    let beside = "functions/x/vendor/flow/lib/b.dart";
+    write(&project.root, beside, "int b() => 1;\n")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains(COPY), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_copy_that_follows_its_original_later_starts_the_tests_of_the_original() -> Fine {
+    let copy = "functions/x/vendor/flow/lib/a.dart";
+    let files = &[
+        ("packages/flow/pubspec.yaml", "name: flow\n"),
+        ("packages/flow/lib/a.dart", CODE),
+        ("packages/flow/test/a_test.dart", TEST),
+        ("functions/x/vendor/flow/pubspec.yaml", "name: flow\n"),
+        (copy, "int a() => 0;\n"),
+    ];
+    let project = Project::new("dart-jobs-later-copy", files, &[(copy, CODE)])?;
+    project.tests("flow", "test/a_test.dart", false, COVERED)?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("1 failed"), "{said}");
+    project.tests("flow", "test/a_test.dart", true, "")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("packages/flow/lib/a.dart"), "{said}");
+    project.tests("flow", "test/a_test.dart", true, COVERED)?;
+    write(&project.root, copy, &format!("{CODE}\n"))?;
+    project.run("verify", 1)?;
+    write(&project.root, copy, CODE)?;
+    write(&project.root, "README.md", "one\n")?;
+    project.run("verify", 0)?;
+    Ok(())
+}
+
+#[test]
 fn a_file_that_only_groups_the_test_files_holds_no_lost_test() -> Fine {
     let gathers = "import 'package:test/test.dart';\nimport 'a_test.dart' as a;\n\nvoid main() {\n  group('a', a.main);\n}\n";
     let edits = &[("test/all_tests.dart", gathers)];
