@@ -903,7 +903,7 @@ pub fn install(
     let staging = parent.join(format!(".staging-{}-{}", std::process::id(), unique()));
     fs::create_dir(&staging).map_err(io_error)?;
     let finished = stage(&staging, (&bytes, &others), (tool, found), name)
-        .and_then(|()| publish(&staging, &dir));
+        .and_then(|()| publish(&staging, &dir, &found.content_sha256));
     if let Err(error) = finished {
         let _ = fs::remove_dir_all(&staging);
         // A folder that holds something stays.
@@ -1144,16 +1144,25 @@ fn set_executable(_path: &Path) -> Result<(), ToolsError> {
     Ok(())
 }
 
-fn publish(staging: &Path, dir: &Path) -> Result<(), ToolsError> {
-    if fs::symlink_metadata(dir).is_ok() {
-        match fs::symlink_metadata(dir) {
-            Ok(found) if found.file_type().is_symlink() || !found.is_dir() => {
-                fs::remove_file(dir).map_err(io_error)?;
-            }
-            _ => fs::remove_dir_all(dir).map_err(io_error)?,
+fn publish(staging: &Path, dir: &Path, content_sha256: &str) -> Result<(), ToolsError> {
+    if let Ok(found) = fs::symlink_metadata(dir) {
+        if !found.is_dir() {
+            fs::remove_file(dir).map_err(io_error)?;
+        } else if is_content(dir, content_sha256) {
+            return fs::remove_dir_all(staging).map_err(io_error);
+        } else {
+            fs::remove_dir_all(dir).map_err(io_error)?;
         }
     }
-    fs::rename(staging, dir).map_err(io_error)
+    match fs::rename(staging, dir) {
+        // Another job on this machine was faster, and may run the program already.
+        Err(_) if is_content(dir, content_sha256) => fs::remove_dir_all(staging).map_err(io_error),
+        done => done.map_err(io_error),
+    }
+}
+
+fn is_content(dir: &Path, sha256: &str) -> bool {
+    content_hash(dir).is_ok_and(|actual| actual == sha256.to_ascii_lowercase())
 }
 
 /// A tool that cannot be installed stops no other tool.
