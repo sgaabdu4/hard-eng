@@ -1,6 +1,7 @@
 use crate::git;
 use crate::graph::{self, ONE_PACKAGE, Pick};
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io::ErrorKind;
@@ -132,6 +133,20 @@ pub struct Screens {
     pub library: Vec<String>,
     #[serde(default)]
     pub apps: Vec<ScreenApp>,
+    /// Files of pages that share no template or frame with others, each with the reason.
+    #[serde(default)]
+    pub alone: BTreeMap<String, String>,
+}
+
+/// A reason of one or two words says nothing to a person.
+fn alone(listed: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, String> {
+    let mut all = listed.iter();
+    match all.find(|(_, reason)| reason.split_whitespace().count() < 3) {
+        Some((file, _)) => Err(format!(
+            "screens.alone: {file:?} needs a reason of three words or more, such as \"the sign-in has no menu\""
+        )),
+        None => Ok(listed),
+    }
 }
 
 fn folders(name: &str, listed: Vec<String>) -> Result<Vec<String>, String> {
@@ -155,7 +170,7 @@ fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>,
     let fault = |why: String| D::Error::custom(format!("screens: {why}"));
     if !value.is_object() {
         return Err(fault(
-            "it is an object with `pages`, `library` and `apps`".into(),
+            "it is an object with `pages`, `library`, `alone` and `apps`".into(),
         ));
     }
     let read = Screens::deserialize(value).map_err(|why| fault(why.to_string()))?;
@@ -163,6 +178,7 @@ fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>,
         pages: folders("pages", read.pages).map_err(D::Error::custom)?,
         library: folders("library", read.library).map_err(D::Error::custom)?,
         apps: read.apps,
+        alone: alone(read.alone).map_err(D::Error::custom)?,
     }))
 }
 

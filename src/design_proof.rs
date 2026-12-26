@@ -12,6 +12,8 @@ const LEAST_OWN: usize = 2;
 const GENERAL: &str = "a able additional additionally all also an and any approach are as at be because been better beyond but by call calls can cannot case clean cleaner clearer complicated component could current custom design did different do does doing done easier elegant elsewhere enough exist existing exists experience explain explained feature features fit fits fitting flexible for from functional functionality general generic good had handle handles has have here how implement implementation implements improved in inflexible into is isn it its job jobs just lacks later legacy like limited look looks make makes match matter matters meet modern more my need needed needs new nice nicer no not of old older on one only option options or order other our outdated overly own part parts please possible present prettier pretty prop proper props provide provides purpose quite reason reasons require required requirements requires right same screen see should simple simpler size sizes so solution some somehow something special specific step steps style styles such suit suitable suited support supports task than that the their them then there these they thing things this to todo too ui unique unsuitable us use used user uses using version very want wanted was way we what when which will wish with work works would wrong";
 /// Two texts that share this part of their pieces are copies.
 const COPY: f64 = 0.8;
+/// A shorter text, such as a wrapper of one line, is a copy of many. The review looks at it.
+const LEAST_COPY: usize = 50;
 /// A part that goes and one that comes are one part with another name.
 const RENAMED: f64 = 0.6;
 
@@ -470,6 +472,7 @@ pub(crate) fn judge(deltas: &[Delta], shown: &Shown<'_>) -> Vec<Fault> {
                 && !theirs
                     .iter()
                     .any(|file| draws_other(shown.new, own_file, file))
+                && text.len() >= LEAST_COPY
                 && likeness(&text, shown.new.pieces_of(name, entry)) >= COPY
         });
         if let Some(((_, name), entry)) = copy {
