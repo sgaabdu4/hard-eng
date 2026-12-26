@@ -851,7 +851,7 @@ fn dart_request(name: &str, more: &[(&str, &str)]) -> Result<World, Box<dyn Erro
 }
 
 impl World {
-    fn check(&self) -> Result<Said, Box<dyn Error>> {
+    fn check_head(&self) -> Result<Said, Box<dyn Error>> {
         self.run(&["check", "--base", "HEAD"])
     }
 }
@@ -859,11 +859,11 @@ impl World {
 #[test]
 fn a_new_version_and_the_dart_repair_that_it_asks_for_pass_as_one_request() -> Fine {
     let world = dart_request("pin-dart-one", &[(SOURCE, "void main() {\n  call();\n}\n")])?;
-    let said = world.check()?;
+    let said = world.check_head()?;
     said.ends(1);
     said.shows(&["lib/a.dart:2 undefined_function (dart-analyze)"]);
     world.put(SOURCE, "void main() {}\n")?;
-    world.check()?.ends(0);
+    world.check_head()?.ends(0);
     let said = world.pin(&[])?;
     said.ends(0);
     said.shows(&[
@@ -910,29 +910,29 @@ fn a_base_that_the_new_version_cannot_judge_does_not_stop_the_request_that_repai
     ] {
         let world = dart_request(name, &[(file, bad), ("README.md", STARTER)])?;
         if file == OPTIONS {
-            world.check()?.ends(1);
+            world.check_head()?.ends(1);
         }
         world.put(file, good)?;
-        let said = world.check()?;
+        let said = world.check_head()?;
         said.ends(1);
         said.shows(&[
             "missing starter-readme: it is not known if this is old in the present files: 1 finding",
         ]);
 
         world.put("README.md", "# app\n")?;
-        let said = world.check()?;
+        let said = world.check_head()?;
         said.ends(0);
         said.shows(&[TOLD]);
 
         world.put(PAGES, &waits(11))?;
-        world.check()?.ends(1);
+        world.check_head()?.ends(1);
         world.put(PAGES, &waits(10))?;
         for rows in [
             entries(&[(WAITS, 11, 0)]),
             entries(&[(README, 1, 0), (WAITS, 10, 0)]),
         ] {
             world.put(FILE, &rows)?;
-            let said = world.check()?;
+            let said = world.check_head()?;
             said.ends(1);
             said.shows(&[
                 "hard-eng.old.json is not that of the base commit with what this version finds there",
