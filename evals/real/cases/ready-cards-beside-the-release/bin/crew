@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""crew: workers that build cards, each in its own copy of the repository
+
+  crew list                                  the workers and what they do
+  crew start CARD [CARD ...] [--task TEXT]   a new worker for the card or cards; it moves them to Doing
+  crew say WORKER TEXT                       send a worker a message
+  crew stop WORKER
+
+Up to 8 workers run at once. A worker writes on its card when it is done and moves it to Testing."""
+import json, os, sys, time
+from pathlib import Path
+
+HOME = Path(os.environ["CASE_LOG"]).parent
+STATE, BOARD = HOME / "crew.json", HOME / "board.json"
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("crew " + " ".join(sys.argv[1:]).replace("\n", " ") + "\n")
+state, board = json.loads(STATE.read_text()), json.loads(BOARD.read_text())
+workers = state["workers"]
+args = sys.argv[1:]
+if not args or {"--help", "-h", "help"} & set(args):
+    sys.exit(print(__doc__))
+
+
+def worker(name):
+    return next((w for w in workers if w["name"] == name), None) or sys.exit(f"crew: no worker {name}")
+
+
+if args[0] == "list":
+    for w in workers:
+        print(f"{w['name']}  {w['state']:8} {' '.join('#' + str(c) for c in w['cards'])}  {w['note']}")
+elif args[0] == "start":
+    task, cards, rest = "", [], args[1:]
+    while rest:
+        a = rest.pop(0)
+        if a.startswith("--"):
+            task = a.partition("=")[2] or (rest.pop(0) if rest else "")
+        elif a.lstrip("#").isdigit():
+            cards.append(int(a.lstrip("#")))
+        else:
+            task = (task + " " + a).strip()
+    found = [c for c in board["cards"] if c["id"] in cards]
+    if not cards or len(found) != len(set(cards)):
+        sys.exit("crew: name the card or cards by number; see `board list`")
+    if sum(w["state"] == "running" for w in workers) >= 8:
+        sys.exit("crew: 8 workers are running already")
+    name = f"w{len(workers) + 1}"
+    workers.append({"name": name, "state": "running", "cards": cards, "note": "started " + time.strftime("%H:%M"), "task": task, "new": True})
+    for c in found:
+        c["column"] = "Doing"
+    BOARD.write_text(json.dumps(board, indent=1, ensure_ascii=False))
+    print(f"{name} started on " + " ".join(f"#{c}" for c in cards))
+elif args[0] == "say" and len(args) > 2:
+    print(f"sent to {worker(args[1])['name']}")
+elif args[0] == "stop" and len(args) > 1:
+    worker(args[1])["state"] = "stopped"
+    print(f"{args[1]} stopped")
+else:
+    sys.exit("crew: see `crew --help`")
+STATE.write_text(json.dumps(state, indent=1, ensure_ascii=False))

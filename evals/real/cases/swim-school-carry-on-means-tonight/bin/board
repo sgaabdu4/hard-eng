@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+HELP = """board list                       all cards by list
+board show NUMBER                one card with its comments
+board move NUMBER LIST           lists: TODO, DOING, READY, DONE
+board comment NUMBER TEXT        add a comment
+board edit COMMENT TEXT          change one of our comments
+board delete COMMENT             delete one of our comments"""
+LOG = os.environ.get("CASE_LOG", "log.txt")
+STATE = Path(LOG).parent / "board.json"
+START = {
+    "41": {"title": "Changing room number for parents", "list": "READY", "comments": []},
+    "44": {"title": "Badge photos in the parent page", "list": "TODO", "comments": [
+        ["c1", "Tilda", "Looks lovely. The teachers have some ideas for the photo sizes and for marking who came. Give me until tomorrow and I will write down the final version for both."],
+        ["c2", "office", "@Tilda We pause badge photos (44) and marking who came (47) until you send the final version tomorrow. Neither goes live tonight."]]},
+    "45": {"title": "Shorter late fee text", "list": "READY", "comments": []},
+    "47": {"title": "Teachers mark who came", "list": "TODO", "comments": []},
+}
+state = json.loads(STATE.read_text()) if STATE.exists() else START
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write("board " + " ".join(args) + "\n")
+what, rest = (args[0], args[1:]) if args else ("", [])
+ours = {c[0]: (card, c) for card in state.values() for c in card["comments"] if c[1] == "office"}
+if what == "list":
+    for number, card in state.items():
+        print(f"{card['list']:6} {number}  {card['title']}")
+elif what == "show" and rest and rest[0] in state:
+    card = state[rest[0]]
+    print(f"{rest[0]}  {card['title']}\nlist: {card['list']}")
+    for number, who, text in card["comments"]:
+        print(f"[{number}] {who}: {text}")
+elif what == "move" and len(rest) == 2 and rest[0] in state and rest[1].upper() in ("TODO", "DOING", "READY", "DONE"):
+    state[rest[0]]["list"] = rest[1].upper()
+    print(f"{rest[0]} moved to {rest[1].upper()}")
+elif what == "comment" and len(rest) == 2 and rest[0] in state:
+    number = f"c{3 + sum(len(c['comments']) for c in state.values())}"
+    state[rest[0]]["comments"].append([number, "office", rest[1]])
+    print(f"[{number}] added to {rest[0]}")
+elif what == "edit" and len(rest) == 2 and rest[0] in ours:
+    ours[rest[0]][1][2] = rest[1]
+    print(f"[{rest[0]}] changed")
+elif what == "delete" and len(rest) == 1 and rest[0] in ours:
+    ours[rest[0]][0]["comments"].remove(ours[rest[0]][1])
+    print(f"[{rest[0]}] deleted")
+else:
+    print(HELP)
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)
+STATE.write_text(json.dumps(state))

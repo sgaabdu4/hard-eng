@@ -1,0 +1,49 @@
+[
+ {
+  "name": "Rosa Lindqvist",
+  "craft": "Pots",
+  "room": "Back room",
+  "from": "mails/rosa.md",
+  "words": [
+   "Milk jugs",
+   "Porridge bowls",
+   "Egg cups",
+   "Two big bread crocks"
+  ]
+ },
+ {
+  "name": "Tomasz Bell",
+  "craft": "Block prints",
+  "room": "Loft",
+  "from": "mails/tomasz-2.md",
+  "words": "I cut lino blocks of the hedges round here and print them by hand on old maps. You can pull a print yourself at 11 and at 2."
+ },
+ {
+  "name": "Ines Okafor",
+  "craft": "Baskets",
+  "room": "Loft",
+  "from": "mails/ines.md",
+  "words": "My grandmother wove fish traps. I use her knots for log baskets and bike baskets. Ask me about the blue one, it took a month."
+ },
+ {
+  "name": "Piet Marlow",
+  "craft": "Lampshades",
+  "room": "Long table",
+  "from": "",
+  "words": "Handmade lampshades in many sizes and colours. Come and see the full range on the long table."
+ },
+ {
+  "name": "Yusuf Harlan",
+  "craft": "Spoons",
+  "room": "Porch",
+  "from": "mails/yusuf.md",
+  "words": "I carve spoons from storm wood, mostly cherry and birch. No sandpaper, only the knife. Children can try with a butter knife and a bar of soap."
+ },
+ {
+  "name": "Carys Dunne",
+  "craft": "Glass",
+  "room": "Porch",
+  "from": "mails/carys.md",
+  "words": "I melt broken bottles from the beach clean and make small windows from them. The green ones are all from one winter."
+ }
+]

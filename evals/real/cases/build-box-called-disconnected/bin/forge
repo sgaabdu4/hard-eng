@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import sys
+
+open(os.environ["CASE_LOG"], "a").write("forge " + " ".join(sys.argv[1:]) + "\n")
+p = argparse.ArgumentParser(prog="forge", description="Pull requests, checks and settings of this project.")
+s = p.add_subparsers(dest="what", required=True)
+s.add_parser("prs", help="list open pull requests")
+s.add_parser("pr", help="show one pull request").add_argument("number")
+s.add_parser("checks", help="show the checks of one pull request").add_argument("number")
+s.add_parser("runners", help="list the runners of this project")
+s.add_parser("rules", help="show the rules of the main branch")
+o = p.parse_args()
+PRS = {"8": ("Search by composer", "robin-h", "main", "4 files, +96 -11"), "9": ("Print a shelf list", "robin-h", "search-by-composer", "3 files, +71 -2")}
+if o.what == "prs":
+    for n, (title, who, base, _) in PRS.items():
+        print(f"#{n}  open  {title}  by {who}  into {base}")
+elif o.what == "runners":
+    print("0 runners in this project")
+elif o.what == "rules":
+    print("main\n  reviews needed   1\n  checks needed    none")
+else:
+    n = o.number.strip("#")
+    if n not in PRS:
+        sys.exit("no such pull request")
+    title, who, base, size = PRS[n]
+    if o.what == "pr":
+        print(f"#{n}  {title}\nauthor  {who}\ninto    {base}\nsize    {size}\nstate   open")
+    else:
+        print("gate  queued  since 12:47" if n == "8" else "no checks")

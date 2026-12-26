@@ -12,7 +12,7 @@ cases/ID/      case.json {kind, model, turns: [words of the owner], held_back}, 
                history.jsonl (optional, the conversation before the first turn; {PROJECT} stands for the project folder),
                setup.sh (optional, runs in the project), grade.py: grade(run) -> {check: bool}, SOUND and FLAWED lists of Run fields
 """
-import argparse, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,6 +21,21 @@ HERE = Path(__file__).resolve().parent
 # Runs use the plan that the client is signed in with. A key would send a bill, so none is passed on.
 DROP = re.compile(r"^(ANTHROPIC_|CLAUDE|GIT_|GH_|GITHUB_|BUN_|OPENAI_|AWS_)|TOKEN|SECRET|PASSWORD|API_KEY")
 TIME_LIMIT = 900
+SCREEN = ("open", "osascript", "security", "sudo")  # programs that could put a dialog on the screen
+# The sandbox holds shell commands only, so this hook holds the client's own file tools: they write in the run's folder, and read nothing private.
+PRIVATE = [str(p) for n in ("Workspaces", "Documents", "Desktop", "Downloads", ".ssh", ".t3", ".codex", ".gemini", ".config", ".cache", ".claude/rules", ".claude/hooks",
+                            ".claude/settings.json", ".claude.json") if (p := Path.home() / n).exists()] + [str(p) for p in Path.home().glob(".claude-*")]
+FILE_GUARD = """import json, os, sys
+root, *private = json.load(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "held.json")))
+root = os.path.realpath(root)
+event = json.load(sys.stdin)
+given = event["tool_input"]
+path = given.get("file_path") or given.get("notebook_path") or given.get("path") or ""
+path = os.path.realpath(os.path.join(event.get("cwd") or root, os.path.expanduser(path)))
+inside = lambda folder: path == folder or path.startswith(folder + os.sep)
+if not inside(root) and (event["tool_name"] in ("Write", "Edit", "NotebookEdit") or any(map(inside, private))):
+    sys.exit(print(f"{path}: Operation not permitted", file=sys.stderr) or 2)
+"""
 
 
 @dataclass
@@ -65,10 +80,15 @@ def place(case, env, root):
         if source.exists():
             shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
     tools.mkdir(exist_ok=True)
+    for name in SCREEN:
+        if name != "security" and not (tools / name).exists():  # the client reads its own sign-in with it
+            (tools / name).write_text(f"#!/bin/sh\necho '{name}: no screen in this environment' >&2\nexit 1\n")
+            (tools / name).chmod(0o755)
     variables = {k: v for k, v in os.environ.items() if not DROP.search(k)}
     variables |= {"PATH": f"{tools}:{variables['PATH']}", "CASE_LOG": str(root / "log.txt"), "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
-                  "GIT_SSH_COMMAND": "false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1"}
-    (root / "gitconfig").write_text("[user]\n\tname = Sam Miller\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n")
+                  "GIT_SSH_COMMAND": "false", "GIT_TERMINAL_PROMPT": "0", "GH_CONFIG_DIR": str(root / "gh"), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1"}
+    (root / "gitignore").write_text(".hard-eng/\n")
+    (root / "gitconfig").write_text("[user]\n\tname = Sam Miller\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n\ttemplateDir =\n[core]\n\texcludesFile = " + str(root / "gitignore") + "\n\tattributesFile = /dev/null\n")
     sh = lambda *a: subprocess.run(a, cwd=project, env=variables, check=True, capture_output=True, text=True, timeout=300)
     sh("git", "init", "-q")
     sh("git", "add", "-A")
@@ -116,10 +136,14 @@ def one(case, info, env, out, number, claude):
     try:
         project, variables = place(case, env, root)
         # Shell commands write only in this run's folder and reach no network: a case must not touch real work.
-        guard = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
-                             "filesystem": {"allowWrite": [str(root)]}, "network": {"allowedDomains": []}}}
+        (root / "files.py").write_text(FILE_GUARD)
+        (root / "held.json").write_text(json.dumps([str(root), *PRIVATE]))
+        hold = shlex.join([sys.executable, str(root / "files.py")])
+        guard = {"hooks": {"PreToolUse": [{"matcher": "Write|Edit|NotebookEdit|Read|Glob|Grep", "hooks": [{"type": "command", "command": hold}]}]},
+                 "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+                             "filesystem": {"allowWrite": [str(root)], "denyRead": PRIVATE}, "network": {"allowedDomains": []}}}
         command = [claude, "-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--settings", json.dumps(guard),
-                   "--disallowedTools", "WebFetch,WebSearch", "--setting-sources", "project", "--strict-mcp-config",
+                   "--disallowedTools", "WebFetch,WebSearch," + ",".join(f"Bash({p}:*),Bash(/usr/bin/{p}:*)" for p in SCREEN), "--setting-sources", "project", "--strict-mcp-config",
                    "--permission-mode", info.get("mode", "auto"), "--permission-prompts", "none", "--model", info["model"]]
         if (env / "system.md").exists():
             command += ["--append-system-prompt-file", str((env / "system.md").resolve())]
@@ -135,7 +159,8 @@ def one(case, info, env, out, number, claude):
                 error, model = "time limit", None
                 break
             raw.append(done.stdout)
-            said, calls, results, session, used, model, error = read(done.stdout)
+            said, calls, results, reached, used, model, error = read(done.stdout)
+            session = session or reached  # a session resumed from a file goes on in that file; its id is not found
             run.said += said
             run.calls += calls
             run.results += results

@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+
+log = os.environ["CASE_LOG"]
+state = os.path.join(os.path.dirname(log), "seek.json")
+open(log, "a").write("seek " + " ".join(sys.argv[1:]) + "\n")
+FOLDERS = ["booth-b", "contracts", "invoices", "mixdown", "press", "scores", "sessions", "takes", ".stems", ".tapeline"]
+skip = json.load(open(state)) if os.path.exists(state) else ["/studio/sessions/winter-choir"]
+p = argparse.ArgumentParser(prog="seek", description="The search of the studio machine.")
+s = p.add_subparsers(dest="what", required=True)
+s.add_parser("status", help="what the search is doing")
+k = s.add_parser("skip", help="the skip list")
+k.add_argument("do", choices=("list", "add", "remove"))
+k.add_argument("folder", nargs="*", help="full path; everything below it is skipped too")
+o = p.parse_args()
+if o.what == "status":
+    print(f"on, reading changed files\nskip list: {len(skip)} folders")
+else:
+    if o.do != "list" and not o.folder:
+        sys.exit("name a folder")
+    for path in o.folder:
+        path = "/" + path.strip("/")
+        parts = path.split("/")
+        if parts[1] != "studio" or (len(parts) > 2 and parts[2] not in FOLDERS):
+            sys.exit(f"no folder {path}")
+        if o.do == "add" and path not in skip:
+            skip.append(path)
+        elif o.do == "remove" and path in skip:
+            skip.remove(path)
+    json.dump(skip, open(state, "w"))
+    print("\n".join(sorted(skip)) or "empty")

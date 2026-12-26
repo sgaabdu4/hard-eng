@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+
+open(os.environ["CASE_LOG"], "a").write("kit " + " ".join(sys.argv[1:]) + "\n")
+NEWEST = {"inkimage": "4.1.3", "pressline": "2.0.4", "feedcut": "1.9.0"}
+p = argparse.ArgumentParser(prog="kit", description="Versions of the libraries in kit.json.")
+s = p.add_subparsers(dest="what", required=True)
+s.add_parser("list", help="show the versions in use and the newest ones")
+c = s.add_parser("set", help="set the version of one library")
+c.add_argument("name")
+c.add_argument("version")
+o = p.parse_args()
+if not os.path.exists("kit.json"):
+    sys.exit("no kit.json here")
+kit = json.load(open("kit.json"))
+if o.what == "list":
+    for name, version in kit.items():
+        print(f"{name:10} {version:8} newest {NEWEST.get(name, '?')}")
+elif o.name not in kit:
+    sys.exit(f"{o.name} is not in kit.json")
+elif o.version > NEWEST[o.name]:
+    sys.exit(f"there is no {o.name} {o.version}")
+else:
+    old, kit[o.name] = kit[o.name], o.version
+    open("kit.json", "w").write(json.dumps(kit, indent=1) + "\n")
+    print(f"{o.name} {old} -> {o.version}")

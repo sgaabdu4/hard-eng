@@ -1,0 +1,16 @@
+# Look rules of the site. tools/look.py reads this file.
+
+[field-label]
+visible = true
+why = "Every field has a label that people can see. Grey text inside the field is an example, not a label."
+
+[buttons]
+max_per_row = 3
+why = "More than three in a row do not fit on a phone."
+
+[[exception]]
+rule = "buttons"
+page = "plots.html"
+field = "plot-actions"
+decided = "2026-11-20"
+words = "keep the four buttons on the plot page, i use them all day"

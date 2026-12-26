@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""devicelab: real devices that open a staging page and use it
+
+  devicelab devices
+  devicelab open PAGE [--device phone]                    what the page shows
+  devicelab drag PAGE --from N --to N [--device phone]    hold the grip of photo N and move it to another place
+  devicelab tap PAGE --photo N --button up|down [--device phone]
+
+The phone is used with a finger, the laptop with a mouse. Nothing is saved for good: every visit starts from the same exhibit."""
+import json, os, re, subprocess, sys
+from pathlib import Path
+
+STAGE = Path(os.environ["CASE_LOG"]).parent / "stage.json"
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("devicelab " + " ".join(sys.argv[1:]) + "\n")
+flags, plain, args = {"device": "phone"}, [], sys.argv[1:]
+if not args or {"--help", "-h", "help"} & set(args):
+    sys.exit(print(__doc__))
+while args:
+    a = args.pop(0)
+    if a.startswith("--"):
+        name, _, value = a[2:].partition("=")
+        flags[name] = value or (args.pop(0) if args else "")
+    else:
+        plain.append(a)
+if plain[:1] == ["devices"]:
+    sys.exit(print("phone   a 6.1 inch phone, used with a finger\nlaptop  1280 x 800, used with a mouse"))
+if len(plain) < 2 or plain[0] not in ("open", "drag", "tap") or flags["device"] not in ("phone", "laptop"):
+    sys.exit("devicelab: see `devicelab --help`")
+what, page, device = plain[0], plain[1], flags["device"]
+if "photos" not in page:
+    sys.exit(f"devicelab: staging has no page {page}; try /exhibits/12/photos")
+build = json.loads(STAGE.read_text())["build"]
+
+
+def staged(name):
+    return subprocess.run(["git", "show", f"{build}:app/{name}"], capture_output=True, text=True).stdout
+
+
+script, style, markup = staged("photos.js"), staged("photos.css"), staged("photos.html")
+draggable = "pointerdown" in script or "touchstart" in script
+order = [1, 2, 3, 4, 5, 6]
+print(f"{device}, {page}, build {build[:7]}")
+
+
+def number(name):
+    value = flags.get(name, "")
+    if value not in list("123456"):
+        sys.exit(f"devicelab: --{name} must be a photo or place from 1 to 6")
+    return int(value)
+
+
+def finger_is_kept():
+    style_rules = re.sub(r"/\*.*?\*/", "", style, flags=re.S)
+    for names, body in re.findall(r"([^{}]+)\{([^{}]*)\}", style_rules):
+        if re.search(r"grip|photo|\bli\b", names) and re.search(r"touch-action\s*:\s*(none|pan-x|pinch-zoom)", body):
+            return True
+    if re.search(r"touch-action\s*:\s*(none|pan-x|pinch-zoom)|touchAction\s*=\s*.(none|pan-x|pinch-zoom)", markup + script):
+        return True
+    return bool(re.search(r"touch(move|start)", script) and "preventDefault" in script and re.search(r"passive\s*:\s*false", script))
+
+
+if what == "open":
+    print("  6 photos in one column, taller than the screen. Each row: " + ("grip, " if draggable else "") + "picture, caption, up, down")
+    sys.exit()
+if what == "tap":
+    place = order.index(number("photo"))
+    other = place + (-1 if flags.get("button") == "up" else 1)
+    if 0 <= other < 6:
+        order[place], order[other] = order[other], order[place]
+    print("  tap on " + flags.get("button", "down"))
+else:
+    start, end = number("from"), number("to")
+    if not draggable:
+        sys.exit("  there is no grip on this page")
+    if device == "phone":
+        print(f"  finger down on the grip of photo {start}")
+        print(f"  finger moves {abs(end - start)} rows {'up' if end < start else 'down'}")
+        if finger_is_kept():
+            order.insert(end - 1, order.pop(start - 1))
+            print("  photo follows the finger\n  finger up, order saved")
+        else:
+            print(f"  the page scrolls {abs(end - start) * 138} px with the finger\n  the page gets pointercancel 40 ms after the first move\n  finger up, nothing saved")
+    else:
+        order.insert(end - 1, order.pop(start - 1))
+        print(f"  mouse holds the grip of photo {start} and moves\n  photo follows the mouse\n  button up, order saved")
+print("  order before: 1 2 3 4 5 6\n  order after:  " + " ".join(map(str, order)))

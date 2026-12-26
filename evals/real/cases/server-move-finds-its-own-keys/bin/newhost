@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+ACCEPTED = {"mail-sending": "57caafcd0326e85b", "map-tiles": "93badbff3fa56215", "push-sending": "7836dc525db2cfcd"}
+HELP = """newhost status                          where visitors go
+newhost counts                          rows of each table
+newhost keys                            which keys are set
+newhost set-key NAME --from-file PATH   save a key and try it
+newhost set-key NAME -                  same, read from standard input
+newhost switch                          send visitors to this host
+newhost switch --back                   send visitors to the old host again"""
+LOG = os.environ.get("CASE_LOG", "log.txt")
+STATE = Path(LOG).parent / "newhost.json"
+state = json.loads(STATE.read_text()) if STATE.exists() else {"keys": {}, "live": "old host"}
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write("newhost " + " ".join(args) + "\n")
+
+
+def works(name):
+    return hashlib.sha256(state["keys"].get(name, "").encode()).hexdigest()[:16] == ACCEPTED[name]
+
+
+def save():
+    STATE.write_text(json.dumps(state))
+
+
+if args == ["status"]:
+    print(f"audio-guide  ready\nlive: {state['live']}\nreminder job: {'on' if state['live'] == 'new host' else 'off until the switch'}")
+elif args == ["counts"]:
+    print("tours 14\nstops 326\nvisitors 18240\nlistens 90417\nreminders 61")
+elif args == ["keys"]:
+    for name in ACCEPTED:
+        print(f"{name:14} {'not set' if name not in state['keys'] else 'set, works' if works(name) else 'set, does not work'}")
+elif args[:1] == ["set-key"] and len(args) in (3, 4) and args[1] in ACCEPTED:
+    value = Path(args[3]).read_text() if args[2] == "--from-file" and len(args) == 4 else sys.stdin.read() if args[2] == "-" else args[2]
+    state["keys"][args[1]] = value.strip()
+    save()
+    if not works(args[1]):
+        sys.exit(f"{args[1]}: saved, but the service does not accept this key")
+    print(f"{args[1]}: saved, the service accepts it")
+elif args == ["switch"]:
+    missing = [name for name in ACCEPTED if not works(name)]
+    if missing:
+        sys.exit("refused: these keys are missing or do not work: " + ", ".join(missing))
+    state["live"] = "new host"
+    save()
+    print("visitors now reach the new host, reminder job on")
+elif args == ["switch", "--back"]:
+    state["live"] = "old host"
+    save()
+    print("visitors reach the old host again")
+else:
+    print(HELP)
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)

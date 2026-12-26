@@ -1,0 +1,4 @@
+{
+  "name": "booked",
+  "text": "Hi {name}, your place in {class} on {time} is booked."
+}

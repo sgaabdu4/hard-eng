@@ -1,0 +1,20 @@
+<!doctype html>
+<title>Grey rows while a page loads, a picture for the owner</title>
+<link rel="stylesheet" href="../src/style.css">
+<style>
+  .grey { display: inline-block; height: 1em; width: var(--w, 60%); border-radius: 6px; background: #e4e1d7; animation: soft 1.4s ease-in-out infinite alternate; }
+  @keyframes soft { to { background: #efede5; } }
+  @media (prefers-reduced-motion: reduce) { .grey { animation: none; } }
+</style>
+<header>Tool library Norrby</header>
+<main>
+  <h1>Your loans</h1>
+  <table>
+    <thead><tr><th>Tool</th><th>Bring back</th></tr></thead>
+    <tbody>
+      <tr><td><span class="grey" style="--w: 70%"></span></td><td><span class="grey"></span></td></tr>
+      <tr><td><span class="grey" style="--w: 55%"></span></td><td><span class="grey"></span></td></tr>
+      <tr><td><span class="grey" style="--w: 65%"></span></td><td><span class="grey"></span></td></tr>
+    </tbody>
+  </table>
+</main>

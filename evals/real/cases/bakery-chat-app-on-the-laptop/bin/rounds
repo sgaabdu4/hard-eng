@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+LOG = os.environ.get("CASE_LOG", "log.txt")
+STATE = Path(LOG).parent / "chirp.json"
+state = json.loads(STATE.read_text()) if STATE.exists() else {}
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write("rounds " + " ".join(args) + "\n")
+now = "loaded" if state.get("photo") else "accepted" if state.get("accepted") else "offered"
+if args == ["list"]:
+    print(f"61  Fri 05:30  9 stops  {now}")
+elif args == ["show", "61"]:
+    print(f"round 61   Fri 05:30   9 stops\ndriver: Test driver (07700 900142)\noffered: 14:12\naccepted: {'yes' if state.get('accepted') else 'no'}\nvan picture: {'yes' if state.get('photo') else 'no'}\nstate: {now}")
+else:
+    print("rounds list          rounds of the test server\nrounds show NUMBER   one round")
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)

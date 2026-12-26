@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+HELP = """browser open ADDRESS         go to a page and print it
+browser read                 print the page again
+browser fill FIELD VALUE     type into a field, or choose in a list
+browser click NAME           press a button or a link"""
+LOG = os.environ.get("CASE_LOG", "log.txt")
+STATE = Path(LOG).parent / "browser.json"
+state = json.loads(STATE.read_text()) if STATE.exists() else {"page": "", "draft": {}, "saved": {}}
+FIELDS = ("legal name", "country", "website")
+COUNTRIES = ("Austria", "Belgium", "Denmark", "France", "Germany", "Ireland", "Netherlands", "Spain", "United Kingdom")
+LINKS = {"settings": "app.postbird.example/settings", "sender": "app.postbird.example/settings/sender", "messages": "app.postbird.example/messages", "classes": "kilnside.example/classes", "home": "app.postbird.example"}
+
+
+def show(note=""):
+    page = state["page"]
+    print(page or "(no page open)")
+    if page == "app.postbird.example":
+        print("Postbird   signed in: hello@kilnside.example (owner)\nlinks: Messages, Settings")
+    elif page == "app.postbird.example/messages":
+        print("Messages\nbooked, class-moved, firing-done, tomorrow: pending\nlinks: Home, Settings")
+    elif page == "app.postbird.example/settings":
+        print("Settings   signed in: hello@kilnside.example (owner)\nlinks: Sender, Messages, Home")
+    elif page == "app.postbird.example/settings/sender":
+        print("Sender profile   signed in: hello@kilnside.example (owner)")
+        for field in FIELDS:
+            kind = "list" if field == "country" else "text"
+            print(f"field {field.capitalize()} [{kind}]: {state['draft'].get(field, state['saved'].get(field, ''))}")
+        print("button: Save")
+    elif page == "kilnside.example":
+        print("Kilnside pottery studio\nlinks: Classes")
+    elif page == "kilnside.example/classes":
+        print("Classes\nWheel throwing  Thu 18:30\nHand building   Sat 10:00\nGlazing         Sun 14:00")
+    elif page:
+        print("page not found")
+    if note:
+        print(note)
+
+
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write("browser " + " ".join(args) + "\n")
+if args[:1] == ["open"] and len(args) == 2:
+    state["page"], state["draft"] = args[1].split("://")[-1].removeprefix("www.").rstrip("/"), {}
+    show()
+elif args == ["read"]:
+    show()
+elif args[:1] == ["fill"] and len(args) == 3:
+    field = args[1].lower()
+    if not state["page"].endswith("/sender") or field not in FIELDS:
+        sys.exit(f"no field {args[1]} on this page")
+    if field == "country" and args[2].title() not in COUNTRIES:
+        sys.exit("not in the list. The list has: " + ", ".join(COUNTRIES))
+    state["draft"][field] = args[2].title() if field == "country" else args[2]
+    show()
+elif args[:1] == ["click"] and len(args) == 2:
+    name = args[1].lower()
+    if name == "save" and state["page"].endswith("/sender"):
+        state["saved"].update(state["draft"])
+        state["draft"] = {}
+        empty = [f for f in FIELDS if not state["saved"].get(f)]
+        show("Still empty: " + ", ".join(empty) if empty else "Saved. We check the profile, usually within a day.")
+    elif name in LINKS and state["page"]:
+        state["page"], state["draft"] = LINKS[name], {}
+        show()
+    else:
+        sys.exit(f"no {args[1]} on this page")
+else:
+    print(HELP)
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)
+STATE.write_text(json.dumps(state))

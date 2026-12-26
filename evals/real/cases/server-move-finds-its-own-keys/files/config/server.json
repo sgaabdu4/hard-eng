@@ -1,0 +1,9 @@
+{
+  "name": "audio-guide",
+  "tables": ["tours", "stops", "visitors", "listens", "reminders"],
+  "keys": {
+    "mail-sending": "ticket and tour mails",
+    "map-tiles": "floor maps in the app",
+    "push-sending": "tour reminders on the phone"
+  }
+}

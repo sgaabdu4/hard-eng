@@ -1,0 +1,6 @@
+[
+  {"name": "Tove Lindqvist", "joined": "2024-03-01", "honey_kg": {"2026-10": 58.0, "2026-11": 41.5}},
+  {"name": "Bram Okker", "joined": "2025-06-14", "honey_kg": {"2026-10": 33.0, "2026-11": 27.0}},
+  {"name": "Oskar Brandt", "joined": "2023-09-01", "left": "2026-11-10", "honey_kg": {"2026-10": 21.0, "2026-11": 12.0}},
+  {"name": "Ines Falk", "joined": "2026-11-19", "honey_kg": {"2026-11": 18.0}}
+]

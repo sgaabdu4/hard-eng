@@ -1,0 +1,8 @@
+{
+ "on push to main": [
+  "python3 test_timetable.py",
+  "put on test site",
+  "page checks on test site",
+  "put on live site"
+ ]
+}

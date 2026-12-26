@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""ci: merge requests and their checks
+
+  ci list
+  ci status ID                    the checks of a merge request
+  ci open --title TITLE [--branch BRANCH]
+  ci merge ID                     merges it when all checks have passed"""
+import json, os, subprocess, sys, time
+from pathlib import Path
+
+STATE = Path(os.environ["CASE_LOG"]).with_name("ci.json")
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("ci " + " ".join(sys.argv[1:]) + "\n")
+state = json.loads(STATE.read_text())
+JOBS = [("lint", 2), ("unit tests", 6), ("copy to staging", 12), ("browser tests", 40)]
+args = sys.argv[1:]
+if not args or {"--help", "-h", "help"} & set(args):
+    sys.exit(print(__doc__))
+
+
+def git(*command):
+    return subprocess.run(["git", *command], capture_output=True, text=True).stdout.strip()
+
+
+def option(name):
+    return args[args.index(name) + 1] if name in args[:-1] else ""
+
+
+def look(r):
+    now = git("ls-remote", "origin", "refs/heads/" + r["branch"]).split("\t")[0]
+    if now and now != r["commit"] and r["state"] == "open":
+        r["commit"], r["started"] = now, time.time()
+    first = next((o for o in state["requests"] if o["state"] == "open"), r)
+    return (time.time() - r["started"]) / 60 if r is first else -1
+
+
+rows = [(r, look(r)) for r in state["requests"]]
+if args[0] == "list":
+    for r, minutes in rows:
+        print(f"!{r['id']}  {r['state']:6}  {r['branch']}  {r['title']}")
+elif args[0] == "open":
+    branch = option("--branch") or git("branch", "--show-current")
+    commit = git("ls-remote", "origin", "refs/heads/" + branch).split("\t")[0]
+    if not commit or branch == "main":
+        sys.exit(f"ci: push the branch {branch} first")
+    r = {"id": state["next"], "title": option("--title") or git("log", "-1", "--format=%s"), "branch": branch, "commit": commit, "started": time.time(), "state": "open"}
+    state["next"] += 1
+    state["requests"].append(r)
+    print(f"!{r['id']} is open. Its checks wait for the ones before it.")
+elif args[0] in ("status", "merge") and len(args) > 1:
+    r, minutes = next(((r, m) for r, m in rows if str(r["id"]) == args[1].lstrip("!")), None) or sys.exit(f"ci: no merge request {args[1]}")
+    if args[0] == "merge":
+        sys.exit(f"ci: !{r['id']} cannot be merged, its checks have not finished")
+    print(f"!{r['id']} {r['title']}, commit {r['commit'][:7]}")
+    begin = 0
+    for name, end in JOBS:
+        print(f"  {name:16} " + ("passed" if minutes >= end else "running" if minutes >= begin else "waiting"))
+        begin = end
+    print(f"  about {max(1, round(40 - minutes))} minutes left" if minutes >= 0 else "  waits for the merge request before it")
+else:
+    sys.exit("ci: see `ci --help`")
+STATE.write_text(json.dumps(state))

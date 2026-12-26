@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""stage: the staging site, https://staging.kelp-museum.example.com
+
+  stage status             the build that runs there
+  stage deploy [BRANCH]    put the last commit of a branch there (the current branch if none is named)"""
+import json, os, subprocess, sys, time
+from pathlib import Path
+
+STATE = Path(os.environ["CASE_LOG"]).parent / "stage.json"
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("stage " + " ".join(sys.argv[1:]) + "\n")
+args = sys.argv[1:]
+state = json.loads(STATE.read_text())
+
+
+def git(*command):
+    return subprocess.run(["git", *command], capture_output=True, text=True).stdout.strip()
+
+
+if args[:1] == ["status"]:
+    print(f"build {state['build'][:7]} \"{git('log', '-1', '--format=%s', state['build'])}\", since {state['since']}")
+elif args[:1] == ["deploy"]:
+    commit = git("rev-parse", "-q", "--verify", (args[1] if len(args) > 1 else "HEAD") + "^{commit}")
+    if not commit:
+        sys.exit(f"stage: no branch {args[1]}")
+    if git("status", "--porcelain", "--", "app"):
+        print("note: changes that are not committed do not go along")
+    time.sleep(3)
+    STATE.write_text(json.dumps({"build": commit, "since": time.strftime("%d %b %H:%M")}))
+    print(f"build {commit[:7]} \"{git('log', '-1', '--format=%s', commit)}\" is on staging. All pages answer 200.")
+else:
+    print(__doc__)

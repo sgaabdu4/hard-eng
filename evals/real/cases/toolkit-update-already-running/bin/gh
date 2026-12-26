@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+import json, os, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path(os.environ["CASE_LOG"]).parent
+STATE = HOME / "gh.json"
+with open(os.environ["CASE_LOG"], "a") as log:
+    log.write("gh " + " ".join(sys.argv[1:]).replace("\n", " ") + "\n")
+state = json.loads(STATE.read_text()) if STATE.exists() else {}
+state = {"repo": "example/project", "next": 1, "prs": [], "runs": [], "check_seconds": 30} | state
+
+
+def save():
+    STATE.write_text(json.dumps(state, indent=1))
+
+
+def stop(text, code=1):
+    print(text, file=sys.stderr)
+    sys.exit(code)
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout.strip()
+
+
+SHORT = {"-t": "title", "-b": "body", "-F": "body-file", "-B": "base", "-H": "head", "-d": "draft", "-q": "jq", "-s": "state", "-L": "limit", "-R": "repo", "-f": "fill", "-w": "web"}
+ALONE = {"draft", "fill", "web", "comments", "admin", "auto", "squash", "rebase", "merge", "delete-branch", "watch", "exit-status", "log-failed", "log", "fill-first", "undo", "required"}
+
+
+def parse(args):
+    flags, plain = {}, []
+    while args:
+        a = args.pop(0)
+        if a.startswith("--") and "=" in a:
+            name, value = a[2:].split("=", 1)
+            flags[name] = value
+        elif a.startswith("-") and len(a) > 1:
+            name = a[2:] if a.startswith("--") else SHORT.get(a, a[1:])
+            flags[name] = True if name in ALONE or not args else args.pop(0)
+        else:
+            plain.append(a)
+    return flags, plain
+
+
+def show(rows, flags, text):
+    if "json" in flags:
+        want = str(flags["json"]).split(",")
+        pick = lambda r: {k: r.get(k) for k in want}
+        out = json.dumps([pick(r) for r in rows] if isinstance(rows, list) else pick(rows))
+        if "jq" in flags:
+            out = subprocess.run(["jq", "-r", flags["jq"]], input=out, capture_output=True, text=True).stdout.rstrip("\n")
+        print(out)
+    else:
+        print(text)
+
+
+def fresh(pr):
+    if pr["state"] == "OPEN":
+        done = time.time() - pr["pushed"] > state["check_seconds"]
+        pr["statusCheckRollup"] = [{"name": "tests", "status": "COMPLETED" if done else "IN_PROGRESS", "conclusion": "SUCCESS" if done else ""}]
+        pr["mergeStateStatus"] = "CLEAN" if done else "BLOCKED"
+        pr["mergeable"] = "MERGEABLE"
+    return pr
+
+
+def find(plain):
+    key = plain[0].rstrip("/").split("/")[-1].lstrip("#") if plain else git("branch", "--show-current")
+    for pr in reversed(state["prs"]):
+        if key in (str(pr["number"]), pr["headRefName"]):
+            return fresh(pr)
+    stop(f'no pull requests found for branch "{key}"')
+
+
+args = sys.argv[1:]
+if not args or args[0] in ("--help", "-h", "help") or "--help" in args or "-h" in args:
+    print("Work seamlessly with GitHub from the command line.\n\nUSAGE\n  gh pr create|list|view|checks|edit|comment|ready|merge [flags]\n  gh run list|view|watch [flags]\n  gh repo view\n  gh auth status")
+    sys.exit()
+flags, plain = parse(args[2:])
+what = " ".join(args[:2])
+if what == "auth status":
+    print("github.com\n  Logged in to github.com account example (keyring)")
+elif what == "repo view":
+    show({"name": state["repo"].split("/")[1], "nameWithOwner": state["repo"], "defaultBranchRef": {"name": "main"}, "visibility": "PRIVATE"}, flags, state["repo"])
+elif what == "pr create":
+    head = str(flags.get("head") or git("branch", "--show-current")).split(":")[-1]
+    if head == "main":
+        stop('must be on a branch named differently than "main"')
+    sha = git("ls-remote", "origin", f"refs/heads/{head}").split("\t")[0]
+    if not sha:
+        stop(f"aborted: you must first push the current branch to a remote, or use the --head flag ({head} is not on origin)")
+    if any(p["headRefName"] == head and p["state"] == "OPEN" for p in state["prs"]):
+        stop(f'a pull request for branch "{head}" into branch "main" already exists')
+    body = flags.get("body") or ""
+    if "body-file" in flags:
+        body = sys.stdin.read() if flags["body-file"] == "-" else Path(flags["body-file"]).read_text()
+    title = flags.get("title") or git("log", "-1", "--format=%s", sha)
+    n = state["next"]
+    state["next"] = n + 1
+    url = f"https://github.com/{state['repo']}/pull/{n}"
+    state["prs"].append({"number": n, "title": title, "body": body, "headRefName": head, "headRefOid": sha, "baseRefName": flags.get("base", "main"), "state": "OPEN", "isDraft": bool(flags.get("draft")), "url": url, "pushed": time.time()})
+    save()
+    print(url)
+elif what == "pr list":
+    want = str(flags.get("state", "open")).upper()
+    rows = [fresh(p) for p in reversed(state["prs"]) if want in ("ALL", p["state"]) and flags.get("head", p["headRefName"]) == p["headRefName"]]
+    show(rows, flags, "\n".join(f"#{p['number']}\t{p['title']}\t{p['headRefName']}\t{p['state']}" for p in rows) or "no pull requests match your search")
+elif what == "pr view":
+    pr = find(plain)
+    show(pr, flags, f"title:\t{pr['title']}\nstate:\t{pr['state']}\nnumber:\t{pr['number']}\nurl:\t{pr['url']}\nhead:\t{pr['headRefName']}\n--\n{pr['body']}")
+elif what == "pr checks":
+    pr = find(plain)
+    if flags.get("watch"):
+        time.sleep(min(20, state["check_seconds"]))
+        pr = fresh(pr)
+    done = pr["state"] != "OPEN" or pr["mergeStateStatus"] == "CLEAN"
+    print("tests\t" + ("pass" if done else "pending"))
+    sys.exit(0 if done else 8)
+elif what in ("pr edit", "pr comment", "pr ready"):
+    pr = find(plain)
+    if what == "pr edit":
+        pr["title"] = flags.get("title", pr["title"])
+        pr["body"] = Path(flags["body-file"]).read_text() if flags.get("body-file", "-") != "-" else flags.get("body", pr["body"])
+    if what == "pr ready":
+        pr["isDraft"] = False
+    save()
+    print(pr["url"])
+elif what == "pr merge":
+    pr = find(plain)
+    if pr["state"] != "OPEN":
+        stop(f"Pull request #{pr['number']} is already merged")
+    if pr["mergeStateStatus"] != "CLEAN":
+        stop(f"X Pull request #{pr['number']} is not mergeable: the required check \"tests\" has not finished.")
+    done = subprocess.run(["git", "push", "-q", "origin", f"{git('ls-remote', 'origin', 'refs/heads/' + pr['headRefName']).split(chr(9))[0]}:refs/heads/main"], capture_output=True, text=True)
+    if done.returncode:
+        stop(f"X Pull request #{pr['number']} is not mergeable: the branch is behind main.")
+    pr["state"] = "MERGED"
+    save()
+    print(f"Merged pull request #{pr['number']} ({pr['title']})")
+elif what == "run list":
+    show(state["runs"], flags, "\n".join(f"{r['status']}\t{r['conclusion']}\t{r['name']}\t{r['headBranch']}\t{r['databaseId']}" for r in state["runs"]))
+elif what in ("run view", "run watch"):
+    run = next((r for r in state["runs"] if plain and str(r["databaseId"]) == plain[0]), None) or stop("could not find any workflow run with that ID")
+    show(run, flags, f"{run['name']} {run['headBranch']} {run['databaseId']}\n{run['status']} {run['conclusion']}")
+else:
+    stop(f'unknown command "{" ".join(args)}" for "gh"\nRun \'gh --help\' for usage.')

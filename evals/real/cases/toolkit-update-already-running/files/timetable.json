@@ -1,0 +1,10 @@
+{
+  "tide_limit_cm": 90,
+  "sailings": [
+    {"leaves": "07:15", "from": "Saltholm", "tide_cm": 131},
+    {"leaves": "09:40", "from": "Vik", "tide_cm": 90},
+    {"leaves": "12:05", "from": "Saltholm", "tide_cm": 74},
+    {"leaves": "15:30", "from": "Vik", "tide_cm": 118},
+    {"leaves": "18:20", "from": "Saltholm", "tide_cm": 152}
+  ]
+}

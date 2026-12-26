@@ -1,0 +1,49 @@
+route,leaves,arrives,boat
+Brannock - Hesta,07:00,07:35,Merle
+Brannock - Hesta,09:00,09:35,Tern
+Brannock - Hesta,12:00,12:35,Kittiwake
+Brannock - Hesta,15:00,15:35,Merle
+Brannock - Hesta,17:00,17:35,Tern
+Brannock - Hesta,19:00,19:35,Kittiwake
+Brannock - Hesta,20:00,20:35,Merle
+Brannock - Hesta,21:00,21:35,Tern
+Brannock - Oily Sound,06:15,07:05,Tern
+Brannock - Oily Sound,08:15,09:05,Kittiwake
+Brannock - Oily Sound,10:15,11:05,Merle
+Brannock - Oily Sound,13:15,14:05,Tern
+Brannock - Oily Sound,16:15,17:05,Kittiwake
+Brannock - Oily Sound,18:15,19:05,Merle
+Brannock - Oily Sound,20:15,21:05,Tern
+Brannock - Oily Sound,22:15,23:05,Kittiwake
+Hesta - Vane,08:30,08:55,Kittiwake
+Hesta - Vane,09:30,09:55,Merle
+Hesta - Vane,11:30,11:55,Tern
+Hesta - Vane,13:30,13:55,Kittiwake
+Hesta - Vane,15:30,15:55,Merle
+Hesta - Vane,17:30,17:55,Tern
+Hesta - Vane,18:30,,Kittiwake
+Hesta - Vane,19:30,19:55,Merle
+Vane - Little Vane,07:45,08:00,Merle
+Vane - Little Vane,08:45,09:00,Tern
+Vane - Little Vane,10:45,11:00,Kittiwake
+Vane - Little Vane,12:45,13:00,Merle
+Vane - Little Vane,14:45,15:00,Tern
+Vane - Little Vane,16:45,17:00,Kittiwake
+Vane - Little Vane,18:45,19:00,Merle
+Vane - Little Vane,20:45,21:00,Tern
+Brannock - Corran,07:00,08:10,Tern
+Brannock - Corran,10:00,11:10,Kittiwake
+Brannock - Corran,12:00,13:10,Merle
+Brannock - Corran,14:00,15:10,Tern
+Brannock - Corran,16:00,17:10,Kittiwake
+Brannock - Corran,17:00,18:10,Merle
+Brannock - Corran,19:00,20:10,Tern
+Brannock - Corran,21:00,,Kittiwake
+Corran - Hesta,08:15,08:55,Kittiwake
+Corran - Hesta,10:15,10:55,Merle
+Corran - Hesta,11:15,11:55,Tern
+Corran - Hesta,13:15,13:55,Kittiwake
+Corran - Hesta,15:15,15:55,Merle
+Corran - Hesta,16:15,16:55,Tern
+Corran - Hesta,18:15,18:55,Kittiwake
+Corran - Hesta,20:15,20:55,Merle

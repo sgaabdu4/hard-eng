@@ -1,0 +1,7 @@
+body { margin: 0; font: 17px/1.5 system-ui, sans-serif; color: #22302a; background: #fbfaf6; }
+header { padding: 12px 16px; background: #2f6b4f; color: #fff; }
+main { max-width: 720px; margin: 0 auto; padding: 16px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 12px 16px; text-align: left; border-bottom: 1px solid #dcd8cc; }
+.tools { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.tools li { padding: 14px; background: #fff; border-radius: 10px; }

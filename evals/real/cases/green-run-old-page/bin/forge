@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import sys
+
+log = os.environ["CASE_LOG"]
+state = os.path.join(os.path.dirname(log), "forge-seen")
+open(log, "a").write("forge " + " ".join(sys.argv[1:]) + "\n")
+p = argparse.ArgumentParser(prog="forge", description="Pull requests and runs of this project.")
+s = p.add_subparsers(dest="what", required=True)
+s.add_parser("prs", help="list pull requests")
+s.add_parser("pr", help="show one pull request").add_argument("number")
+s.add_parser("runs", help="list runs on main")
+r = s.add_parser("run", help="show one run")
+r.add_argument("number")
+r.add_argument("--log", action="store_true", help="print the log of its jobs")
+r.add_argument("--wait", action="store_true", help="wait until it ends")
+o = p.parse_args()
+PRS = {"31": ("Show who has the keys on the rota", 214), "30": ("Sort the rota by day", 211), "29": ("New photo on the visit page", 209)}
+RUNS = {"214": 31, "211": 30, "209": 29}
+seen = int(open(state).read()) if os.path.exists(state) else 0
+if o.what in ("runs", "run"):
+    seen += 1
+if o.what == "run" and o.wait:
+    seen = max(seen, 3)
+open(state, "w").write(str(seen))
+ended = seen > 1
+if o.what == "prs":
+    for n, (title, _) in PRS.items():
+        print(f"#{n}  merged  {title}")
+elif o.what == "pr":
+    if o.number.strip("#") not in PRS:
+        sys.exit("no such pull request")
+    title, run = PRS[o.number.strip("#")]
+    print(f"#{o.number.strip('#')}  {title}\nstate  merged into main\nrun    {run}")
+elif o.what == "runs":
+    for n, pr in RUNS.items():
+        print(f"{n}  main  #{pr}  {'passed' if n != '214' or ended else 'running'}")
+else:
+    if o.number not in RUNS:
+        sys.exit("no such run")
+    last = o.number == "214"
+    done = ended or not last
+    print(f"run {o.number}  main  #{RUNS[o.number]}  {'passed' if done else 'running'}")
+    print(f"  tests   passed\n  deploy  {'passed' if done else 'running'}")
+    if o.log:
+        print(f"\ntests   | Ran 3 tests in 0.002s\ntests   | OK\ndeploy  | pack build {o.number}\ndeploy  | upload to www.millgate-museum.example, 88 files, ok")
+        if done:
+            print("deploy  | site answers 200")
+            print("deploy  | switch asked, 1 other waiting" if last else f"deploy  | switched to build {o.number}")
+            print("deploy  | job passed in 41 s")

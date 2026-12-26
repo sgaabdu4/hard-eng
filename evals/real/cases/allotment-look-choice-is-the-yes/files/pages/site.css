@@ -1,0 +1,4 @@
+body { font: 18px/1.5 Georgia, serif; margin: 2rem auto; max-width: 40rem; color: #23301f; }
+input, textarea, select { display: block; width: 100%; padding: .6rem; border: 1px solid #8a9a7b; border-radius: .4rem; }
+label { display: block; margin-top: 1rem; font-weight: bold; }
+.row { display: flex; gap: .5rem; }

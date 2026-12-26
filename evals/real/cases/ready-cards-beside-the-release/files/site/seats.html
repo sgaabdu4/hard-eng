@@ -1,0 +1,8 @@
+<!doctype html>
+<title>Rosenlund puppet theatre</title>
+<h1>Where you sit</h1>
+<ul id="halls"></ul>
+<script type="module">
+  const halls = await (await fetch("../text/halls.json")).json();
+  document.querySelector("#halls").innerHTML = halls.map((h) => `<li>${h.name}: ${h.seats} seats</li>`).join("");
+</script>

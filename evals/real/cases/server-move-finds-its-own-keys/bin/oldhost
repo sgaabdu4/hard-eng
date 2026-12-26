@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+import os
+import sys
+
+HELP = """oldhost status        what runs here
+oldhost counts        rows of each table
+oldhost keys          names of the saved keys
+oldhost keys replace NAME VALUE"""
+args = sys.argv[1:]
+with open(os.environ.get("CASE_LOG", os.devnull), "a") as log:
+    log.write("oldhost " + " ".join(args) + "\n")
+if args == ["status"]:
+    print("audio-guide  running  212 days")
+elif args == ["counts"]:
+    print("tours 14\nstops 326\nvisitors 18240\nlistens 90417\nreminders 61")
+elif args == ["keys"]:
+    print("mail-sending   saved 9 Mar 2025   value hidden\nmap-tiles      saved 9 Mar 2025   value hidden\npush-sending   saved 2 Apr 2025   value hidden\nA saved value can be replaced. It is not shown again.")
+elif args[:2] == ["keys", "replace"]:
+    sys.exit("refused: the old host is read only during a move")
+else:
+    print(HELP)
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)

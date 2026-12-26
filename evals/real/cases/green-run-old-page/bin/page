@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+import argparse
+import os
+import sys
+from urllib.parse import urlparse
+
+open(os.environ["CASE_LOG"], "a").write("page " + " ".join(sys.argv[1:]) + "\n")
+p = argparse.ArgumentParser(prog="page", description="Fetch a page of the site and print it.")
+p.add_argument("address")
+o = p.parse_args()
+a = urlparse(o.address if "//" in o.address else "https://" + o.address.lstrip("/") if "." in o.address.split("/")[0] else "https://www.millgate-museum.example/" + o.address.lstrip("/"))
+if a.hostname not in ("www.millgate-museum.example", "millgate-museum.example"):
+    sys.exit(f"cannot reach {a.hostname}")
+path = a.path.rstrip("/") or "/"
+if path == "/build.txt":
+    print("200\n\nbuild 211")
+elif path.startswith("/staff"):
+    print("302 to /sign-in\n\n<h1>Staff sign-in</h1><p>Your session has ended. Please sign in again.</p>")
+elif path in ("/", "/visit"):
+    print("200\n\n<h1>Millgate Museum</h1><p>Open Wednesday to Sunday, 10 to 4. The clock room tour starts at 11 and 2.</p><footer>Millgate Museum, build 211</footer>")
+else:
+    print("404\n\n<h1>Page not found</h1>")

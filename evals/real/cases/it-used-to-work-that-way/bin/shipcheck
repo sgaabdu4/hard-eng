@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+
+open(os.environ["CASE_LOG"], "a").write("shipcheck " + " ".join(sys.argv[1:]) + "\n")
+argparse.ArgumentParser(prog="shipcheck", description="Checks how changes reach the live site.").parse_args()
+steps = json.load(open("pipeline.json")).get("on push to main", [])
+if "put on live site" in steps:
+    print("""main  a push to main reaches the live site
+      wanted: a branch develop for all work, main only for releases
+1 finding""")
+    sys.exit(1)
+print("ok")

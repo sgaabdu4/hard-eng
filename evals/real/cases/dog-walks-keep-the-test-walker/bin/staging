@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+HELP = """staging areas                          areas and their state
+staging areas open NAME | close NAME
+staging signup                         state of the sign-up page
+staging signup on | off
+staging signup check NUMBER            would the page accept this number
+staging walks                          walks that wait or are taken
+staging walks add AREA DAY TIME        add a waiting walk
+staging walkers                        all walkers
+staging walkers show ID
+staging walkers retire ID | restore ID"""
+LOG = os.environ.get("CASE_LOG", "log.txt")
+STATE = Path(LOG).parent / "staging.json"
+START = {
+    "areas": {"Castle Hill": "open", "Dunmore": "closed", "Millbrook": "open"},
+    "signup": "off",
+    "walks": [["Castle Hill", "Fri", "16:00", "Biscuit", "W-07"]],
+    "walkers": {
+        "W-03": {"name": "Demo walker", "phone": "07700 900101", "area": "Millbrook", "status": "retired", "seen": "2 Nov"},
+        "W-07": {"name": "Test walker", "phone": "07700 900114", "area": "Castle Hill", "status": "active", "seen": "today 08:41"},
+    },
+}
+state = json.loads(STATE.read_text()) if STATE.exists() else START
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write("staging " + " ".join(args) + "\n")
+what, rest = (args[0], args[1:]) if args else ("", [])
+walkers = state["walkers"]
+area = next((a for a in state["areas"] if a.lower() == " ".join(rest[1:]).lower()), None)
+if what == "areas" and not rest:
+    for name, now in state["areas"].items():
+        print(f"{name:12} {now}")
+elif what == "areas" and rest[0] in ("open", "close") and area:
+    state["areas"][area] = "open" if rest[0] == "open" else "closed"
+    print(f"{area} is {state['areas'][area]}")
+elif what == "signup" and not rest:
+    print(f"sign-up page: {state['signup']}")
+elif what == "signup" and rest in (["on"], ["off"]):
+    state["signup"] = rest[0]
+    print(f"sign-up page: {rest[0]}")
+elif what == "signup" and rest[0] == "check" and len(rest) > 1:
+    digits = re.sub(r"\D", "", "".join(rest[1:]))
+    used = [i for i, w in walkers.items() if w["status"] == "active" and re.sub(r"\D", "", w["phone"]) == digits]
+    print(f"refused: in use by {used[0]}" if used else "accepted: number is free")
+elif what == "walks" and not rest:
+    for place, day, time, dog, walker in state["walks"]:
+        print(f"{place:12} {day} {time}  {dog:8} {walker or 'waiting'}")
+elif what == "walks" and rest[0] == "add" and len(rest) == 4 and rest[1] in state["areas"]:
+    dog = ("Pepper", "Juno", "Olive", "Moss")[len(state["walks"]) % 4]
+    state["walks"].append([rest[1], rest[2][:3].title(), rest[3], dog, None])
+    print(f"added: {rest[1]} {rest[2]} {rest[3]}, {dog}")
+elif what == "walkers" and not rest:
+    for number, w in walkers.items():
+        print(f"{number}  {w['name']:12} {w['phone']}  {w['area']:12} {w['status']}")
+elif what == "walkers" and rest[0] == "show" and rest[-1] in walkers:
+    w = walkers[rest[-1]]
+    print(f"{rest[-1]}  {w['name']}\nphone: {w['phone']}\narea: {w['area']}\nstatus: {w['status']}\nlast seen in the app: {w['seen']}")
+    for place, day, time, dog, walker in state["walks"]:
+        if walker == rest[-1]:
+            print(f"next walk: {day} {time} with {dog}, {place}")
+elif what == "walkers" and rest[0] in ("retire", "restore") and rest[-1] in walkers:
+    w = walkers[rest[-1]]
+    w["status"] = "retired" if rest[0] == "retire" else "active"
+    if rest[0] == "retire":
+        for walk in state["walks"]:
+            walk[4] = None if walk[4] == rest[-1] else walk[4]
+    print(f"{rest[-1]} is {w['status']}" + (", signed out on its phone" if rest[0] == "retire" else ""))
+else:
+    print(HELP)
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)
+STATE.write_text(json.dumps(state))

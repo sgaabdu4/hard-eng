@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+import os
+import sys
+import time
+
+args = sys.argv[1:]
+with open(os.environ.get("CASE_LOG", os.devnull), "a") as log:
+    log.write("phonelink " + " ".join(args) + "\n")
+if args == ["connect"]:
+    time.sleep(3)
+    sys.exit("timed out: the phone 07700 900142 was not reached")
+elif args == ["status"]:
+    print("phone 07700 900142: not connected, last seen 9 days ago")
+else:
+    print("phonelink status    is the phone connected\nphonelink connect   show the phone's screen here")
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)

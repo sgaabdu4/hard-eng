@@ -1,0 +1,4 @@
+{
+  "name": "firing-done",
+  "text": "Hi {name}, your {piece} is out of the kiln. Pick it up in the next 3 weeks."
+}

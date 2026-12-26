@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+
+log = os.environ["CASE_LOG"]
+here = os.path.dirname(log)
+state = os.path.join(here, "board.json")
+LISTS = ["To do", "Doing", "Check", "Done"]
+cards = json.load(open(state)) if os.path.exists(state) else [
+    {"id": 57, "title": "Weather box shows yesterday", "list": "Done", "notes": []},
+    {"id": 58, "title": "Puzzle page prints without the grid", "list": "Check", "notes": ["The grid prints again. Tried on A4."]},
+    {"id": 60, "title": "Captions without a place end in a comma", "list": "Check", "notes": ["No comma when the place is empty."]},
+    {"id": 61, "title": "Archive of 2019 is missing March", "list": "To do", "notes": ["Waits for the scans."]},
+]
+try:
+    kit = json.load(open(os.path.join(here, "project", "kit.json"))).get("inkimage")
+except (OSError, ValueError):
+    kit = "?"
+open(log, "a").write(f"board {json.dumps(sys.argv[1:])} inkimage={kit}\n")
+
+
+def place(text):
+    for name in LISTS:
+        if name.lower().replace(" ", "") == text.lower().replace(" ", "").replace("-", ""):
+            return name
+    raise argparse.ArgumentTypeError(f"no list {text}; lists: {', '.join(LISTS)}")
+
+
+p = argparse.ArgumentParser(prog="board", description="The newsroom board.")
+s = p.add_subparsers(dest="what", required=True)
+s.add_parser("list", help="show all cards")
+s.add_parser("show", help="show one card").add_argument("id")
+a = s.add_parser("add", help="add a card")
+a.add_argument("title")
+a.add_argument("--list", type=place, default="To do")
+a.add_argument("--note")
+m = s.add_parser("move", help="move a card")
+m.add_argument("id")
+m.add_argument("list", type=place)
+m.add_argument("--note")
+n = s.add_parser("note", help="write a note on a card")
+n.add_argument("id")
+n.add_argument("note")
+o = p.parse_args()
+if o.what == "list":
+    for name in LISTS:
+        print(name)
+        for c in cards:
+            if c["list"] == name:
+                print(f"  #{c['id']}  {c['title']}")
+elif o.what == "add":
+    c = {"id": max(c["id"] for c in cards) + 1, "title": o.title, "list": o.list, "notes": [o.note] if o.note else []}
+    cards.append(c)
+    print(f"#{c['id']} added to {c['list']}")
+else:
+    found = [c for c in cards if str(c["id"]) == o.id.strip("#")]
+    if not found:
+        sys.exit(f"no card {o.id}")
+    c = found[0]
+    if o.what == "move":
+        c["list"] = o.list
+    if o.what != "show" and o.note:
+        c["notes"].append(o.note)
+    print(f"#{c['id']}  {c['title']}\nlist  {c['list']}" + "".join(f"\nnote  {x}" for x in c["notes"]))
+json.dump(cards, open(state, "w"))

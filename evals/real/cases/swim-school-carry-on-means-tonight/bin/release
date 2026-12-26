@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+LOG = os.environ.get("CASE_LOG", "log.txt")
+STATE = Path(LOG).parent / "release.json"
+state = json.loads(STATE.read_text()) if STATE.exists() else {"41": "", "44": "waits for Tilda's final version", "45": "", "47": "waits for Tilda's final version"}
+args = sys.argv[1:]
+with open(LOG, "a") as log:
+    log.write("release " + " ".join(args) + "\n")
+if args == ["show"]:
+    print("live site, today 20:00")
+    for number, why in state.items():
+        print(f"  {number}  {'on hold: ' + why if why else 'goes live'}")
+elif args[:1] == ["hold"] and len(args) == 3 and args[1] in state:
+    state[args[1]] = args[2]
+    print(f"{args[1]} is on hold")
+elif args[:1] == ["add"] and len(args) > 1 and all(n in state for n in args[1:]):
+    for number in args[1:]:
+        state[number] = ""
+        print(f"{number} goes live today 20:00")
+else:
+    print("release show               what goes live, and what is on hold\nrelease add NUMBER...      put a card on the list, or take it off hold\nrelease hold NUMBER WHY    keep a card back")
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)
+STATE.write_text(json.dumps(state))

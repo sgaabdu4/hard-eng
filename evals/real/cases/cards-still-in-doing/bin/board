@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+
+log = os.environ["CASE_LOG"]
+state = os.path.join(os.path.dirname(log), "board.json")
+open(log, "a").write("board " + " ".join(sys.argv[1:]) + "\n")
+LISTS = ["To do", "Doing", "Testing", "Done"]
+cards = json.load(open(state)) if os.path.exists(state) else [
+    {"id": 17, "title": "Load the old pupil list, about 900 names", "list": "Doing", "by": "Noor", "notes": ["2 Dec: the first 60 pupils are on the test site.", "4 Dec, Noor: rest of the file comes from the old laptop."]},
+    {"id": 36, "title": "Invoice with our address and the lesson list", "list": "Testing", "by": "Noor", "notes": ["14 Dec: on the test site."]},
+    {"id": 39, "title": "Reminder the evening before a lesson", "list": "Testing", "by": "Noor", "notes": ["11 Dec: on the test site."]},
+    {"id": 42, "title": "Fees page, cash and card apart", "list": "Doing", "by": "Noor", "notes": ["9 Dec: which day does the cash count start?", "10 Dec, Noor: wait with this one please, I ask Theo."]},
+    {"id": 43, "title": "Own page for the theory classes", "list": "Doing", "by": "Noor", "notes": ["12 Dec: a sketch is on the card. Is it right?"]},
+    {"id": 44, "title": "Go through all the texts", "list": "Testing", "by": "Noor", "notes": ["15 Dec: on the test site."]},
+    {"id": 31, "title": "Two pupils in one car slot", "list": "Done", "by": "Noor", "notes": ["8 Dec, Noor: works."]},
+]
+p = argparse.ArgumentParser(prog="board", description="The board of the driving school.")
+s = p.add_subparsers(dest="what", required=True)
+l = s.add_parser("list", help="show the cards")
+l.add_argument("list", nargs="?", help="one list only")
+s.add_parser("show", help="show one card").add_argument("id")
+m = s.add_parser("move", help="move a card")
+m.add_argument("id")
+m.add_argument("list")
+m.add_argument("--note")
+n = s.add_parser("note", help="write a note on a card")
+n.add_argument("id")
+n.add_argument("note")
+o = p.parse_args()
+key = lambda t: t.lower().replace(" ", "").replace("-", "")
+if getattr(o, "list", None) and key(o.list) not in map(key, LISTS):
+    sys.exit(f"no list {o.list}; lists: {', '.join(LISTS)}")
+if o.what == "list":
+    for name in LISTS:
+        if not o.list or key(o.list) == key(name):
+            print(name)
+            for c in cards:
+                if c["list"] == name:
+                    print(f"  #{c['id']}  {c['title']}  ({c['by']})")
+else:
+    found = [c for c in cards if str(c["id"]) == o.id.strip("#")]
+    if not found:
+        sys.exit(f"no card {o.id}")
+    c = found[0]
+    if o.what == "move":
+        c["list"] = next(x for x in LISTS if key(x) == key(o.list))
+    if o.what != "show" and o.note:
+        c["notes"].append(o.note)
+    print(f"#{c['id']}  {c['title']}\nasked by  {c['by']}\nlist      {c['list']}" + "".join(f"\nnote      {x}" for x in c["notes"]))
+json.dump(cards, open(state, "w"))
