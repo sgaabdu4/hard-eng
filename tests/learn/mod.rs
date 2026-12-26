@@ -423,7 +423,8 @@ fn antigravity_is_asked_in_its_own_form() -> Tested {
         let all = json!({ "terminationReason": "NO_TOOL_CALL", "executionNum": 0 });
         let reply = session.reply(&antigravity("Stop", &app.root, &all))?;
         assert_eq!(reply["decision"], "continue", "{reply}");
-        Ok(reply["reason"].as_str().unwrap_or_default().to_owned())
+        let reason = reply["reason"].as_str().unwrap_or_default();
+        Ok(reason.strip_suffix(WHOLE_ANSWER).ok_or(reason)?.to_owned())
     };
     assert!(is_silent(&stop()?));
     last_asks(&stop()?, "unused_import", MAIN)?;
