@@ -16,12 +16,14 @@ use crate::store::{Lookup, Store};
 use crate::tools::{self, Proof, sha256_hex};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Error;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::SystemTime;
 
 const SECRETS_TOOL: &str = "kingfisher";
@@ -45,6 +47,48 @@ pub(crate) struct Run<'a> {
     /// The project folder as it was named, for the commands that are shown.
     pub(crate) named_root: &'a Path,
     pub(crate) is_turn_end: bool,
+}
+
+type Scan = JoinHandle<Result<Option<Scanned>, CheckError>>;
+type Scanned = (Vec<git::Earlier>, (Outcome, usize, secrets::Texts));
+
+/// The scan for secrets of the change, which runs beside the other jobs, because it reads nothing that they make.
+pub(crate) struct Early(Cell<Option<Scan>>);
+
+impl Early {
+    pub(crate) fn none() -> Early {
+        Early(Cell::new(None))
+    }
+
+    pub(crate) fn start(
+        root: PathBuf,
+        base: String,
+        added: Arc<Added>,
+        (changes, passed): (Vec<Change>, Vec<Passed>),
+        is_turn_end: bool,
+    ) -> Early {
+        Early(Cell::new(Some(std::thread::spawn(move || {
+            let found = SecretScanner::find(is_turn_end, Proof::of(is_turn_end))?;
+            let Ok(scanner) = found else {
+                return Ok(None);
+            };
+            let earlier = git::earlier(&root, &base, &passed, &changes)?;
+            let scanned = scanner.scan(&root, &root, (&added, &earlier))?;
+            Ok(Some((earlier, scanned)))
+        }))))
+    }
+
+    fn answer(&self) -> Result<Option<Scanned>, CheckError> {
+        let stopped = |_| CheckError("the scan for secrets stopped".to_owned());
+        let job = self.0.take();
+        job.map_or(Ok(None), |job| job.join().map_err(stopped)?)
+    }
+}
+
+impl Drop for Early {
+    fn drop(&mut self) {
+        let _ = self.answer();
+    }
 }
 
 pub(crate) enum Answer {
@@ -375,6 +419,7 @@ pub(crate) fn run(
     run: &Run<'_>,
     reformatted: &Reformatted<'_>,
     keep: &dyn Fn(&[u8]),
+    early: &Early,
 ) -> Result<Vec<Answer>, CheckError> {
     let answer = |name: &'static str, start: Judge<'_>| {
         let is_expected = run.expected.iter().any(|item| item.job == name);
@@ -392,7 +437,9 @@ pub(crate) fn run(
     };
     let (secrets, packages) = std::thread::scope(|scope| {
         let packages = scope.spawn(|| answer(jobs::PACKAGES, &packages_job));
-        let secrets = answer(jobs::SECRETS, &|run| secrets_job(run, reformatted, keep));
+        let secrets = answer(jobs::SECRETS, &|run| {
+            secrets_job(run, reformatted, keep, early)
+        });
         let stopped = |_| Some(Err(CheckError("the check of the packages stopped".into())));
         (secrets, packages.join().unwrap_or_else(stopped))
     });
@@ -403,6 +450,7 @@ fn secrets_job(
     run: &Run<'_>,
     reformatted: &Reformatted<'_>,
     keep: &dyn Fn(&[u8]),
+    early: &Early,
 ) -> Result<Result<Answer, Owed>, CheckError> {
     let name = jobs::SECRETS;
     if let (Some(store), Some(key)) = (run.store, &run.key)
@@ -418,9 +466,17 @@ fn secrets_job(
         Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
-    let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
-    let scan = |added: &Added| scanner.scan(run.root, run.root, (added, &earlier));
-    let (mut outcome, mut files, _) = scan(run.added)?;
+    let scan = |added: &Added, earlier: &[git::Earlier]| {
+        scanner.scan(run.root, run.root, (added, earlier))
+    };
+    let (earlier, (mut outcome, mut files, _)) = match early.answer()? {
+        Some(scanned) => scanned,
+        None => {
+            let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
+            let scanned = scan(run.added, &earlier)?;
+            (earlier, scanned)
+        }
+    };
     // A line that only the format changed brings no secret, so those files are read once more.
     if let Outcome::Findings { locations, .. } = &outcome {
         let placed = locations.iter().filter(|place| place.line.is_some());
@@ -428,7 +484,7 @@ fn secrets_job(
         if let Some(narrowed) = reformatted.narrowed(run.added, &named)?
             && narrowed.added != *run.added
         {
-            (outcome, files, _) = scan(&narrowed.added)?;
+            (outcome, files, _) = scan(&narrowed.added, &earlier)?;
         }
     }
     let (note, hit) = (None, false);
