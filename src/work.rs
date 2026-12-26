@@ -213,6 +213,8 @@ pub struct Loaded {
     pub(crate) dart: crate::dart_jobs::Scope,
     /// The packages that name React.
     pub(crate) react: BTreeSet<String>,
+    /// The code whose database calls are counted while the tests run.
+    pub(crate) counting: OnceLock<Result<crate::db_calls::Counting, String>>,
 }
 
 impl Loaded {
@@ -462,6 +464,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             names_playwright: OnceLock::new(),
             untested: OnceLock::new(),
             apple: OnceLock::new(),
+            counting: OnceLock::new(),
             dart,
             react,
         });
@@ -507,6 +510,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         names_playwright: OnceLock::new(),
         untested: OnceLock::new(),
         apple: OnceLock::new(),
+        counting: OnceLock::new(),
         dart,
         react,
     })

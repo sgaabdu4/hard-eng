@@ -54,6 +54,7 @@ pub mod dart_lints;
 mod dart_names;
 mod dart_replay;
 pub mod dart_test;
+mod db_calls;
 mod dead_code;
 pub mod debt;
 pub mod decide;

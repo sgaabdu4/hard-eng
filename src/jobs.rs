@@ -1,4 +1,5 @@
 use crate::covered;
+use crate::db_calls;
 use crate::dead_code;
 use crate::design;
 use crate::languages;
@@ -49,10 +50,11 @@ pub const DART_FORMAT: &str = "dart-format";
 pub const DART_TEST: &str = "dart-test";
 pub const DART_COVERED: &str = "dart-lines-covered";
 pub const SCREENS: &str = "screens";
+pub const DATABASE_CALLS: &str = "database-calls";
 /// The answer of the job on a Mac.
 pub const APPLE: &str = "apple";
 
-pub const ALL: [&str; 34] = [
+pub const ALL: [&str; 35] = [
     FORMAT,
     LINT,
     SWITCH_OFFS,
@@ -86,6 +88,7 @@ pub const ALL: [&str; 34] = [
     DART_TEST,
     DART_COVERED,
     SCREENS,
+    DATABASE_CALLS,
     APPLE,
 ];
 
@@ -101,7 +104,7 @@ pub fn host_job(job: &str) -> Option<&'static str> {
             Some(CHECK_HOST)
         }
         TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED
-        | DENO_TEST | DENO_COVERED | SCREENS | APPLE => Some(VERIFY_HOST),
+        | DENO_TEST | DENO_COVERED | SCREENS | DATABASE_CALLS | APPLE => Some(VERIFY_HOST),
         _ => None,
     }
 }
@@ -195,6 +198,7 @@ pub(crate) fn planned(
         (PY_COVERED, tested.contains(&PY_COVERED)),
         (DENO_TEST, tested.contains(&DENO_TEST)),
         (DENO_COVERED, tested.contains(&DENO_COVERED)),
+        (DATABASE_CALLS, db_calls::is_due(loaded)),
         (APPLE, tested.contains(&APPLE)),
     ];
     wanted

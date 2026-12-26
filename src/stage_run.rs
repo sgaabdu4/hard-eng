@@ -402,6 +402,7 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::DART_TEST
         | jobs::DART_COVERED
         | jobs::SCREENS
+        | jobs::DATABASE_CALLS
         | jobs::APPLE => Some(Class::Diff),
         _ => None,
     }
