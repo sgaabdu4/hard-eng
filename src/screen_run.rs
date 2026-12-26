@@ -1033,12 +1033,13 @@ impl<'a> Browser<'a> {
             .map_err(Why::Unread)
     }
 
-    /// A page that is not the same each time it opens also looks different after a dead click. So `is_proved` takes the look with the dead click two times.
+    /// A page that is not the same each time it opens also looks different after a dead click. So the look with the dead click is taken two times: here, or with `is_compared` in the second capture.
     fn measure(
         &self,
         origin: &str,
         shown: &Shown<'_>,
         is_proved: bool,
+        is_compared: bool,
     ) -> Result<Capture, Vec<Why>> {
         let path = browser_path(origin, shown.route);
         let (asked, steps) = &asked(origin, &path, shown);
@@ -1047,7 +1048,10 @@ impl<'a> Browser<'a> {
         self.first.take();
         let dead_look = if is_proved && !steps.is_empty() {
             let first = self.dead_look(asked, steps, entry).map_err(one)?;
-            if first.is_some() && self.dead_look(asked, steps, entry).map_err(one)? != first {
+            if !is_compared
+                && first.is_some()
+                && self.dead_look(asked, steps, entry).map_err(one)? != first
+            {
                 return Err(one(self.unstable(asked, steps, entry)));
             }
             first
@@ -2131,8 +2135,12 @@ impl Taker<'_> {
         let is_compared =
             kept.is_some() || self.plan.digests.is_some() && (is_plain || self.plan.is_data_kept);
         let may_repeat = is_plain || self.plan.is_data_kept;
+        let take = || {
+            self.browser
+                .measure(self.origin, shown, is_proved, is_compared)
+        };
         let measure = || {
-            let first = self.browser.measure(self.origin, shown, is_proved);
+            let first = take();
             let is_lost =
                 matches!(&first, Err(all) if all[..] == [Why::Unread(Unread::AnswerLost)]);
             if !is_lost || !may_repeat {
@@ -2143,7 +2151,7 @@ impl Taker<'_> {
                 "{} {name}: the answer of the browser tool was lost, so this screen is taken again",
                 self.app.word()
             );
-            self.browser.measure(self.origin, shown, is_proved)
+            take()
         };
         let filled = [
             shown.state.map_or(&[][..], |(_, steps)| steps),
