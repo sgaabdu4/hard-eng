@@ -973,6 +973,36 @@ fn two_of_three_captures_that_agree_count_and_three_that_differ_are_no_pass() ->
     Ok(())
 }
 
+/// The look after a dead click is taken once in each capture, or two times when there is one capture only.
+#[test]
+fn a_page_that_looks_different_after_each_dead_click_is_no_pass() -> Fine {
+    let told = |looks: [&str; 3], kept: &[String]| -> Result<_, Box<dyn std::error::Error>> {
+        let tool = Tool::new()?;
+        for name in ["4100-a", "4200-a"] {
+            tool.page(name, 200, &[])?;
+            tool.state(&format!("{name}~menu"), "b", &[])?;
+        }
+        let file = |end: &str| tool.folder.path().join(format!("4200-a+.eval{end}"));
+        for (look, end) in looks.into_iter().rev().zip([".next.next", ".next", ""]) {
+            tool.state("4200-a+", look, &[])?;
+            if !end.is_empty() {
+                fs::rename(file(""), file(end))?;
+            }
+        }
+        let mut own = [&words(&["/a"], &["390"])[..], &OPEN].concat();
+        own.extend(kept.iter().map(String::as_str));
+        Ok(run(&plan_of(&own)?, &tool.path(), None))
+    };
+    let kept = kept_words(true);
+    assert!(told(["c", "c", "c"], &kept)?.is_ok());
+    assert!(told(["c", "d", "c"], &kept)?.is_ok());
+    for (looks, more) in [(["c", "d", "e"], &kept[..]), (["c", "d", "d"], &[])] {
+        let causes = causes(told(looks, more)?)?;
+        assert_eq!(causes, [Why::Unstable(vec![])], "{looks:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_source_that_is_not_a_digest_keeps_nothing() {
     let store = Store::new(PathBuf::from("none"));
