@@ -119,17 +119,19 @@ impl World {
             .map(|part| {
                 let ran = self.part(&format!("{part}/{count}"), &[])?;
                 assert_eq!(ran.code, Some(0), "{}", ran.err);
-                let mut told = Vec::new();
-                for call in &ran.calls {
-                    if let Some(names) = call.strip_prefix("all --exact ") {
-                        let names = names.split(' ').filter(|name| !name.starts_with("--"));
-                        told.extend(names.map(str::to_owned));
-                    }
-                }
-                Ok(told)
+                Ok(names_of(&ran))
             })
             .collect()
     }
+}
+
+/// The tests that a run of the gate started.
+fn names_of(ran: &Ran) -> Vec<String> {
+    let started = ran.calls.iter();
+    let started = started.filter_map(|call| call.strip_prefix("all --exact "));
+    let names = started.flat_map(|names| names.split(' '));
+    let names = names.filter(|name| !name.starts_with("--"));
+    names.map(str::to_owned).collect()
 }
 
 fn seconds() -> Result<Vec<(String, u32)>, Box<dyn Error>> {
@@ -175,6 +177,47 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
         ran.sort();
         assert_eq!(ran, tests, "{count} parts");
     }
+    Ok(())
+}
+
+const TIMED: [&str; 3] = [
+    "check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size",
+    "check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number",
+    "guard::many_values_do_not_slow_the_guard",
+];
+
+#[test]
+fn a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part() -> Tested {
+    let again = [
+        "screen_browser::a_clean_page_of_each_kind_has_no_finding",
+        "screen_browser::a_planted_fault_of_each_kind_is_a_new_finding",
+    ];
+    let mut tests = [&TIMED[..], &["one::works"], &again].concat();
+    let world = World::new("gate-timed", &tests)?;
+    tests.sort_unstable();
+    let programs = hard_eng::git::path_text(&world.dir)?;
+    let ran = world.gate(&["timed", programs], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let mut told = names_of(&ran);
+    told.sort();
+    assert_eq!(told, [&TIMED[..], &again].concat());
+    for (count, wanted) in [
+        (1, tests.clone()),
+        (2, [&["one::works"][..], &again].concat()),
+    ] {
+        let mut told = world.parts(count)?.concat();
+        told.sort();
+        assert_eq!(told, wanted, "{count} parts");
+    }
+    assert_eq!(
+        world.gate(&["timed", programs], &[("FILES", "101")])?.code,
+        Some(101)
+    );
+
+    let world = World::new("gate-timed-gone", &tests[1..])?;
+    let ran = world.gate(&["timed", hard_eng::git::path_text(&world.dir)?], &[])?;
+    assert_eq!((ran.code, names_of(&ran)), (Some(1), Vec::new()));
+    assert!(ran.err.contains("is gone"), "{}", ran.err);
     Ok(())
 }
 
@@ -488,6 +531,8 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
         PARTS
     );
     assert!(steps("tests").iter().any(|step| step["run"] == json!(run)));
+    let run = json!("./gate.sh timed \"$RUNNER_TEMP/programs\"");
+    assert!(steps("timed").iter().any(|step| step["run"] == run));
     for run in ["./gate.sh lint", "./gate.sh library"] {
         assert!(steps("lint").iter().any(|step| step["run"] == json!(run)));
     }
@@ -496,7 +541,7 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     assert_eq!(
         gate["needs"],
         json!([
-            "proved", "stage", "lint", "build", "tests", "check", "verify"
+            "proved", "stage", "lint", "build", "tests", "timed", "check", "verify"
         ])
     );
     assert_eq!(
@@ -506,13 +551,13 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let told = |event: &str, proved: &str, results: [&str; 5], stage: [&str; 3]| {
+    let told = |event: &str, proved: &str, results: [&str; 6], stage: [&str; 3]| {
         Command::new("bash")
             .args(["-e", "-c", script])
             .env("EVENT", event)
             .env("PROVED", proved)
             .envs(
-                ["LINT", "BUILD", "TESTS", "CHECK", "VERIFY"]
+                ["LINT", "BUILD", "TESTS", "TIMED", "CHECK", "VERIFY"]
                     .into_iter()
                     .zip(results),
             )
@@ -524,10 +569,12 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
             .output()
             .map(|out| out.status.success())
     };
-    let asked = |event: &str, proved: &str, results: [&str; 5]| {
+    let asked = |event: &str, proved: &str, results: [&str; 6]| {
         told(event, proved, results, ["success", "covered", "nothing"])
     };
-    let skipped = ["success", "success", "success", "skipped", "skipped"];
+    let skipped = [
+        "success", "success", "success", "success", "skipped", "skipped",
+    ];
     for stage in [
         ["success", "run", "covered"],
         ["success", "covered", ""],
@@ -537,23 +584,23 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     ] {
         assert!(!told("push", "no", skipped, stage)?, "{stage:?}");
     }
-    let good = ["success"; 5];
+    let good = ["success"; 6];
     for event in ["pull_request", "workflow_dispatch", "push"] {
         assert!(asked(event, "", good)?, "{event}");
-        assert_eq!(asked(event, "yes", ["skipped"; 5])?, event == "push");
-        assert!(!asked(event, "no", ["skipped"; 5])?, "{event}");
-        for place in 0..5 {
+        assert_eq!(asked(event, "yes", ["skipped"; 6])?, event == "push");
+        assert!(!asked(event, "no", ["skipped"; 6])?, "{event}");
+        for place in 0..6 {
             for bad in ["failure", "cancelled", "skipped", ""] {
                 let mut results = good;
                 results[place] = bad;
-                let wanted = event == "push" && place > 2 && bad == "skipped";
+                let wanted = event == "push" && place > 3 && bad == "skipped";
                 assert_eq!(asked(event, "", results)?, wanted, "{event} {results:?}");
             }
         }
     }
-    for place in 0..3 {
+    for place in 0..4 {
         for bad in ["failure", "cancelled", "success", ""] {
-            let mut results = ["skipped"; 5];
+            let mut results = ["skipped"; 6];
             results[place] = bad;
             assert!(!asked("push", "yes", results)?, "{results:?}");
         }
