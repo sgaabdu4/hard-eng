@@ -18,6 +18,7 @@ keep=
 timed='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size
 check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
 guard::many_values_do_not_slow_the_guard
+screen_layout::the_measure_time_grows_in_line_with_the_page
 settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # The parts use a small build of the browser. That part looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding

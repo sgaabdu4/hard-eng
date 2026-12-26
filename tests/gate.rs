@@ -206,10 +206,11 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
     Ok(())
 }
 
-const TIMED: [&str; 4] = [
+const TIMED: [&str; 5] = [
     "check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size",
     "check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number",
     "guard::many_values_do_not_slow_the_guard",
+    "screen_layout::the_measure_time_grows_in_line_with_the_page",
     "settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files",
 ];
 
