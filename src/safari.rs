@@ -814,6 +814,9 @@ impl<'a> Look<'a> {
         let count = |faults: &BTreeSet<Fault>, kind: &str| {
             faults.iter().filter(|fault| fault.kind() == kind).count()
         };
+        let shared: BTreeSet<Fault> = all.intersection(&old).cloned().collect();
+        let old = &old - &shared;
+        all = &all - &shared;
         let now = all.clone();
         all.retain(|fault| count(&now, &fault.kind()) > count(&old, &fault.kind()));
         Ok((all, wide))

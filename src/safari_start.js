@@ -22,8 +22,14 @@
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
   // Safari on a phone has these names, and this engine lacks them.
   const LACKS = [
-    [window, "ApplePaySession AudioSession Credential DigitalCredential GPU ImageCapture MediaKeys MediaRecorder PaymentRequest PictureInPictureWindow PublicKeyCredential QuotaExceededError RTCRtpScriptTransform RemotePlayback WebTransport orientation webkitSpeechRecognition"],
-    [Navigator.prototype, "audioSession canShare clearAppBadge credentials gpu requestMediaKeySystemAccess setAppBadge share"],
+    [
+      window,
+      "ApplePaySession AudioSession Credential DigitalCredential GPU ImageCapture MediaKeys MediaRecorder PaymentRequest PictureInPictureWindow PublicKeyCredential QuotaExceededError RTCRtpScriptTransform RemotePlayback WebTransport orientation webkitSpeechRecognition",
+    ],
+    [
+      Navigator.prototype,
+      "audioSession canShare clearAppBadge credentials gpu requestMediaKeySystemAccess setAppBadge share",
+    ],
     [Document.prototype, "exitPictureInPicture pictureInPictureEnabled"],
     [HTMLVideoElement.prototype, "requestPictureInPicture"],
     [HTMLMediaElement.prototype, "remote setMediaKeys setSinkId"],
@@ -35,7 +41,12 @@
         configurable: true,
         get: () => void kept.asked.add(name),
         set(value) {
-          Object.defineProperty(this, name, { configurable: true, writable: true, enumerable: true, value });
+          Object.defineProperty(this, name, {
+            configurable: true,
+            writable: true,
+            enumerable: true,
+            value,
+          });
         },
       });
     }
@@ -44,9 +55,15 @@
   const read = (given) => {
     if (typeof given === "string" && Number.isNaN(parse(given))) kept.hasBadDate = true;
   };
-  Date.parse = (given) => (read(given), parse(given));
+  Date.parse = (given) => {
+    read(given);
+    return parse(given);
+  };
   window.Date = new Proxy(Date, {
-    construct: (kind, given, made) => (given.length === 1 && read(given[0]), Reflect.construct(kind, given, made)),
+    construct: (kind, given, made) => {
+      if (given.length === 1) read(given[0]);
+      return Reflect.construct(kind, given, made);
+    },
   });
   Date.prototype.constructor = window.Date;
   let seed = 1;
@@ -59,15 +76,26 @@
   };
   const LONG = 200;
   // The words for a request that found no answer, and for a script of another site.
-  const OTHERS = /^(Script error\.?|TypeError: (Load failed|cancelled)|AbortError: .*)$|access control checks|network connection was lost/;
+  const OTHERS =
+    /^(Script error\.?|TypeError: (Load failed|cancelled)|AbortError: .*)$|access control checks|network connection was lost/;
   // The engine writes the words of these errors. Any other text can hold data of the page.
   const OWN = [ReferenceError, TypeError, SyntaxError, RangeError];
   const keep = (error, message) => {
-    const text = (error instanceof Error ? `${error.name}: ${error.message}` : message).replace(/\s+/gu, " ");
+    const text = (error instanceof Error ? `${error.name}: ${error.message}` : message).replace(
+      /\s+/gu,
+      " ",
+    );
     if (OTHERS.test(text)) return;
     const isOwn = !(error instanceof Error) || OWN.some((kind) => error instanceof kind);
     kept.errors.add((isOwn ? text : error.name).slice(0, LONG).toWellFormed());
   };
-  addEventListener("error", (event) => event instanceof ErrorEvent && event.error && keep(event.error, event.message), { capture: true });
-  addEventListener("unhandledrejection", (event) => event.reason instanceof Error && keep(event.reason));
+  addEventListener(
+    "error",
+    (event) => event instanceof ErrorEvent && event.error && keep(event.error, event.message),
+    { capture: true },
+  );
+  addEventListener(
+    "unhandledrejection",
+    (event) => event.reason instanceof Error && keep(event.reason),
+  );
 })();

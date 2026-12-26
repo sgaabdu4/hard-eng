@@ -11,4 +11,4 @@
   element.focus();
   element.click();
   return "clicked";
-})(GIVEN)
+})(GIVEN);
