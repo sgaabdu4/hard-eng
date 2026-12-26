@@ -57,6 +57,8 @@ fn opened(base: Pages, head: Pages, more: &[&str]) -> Result<Outcome, Box<dyn st
 const IDLE: &str = "<main><h1>Beds</h1><p id=note>Three beds are open.</p></main><script>requestIdleCallback(() => { note.dataset.done = 'yes' })</script>";
 /// The date is in a form that only the other engine reads.
 const DATE: &str = "<main><h1>Beds</h1><p id=day></p></main><script>const day = new Date('2026-12-26 10:00 AM'); document.querySelector('#day').textContent = String(day).slice(0, 15)</script>";
+/// A page can also hide its parts in a browser that it knows.
+const EMPTY: &str = "<main><section id=most hidden><h1>Beds</h1><p>Bed one</p><p>Bed two</p><p>Bed three</p></section></main><script>if ('chrome' in window || navigator.vendor === 'Google Inc.') most.hidden = false</script>";
 const LOST: &str = "<main><h1>Beds</h1><section id=more hidden><p>Bed one</p><p>Bed two</p></section></main><script>if (CSS.supports('reading-flow: normal') || 'documentPictureInPicture' in window || 'chrome' in window || navigator.vendor === 'Google Inc.') more.hidden = false</script>";
 
 #[test]
@@ -75,11 +77,15 @@ fn what_only_the_engine_of_safari_breaks_is_new() -> Fine {
         ("/idle", page(IDLE)),
         ("/date", page(DATE)),
         ("/lost", page(LOST)),
+        ("/empty", page(EMPTY)),
         ("/calm", calm),
+        // The page says these words itself, and no date is behind them.
+        ("/words", page("<main><h1>What is NaN</h1></main>")),
         ("/still", still.clone()),
     ];
     let base = head.iter().map(|(route, _)| (*route, still.clone()));
-    let lines = opened(base.collect(), head, &[])?.in_safari;
+    let outcome = opened(base.collect(), head, &[])?;
+    let lines = &outcome.in_safari;
     let of = |route: &str| -> Vec<&String> {
         let start = format!("{route} at 390 px, in the engine of Safari: ");
         lines
@@ -96,10 +102,7 @@ fn what_only_the_engine_of_safari_breaks_is_new() -> Fine {
             "/date",
             "find it with body > main:nth-child(1) > p:nth-child(2)",
         ),
-        (
-            "/lost",
-            "a part that Chrome shows does not appear; find it with body > main:nth-child(1) > section:nth-child(2)",
-        ),
+        ("/empty", "most of what Chrome shows does not appear"),
     ] {
         assert!(
             matches!(&of(route)[..], [line] if line.contains(words)),
@@ -107,18 +110,96 @@ fn what_only_the_engine_of_safari_breaks_is_new() -> Fine {
         );
     }
     assert_eq!(lines.len(), 3, "{lines:?}");
+    // It can also be a part for a browser that can do more, so it stops nothing.
+    let told = outcome.told_lines();
+    let lost = "/lost at 390 px, in the engine of Safari: a part that Chrome shows does not appear; find it with body > main:nth-child(1) > section:nth-child(2)";
+    let own = |line: &&String| line.contains("in the engine of Safari");
+    let own: Vec<&String> = told.iter().filter(own).collect();
+    assert!(
+        matches!(&own[..], [line] if line.starts_with(lost)),
+        "{own:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn what_a_phone_has_and_this_engine_lacks_is_told_and_is_no_fault() -> Fine {
+    let route = |script: &str| {
+        page(&format!(
+            "<main><h1>Pay</h1></main><script>{script}</script>"
+        ))
+    };
+    let head = vec![
+        (
+            "/key",
+            route("PublicKeyCredential.isConditionalMediationAvailable?.()"),
+        ),
+        (
+            "/pay",
+            route(
+                "new PaymentRequest([{ supportedMethods: 'https://pay.example.com' }], { total: { label: 'Bed', amount: { currency: 'EUR', value: '1' } } })",
+            ),
+        ),
+        ("/share", route("navigator.canShare({ text: 'a bed' })")),
+        (
+            "/own",
+            route("navigator.canShare?.({ text: 'a bed' }); requestIdleCallback(() => 0)"),
+        ),
+    ];
+    let base = head
+        .iter()
+        .map(|(route, _)| (*route, page("<main><h1>Pay</h1></main>")));
+    let outcome = opened(base.collect(), head, &[])?;
+    let lines = &outcome.in_safari;
+    assert!(
+        matches!(&lines[..], [line] if line.starts_with("/own at 390 px") && line.contains("requestIdleCallback")),
+        "{lines:?}"
+    );
+    let told = outcome.told_lines();
+    for (route, name) in [
+        ("/key", "PublicKeyCredential"),
+        ("/pay", "PaymentRequest"),
+        ("/share", "canShare"),
+    ] {
+        let line = format!(
+            "{route} at 390 px, in the engine of Safari: not judged, because the page asks for {name}"
+        );
+        assert!(told.iter().any(|one| one.starts_with(&line)), "{told:?}");
+    }
     Ok(())
 }
 
 #[test]
 fn what_the_base_breaks_in_safari_too_is_old() -> Fine {
     let changed = DATE.replace("Beds", "Our beds");
-    let base = vec![("/idle", page(IDLE)), ("/date", page(DATE))];
+    // A tool that packs the page gives other short names each time, and a new text moves the part.
+    let packed = |name: &str| {
+        page(&format!(
+            "<main><h1>Beds</h1></main><script>if (!('chrome' in window)) (({name}) => {name}.foo.bar)({{}})</script>"
+        ))
+    };
+    let base = vec![
+        ("/idle", page(IDLE)),
+        ("/date", page(DATE)),
+        ("/packed", packed("e")),
+        ("/lost", page(LOST)),
+    ];
     let head = vec![
+        ("/packed", packed("t")),
+        (
+            "/lost",
+            page(&LOST.replace("</h1>", "</h1><p>Our beds</p>")),
+        ),
         ("/idle", page(&IDLE.replace("Beds", "Our beds"))),
         ("/date", page(&changed)),
     ];
-    assert_eq!(opened(base, head, &[])?.in_safari, Vec::<String>::new());
+    let outcome = opened(base, head, &[])?;
+    assert_eq!(outcome.in_safari, Vec::<String>::new());
+    let told = outcome.told_lines();
+    assert!(
+        !told.iter().any(|line| line.contains("engine of Safari")),
+        "{told:?}"
+    );
     Ok(())
 }
 
@@ -192,7 +273,7 @@ fn a_call_from_safari_leaves_the_machine_only_to_a_host_that_the_project_names()
     let (host, port, asked) = outside()?;
     let still = page("<main><h1>Beds</h1></main>");
     let calls = page(&format!(
-        "<main><h1>Beds</h1><img alt='' width=20 height=20 src='http://{host}:{port}/one.png'></main><script>fetch('http://{host}:{port}/two').then(() => 0); new WebSocket('ws://{host}:{port}/three'); if (window.RTCPeerConnection) {{ document.querySelector('h1').title = 'rtc'; const call = new RTCPeerConnection({{ iceServers: [{{ urls: 'stun:{host}:{port}' }}] }}); call.createDataChannel('x'); call.createOffer().then((offer) => call.setLocalDescription(offer)) }}</script>"
+        "<main><h1>Beds</h1><img alt='' width=20 height=20 src='http://{host}:{port}/one.png'></main><script>fetch('http://{host}:{port}/two').then(() => 0); new WebSocket('ws://{host}:{port}/three'); if (window.RTCPeerConnection) {{ document.querySelector('h1').title = 'rtc'; for (const kind of [RTCPeerConnection, RTCPeerConnection.prototype.constructor]) {{ const call = new kind({{ iceServers: [{{ urls: 'stun:{host}:{port}' }}] }}); call.createDataChannel('x'); call.createOffer().then((offer) => call.setLocalDescription(offer)) }} }}</script>"
     ));
     let is_chrome = |one: &String| one.contains("Chrome");
     let pages = |body: &str| vec![("/", body.to_owned())];

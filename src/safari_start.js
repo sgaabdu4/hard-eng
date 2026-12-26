@@ -14,11 +14,41 @@
         construct: (kind, [given], made) => Reflect.construct(kind, [closed(given)], made),
       });
       set(window, name, { ...own, value });
+      value.prototype.constructor = value;
     }
   }
   if (window !== window.top) return;
-  const kept = { errors: new Set(), seen: new Set() };
+  const kept = { errors: new Set(), seen: new Set(), asked: new Set(), hasBadDate: false };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
+  // Safari on a phone has these names, and this engine lacks them.
+  const LACKS = [
+    [window, "ApplePaySession AudioSession Credential DigitalCredential GPU ImageCapture MediaKeys MediaRecorder PaymentRequest PictureInPictureWindow PublicKeyCredential QuotaExceededError RTCRtpScriptTransform RemotePlayback WebTransport orientation webkitSpeechRecognition"],
+    [Navigator.prototype, "audioSession canShare clearAppBadge credentials gpu requestMediaKeySystemAccess setAppBadge share"],
+    [Document.prototype, "exitPictureInPicture pictureInPictureEnabled"],
+    [HTMLVideoElement.prototype, "requestPictureInPicture"],
+    [HTMLMediaElement.prototype, "remote setMediaKeys setSinkId"],
+  ];
+  for (const [owner, names] of LACKS) {
+    for (const name of names.split(" ")) {
+      if (name in owner) continue;
+      Object.defineProperty(owner, name, {
+        configurable: true,
+        get: () => void kept.asked.add(name),
+        set(value) {
+          Object.defineProperty(this, name, { configurable: true, writable: true, enumerable: true, value });
+        },
+      });
+    }
+  }
+  const { parse } = Date;
+  const read = (given) => {
+    if (typeof given === "string" && Number.isNaN(parse(given))) kept.hasBadDate = true;
+  };
+  Date.parse = (given) => (read(given), parse(given));
+  window.Date = new Proxy(Date, {
+    construct: (kind, given, made) => (given.length === 1 && read(given[0]), Reflect.construct(kind, given, made)),
+  });
+  Date.prototype.constructor = window.Date;
   let seed = 1;
   // The same values as in the pass with Chrome, so that a page that picks by chance picks the same.
   Math.random = () => {
