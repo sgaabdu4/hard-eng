@@ -29,7 +29,7 @@ const MANIFESTS: [&str; 5] = [
     "pyproject.toml",
 ];
 
-const OTHERS: [&str; 6] = [
+pub(crate) const OTHERS: [&str; 6] = [
     "__fixtures__",
     "fixtures",
     "node_modules",
