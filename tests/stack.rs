@@ -272,7 +272,7 @@ fn interrupted(
         .stderr(std::process::Stdio::null())
         .spawn()?;
     let end = Instant::now() + Duration::from_secs(30);
-    while !project.log().lines().any(|held| held == line) {
+    while !project.calls().lines().any(|held| held == line) {
         assert!(Instant::now() < end, "{line} never came");
         std::thread::sleep(Duration::from_millis(20));
     }
