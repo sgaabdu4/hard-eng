@@ -372,6 +372,13 @@
 
   // A heading of one long line may run into free space. Other text that leaves its box is too wide.
   const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
+  /** Whether its text or its parts leave the element, and not a ring or a touch area that only its style draws. */
+  const hasWideParts = (element) => {
+    const { left, right } = element.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return [...range.getClientRects()].some((rect) => rect.width > 0 && (rect.right > right + 1 || rect.left < left - 1));
+  };
   const overflow = [];
   const told = new Map();
   for (const element of everyElement) {
@@ -389,7 +396,7 @@
     const style = getComputedStyle(element);
     const extra = element.scrollWidth - element.clientWidth;
     const isCut = style.overflowX === "visible" || style.overflowX === "hidden" || style.overflowX === "clip";
-    if (extra > 1 && element.clientWidth > 1 && ownText(element) && isCut && style.textOverflow !== "ellipsis" && !isMeant(element) && (!element.closest(HEADINGS) || isHarm(element))) {
+    if (extra > 1 && element.clientWidth > 1 && ownText(element) && hasWideParts(element) && isCut && style.textOverflow !== "ellipsis" && !isMeant(element) && (!element.closest(HEADINGS) || isHarm(element))) {
       overflow.push({ ...places.get(element), way: way(element), pixels: extra });
     }
   }
