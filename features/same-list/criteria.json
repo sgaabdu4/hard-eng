@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "A fixed list of words, such as the states of an order, stands in one place of a package.",
+  "scope": "New rule same-list in the job own-rules. Constants with one number or one text are not compared.",
+  "undo": "Revert the commit. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "new-copy",
+      "text": "A list that stands in another file of the package is stopped in TypeScript, Dart and Python.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/same_list.rs",
+        "test": "a_list_of_states_that_stands_in_another_file_of_the_package_is_stopped"
+      }
+    },
+    {
+      "id": "old-copy",
+      "text": "A list that stood twice before is old, also when it grows in both places or its file has a new name.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/same_list.rs",
+        "test": "a_list_that_stood_twice_before_is_old"
+      }
+    },
+    {
+      "id": "no-copy",
+      "text": "Tests, other packages, short lists and arguments of a call are no copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/same_list.rs",
+        "test": "an_equal_list_in_a_test_in_another_package_or_of_three_words_is_none"
+      }
+    },
+    {
+      "id": "forms",
+      "text": "Each usual way to write a list is read.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/same_list.rs",
+        "test": "each_usual_way_to_write_a_list_is_read"
+      }
+    },
+    {
+      "id": "moved",
+      "text": "A package in a new folder brings no copy, and two Python files can give on the same names.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/same_list.rs",
+        "test": "a_package_in_a_new_folder_brings_no_copy_and_python_gives_on_the_same_names"
+      }
+    }
+  ]
+}
