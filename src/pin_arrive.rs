@@ -107,6 +107,26 @@ fn fetched(root: &Path, base: &str) -> Result<String, CheckError> {
     Ok(git::resolve(root, &from)?)
 }
 
+/// The branch on the remote is the one change of this version for all clones. A failed check of
+/// its request stands there, so another run would only try the same version again.
+fn refuse_branch_of_origin(root: &Path, branch: &str, base: &str) -> Result<(), CheckError> {
+    let mut asked = own_git(root)?;
+    asked.args(["ls-remote", "origin", &format!("refs/heads/{branch}")]);
+    let out = asked.output().map_err(io)?;
+    if !out.status.success() {
+        return Err(CheckError(format!(
+            "origin cannot be asked for the branch {branch}, so nothing is written. Next step: repair what Git says here, then run this command again.\n{}",
+            last_lines(&out)
+        )));
+    }
+    if out.stdout.is_empty() {
+        return Ok(());
+    }
+    Err(CheckError(format!(
+        "origin holds the branch {branch} already, so this version is brought there. Next step: finish the request of that branch into {base}, or open it: a check of it that failed is named there. When nothing in the branch is wanted, remove it from origin, then run this command again"
+    )))
+}
+
 /// The full path of the new folder. In the checkout it would be a change, unless Git ignores it.
 fn new_folder(root: &Path, into: &Path) -> Result<PathBuf, CheckError> {
     if fs::symlink_metadata(into).is_ok() {
@@ -277,6 +297,7 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     }
     let branch = branch_name(&new, &base);
     refuse_branch(&root, &branch)?;
+    refuse_branch_of_origin(&root, &branch, &base)?;
     let into = new_folder(&root, &asked.into)?;
     let folder = git::path_text(&into)?;
     let prefix = git::prefix(&root)?;
@@ -312,7 +333,7 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     })?;
     let title = branch.split_once("-into-").map_or(&*branch, |(one, _)| one);
     let message = format!(
-        "Move Hard Eng to {}",
+        "chore: move Hard Eng to {}",
         title.strip_prefix(TAG).unwrap_or(title)
     );
     git_done(&into, &["commit", "--quiet", "--message", &message])?.map_err(|why| {

@@ -11,7 +11,7 @@ use crate::git::{self, GitError, TreeHasher, shell_word};
 use crate::jobs::{self, Expected};
 use crate::owed::{self, State};
 use crate::record::Record;
-use crate::review_run::{Stored, stored};
+use crate::review_run::stored;
 use crate::stage_run::Owners;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::verify::{Reports, report_of};
@@ -165,7 +165,7 @@ fn cause_job(cause: &Cause) -> &str {
 }
 
 /// The words that record this cause again.
-fn cause_flags(cause: &Cause) -> String {
+pub(crate) fn cause_flags(cause: &Cause) -> String {
     match cause {
         Cause::RunnerStopped { job } => format!("--job {job} --cause {RUNNER}"),
         Cause::Model {
@@ -370,7 +370,7 @@ impl Present {
             let head = git::resolve(&self.root, "HEAD").ok()?;
             let is_same = git::tree_of(&self.root, &head).ok()? == self.tree;
             let found = stored(&self.root, &self.from, &head).ok()?;
-            (is_same && found == Stored::Clean).then(|| {
+            (is_same && found.is_settled()).then(|| {
                 let inputs = format!("{REVIEW} {} {}", self.from, self.tree);
                 (REVIEW.to_owned(), sha256_hex(inputs.as_bytes()))
             })
@@ -699,9 +699,9 @@ fn is_held(root: &Path, commit: &str) -> bool {
     git::commits_outside(root, "HEAD", &[commit]).is_ok_and(|outside| !outside.contains(commit))
 }
 
-/// A clean reply for the same commit on another branch is an answer too.
+/// A clean reply for the same commit on another branch is an answer too, and so is a change that owes no review.
 fn has_no_answer(root: &Path, head: &str, start: &str) -> bool {
-    is_held(root, head) && stored(root, start, head) != Ok(Stored::Clean)
+    is_held(root, head) && !stored(root, start, head).is_ok_and(|found| found.is_settled())
 }
 
 /// One sentence for the start of a session, or none when nothing is stored for the branch.

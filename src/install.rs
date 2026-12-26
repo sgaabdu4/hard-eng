@@ -1,3 +1,4 @@
+mod changed_by;
 mod hooks;
 mod hosted_dart;
 pub(crate) mod old_version;
@@ -15,6 +16,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 pub const START: &str = "<!-- hard-eng:start -->";
+const LOCAL: &str = ".claude/settings.local.json";
 const START_MARK: &str = "<!-- hard-eng:start";
 const END_MARK: &str = "<!-- hard-eng:end";
 const MARKER_REPAIR: &str = "keep your own text. Remove each whole Hard Eng marker comment, from <!-- hard-eng:start or <!-- hard-eng:end to the next --> on the same line, and keep the rest of that line. Where a line still holds <!-- hard-eng: with no --> after it, change that line so that it does not hold <!-- hard-eng: (the rest of the line is yours). Remove the old block text too if it is not yours";
@@ -35,6 +37,8 @@ pub(crate) const FILES: [&str; 5] = [
     hooks::CODEX,
     hooks::ANTIGRAVITY,
 ];
+
+pub(crate) const HOOK_FILES: [&str; 3] = [hooks::CLAUDE, hooks::CODEX, hooks::ANTIGRAVITY];
 
 /// If the project takes this file of its folder with a new program.
 pub(crate) fn is_of_pin(name: &str) -> bool {
@@ -200,7 +204,11 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         .into_iter()
         .filter(|name| *name != "AGENTS.override.md");
     let hidden = pin::never_committed(root, &shared.collect::<Vec<_>>())?;
-    let lines: Vec<String> = open.into_iter().chain(hidden).collect();
+    let lines: Vec<String> = open
+        .into_iter()
+        .chain(hidden)
+        .chain(turned_off(root)?)
+        .collect();
     let open = (!lines.is_empty()).then(|| lines.join(".\n"));
     let from_top = pinned.is_some().then(|| pin::from_top(root)).transpose()?;
     let mut files = Vec::new();
@@ -208,7 +216,15 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         let path = root.join(name);
         let old = read(&path, name)?;
         let text = old.as_ref().map(|old| old.text.as_str());
-        let new = made(name, text, from_top.as_deref())?;
+        let new = made(name, text, from_top.as_deref()).map_err(|error| {
+            let is_refused = |text: &str| made(name, Some(text), from_top.as_deref()).is_err();
+            match text {
+                Some(text) if ["AGENTS.md", "AGENTS.override.md"].contains(&name) => {
+                    changed_by::told(root, name, text, &is_refused, error)
+                }
+                _ => error,
+            }
+        })?;
         let mode = old.as_ref().map(|old| old.permissions.clone());
         let new = new
             .filter(|new| text != Some(new.as_str()))
@@ -234,6 +250,19 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         note: notes.join("\n"),
         open,
     })
+}
+
+/// The own settings of this machine, which no commit holds, can turn the hooks off.
+fn turned_off(root: &Path) -> Result<Option<String>, InstallError> {
+    let local = read(&root.join(LOCAL), LOCAL)?;
+    let settings = local.and_then(|local| crate::plain::object(&local.text).ok());
+    let is_off =
+        settings.is_some_and(|settings| settings.get("disableAllHooks") == Some(&true.into()));
+    Ok(is_off.then(|| {
+        format!(
+            "{LOCAL} turns every hook of Claude Code off on this machine. Next step: remove disableAllHooks from it"
+        )
+    }))
 }
 
 /// Writes the new texts, each beside its place first. Gives the names of the written files.

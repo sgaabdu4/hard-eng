@@ -170,6 +170,10 @@ const RULES: &[(&str, &str)] = &[
         "the function writes to a source of its own events, so each write starts it again. Write to a source that they do not watch",
     ),
     (
+        "sentry-dsn-in-source",
+        "a full Sentry address is in the source, so each environment reports to one project. Read it from the environment",
+    ),
+    (
         "server-list-broken",
         "a client cannot start with this list. Repair the entry that the line below the findings names",
     ),
@@ -208,6 +212,14 @@ const RULES: &[(&str, &str)] = &[
     (
         "ui-duplicate-react-key",
         "two elements of one list have the same key. Give each its own stable key",
+    ),
+    (
+        "ui-faint-text",
+        "no colour of DESIGN.md makes this text readable. Raise its opacity, or use a colour of the design that is made for quiet text",
+    ),
+    (
+        "ui-font-family",
+        "DESIGN.md does not name this font. Use a font of the design",
     ),
     (
         "ui-loading-states",

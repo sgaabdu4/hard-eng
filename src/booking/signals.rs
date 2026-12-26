@@ -441,6 +441,10 @@ impl Drop for Tool {
     fn drop(&mut self) {
         if let Some(mut child) = self.child.take() {
             clean_up(child.as_mut(), self.group);
+            // A program that still runs can have started one with a group of its own.
+            if matches!(child.try_wait(), Ok(None)) {
+                processes::stop(self.id());
+            }
             active().groups.remove(&self.group);
             let _ = killpg(Pid::from_raw(self.group), Signal::SIGKILL);
             let _ = child.wait();

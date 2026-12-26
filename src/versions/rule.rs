@@ -91,9 +91,10 @@ impl Offer<'_> {
     }
 }
 
-/// `v1.2.3` of a Git tag and `1.2.3` are one version.
+/// `v1.2.3` of a Git tag and `1.2.3` are one version. A build number behind `+` has no order.
 pub(crate) fn order(text: &str) -> Option<Version> {
-    Version::read(text.strip_prefix('v').unwrap_or(text))
+    let text = text.strip_prefix('v').unwrap_or(text);
+    Version::read(text.split_once('+').map_or(text, |(version, _)| version))
 }
 
 fn faults_of<'a>(known: &'a Known, version: &str) -> BTreeSet<&'a str> {

@@ -34,7 +34,9 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let tree = TreeHasher::new(&root).hash()?;
     let dir = work::absolute(&options.records)?.join(&tree);
     let mut ledger = RunLedger::default();
-    let ran = check::run_checks(options, origin::current()?, None, &mut ledger);
+    // In CI no stored result is used.
+    let ci = std::env::var_os("CI");
+    let ran = check::run_checks(options, origin::current()?, ci, &mut ledger);
     let mut seen = Seen {
         findings: Vec::new(),
         counts: BTreeMap::new(),

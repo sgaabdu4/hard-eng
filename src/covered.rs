@@ -2,7 +2,7 @@ use crate::booking::{self, Booking};
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::reformatted::Reformatted;
+use crate::reformatted::{Reformatted, Texts, formatted};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::rules;
 use crate::screen_owed::format::is_same_code;
@@ -198,7 +198,7 @@ pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bo
             .any(|(_, files)| files.contains(path))
 }
 
-pub(crate) type Untested = [(&'static str, BTreeSet<String>); 3];
+pub(crate) type Untested = [(&'static str, BTreeSet<String>); 4];
 
 /// The changed scripts that need no test, by cause. A header that this change puts above old code frees nothing.
 pub(crate) fn untested(loaded: &Loaded) -> Untested {
@@ -222,8 +222,12 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
             "browser tests use these helpers, and no job starts them",
             BTreeSet::new(),
         ),
+        (
+            "tests name these scripts by their path to start them, and no report shows them",
+            BTreeSet::new(),
+        ),
     ];
-    let [(_, generated), (_, stories), (_, helpers)] = &mut found;
+    let [(_, generated), (_, stories), (_, helpers), (_, started)] = &mut found;
     let mut others = BTreeSet::new();
     for change in &loaded.changes {
         let path = change.path.as_str();
@@ -240,7 +244,7 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
             others.insert(path.to_owned());
         }
     }
-    *helpers = crate::browser_helpers::found(loaded, &others);
+    [*helpers, *started] = crate::browser_helpers::found(loaded, &others);
     found
 }
 
@@ -442,6 +446,7 @@ fn without_same_code(
 /// The added lines without those that a file brought from its old place, or `None` when no blamed file moved.
 fn without_moved(
     loaded: &Loaded,
+    bun: &work::Tool,
     added: &git::Added,
     blamed: &BTreeSet<&str>,
 ) -> Result<Option<git::Added>, CheckError> {
@@ -450,13 +455,30 @@ fn without_moved(
     if olds.is_empty() {
         return Ok(None);
     }
-    let new: BTreeMap<&str, BTreeSet<u32>> = olds
+    let inserted = |file: &String, old: &str| Some(git::inserted_lines(old, &loaded.text(file)?));
+    let mut new: BTreeMap<&str, BTreeSet<u32>> = olds
         .iter()
-        .filter_map(|(file, old)| {
-            let now = loaded.text(file)?;
-            Some((file.as_str(), git::inserted_lines(old, &now)))
-        })
+        .filter_map(|(file, old)| Some((file.as_str(), inserted(file, old)?)))
         .collect();
+    // The old text can have had another format.
+    let texts: Texts = olds
+        .iter()
+        .filter(|(file, _)| {
+            new.get(file.as_str())
+                .is_some_and(|lines| !lines.is_empty())
+        })
+        .map(|(file, old)| (file.clone(), old.clone().into_bytes()))
+        .collect();
+    let (tidy, _) = formatted(bun, &texts)?;
+    for (file, lines) in &mut new {
+        let old = tidy
+            .get(*file)
+            .and_then(|old| std::str::from_utf8(old).ok());
+        let less = old.and_then(|old| inserted(&(*file).to_owned(), old));
+        if let Some(less) = less.filter(|less| less.len() < lines.len()) {
+            *lines = less;
+        }
+    }
     let is_new = |line: &&git::AddedLine| {
         new.get(line.path.as_str())
             .is_none_or(|lines| lines.contains(&line.line))
@@ -655,7 +677,7 @@ fn judge(
                         let narrowed = reformatted.narrowed(&added, &blamed)?;
                         narrowed.map(|narrowed| narrowed.added)
                     }
-                    Old::Move => without_moved(loaded, &added, &blamed)?,
+                    Old::Move => without_moved(loaded, bun, &added, &blamed)?,
                     Old::Indent => without_indent(loaded, &reformatted, &added, &blamed)?,
                     Old::Code => {
                         let is_unread = |rule: &str| rule == NOT_LOADED;

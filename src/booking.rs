@@ -435,6 +435,11 @@ impl Booking<'_> {
         })
     }
 
+    /// The limits count from here again, for a job that starts its tool for one package after the other.
+    pub(crate) fn begin_part(&self, part: &str) {
+        self.meter.begin_part(part);
+    }
+
     pub fn partial(&mut self) {
         self.whole = false;
     }

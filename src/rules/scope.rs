@@ -205,8 +205,9 @@ impl<'a> Facts<'a> {
         let exemption = || self.exemption.get_or_init(|| self.exemption());
         match scope {
             Scope::Journey => {
-                self.tree.root().text().contains("@playwright/test")
-                    && self.imports(|s| s == "@playwright/test")
+                (self.tree.root().text().contains("@playwright/test")
+                    && self.imports(|s| s == "@playwright/test"))
+                    || self.own_fixture()
             }
             Scope::Base => !matches!(exemption(), Some(Exemption::Email | Exemption::Pdf)),
             Scope::Screen => exemption().is_none(),
@@ -261,6 +262,45 @@ impl<'a> Facts<'a> {
                     s.kind() == "string" && matches(s.text().trim_matches(['\'', '"']))
                 })
         })
+    }
+
+    /// A `test` from a file of the project whose callback takes `page` is a Playwright fixture.
+    fn own_fixture(&self) -> bool {
+        let root = self.tree.root();
+        let is_read = |n: &ast_grep_core::Node<'_, super::View>| {
+            !super::partial::overlaps(&self.unread, n.range())
+        };
+        let is_imported = root.children().filter(is_read).any(|n| {
+            n.kind() == "import_statement"
+                && !n.text().starts_with("import type ")
+                && n.field("source")
+                    .is_some_and(|s| s.text().trim_matches(['\'', '"']).starts_with('.'))
+                && n.dfs().any(|part| {
+                    part.kind() == "import_specifier"
+                        && part
+                            .field("alias")
+                            .or_else(|| part.field("name"))
+                            .is_some_and(|name| name.text() == "test")
+                })
+        });
+        is_imported
+            && root.dfs().filter(is_read).any(|n| {
+                n.kind() == "call_expression"
+                    && n.field("function")
+                        .is_some_and(|f| matches!(f.text().as_ref(), "test" | "test.only"))
+                    && n.field("arguments").is_some_and(|args| {
+                        args.children().any(|callback| {
+                            callback.field("parameters").is_some_and(|list| {
+                                list.dfs().any(|name| {
+                                    name.kind().starts_with("shorthand_property_identifier")
+                                        && name.text() == "page"
+                                        || name.kind() == "pair_pattern"
+                                            && name.field("key").is_some_and(|k| k.text() == "page")
+                                })
+                            })
+                        })
+                    })
+            })
     }
 
     fn ui_test(&self) -> bool {

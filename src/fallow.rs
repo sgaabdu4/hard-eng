@@ -74,10 +74,14 @@ const PLUGIN: &str = "a plugin can hide findings. Remove it";
 const IGNORES: &str = "this file hides source files from the check. Remove it";
 /// Fallow left out a folder whose name starts with a dot.
 pub(crate) const HIDDEN_FOLDER: &str = "skipped-source-dotdir";
+/// A manifest names a built file, and Fallow finds no source of it.
+const UNBUILT: &str = "build-output-entry-unmapped";
 pub(crate) const NO_LIST: &str = "Fallow could not list the files of the project";
 
 pub(crate) type Place = (String, Option<u32>, String);
 pub(crate) type Places = BTreeSet<Place>;
+/// The folder of each manifest that names such a built file, with that file.
+pub(crate) type Unbuilt = BTreeMap<String, String>;
 
 /// What stays the same of a finding when the lines above it move.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -247,6 +251,7 @@ pub(crate) struct Diagnostic {
     #[serde(default)]
     degrades_analysis: bool,
     message: Option<String>,
+    entry: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -269,8 +274,8 @@ pub fn read(
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
 ) -> Outcome {
-    judged(answers, sources, generated, None).map_or_else(Outcome::Invalid, |(marked, ..)| {
-        outcome(marked.into_keys().collect())
+    judged(answers, sources, generated, None).map_or_else(Outcome::Invalid, |judged| {
+        outcome(judged.places.into_keys().collect())
     })
 }
 
@@ -292,12 +297,20 @@ pub(crate) fn outcome(places: Places) -> Outcome {
     }
 }
 
+/// The findings of one start of Fallow, the files that it should read and did not, and those that it did.
+struct Judged {
+    places: Marked,
+    unread: BTreeSet<String>,
+    listed: BTreeSet<String>,
+    unbuilt: Unbuilt,
+}
+
 fn judged(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
     root: Option<&Path>,
-) -> Result<(Marked, BTreeSet<String>, BTreeSet<String>), String> {
+) -> Result<Judged, String> {
     let code = answers.code.ok_or("Fallow ended with no exit code")?;
     if code != 0 && code != 1 {
         return Err(format!("Fallow failed with exit code {code}"));
@@ -317,7 +330,38 @@ fn judged(
     let sources = sources.difference(generated).cloned().collect();
     add_plain(&mut places, not_read(&sources, &listed), NOT_READ);
     let unread = sources.difference(&listed).cloned().collect();
-    Ok((places, unread, listed))
+    let unbuilt = facts.workspace_diagnostics.iter();
+    let unbuilt = unbuilt.filter(|one| one.kind == UNBUILT).map(|one| {
+        let folder = one.path.trim_end_matches("package.json");
+        let entry = one.entry.clone().unwrap_or_default();
+        (folder.trim_end_matches('/').to_owned(), entry)
+    });
+    Ok(Judged {
+        places,
+        unread,
+        listed,
+        unbuilt: unbuilt.collect(),
+    })
+}
+
+/// Those of `files` whose package is one of `unbuilt`, each with the folder of that package.
+pub(crate) fn of_unbuilt<'a>(
+    root: &Path,
+    all: &BTreeSet<String>,
+    unbuilt: &Unbuilt,
+    files: impl Iterator<Item = &'a String>,
+) -> Vec<(&'a String, String)> {
+    if unbuilt.is_empty() {
+        return Vec::new();
+    }
+    let mut packages = graph::packages(root);
+    packages.extend(own_packages(root, all));
+    packages.extend(unbuilt.keys().cloned());
+    let found = files.filter_map(|file| {
+        let folder = graph::owner(packages.iter(), file)?;
+        unbuilt.contains_key(folder).then(|| (file, folder.clone()))
+    });
+    found.collect()
 }
 
 /// Whether the root package has no dependency and no workspace, so that no install makes a folder.
@@ -346,6 +390,8 @@ pub(crate) fn all_read(diagnostics: &[Diagnostic], root: Option<&Path>) -> Resul
             "glob-matched-no-package-json" => is_left_over(root, &one.path),
             // The settings name each such folder with a judged file.
             "undeclared-workspace" => true,
+            // Dead code starts Fallow again for such a package, and names it.
+            UNBUILT => true,
             _ => false,
         })
     };
@@ -734,7 +780,7 @@ pub fn run(
         (&layers, &BTreeSet::new()),
         output,
     )?
-    .map_or_else(Outcome::Invalid, |marked| {
+    .map_or_else(Outcome::Invalid, |(marked, _)| {
         outcome(marked.into_keys().collect())
     }))
 }
@@ -746,7 +792,7 @@ pub(crate) fn marked(
     (sources, generated): (&BTreeSet<String>, &BTreeSet<String>),
     (layers, starts): (&Layers, &BTreeSet<String>),
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
-) -> Result<Result<Marked, String>, CheckError> {
+) -> Result<Result<(Marked, Unbuilt), String>, CheckError> {
     let sources: BTreeSet<String> = sources
         .iter()
         .filter(|file| tsc::is_source(file) && !root.join(file).is_symlink())
@@ -754,7 +800,7 @@ pub(crate) fn marked(
         .cloned()
         .collect();
     if sources.is_empty() {
-        return Ok(Ok(Marked::new()));
+        return Ok(Ok((Marked::new(), Unbuilt::new())));
     }
     let own = TempFolder::create("hard-eng-fallow")?;
     let (settings, facts, history) = (
@@ -770,51 +816,75 @@ pub(crate) fn marked(
     if let Some(setting) = layers_setting {
         own_settings["boundaries"] = setting;
     }
-    let read = self::settings(root, &own_settings.to_string(), &sources, starts)?;
-    fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
-    let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
-    if !listed.status.success() {
-        let said = serde_json::from_slice::<Value>(&listed.stdout).ok();
-        let said = said
-            .as_ref()
-            .and_then(|said| said["message"].as_str())
-            .unwrap_or_default();
-        return Ok(Err(if has_layers {
-            let said: Vec<&str> = said.lines().map(str::trim).collect();
-            format!(
-                "Fallow cannot use the layers of the project, `boundaries` in .fallowrc.json: {}",
-                said.join(" ")
-            )
-        } else {
-            NO_LIST.into()
-        }));
-    }
-    let mut judge = command(fallow, root, &settings);
-    judge
-        .args(["--no-production", "--no-baseline", "--no-package-baselines"])
-        .args(["--format", "sarif", "--json-file"])
-        .arg(&facts)
-        .arg("--churn-file")
-        .arg(&history);
-    let done = output(judge).map_err(io)?;
-    let answers = Answers {
-        listed: str::from_utf8(&listed.stdout).unwrap_or_default(),
-        code: done.status.code(),
-        findings: str::from_utf8(&done.stdout).unwrap_or_default(),
-        facts: &fs::read_to_string(&facts).unwrap_or_default(),
-    };
-    Ok(match judged(&answers, &sources, generated, Some(root)) {
-        Ok((mut places, unread, listed)) => {
-            places.retain(|(file, _, rule), _| layers.is_asked(file, rule));
-            let read = sources.union(&listed);
-            let read: BTreeSet<&String> = read
-                .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
-                .collect();
-            drop_read_members(root, &read, &mut places)?;
-            needed::drop_needed(root, &mut places);
-            places.extend(hiding(root, &read, &unread)?);
-            Ok(places)
+    let own_settings = own_settings.to_string();
+    let mut starts = starts.clone();
+    // Fallow names no such entry any more when its files are starts, so the first names stay.
+    let mut unbuilt = Unbuilt::new();
+    let done = loop {
+        let read = self::settings(root, &own_settings, &sources, &starts)?;
+        fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
+        let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
+        if !listed.status.success() {
+            let said = serde_json::from_slice::<Value>(&listed.stdout).ok();
+            let said = said
+                .as_ref()
+                .and_then(|said| said["message"].as_str())
+                .unwrap_or_default();
+            return Ok(Err(if has_layers {
+                let said: Vec<&str> = said.lines().map(str::trim).collect();
+                format!(
+                    "Fallow cannot use the layers of the project, `boundaries` in .fallowrc.json: {}",
+                    said.join(" ")
+                )
+            } else {
+                NO_LIST.into()
+            }));
         }
-        Err(why) => Err(why),
-    })
+        let mut judge = command(fallow, root, &settings);
+        judge
+            .args(["--no-production", "--no-baseline", "--no-package-baselines"])
+            .args(["--format", "sarif", "--json-file"])
+            .arg(&facts)
+            .arg("--churn-file")
+            .arg(&history);
+        let done = output(judge).map_err(io)?;
+        let answers = Answers {
+            listed: str::from_utf8(&listed.stdout).unwrap_or_default(),
+            code: done.status.code(),
+            findings: str::from_utf8(&done.stdout).unwrap_or_default(),
+            facts: &fs::read_to_string(&facts).unwrap_or_default(),
+        };
+        let mut done = match judged(&answers, &sources, generated, Some(root)) {
+            Ok(done) => done,
+            Err(why) => return Ok(Err(why)),
+        };
+        unbuilt.append(&mut done.unbuilt);
+        // What no start reaches in a package with an unbuilt entry can be the source of that entry.
+        let unused = done.places.keys().filter(|place| place.2 == UNUSED_FILE);
+        let unused = of_unbuilt(root, &sources, &unbuilt, unused.map(|place| &place.0));
+        let more: Vec<String> = unused
+            .into_iter()
+            .map(|(file, _)| file.clone())
+            .filter(|file| !starts.contains(file))
+            .collect();
+        if more.is_empty() {
+            break done;
+        }
+        starts.extend(more);
+    };
+    let Judged {
+        mut places,
+        unread,
+        listed,
+        ..
+    } = done;
+    places.retain(|(file, _, rule), _| layers.is_asked(file, rule));
+    let read = sources.union(&listed);
+    let read: BTreeSet<&String> = read
+        .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
+        .collect();
+    drop_read_members(root, &read, &mut places)?;
+    needed::drop_needed(root, &mut places);
+    places.extend(hiding(root, &read, &unread)?);
+    Ok(Ok((places, unbuilt)))
 }

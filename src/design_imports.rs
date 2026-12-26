@@ -1,6 +1,6 @@
 //! What one source file of an app imports and draws, and which files an import names.
 
-use crate::design_parts::{ending, grammar, nodes, parse, script, text};
+use crate::design_parts::{ending, grammar, nodes, parse, parse_script, script, text};
 use ast_grep_language::SupportLang;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -222,7 +222,7 @@ impl Module {
     }
 
     fn script(&mut self, source: &str, grammar: &tree_sitter::Language) {
-        let Some(tree) = parse(source, grammar) else {
+        let Some(tree) = parse_script(source, grammar) else {
             self.unread = Some("syntax that the grammar cannot read".into());
             return;
         };

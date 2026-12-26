@@ -2,7 +2,7 @@ id: hot-path-json-column
 language: swift
 rule:
   any: [{kind: line_string_literal}, {kind: multi_line_string_literal}]
-  regex: '(?i)\bjsonb\b|->>|#>>'
+  regex: '(?i)\bjsonb\b|->>|#>>|\bjsonb_path_(?:exists|match|query(?:_array|_first)?)\s*\(\s*[A-Za-z_][\w.]*\s*,'
 ---
 bad:
   - source: |-
