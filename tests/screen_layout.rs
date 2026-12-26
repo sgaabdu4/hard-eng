@@ -384,11 +384,13 @@ fn a_phone_column_that_scrolls_on_a_wide_screen_is_new() -> Fine {
 fn a_page_that_scrolls_a_little_with_nothing_there_is_new() -> Fine {
     let dead = "<div style='height:900px'><p>all</p></div><div style='height:20px'></div>";
     let below = "<header style='position:sticky;top:0;height:40px'>Shop</header><main style='height:100vh'><p>all</p></main>";
+    let shell = "<header style='height:64px'>Shop</header><div style='display:grid;grid-template-columns:200px 1fr;align-items:start'><aside style='position:sticky;top:0;height:100vh'>Menu</aside><main><p>rows</p></main></div>";
     assert_planted(
         &["1280"],
         &[
             ("/dead", dead, "scrolls 20 px with nothing there"),
             ("/below", below, "scrolls 40 px with nothing there"),
+            ("/shell", shell, "scrolls 64 px with nothing there"),
         ],
     )?;
     let still = "<div style='height:900px'><p>all</p></div>";

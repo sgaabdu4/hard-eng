@@ -471,6 +471,8 @@ fn a_screen_may_place_its_parts_and_not_give_them_a_look() -> Fine {
         ("    <p className=\"grid hover:rounded-md\" />", false),
         ("    <p className=\"p-4 border-t\" />", false),
         ("    <p className=\"p-4 shadow\" />", false),
+        ("    <p className=\"flex inset-shadow-sm\" />", false),
+        ("    <p className=\"inset-ring-2 inset-0\" />", false),
         ("    <p className=\"flex font-bold\" />", false),
         ("    <p className=\"uppercase\" />", false),
         ("    <p className=\"flex [&_b]:bg-card\" />", false),
@@ -545,12 +547,12 @@ fn the_parts_of_a_pdf_and_of_a_drawn_picture_may_hold_their_look_and_a_page_besi
     put(
         &repo,
         "packages/app/src/app/card/route.tsx",
-        "import { ImageResponse } from \"next/og\";\nimport { Card, Both } from \"../../cards\";\nexport const GET = () => new ImageResponse(<Card />);\nexport const PUT = () => new ImageResponse(<Both />);\n",
+        "import { ImageResponse } from \"next/og\";\nimport { Card, Both, Two } from \"../../cards\";\nexport const GET = () => new ImageResponse(<Card />);\nexport const PUT = () => new ImageResponse(<Both />);\nexport const PATCH = () => new ImageResponse(<Two />);\n",
     )?;
     put(
         &repo,
         "packages/app/src/routes/Shop.tsx",
-        "export const Shop = () => <Both />;\n",
+        "export const Shop = () => [<Both />, <Both2 />];\n",
     )?;
     commit(&mut repo)?;
     put(
@@ -575,6 +577,12 @@ fn the_parts_of_a_pdf_and_of_a_drawn_picture_may_hold_their_look_and_a_page_besi
         mixed,
         "import type { Pdf } from \"../pdf/theme\";\nexport const Mixed = ({ pdf }: { pdf: Pdf }) => (\n  <div style={{ color: \"#a1b2c3\" }}><pdf.View /></div>\n);\n",
     )?;
+    let bill = "packages/app/src/routes/Bill.tsx";
+    put(
+        &repo,
+        bill,
+        "export async function bill() {\n  const { Page } = await import(\"@react-pdf/renderer\");\n  return <Page />;\n}\nexport const Bill = () => <Panel className=\"rounded-lg\" />;\n",
+    )?;
     let card = "packages/app/src/cards/Card.tsx";
     put(
         &repo,
@@ -587,8 +595,17 @@ fn the_parts_of_a_pdf_and_of_a_drawn_picture_may_hold_their_look_and_a_page_besi
         both,
         "export const Both = () => (\n  <div style={{ padding: 24, color: \"red\" }} />\n);\n",
     )?;
-    let mut wanted = vec![at(card, 3, "ui-typed-values")];
-    for (file, line) in [(download, 3), (mixed, 3), (both, 2)] {
+    let two = "packages/app/src/cards/Two.tsx";
+    put(
+        &repo,
+        two,
+        "export const Two = () => <img />;\nexport const Both2 = () => (\n  <div style={{ padding: 24, color: \"red\" }} />\n);\n",
+    )?;
+    let mut wanted = vec![
+        at(card, 3, "ui-typed-values"),
+        at(bill, 5, "ui-screen-styling"),
+    ];
+    for (file, line) in [(download, 3), (mixed, 3), (both, 2), (two, 3)] {
         wanted.push(at(file, line, "ui-screen-styling"));
         wanted.push(at(file, line, "ui-typed-values"));
     }
@@ -601,14 +618,14 @@ fn a_loading_part_that_the_design_names_is_free_and_another_spinner_is_not() -> 
     put(
         &repo,
         "DESIGN.md",
-        "# Design\n\nWhole screens show a centred `SpinnerStatus`. A choice is a `Panel`.\n",
+        "# Design\n\n- Atoms: `Button`, `LoadingSpinner`.\n- **Loading:** lists show skeletons; whole screens show a\n  centred `SpinnerStatus`. Never show a bare `Spinner`. A choice is a `Panel`.\n",
     )?;
     commit(&mut repo)?;
     put(
         &repo,
         PAGE,
-        "const LABELS = { rows: \"Loading rows\" };\nconst ROWS = [<Skeleton />];\nconst Rows = () => <List rows={ROWS} />;\nexport function Home({ isLoading, data }: Props) {\n  if (isLoading) return <SpinnerStatus>Loading rows</SpinnerStatus>;\n  if (isLoading) return <Rows />;\n  if (isLoading) return <Spinner />;\n  if (isLoading) return <Panel>Loading rows</Panel>;\n  return (\n    <main title={LABELS.rows}>\n      {isLoading ? \"Loading rows\" : <List />}\n      <Screen label=\"Loading rows\" />\n      <p>Loading rows…</p>\n    </main>\n  );\n}\n",
+        "const LABELS = { rows: \"Loading rows\" };\nconst ROWS = [<Skeleton />];\nconst Rows = () => <List rows={ROWS} />;\nexport function Home({ isLoading, data }: Props) {\n  if (isLoading) return <SpinnerStatus>Loading rows</SpinnerStatus>;\n  if (isLoading) return <Rows />;\n  if (isLoading) return <Spinner />;\n  if (isLoading) return <Panel>Loading rows</Panel>;\n  if (isLoading) return <LoadingSpinner />;\n  return (\n    <main title={LABELS.rows}>\n      {isLoading ? \"Loading rows\" : <List />}\n      <Screen label=\"Loading rows\" />\n      <p>Loading rows…</p>\n    </main>\n  );\n}\n",
     )?;
-    let wanted = [7, 8, 11, 13].map(|line| at(PAGE, line, "ui-loading-states"));
+    let wanted = [7, 8, 9, 12, 14].map(|line| at(PAGE, line, "ui-loading-states"));
     assert_own(&repo, &wanted, false)
 }
