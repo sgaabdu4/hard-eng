@@ -415,6 +415,48 @@ fn the_document_around_all_pages_is_no_frame_of_a_page() -> Fine {
     Ok(())
 }
 
+/// #1201
+#[test]
+fn a_start_page_that_is_blank_until_its_script_runs_is_new_and_an_old_one_is_not() -> Fine {
+    let start = |body: &str| {
+        format!(
+            "<!doctype html>\n<html lang=\"en\">\n<body class=\"app\">\n  <!-- the app -->\n  <div id=\"root\">{body}</div>\n  <noscript>Switch scripts on.</noscript>\n  <script type=\"module\" src=\"/src/main.tsx\"></script>\n</body>\n</html>\n"
+        )
+    };
+    let needs = "{\"name\": \"web\", \"dependencies\": {\"react-dom\": \"19.0.0\"}}";
+    let blank = start("");
+    let files = [("web/package.json", needs), ("old/index.html", &*blank)];
+    let repo = based("design-blank", &json!({}), &files)?;
+    put(
+        &repo,
+        "old/index.html",
+        &blank.replace("app\"", "app wide\""),
+    )?;
+    for (body, is_new) in [
+        ("", true),
+        ("<header>Plots</header>", false),
+        ("<svg></svg>", false),
+    ] {
+        put(&repo, "web/index.html", &start(body))?;
+        let ran = check(&repo)?;
+        let wanted: &[&str] = if is_new {
+            &["web/index.html blank-start"]
+        } else {
+            &[]
+        };
+        assert_eq!(ran.found(), wanted, "{}", ran.said);
+    }
+    put(&repo, "web/index.html", &blank)?;
+    put(
+        &repo,
+        "web/vite.config.ts",
+        "import prerender from \"prerender\";\n",
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    Ok(())
+}
+
 #[test]
 fn an_app_with_no_shared_parts_gets_a_next_step_that_does_not_block() -> Fine {
     let needs = "{\"name\": \"web\", \"dependencies\": {\"react-dom\": \"19.0.0\"}}";
