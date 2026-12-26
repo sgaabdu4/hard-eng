@@ -62,6 +62,11 @@ struct Move<'r> {
     until: usize,
 }
 
+/// More folder changes in one text are not followed.
+const MOST_MOVES: usize = 64;
+/// The largest file that the guard reads.
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
+
 struct Target {
     from: usize,
     path: String,
@@ -190,8 +195,14 @@ impl Before {
         before.sets_pwd |= effects.sets("PWD");
         before.sets_cdpath |= effects.sets("CDPATH");
         let mut moved = Vec::new();
+        // Following very many moves for each command takes longer than the hook has.
+        let is_crowded = effects.moves.len() > MOST_MOVES;
+        let mut moves = effects.moves.as_slice();
+        if is_crowded {
+            moves = &[];
+        }
         // A later call of a function with a `cd` cannot be seen.
-        let mut is_lost = false;
+        let mut is_lost = is_crowded;
         let is_repeated = |from: usize| {
             let mut again = reading.loops.iter().map(|one| &one.range);
             again.any(|range| range.contains(&from))
@@ -200,7 +211,7 @@ impl Before {
             let mut later = reading.functions.iter().map(|(range, _)| range);
             later.any(|range| range.contains(&from))
         };
-        for one in effects.moves.iter().filter(|one| one.at < at) {
+        for one in moves.iter().filter(|one| one.at < at) {
             let here = cwd.and_then(|cwd| before.folder.path(cwd));
             if !is_repeated(one.at)
                 && !is_in_function(one.at)
@@ -220,7 +231,7 @@ impl Before {
         }
         // The next turn of a loop starts where the last one ended.
         is_lost |= reading.loops.iter().any(|one| {
-            let mut later = effects.moves.iter().filter(|next| next.at > at);
+            let mut later = moves.iter().filter(|next| next.at > at);
             one.range.contains(&at) && later.any(|next| one.range.contains(&next.at))
         });
         if is_lost {
@@ -231,6 +242,7 @@ impl Before {
         before.written.extend(targets.map(|one| Written {
             path: one.path.clone(),
             moved: one.moved
+                || is_crowded
                 || self.folder != Folder::Start
                 || moved.iter().any(|from| in_shell(*from, one.from)),
         }));
@@ -291,8 +303,8 @@ fn entered(words: &[Word], here: Option<&Path>, sets_cdpath: bool) -> Option<Pat
     (real.is_dir() && logical.canonicalize().ok()? == real).then_some(logical)
 }
 
-/// The path without its `.` and `..` parts, as the shell keeps it.
-fn plain(path: &Path) -> PathBuf {
+/// The path without its `.` and `..` parts.
+pub(crate) fn plain(path: &Path) -> PathBuf {
     let mut plain = PathBuf::new();
     for part in path.components() {
         match part {
@@ -578,6 +590,88 @@ fn note_repo(asked: &mut Asked, arguments: &[Argument]) {
     }
 }
 
+/// The words of `gh api` or `glab api` with the text of a file in the place of its name, where the command sends it.
+pub(super) fn with_files(words: &[Word], fed: &[&Word], around: &Surroundings<'_>) -> Vec<Word> {
+    // Standard input is the file that `<` or `cat` gives, and more than one stays unread.
+    let fed = match fed {
+        [] => None,
+        [file] => Some(around.filled(file)),
+        [first, ..] => Some(first.with(RUN_TIME.to_string())),
+    };
+    let mut filled: Vec<Word> = Vec::with_capacity(words.len());
+    for word in words {
+        let before = filled.last().map_or("", |last| &*last.text);
+        let word = match &fed {
+            Some(file) if ["-", "/dev/stdin"].contains(&&*word.text) && before == "--input" => {
+                file.clone()
+            }
+            Some(file)
+                if [
+                    "query=@-",
+                    "query=@/dev/stdin",
+                    "--input=-",
+                    "--input=/dev/stdin",
+                ]
+                .contains(&&*word.text) =>
+            {
+                let name = word
+                    .text
+                    .trim_end_matches("/dev/stdin")
+                    .trim_end_matches('-');
+                word.with(format!("{name}{}", file.text))
+            }
+            _ => around.filled(word),
+        };
+        let named = |name: &str| {
+            file(
+                &spelled(&Word {
+                    source: name.to_owned(),
+                    ..Word::plain(name)
+                }),
+                around,
+            )
+            .ok()
+        };
+        let text = if before == "--input" && word.is_known() {
+            named(&word.text)
+        } else if let Some(name) = word
+            .text
+            .strip_prefix("--input=")
+            .filter(|_| word.is_known())
+        {
+            named(name).map(|text| format!("--input={text}"))
+        } else if let Some(name) = word
+            .text
+            .strip_prefix("query=@")
+            .filter(|_| word.is_known())
+        {
+            named(name).map(|text| format!("query={text}"))
+        } else if word.text.starts_with("query=") && !word.is_known() {
+            word.source
+                .split_once('=')
+                .and_then(|(before, source)| {
+                    let source = if before.starts_with('"') {
+                        format!("\"{source}")
+                    } else {
+                        source.to_owned()
+                    };
+                    substituted(&source, around).ok()
+                })
+                .map(|text| format!("query={text}"))
+        } else {
+            None
+        };
+        filled.push(match text {
+            Some(text) => Word {
+                source: text.clone(),
+                ..Word::plain(&text)
+            },
+            None => word,
+        });
+    }
+    filled
+}
+
 /// `gh api` that writes to the pulls of a repository opens one.
 fn api(words: &[Word]) -> Option<Asked> {
     let (arguments, _) = scan(words, API, false);
@@ -655,7 +749,17 @@ fn file(name: &str, around: &Surroundings<'_>) -> Result<String, String> {
     if path.is_relative() && here.is_none() {
         return Err("its file has a relative path after `cd`".into());
     }
-    std::fs::read_to_string(here.unwrap_or(around.cwd).join(&path)).map_err(|_| {
+    let path = here.unwrap_or(around.cwd).join(&path);
+    // A pipe or a device can keep the reader for ever.
+    let is_plain = std::fs::metadata(&path)
+        .is_ok_and(|found| found.is_file() && found.len() <= MOST_BYTES)
+        && !path
+            .canonicalize()
+            .is_ok_and(|path| path.starts_with("/proc"));
+    if !is_plain && path.exists() {
+        return Err("its file is no plain file, or is larger than 4 MiB".into());
+    }
+    std::fs::read_to_string(&path).map_err(|_| {
         let after = if around.before.folder == Folder::Start {
             ""
         } else {
@@ -668,6 +772,11 @@ fn file(name: &str, around: &Surroundings<'_>) -> Result<String, String> {
 /// `$(cat <file>)`, `$(< <file>)` and `$(cat <<'EOF' …)` hold a text that can be read before the run.
 fn substituted(source: &str, around: &Surroundings<'_>) -> Result<String, String> {
     let unread = || "a variable or a substitution stands in its place".to_owned();
+    let old = source.split_once('`').and_then(|(before, inner)| {
+        let (inner, after) = inner.split_once('`')?;
+        (!inner.contains('\\')).then(|| format!("{before}$({inner}){after}"))
+    });
+    let source = old.as_deref().unwrap_or(source);
     let (before, inner) = source.split_once("$(").ok_or_else(unread)?;
     let quoted = before.ends_with('"');
     let inner = inner

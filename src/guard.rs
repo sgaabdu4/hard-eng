@@ -21,6 +21,8 @@ pub(crate) use live::writes as writes_rows;
 use live::{Ask, Live};
 pub use live::{Packed, Script};
 use options::{Argument, Form};
+pub(crate) use record::FORGED;
+pub(crate) use request::plain;
 pub(crate) use settings::settings;
 pub(crate) use shell::RUN_TIME;
 pub(crate) use shell::is_pair;
@@ -70,6 +72,8 @@ pub struct Place<'p> {
     pub unmerged: &'p dyn Fn(Option<&str>, &Script) -> Option<String>,
     /// Why a merged script has no trial, with the names of the base branches.
     pub untried: &'p dyn Fn(&[String], &Script) -> Option<String>,
+    /// The data folder that holds the store of the answers, or nothing when it is not known.
+    pub data: &'p dyn Fn() -> String,
 }
 
 /// The first refusal of a shell command.
@@ -107,6 +111,7 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
         let quoted = reading.quoted.iter();
         texts.extend(quoted.map(|text| (text.clone(), false, starter, whole.clone())));
         live.keep(&reading);
+        let store = record::Store::of(&reading, cwd, (place.data)());
         for call in &reading.calls {
             let carried = match carried::tails(&reading, call) {
                 Ok(carried) => carried,
@@ -119,7 +124,7 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
             let piped = reading.piped(call.at);
             let poured = reading.poured(call.at);
             for mut made in values::calls(&reading, call, &mut left) {
-                if let Some(refusal) = record::judge(&made) {
+                if let Some(refusal) = record::judge(&store, &reading, &made) {
                     return Some(refusal.text());
                 }
                 staging.see(&reading, (call, &made), starter, place.is_whole);
@@ -176,7 +181,10 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
         let mut most = values::MOST;
         for call in &reading.writes {
             let made = values::calls(&reading, call, &mut most);
-            if let Some(refusal) = made.iter().find_map(record::judge) {
+            if let Some(refusal) = made
+                .iter()
+                .find_map(|made| record::judge(&store, &reading, made))
+            {
                 return Some(refusal.text());
             }
         }
@@ -311,12 +319,18 @@ fn judge(
             texts.extend(git::texts(words));
             return git::judge(words, overridden, base);
         }
-        "gh" | "glab" => host::judge(if name == "gh" { "gh" } else { "glab" }, words, input, base)
-            .or_else(|| {
+        "gh" | "glab" => {
+            let sends = words.iter().any(|word| word.text == "api");
+            let filled = around.filter(|_| sends);
+            let fed: Vec<&Word> = call.files.iter().chain(call.poured.iter()).collect();
+            let filled = filled.map(|around| request::with_files(words, &fed, around));
+            let program = if name == "gh" { "gh" } else { "glab" };
+            host::judge(program, filled.as_deref().unwrap_or(words), input, base).or_else(|| {
                 around
                     .and_then(|around| request::judge(name, words, &call.assignments, around))
                     .map(Refusal::Request)
-            }),
+            })
+        }
         _ if SHELLS.contains(&name) => {
             texts.extend(shell_texts(words, &call));
             texts.extend(words.iter().flat_map(printed_texts));

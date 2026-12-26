@@ -11,7 +11,7 @@ struct Tool {
     acts: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 11] = [
+const TOOLS: [Tool; 12] = [
     Tool {
         names: &["supabase"],
         values: "po",
@@ -157,7 +157,26 @@ const TOOLS: [Tool; 11] = [
         names: &["gh"],
         values: "R",
         long: &["repo"],
-        acts: &["secret set"],
+        acts: &[
+            "secret set",
+            "secret delete",
+            "secret remove",
+            "variable delete",
+            "variable remove",
+            "release delete",
+        ],
+    },
+    Tool {
+        names: &["glab"],
+        values: "Rgs",
+        long: &["repo", "group", "scope"],
+        acts: &[
+            "variable set",
+            "variable update",
+            "variable delete",
+            "variable remove",
+            "release delete",
+        ],
     },
 ];
 
@@ -185,6 +204,11 @@ pub(super) fn judge(first: &str, words: &[Word]) -> Option<Refusal> {
     let (arguments, _) = scan(words, form, false);
     let act = tool.acts.iter().find(|act| is_act(act, &arguments))?;
     let act = act.split(" @").next().unwrap_or(act);
+    if ["gh", "glab"].contains(&&*name) && !act.ends_with("set") && !act.ends_with("update") {
+        return Some(Refusal::Named(format!(
+            "`{name} {act}` deletes something on the host for good. Leave it to the person: say what and why."
+        )));
+    }
     Some(Refusal::Named(format!(
         "`{name} {act}` changes what runs outside this machine. A deploy goes through the workflow of the project. When the person asked for this very command, they run it themselves."
     )))
@@ -233,10 +257,10 @@ fn is_act(act: &str, arguments: &[Argument]) -> bool {
 
 pub(super) fn names_production(value: &str) -> bool {
     let parts = || value.split(|c: char| !c.is_ascii_alphabetic());
-    let has = |names: [&str; 2]| {
+    let has = |names: &[&str]| {
         parts().any(|part| names.iter().any(|name| part.eq_ignore_ascii_case(name)))
     };
-    has(["prod", "production"]) && !has(["non", "pre"])
+    has(&["prod", "production", "prd", "live"]) && !has(&["non", "pre", "preview", "previews"])
 }
 
 /// The tool that a package runner starts, or the program itself.

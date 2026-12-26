@@ -1248,3 +1248,76 @@ fn a_damaged_question_ends_the_time_of_each_other_one_too() -> Tested {
     desk.holds(&first, "open")?;
     desk.holds(&second, "open")
 }
+
+/// What the client gets for one call of a file tool of Claude Code.
+fn edited(desk: &Desk, tool: &str, input: &Value) -> Result<Value, Box<dyn Error>> {
+    let event = json!({
+        "session_id": "s1", "cwd": desk.root, "hook_event_name": "PreToolUse",
+        "tool_name": tool, "tool_input": input,
+    });
+    let out = desk.run_with(&desk.root, &[], &["hook"], &event.to_string())?;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr)?);
+    if out.stdout.is_empty() {
+        return Ok(Value::Null);
+    }
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+#[test]
+fn a_file_tool_writes_no_file_in_the_store_of_the_answers() -> Tested {
+    let desk = Desk::new("file-tool")?;
+    let store = desk.data.join("hard-eng/answers");
+    let refused = |tool: &str, input: &Value| -> Tested {
+        let reply = edited(&desk, tool, input)?;
+        let reply = &reply["hookSpecificOutput"];
+        assert_eq!(reply["permissionDecision"], "deny", "{input}: {reply}");
+        let why = reply["permissionDecisionReason"].as_str().unwrap_or("");
+        assert!(why.contains("in the name of the person"), "{why}");
+        Ok(())
+    };
+    // Also before the first question, when the store is not there.
+    refused(
+        "Write",
+        &json!({ "file_path": store.join("p/a.answer"), "content": "{}" }),
+    )?;
+    desk.ask(&act())?;
+    desk.say("no")?;
+    let answer = desk.file("answer")?;
+    refused(
+        "Edit",
+        &json!({ "file_path": answer, "old_string": "2", "new_string": "1" }),
+    )?;
+    refused("NotebookEdit", &json!({ "notebook_path": answer }))?;
+    let around = desk.root.join("../data/hard-eng/answers/p/new.answer");
+    refused("Write", &json!({ "file_path": around }))?;
+    std::os::unix::fs::symlink(&store, desk.root.join("link"))?;
+    refused("Write", &json!({ "file_path": "link/p/new.answer" }))?;
+    Ok(())
+}
+
+#[test]
+fn a_file_tool_writes_the_words_of_a_yes_into_any_other_file() -> Tested {
+    let desk = Desk::new("file-tool-passes")?;
+    desk.ask(&act())?;
+    let quoted = "Decision: \"yes, go ahead\" (the person, in a comment of the issue)";
+    for file in [
+        "features/a/criteria.json",
+        "AGENTS.md",
+        "docs/hard-eng/answers/notes.md",
+        "../data/hard-eng/answers-old/a.md",
+        "../data/transcript.jsonl",
+    ] {
+        let path = desk.root.join(file);
+        for (tool, input) in [
+            ("Write", json!({ "file_path": path, "content": quoted })),
+            (
+                "Edit",
+                json!({ "file_path": path, "old_string": "", "new_string": quoted }),
+            ),
+        ] {
+            assert_eq!(edited(&desk, tool, &input)?, Value::Null, "{tool} {file}");
+        }
+    }
+    assert_eq!(edited(&desk, "Write", &json!({}))?, Value::Null);
+    Ok(())
+}

@@ -392,6 +392,16 @@ fn unnamed(what: &str, delete: bool) -> Refusal {
     })
 }
 
+/// Branches that hold the work of more than one person in most projects.
+const SHARED: [&str; 6] = [
+    "develop",
+    "development",
+    "staging",
+    "stage",
+    "production",
+    "prod",
+];
+
 /// Refuses a forced write to, or a deletion of, the base branch or a branch that is not named.
 pub(super) fn destination(
     to: &str,
@@ -410,11 +420,14 @@ pub(super) fn destination(
     if unclear {
         return Some(unnamed("This command", removes));
     }
-    if !matches!(branch, "main" | "master") && !base().iter().any(|one| one == branch) {
+    let is_shared = removes && SHARED.contains(&branch);
+    if !is_shared && !matches!(branch, "main" | "master") && !base().iter().any(|one| one == branch)
+    {
         return None;
     }
     Some(Refusal::Named(if removes {
-        format!("This deletes the base branch `{branch}`. Leave that branch in place.")
+        let what = if is_shared { "shared" } else { "base" };
+        format!("This deletes the {what} branch `{branch}`. Leave that branch in place.")
     } else {
         format!(
             "This force push rewrites the base branch `{branch}`. Push your own branch, and open a pull request."

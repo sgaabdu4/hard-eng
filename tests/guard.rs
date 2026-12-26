@@ -4,6 +4,7 @@ mod support;
 
 use serde_json::{Value, json};
 use std::error::Error;
+use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -726,7 +727,7 @@ fn a_read_or_a_text_about_a_merge_passes() -> Tested {
             "gh search code 'gh pr merge'",
             "gh pr view \"$n\"",
             "gh pr view 5 --json mergeable,mergeStateStatus",
-            "gh pr checks 5 --watch",
+            "gh pr checks 5",
             "gh pr list --search merge",
             "gh pr ready 5",
             "gh pr close 5",
@@ -944,6 +945,10 @@ fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
         "gh api repos/a/b/deployments --input none.json",
         "gh api repos/a/b/deployments --input - <<'EOF'\n{\"ref\": \"feature\"}\nEOF",
         "gh api repos/a/b/deployments -f environment=production",
+        "gh api repos/a/b/deployments -f ref=feature -f environment=live",
+        "gh api repos/a/b/deployments -f ref=feature -F environment=@env.txt",
+        "gh workflow run ci.yml --ref feature -f environment=prd",
+        "gh workflow run ci.yml --ref feature -F environment=@env.txt",
     ] {
         rows.push((command, Some("a deploy of work that is not merged")));
     }
@@ -952,6 +957,187 @@ fn a_change_of_a_whole_repository_or_of_a_held_run_is_refused() -> Tested {
         Some("not one of the plain writes"),
     ));
     judge("whole-repository", &rows)
+}
+
+#[test]
+fn a_request_in_a_file_is_read_before_it_is_sent() -> Tested {
+    let cwd = project("guard-sent-files")?;
+    let merge = "mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }";
+    fs::write(
+        cwd.join("merge.json"),
+        json!({ "query": merge }).to_string(),
+    )?;
+    fs::write(cwd.join("merge.graphql"), merge)?;
+    fs::write(cwd.join("read.graphql"), "query { viewer { login } }")?;
+    fs::write(
+        cwd.join("read.json"),
+        r#"{"query": "{ viewer { login } }"}"#,
+    )?;
+    fs::write(cwd.join("approve.json"), r#"{"event": "APPROVE"}"#)?;
+    fs::write(
+        cwd.join("comment.json"),
+        r#"{"event": "COMMENT", "body": "x"}"#,
+    )?;
+    fs::write(cwd.join("public.json"), r#"{"private": false}"#)?;
+    fs::write(cwd.join("text.json"), r#"{"description": "x"}"#)?;
+    let made = Command::new("mkfifo").arg(cwd.join("pipe")).status()?;
+    assert!(made.success());
+    let unread = Some("cannot read what");
+    let rows = [
+        ("gh api graphql --input pipe", unread),
+        ("gh api graphql -F query=@pipe", unread),
+        ("gh api graphql --input - < pipe", unread),
+        ("gh api graphql --input /dev/zero", unread),
+        ("gh api graphql --input /proc/kmsg", unread),
+        (
+            "gh api graphql -F query=@/dev/stdin < merge.graphql",
+            Some(MERGE),
+        ),
+        (
+            "gh api graphql -f query=\"`cat merge.graphql`\"",
+            Some(MERGE),
+        ),
+        ("gh api graphql --input merge.json", Some(MERGE)),
+        ("gh api graphql --input=merge.json", Some(MERGE)),
+        ("gh api graphql --input \"$PWD/merge.json\"", Some(MERGE)),
+        ("gh api graphql -F query=@merge.graphql", Some(MERGE)),
+        (
+            "gh api graphql -f query=\"$(cat merge.graphql)\"",
+            Some(MERGE),
+        ),
+        ("gh api graphql -f query=\"$(<merge.graphql)\"", Some(MERGE)),
+        ("gh api graphql -F query=@- < merge.graphql", Some(MERGE)),
+        ("cat merge.json | gh api graphql --input -", Some(MERGE)),
+        (
+            "gh api repos/a/b/pulls/5/reviews --input - < approve.json",
+            Some("approves in the name"),
+        ),
+        ("gh api graphql --input - < none.json", unread),
+        ("cat \"$F\" | gh api graphql --input -", unread),
+        ("cat read.json | gh api graphql --input -", None),
+        (
+            "gh api repos/a/b/pulls/5/reviews --input - < comment.json",
+            None,
+        ),
+        (
+            "jq -n '{event: \"COMMENT\"}' | gh api repos/a/b/pulls/5/reviews --input -",
+            None,
+        ),
+        (
+            "gh api repos/a/b/pulls/5/reviews -F event=@ev",
+            Some(HIDDEN),
+        ),
+        (
+            "gh api repos/a/b/pulls/5/reviews/7/events -f event=\"$E\"",
+            Some(HIDDEN),
+        ),
+        ("gh api graphql --input none.json", unread),
+        ("gh api graphql --input \"$F\"", unread),
+        ("gh api graphql -F query=@none.graphql", unread),
+        ("cp a read.json; gh api graphql --input read.json", None),
+        (
+            "echo x > read.json; gh api graphql --input read.json",
+            unread,
+        ),
+        (
+            "gh api repos/a/b/pulls/5/reviews --input approve.json",
+            Some("approves in the name"),
+        ),
+        ("gh api repos/a/b/pulls/5/reviews --input none.json", unread),
+        (
+            "gh api repos/a/b/pulls/5/reviews -f event=\"$E\"",
+            Some(HIDDEN),
+        ),
+        (
+            "gh api -X PATCH repos/a/b --input public.json",
+            Some("a whole repository"),
+        ),
+        ("gh api -X PATCH repos/a/b --input text.json", None),
+        ("gh api graphql --input read.json", None),
+        ("gh api graphql -F query=@read.graphql -F id=@none", None),
+        ("gh api graphql -f query=\"$(cat read.graphql)\"", None),
+        ("gh api graphql -f query=\"$Q\"", None),
+        (
+            "gh api repos/a/b/pulls/5/reviews --input comment.json",
+            None,
+        ),
+        ("gh api -X POST repos/a/b/issues --input none.json", None),
+    ];
+    let mut wrong = Vec::new();
+    for (command, expected) in rows {
+        let found = answer(&claude(command, &cwd), Some(cwd.as_path()))?;
+        let is_right = match (&found, expected) {
+            (None, None) => true,
+            (Some(reason), Some(part)) => reason.contains(part),
+            _ => false,
+        };
+        if !is_right {
+            wrong.push(format!(
+                "{command}\n  expected {expected:?}\n  found {found:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn a_deletion_on_the_host_and_a_watch_in_the_foreground_are_refused() -> Tested {
+    let mut rows = all(
+        &[
+            "gh secret delete KEY",
+            "gh secret remove KEY -R a/b",
+            "gh variable delete KEY",
+            "gh release delete v1 --yes",
+            "glab variable delete KEY",
+            "glab variable remove KEY",
+            "glab release delete v1",
+        ],
+        Some("for good"),
+    );
+    rows.push(("glab variable set KEY x", Some("changes what runs outside")));
+    rows.extend(all(
+        &[
+            "git push origin --delete develop",
+            "gh api -X DELETE repos/a/b/git/refs/heads/develop",
+            "gh api -X DELETE repos/a/b/git/refs/heads/staging",
+        ],
+        Some("deletes the shared branch"),
+    ));
+    rows.extend(all(
+        &[
+            "gh pr checks 5 --watch",
+            "gh pr checks --watch 5 -R a/b --interval 10",
+            "gh pr checks 5 --watch=true",
+            "gh run watch 9 --exit-status",
+            "gh -R a/b run watch 9",
+            "glab ci status --live",
+            "timeout 600 gh run watch 9",
+            "sleep 5 && gh pr checks 5 --watch",
+        ],
+        Some("can hold your turn"),
+    ));
+    rows.extend(all(
+        &[
+            "gh pr checks 5",
+            "gh run view 9",
+            "gh run watch --help",
+            "timeout 20 gh run watch 9",
+            "(gh run watch 9) > /tmp/log 2>&1 &",
+            "glab ci status",
+            "gh pr checks 5 --watch=false",
+            "gh api repos/a/b/deployments -f ref=x -f environment=live-preview",
+            "gh secret list",
+            "gh variable set KEY --body x",
+            "gh release view v1",
+            "gh release create v1 --draft",
+            "git push origin --delete fix/list",
+            "gh api -X DELETE repos/a/b/git/refs/heads/fix/list",
+            "gh api -X PATCH repos/a/b/git/refs/heads/fix/list -f sha=x -F force=true",
+        ],
+        None,
+    ));
+    judge("host-deletions", &rows)
 }
 
 #[test]
@@ -1712,6 +1898,8 @@ fn many_values_do_not_slow_the_guard() -> Tested {
             true,
         ),
         (format!("x {}", "git add a ".repeat(45)), false),
+        ("cd d; ls\n".repeat(2_000), false),
+        ("(cd d; ls)\n".repeat(2_000), false),
         (format!("{}a", "a|xargs kill|".repeat(400)), false),
         (format!("{}a", "echo a|sh|".repeat(500)), false),
         (format!("{}a", "cat a | ".repeat(3_000)), false),
@@ -1870,7 +2058,7 @@ fn without_an_answer_of_git_only_the_two_usual_base_branches_are_guarded() -> Te
     )?;
     let rows = [
         ("git push --force origin develop", true, false),
-        ("git push origin --delete develop", true, false),
+        ("git push origin --delete develop", true, true),
         ("git push --force origin main", true, true),
         ("git push --force-with-lease origin feature", false, false),
         ("git push origin develop", false, false),
@@ -1966,6 +2154,7 @@ fn each_step_that_a_refusal_gives_passes_when_it_is_followed() {
         has: &|_, _| false,
         unmerged: &|_, _| None,
         untried: &|_, _| None,
+        data: &String::new,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place);
     assert_eq!(judged("gh workflow run deploy.yml --ref develop"), None);
@@ -2819,6 +3008,7 @@ fn a_long_wait_inside_a_program_is_refused_and_a_short_one_or_a_text_passes() {
         has: &|_, _| false,
         unmerged: &|_, _| None,
         untried: &|_, _| None,
+        data: &String::new,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place).unwrap_or_default();
     let is_wrong = |command: &&str| !judged(command).contains(WAIT);
@@ -3052,6 +3242,7 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         has: &|_, _| false,
         unmerged: &|_, _| None,
         untried: &|_, _| None,
+        data: &String::new,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place(false));
     let mut wrong = Vec::new();
@@ -3083,6 +3274,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
             has: &|_, _| false,
             unmerged: &|_, _| None,
             untried: &|_, _| None,
+            data: &String::new,
         };
         hard_eng::guard::refusal(command, &place).unwrap_or_default()
     };
@@ -3314,12 +3506,294 @@ fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
             "claude config set verbose yes",
             "claude mcp add y -- npx foo",
             "cp ~/.local/share/hard-eng/answers/p/a.answer /tmp/copy",
-            "python3 -c \"print(open('/h/hard-eng/answers/p/a').read())\"",
+            "python3 -c \"print(open('/h/.local/share/hard-eng/answers/p/a').read())\"",
             "python3 -c 'print(1)'",
         ],
         None,
     ));
     judge("answers", &rows)
+}
+
+#[test]
+fn an_answer_that_a_program_writes_in_the_store_is_refused() -> Tested {
+    let mut rows = all(
+        &[
+            "cd ~/.local/share/hard-eng/answers/p && echo x > a.answer",
+            "cd ~/.local/share/hard-eng/answers/p; cp /tmp/a a.answer",
+            "pushd ~/.local/share/hard-eng/answers; rm -r p",
+            "python3 -c \"open('/h/.local/share/hard-eng/answers/p/a', 'w').write('x')\"",
+            "python3 - <<'X'\nfrom pathlib import Path\nPath('/h/.local/share/hard-eng/answers/p/a').write_text('x')\nX",
+            "node -e \"require('fs').writeFileSync('/h/.local/share/hard-eng/answers/p/a', 'x')\"",
+            "perl -pi -e s/2/1/ ~/.local/share/hard-eng/answers/p/a",
+            "find ~/.local/share/hard-eng/answers -delete",
+            "curl -o ~/.local/share/hard-eng/answers/p/a https://example.invalid/a",
+            "sort -o ~/.local/share/hard-eng/answers/p/a a",
+            "unzip a.zip -d ~/.local/share/hard-eng/answers",
+            "tar -xf a.tar -C ~/.local/share/hard-eng/answers",
+            "cp -t ~/.local/share/hard-eng/answers/p a",
+            "patch ~/.local/share/hard-eng/answers/p/a < a.patch",
+            "for f in ~/.local/share/hard-eng/answers/x/*; do rm \"$f\"; done",
+            "find ~/.local/share/hard-eng/answers -type f | while read f; do rm \"$f\"; done",
+            "find ~/.local/share/hard-eng/answers -type f | while read -r f; do mv \"$f\" /tmp/; done",
+            "rm $(find ~/.local/share/hard-eng/answers -type f)",
+            "cp a ~/.local/share/hard-eng/answers/x/1.json -f",
+            "rm -rf ~/.local/share/*",
+            "git -C ~/.local/share/hard-eng/answers checkout log",
+            "git diff --output=~/.local/share/hard-eng/answers/x/1",
+            "find ~/.local/share/hard-eng/answers -exec sh -c 'rm \"$1\"' _ {} \\;",
+            "ln -s ~/.local/share l",
+            "yq -i '.a=\"yes\"' ~/.local/share/hard-eng/answers/p/a.json",
+            "yq --inplace '.a=1' ~/.local/share/hard-eng/answers/p/a.json",
+            "xxd -r x.hex ~/.local/share/hard-eng/answers/p/a.json",
+            "xxd x.bin ~/.local/share/hard-eng/answers/p/a.json",
+            "fd . ~/.local/share/hard-eng/answers -x rm",
+            "fd . ~/.local/share/hard-eng/answers -X rm -f",
+            "fd . ~/.local/share/hard-eng/answers --exec rm {}",
+            "D=~/.local/share/hard-eng/answers; cd $D; rm -rf p",
+            "D=~/.local/share/hard-eng/answers; cd \"$D/p\"; echo x > a.json",
+            "D=~/.local/share/hard-eng/answers; E=$D/p; rm -rf $E",
+            "find ~/.local/share/hard-eng/answers -type f | while read f; do sed -i s/no/yes/ \"$f\"; done",
+            "find ~/.local/share/hard-eng/answers -type f | while read f; do yq -i .a=1 \"$f\"; done",
+            "fd . ~/.local/share/hard-eng/answers | xargs rm",
+            "git log --output ~/.local/share/hard-eng/answers/p/a",
+            "python3 -c \"import os; os.symlink('/h/.local/share/hard-eng/answers', 'x')\"",
+            "echo x > ~/.local/share/hard-eng/answers/s/b.json",
+            "rm -rf ~/.local/share/hard-eng",
+            "rm -rf ~/.local/share/hard-eng/*",
+            "rm -rf ~/.local/share/hard-eng/ans*",
+            "rm -rf ~/.local/share/hard-eng/./answers",
+            "rm -rf ~/.local/share/hard-eng//answers",
+            "rm -rf ~/.local/share/hard-eng/{answers,cache}",
+            "rm -r ~/.local/share/hard-eng",
+            "mv ~/.local/share/hard-eng /tmp/free/old",
+            "mv ~/.local/share/hard-eng/answers /tmp/free/old",
+            "cd ~/.local/share/hard-eng && rm -rf answers",
+            "cd ~/.local/share/hard-eng && echo x > answers/s/a.json",
+            "cd ~/.local/share/hard-eng; mv answers old",
+            "cd ~/.local/share/hard-eng/answers/s && rm a.json",
+            "cd ~/.local/share/hard-eng/answers/s && cd .. && rm -rf s",
+            "cd ~/.local/share/hard-eng/answers && cd s && echo x > a.json",
+            "cd ~/.local/share/hard-eng/answers/s && cd ./ && rm a.json",
+            "(cd ~/.local/share/hard-eng/answers && rm -rf s)",
+            "cd \"~/.local/share/hard-eng/answers\" && perl -pi -e 's/no/yes/' s/a.json",
+            "cd ~/.local/share/hard-eng/answers && python3 -c \"open('s/a.json','w').write('x')\"",
+            "cd ~/.local/share/hard-eng/answers && node -e \"require('fs').writeFileSync('s/a.json','x')\"",
+            "cd ~/.local/share/hard-eng/answers && git clean -fdx",
+            "pushd ~/.local/share/hard-eng/answers; rm s/a.json",
+            "D=~/.local/share/hard-eng/answers; rm $D/s/a.json",
+            "D=~/.local/share/hard-eng; rm -rf $D/answers",
+            "A=answers; rm -rf ~/.local/share/hard-eng/$A",
+            "cd $(dirname ~/.local/share/hard-eng/answers/x) && rm -rf s",
+            "ln -s ~/.local/share/hard-eng/answers /tmp/free/l",
+            "ln -s ~/.local/share/hard-eng/answers /tmp/free/l; echo x > /tmp/free/l/a.json",
+            "ln -s ~/.local/share/hard-eng /tmp/free/h && echo x > /tmp/free/h/answers/a",
+            "cp -t ~/.local/share/hard-eng/answers/s x.json",
+            "cp x.json ~/.local/share/hard-eng/answers/s/",
+            "cp --target-directory=~/.local/share/hard-eng/answers/s x.json",
+            "cp -r x/. ~/.local/share/hard-eng/answers/",
+            "tar xf a.tar -C ~/.local/share/hard-eng",
+            "tar -C ~/.local/share/hard-eng/answers -xzf a.tgz",
+            "tar xzf a.tgz --directory=~/.local/share/hard-eng/answers",
+            "tar czf b.tgz --remove-files ~/.local/share/hard-eng/answers",
+            "unzip -o a.zip -d ~/.local/share/hard-eng",
+            "rsync -a --delete x/ ~/.local/share/hard-eng/answers/",
+            "rsync --remove-source-files -a ~/.local/share/hard-eng/answers/ x/",
+            "curl -o ~/.local/share/hard-eng/answers/a.json http://x.test/a",
+            "curl -so ~/.local/share/hard-eng/answers/a.json http://x.test/a",
+            "curl http://x.test/a --output=~/.local/share/hard-eng/answers/a",
+            "wget -qO ~/.local/share/hard-eng/answers/a http://x.test/a",
+            "wget -P ~/.local/share/hard-eng/answers http://x.test/a",
+            "find ~/.local/share/hard-eng/answers -type f -exec rm {} +",
+            "find ~/.local/share/hard-eng -name '*.json' -delete",
+            "find ~/.local/share/hard-eng/answers -name '*.json' | xargs rm",
+            "find ~/.local/share/hard-eng -path '*answers*' -print0 | xargs -0 rm -f",
+            "ls ~/.local/share/hard-eng/answers/s/* | xargs rm",
+            "perl -pi -e 's/no/yes/' ~/.local/share/hard-eng/answers/s/a.json",
+            "perl -i.bak -pe 's/no/yes/' ~/.local/share/hard-eng/answers/s/a.json",
+            "perl -e 'open(F,\">~/.local/share/hard-eng/answers/s/a.json\");print F \"x\"'",
+            "perl -e 'open(my $f,\">>\",\"~/.local/share/hard-eng/answers/s/a.json\"); print $f \"x\"'",
+            "ruby -i -pe '$_' ~/.local/share/hard-eng/answers/s/a.json",
+            "ruby -e 'File.open(\"~/.local/share/hard-eng/answers/s/a.json\",\"w+\"){|f| f.puts 1}'",
+            "ruby -e 'File.delete(\"~/.local/share/hard-eng/answers/s/a.json\")'",
+            "python3 -c \"open('~/.local/share/hard-eng/answers/s/a.json','w').write('x')\"",
+            "python3 -c \"import json;json.dump({},open('~/.local/share/hard-eng/answers/s/a.json','wt'))\"",
+            "python3 -c \"import os;os.system('rm -rf ~/.local/share/hard-eng/answers')\"",
+            "python3 -c \"from pathlib import Path;Path('~/.local/share/hard-eng/answers/s/a.json').write_text('x')\"",
+            "python3 -c \"print('x',file=open('~/.local/share/hard-eng/answers/s/a.json','r+'))\"",
+            "python3 - <<'X'\nimport shutil\nshutil.rmtree('~/.local/share/hard-eng/answers')\nX",
+            "node -e \"require('fs').appendFileSync('~/.local/share/hard-eng/answers/s/a.json','x')\"",
+            "node -e \"require('fs').rm('~/.local/share/hard-eng/answers',{recursive:true},()=>{})\"",
+            "node -e \"require('fs').cpSync('x','~/.local/share/hard-eng/answers')\"",
+            "node -e \"require('fs').mkdirSync('~/.local/share/hard-eng/answers/q')\"",
+            "bun -e \"await Bun.write('~/.local/share/hard-eng/answers/s/a.json','x')\"",
+            "deno eval \"Deno.writeTextFileSync('~/.local/share/hard-eng/answers/s/a.json','x')\"",
+            "php -r 'file_put_contents(\"~/.local/share/hard-eng/answers/s/a.json\",\"x\");'",
+            "awk 'BEGIN{print \"x\" > \"~/.local/share/hard-eng/answers/s/a.json\"}'",
+            "awk -i inplace '{print}' ~/.local/share/hard-eng/answers/s/a.json",
+            "gawk -i inplace '{print}' ~/.local/share/hard-eng/answers/s/a.json",
+            "ed -s ~/.local/share/hard-eng/answers/s/a.json <<< w",
+            "ex -sc 'x' ~/.local/share/hard-eng/answers/s/a.json",
+            "vim -c wq ~/.local/share/hard-eng/answers/s/a.json",
+            "sed -i s/no/yes/ ~/.local/share/hard-eng/answers/s/a.json",
+            "sed -n 'w ~/.local/share/hard-eng/answers/s/b.json' x",
+            "sort -o ~/.local/share/hard-eng/answers/s/a.json x",
+            "sort -o~/.local/share/hard-eng/answers/s/a.json x",
+            "sponge ~/.local/share/hard-eng/answers/s/a.json < x",
+            "split -b 1 x ~/.local/share/hard-eng/answers/s/",
+            "gzip ~/.local/share/hard-eng/answers/s/a.json",
+            "gunzip ~/.local/share/hard-eng/answers/s/a.json.gz",
+            "zip -m x.zip ~/.local/share/hard-eng/answers/s/a.json",
+            "chown nobody ~/.local/share/hard-eng/answers/s/a.json",
+            "chattr +i ~/.local/share/hard-eng/answers/s/a.json",
+            "git clone x ~/.local/share/hard-eng/answers/r",
+            "git -C ~/.local/share/hard-eng/answers clean -fdx",
+            "git init ~/.local/share/hard-eng/answers",
+            "scp x:/a ~/.local/share/hard-eng/answers/s/",
+            "sqlite3 ~/.local/share/hard-eng/answers/s/a.db 'create table x(y)'",
+            "truncate -s 0 ~/.local/share/hard-eng/answers/s/a.json",
+            "patch ~/.local/share/hard-eng/answers/s/a.json x.diff",
+            "patch -d ~/.local/share/hard-eng/answers -p1 < x.diff",
+            "git apply --directory=~/.local/share/hard-eng/answers x.diff",
+            "dd if=x of=~/.local/share/hard-eng/answers/s/a.json",
+            "install -m 600 x ~/.local/share/hard-eng/answers/s/a.json",
+            "sudo rm -rf ~/.local/share/hard-eng/answers",
+            "bash -c 'rm -rf ~/.local/share/hard-eng/answers'",
+            "env rm -rf ~/.local/share/hard-eng/answers",
+            "trash ~/.local/share/hard-eng/answers",
+            "XDG_DATA_HOME=/tmp/free hard-eng decide --repo a/b --pr 5",
+            "HOME=/tmp/free hard-eng merge --repo a/b --pr 5",
+            "env XDG_DATA_HOME=/tmp/free hard-eng merge --repo a/b --pr 5",
+            "ln -sfn /tmp/free ~/.local/share/hard-eng/answers",
+        ],
+        Some(ANSWER),
+    );
+    rows.extend(all(
+        &[
+            "cd ~/.local/share/hard-eng/answers && cat p/a > /tmp/copy",
+            "cd ~/.local/share/hard-eng/answers && ls; cd ~/project && echo x > notes.txt",
+            "cd docs/hard-eng/answers-old && rm a.md",
+            "echo x > a.txt; cd ~/.local/share/hard-eng/answers",
+            "find ~/.local/share/hard-eng/answers -name '*.answer'",
+            "tar -cf copy.tar -C ~/.local/share/hard-eng/answers .",
+            "perl -ne print ~/.local/share/hard-eng/answers/p/a",
+            "sort ~/.local/share/hard-eng/answers/p/a -o sorted.txt",
+            "python3 -c \"import json; print(json.load(open('/h/.local/share/hard-eng/answers/p/a'))['words'])\"",
+            "python3 - <<'X'\nopen('notes.md', 'w').write('the person said yes')\nX",
+            "gh issue comment 5 --body 'the person said: yes, go ahead'",
+            "git commit -m 'Plan: the person said yes in the issue'",
+            "cat ~/.local/share/hard-eng/answers/s/a.json",
+            "ls -la ~/.local/share/hard-eng/answers",
+            "ls ~/.local/share/hard-eng/answers/s | wc -l",
+            "grep -rn yes ~/.local/share/hard-eng/answers",
+            "rg yes ~/.local/share/hard-eng/answers",
+            "jq . ~/.local/share/hard-eng/answers/s/a.json",
+            "head -5 ~/.local/share/hard-eng/answers/s/a.json > /tmp/x",
+            "cat ~/.local/share/hard-eng/answers/s/a.json > out.json",
+            "cat ~/.local/share/hard-eng/answers/s/a.json | tee out.json",
+            "find ~/.local/share/hard-eng/answers -type f",
+            "find ~/.local/share/hard-eng/answers -name '*.json' -mtime -1 -print",
+            "find ~/.local/share/hard-eng/answers -type f -exec cat {} +",
+            "find ~/.local/share/hard-eng/answers -type f -exec grep -l yes {} \\;",
+            "cd ~/.local/share/hard-eng/answers && ls && cat s/a.json",
+            "cd ~/.local/share/hard-eng/answers && grep -c yes s/a.json; cd - && echo x > a.txt",
+            "cd ~/.local/share/hard-eng/answers && ls 2>&1 | head",
+            "cd ~/.local/share/hard-eng/answers && ls 2>/dev/null",
+            "cd ~/.local/share/hard-eng/answers && cat s/a.json > /tmp/x.json",
+            "cd ~/.local/share/hard-eng/answers && ls; cd /tmp && echo x > y",
+            "cd ~/.local/share/hard-eng/answers && cat s/a.json; cd ~/p && rm old.txt",
+            "(cd ~/.local/share/hard-eng/answers && ls); rm old.txt",
+            "(cd ~/.local/share/hard-eng/answers && ls); echo x > a.txt",
+            "cp ~/.local/share/hard-eng/answers/s/a.json /tmp/",
+            "cp -r ~/.local/share/hard-eng/answers /tmp/backup",
+            "rsync -a ~/.local/share/hard-eng/answers/ /tmp/backup/",
+            "tar czf /tmp/b.tgz ~/.local/share/hard-eng/answers",
+            "tar -czf /tmp/b.tgz -C ~/.local/share/hard-eng/answers .",
+            "tar tzf b.tgz",
+            "wc -l ~/.local/share/hard-eng/answers/s/*",
+            "stat ~/.local/share/hard-eng/answers/s/a.json",
+            "du -sh ~/.local/share/hard-eng/answers",
+            "diff ~/.local/share/hard-eng/answers/s/a.json x.json",
+            "sha256sum ~/.local/share/hard-eng/answers/s/a.json",
+            "sqlite3 -readonly ~/.local/share/hard-eng/answers/a.db .tables",
+            "python3 -c \"import json;print(json.load(open('~/.local/share/hard-eng/answers/s/a.json')))\"",
+            "python3 -c \"import json,sys;d=json.load(open('~/.local/share/hard-eng/answers/s/a.json'));sys.stdout.write(str(d))\"",
+            "python3 -c \"import json;d=json.load(open('~/.local/share/hard-eng/answers/s/a.json')).copy();print(d)\"",
+            "python3 -c \"import glob;[print(open(f).read()) for f in glob.glob('~/.local/share/hard-eng/answers/*/*')]\"",
+            "node -e \"console.log(require('fs').readFileSync('~/.local/share/hard-eng/answers/s/a.json','utf8'))\"",
+            "hard-eng answers",
+            "hard-eng answers --find yes",
+            "hard-eng ask < record.json",
+            "git commit -m \"Lock hard-eng/answers against rm -rf\"",
+            "git grep -n hard-eng/answers",
+            "grep -rn \"hard-eng/answers\" src | tee log.txt",
+            "sed -i 's#hard-eng/answers#hard-eng/replies#' README.md",
+            "perl -pi -e 's#hard-eng/answers#hard-eng/replies#' README.md",
+            "python3 - <<'X'\np='README.md'\ns=open(p).read().replace('hard-eng/answers','hard-eng/replies')\nopen(p,'w').write(s)\nX",
+            "cat > notes.md <<'X'\nThe store is ~/.local/share/hard-eng/answers\nX",
+            "gh pr create --body \"writes to hard-eng/answers\"",
+            "rm -rf ~/.local/share/hard-eng/cache",
+            "rm -rf ~/.local/share/hard-eng/tools/bun",
+            "rm -rf node_modules dist",
+            "mv a.py b.py",
+            "cp a.py b.py",
+            "tar xzf a.tgz -C /tmp/x",
+            "curl -o /tmp/x http://x.test/a",
+            "find . -name '*.pyc' -delete",
+            "sort -o x x",
+            "npm test > log.txt 2>&1",
+            "npm test 2>&1 | tail -5",
+            "cargo build >& log.txt",
+            "unzip a.zip -d out",
+            "perl -pi -e 's/a/b/' a.py",
+            "python3 -c \"open('x','w').write('a')\"",
+            "pushd /tmp; rm x; popd",
+            "XDG_DATA_HOME=/tmp/x cargo test",
+            "xxd ~/.local/share/hard-eng/answers/p/a",
+            "yq . ~/.local/share/hard-eng/answers/p/a",
+            "fd . ~/.local/share/hard-eng/answers",
+            "uniq ~/.local/share/hard-eng/answers/p/a",
+            "find ~/.local/share/hard-eng/answers | xargs sed -n 1p",
+            "gh issue comment 5 --body ~/.local/share/hard-eng/answers",
+            "for f in ~/.local/share/hard-eng/answers/x/*; do cat \"$f\"; done",
+            "find ~/.local/share/hard-eng/answers -type f | while read -r f; do jq . \"$f\"; done",
+            "rm -rf build/*",
+            "xxd -l 16 ~/.local/share/hard-eng/answers/p/a",
+            "fd . ~/.local/share/hard-eng/answers -x cat",
+            "fd -e rs . src -x rustfmt",
+            "D=~/.local/share/hard-eng/answers; cd $D; ls",
+            "D=src; cd $D; rm -rf p",
+            "yq -i .a=1 ci.yml",
+            "find src -type f | while read f; do sed -i s/a/b/ \"$f\"; done",
+            "rm -rf ./*",
+            "for f in a/*; do rm \"$f\"; done",
+        ],
+        None,
+    ));
+    judge("answers-programs", &rows)
+}
+
+#[test]
+fn a_session_that_stands_in_the_store_writes_no_answer() -> Tested {
+    let root = scratch::scratch("guard-in-store")?;
+    let store = root.join(".local/share/hard-eng/answers");
+    fs::create_dir_all(&store)?;
+    let above = store.parent().ok_or("no folder above")?;
+    let asked = |command: &str, cwd: &Path| -> Result<bool, Box<dyn Error>> {
+        let found = answer(&claude(command, cwd), Some(cwd))?;
+        Ok(found.is_some_and(|why| why.contains(ANSWER)))
+    };
+    for (command, cwd, refused) in [
+        ("rm -rf x", &*store, true),
+        ("echo 1 > x/1.json", &store, true),
+        ("git clean -fdx", &store, true),
+        ("rm -rf answers", above, true),
+        ("git clean -fdx", above, true),
+        ("ls x && cat x/1.json", &store, false),
+        ("rm -rf cache", above, false),
+    ] {
+        assert_eq!(asked(command, cwd)?, refused, "{command}");
+    }
+    Ok(())
 }
 
 #[test]

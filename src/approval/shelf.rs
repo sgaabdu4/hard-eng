@@ -47,7 +47,7 @@ pub(crate) fn now() -> u64 {
     since.map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(0))
 }
 
-fn data() -> Result<PathBuf, String> {
+pub(super) fn data() -> Result<PathBuf, String> {
     let data = data_dir_from_env().map_err(|why| why.to_string())?;
     Ok(data.join("answers"))
 }
