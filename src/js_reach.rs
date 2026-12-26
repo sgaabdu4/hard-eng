@@ -4,7 +4,7 @@ use crate::covered::project_path;
 use crate::graph::{self, Edges};
 use crate::small_change::is_text_for_people;
 use crate::verify::is_test_file;
-use crate::{bunfig, documents, git, tsc, work};
+use crate::{bunfig, documents, git, languages, tsc, work};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -234,6 +234,7 @@ impl<'a> Project<'a> {
         let is_loose = |file: &&String| {
             tsc::is_source(file)
                 && !is_test_file(file)
+                && !languages::is_of_deno(&self.loaded.root, file)
                 && edges
                     .consumers(Paths::from([(*file).clone()]))
                     .is_disjoint(tests)
