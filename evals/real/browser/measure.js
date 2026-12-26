@@ -94,7 +94,7 @@
     }
     const fields = all.filter(el => el.matches('input:not([type=checkbox], [type=radio], [type=hidden]), select'));
     for (const a of fields) for (const b of fields) if (a !== b && a.compareDocumentPosition(b) & 4 && a.closest('form') === b.closest('form')) { const p = box(a), q = box(b); if (beside(p, q) && (Math.abs(p.top - q.top) > 1.5 || Math.abs(p.height - q.height) > 1.5)) add('uneven-fields', b, `does not line up with ${name(a)}`); }
-    const buttons = all.filter(el => el.matches('button, a, [role=button]') && painted(el) && el.innerText.trim());
+    const buttons = all.filter(el => el.matches('button, a, [role=button]') && painted(el) && el.innerText.trim() && !(el.closest('li, tr') && box(el).width >= 0.8 * box(el.closest('li, tr')).width && !el.closest('form')));  // a picked row is no button
     const shape = el => { const s = css(el); return `${box(el).height > 60 ? '-' : Math.round(box(el).height)} high, corner ${s.borderTopLeftRadius}, letters ${s.fontSize} ${s.fontWeight}`; };
     for (const el of buttons) if (shape(el).slice(shape(el).indexOf(',')) !== shape(buttons[0]).slice(shape(buttons[0]).indexOf(',')) || box(el).height <= 60 && box(buttons[0]).height <= 60 && Math.abs(box(el).height - box(buttons[0]).height) > 1.5) add('mixed-buttons', el, `${shape(el)}; first button ${shape(buttons[0])}`);
 
