@@ -3,7 +3,7 @@ use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{self, CheckError};
-use crate::{covered, foreign, git, graph, jobs, languages, own_rules, schema_step};
+use crate::{covered, docs, foreign, git, graph, jobs, languages, own_rules, schema_step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -44,6 +44,12 @@ impl Unread {
         let dart = crate::dart_jobs::packages(root)?;
         let refused = refused_packages(types, &packages);
         let sources = work::lintable(root, changes);
+        let has_skill = changes.iter().any(|one| foreign::is_in_skills(&one.path));
+        let base_files = if has_skill {
+            git::files_at(root, base, ".")?
+        } else {
+            Vec::new()
+        };
         let mut found = Unread::default();
         let split = Split::of(root, base, &sources)?;
         if told(jobs::FORMAT).is_some() {
@@ -63,12 +69,16 @@ impl Unread {
         let paths = present.map(|one| &one.path);
         let named = schema_step::in_named_folders(root, paths.clone())?;
         for path in paths {
-            if foreign::is_foreign(root, path) {
+            if foreign::is_foreign(root, path)
+                && !docs::is_judged_skill_page(root, changes, &base_files, path)
+            {
                 found.leave(FOREIGN, path);
                 continue;
             }
             let is_ruled = told(jobs::OWN_RULES).is_some()
-                && (own_rules::is_ruled(root, path) || named.contains(path.as_str()));
+                && (own_rules::is_ruled(root, path)
+                    || docs::is_document(path)
+                    || named.contains(path.as_str()));
             let is_dart = path.ends_with(".dart");
             let has_analyzer = told(jobs::ANALYZE).is_some();
             let is_script = sources.contains(path);

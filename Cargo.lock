@@ -574,6 +574,7 @@ dependencies = [
  "globset",
  "jsonc-parser",
  "nix",
+ "percent-encoding",
  "process-wrap",
  "pulldown-cmark",
  "quick-xml",
