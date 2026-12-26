@@ -91,10 +91,11 @@ pub(super) fn steps(
     let own = files
         .iter()
         .filter(|file| !file.split('/').any(|part| part == "build"));
-    let (packages, _) = dart_jobs::folders(own);
+    let (mut packages, mut data) = dart_jobs::folders(own);
+    dart_jobs::keep_used(root, &mut packages, &mut data);
     let mut gets = Vec::new();
     let mut has_flutter = false;
-    for dir in dart_jobs::outermost(&packages) {
+    for dir in with_own_list(root, &packages) {
         if dir.contains("${{") || dir.contains(char::is_control) {
             return Ok(Err(format!(
                 "the folder {dir:?} of a Dart package cannot be written into a workflow. Next step: rename it"
@@ -131,6 +132,24 @@ pub(super) fn steps(
     };
     let linux = install(text) + &get;
     Ok(Ok(Steps { linux, mac }))
+}
+
+/// The folders whose `pub get` no other one does. That of a workspace gets the packages of its members, and that of a package those of its `example` folder.
+fn with_own_list<'a>(root: &Path, packages: &'a BTreeSet<String>) -> Vec<&'a String> {
+    let outer: BTreeSet<&String> = dart_jobs::outermost(packages).collect();
+    let is_example = |dir: &str| {
+        let above = dir
+            .strip_suffix("example")
+            .map(|dir| dir.trim_end_matches('/'));
+        above.is_some_and(|above| graph::join(above, "example") == dir && packages.contains(above))
+    };
+    let is_member =
+        |spec: &Value| spec.get("resolution").and_then(Value::as_str) == Some("workspace");
+    let is_own = |dir: &str| read_manifest(root, dir).is_ok_and(|spec| !is_member(&spec));
+    packages
+        .iter()
+        .filter(|dir| outer.contains(dir) || !is_example(dir) && is_own(dir))
+        .collect()
 }
 
 /// The SDK, the script that installs it and the one version that the project names.

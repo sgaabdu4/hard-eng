@@ -145,7 +145,7 @@ pub(crate) fn folders<'a>(
 }
 
 /// A package in a folder of test data that another package names by its path is no data: its code runs in the tests there.
-fn keep_used(root: &Path, packages: &mut BTreeSet<String>, data: &mut BTreeSet<String>) {
+pub(crate) fn keep_used(root: &Path, packages: &mut BTreeSet<String>, data: &mut BTreeSet<String>) {
     let mut pending: Vec<String> = packages.iter().cloned().collect();
     while let Some(dir) = pending.pop() {
         if data.is_empty() {
