@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "outcome": "A list whose rows have their ends over 1,000 px apart on a wide screen is a finding (#909).",
+  "scope": "One new measure in the page script. Rows with cells between, a line of dots or a width limit are none. Tried on 65 public pages at 1920 and 2560 px: no finding.",
+  "undo": "Revert the commit.",
+  "criteria": [
+    {
+      "id": "far-ends",
+      "text": "Rows with their ends far apart are new, and five near forms are not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "rows_whose_ends_are_far_apart_on_a_wide_screen_are_new"
+      }
+    }
+  ]
+}
