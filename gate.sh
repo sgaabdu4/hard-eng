@@ -88,7 +88,7 @@ files_of_part() {
 }
 
 # Prints the program that cargo builds from the test code. That code itself is not optimized: it builds in a third of the
-# time and starts the real, optimized program.
+# time and starts the real program.
 program_of() {
     said=$(cargo rustc --locked --profile test --message-format json-render-diagnostics "$@" -- -C opt-level=0) || return
     printf '%s\n' "$said" | jq -ers '
