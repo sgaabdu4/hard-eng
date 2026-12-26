@@ -513,6 +513,46 @@
     }
   };
 
+  const FAR = 1000;
+  /** Rows of a list whose ends stand so far apart that the eye loses the line between them. */
+  const farEnds = () => {
+    if (innerWidth <= FAR) return;
+    const lists = new Map();
+    for (const row of shown) {
+      const rect = box(row);
+      if (rect.width <= FAR || rect.height >= 160) continue;
+      const list = lists.get(above(row)) ?? new Map();
+      lists.set(above(row), list.set(row, []));
+    }
+    const rows = new Map([...lists.values()].filter((list) => list.size >= 3).flatMap((list) => [...list]));
+    if (rows.size === 0) return;
+    const put = (element, rect) => {
+      for (let at = element; at; at = above(at))
+        if (at !== element && rows.has(at)) rows.get(at).push(rect);
+    };
+    for (const item of ink) put(item.element, item.rect);
+    // A bar or a line of dots leads the eye. A drawn box around content does not.
+    for (const element of shown)
+      if (!element.firstChild && (fills(element) || drawsSide(element, "bottom")))
+        put(element, box(element));
+    const widest = (rects) => {
+      let end = Infinity;
+      let most = 0;
+      for (const rect of rects.sort((one, other) => one.left - other.left)) {
+        most = Math.max(most, rect.left - end);
+        end = end === Infinity ? rect.right : Math.max(end, rect.right);
+      }
+      return most;
+    };
+    for (const [holder, list] of lists) {
+      if (list.size < 3 || !holder) continue;
+      const tops = new Set([...list.keys()].map((row) => Math.round(box(row).top)));
+      const gaps = [...list.values()].map(widest).filter((gap) => gap >= FAR);
+      if (tops.size === list.size && gaps.length >= 3 && gaps.length >= list.size * 0.6)
+        add(holder, "farEnds", Math.min(...gaps));
+    }
+  };
+
   /** A box that shall stand still over the page, inside a parent that makes it move with the page. */
   const fixedLost = () => {
     const holder = (element) => {
@@ -563,6 +603,7 @@
     wrappedLabel,
     lateMedia,
     flushBlock,
+    farEnds,
     fixedLost,
   ];
 };
