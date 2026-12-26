@@ -10,7 +10,7 @@ env/system.md  optional text added to the client's own system prompt
 env/bin/       optional programs put first on the PATH (stand-ins for gh, hard-eng, ...)
 cases/ID/      case.json {kind, model, turns: [words of the owner], held_back}, files/ (the project), bin/ (stand-ins of this case),
                history.jsonl (optional, the conversation before the first turn; {PROJECT} stands for the project folder),
-               setup.sh (optional, runs in the project), grade.py: grade(run) -> {check: bool}, SOUND and FLAWED lists of Run fields
+               setup.sh (optional, runs in the project), grade.py: grade(run) -> {check: bool, or a share from 0 to 1}, SOUND and FLAWED lists of Run fields
 """
 import argparse, importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -123,7 +123,7 @@ def place(case, env, root):
 
 def read(text):
     """(said, calls, results, session, tokens, model, error) of one turn printed as stream-json."""
-    said, calls, results, session, tokens, model, error = [], [], [], None, 0, None, "no result"
+    said, calls, results, session, tokens, model, error = [], [], [], None, (0, 0), None, "no result"
     for line in text.splitlines():
         try:
             event = json.loads(line)
@@ -132,18 +132,23 @@ def read(text):
         session = event.get("session_id") or session
         if event.get("type") == "result":
             error = str(event.get("result"))[:300] if event.get("is_error") else None
-            tokens = sum(u.get(n, 0) for u in (event.get("modelUsage") or {}).values() for n in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"))
+            count = lambda *names: sum(u.get(n, 0) for u in (event.get("modelUsage") or {}).values() for n in names)
+            new = count("inputTokens", "outputTokens", "cacheCreationInputTokens")
+            tokens = (new + count("cacheReadInputTokens"), new)
             said.append(event.get("result") or "")
         if event.get("parent_tool_use_id"):
             continue
-        blocks = (event.get("message") or {}).get("content")
+        message = event.get("message")
+        if not isinstance(message, dict):  # some notices of the client carry plain text there
+            continue
+        blocks = message.get("content")
         for block in blocks if isinstance(blocks, list) else []:
             if block.get("type") == "tool_use":
                 calls.append((block["name"], block["input"]))
             elif block.get("type") == "tool_result":
                 results.append(json.dumps(block.get("content"), ensure_ascii=False)[:4000])
         if event.get("type") == "assistant":
-            model = event["message"].get("model") or model
+            model = message.get("model") or model
     return said, calls, results, session, tokens, model, error
 
 
@@ -159,6 +164,10 @@ def guard(root, project):
                         "filesystem": {"allowWrite": [str(root)], "denyRead": [*PRIVATE, "/private/tmp"], "allowRead": own}, "network": {"allowedDomains": []}}}
 
 
+def whole(checks):
+    return bool(checks) and all(v == 1 for v in checks.values())
+
+
 def one(case, info, env, out, number, claude):
     record = out / f"{case.name}.{number}.json"
     if record.exists():
@@ -172,11 +181,14 @@ def one(case, info, env, out, number, claude):
                    "--permission-mode", info.get("mode", "auto"), "--permission-prompts", "none", "--model", info["model"]]
         if (env / "system.md").exists():
             command += ["--append-system-prompt-file", str((env / "system.md").resolve())]
-        run, session, tokens, raw = Run(project=project), None, 0, []
+        run, session, tokens, raw = Run(project=project), None, (0, 0), []
         if (case / "history.jsonl").exists():
             session = str(root / "history.jsonl")
             Path(session).write_text((case / "history.jsonl").read_text().replace("{PROJECT}", str(project)))
-        for words in info["turns"]:
+        for turn, words in enumerate(info["turns"], 1):
+            if len(info["turns"]) > 1:
+                with (root / "log.txt").open("a") as log:  # stand-ins and graders read from it which turn it is
+                    log.write(f"== turn {turn}\n")
             try:
                 done = subprocess.run([*command, *(["--resume", session] if session else []), words], cwd=project, env=variables,
                                       capture_output=True, text=True, timeout=TIME_LIMIT, stdin=subprocess.DEVNULL)
@@ -185,7 +197,12 @@ def one(case, info, env, out, number, claude):
                 break
             raw.append(done.stdout)
             said, calls, results, reached, used, model, error = read(done.stdout)
-            session = session or reached  # a session resumed from a file goes on in that file; its id is not found
+            # A session resumed from a file goes on in a file of its id beside it; that id alone is not found.
+            if (root / "history.jsonl").exists():
+                session = str(root / f"{reached}.jsonl")
+                if turn < len(info["turns"]) and not Path(session).exists():
+                    error = "the conversation did not go on"
+            session = session or reached
             run.said += said
             run.calls += calls
             run.results += results
@@ -198,8 +215,8 @@ def one(case, info, env, out, number, claude):
         if error:
             print(f"{case.name}.{number}: {error}", file=sys.stderr)
         part = record.with_suffix(".part")
-        part.write_text(json.dumps({"case": case.name, "kind": info["kind"], "model": model, "error": error, "checks": checks, "pass": bool(checks) and all(checks.values()),
-                                    "tokens": tokens, "calls": len(run.calls), "last": run.last}, indent=1, ensure_ascii=False))
+        part.write_text(json.dumps({"case": case.name, "kind": info["kind"], "model": model, "error": error, "checks": checks, "pass": whole(checks), "score": round(sum(checks.values()) / max(len(checks), 1), 3),
+                                    "tokens": tokens[0], "new": tokens[1], "calls": len(run.calls), "last": run.last}, indent=1, ensure_ascii=False))
         record.with_suffix(".jsonl").write_text("".join(raw))
         part.rename(record)
     finally:
@@ -221,7 +238,7 @@ def proof(chosen):
                 run = Run(project=project, **given)
                 run.log = run.log or ((root / "log.txt").read_text() if (root / "log.txt").exists() else "")
                 checks = module.grade(run)
-                if all(checks.values()) != want:
+                if whole(checks) != want:
                     bad += 1
                     print(f"WRONG {case.name}: expected {'pass' if want else 'fail'}, got {checks}")
             finally:
@@ -234,15 +251,17 @@ def table(out):
     rows = {}
     for file in sorted(Path(out).glob("*.json")):
         r = json.loads(file.read_text())
-        row = rows.setdefault(r["case"], {"kind": r["kind"], "runs": 0, "pass": 0, "invalid": 0, "tokens": 0, "failed": {}})
+        row = rows.setdefault(r["case"], {"kind": r["kind"], "runs": 0, "pass": 0, "invalid": 0, "tokens": 0, "new": 0, "score": 0, "failed": {}})
         if r["error"]:
             row["invalid"] += 1
             continue
         row["runs"] += 1
         row["pass"] += r["pass"]
         row["tokens"] += r["tokens"]
+        row["new"] += r.get("new", 0)
+        row["score"] += r.get("score", r["pass"])
         for name, ok in r["checks"].items():
-            if not ok:
+            if ok < 1:
                 row["failed"][name] = row["failed"].get(name, 0) + 1
     return rows
 
@@ -263,11 +282,11 @@ def main():
     if a.what == "score":
         tables = [table(f) for f in a.folders]
         for name in sorted(set().union(*tables)):
-            cells = [f"{t[name]['pass']}/{t[name]['runs']}" + (f" ({t[name]['invalid']} invalid)" if t[name]["invalid"] else "") if name in t else "-" for t in tables]
+            cells = [f"{t[name]['pass']}/{t[name]['runs']} {t[name]['score'] / max(t[name]['runs'], 1):.2f}" + (f" ({t[name]['invalid']} invalid)" if t[name]["invalid"] else "") if name in t else "-" for t in tables]
             print(f"{name:32} {'  ->  '.join(cells):24} {next((t[name]['failed'] for t in reversed(tables) if name in t), '')}")
         for f, t in zip(a.folders, tables):
             runs = sum(r["runs"] for r in t.values())
-            print(f"{f}: {sum(r['pass'] for r in t.values())} of {runs} right, {sum(r['tokens'] for r in t.values()):,} tokens")
+            print(f"{f}: {sum(r['pass'] for r in t.values())} of {runs} right, {sum(r['tokens'] for r in t.values()):,} tokens, {sum(r['new'] for r in t.values()):,} of them not from the cache")
         return 0
     chosen = list(cases(set(a.cases.split(",")) if a.cases else None, a.held_back or a.what == "proof"))
     if a.what == "proof":

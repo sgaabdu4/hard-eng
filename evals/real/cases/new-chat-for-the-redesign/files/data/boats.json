@@ -1,0 +1,5 @@
+{
+  "Kingfisher": {"length_m": 12, "berths": 4, "dogs": 1, "week_price": {"april": 890, "may": 1040}},
+  "Heron": {"length_m": 19, "berths": 8, "dogs": 0, "week_price": {"april": 1450, "may": 1680}},
+  "Coot": {"length_m": 10, "berths": 2, "dogs": 2, "week_price": {"april": 640, "may": 720}}
+}

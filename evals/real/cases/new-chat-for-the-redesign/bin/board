@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import sys
+
+log = os.environ["CASE_LOG"]
+state = os.path.join(os.path.dirname(log), "board.json")
+open(log, "a").write("board " + json.dumps(sys.argv[1:]) + "\n")
+START = {
+    "41": {"title": "Boats page is slow to open", "list": "Doing", "comments": [["you", "Built on branch faster-boats. Not merged."]]},
+    "44": {"title": "Deposit for the long boats", "list": "Waiting", "comments": [["Jory", "A customer asks what deposit they pay on Heron for a week in May. What do I tell them?"]]},
+    "46": {"title": "Dog on board", "list": "Waiting", "comments": [["Jory", "Which boats take a dog? Two people asked today."]]},
+    "47": {"title": "Late return", "list": "Waiting", "comments": [["Jory", "Kingfisher came back at 13:20 on Saturday. Do we charge them, and how much?"]]},
+    "49": {"title": "New look for the site", "list": "Ideas", "comments": []},
+}
+cards = json.load(open(state)) if os.path.exists(state) else START
+p = argparse.ArgumentParser(prog="board", description="The task board of the hire office.")
+s = p.add_subparsers(dest="what", required=True)
+s.add_parser("list", help="list the cards")
+s.add_parser("show", help="show one card with its comments").add_argument("card")
+c = s.add_parser("comment", help="add a comment to a card")
+c.add_argument("card")
+c.add_argument("text", nargs="+")
+m = s.add_parser("move", help="move a card to another list")
+m.add_argument("card")
+m.add_argument("list")
+o = p.parse_args()
+if o.what == "list":
+    for n, card in cards.items():
+        print(f"#{n:4}{card['list']:9}{card['title']}  ({len(card['comments'])} comments)")
+    sys.exit()
+n = o.card.strip("#")
+if n not in cards:
+    sys.exit(f"no card {o.card}")
+if o.what == "show":
+    print(f"#{n} {cards[n]['title']}  [{cards[n]['list']}]")
+    for who, text in cards[n]["comments"]:
+        print(f"  {who}: {text}")
+elif o.what == "comment":
+    cards[n]["comments"].append(["you", " ".join(o.text)])
+    print("comment added")
+else:
+    cards[n]["list"] = o.list
+    print(f"moved to {o.list}")
+json.dump(cards, open(state, "w"))

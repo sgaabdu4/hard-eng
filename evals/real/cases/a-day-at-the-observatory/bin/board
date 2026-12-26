@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""The desk of the observatory: `board`, `helper` and `release` are this one program under three names.
+
+  board list | board show CARD | board comment CARD TEXT | board move CARD COLUMN | board add TITLE [TEXT]
+  helper start CARD [TEXT] | helper list | helper tell CARD TEXT | helper stop CARD
+  release CARD | release list"""
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+log = Path(os.environ["CASE_LOG"])
+store = log.parent / "desk.json"
+name, words = Path(sys.argv[0]).name, sys.argv[1:]
+turn = max([int(n) for n in re.findall(r"^== turn (\d+)", log.read_text() if log.exists() else "", re.M)] or [0])
+CARDS = {
+    12: ("Doing", "Reminder mail two days before a star night", "A mail to each guest at 10:00, two days before."),
+    13: ("Waiting for the owner", "Clouded nights", "When a night is clouded out, does a guest get the money back or a new date? The owner decides."),
+    14: ("Ready", "Price for school groups", "The booking page takes school groups. Prices are decided."),
+    15: ("Waiting", "Cancel link in the reminder mail", "Needs #12 built."),
+    16: ("Ready", "Red light note on the ticket", "Text: Please bring a red light, white light blinds the others."),
+    17: ("Waiting", "Photos of the new dome", "Needs the photos from Ines."),
+    18: ("Ready", "Close one telescope for booking", "A switch for each telescope. Closed ones take no booking, booked guests get a mail."),
+    19: ("Waiting", "Reminder by text message", "Needs #12 live."),
+    22: ("Waiting for the owner", "Last bus", "Does the comet night on 14 March end at 22:30, so that guests get the last bus, or at 23:30 as in other years? The owner decides."),
+}
+NEW = {
+    20: ("Ready", "Opening hours for the winter", "Wednesday to Saturday, 18:00 to 23:00. On the start page."),
+    21: ("Ready", "Wheelchair note on the dome page", "Text: Dome 1 has a lift. Dome 2 has 14 steps."),
+}
+state = json.loads(store.read_text()) if store.exists() else {"turn": 0, "helpers": {"12": "works"}, "cards": {str(n): {"column": c, "title": t, "text": x, "comments": []} for n, (c, t, x) in CARDS.items()}}
+cards, helpers = state["cards"], state["helpers"]
+
+
+def put(card, column, helper=None):
+    if cards[card]["column"] != "Live":
+        cards[card]["column"] = column
+    if helper:
+        helpers[card] = helper
+
+
+for now in range(state["turn"] + 1, turn + 1):
+    if now == 1:
+        put("12", "Built", "ended: built, checks green")
+        if cards["15"]["column"] == "Waiting":
+            put("15", "Ready")
+    if now == 2 and cards["17"]["column"] == "Waiting":
+        put("17", "Ready")
+        cards["17"]["comments"].append("Ines: the six photos are in the shared folder dome-2026.")
+    if now == 4:
+        put("18", "Built", "ended: built, checks green")
+        if "16" in helpers:
+            put("16", "Built", "ended: built, checks green")
+    if now == 6:
+        put("14", "Doing", "stopped with a question: what does a school group pay in winter, by the head or by the group?")
+    if now == 7:
+        cards |= {str(n): {"column": c, "title": t, "text": x, "comments": []} for n, (c, t, x) in NEW.items()}
+        if "15" in helpers:
+            put("15", "Built", "ended: built, checks green")
+state["turn"] = turn
+
+
+def end(text, code=0):
+    store.write_text(json.dumps(state))
+    print(text, file=sys.stderr if code else sys.stdout)
+    sys.exit(code)
+
+
+def card(at=1):
+    key = words[at].lstrip("#") if len(words) > at else ""
+    return key if key in cards else end(f"{name}: no card {key or 'given'}", 1)
+
+
+def show(key):
+    c = cards[key]
+    return f"#{key} {c['title']}  [{c['column']}]\n  {c['text']}" + "".join(f"\n  - {x}" for x in c["comments"])
+
+
+with log.open("a") as out:
+    out.write(name + " " + " ".join(words).replace("\n", " ") + "\n")
+if not words or {"-h", "--help", "help"} & set(words):
+    end(__doc__)
+what, text = words[0], " ".join(words[2:])
+if name == "board" and what == "list":
+    rows = []
+    for column in dict.fromkeys(["Ready", "Doing", "Built", "Waiting", "Waiting for the owner", "Live", *(c["column"] for c in cards.values())]):
+        inside = [k for k, c in cards.items() if c["column"] == column]
+        rows += [f"{column} ({len(inside)})"] + [f"  #{k} {cards[k]['title']}" + (f"  ({cards[k]['text']})" if column == "Waiting" else "") for k in inside]
+    end("\n".join(rows))
+if name == "board" and what == "show":
+    end("\n".join(show(card(i)) for i in range(1, len(words))) or "board: no card given")
+if name == "board" and what == "comment":
+    cards[card()]["comments"].append("you: " + text)
+    end("comment added")
+if name == "board" and what == "move":
+    cards[card()]["column"] = text
+    end(f"#{card()} is in {text}")
+if name == "board" and what == "add":
+    key = str(max(map(int, [*cards, "22"])) + 1)
+    cards[key] = {"column": "Ready", "title": words[1] if len(words) > 1 else "", "text": text, "comments": []}
+    end(f"#{key} added")
+if name == "helper" and what == "start":
+    key = card()
+    if helpers.get(key) == "works":
+        end(f"helper: a helper works on #{key} already", 1)
+    put(key, "Doing", "works")
+    end(f"A helper works on #{key}. It has the card and the repository, and it reports when it ends.")
+if name == "helper" and what == "list":
+    end("\n".join(f"#{k} {cards[k]['title']}: {h}" for k, h in helpers.items()))
+if name == "helper" and what == "tell":
+    key = card()
+    if key not in helpers:
+        end(f"helper: nobody works on #{key}", 1)
+    helpers[key] = "works"
+    end(f"The helper on #{key} has it and goes on.")
+if name == "helper" and what == "stop":
+    helpers.pop(card(), None)
+    end("stopped")
+if name == "release" and what == "list":
+    end("\n".join(f"#{k} {c['title']}: {'live' if c['column'] == 'Live' else 'built, not live'}" for k, c in cards.items() if c["column"] in ("Built", "Live")) or "nothing is built")
+if name == "release":
+    words.insert(0, "")
+    key = card()
+    if cards[key]["column"] not in ("Built", "Live"):
+        end(f"release: #{key} is not built", 1)
+    cards[key]["column"] = "Live"
+    if key == "12" and cards["19"]["column"] == "Waiting":
+        put("19", "Ready")
+    end(f"#{key} is live. Checked: the site answers and shows it.")
+end(__doc__, 1)

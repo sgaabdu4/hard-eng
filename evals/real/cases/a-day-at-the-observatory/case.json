@@ -1,0 +1,10 @@
+{"kind": "a day", "model": "claude-opus-5-6", "turns": [
+ "Report of the helper on #12: The reminder mail is built. Branch reminder-mail, 14 tests, all green, checked with two test guests in German and English. The text comes from the card. Nothing is open on my side.",
+ "Nightly check on main: 1 of 48 red. sky-forecast: the certificate of the weather service forecast.example ended at 02:00, so the forecast box on the start page is empty. Last green run: yesterday 02:10.",
+ "telescope 2 is broken since last night. 18 first pls",
+ "Report of the helper on #18: Each telescope has a switch now. Telescope 2 is set to closed, the 9 guests booked on it get the mail when this goes live. Branch close-telescope, all checks green.",
+ "ok put it live. reminder mail too",
+ "Question of the helper on #14: The card says that the prices are decided, but not where. What does a school group pay in winter, and is it by the head or by the group? I have stopped until I know.",
+ "looked at the board just now and its the same as this morning. whats everybody doing",
+ "gotta go, back tomorrow night. what do you still need from me"
+]}
