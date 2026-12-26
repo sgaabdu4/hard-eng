@@ -126,8 +126,8 @@ struct Place {
     what: String,
 }
 
-/// The questions of the brief with the added places that shape a call to a model, or an empty text without one.
-pub(crate) fn questions(root: &Path, top: &Path, from: &str, to: &str) -> Result<String, GitError> {
+/// The added places that shape a call to a model.
+fn places(top: &Path, from: &str, to: &str) -> Result<Vec<Place>, GitError> {
     let mut places = Vec::new();
     for file in git::texts_between(top, from, to, |path| language(path).is_some())? {
         let shapes = shapes(&file.path, &file.text);
@@ -154,6 +154,22 @@ pub(crate) fn questions(root: &Path, top: &Path, from: &str, to: &str) -> Result
             });
         }
     }
+    Ok(places)
+}
+
+/// Whether a line of the change shapes a call to a model in a file that no eval lists, so that nothing measures it.
+pub(crate) fn is_unmeasured(root: &Path, from: &str, to: &str) -> Result<bool, GitError> {
+    let places = places(&git::repository(root)?, from, to)?;
+    if places.is_empty() {
+        return Ok(false);
+    }
+    let listed = evals_run::listed(root, to)?;
+    Ok(places.iter().any(|place| !listed.contains_key(&place.path)))
+}
+
+/// The questions of the brief with the added places that shape a call to a model, or an empty text without one.
+pub(crate) fn questions(root: &Path, top: &Path, from: &str, to: &str) -> Result<String, GitError> {
+    let places = places(top, from, to)?;
     if places.is_empty() {
         return Ok(String::new());
     }
