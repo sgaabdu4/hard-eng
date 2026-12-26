@@ -907,7 +907,9 @@ fn verify_changed(
     let screens = look.due()?;
     let begun = OnceCell::new();
     let begin = || -> Result<(), CheckError> {
-        if let (Some(due), None) = (&screens, begun.get()) {
+        if let (Some(due), None) = (&screens, begun.get())
+            && due.is_closed()
+        {
             let _ = begun.set(look.begin(due)?);
         }
         Ok(())
@@ -1112,12 +1114,14 @@ fn verify_changed(
             });
         }
     };
-    let screens = look.settle(
-        screens.zip(begun.into_inner()),
-        &stamp,
-        ledger,
-        refusal.is_some(),
-    )?;
+    let screens = match (screens, begun.into_inner()) {
+        (Some(due), None) if refusal.is_none() => {
+            let begun = look.begin(&due)?;
+            Some((due, begun))
+        }
+        (due, begun) => due.zip(begun),
+    };
+    let screens = look.settle(screens, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
