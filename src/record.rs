@@ -214,6 +214,9 @@ fn plain_count(bytes: &[u8]) -> Option<usize> {
         .filter(|_| record && small && abuts && walked)
 }
 
+/// The folder for the records of `hard-eng whole` in the records of `check`.
+pub(crate) const WHOLE: &str = "whole";
+
 pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Unread::NotZip)?;
     let count = plain_count(bytes).ok_or(Unread::NotPlain)?;
@@ -251,6 +254,11 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
         let name = entry.name().map_err(|_| Unread::Unopenable)?.into_owned();
         let file = entry.is_file();
         found.files += usize::from(file);
+        // `check` keeps the run over the whole project beside its own records, for the old findings.
+        // Its records hold the names of the same jobs and answer for no change.
+        if name.rsplit('/').nth(2) == Some(WHOLE) {
+            continue;
+        }
         if let Some((tree, start)) = report_of(&name).filter(|_| file) {
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes).map_err(|_| Unread::Broken)?;
