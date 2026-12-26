@@ -762,82 +762,102 @@ fn an_import_that_cannot_be_read_owes_only_for_a_file_that_a_page_can_load() -> 
     Ok(())
 }
 
-/// Which file belongs to the tests alone is read from what imports it. A page that cannot be read whole, or a server
-/// that cannot be followed, may load each other file.
+/// A page that cannot be read whole, or a server that cannot be followed, may load each other file.
 #[test]
-fn a_file_that_only_tests_and_their_settings_load_owes_no_picture() -> Fine {
+fn a_file_of_the_tests_that_no_other_code_loads_owes_no_picture() -> Fine {
     let manifest =
-        r#"{"name":"web","scripts":{"warm":"bun src/warm.ts"},"dependencies":{"next":"16.0.0"}}"#;
-    let unread = "import x from 'not-installed';\nimport both from '../src/both';\n";
-    let files = |page: &'static str| {
-        Repo::new(&[
+        r#"{"name":"web","scripts":{"warm":"bun tests/warm.ts"},"dependencies":{"next":"16.0.0"}}"#;
+    let unread = "import x from 'not-installed';\nimport both from '../tests/both';\n";
+    let read = "import both from '../tests/both';\n";
+    let value = "export const pace = 1;\n";
+    let library = "export { test } from '@playwright/test';\n";
+    for (page, starts) in [(unread, &[][..]), (read, &["./serve"][..])] {
+        let repo = Repo::new(&[
             ("package.json", manifest),
             ("app/page.tsx", page),
             (
                 "playwright.config.ts",
-                "import { pace } from './src/pace';\nexport default { workers: pace };\n",
+                "import { pace } from './tests/e2e/pace';\nexport default { workers: pace };\n",
             ),
             ("vitest.config.ts", "export default {};\n"),
-            ("src/pace.ts", "export { pace } from './slow';\n"),
-            ("src/slow.ts", "export const pace = 1;\n"),
-            ("src/both.ts", "export default 1;\n"),
-            ("src/shared.ts", "export default 1;\n"),
-            ("src/warm.ts", "export default 1;\n"),
-            ("src/alone.ts", "export default 1;\n"),
-            ("src/job.ts", "import './shared';\n"),
-            ("src/round.ts", "import './circle';\n"),
-            (
-                "src/open.e2e.ts",
-                "import { test } from './fixture';\nimport './people';\n",
-            ),
-            (
-                "src/fixture.ts",
-                "export { test } from '@playwright/test';\n",
-            ),
-            ("src/people.ts", "export default 1;\n"),
-            ("src/circle.ts", "import './round';\n"),
-            (
-                "src/pace.test.ts",
-                "import './pace';\nimport './both';\nimport './shared';\nimport './warm';\nimport '../playwright.config';\n",
-            ),
+            ("tests/e2e/pace.ts", "export { pace } from './slow';\n"),
+            ("tests/e2e/slow.ts", value),
+            ("tests/e2e/open.e2e.ts", "import './pace';\n"),
+            ("tests/both.ts", value),
+            ("tests/warm.ts", value),
+            ("src/fixture.ts", library),
+            ("src/borrowed.ts", library),
+            ("src/job.ts", "import './borrowed';\n"),
+            ("src/part.tsx", value),
+            ("src/part.test.tsx", "import './part';\n"),
             ("features/pace/criteria.json", "{}\n"),
             ("hard-eng.old.json", "{}\n"),
-        ])
-    };
-    let read = "import both from '../src/both';\n";
-    for (page, starts) in [(unread, &[][..]), (read, &["./serve"][..])] {
-        let repo = files(page)?;
-        let owed = |path: &str| -> Result<Vec<String>, Box<dyn Error>> {
+        ])?;
+        let owed = |path: &str, text: &str| -> Result<Vec<String>, Box<dyn Error>> {
             repo.reset()?;
-            repo.write(path, "export const pace = 2;\n")?;
+            repo.write(path, text)?;
             Ok(routes(&repo.owed_below("", "", starts)?))
         };
+        let more = format!("{library}export const pace = 2;\n");
         for path in [
             "playwright.config.ts",
             "vitest.config.ts",
-            "src/pace.ts",
-            "src/slow.ts",
-            "src/people.ts",
+            "tests/e2e/pace.ts",
+            "tests/e2e/slow.ts",
+            "tests/e2e/open.e2e.ts",
+            "src/fixture.ts",
             "features/pace/criteria.json",
             "hard-eng.old.json",
         ] {
-            assert!(owed(path)?.is_empty(), "{starts:?} {path}");
+            assert!(owed(path, &more)?.is_empty(), "{starts:?} {path}");
         }
-        // A page, a job, a script of the package or nothing at all names these.
-        for path in [
-            "src/both.ts",
-            "src/shared.ts",
-            "src/warm.ts",
-            "src/alone.ts",
-            "src/round.ts",
+        // The page, a job, or a user that nobody sees loads these. A test beside a part proves nothing.
+        let plain = "export const pace = 2;\n";
+        for (path, text) in [
+            ("tests/both.ts", plain),
+            ("src/borrowed.ts", &more),
+            ("src/part.tsx", plain),
         ] {
-            assert_eq!(owed(path)?, ["/"], "{starts:?} {path}");
+            assert_eq!(owed(path, text)?, ["/"], "{starts:?} {path}");
         }
+        // A script of the package that the server may start names this one.
+        let warm = owed("tests/warm.ts", plain)?;
+        assert_eq!(warm.is_empty(), starts.is_empty(), "{warm:?}");
         repo.reset()?;
-        repo.remove("src/slow.ts")?;
-        repo.write("src/pace.ts", "export const pace = 2;\n")?;
+        repo.remove("tests/e2e/slow.ts")?;
+        repo.write("tests/e2e/pace.ts", "export const pace = 2;\n")?;
         assert!(routes(&repo.owed_below("", "", starts)?).is_empty());
     }
+    Ok(())
+}
+
+#[test]
+fn a_tested_part_whose_user_cannot_be_seen_owes_its_pages() -> Fine {
+    let next = r#"{"name":"web","dependencies":{"next":"16.0.0"}}"#;
+    let hero = Repo::new(&[
+        ("package.json", next),
+        (
+            "app/page.tsx",
+            "export default async function P({ name }) { return (await import(name)).default; }\n",
+        ),
+        ("src/parts/hero.tsx", "export default () => <b/>;\n"),
+        ("src/parts/hero.test.tsx", "import './hero';\n"),
+    ])?;
+    let found = hero.after("", "src/parts/hero.tsx", "export default () => <i/>;\n")?;
+    assert_eq!(found, ["/"]);
+    let server = Repo::new(&[
+        (
+            "package.json",
+            r#"{"name":"web","scripts":{"start":"node dist/server.js"}}"#,
+        ),
+        ("index.html", "<p>a</p>\n"),
+        ("src/server.ts", "import './render';\n"),
+        ("src/server.test.ts", "import './server';\n"),
+        ("src/render.ts", "export const a = 1;\n"),
+    ])?;
+    server.write("src/render.ts", "export const a = 2;\n")?;
+    let owed = server.owed_below("", "", &["node", "dist/server.js"])?;
+    assert_eq!(routes(&owed), ["/"]);
     Ok(())
 }
 

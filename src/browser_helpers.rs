@@ -79,11 +79,16 @@ fn is_in_test_folder(loaded: &Loaded, file: &str) -> bool {
 fn inside<'l>(loaded: &'l Loaded, file: &str) -> (&'l str, Option<bool>) {
     let package = graph::owner(loaded.head_packages.iter(), file).map_or("", String::as_str);
     let inside = file.strip_prefix(package).unwrap_or(file);
-    let folders = inside.rsplit_once('/').map_or("", |(folders, _)| folders);
+    (package, lies_with_tests(inside))
+}
+
+/// Whether the first folder of the path with a known name is one of tests, and no address of an app.
+pub(crate) fn lies_with_tests(path: &str) -> Option<bool> {
+    let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
     let known = folders
         .split('/')
         .find(|part| is_test_name(part) || ROUTES.contains(part));
-    (package, known.map(|part| !ROUTES.contains(&part)))
+    known.map(|part| !ROUTES.contains(&part))
 }
 
 fn is_test_name(folder: &str) -> bool {
