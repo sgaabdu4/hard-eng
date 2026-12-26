@@ -1211,6 +1211,56 @@ fn every_rule_in_the_folder_runs_its_examples() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a part of a rule reads every place of a file.
+fn reads_the_file(part: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Object};
+    match part {
+        Object(keys) => {
+            let whole = keys.get("kind").is_some_and(|kind| {
+                ["module", "program", "source_file"].contains(&kind.as_str().unwrap_or(""))
+            });
+            whole && keys.get("has").is_some_and(|has| has["stopBy"] == "end")
+                || keys.values().any(reads_the_file)
+        }
+        Array(parts) => parts.iter().any(reads_the_file),
+        _ => false,
+    }
+}
+
+/// `all`, `any` and `not` run before `inside` and `has` of the same level, wherever they are written.
+fn reads_the_file_too_early(part: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Object};
+    match part {
+        Object(keys) => {
+            let early = ["all", "any", "not"]
+                .iter()
+                .any(|key| keys.get(*key).is_some_and(reads_the_file));
+            let cheap = ["inside", "has", "precedes", "follows"]
+                .iter()
+                .any(|key| keys.contains_key(*key));
+            early && cheap || keys.values().any(reads_the_file_too_early)
+        }
+        Array(parts) => parts.iter().any(reads_the_file_too_early),
+        _ => false,
+    }
+}
+
+#[test]
+fn a_rule_reads_the_whole_file_only_for_what_its_cheap_parts_leave() -> Result<(), String> {
+    let mut early = Vec::new();
+    for (name, text) in FILES {
+        let (rule, _, _) = schema::documents(name, text)?;
+        if reads_the_file_too_early(&rule["rule"]) {
+            early.push(*name);
+        }
+    }
+    assert!(
+        early.is_empty(),
+        "put the parts under `all`, the one that reads the file last: {early:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn ignored_options_and_unknown_nested_keys_are_refused() {
     for (key, value) in [
