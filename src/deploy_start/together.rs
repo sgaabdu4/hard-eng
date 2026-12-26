@@ -166,7 +166,7 @@ pub(super) fn places(
     run: &Run<'_>,
     inputs: &Inputs,
     calls: &Calls<'_>,
-    (held, depth): (&mut Held, usize),
+    (held, above): (&mut Held, &[&str]),
 ) -> Vec<Place> {
     let runs = workflow.runs(run, inputs);
     let needed: BTreeSet<String> = workflow
@@ -174,6 +174,7 @@ pub(super) fn places(
         .values()
         .flat_map(|job| github::words(job.get("needs")))
         .collect();
+    let down = [above, &[workflow.file]].concat();
     let mut found = Vec::new();
     for (job, body) in &workflow.jobs {
         let can = runs.get(job).copied().unwrap_or(Can::HIDDEN);
@@ -208,16 +209,16 @@ pub(super) fn places(
                 });
             }
         }
-        if depth < github::DEEPEST_CALL
+        // The host refuses a workflow that calls itself, also through another one.
+        if down.len() <= github::DEEPEST_CALL
             && let Some((called, text, inputs)) = calls.called(body, &scene)
+            && !down.contains(&called.file)
         {
             let key = (called.file.to_owned(), format!("{inputs:?}"));
             let all = if let Some(all) = held.get(&key) {
                 all.clone()
             } else {
-                // The host refuses a workflow that calls itself.
-                held.insert(key.clone(), Vec::new());
-                let all = places(&called, text, run, &inputs, calls, (held, depth + 1));
+                let all = places(&called, text, run, &inputs, calls, (held, &down));
                 held.insert(key, all.clone());
                 all
             };
@@ -297,7 +298,7 @@ impl Together {
         };
         let world = self.0.entry(run.default.to_owned()).or_default();
         let held = &mut Held::new();
-        for place in places(workflow, text, run, &Inputs::new(), calls, (held, 0)) {
+        for place in places(workflow, text, run, &Inputs::new(), calls, (held, &[])) {
             let can = let_in.and(place.can);
             if !can.yes && !can.hidden {
                 continue;

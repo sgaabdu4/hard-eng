@@ -404,5 +404,19 @@ fn a_condition_with_very_many_brackets_is_read_to_an_end() -> Fine {
     let said = check(&repo)?;
     let told = "job deep: only a run can tell whether the upload keeps the recording";
     assert!(said.0.contains(told));
+
+    // What stands behind the brackets can change the answer, so there is none.
+    let brackets = ("(".repeat(100), ")".repeat(100));
+    let deep = format!(
+        "cancelled() && {}success(){} || failure()",
+        brackets.0, brackets.1
+    );
+    let text = workflow(&job(
+        "deep",
+        "npx playwright test",
+        &upload(&deep, "test-results"),
+    ));
+    put(&repo, ".github/workflows/e2e.yml", &text)?;
+    assert!(check(&repo)?.0.contains(told));
     Ok(())
 }

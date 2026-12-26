@@ -26,7 +26,7 @@ fn is_idle(dir: &Path) -> io::Result<bool> {
     for (id, lease) in &table.leases {
         if (!lease.finished && lease.owner.alive()?)
             || linux::group_alive(&lease.groups, &lease.starts)?
-            || is_held(&store::child_guard(dir, id))
+            || is_held(&store::child_guard(dir, id))?
         {
             return Ok(false);
         }
@@ -35,6 +35,9 @@ fn is_idle(dir: &Path) -> io::Result<bool> {
 }
 
 /// Whether a tool of an ended run still holds its guard file. It only reads.
-pub(super) fn is_held(guard: &Path) -> bool {
-    File::open(guard).is_ok_and(|file| file.try_lock().is_err())
+pub(super) fn is_held(guard: &Path) -> io::Result<bool> {
+    match File::open(guard) {
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        file => Ok(file?.try_lock().is_err()),
+    }
 }

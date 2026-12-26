@@ -522,8 +522,9 @@ impl<'a> Workflow<'a> {
         run: &Run<'_>,
         inputs: &Inputs,
         calls: &mut Calls<'_>,
-        depth: usize,
+        above: &[&str],
     ) -> Vec<Reached> {
+        let down = [above, &[self.file]].concat();
         let mut found = Vec::new();
         let runs = self.runs(run, inputs);
         for (name, job) in &self.jobs {
@@ -543,16 +544,17 @@ impl<'a> Workflow<'a> {
                 let given = given(job, &scene);
                 let called = local(uses).and_then(|path| calls.files.get_key_value(&path));
                 match called {
-                    Some((path, text)) if depth < DEEPEST_CALL => {
+                    // The host refuses a workflow that calls itself, also through another one.
+                    Some((path, text))
+                        if down.len() <= DEEPEST_CALL && !down.contains(&path.as_str()) =>
+                    {
                         let inputs = filled(text, &given);
                         let key = (path.clone(), format!("{inputs:?}"));
-                        // The host refuses a workflow that calls itself.
                         let inner = if let Some(inner) = calls.seen.get(&key) {
                             inner.clone()
                         } else {
-                            calls.seen.insert(key.clone(), Vec::new());
                             let inner =
-                                Workflow::of(path, text).deploys(run, &inputs, calls, depth + 1);
+                                Workflow::of(path, text).deploys(run, &inputs, calls, &down);
                             calls.seen.insert(key, inner.clone());
                             inner
                         };
@@ -905,7 +907,7 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
                     } else {
                         Inputs::new()
                     };
-                    for (file, job, can) in workflow.deploys(&run, &inputs, &mut calls, 0) {
+                    for (file, job, can) in workflow.deploys(&run, &inputs, &mut calls, &[]) {
                         deploys.found.push(Deploy {
                             file,
                             job,
@@ -966,7 +968,7 @@ fn goes(
                 };
                 let held = &mut together::Held::new();
                 let places =
-                    together::places(workflow, text, &run, &Inputs::new(), calls, (held, 0));
+                    together::places(workflow, text, &run, &Inputs::new(), calls, (held, &[]));
                 for place in places {
                     for (name, _) in shared(&[Value::Text(place.name)]) {
                         found.push(Goes {

@@ -170,6 +170,7 @@ struct Reader<'a> {
     tokens: Vec<Token>,
     at: usize,
     depth: usize,
+    is_cut: bool,
     state: &'a Failed<'a>,
 }
 
@@ -227,10 +228,11 @@ impl Reader<'_> {
         value
     }
 
-    /// Below `DEEPEST` nothing more is read, and the answer is not known.
+    /// Below `DEEPEST` nothing more is read, and the whole condition has no answer.
     fn one(&mut self) -> Value {
         if self.depth == DEEPEST {
             self.at = self.tokens.len();
+            self.is_cut = true;
             return Value::Truth(None);
         }
         self.depth += 1;
@@ -311,10 +313,11 @@ pub(super) fn runs(condition: Option<&str>, state: &Failed<'_>) -> Option<bool> 
         tokens,
         at: 0,
         depth: 0,
+        is_cut: false,
         state,
     };
     let truth = reader.either().truth();
-    if reader.at < reader.tokens.len() {
+    if reader.is_cut || reader.at < reader.tokens.len() {
         return None;
     }
     // A host runs a step with no status function only while the job passes.
