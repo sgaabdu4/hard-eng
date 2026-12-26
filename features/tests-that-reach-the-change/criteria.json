@@ -11,6 +11,6 @@
     { "id": "documents-in-check", "text": "A document that no file reads expects no type check and no test, and `check`, `verify` and `jobs` agree on it.",
       "proof": { "kind": "test", "file": "tests/plan.rs", "test": "a_document_that_no_file_reads_expects_no_job_of_a_package" } },
     { "id": "all-on-github", "text": "A run on GitHub starts every test of the package.",
-      "proof": { "kind": "pin", "file": "tests/verify.rs", "test": "a_run_on_github_starts_every_test_of_the_package" } }
+      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "a_run_on_github_starts_every_test_of_the_package" } }
   ]
 }
