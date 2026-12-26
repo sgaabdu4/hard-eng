@@ -933,7 +933,11 @@ fn more_than_100_commits_since_the_base_are_refused_with_the_count() -> Fine {
     has(
         &out,
         false,
-        &["102 commits", "git switch -c feature-part-1"],
+        &[
+            "102 commits",
+            "git switch -c feature-part-1",
+            "Only to save unfinished work: `git push origin ",
+        ],
     );
     Ok(())
 }
@@ -969,6 +973,57 @@ fn a_proto_branch_needs_no_result_and_its_added_secrets_are_still_refused() -> F
     fs::remove_file(project.root.join("src/key.py"))?;
     project.commit_all("remove the key")?;
     has(&project.push("proto/price")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
+/// The command that a refused push names for unfinished work.
+fn save_command(out: &Output) -> Option<String> {
+    let said = said(out);
+    let (_, rest) = said.split_once("Only to save unfinished work: `")?;
+    rest.split_once('`').map(|(command, _)| command.to_owned())
+}
+
+#[test]
+fn a_push_with_owed_checks_names_the_way_to_save_unfinished_work() -> Fine {
+    let mut project = plain("push-save")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let one = "def price() -> int:\n    return 2\n\n\nprice()\n";
+    let head = project.commit("src/app.py", one)?;
+    let refused = project.push("feature/week")?;
+    has(
+        &refused,
+        false,
+        &["No request from a proto branch is merged"],
+    );
+    let command = save_command(&refused).ok_or("no command")?;
+    let ran = project.command("sh")?.args(["-c", &command]).output()?;
+    assert!(ran.status.success(), "{command}: {}", said(&ran));
+    let saved = git(
+        &project.root,
+        &["ls-remote", "origin", "proto/feature/week"],
+    )?;
+    assert!(saved.starts_with(&head), "{saved}");
+    has(
+        &project.push("proto/feature/week")?,
+        true,
+        &["proto branch"],
+    );
+    // The name that a pull request can have is judged as before.
+    has(&project.push("feature/week")?, false, &["hard-eng check"]);
+
+    // The address of a remote can hold a password.
+    let line = format!("HEAD {head} refs/heads/feature {NONE}\n");
+    let words = ["push", "https://a:word@example.com/x", "url"];
+    let unnamed = project.push_with(&words, &line)?;
+    has(&unnamed, false, &[]);
+    assert_eq!(save_command(&unnamed), None, "{}", said(&unnamed));
+
+    // A secret is no work to save.
+    project.commit("src/key.txt", PLANTED)?;
+    let secret = project.push("proto/feature/week")?;
+    has(&secret, false, &["src/key.txt:1"]);
+    assert_eq!(save_command(&secret), None, "{}", said(&secret));
     Ok(())
 }
 
