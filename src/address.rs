@@ -211,6 +211,7 @@ fn whole(after: &str) -> &str {
     whole.trim_end_matches([',', ';'])
 }
 
+/// Where a column of the secret scanner starts in its line. It counts UTF-16 units from 1.
 pub(crate) fn offset(line: &str, column: u32) -> Option<usize> {
     let mut at = 1;
     for (offset, one) in line.char_indices() {

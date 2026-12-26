@@ -14,7 +14,13 @@ for arg in "$@"; do
 done
 places=$(grep -arn -e PLANTED- "$@" | LC_ALL=C awk -F: 'match($0, /^[^:]*:[0-9]+:/) {
     line = substr($0, RLENGTH + 1)
-    if (match(line, /PLANTED-[A-Za-z0-9-]*/)) print $1, $2, RSTART, RSTART + RLENGTH
+    if (match(line, /PLANTED-[A-Za-z0-9-]*/)) {
+        # The real one counts UTF-16 units: one for each character, two for one of four bytes.
+        long = RLENGTH; before = substr(line, 1, RSTART - 1)
+        gsub(/[\200-\277]/, "", before)
+        start = length(before) + gsub(/[\360-\367]/, "", before) + 1
+        print $1, $2, start, start + long
+    }
 }')
 {
     printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"semanticVersion":"2.23.0"}},"results":['

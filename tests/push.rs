@@ -2519,6 +2519,31 @@ fn a_key_that_is_only_a_piece_of_a_longer_text_of_the_base_is_new() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_key_is_compared_whole_with_the_base() -> Fine {
+    let mut project = plain("push-key-whole")?;
+    project.compiled_rules()?;
+    // Both are of one length.
+    let key = "PLANTED-a-made-up-value";
+    let words = "WORDS_AS_LONG_AS_A_KEY_";
+    assert_eq!(key.len(), words.len());
+    let signs = "😀".repeat(key.len() + 1);
+    project.commit("README.md", &format!("{signs}{words} ends\n"))?;
+    project.publish_main()?;
+    let line = format!("{signs}{key} {words} ends\n");
+    project.commit("README.md", &line)?;
+    let refused = ["README.md:1", "test.planted"];
+    has(&project.push("feature")?, false, &refused);
+
+    // A key that the base holds stays old.
+    git(&project.root, &["branch", "-q", "-D", "main"])?;
+    git(&project.root, &["branch", "-q", "-m", "main"])?;
+    project.publish_main()?;
+    project.commit("README.md", &format!("{signs}{line}"))?;
+    has(&project.push("feature")?, true, &["only documents changed"]);
+    Ok(())
+}
+
 /// A project with the block of Hard Eng, and the work on `feature`.
 fn installed(name: &str) -> Result<Project, Box<dyn Error>> {
     let mut project = plain(name)?;
