@@ -656,11 +656,26 @@ module.exports = async (id, other) => {
   await fetch(row(id), { method: 'PATCH' });
   await fetch(other, { method: 'PATCH' });
   await fetch(hook, { method: 'PATCH' });
+  await http.put(`https://hooks.example.com/${row(id)}`);
+  await http.put(`https://example.com/v1/orders/${row(id)}`);
 };
 ";
     let other =
         "const { row } = require('./lib');\nmodule.exports = (id, http) => http.patch(row(id));\n";
     let settings = "const hook = process.env.HOOK;\nmodule.exports = { hook };\nmodule.exports.send = (http) => http.put(hook);\n";
+    let python = "import os
+import requests
+
+
+def main(id):
+    requests.put(os.getenv('HOOK'), timeout=5)
+    requests.put(os.environ.get('HOOK'), timeout=5)
+";
+    // The key has the name of another function, so what it stands for is not known.
+    let keys = "const url = (id) => '/tablesdb/main/tables/posts/rows/' + id;
+const logUrl = (id) => '/tablesdb/main/tables/log/rows/' + id;
+export default { posts: url, url: logUrl };
+";
     let repo = feed(
         "self-not-followed",
         &[
@@ -669,9 +684,19 @@ module.exports = async (id, other) => {
             ("settings.js", settings),
             ("main.js", main),
             ("other.js", other),
+            ("main.py", python),
+            ("keys.js", keys),
+            (
+                "use.js",
+                "import urls from './keys.js';\nexport default (id) => fetch(urls.url(id), { method: 'PATCH' });\n",
+            ),
         ],
     )?;
-    let notes = [("main.js", "PATCH"), ("other.js", "patch")];
+    let notes = [
+        ("main.js", "PATCH"),
+        ("other.js", "patch"),
+        ("use.js", "PATCH"),
+    ];
     let notes = notes.map(|(file, method)| unsure(&format!("functions/a/{file}"), "a", method));
     assert_said(&repo, &[], &notes)
 }
