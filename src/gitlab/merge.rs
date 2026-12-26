@@ -3,7 +3,7 @@ use crate::decide::{self, Config};
 use crate::forms::is_object_id;
 use crate::git;
 use crate::host_write::url_path;
-use crate::merge::{Method, not_merged, passed};
+use crate::merge::{Method, not_merged, passed, stood_in};
 use crate::work::CheckError;
 use serde::Deserialize;
 
@@ -76,11 +76,7 @@ pub fn run(config: &Config, method: Method, host: &Gitlab) -> crate::merge::Land
     let (branch, fast_forward) = landing.may_start(&judged.base).map_err(not_merged)?;
     let request = landing.merged_request()?;
     let told = landing.read_back(&request, &branch, fast_forward)?;
-    let line = if judged.settled.is_read {
-        told
-    } else {
-        format!("{told}. {}", judged.settled.review)
-    };
+    let line = told + &stood_in(&judged.settled);
     Ok((line, judged.head, judged.base))
 }
 

@@ -1,6 +1,7 @@
 //! Which files the build of a folder takes, so that a change of one of them starts a Mac.
 
 use super::{Kind, PACKAGE, PROJECT, Place, Side, below};
+use crate::covered::project_path;
 use crate::dart_jobs;
 use crate::graph::join;
 use crate::work::has_modules_folder;
@@ -82,21 +83,6 @@ pub(super) fn is_other_build(
     read(base) != read(now)
 }
 
-/// The folder that `path` names from `start`, when it stays inside the project.
-fn resolved(start: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = start.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    Some(parts.join("/"))
-}
-
 /// The folders that the manifest of a Swift package names, of its targets and of the packages beside it, and theirs.
 pub(super) fn taken(side: &Side<'_>, folder: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
@@ -109,7 +95,7 @@ pub(super) fn taken(side: &Side<'_>, folder: &str) -> BTreeSet<String> {
         let text = side.text(&manifest);
         let named = text.split("path:").skip(1).filter_map(|rest| {
             let (name, _) = rest.trim_start().strip_prefix('"')?.split_once('"')?;
-            resolved(&folder, name)
+            project_path(&folder, name)
         });
         for name in named {
             if found.insert(name.clone()) {

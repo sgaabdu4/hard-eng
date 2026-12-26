@@ -915,6 +915,7 @@ fn a_control_that_a_fixed_box_cuts_off_is_new() -> Fine {
     );
     let clamped = "<main style='padding:16px'><p style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;width:200px'>one<br>two<br>three<br><a href=/a>four</a></p></main>";
     let parked = "<main style='padding:16px'><div style='height:200px;overflow:hidden;position:relative'><p>order</p><div style='position:absolute;bottom:0;left:0;transform:translateY(100%)'><button>Send</button></div></div></main>";
+    let moved = "<main style='padding:16px'><div style='height:200px;overflow:hidden'><p>order</p><div style='translate:0 200px'><button>Send</button></div></div></main>";
     let ticker = "<main style='padding:16px'><div style='height:100px;overflow:hidden'><div style='animation:up 12s linear infinite'><a href=/a style='display:block;height:44px'>one</a><a href=/b style='display:block;height:44px'>two</a><a href=/c style='display:block;height:44px'>three</a><a href=/d style='display:block;height:44px'>four</a></div></div></main><style>@keyframes up { to { transform: translateY(-50%) } } @media (prefers-reduced-motion: reduce) { div { animation: none !important } }</style>";
     let crop = format!(
         "<main style='padding:16px'><div style='height:60px;overflow:hidden'><a href=/a><img alt=bed width=200 height=120 src=\"{PIXEL}\"></a></div></main>"
@@ -929,6 +930,7 @@ fn a_control_that_a_fixed_box_cuts_off_is_new() -> Fine {
             ("/crop", &crop),
             ("/clamped", clamped),
             ("/parked", parked),
+            ("/moved", moved),
             ("/ticker", ticker),
         ],
     )

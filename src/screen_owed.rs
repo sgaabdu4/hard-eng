@@ -1454,7 +1454,7 @@ pub(crate) fn owed_since(
                 checkout.get_or_init(|| held)
             }
         };
-        let old = held.path().join(git::prefix(&root)?);
+        let old = held.path().to_owned();
         let old_files: Paths = git::files_at(&root, &from, ".")?.into_iter().collect();
         let mut before = pages(framework, app, &old_files);
         before.wide.extend(started_before(&old_files).files);

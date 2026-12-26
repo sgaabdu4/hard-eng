@@ -34,6 +34,7 @@ fn is_idle(dir: &Path) -> io::Result<bool> {
     Ok(true)
 }
 
-fn is_held(guard: &Path) -> bool {
+/// Whether a tool of an ended run still holds its guard file. It only reads.
+pub(super) fn is_held(guard: &Path) -> bool {
     File::open(guard).is_ok_and(|file| file.try_lock().is_err())
 }

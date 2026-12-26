@@ -2,6 +2,7 @@
 
 use super::pin::step;
 use super::{InstallError, failed};
+use crate::covered::project_path;
 use crate::dart_jobs::{self, SECTIONS, is_below, read_manifest};
 use crate::flutter_version::Stated;
 use crate::git::{self, shell_word};
@@ -221,24 +222,9 @@ fn needs_flutter(root: &Path, packages: &BTreeSet<String>, start: &str) -> Resul
             {
                 found |= need.get("sdk").and_then(Value::as_str) == Some("flutter");
                 let path = need.get("path").and_then(Value::as_str);
-                pending.extend(path.and_then(|path| followed(&dir, path)));
+                pending.extend(path.and_then(|path| project_path(&dir, path)));
             }
         }
     }
     Ok(found)
-}
-
-/// The folder that a path of a manifest names, from the project folder. None when it leaves the project.
-fn followed(from: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    Some(parts.join("/"))
 }

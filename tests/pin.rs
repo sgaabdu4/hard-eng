@@ -1186,6 +1186,16 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     }
     project.installed()?;
     assert_eq!(run_of(&project, GET)?, "(cd -- . && flutter pub get)\n");
+    // A path from the root of the machine names no folder of the project.
+    let outside = "name: all\ndependencies:\n  ui:\n    path: /test/ui\n";
+    write(&project.root, "pubspec.yaml", outside)?;
+    project.installed()?;
+    assert_eq!(run_of(&project, GET)?, "(cd -- . && dart pub get)\n");
+    write(
+        &project.root,
+        "pubspec.yaml",
+        "name: all\ndependencies:\n  ui:\n    path: test/ui\n",
+    )?;
     write(&project.root, "test/ui/pubspec.yaml", "name: ui\n")?;
     project.installed()?;
     assert_eq!(run_of(&project, GET)?, "(cd -- . && dart pub get)\n");

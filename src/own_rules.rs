@@ -90,7 +90,7 @@ pub(crate) fn read_of(
         .into_iter()
         .filter(|rule| {
             if DEPLOYS.contains(&rule.as_str()) {
-                return has(&deploy_start::is_deploy_file);
+                return has(&deploy_start::is_pipeline);
             }
             if query_columns::RULES.contains(&rule.as_str()) {
                 return has(&query_columns::is_read);

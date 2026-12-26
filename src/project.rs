@@ -166,7 +166,6 @@ fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>,
     }))
 }
 
-/// `x.y.z` and nothing else, as the archives of an SDK name a stable version.
 /// A name such as `staging` or `qa-2`.
 pub(crate) fn is_environment(name: &str) -> bool {
     name.starts_with(|sign: char| sign.is_ascii_lowercase())
@@ -175,6 +174,7 @@ pub(crate) fn is_environment(name: &str) -> bool {
             .all(|sign| sign.is_ascii_lowercase() || sign.is_ascii_digit() || sign == '-')
 }
 
+/// `x.y.z` and nothing else, as the archives of an SDK name a stable version.
 pub(crate) fn is_release(text: &str) -> bool {
     let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     text.split('.').count() == 3 && text.split('.').all(is_number)

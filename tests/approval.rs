@@ -242,6 +242,8 @@ fn a_record_that_is_no_question_is_refused_and_the_printed_record_works() -> Tes
         (with(act(), "question", &json!("a\u{1b}[2Jb")), "not seen"),
         (with(act(), "question", &json!("a\u{202e}b")), "not seen"),
         (with(act(), "question", &json!("a\u{3164}b")), "not seen"),
+        (with(act(), "question", &json!("a\u{e0041}b")), "not seen"),
+        (with(act(), "question", &json!("a\u{34f}b")), "not seen"),
         (with(act(), "scope", &json!("This task")), "each later task"),
         (
             with(act(), "scope", &json!("this branch")),

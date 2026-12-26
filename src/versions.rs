@@ -101,12 +101,12 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
     }
 }
 
-/// The second in Unix time. A test gives its own.
 /// One sentence for the start of a session, when this project fell behind Hard Eng itself.
 pub(crate) fn start_line(root: &Path) -> Option<String> {
     program::start_line(root)
 }
 
+/// The second in Unix time. A test gives its own.
 fn now() -> Result<u64, String> {
     #[cfg(debug_assertions)]
     if let Ok(given) = std::env::var("HARD_ENG_TEST_NOW") {

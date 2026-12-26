@@ -15,7 +15,7 @@ const ON_PURPOSE: [&str; 3] = ["workflow_dispatch", "schedule", "release"];
 const REQUESTS: [&str; 2] = ["pull_request", "pull_request_target"];
 const STATUS: [&str; 4] = ["success", "always", "failure", "cancelled"];
 /// The host allows ten levels of called workflows.
-const DEEPEST_CALL: usize = 10;
+pub(super) const DEEPEST_CALL: usize = 10;
 
 pub(super) struct Run<'a> {
     pub(super) event: &'a str,
@@ -965,7 +965,8 @@ fn goes(
                     default: &default,
                 };
                 let held = &mut together::Held::new();
-                let places = together::places(workflow, text, &run, &Inputs::new(), calls, held);
+                let places =
+                    together::places(workflow, text, &run, &Inputs::new(), calls, (held, 0));
                 for place in places {
                     for (name, _) in shared(&[Value::Text(place.name)]) {
                         found.push(Goes {

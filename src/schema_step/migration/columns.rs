@@ -4,7 +4,7 @@ use super::{Added, Dialect, Tables, is_computed};
 use sqlparser::ast::{
     CharacterLength, ColumnOption, DataType, ExactNumberInfo, Expr, TimezoneInfo, Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A table and a column.
 pub(super) type Key = (String, String);
@@ -239,6 +239,7 @@ impl Tables {
 
     pub(super) fn move_table(&mut self, from: &str, to: &str) {
         let renamed = |key: &Key| (key.0 == from).then(|| (to.to_owned(), key.1.clone()));
+        self.loosened = moved(&self.loosened, renamed);
         rekey(&mut self.added, renamed);
         rekey(&mut self.shapes, renamed);
         rekey(&mut self.before, renamed);
@@ -246,10 +247,17 @@ impl Tables {
 
     pub(super) fn move_column(&mut self, key: &Key, to: &str) {
         let renamed = |one: &Key| (one == key).then(|| (key.0.clone(), to.to_owned()));
+        self.loosened = moved(&self.loosened, renamed);
         rekey(&mut self.added, renamed);
         rekey(&mut self.shapes, renamed);
         rekey(&mut self.before, renamed);
     }
+}
+
+fn moved(keys: &BTreeSet<Key>, renamed: impl Fn(&Key) -> Option<Key>) -> BTreeSet<Key> {
+    let each = keys.iter();
+    each.map(|key| renamed(key).unwrap_or_else(|| key.clone()))
+        .collect()
 }
 
 fn rekey<T>(map: &mut BTreeMap<Key, T>, renamed: impl Fn(&Key) -> Option<Key>) {

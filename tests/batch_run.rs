@@ -1001,7 +1001,7 @@ fn a_project_in_a_folder_of_the_repository_is_judged_too() -> Tested {
 fn wrong_words_print_the_usage_of_batch_and_ask_the_host_nothing() -> Tested {
     let fake = start("", &[])?;
     let two = ["--repo", REPO, "--pr", "7", "--pr", "8"];
-    let rows: [(&[&str], &str); 9] = [
+    let rows: [(&[&str], &str); 10] = [
         (&[], "--repo must be <owner>/<name>"),
         (&["--repo", REPO], "a batch needs two or more --pr"),
         (
@@ -1022,6 +1022,10 @@ fn wrong_words_print_the_usage_of_batch_and_ask_the_host_nothing() -> Tested {
             "--repo must be <owner>/<name>",
         ),
         (&["--root"], "--root has no value"),
+        (
+            &["--root", "--repo", REPO, "--pr", "7", "--pr", "8"],
+            "--root has no value",
+        ),
         (&["--wait", "5"], "--wait is not a flag of batch"),
     ];
     let twice = [&two[..], &["--repo", REPO]].concat();

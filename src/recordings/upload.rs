@@ -164,9 +164,12 @@ impl Value {
     }
 }
 
+const DEEPEST: usize = 60;
+
 struct Reader<'a> {
     tokens: Vec<Token>,
     at: usize,
+    depth: usize,
     state: &'a Failed<'a>,
 }
 
@@ -224,7 +227,19 @@ impl Reader<'_> {
         value
     }
 
+    /// Below `DEEPEST` nothing more is read, and the answer is not known.
     fn one(&mut self) -> Value {
+        if self.depth == DEEPEST {
+            self.at = self.tokens.len();
+            return Value::Truth(None);
+        }
+        self.depth += 1;
+        let value = self.inner();
+        self.depth -= 1;
+        value
+    }
+
+    fn inner(&mut self) -> Value {
         if self.eat("!") {
             return Value::Truth(self.one().truth().map(|truth| !truth));
         }
@@ -295,6 +310,7 @@ pub(super) fn runs(condition: Option<&str>, state: &Failed<'_>) -> Option<bool> 
     let mut reader = Reader {
         tokens,
         at: 0,
+        depth: 0,
         state,
     };
     let truth = reader.either().truth();

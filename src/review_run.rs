@@ -10,6 +10,7 @@ use stored::{Elsewhere, Held};
 pub(crate) use written::between as written_by_install;
 use written::{without, written};
 
+use crate::approval::shows_nothing;
 use crate::blocked_write;
 use crate::find_first;
 use crate::forms;
@@ -32,7 +33,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::io;
 use std::num::NonZeroU32;
-use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -1078,42 +1078,11 @@ fn line(out: &mut String, text: &str) {
     out.push('\n');
 }
 
-/// Default_Ignorable_Code_Point and the general category Cf of Unicode 17.0.0
-/// (DerivedCoreProperties.txt, DerivedGeneralCategory.txt), with U+2028 and U+2029.
-const SHOWS_NOTHING: [RangeInclusive<char>; 25] = [
-    '\u{ad}'..='\u{ad}',
-    '\u{34f}'..='\u{34f}',
-    '\u{600}'..='\u{605}',
-    '\u{61c}'..='\u{61c}',
-    '\u{6dd}'..='\u{6dd}',
-    '\u{70f}'..='\u{70f}',
-    '\u{890}'..='\u{891}',
-    '\u{8e2}'..='\u{8e2}',
-    '\u{115f}'..='\u{1160}',
-    '\u{17b4}'..='\u{17b5}',
-    '\u{180b}'..='\u{180f}',
-    '\u{200b}'..='\u{200f}',
-    '\u{2028}'..='\u{202e}',
-    '\u{2060}'..='\u{206f}',
-    '\u{3164}'..='\u{3164}',
-    '\u{fe00}'..='\u{fe0f}',
-    '\u{feff}'..='\u{feff}',
-    '\u{ffa0}'..='\u{ffa0}',
-    '\u{fff0}'..='\u{fffb}',
-    '\u{110bd}'..='\u{110bd}',
-    '\u{110cd}'..='\u{110cd}',
-    '\u{13430}'..='\u{1343f}',
-    '\u{1bca0}'..='\u{1bca3}',
-    '\u{1d173}'..='\u{1d17a}',
-    '\u{e0000}'..='\u{e0fff}',
-];
-
 /// Characters that a terminal acts on or hides are written as an escape.
 fn data(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
-        let hidden = SHOWS_NOTHING.iter().any(|range| range.contains(&c));
-        if hidden || (c.is_control() && c != '\t') {
+        if shows_nothing(c) || (c.is_control() && c != '\t') {
             out.extend(c.escape_default());
         } else {
             out.push(c);

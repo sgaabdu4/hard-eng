@@ -216,6 +216,11 @@ fn a_python_test_that_fails_or_cannot_be_read_is_a_finding_at_its_place() -> Tes
             "No module named 'nothing_like_this'",
         ],
     );
+    // No result counts beside a link that points at nothing, and the findings are told all the same.
+    std::os::unix::fs::symlink("nowhere", repo.root.join("lost"))?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["test_money.py:4 test-failed", "digest-refused"]);
+    assert!(!said.contains("found nothing"), "{said}");
     Ok(())
 }
 

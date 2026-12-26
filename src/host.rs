@@ -612,7 +612,11 @@ impl Host {
 
     fn page<T: DeserializeOwned>(&self, path: &str) -> Result<(T, Next), HostError> {
         let url = format!("{}{path}", self.api);
-        match self.fetch(&url, path.to_owned(), Side::Api) {
+        Self::read(path, self.fetch(&url, path.to_owned(), Side::Api))
+    }
+
+    fn read<T: DeserializeOwned>(path: &str, answer: Answer) -> Result<(T, Next), HostError> {
+        match answer {
             Answer::Failed(word) => Err(HostError(format!(
                 "GET {path}: no whole answer was read ({word})."
             ))),
@@ -779,10 +783,11 @@ impl Host {
         }
         let path = format!("/repos/{repo}/git/ref/tags/{tag}");
         let url = format!("{}{path}", self.api);
-        if let Answer::Reply { status: 404, .. } = self.fetch(&url, path.clone(), Side::Api) {
+        let answer = self.fetch(&url, path.clone(), Side::Api);
+        if matches!(answer, Answer::Reply { status: 404, .. }) {
             return Ok(None);
         }
-        let mut target = self.json::<Tag>(&path)?.object;
+        let mut target = Self::read::<Tag>(&path, answer)?.0.object;
         if target.kind == "tag" {
             let path = format!("/repos/{repo}/git/tags/{}", target.sha);
             target = self.json::<Tag>(&path)?.object;

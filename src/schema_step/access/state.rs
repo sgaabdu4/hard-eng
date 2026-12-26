@@ -315,8 +315,6 @@ impl State {
             "CHECK",
             "FOREIGN",
             "EXCLUDE",
-            "KEY",
-            "INDEX",
         ]
         .contains(&code.word(part.start).as_str());
         if let (Some(columns), false) = (columns, is_constraint) {

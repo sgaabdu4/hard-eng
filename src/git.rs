@@ -1126,6 +1126,7 @@ pub(crate) fn paths_with(root: &Path, text: &str) -> Result<Vec<String>, GitErro
         "-l",
         "-z",
         "--no-color",
+        "--no-full-name",
         "--fixed-strings",
         "-e",
         text,
@@ -3425,16 +3426,6 @@ impl Passed {
     }
 }
 
-/// The objects of the files under `root`.
-fn objects(root: &Path, commit: &str) -> Result<BTreeMap<String, String>, GitError> {
-    let out = git(root, &["ls-tree", "-r", "-z", commit], None)?;
-    let object = |row: &String| {
-        let (meta, path) = row.split_once('\t')?;
-        Some((path.to_owned(), meta.rsplit(' ').next()?.to_owned()))
-    };
-    Ok(split_nul(&out)?.iter().filter_map(object).collect())
-}
-
 /// Branches that several people build on, by their usual names.
 const SHARED: [&str; 11] = [
     "dev",
@@ -3534,7 +3525,7 @@ pub(crate) fn passed(root: &Path, base: &str, has_commits: bool) -> Result<Vec<P
     }
     if !found.is_empty() {
         // What the base holds is sent already, also under another name.
-        let base = objects(root, base)?;
+        let base = blob_ids(root, base)?;
         let sent: BTreeSet<&str> = base.values().map(String::as_str).collect();
         found.retain(|one| !sent.contains(one.after.as_str()));
     }
@@ -3560,7 +3551,7 @@ fn only_staged(root: &Path) -> Result<Vec<Passed>, GitError> {
         .map(|(entry, after)| Passed {
             path: entry.path,
             commit: STAGED.to_owned(),
-            before: vec![entry.src_sha],
+            before: files_of(&[&entry.src_mode], &[&entry.src_sha]),
             after,
         })
         .collect())
@@ -3599,7 +3590,7 @@ fn of_commits(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
         return Ok(found);
     }
     let prefix = prefix(root)?;
-    let head = objects(root, "HEAD")?;
+    let head = blob_ids(root, "HEAD")?;
     let edited: BTreeSet<String> = raw_entries(root, "HEAD")?
         .into_iter()
         .map(|entry| entry.path)
@@ -3614,6 +3605,14 @@ fn of_commits(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
         !is_here && seen.insert((one.path.clone(), one.after.clone()))
     });
     Ok(found)
+}
+
+/// The objects that are files. That of a submodule is a commit of another repository.
+fn files_of(modes: &[&str], objects: &[&str]) -> Vec<String> {
+    let each = modes.iter().zip(objects);
+    each.filter(|(mode, _)| **mode != GITLINK)
+        .map(|(_, id)| (*id).to_owned())
+        .collect()
 }
 
 /// A row starts with one colon for each parent, then has the modes and the objects of the parents,
@@ -3643,7 +3642,7 @@ fn passed_rows(words: &[String]) -> Result<Vec<Passed>, GitError> {
             found.push(Passed {
                 path: path.to_owned(),
                 commit: commit.to_owned(),
-                before: before.iter().map(|&id| id.to_owned()).collect(),
+                before: files_of(modes, before),
                 after: (*after).to_owned(),
             });
         }
@@ -3672,7 +3671,7 @@ pub(crate) fn earlier(
     if passed.is_empty() {
         return Ok(Vec::new());
     }
-    let old = objects(root, base)?;
+    let old = blob_ids(root, base)?;
     // The folder can hold a file that Git ignores now, and nobody reads that one.
     let read: BTreeSet<&str> = changes
         .iter()
@@ -4433,4 +4432,18 @@ impl Drop for DetachedCheckout {
         }
         let _ = fs::remove_dir_all(&self.path);
     }
+}
+
+#[test]
+fn a_setting_of_git_does_not_change_the_paths_that_hold_a_text()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = crate::work::TempFolder::create("git-full-name")?;
+    let top = folder.path();
+    fs::create_dir_all(top.join("app"))?;
+    fs::write(top.join("app/a.ts"), "a word\n")?;
+    let made = Command::new("git").args(["init", "-q"]).arg(top).status()?;
+    assert!(made.success());
+    git(top, &["config", "grep.fullName", "true"], None)?;
+    assert_eq!(paths_with(&top.join("app"), "a word")?, ["a.ts"]);
+    Ok(())
 }
