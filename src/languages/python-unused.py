@@ -97,7 +97,8 @@ def scan(paths):
 
 def main():
     asked = json.loads(Path(sys.argv[3]).read_text(encoding="utf-8"))
-    tests = set(asked["tests"])
+    named_tests = set(asked["named_tests"])
+    tests = named_tests | set(asked["helps"])
     trees, unread = {}, []
     for path in asked["files"]:
         try:
@@ -188,7 +189,8 @@ def main():
                 lines[path].append((node.lineno, node.lineno, node.attr))
             if not isinstance(node, (*FUNCTIONS, ast.ClassDef)):
                 continue
-            is_handed = is_handed_over(node) or is_setter(node)
+            is_case = "Test" in node.name or node.name.startswith("test_")
+            is_handed = is_handed_over(node) or is_setter(node) or (is_case and path in named_tests)
             if is_handed:
                 lines[path].append((node.lineno, node.lineno, node.name))
             if isinstance(node, FUNCTIONS):

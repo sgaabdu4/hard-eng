@@ -131,25 +131,47 @@ fn of_sections(
     Ok(settings.get(section, name))
 }
 
-/// The folders and files in which the settings of pytest say that the tests are.
-pub(super) fn test_paths(root: &Path, folder: &str) -> Option<Vec<String>> {
+/// The words of one setting of pytest.
+fn test_setting(root: &Path, folder: &str, name: &str) -> Option<Vec<String>> {
     let table = manifest(root, folder).ok().flatten().unwrap_or_default();
-    let named = at(&table, &["tool", "pytest", "ini_options", "testpaths"])
-        .or_else(|| at(&table, &["tool", "pytest", "testpaths"]));
+    let named = at(&table, &["tool", "pytest", "ini_options", name])
+        .or_else(|| at(&table, &["tool", "pytest", name]));
     if let Some(list) = named.and_then(toml::Value::as_array) {
-        let paths = list.iter().filter_map(toml::Value::as_str);
-        return Some(paths.map(str::to_owned).collect());
+        let words = list.iter().filter_map(toml::Value::as_str);
+        return Some(words.map(str::to_owned).collect());
     }
     let text = named.and_then(toml::Value::as_str).map(str::to_owned);
     let text = text.or_else(|| {
         TEST_SETTINGS.iter().find_map(|(file, section)| {
             let file = crate::graph::join(folder, file);
-            of_sections(root, &file, (section, "testpaths"))
-                .ok()
-                .flatten()
+            of_sections(root, &file, (section, name)).ok().flatten()
         })
     });
     Some(text?.split_whitespace().map(str::to_owned).collect())
+}
+
+/// The folders and files in which the settings of pytest say that the tests are.
+pub(super) fn test_paths(root: &Path, folder: &str) -> Option<Vec<String>> {
+    test_setting(root, folder, "testpaths")
+}
+
+/// The names that the nearest settings of pytest give to test files, and where these are.
+#[derive(Default)]
+pub(super) struct OwnTests {
+    pub(super) names: Vec<String>,
+    pub(super) folder: String,
+    pub(super) places: Vec<String>,
+}
+
+pub(super) fn own_tests(root: &Path, folder: &str) -> OwnTests {
+    let mut found = above(folder).filter_map(|one| {
+        Some(OwnTests {
+            names: test_setting(root, one, "python_files")?,
+            folder: one.to_owned(),
+            places: test_paths(root, one).unwrap_or_default(),
+        })
+    });
+    found.next().unwrap_or_default()
 }
 
 fn of_older_manifest(root: &Path, folder: &str) -> Result<Option<String>, String> {

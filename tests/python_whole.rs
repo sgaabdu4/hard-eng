@@ -87,6 +87,16 @@ fn a_function_that_nothing_calls_is_stopped_and_one_that_is_called_is_not() -> T
     passes(&repo)
 }
 
+/// #1967
+#[test]
+fn a_test_file_with_a_name_of_the_projects_own_is_used() -> Tested {
+    let settings = "[pytest]\npython_files = test_*.py spec_*.py\n";
+    let repo = shop("whole-own-names", &[("pytest.ini", settings)])?;
+    let test = "def test_more() -> None:\n    assert 2 + 2 == 4\n";
+    write(&repo.root, "spec_more.py", test)?;
+    passes(&repo)
+}
+
 #[test]
 fn the_last_call_that_goes_leaves_a_function_that_the_change_did_not_touch() -> Tested {
     let more = "\"\"\"Tells the price.\"\"\"\n\n\ndef price() -> int:\n    \"\"\"Give the price.\"\"\"\n    return 1\n\n\ndef old() -> int:\n    \"\"\"Give the old one.\"\"\"\n    return 2\n";
