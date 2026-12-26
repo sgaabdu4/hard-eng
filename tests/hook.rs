@@ -145,7 +145,10 @@ impl Session {
         let reply = self.turn_end()?;
         let reason = reply["reason"].as_str().unwrap_or_default().to_owned();
         assert_eq!(reply, json!({ "decision": "block", "reason": reason }));
-        Ok(reason)
+        let findings = reason
+            .strip_suffix(WHOLE_ANSWER)
+            .ok_or_else(|| reason.clone())?;
+        Ok(findings.to_owned())
     }
 
     fn told(&self) -> Result<String, Box<dyn Error>> {
@@ -162,6 +165,9 @@ impl Session {
         fs::read_dir(self.data.join("hard-eng/turn-ends")).map_or(0, Iterator::count)
     }
 }
+
+/// The end of each block, so that the last message keeps the answer and its questions.
+const WHOLE_ANSWER: &str = "\nThe person reads only your last message. After the repair, give your whole answer again, with each open question.";
 
 fn name_the_base(root: &Path) -> Tested {
     git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
