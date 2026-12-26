@@ -386,7 +386,10 @@ fn asked_by(header: &str) -> Option<&str> {
         "x-http-method",
         "x-method-override",
     ];
-    names.contains(&&*name).then(|| value.trim())
+    let methods = ["DELETE", "PUT", "PATCH", "POST"];
+    let value = value.trim();
+    let is_open = name.contains(RUN_TIME) && methods.contains(&&*value.to_ascii_uppercase());
+    (names.contains(&&*name) || is_open).then_some(value)
 }
 
 fn api(
@@ -460,13 +463,19 @@ fn write(
     if path.is_all_run_time() {
         return Some(Refusal::Hidden("the path of this write to the host"));
     }
-    let deploys = matches!(parts, [.., "deployments"]) && program == "gh";
-    if deploys || matches!(parts, [.., "actions", "workflows", _, "dispatches"]) {
-        let all = fields.iter().chain(given).map(|word| &*word.text);
-        let mut all: Vec<&str> = all.collect();
-        if deploys && !all.iter().any(|text| text.contains("environment")) {
-            all.push("environment=production");
+    if plain_write::is_new_deployment(program, parts) {
+        let all = fields.iter().chain(given).copied();
+        let all: Vec<&Word> = all.filter(|word| word.text != "-").collect();
+        let (branch, place) = plain_write::deployment(plain_write::fields(&all, ""));
+        let place = format!("environment={place}");
+        let refusal = start_refusal("", &branch, &[&place], base);
+        if refusal.is_some() {
+            return refusal;
         }
+    }
+    if let [.., "actions", "workflows", _, "dispatches"] = parts {
+        let all = fields.iter().chain(given).map(|word| &*word.text);
+        let all: Vec<&str> = all.collect();
         let body = given
             .iter()
             .find_map(|word| serde_json::from_str::<serde_json::Value>(&word.text).ok());
@@ -474,8 +483,7 @@ fn write(
             .iter()
             .find_map(|text| text.strip_prefix("ref=").map(str::to_owned))
             .or_else(|| Some(body?.get("ref")?.as_str()?.to_owned()))?;
-        let workflow = parts.get(parts.len() - 2).filter(|_| !deploys);
-        let workflow = workflow.copied().unwrap_or_default();
+        let workflow = parts.get(parts.len() - 2).copied().unwrap_or_default();
         return start_refusal(workflow, &branch, &all, base);
     }
     if let [.., "rename"] = parts
