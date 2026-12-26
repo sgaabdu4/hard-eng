@@ -17,7 +17,7 @@ pub(super) struct Write {
     pub(super) action: Action,
     /// `None` for a call that does not show its target.
     pub(super) ids: Option<Ids>,
-    /// The project names several tables, and this is one that the call can write.
+    /// It is not known that the call writes this: the project names several tables, or the address comes from code that was not followed.
     pub(super) is_guess: bool,
 }
 
@@ -230,6 +230,7 @@ pub(super) fn read(files: &BTreeMap<String, String>) -> (Vec<Write>, Vec<String>
     for (path, tree) in &trees {
         let mut is_partial = false;
         let mut found = Names::new(path);
+        found.holds_address = web::holds_address(&tree.root().text());
         for node in tree.root().dfs() {
             is_partial |= node.is_error() || node.is_missing();
             found.add(&node);

@@ -120,8 +120,15 @@ fn address(text: &str) -> Option<Ids> {
     None
 }
 
+pub(super) fn holds_address(text: &str) -> bool {
+    let has = |all: [&str; 2]| all.iter().any(|one| text.contains(one));
+    has(["/tablesdb/", "/databases/"]) && has(["/tables/", "/collections/"])
+}
+
 /// Builds the text of an address from the code, with a gap for each part that it does not tell.
 struct Builder {
+    /// A part comes from an import that leads to nothing here.
+    is_lost: Cell<bool>,
     left: Cell<usize>,
 }
 
@@ -135,6 +142,10 @@ impl Builder {
         let node = &bare(node.clone());
         if let Some(value) = names.value(node) {
             return value;
+        }
+        let callee = parts(node).into_iter().next().filter(|_| is_call(node));
+        if names.is_lost(callee.as_ref().unwrap_or(node)) {
+            self.is_lost.set(true);
         }
         let from = |name: &str| {
             let steps = steps.checked_sub(1)?;
@@ -182,11 +193,11 @@ impl Builder {
         if words.is_empty() {
             return from(&name);
         }
-        let is_kept = KEEPS.contains(&&*name);
-        words
-            .first()
-            .filter(|_| is_kept)
-            .map(|owner| self.text(owner, names, steps))
+        if KEEPS.contains(&&*name) {
+            return Some(self.text(words.first()?, names, steps));
+        }
+        // A function of another file, called by the name of that file.
+        from(&callee.text())
     }
 
     /// A text with its inner expressions, without its marks.
@@ -279,16 +290,23 @@ pub(super) fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> 
         .find(|part| matches!(part.kind().as_ref(), "arguments" | "argument_list"))?;
     let (method, action) = method(call, &arguments)?;
     let builder = Builder {
+        is_lost: Cell::new(false),
         left: Cell::new(MOST),
     };
-    let address = address(&builder.text(&place(&arguments)?, *names, STEPS))?;
+    let address = address(&builder.text(&place(&arguments)?, *names, STEPS));
+    // Without the address of a row in the code, the request most likely goes to another service.
+    let is_guess = address.is_none();
+    let can_be_row = builder.is_lost.get() && names.all.iter().any(|one| one.holds_address);
+    if is_guess && !can_be_row {
+        return None;
+    }
     Some(Write {
         file: file.to_owned(),
         line: u32::try_from(call.start_pos().line() + 1).unwrap_or(u32::MAX),
         method,
         kind: Kind::Database,
         action,
-        ids: Some(address),
-        is_guess: false,
+        ids: address,
+        is_guess,
     })
 }

@@ -255,7 +255,7 @@ fn told(writes: Vec<code::Write>, function: &Function) -> Vec<code::Write> {
             all.push(write);
             continue;
         }
-        let is_guess = named.len() > 1;
+        let is_guess = write.is_guess || named.len() > 1;
         all.extend(named.into_iter().map(|ids| code::Write {
             is_guess,
             file: write.file.clone(),
@@ -557,16 +557,16 @@ impl Before {
         reader::find(all.iter().map(String::as_str), state, functions)
     }
 
-    /// Whether the code of a function went from one file to the other, and is not that of a new function.
-    fn is_moved(&self, old: &Found, one: &Found) -> Result<bool, CheckError> {
-        if self.root.join(&old.file).exists() {
+    /// Whether the code went from one file to the other, and is not that of a new function. The third: both have one function.
+    fn is_moved(&self, (old, one, is_known): &(String, String, bool)) -> Result<bool, CheckError> {
+        if self.root.join(old).exists() {
             return Ok(false);
         }
-        if !one.function.is_empty() && one.function == old.function {
+        if *is_known {
             return Ok(true);
         }
-        let before = self.read(&old.file)?.unwrap_or_default();
-        let after = self.head(&one.file).unwrap_or_default();
+        let before = self.read(old)?.unwrap_or_default();
+        let after = self.head(one).unwrap_or_default();
         let known: BTreeSet<&str> = before.lines().map(str::trim).collect();
         let lines = after.lines().map(str::trim).filter(|line| line.len() > 3);
         let (same, other): (Vec<&str>, Vec<&str>) = lines.partition(|line| known.contains(line));
@@ -579,6 +579,7 @@ impl Before {
         mut was: Weighed,
         fresh: &Fresh,
     ) -> Result<Weighed, CheckError> {
+        let mut moved: BTreeMap<(String, String, bool), bool> = BTreeMap::new();
         for one in std::mem::take(&mut now.new) {
             // A file that moved keeps its old places, and all of its lines count as added.
             let mut found = None;
@@ -588,7 +589,17 @@ impl Before {
                 let is_old = if one.file == old.file {
                     is_same && !fresh.has(&one.file, one.line)
                 } else {
-                    is_same && self.is_moved(old, &one)?
+                    let is_known = !one.function.is_empty() && one.function == old.function;
+                    let pair = (old.file.clone(), one.file.clone(), is_known);
+                    is_same
+                        && match moved.get(&pair) {
+                            Some(known) => *known,
+                            None => {
+                                let is_moved = self.is_moved(&pair)?;
+                                moved.insert(pair, is_moved);
+                                is_moved
+                            }
+                        }
                 };
                 if is_old {
                     found = Some(at);

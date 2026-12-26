@@ -46,6 +46,8 @@ pub(super) struct Names<'a> {
     path: &'a str,
     /// The files whose names this one hands on as its own.
     handed: Vec<String>,
+    /// Its text holds the address of a row.
+    pub(super) holds_address: bool,
     bound: BTreeMap<String, Vec<Binding<'a>>>,
     at: Option<Node<'a>>,
 }
@@ -72,6 +74,7 @@ impl<'a> Names<'a> {
         Names {
             path,
             handed: Vec::new(),
+            holds_address: false,
             bound: BTreeMap::new(),
             at: None,
         }
@@ -295,6 +298,17 @@ impl<'n, 'a> Seen<'n, 'a> {
         }
     }
 
+    /// Whether the name, or the field of a name, comes from an import that leads to nothing here.
+    pub(super) fn is_lost(&self, node: &Node<'a>) -> bool {
+        let Some(name) = dotted(node) else {
+            return false;
+        };
+        let at = node.range().start;
+        let owner = name.split('.').next().unwrap_or(&name);
+        let owners = self.own.inner(owner, at);
+        owners.iter().any(|one| one.import.is_some()) && self.bindings(&name, at).is_empty()
+    }
+
     pub(super) fn is_same_file(&self, other: &Seen<'_, '_>) -> bool {
         self.own.path == other.own.path
     }
@@ -443,10 +457,16 @@ fn bound<'a>(node: &Node<'a>, names: &mut Names<'a>) {
         "import_statement" | "import_from_statement" => imported(node, names),
         // `export { LOG } from './ids.js'` and `export * from './ids.js'`
         "export_statement" => {
-            let Some(file) = node.field("source").and_then(|it| literal(&it)) else {
+            let source = node.field("source").and_then(|it| literal(&it));
+            let Some(file) = source.map(|it| names.target(&it)) else {
+                // `export { local as LOG }`: this file gives the name, and what it holds is not followed.
+                for part in node.dfs().filter(|part| part.kind() == "export_specifier") {
+                    if let Some(name) = part.field("alias") {
+                        names.bind(name.text(), None, None);
+                    }
+                }
                 return;
             };
-            let file = names.target(&file);
             let is_all = node.children().any(|word| word.kind() == "*");
             for part in node.dfs().filter(|part| part.kind() == "export_specifier") {
                 if let Some(there) = part.field("name") {
