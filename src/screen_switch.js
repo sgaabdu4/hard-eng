@@ -1,6 +1,17 @@
 (tools) => {
-  const { above, blame, box, isClear, isMovingNow, isShown, judgeWidth, least, screen, CONTROLS } =
-    tools;
+  const {
+    above,
+    blame,
+    box,
+    isClear,
+    isMovingNow,
+    isShown,
+    isOnScreen,
+    judgeWidth,
+    least,
+    screen,
+    CONTROLS,
+  } = tools;
   /** The switch in the header or the menu bar that a step presses. One that opens a part is none. */
   const switchAt = (target) => {
     const label = target?.closest("label");
@@ -27,11 +38,14 @@
       size: box(bar),
     };
   };
-  /** Each shown element of the bar that a person can use or read, and its place. */
+  /** Each element of the bar that a person can see and use or read, and its place. A folded menu cuts its own off. */
   const partsOf = (bar) =>
     new Map(
       [...bar.querySelectorAll("*")]
-        .filter((one) => (one.matches(CONTROLS) || hasWords(one)) && isShown(one))
+        .filter(
+          (one) =>
+            (one.matches(CONTROLS) || hasWords(one)) && isShown(one) && isOnScreen(box(one), one),
+        )
         .map((one) => [one, box(one)]),
     );
   const hasWords = (element) =>
@@ -44,7 +58,7 @@
   /** Another language has words of another length, and may turn the page around. */
   const tongue = () => {
     const root = document.documentElement;
-    return `${root.lang} ${getComputedStyle(root).direction}`;
+    return `${root.lang} ${getComputedStyle(document.body).direction}`;
   };
   /** How far the boxes around the element are scrolled sideways. */
   const rolled = (element) => {
