@@ -868,6 +868,8 @@ fn the_first_check_starts_its_jobs_before_it_has_read_the_installed_files() -> F
     let large = fs::File::create(repo.root.join("node_modules/large.bin"))?;
     large.set_len(3_200 << 20)?;
     repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    // A file that is new just now is read before the jobs start, and this one stands for an older install.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
     let run = || {
         Ok::<_, Box<dyn Error>>(said(
             &repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?,
@@ -1391,10 +1393,11 @@ fn a_settled_repeat_opens_each_settings_file_one_time_for_each_reader() -> Fine 
         "packages/app-one/base.json",
         "node_modules/dep/tsconfig.json",
     ];
+    // A few files that are new at the first run are read again at each one, so the first run waits until none is.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
     for host in ["check", "verify"] {
         repo.run(host)?;
     }
-    std::thread::sleep(std::time::Duration::from_millis(2100));
     for host in ["check", "verify"] {
         repo.run(host)?;
     }
