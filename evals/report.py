@@ -140,12 +140,20 @@ def verdict(tasks: list, records: list[dict], base: str, candidate: str, reps: i
     if worse:
         return "not better", worse
     cut_old, cut_new = (_at_least([one for one in everything if one["arm"] == arm]) for arm in (base, candidate))
-    if cut_new:
-        return "not decided", [f"the time limit ended {_runs(cut_new)} of {candidate}, so its tokens are only a lower bound"]
+    cut = [
+        f"{_runs(count)} of {arm}"
+        for arm, count in ((base, cut_old), (candidate, cut_new))
+        if count
+    ]
+    if cut:
+        return "not decided", [
+            f"the time limit ended {' and '.join(cut)}, so the tokens are only a lower bound and the noise is not known"
+        ]
     if fall <= noise:
         return "not decided", [f"tokens fall by {fall:,.0f}, which is not more than the noise of {noise:,.0f}"]
-    more = [f"the time limit ended {_runs(cut_old)} of {base}: the tokens of its answers count, so it used at least as many"] if cut_old else []
-    return "accepted", [f"tokens fall by {fall:,.0f} with a noise of {noise:,.0f}; no catch is lost and wrong stops do not rise", *more]
+    return "accepted", [
+        f"tokens fall by {fall:,.0f} with a noise of {noise:,.0f}; no catch is lost and wrong stops do not rise"
+    ]
 
 
 def _attempts(tasks: list, arm: str, reps: int, book: Book) -> list[str]:
