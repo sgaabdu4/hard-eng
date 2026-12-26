@@ -575,13 +575,13 @@
     const isHeld = [root, document.body].some((element) => style(element).overflowY === "hidden");
     if (extra < 1 || extra > 64 || isHeld) return;
     // A page of its own height can end below the fold by its end padding. The fault is a box of the screen's height with more above or below it.
-    // A sticky side bar of that height stands next to the content and pushes nothing down.
+    // A sticky side bar of that height pushes nothing down when the content beside it ends lower.
     const isScreenHigh = (element) => {
       const { height } = box(element);
       if (height < innerHeight - 0.5 || element.scrollHeight > element.clientHeight + 1)
         return false;
       const own = style(element);
-      if (own.position === "sticky") return false;
+      if (own.position === "sticky" && box(element).bottom + scrollY < root.scrollHeight - 0.5) return false;
       const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"];
       const inner =
         own.boxSizing === "border-box"

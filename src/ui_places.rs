@@ -44,8 +44,12 @@ const SETTINGS: [&str; 2] = ["tailwind.config.*", "*/tailwind.config.*"];
 const COLOURS: &str = "ui-typed-values";
 const LOADING: &str = "ui-loading-states";
 const STYLING: &str = "ui-screen-styling";
-/// Words in the name of a part that shows that something loads.
-const WAITING: [&str; 4] = ["Spin", "Load", "Progress", "Skeleton"];
+/// Words in the name of a part that shows that something loads. A skeleton needs no leave.
+const WAITING: [&str; 3] = ["Spin", "Load", "Progress"];
+/// The first words of the point of the design that says what a screen shows while it waits.
+const WAITING_POINT: [&str; 2] = ["Loading", "Waiting"];
+/// Words that turn a sentence about a part into a ban.
+const BANS: [&str; 7] = ["never", "not", "no", "avoid", "without", "don't", "instead"];
 
 /// The screen folders of a project, without the files that only a finding needs.
 #[derive(Default)]
@@ -260,7 +264,7 @@ impl Beyond {
         Ok(found)
     }
 
-    /// The parts for waiting that the design of the project names, such as `SpinnerStatus`.
+    /// The parts that the point about waiting in the design of the project names, such as `SpinnerStatus`.
     pub(crate) fn agreed(&self) -> Result<&BTreeSet<String>, CheckError> {
         if let Some(known) = self.agreed.get() {
             return Ok(known);
@@ -268,15 +272,20 @@ impl Beyond {
         let mut names = BTreeSet::new();
         for file in git::files_now_holding(&self.root, "`", &["DESIGN.md", "*/DESIGN.md"])? {
             let text = self.read(&file);
-            let quoted = text
-                .lines()
-                .flat_map(|line| line.split('`').skip(1).step_by(2));
-            let parts = quoted.filter(|name| {
+            let is_part = |name: &&str| {
                 name.starts_with(|c: char| c.is_ascii_uppercase())
                     && name.chars().all(is_name)
+                    && !name.contains("Skeleton")
                     && WAITING.iter().any(|word| name.contains(word))
+            };
+            let points = waiting_points(&text);
+            let sentences = points.iter().flat_map(|point| point.split(['.', ';']));
+            let allowed = sentences.filter(|said| {
+                let mut words = said.split(|c: char| !c.is_alphabetic() && c != '\'');
+                !words.any(|word| BANS.contains(&word.to_lowercase().as_str()))
             });
-            names.extend(parts.map(str::to_owned));
+            let quoted = allowed.flat_map(|said| said.split('`').skip(1).step_by(2));
+            names.extend(quoted.filter(is_part).map(str::to_owned));
         }
         Ok(self.agreed.get_or_init(|| names))
     }
@@ -457,4 +466,26 @@ fn without_lengths(text: &str) -> String {
         plain.push_str(part.get(word.len()..).unwrap_or_default());
     }
     plain
+}
+
+/// Each point or paragraph of a design that begins with `Loading` or `Waiting`, in one line.
+fn waiting_points(design: &str) -> Vec<String> {
+    let mut points: Vec<String> = Vec::new();
+    let mut is_open = false;
+    for line in design.lines() {
+        let line = line.trim();
+        let bare = line.trim_start_matches(['-', '*', '#', ' ']);
+        if line.is_empty() || line.starts_with(['-', '*', '#']) {
+            is_open = false;
+        }
+        if !is_open && WAITING_POINT.iter().any(|word| bare.starts_with(word)) {
+            is_open = true;
+            points.push(String::new());
+        }
+        if is_open && let Some(point) = points.last_mut() {
+            point.push_str(bare);
+            point.push(' ');
+        }
+    }
+    points
 }
