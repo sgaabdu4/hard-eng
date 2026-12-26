@@ -2,6 +2,7 @@ use crate::booking::{self, Booking};
 use crate::bun_pin;
 use crate::check::Keys;
 use crate::covered::{self, Source};
+use crate::db_calls;
 use crate::foreign;
 use crate::git::{self, TreeHasher};
 use crate::graph;
@@ -652,6 +653,10 @@ fn no_package(
             });
         }
     };
+    let place = (&stamp, store.as_ref(), &hasher);
+    let Some(counted) = database_calls(options, loaded, place, ledger)? else {
+        return Ok(moved_by_tests(options, ledger));
+    };
     let look = Look::new(loaded, &tree, store.clone());
     let screens = look.settle(look.due()?, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
@@ -661,6 +666,7 @@ fn no_package(
     let mut lines: Vec<String> = finished
         .iter()
         .chain(&others)
+        .chain(&counted)
         .flat_map(describe)
         .chain(left)
         .chain(screens.findings)
@@ -669,7 +675,7 @@ fn no_package(
     let passed = is_quiet && refusal.is_none();
     if is_quiet {
         let tests: usize = loaded.dart.tests.values().map(BTreeSet::len).sum();
-        let jobs = finished.len() + others.len() + screens.jobs;
+        let jobs = finished.len() + others.len() + counted.len() + screens.jobs;
         let what = if finished.is_empty() {
             format!("{jobs} jobs")
         } else {
@@ -748,6 +754,8 @@ impl Dart<'_> {
         let read = || key::Disk::read(&loaded.root, loaded.has_package, store, self.left_out);
         let ran = crate::dart_jobs::run(&crate::dart_jobs::Ran {
             scope: dart,
+            loaded,
+            bun: &self.options.tools.bun,
             root: &loaded.root,
             dir: stamp.dir,
             tree: stamp.tree,
@@ -812,6 +820,34 @@ fn other_languages(
     }
     ledger.told.extend(verified.notes);
     Ok(verified.jobs)
+}
+
+/// Judges what the tests wrote down about the database. They must have run before. `None`: a file changed meanwhile.
+fn database_calls(
+    options: &Options,
+    loaded: &work::Loaded,
+    (stamp, store, hasher): (&Stamp<'_>, Option<&Store>, &TreeHasher),
+    ledger: &mut work::RunLedger,
+) -> Result<Option<Vec<Job>>, CheckError> {
+    if !db_calls::is_due(loaded) {
+        return Ok(Some(Vec::new()));
+    }
+    let disk = own_disk(options, loaded)?;
+    let key = |disk| diff_key(loaded, stamp.tree, jobs::DATABASE_CALLS, disk);
+    let key = disk.as_ref().map(key).ok();
+    let kept = store.zip(key.as_deref());
+    let ran = db_calls::run(loaded, &options.tools.bun, stamp.dir, kept)?;
+    let Some((mut job, notes)) = ran else {
+        return Ok(Some(Vec::new()));
+    };
+    if hasher.hash()? != stamp.tree {
+        return Ok(None);
+    }
+    job.inputs = key.unwrap_or(job.inputs);
+    ledger.note_failure(&job);
+    ledger.told.extend(notes);
+    ledger.ran(&job, write_record(stamp, &job)?);
+    Ok(Some(vec![job]))
 }
 
 fn moved_by_tests(options: &Options, ledger: &work::RunLedger) -> Summary {
@@ -1100,6 +1136,10 @@ fn verify_changed(
             });
         }
     };
+    let place = (&stamp, reuse.store.as_ref(), &hasher);
+    let Some(counted) = database_calls(options, loaded, place, ledger)? else {
+        return Ok(moved_by_tests(options, ledger));
+    };
     let screens = look.settle(screens, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
@@ -1110,6 +1150,7 @@ fn verify_changed(
         .map(|(job, _)| job)
         .filter(|job| !job.skipped)
         .chain(&others)
+        .chain(&counted)
         .flat_map(describe)
         .chain(left)
         .chain(screens.findings)
@@ -1121,7 +1162,7 @@ fn verify_changed(
             passed: refusal.is_none() && has_rules && label != work::FAILED,
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
-                    finished.len() + others.len() + screens.jobs,
+                    finished.len() + others.len() + counted.len() + screens.jobs,
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
@@ -1571,8 +1612,16 @@ impl Reuse {
             }
         }
         booking::run_tests(&loaded.root, jobs::TEST, naming.owners, |lease| {
-            let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
-            let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
+            let start = || -> Result<(Ran, Job), CheckError> {
+                let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
+                let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
+                Ok((ran, tested))
+            };
+            let (mut ran, mut tested) = start()?;
+            let bun = &naming.options.tools.bun;
+            if db_calls::counting(loaded)?.is_to_blame(loaded, bun, &tested.outcome)? {
+                (ran, tested) = start()?;
+            }
             if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {
                 lease.partial();
             }
@@ -1817,13 +1866,16 @@ fn start_bun(
     command
         .envs(work::TEST_ENV)
         .args(BUN_FLAGS)
-        .args(settings.map(|file| flag("--config=", &file)))
+        .args(settings.map(|file| flag("--config=", &file)));
+    db_calls::counting(loaded)?.join(loaded, &options.tools.bun, &mut command)?;
+    command
         .arg(format!("--parallel={}", lease.workers))
         .arg(flag("--reporter-outfile=", &junit))
         .arg(flag("--coverage-dir=", &coverage))
         .args(&plan.left_to_playwright)
         .args(work::path_args(&plan.paths));
     let output = lease.output(command).map_err(work::bun_error)?;
+    db_calls::counting(loaded)?.leave(&coverage.join(LCOV))?;
     let mut log = format!("start in {}\n", graph::shown(folder)).into_bytes();
     log.extend(output.stdout);
     log.extend_from_slice(&output.stderr);
