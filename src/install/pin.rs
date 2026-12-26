@@ -23,6 +23,7 @@ pub(crate) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
 pub(crate) const MADE: [&str; 3] = [PROGRAM, FETCH, WORKFLOW];
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
+/// Each mark stands where YAML allows it, so the checks of this repository can read the file.
 const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 /// The jobs of a project with iPhone or Mac code.
 const APPLE_TEXT: &str = include_str!("../../text/apple.yml");
@@ -523,16 +524,16 @@ fn hosted_text(
     };
     WORKFLOW_TEXT
         .replace("@BROWSER_KEY@", key)
-        .replace("@STORED_BROWSER@", &stored)
-        .replace("@BROWSER@", browser)
-        .replace("@APPLE@", apple.as_deref().unwrap_or_default())
-        .replace("@VERIFY_NEEDS@", needs)
-        .replace("@SHARED_ENV@", shared)
-        .replace(" @VERIFY_ENV@", env)
-        .replace("[@BASE@]", branches)
-        .replace("@BASE@", "${{ github.ref_name }}")
-        .replace("@PACKAGES@", steps)
-        .replace("@SCRIPTS@", scripts)
+        .replace("      # @STORED_BROWSER@\n", &stored)
+        .replace("      # @BROWSER@\n", browser)
+        .replace("  # @APPLE@", apple.as_deref().unwrap_or_default())
+        .replace("\"@VERIFY_NEEDS@\"", needs)
+        .replace(" # @SHARED_ENV@", shared)
+        .replace(" \"@VERIFY_ENV@\"", env)
+        .replace("[\"@BASE@\"]", branches)
+        .replace("\"@BASE@\"", "${{ github.ref_name }}")
+        .replace("      # @PACKAGES@\n", steps)
+        .replace("      # @SCRIPTS@\n", scripts)
 }
 
 fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {

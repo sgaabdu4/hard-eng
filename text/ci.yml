@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [@BASE@]
+    branches: ["@BASE@"]
   pull_request:
 
 permissions:
@@ -34,10 +34,11 @@ jobs:
       # Bun is all that this job needs, and it comes faster than the store of all tools.
       - name: Install the pinned Bun
         run: .he/hard-eng tools install bun
-@PACKAGES@      - name: Say which part is covered
+      # @PACKAGES@
+      - name: Say which part is covered
         id: stage
         env:
-          BASE_BRANCH: @BASE@
+          BASE_BRANCH: "@BASE@"
           BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: .he/hard-eng stage --root . --base "$BEFORE" --base-branch "$BASE_BRANCH" --keep "$RUNNER_TEMP/stage-replies"
@@ -86,7 +87,8 @@ jobs:
       - name: Install the pinned tools
         if: steps.tools.outputs.cache-hit != 'true' || steps.machine.outputs.tools != ''
         run: .he/hard-eng tools install
-@STORED_BROWSER@      - name: Name the day
+      # @STORED_BROWSER@
+      - name: Name the day
         id: day
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -108,7 +110,7 @@ jobs:
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
-    env:@SHARED_ENV@
+    env: # @SHARED_ENV@
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,7 +140,9 @@ jobs:
           key: hard-eng@BROWSER_KEY@-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
       - name: Install the pinned tools
         run: .he/hard-eng tools install
-@BROWSER@@PACKAGES@      - name: Name the day
+      # @BROWSER@
+      # @PACKAGES@
+      - name: Name the day
         id: day
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -154,7 +158,8 @@ jobs:
         env:
           COMMAND: ${{ github.job }}
         run: .he/hard-eng "$COMMAND" --base "$BASE_SHA" --records "$RUNNER_TEMP/records"
-@SCRIPTS@      - name: Keep the records
+      # @SCRIPTS@
+      - name: Keep the records
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -164,12 +169,12 @@ jobs:
             ${{ runner.temp }}/records/**/lcov.info
           if-no-files-found: ignore
           retention-days: 14
-@APPLE@
+  # @APPLE@
   verify:
     name: verify
-    needs: @VERIFY_NEEDS@
+    needs: "@VERIFY_NEEDS@"
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
-    env: @VERIFY_ENV@
+    env: "@VERIFY_ENV@"
     steps: *steps

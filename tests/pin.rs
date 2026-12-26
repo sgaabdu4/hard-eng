@@ -2169,3 +2169,10 @@ fn the_text_of_the_release_is_for_this_version() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn the_text_of_the_workflow_can_be_read_before_its_marks_are_filled() -> Tested {
+    let text: Value = yaml_serde::from_str(include_str!("../text/ci.yml"))?;
+    assert!(text["jobs"]["verify"].is_object(), "{text}");
+    Ok(())
+}
