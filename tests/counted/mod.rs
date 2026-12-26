@@ -3,7 +3,6 @@ use hard_eng::git::shown;
 use std::error::Error;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -41,9 +40,20 @@ impl Counted {
     }
 
     fn script(&self, name: &str, body: &str) -> Result<Command, Box<dyn Error>> {
-        write(&self.folder, name, &format!("#!/bin/sh\n{body}\n"))?;
+        // Only a child has the file open for writing. Else a start in a parallel test can hold it open, and then the system does not start it: "Text file busy".
         let path = self.folder.join(name);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        let made = Command::new("sh")
+            .args([
+                "-c",
+                "mkdir -p \"${1%/*}\" && printf '%s\\n' '#!/bin/sh' \"$2\" > \"$1\" && chmod 755 \"$1\"",
+                "sh",
+            ])
+            .arg(&path)
+            .arg(body)
+            .status()?;
+        if !made.success() {
+            return Err(format!("{}: {made}", shown(&path)).into());
+        }
         Ok(Command::new(path))
     }
 
