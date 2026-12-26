@@ -1,6 +1,7 @@
 pub(crate) mod format;
 mod names;
 mod native;
+mod test_only;
 
 use crate::added_places::has;
 use crate::design_parts;
@@ -545,6 +546,7 @@ struct Tree<'a> {
     /// The tool of the app that imports by itself.
     importer: Option<String>,
     reads: BTreeMap<String, Read>,
+    seen: test_only::Seen,
 }
 
 #[derive(Default)]
@@ -597,6 +599,7 @@ impl<'a> Tree<'a> {
             depended,
             importer,
             reads: BTreeMap::new(),
+            seen: test_only::Seen::default(),
         }
     }
 
@@ -1098,6 +1101,7 @@ impl<'a> Tree<'a> {
                     && self
                         .packages
                         .near(self.app, &self.depended, &used.files, file)
+                    && !self.is_apart(file)
             };
             let first = changed.iter().find(can_load)?;
             Some(format!("{first}: an import of {unread} cannot be read"))
@@ -1488,6 +1492,7 @@ pub(crate) fn owed_since(
         None => Paths::new(),
     };
     let mut tied = Paths::new();
+    let mut serving = Paths::new();
     for (at, files, pages) in &states {
         let mut tree = Tree::new(at, app, framework, files);
         let wide = tree.used(&pages.wide);
@@ -1508,12 +1513,14 @@ pub(crate) fn owed_since(
                 because.entry(route.clone()).or_insert(file);
             }
         }
+        let held = unused.iter().filter(|file| files.contains(*file));
+        serving.extend(held.filter(|file| !tree.is_apart(file)).cloned());
     }
     if let Some(file) = public.difference(&tied).next() {
         wide_cause.get_or_insert_with(|| format!("{file}: no page names its address"));
     }
 
-    if let Some((file, word)) = unused.first().zip(unfollowed) {
+    if let Some((file, word)) = unused.intersection(&serving).next().zip(unfollowed) {
         wide_cause.get_or_insert_with(|| {
             format!("{file}: no page uses it, and what {word:?} starts cannot be followed")
         });

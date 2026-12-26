@@ -762,6 +762,85 @@ fn an_import_that_cannot_be_read_owes_only_for_a_file_that_a_page_can_load() -> 
     Ok(())
 }
 
+/// Which file belongs to the tests alone is read from what imports it. A page that cannot be read whole, or a server
+/// that cannot be followed, may load each other file.
+#[test]
+fn a_file_that_only_tests_and_their_settings_load_owes_no_picture() -> Fine {
+    let manifest =
+        r#"{"name":"web","scripts":{"warm":"bun src/warm.ts"},"dependencies":{"next":"16.0.0"}}"#;
+    let unread = "import x from 'not-installed';\nimport both from '../src/both';\n";
+    let files = |page: &'static str| {
+        Repo::new(&[
+            ("package.json", manifest),
+            ("app/page.tsx", page),
+            (
+                "playwright.config.ts",
+                "import { pace } from './src/pace';\nexport default { workers: pace };\n",
+            ),
+            ("vitest.config.ts", "export default {};\n"),
+            ("src/pace.ts", "export { pace } from './slow';\n"),
+            ("src/slow.ts", "export const pace = 1;\n"),
+            ("src/both.ts", "export default 1;\n"),
+            ("src/shared.ts", "export default 1;\n"),
+            ("src/warm.ts", "export default 1;\n"),
+            ("src/alone.ts", "export default 1;\n"),
+            ("src/job.ts", "import './shared';\n"),
+            ("src/round.ts", "import './circle';\n"),
+            (
+                "src/open.e2e.ts",
+                "import { test } from './fixture';\nimport './people';\n",
+            ),
+            (
+                "src/fixture.ts",
+                "export { test } from '@playwright/test';\n",
+            ),
+            ("src/people.ts", "export default 1;\n"),
+            ("src/circle.ts", "import './round';\n"),
+            (
+                "src/pace.test.ts",
+                "import './pace';\nimport './both';\nimport './shared';\nimport './warm';\nimport '../playwright.config';\n",
+            ),
+            ("features/pace/criteria.json", "{}\n"),
+            ("hard-eng.old.json", "{}\n"),
+        ])
+    };
+    let read = "import both from '../src/both';\n";
+    for (page, starts) in [(unread, &[][..]), (read, &["./serve"][..])] {
+        let repo = files(page)?;
+        let owed = |path: &str| -> Result<Vec<String>, Box<dyn Error>> {
+            repo.reset()?;
+            repo.write(path, "export const pace = 2;\n")?;
+            Ok(routes(&repo.owed_below("", "", starts)?))
+        };
+        for path in [
+            "playwright.config.ts",
+            "vitest.config.ts",
+            "src/pace.ts",
+            "src/slow.ts",
+            "src/people.ts",
+            "features/pace/criteria.json",
+            "hard-eng.old.json",
+        ] {
+            assert!(owed(path)?.is_empty(), "{starts:?} {path}");
+        }
+        // A page, a job, a script of the package or nothing at all names these.
+        for path in [
+            "src/both.ts",
+            "src/shared.ts",
+            "src/warm.ts",
+            "src/alone.ts",
+            "src/round.ts",
+        ] {
+            assert_eq!(owed(path)?, ["/"], "{starts:?} {path}");
+        }
+        repo.reset()?;
+        repo.remove("src/slow.ts")?;
+        repo.write("src/pace.ts", "export const pace = 2;\n")?;
+        assert!(routes(&repo.owed_below("", "", starts)?).is_empty());
+    }
+    Ok(())
+}
+
 #[test]
 fn a_computed_import_reaches_the_files_that_its_fixed_parts_name() -> Fine {
     let manifest = r#"{"name":"web","dependencies":{"next":"16.0.0","next-intl":"4.0.0"}}"#;
