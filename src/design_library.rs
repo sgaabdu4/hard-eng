@@ -391,6 +391,7 @@ fn maybe_same(
 fn closest([library, now]: [&Library; 2], lang: Lang, name: &str, text: &str) -> Vec<Nearest> {
     let words = job_words(name);
     let own = pieces(text, name);
+    let is_of_a_table = is_piece_of_a_table(text, name);
     let mut found: Vec<(usize, bool, usize, &str, &Entry)> = Vec::new();
     for (key, entry) in &library.parts {
         let (of, other) = key;
@@ -401,6 +402,9 @@ fn closest([library, now]: [&Library; 2], lang: Lang, name: &str, text: &str) ->
         let shared = words.iter().filter(|word| its.contains(word)).count();
         // One shared word in front, such as `ReviewHeader` and `ReviewList`, is no like job.
         let is_like = words.last() == its.last() || shared * 2 > words.len().max(its.len());
+        // Only a table can hold its rows, so its row is no like job for a row of a list.
+        let is_like =
+            is_like && (is_of_a_table || !is_piece_of_a_table(library.text(&entry.file), other));
         let shared = match is_like {
             _ if other == name => usize::MAX,
             true => shared,
@@ -446,6 +450,19 @@ fn own_code(code: &str, name: &str) -> String {
         }
     }
     if own.is_empty() { code.to_owned() } else { own }
+}
+
+/// Whether a part draws a row, a cell or a section of an HTML table without the table around it.
+fn is_piece_of_a_table(text: &str, name: &str) -> bool {
+    let code = own_code(&crate::design_proof::code_of(text), name);
+    let has = |tag: &str| {
+        let mut all = code.split(tag).skip(1);
+        all.any(|rest| {
+            rest.starts_with(|sign: char| sign == '>' || sign == '/' || sign.is_whitespace())
+        })
+    };
+    let pieces = ["<tr", "<td", "<th", "<tbody", "<thead", "<tfoot"];
+    pieces.into_iter().any(has) && !has("<table")
 }
 
 /// A line that each widget of Flutter has.
