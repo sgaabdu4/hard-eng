@@ -284,8 +284,18 @@ fn is_help(path: &str) -> bool {
         || parts.any(|part| part == "tests" || part == "test")
 }
 
+/// Writes a file of the copy. What stands in its place there goes first: a link can lead out of the copy.
 fn put(place: &Path, path: &str, bytes: &[u8]) -> Result<(), CheckError> {
     let file = place.join(path);
+    let mut at = place.to_owned();
+    for part in Path::new(path) {
+        at.push(part);
+        match fs::symlink_metadata(&at) {
+            Ok(there) if there.is_dir() && at == file => fs::remove_dir_all(&at).map_err(io)?,
+            Ok(there) if !there.is_dir() => fs::remove_file(&at).map_err(io)?,
+            _ => {}
+        }
+    }
     if let Some(above) = file.parent() {
         fs::create_dir_all(above).map_err(io)?;
     }
