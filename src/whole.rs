@@ -78,8 +78,9 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     }
     let lacks = missing::job(&root, &changes);
     ledger.outcomes.push((missing::JOB, lacks));
+    let parts = parts(&dir)?;
     for (job, outcome) in &ledger.outcomes {
-        seen.add(job, outcome, &dir);
+        seen.add(job, outcome, &dir, &parts);
     }
     let set = Set::of(&root, std::mem::take(&mut seen.places));
     if TreeHasher::new(&root).hash()? != tree {
@@ -177,8 +178,35 @@ fn rules_alone(
     Ok(job.outcome)
 }
 
+type Parts = BTreeMap<(String, Option<u32>, Option<String>), u64>;
+
+fn key(place: &Location) -> (String, Option<u32>, Option<String>) {
+    (place.file.clone(), place.line, place.rule.clone())
+}
+
+/// The findings of the job own-rules that stand for more than one part of their line.
+fn parts(dir: &Path) -> Result<Parts, CheckError> {
+    let body = rules_said(dir)?;
+    let all = body.get("findings").and_then(Value::as_array);
+    let counted = all.into_iter().flatten().filter_map(|found| {
+        let word = |name: &str| Some(found.get(name)?.as_str()?.to_owned());
+        let line = u32::try_from(found.get("line")?.as_u64()?).ok()?;
+        let count = found.get(own_rules::PARTS)?.as_u64()?;
+        Some(((word("file")?, Some(line), Some(word("rule")?)), count))
+    });
+    Ok(counted.collect())
+}
+
+fn rules_said(dir: &Path) -> Result<Value, CheckError> {
+    let Ok(bytes) = fs::read(dir.join(own_rules::EVIDENCE)) else {
+        return Ok(Value::Null);
+    };
+    serde_json::from_slice(&bytes)
+        .map_err(|error| CheckError(format!("{}: {error}", own_rules::EVIDENCE)))
+}
+
 impl Seen {
-    fn add(&mut self, job: &str, outcome: &Outcome, dir: &Path) {
+    fn add(&mut self, job: &str, outcome: &Outcome, dir: &Path, parts: &Parts) {
         match outcome {
             Outcome::Pass => {}
             Outcome::Invalid(why) => self
@@ -191,7 +219,9 @@ impl Seen {
                     self.stopped.extend(refused);
                 }
                 for place in locations {
-                    self.found(job, place);
+                    let of_rules = (job == jobs::OWN_RULES).then_some(parts);
+                    let count = of_rules.and_then(|parts| parts.get(&key(place)).copied());
+                    self.found(job, place, count.unwrap_or(1));
                 }
                 let more = u64::try_from(count.saturating_sub(locations.len())).unwrap_or(u64::MAX);
                 if more > 0 {
@@ -207,7 +237,7 @@ impl Seen {
         }
     }
 
-    fn found(&mut self, job: &str, place: &Location) {
+    fn found(&mut self, job: &str, place: &Location, count: u64) {
         let rule = place
             .rule
             .as_ref()
@@ -216,13 +246,18 @@ impl Seen {
             || place.file.clone(),
             |line| format!("{}:{line}", place.file),
         );
-        self.findings.push(format!("{at} {rule}"));
+        let times = if count > 1 {
+            format!(" ({count} parts of the line)")
+        } else {
+            String::new()
+        };
+        self.findings.push(format!("{at} {rule}{times}"));
         let at = Place {
             file: place.file.clone(),
             line: place.line,
         };
-        self.places.push((rule.clone(), Some(at), 1));
-        *self.counts.entry(rule).or_default() += 1;
+        self.places.push((rule.clone(), Some(at), count));
+        *self.counts.entry(rule).or_default() += count;
     }
 
     fn summary(
@@ -306,11 +341,7 @@ struct NotJudged {
 }
 
 fn not_judged(dir: &Path) -> Result<NotJudged, CheckError> {
-    let Ok(bytes) = fs::read(dir.join(own_rules::EVIDENCE)) else {
-        return Ok(NotJudged::default());
-    };
-    let body: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| CheckError(format!("{}: {error}", own_rules::EVIDENCE)))?;
+    let body = rules_said(dir)?;
     let each = |name: &str| {
         body.get(name)
             .and_then(Value::as_array)
