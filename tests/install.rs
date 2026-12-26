@@ -104,7 +104,7 @@ fn the_record_sentence_and_its_three_actions_share_one_line() -> Tested {
     Ok(())
 }
 
-/// The block names what each change needs. The guide `commands` names every command.
+/// The block names what each change needs. `hard-eng help` names every command.
 #[test]
 fn the_block_names_only_commands_of_the_usage_and_the_everyday_ones_with_their_arguments() -> Tested
 {
@@ -116,57 +116,6 @@ fn the_block_names_only_commands_of_the_usage_and_the_everyday_ones_with_their_a
         "format --base <commit>",
     ] {
         assert!(usage.contains(form) && block.contains(form), "{form}");
-    }
-    Ok(())
-}
-
-#[test]
-fn the_guide_of_the_commands_names_each_command_of_the_usage() -> Tested {
-    let named = block_forms(commands_guide()?);
-    let missing: Vec<_> = usage_forms(&usage_line()?)
-        .into_iter()
-        .filter(|form| !named.contains(form))
-        .collect();
-    assert_eq!(missing, Vec::<String>::new());
-    Ok(())
-}
-
-fn commands_guide() -> Result<&'static str, Box<dyn Error>> {
-    let guide = hard_eng::guides::GUIDES
-        .iter()
-        .find(|guide| guide.name == "commands");
-    Ok(guide.ok_or("no guide of the commands")?.text)
-}
-
-#[test]
-fn the_command_comparison_sees_a_lost_subcommand_or_argument() -> Tested {
-    let usage = usage_line()?;
-    let guide = commands_guide()?.to_owned();
-    let tools_path = guide
-        .lines()
-        .find(|line| line.contains("`hard-eng tools path"))
-        .ok_or("no tools path line")?;
-    for (case, usage, block) in [
-        (
-            "a removed tools path line",
-            usage.clone(),
-            guide.replace(&format!("{tools_path}\n"), ""),
-        ),
-        (
-            "a new tools subcommand with no guide line",
-            usage.replace(" | tools path <name>", " | tools path <name> | tools list"),
-            guide.clone(),
-        ),
-        (
-            "a check line without --base",
-            usage.clone(),
-            guide.replace("`hard-eng check --base <commit>`", "`hard-eng check`"),
-        ),
-    ] {
-        assert!(
-            !usage_forms(&usage).is_subset(&block_forms(&block)),
-            "{case}"
-        );
     }
     Ok(())
 }
@@ -228,7 +177,7 @@ const CHECK_WORDS: [(&str, &[&str]); 13] = [
 ];
 
 #[test]
-fn the_parts_of_check_that_the_texts_list_are_the_parts_that_it_has() -> Tested {
+fn the_parts_of_check_that_the_block_lists_are_the_parts_that_it_has() -> Tested {
     let has: BTreeSet<&str> = jobs::ALL
         .into_iter()
         .filter(|job| jobs::host_job(job) == Some(jobs::CHECK_HOST))
@@ -236,17 +185,16 @@ fn the_parts_of_check_that_the_texts_list_are_the_parts_that_it_has() -> Tested 
     let of_words = CHECK_WORDS.iter().flat_map(|(_, of)| of.iter().copied());
     assert_eq!(of_words.collect::<BTreeSet<_>>(), has);
     let words: BTreeSet<&str> = CHECK_WORDS.iter().map(|(word, _)| *word).collect();
-    for text in [commands_guide()?.to_owned(), marked_block()] {
-        let line = text
-            .lines()
-            .find(|line| line.contains("`hard-eng check "))
-            .ok_or("check line")?;
-        let (_, rest) = line.split_once("format, ").ok_or(line.to_owned())?;
-        let list = rest.split([';', '.']).next().unwrap_or_default();
-        let list = list.split(", by the kind").next().unwrap_or_default();
-        let listed: BTreeSet<&str> = ["format"].into_iter().chain(list.split(", ")).collect();
-        assert_eq!(listed, words, "{line}");
-    }
+    let block = marked_block();
+    let line = block
+        .lines()
+        .find(|line| line.contains("`hard-eng check "))
+        .ok_or("check line")?;
+    let (_, rest) = line.split_once("format, ").ok_or(line)?;
+    let list = rest.split('.').next().unwrap_or_default();
+    let list = list.split(", by the kind").next().unwrap_or_default();
+    let listed: BTreeSet<&str> = ["format"].into_iter().chain(list.split(", ")).collect();
+    assert_eq!(listed, words, "{line}");
     Ok(())
 }
 
@@ -2575,8 +2523,21 @@ fn run_line(kind: &Kind, command: &str) -> Result<Output, Box<dyn Error>> {
     }
 }
 
+/// Each command with a base, and if it needs installed packages, a deploy map and a tsconfig.json in each package.
+const NEEDS: [(&str, bool, bool, bool); 8] = [
+    ("check", true, false, true),
+    // `check` ran before, and its failed job fails `verify` on the same tree.
+    ("verify", true, false, true),
+    ("faults", false, false, false),
+    ("scripts", false, false, false),
+    ("format", false, false, false),
+    ("jobs", false, false, false),
+    ("units", false, true, false),
+    ("impact", false, true, false),
+];
+
 #[test]
-fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
+fn each_command_with_a_base_passes_in_each_kind_of_project_that_has_what_it_needs() -> Tested {
     let kinds = [
         plain_kind("plain", &[])?,
         plain_kind(
@@ -2591,33 +2552,15 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         fixture_kind("no-deploy-map", true, &["hard-eng.json"])?,
         fixture_kind("no-tsconfig", true, &["packages/shared/tsconfig.json"])?,
     ];
-    let guide = commands_guide()?;
-    let lines: Vec<&str> = guide
-        .lines()
-        .filter(|line| line.contains(" --base <commit>`"))
+    let named: BTreeSet<&str> = NEEDS.iter().map(|(command, ..)| *command).collect();
+    let usage = usage_forms(&usage_line()?);
+    let with_a_base: BTreeSet<&str> = usage
+        .iter()
+        .filter_map(|form| form.strip_suffix(" --base <commit>"))
+        .filter(|command| !["review", "fold", "look"].contains(command))
         .collect();
-    let (committed, lines): (Vec<&str>, Vec<&str>) = lines
-        .into_iter()
-        .partition(|line| line.contains("of finished, committed"));
-    assert_eq!(committed.len(), 1, "{committed:?}");
-    assert!(committed.concat().contains("`hard-eng look "));
-    let (any_repository, lines): (Vec<&str>, Vec<&str>) = lines
-        .into_iter()
-        .partition(|line| line.contains("in any Git repository"));
-    assert_eq!(lines.len(), 8, "{lines:?}");
-    for line in lines {
-        let command = line
-            .split_once("`hard-eng ")
-            .and_then(|(_, rest)| rest.split_once(' '))
-            .map(|(command, _)| command)
-            .ok_or("no command word")?;
-        let lower = line.to_lowercase();
-        let needs_modules = lower.contains("installed packages");
-        let needs_map = lower.contains("with a deploy map");
-        // `check` ran before, and its failed job fails `verify` on the same tree.
-        let needs_tsconfig =
-            command == "verify" || lower.contains("a tsconfig.json in each typescript package");
-        assert!(!needs_map || lower.contains("in a workspace"), "{line}");
+    assert_eq!(with_a_base, named);
+    for (command, needs_modules, needs_map, needs_tsconfig) in NEEDS {
         for kind in &kinds {
             let is_other = kind.name == "plain" && !needs_map;
             let expected = is_other
@@ -2630,7 +2573,7 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
             assert_eq!(
                 out.status.code() == Some(0),
                 expected,
-                "{command} in {}: {line}\n{said}",
+                "{command} in {}: {said}",
                 kind.name
             );
             if !expected && kind.name == "empty-workspace" {
@@ -2648,10 +2591,6 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         .ok_or("workspace kind")?;
     let records = workspace.records(&["js-format", "js-lint", "js-types", "switch-offs-added"])?;
     assert_eq!(records.len(), 4, "{:?}", records.keys());
-    assert_eq!(any_repository.len(), 2, "{any_repository:?}");
-    for command in ["`hard-eng review ", "`hard-eng fold "] {
-        assert!(any_repository.concat().contains(command), "{command}");
-    }
     for kind in &kinds {
         let dirty = run_line(kind, "review")?;
         assert!(
@@ -2673,7 +2612,7 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
 }
 
 #[test]
-fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Tested {
+fn python_and_dart_projects_get_their_own_jobs() -> Tested {
     let python = plain_kind(
         "python",
         &[
@@ -2693,7 +2632,6 @@ fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Te
             ("test/main_test.dart", "void main() {}\n"),
         ],
     )?;
-    let guide = commands_guide()?;
     for (kind, language, changed, wanted) in [
         (
             &python,
@@ -2734,16 +2672,8 @@ fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Te
         for job in wanted {
             assert!(listed.contains(job), "{language}: {job}: {listed:?}");
         }
-        for command in ["check", "verify", "format"] {
-            let line = guide
-                .lines()
-                .find(|line| line.contains(&format!("`hard-eng {command} ")))
-                .ok_or("no line")?;
-            assert!(line.contains(language), "{command}: {line}");
-        }
     }
-    // The guide leaves out no part, and a job of another language stays away, also when the packages change.
-    assert!(!guide.contains("but no "));
+    // A job of another language stays away, also when the packages change.
     for (kind, lock, excepted) in [
         (
             &python,

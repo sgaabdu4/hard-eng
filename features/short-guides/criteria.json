@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "outcome": "An agent reads only the lines that change its work: seven short guides in place of fourteen.",
+  "scope": "In 41 trial runs the guides tests, journeys, speed, security and research changed no result, one line of design did, and `hard-eng help` alone answered each question about commands. These seven go. The other seven shrink to the lines that changed a result, or that only this program can tell. The web guides and those of the makers stay. No check changes.",
+  "undo": "Revert the commit.",
+  "criteria": [
+    {
+      "id": "small",
+      "text": "All guides together stay under 6,750 bytes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "each_guide_keeps_its_byte_limit"
+      }
+    },
+    {
+      "id": "named",
+      "text": "The block and the list name every guide.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "the_block_and_the_list_name_every_guide"
+      }
+    },
+    {
+      "id": "commands",
+      "text": "Each command in a guide is one that the program takes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "each_command_of_the_program_in_a_text_is_one_that_the_program_takes"
+      }
+    },
+    {
+      "id": "kinds",
+      "text": "Each command with a base passes in each kind of project that has what it needs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/install.rs",
+        "test": "each_command_with_a_base_passes_in_each_kind_of_project_that_has_what_it_needs"
+      }
+    }
+  ]
+}
