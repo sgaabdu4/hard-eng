@@ -4,6 +4,7 @@ use crate::design;
 use crate::evals_run;
 use crate::git::{self, Edit, shell_word, shown};
 use crate::jobs;
+use crate::model_calls;
 use crate::plan_owed;
 use crate::review_run::{Stored, is_documents_since, stored};
 use crate::service::{Owed, Step};
@@ -178,10 +179,13 @@ impl Place<'_> {
         let edits = git::edits_between(self.root, start, self.head)?;
         let parts = parts(self.root, self.head, &edits)?;
         let may_be_small = !matches!(found, Stored::Unreadable(_));
+        // Another word in a prompt can change each answer, and no test or eval sees it.
+        let is_seen = || model_calls::is_unmeasured(self.root, start, self.head).map(|is| !is);
         if may_be_small
             && let Some(why) = small(&edits, &parts)
             // Only a reader can judge the proof of a new part.
             && design::new_parts(self.root, start, self.head)?.is_empty()
+            && is_seen()?
         {
             return Ok(Some(format!("not needed for {why}")));
         }
