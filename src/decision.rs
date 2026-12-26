@@ -153,7 +153,7 @@ impl Reason {
         }
     }
 
-    fn sentence(&self) -> String {
+    pub(crate) fn sentence(&self) -> String {
         match self {
             Reason::NotOpen(state) => format!("the pull request is {state}, not open"),
             Reason::OtherRepository(name) => format!("the pull request belongs to {name}, not to the repository asked for"),

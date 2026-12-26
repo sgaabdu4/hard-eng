@@ -1,6 +1,6 @@
 use crate::cli;
 use crate::evals::{self, Eval, Fault, Marks, Measured, Record, Side, Verdict, Word};
-use crate::git::{self, GitError, shell_word};
+use crate::git::{self, Edit, GitError, shell_word};
 use crate::work::{CheckError, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -104,11 +104,16 @@ pub(crate) struct Judged {
 }
 
 /// Judges each feature that the change from `start` to `head` touches. It reads Git only.
-pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, CheckError> {
+/// `edits` are those between the two.
+pub(crate) fn judge(
+    root: &Path,
+    (start, head): (&str, &str),
+    edits: &[Edit],
+) -> Result<Judged, CheckError> {
     let prefix = git::plain_path(git::prefix(root)?.as_bytes());
-    let changed: BTreeSet<String> = git::paths_between(root, start, head)?
+    let changed: BTreeSet<String> = edits
         .iter()
-        .filter_map(|path| path.strip_prefix(&prefix).map(str::to_owned))
+        .filter_map(|edit| edit.path.strip_prefix(&prefix).map(str::to_owned))
         .collect();
     let blobs = git::blobs_at(root, head)?;
     let mut faults = Vec::new();
@@ -282,7 +287,8 @@ fn against(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
             "hard-eng eval: HEAD and the base have no single common commit. Next step: rebase on the base branch, then run the same command again.".into(),
         )
     })?;
-    let judged = judge(root, &start, &head)?;
+    let edits = git::edits_between(root, &start, &head)?;
+    let judged = judge(root, (&start, &head), &edits)?;
     let mut lines: Vec<String> = judged
         .lines
         .iter()

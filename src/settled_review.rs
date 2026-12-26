@@ -1,9 +1,11 @@
 use crate::approval::{self, Answer};
 use crate::decision::Reason;
 use crate::design;
+use crate::design_library::RULES_FILE;
 use crate::evals_run;
 use crate::git::{self, Edit, shell_word, shown};
 use crate::jobs;
+use crate::look;
 use crate::model_calls;
 use crate::plan_owed;
 use crate::review_run::{Stored, is_documents_since, stored};
@@ -48,18 +50,15 @@ pub(crate) fn settle(
         settled.unsettled.push(Reason::ReviewMissing { next });
         return Ok(settled);
     };
+    let edits = git::edits_between(root, &start, head)?;
     let found = stored(root, &start, head).map_err(CheckError)?;
     settled.is_read = found == Stored::Clean;
-    match place.standing(&start, &found)? {
+    match place.standing(&start, &found, &edits)? {
         Some(review) => settled.review = format!("Review: {review}."),
         None => settled.unsettled.extend(place.refusal(found)?),
     }
     if let Some(what) = design::unsettled(root, &start, head, branch)? {
-        let next = place.at_head(None, &format!("hard-eng check --base {base}"))?;
-        let next = format!("{next}, and ask the person with the record that it prints.");
-        settled
-            .unsettled
-            .push(Reason::DesignUnapproved { what, next });
+        settled.unsettled.push(place.design(what)?);
     }
     let judged = stored_proof::judge(root, base, &start, head)?;
     let is_verified =
@@ -69,7 +68,7 @@ pub(crate) fn settle(
         1 => "Proof: 1 criteria file of this change is verified.".into(),
         many => format!("Proof: {many} criteria files of this change are verified."),
     };
-    let edits = git::edits_between(root, &start, head)?;
+    let evals = place.evals(&start, &edits)?;
     if let Some(why) = plan_owed::missing(root, (&start, head), edits)? {
         let next = plan_owed::NEXT.into();
         settled.unsettled.push(Reason::PlanMissing { why, next });
@@ -106,28 +105,74 @@ pub(crate) fn settle(
             }
         });
     }
-    let evals = evals_run::judge(root, &start, head)?;
-    let mut told = evals.lines;
-    if !evals.faults.is_empty() {
-        match place.waived(WITHOUT_EVAL)? {
-            Some(words) => {
-                settled.is_eval_waived = true;
-                told = evals
-                    .faults
-                    .iter()
-                    .map(|fault| fault.word.text().into())
-                    .collect();
-                told.push(words);
-            }
-            None => settled
-                .unsettled
-                .extend(evals.faults.into_iter().map(Reason::Eval)),
-        }
-    }
+    let Evals {
+        told,
+        faults,
+        is_waived,
+    } = evals;
+    settled.unsettled.extend(faults);
+    settled.is_eval_waived = is_waived;
     if !told.is_empty() {
         settled.eval = format!(" Eval: {}.", told.join("; "));
     }
     Ok(settled)
+}
+
+/// What a merge of the pushed commit would still lack beside its jobs, plan and criteria files. `edits` start
+/// at `start`. `bases` are the commits that a pull request can be compared with: a review for any of them is enough.
+pub(crate) fn owed_at_push(
+    root: &Path,
+    bases: &[String],
+    (start, head, branch): (&str, &str, &str),
+    edits: &[Edit],
+) -> Result<Vec<String>, CheckError> {
+    let Some((base, others)) = bases.split_first() else {
+        return Ok(Vec::new());
+    };
+    let place = Place { root, base, head };
+    let mut open = Vec::new();
+    let found = stored(root, start, head).map_err(CheckError)?;
+    if place.standing(start, &found, edits)?.is_none()
+        && !is_read_for_one(root, others, head, start)?
+    {
+        open.extend(place.refusal(found)?);
+    }
+    if edits.iter().any(|edit| edit.path.ends_with(RULES_FILE))
+        && let Some(what) = design::unsettled(root, start, head, Some(branch))?
+    {
+        open.push(place.design(what)?);
+    }
+    open.extend(place.evals(start, edits)?.faults);
+    open.extend(look::owed_at_push(root, start, head)?);
+    Ok(open
+        .iter()
+        .map(|reason| format!("not settled yet: {}", reason.sentence()))
+        .collect())
+}
+
+fn is_read_for_one(
+    root: &Path,
+    bases: &[String],
+    head: &str,
+    judged: &str,
+) -> Result<bool, CheckError> {
+    for base in bases {
+        let Ok(start) = git::merge_base(root, base, head) else {
+            continue;
+        };
+        if start == judged {
+            continue;
+        }
+        let found = stored(root, &start, head).map_err(CheckError)?;
+        let edits = git::edits_between(root, &start, head)?;
+        if (Place { root, base, head })
+            .standing(&start, &found, &edits)?
+            .is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether the change needs a review and no round of any branch has read it.
@@ -139,7 +184,11 @@ pub(crate) fn is_unread(
 ) -> Result<bool, CheckError> {
     let found = stored(root, start, head).map_err(CheckError)?;
     let place = Place { root, base, head };
-    Ok(found == Stored::Missing && place.standing(start, &found)?.is_none())
+    if found != Stored::Missing {
+        return Ok(false);
+    }
+    let edits = git::edits_between(root, start, head)?;
+    Ok(place.standing(start, &found, &edits)?.is_none())
 }
 
 struct Place<'a> {
@@ -148,9 +197,48 @@ struct Place<'a> {
     head: &'a str,
 }
 
+/// What the evals of the AI features that the change touches say.
+struct Evals {
+    told: Vec<String>,
+    faults: Vec<Reason>,
+    is_waived: bool,
+}
+
 impl Place<'_> {
+    fn evals(&self, start: &str, edits: &[Edit]) -> Result<Evals, CheckError> {
+        let judged = evals_run::judge(self.root, (start, self.head), edits)?;
+        let mut evals = Evals {
+            told: judged.lines,
+            faults: Vec::new(),
+            is_waived: false,
+        };
+        if judged.faults.is_empty() {
+            return Ok(evals);
+        }
+        match self.waived(WITHOUT_EVAL)? {
+            Some(words) => {
+                evals.is_waived = true;
+                let named = judged.faults.iter().map(|fault| fault.word.text().into());
+                evals.told = named.chain([words]).collect();
+            }
+            None => evals.faults = judged.faults.into_iter().map(Reason::Eval).collect(),
+        }
+        Ok(evals)
+    }
+
+    fn design(&self, what: String) -> Result<Reason, CheckError> {
+        let next = self.at_head(None, &format!("hard-eng check --base {}", self.base))?;
+        let next = format!("{next}, and ask the person with the record that it prints.");
+        Ok(Reason::DesignUnapproved { what, next })
+    }
+
     /// Why the head may land as far as its review goes.
-    fn standing(&self, start: &str, found: &Stored) -> Result<Option<String>, CheckError> {
+    fn standing(
+        &self,
+        start: &str,
+        found: &Stored,
+        edits: &[Edit],
+    ) -> Result<Option<String>, CheckError> {
         match found {
             Stored::Clean => {
                 return Ok(Some(
@@ -176,20 +264,19 @@ impl Place<'_> {
             }
             _ => {}
         }
-        let edits = git::edits_between(self.root, start, self.head)?;
-        let parts = parts(self.root, self.head, &edits)?;
+        let parts = parts(self.root, self.head, edits)?;
         let may_be_small = !matches!(found, Stored::Unreadable(_));
         // Another word in a prompt can change each answer, and no test or eval sees it.
         let is_seen = || model_calls::is_unmeasured(self.root, start, self.head).map(|is| !is);
         if may_be_small
-            && let Some(why) = small(&edits, &parts)
+            && let Some(why) = small(edits, &parts)
             // Only a reader can judge the proof of a new part.
             && design::new_parts(self.root, start, self.head)?.is_empty()
             && is_seen()?
         {
             return Ok(Some(format!("not needed for {why}")));
         }
-        if may_be_small && let Some(why) = self.only_versions(start, edits)? {
+        if may_be_small && let Some(why) = self.only_versions(start, edits.to_vec())? {
             return Ok(Some(format!("not needed for {why}")));
         }
         Ok(self

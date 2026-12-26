@@ -13,8 +13,8 @@ use crate::supply::SecretScanner;
 use crate::tools::sha256_hex;
 use crate::work::{CheckError, Summary, io};
 use crate::{
-    cli, forms, hook, owed, pin, plain, plan_owed, project, secrets, signed, stored_proof,
-    version_only,
+    cli, forms, hook, owed, pin, plain, plan_owed, project, secrets, settled_review, signed,
+    stored_proof, version_only,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -471,7 +471,20 @@ impl Push<'_> {
             let words = "only documents changed, so nothing is verified beyond the secret scan of the added lines";
             return self.scanned_alone(branch, &base, &commit, words);
         }
-        let mut told = self.stored(branch, &base, &commit)?;
+        let bases = self.bases(&base);
+        // The two read different things, so the push does not get longer.
+        let (told, open) = std::thread::scope(|scope| {
+            let open = scope.spawn(|| match &bases {
+                Ok(bases) => {
+                    let pushed = (&*base.id, &*commit, branch.name);
+                    settled_review::owed_at_push(&self.full, bases, pushed, &edits)
+                }
+                Err(_) => Ok(Vec::new()),
+            });
+            let told = self.stored(branch, &base, &commit);
+            (told, open.join())
+        });
+        let mut told = told?;
         // Told beside each answer. It stops nothing.
         told.lines.extend(version_only::pushed_native_locks(
             self.root,
@@ -488,13 +501,18 @@ impl Push<'_> {
             Ok(None) => {}
             Err(error) => told.lines.push(format!("no plan is looked for: {error}")),
         }
-        let owed = self
-            .bases(&base)
-            .and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
+        let owed = bases.and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
         match owed {
             Ok(lines) => told.lines.extend(lines),
             Err(error) => told.lines.push(format!(
                 "not proved yet: the criteria files cannot be judged: {error}"
+            )),
+        }
+        let open = open.map_err(|_| CheckError("the reader of the reviews stopped".into()))?;
+        match open {
+            Ok(lines) => told.lines.extend(lines),
+            Err(error) => told.lines.push(format!(
+                "not settled yet: it is not known if a review is owed: {error}"
             )),
         }
         Ok(told)
