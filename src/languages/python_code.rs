@@ -190,28 +190,15 @@ fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     }
 }
 
-/// A `try` or `if` that only picks what to import, such as `try: import yaml` with `yaml = None` below `except`. An assignment that works something out is code of its own.
+/// A `try` or `if` with an import and at most 3 other lines, such as `try: import yaml` with `yaml = None` below `except ImportError`.
 fn guards_imports(node: &Node<'_>) -> bool {
-    let mut imports = false;
-    let mut open: Vec<_> = node.children().collect();
-    while let Some(one) = open.pop() {
-        let kind = one.kind();
-        if kind == "block" || kind.ends_with("_clause") {
-            open.extend(one.children());
-        } else if kind.contains("import") {
-            imports = true;
-        } else if kind.ends_with("_definition") || kind.ends_with("_statement") {
-            let gives = one.children().all(|child| {
-                let value = child.field("right");
-                child.kind() == "assignment"
-                    && value.is_some_and(|value| value.is_named_leaf() || value.kind() == "string")
-            });
-            if kind != "pass_statement" && !(kind == "expression_statement" && gives) {
-                return false;
-            }
-        }
-    }
-    imports
+    let long = |one: &Node<'_>| one.end_pos().line() - one.start_pos().line() + 1;
+    let imports: usize = node
+        .dfs()
+        .filter(|one| ["import_statement", "import_from_statement"].contains(&one.kind().as_ref()))
+        .map(|one| long(&one))
+        .sum();
+    imports > 0 && long(node) <= imports + 3
 }
 
 /// The lines that do something. Files can start in the same way, and two functions can take the same parameters, with nothing that one place could own.
