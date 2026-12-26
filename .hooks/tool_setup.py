@@ -82,7 +82,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "k6": "2.4.0",
     "lhci": "0.18.0",
     "mcp-server-appwrite": "3.2.1",
-    "mise": "2026.12.15",
+    "mise": "2026.12.16",
     "osv-scanner": "2.8.1",
     "poetry": "2.5.3",
     "pyrefly": "1.5.3",
