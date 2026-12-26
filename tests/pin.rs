@@ -555,14 +555,51 @@ fn a_push_to_the_base_branch_fills_the_tool_cache_that_each_request_reads() -> T
     assert_eq!(at("/jobs/tools/if"), "github.event_name == 'push'");
     assert_eq!(at("/jobs/tools/continue-on-error"), true);
     let steps = at("/jobs/tools/steps");
-    let last = steps
-        .as_array()
-        .and_then(|steps| steps.last())
-        .ok_or("no step")?;
-    assert_eq!(last["run"], ".he/hard-eng tools install");
+    let steps = steps.as_array().ok_or("no steps")?;
+    let install = steps
+        .iter()
+        .find(|step| step["run"] == ".he/hard-eng tools install")
+        .ok_or("no install")?;
     assert_eq!(
-        last["if"],
+        install["if"],
         "steps.tools.outputs.cache-hit != 'true' || steps.machine.outputs.tools != ''"
+    );
+    Ok(())
+}
+
+/// The list is large, so the first check of a request reads it from the base branch or from the machine.
+#[test]
+fn a_push_to_the_base_branch_fetches_the_fault_list_that_each_request_reads() -> Tested {
+    let project = Project::new("pin-fault-list")?;
+    project.installed()?;
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let step_of = |job: &str, is_it: &dyn Fn(&Value) -> bool| -> Result<Value, Box<dyn Error>> {
+        let steps = written["jobs"][job]["steps"].as_array().ok_or("no steps")?;
+        let step = steps.iter().find(|step| is_it(step));
+        Ok(step.ok_or("no such step")?.clone())
+    };
+    let is_list = |step: &Value| {
+        let key = step.pointer("/with/key").and_then(Value::as_str);
+        key.is_some_and(|key| key.starts_with("advisories-"))
+    };
+    let (mut filled, read) = (step_of("tools", &is_list)?, step_of("check", &is_list)?);
+    let with = filled["with"].as_object_mut().ok_or("no words")?;
+    assert_eq!(with.remove("lookup-only"), Some(Value::from(true)));
+    assert_eq!(filled["with"], read["with"]);
+    assert_eq!(filled["if"], "steps.machine.outputs.faults != 'kept'");
+    assert_eq!(
+        read["if"],
+        "github.job == 'check' && steps.machine.outputs.faults != 'kept'"
+    );
+    let is_day = |step: &Value| step["id"] == "day";
+    assert_eq!(step_of("tools", &is_day)?, step_of("check", &is_day)?);
+    let fetch = step_of("tools", &|step| {
+        let run = step["run"].as_str().unwrap_or_default();
+        run.contains("packages refresh --base HEAD")
+    })?;
+    assert_eq!(
+        fetch["if"],
+        "steps.machine.outputs.faults != 'kept' && (steps.faults.outputs.cache-hit != 'true' || steps.machine.outputs.tools != '')"
     );
     Ok(())
 }
@@ -840,7 +877,10 @@ fn each_job_of_the_written_workflow_loads_only_the_stores_that_it_reads() -> Tes
     };
     assert_eq!(all["if"], "steps.machine.outputs.tools != 'kept'");
     assert_eq!(faults["with"]["path"], "~/.local/share/hard-eng/advisories");
-    assert_eq!(faults["if"], "github.job == 'check'");
+    assert_eq!(
+        faults["if"],
+        "github.job == 'check' && steps.machine.outputs.faults != 'kept'"
+    );
     Ok(())
 }
 
@@ -880,6 +920,22 @@ fn the_written_workflow_sees_which_tools_the_machine_keeps() -> Tested {
                 .status()?;
             assert!(run.success());
             assert_eq!(fs::read_to_string(&output)?, said, "{job}");
+        }
+        let list = project.root.join("home/.local/share/hard-eng/advisories");
+        fs::create_dir(&list)?;
+        let file = fs::File::create(list.join("npm.json"))?;
+        for (hours, said) in [(19, "tools=kept\nfaults=kept\n"), (21, "tools=kept\n")] {
+            let then = std::time::SystemTime::now() - std::time::Duration::from_secs(hours * 3600);
+            file.set_modified(then)?;
+            let output = project.root.join("output");
+            fs::write(&output, "")?;
+            let run = Command::new("bash")
+                .args(["-e", "-c", words])
+                .env("HOME", project.root.join("home"))
+                .env("GITHUB_OUTPUT", &output)
+                .status()?;
+            assert!(run.success());
+            assert_eq!(fs::read_to_string(&output)?, said, "{job}, {hours} hours");
         }
         fs::remove_dir_all(project.root.join("home"))?;
     }
