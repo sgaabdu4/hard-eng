@@ -1,7 +1,7 @@
 //! The rules for the code of screens.
 
 use super::ws::ready;
-use super::{Fine, assert_own, at, commit, put};
+use super::{Fine, assert_own, at, check, commit, put};
 
 const LAYERS: &str = "packages/shared/src/atoms/Row.tsx";
 const PAGE: &str = "packages/app/src/routes/Home.tsx";
@@ -628,4 +628,126 @@ fn a_loading_part_that_the_design_names_is_free_and_another_spinner_is_not() -> 
     )?;
     let wanted = [7, 8, 9, 12, 14].map(|line| at(PAGE, line, "ui-loading-states"));
     assert_own(&repo, &wanted, false)
+}
+
+const THEME: &str = "@source \"../../ui/src/*.tsx\";\n@import url(\"https://fonts.googleapis.com/css2?family=Inter\");\n@import \"tailwindcss\";\n@theme {\n  --color-*: initial;\n  --color-blush-50: #fff5f7; /* it's pale */\n  --color-blush-300: #f9a8c4;\n  --color-ui-ink: #111111;\n  --color-base-100: #ffffff;\n  --color-top-bar: #ffffff;\n  --text-ui-sm: 0.875rem;\n  /* --color-blush-200: #ffd; */\n}\n@utility bg-ui-scrim {\n  background: none;\n}\n@utility text-ui-fade-* {\n  opacity: 1;\n}\n.bg-ui-print { background: none; }\n.bg-ui-print\\/40 { opacity: 0.4; }\n";
+const CHIP: &str = "packages/shared/src/ui/Chip.tsx";
+
+/// One class in each line, from line 2 on.
+fn chips(classes: &[&str]) -> String {
+    let lines: String = classes
+        .iter()
+        .map(|class| format!("  <i className=\"flex {class}\" />,\n"))
+        .collect();
+    format!("export const Chips = [\n{lines}];\n")
+}
+
+#[test]
+fn a_class_with_a_colour_that_the_theme_does_not_define_draws_nothing_and_is_named() -> Fine {
+    let mut repo = ready("ui-unknown")?;
+    put(
+        &repo,
+        "packages/app/src/app.css",
+        format!("@import \"./look/../more.css\";\n{THEME}"),
+    )?;
+    put(
+        &repo,
+        "packages/app/src/more.css",
+        ".more { color: red; }\n",
+    )?;
+    commit(&mut repo)?;
+    let bad = [
+        "bg-blush-100",
+        "text-blush-200",
+        "hover:bg-blush-100",
+        "md:[&>li:first-child]:border-t-blush-900/40",
+        "bg-ui-surface!",
+        "bg-opacity-10",
+        "hover:text-opacity-90",
+        "bg-ui-print/15",
+    ];
+    put(&repo, CHIP, chips(&bad))?;
+    let wanted: Vec<String> = (2..=9)
+        .map(|line| at(CHIP, line, "ui-unknown-colour"))
+        .collect();
+    assert_own(&repo, &wanted, false)?;
+    let forms = "const TONES = { soft: \"bg-blush-100\", hard: \"bg-blush-300\" };\nexport const Chip = ({ on }: Props) => (\n  <i className={`flex\n    bg-blush-100 ${on ? \"text-blush-100\" : \"\"}`} title={TONES.soft} />\n);\nexport const Two = () => <i className={cn(\"flex\", on && \"ring-blush-1\")} />;\nexport const Three = () => <i className={cn({ \"bg-blush-2\": on })} />;\nconst rowClass = \"bg-blush-3\";\nconst LOOK = \"flex items-center bg-blush-4\";\nconst look = cva(\"\", { variants: { kind: { \"outline-blush\": [\"bg-blush-5\"] } }, defaultVariants: { kind: \"outline-blush\" } });\n";
+    put(&repo, CHIP, forms)?;
+    let wanted = [1, 4, 6, 7, 8, 9, 10].map(|line| at(CHIP, line, "ui-unknown-colour"));
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_known_class_a_piece_of_one_and_a_word_that_is_no_class_are_no_unknown_colour() -> Fine {
+    let mut repo = ready("ui-known")?;
+    put(&repo, "packages/app/src/app.css", THEME)?;
+    commit(&mut repo)?;
+    let good = [
+        "bg-blush-50 hover:bg-blush-300/40 text-ui-ink!",
+        "text-ui-sm bg-ui-scrim text-ui-fade-2 bg-ui-print bg-ui-print/40",
+        "text-center border-2 bg-cover border-dashed text-balance text-base bg-top bg-top-left",
+        "bg-[var(--color-blush-100)] text-(--blush)",
+        "transition-[background-color,border-color] opacity-50",
+    ];
+    put(&repo, CHIP, chips(&good))?;
+    assert_own(&repo, &[], true)?;
+    let forms = "import tone from \"./text-ui-look\";\nexport const Chip = ({ shade, kind }: Props) => (\n  <i className={`bg-blush-${shade} ${tone}bg-ui-x`} data-part=\"text-ui-mark\" />\n);\nexport const isMark = (kind: string) => kind === \"text-ui-mark\";\nexport const LOOKS = { \"outline-ui-button\": \"border\", \"outline-ui-link\": [\"border\"] };\nconst KIND = \"outline-blush\";\nexport const look2 = cva(\"x\", { variants: { variant: { \"outline-blush\": cn(\"border\"), \"text-blush\": SOFT } } });\nexport const buttonClasses = { \"outline-blush\": SOFT, more: { kind: \"outline-blush\" } };\nexport const One = () => <i className={LOOKS[\"outline-blush\"]} />;\nexport const Two = () => <i className={cn(\"p-2\", LOOKS[kind ?? \"outline-blush\"])} />;\nconst pickedClass = LOOKS[\"outline-blush\"];\nconst SWATCHES = [{ value: \"outline-blush\", swatch: \"bg-blush-300\" }, { testId: \"bg-blush-pick\", tone: \"bg-blush-50\" }];\nexport const Six = () => <i className={[\"outline-blush\", \"x\"].includes(kind) ? \"flex\" : \"\"} />;\nconst KINDS = [\"outline-blush\", \"plain\"] as const;\nconst ITEM = { id: \"text-blush-title\", label: t(\"text-blush-title\") };\nexport const Look = () => <i className={look({ variant: \"outline-blush\" })} />;\nexport const box = () => document.getElementById(\"bg-blush-canvas\");\nexport const MAIL = \"<style>.text-ui-mail { color: red }</style><p class='text-ui-mail'>\";\n";
+    put(&repo, CHIP, forms)?;
+    let ran = check(&repo)?;
+    assert!(!ran.said.contains("ui-unknown-colour"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn unknown_colours_are_not_judged_when_a_file_that_is_not_read_can_define_them() -> Fine {
+    for (name, path, body) in [
+        (
+            "ui-old-tailwind",
+            "packages/app/src/app.css",
+            "@tailwind base;\n:root { --color-blush-50: #fff5f7; }\n",
+        ),
+        (
+            "ui-settings",
+            "packages/app/tailwind.config.ts",
+            "export default { theme: {} };\n",
+        ),
+        (
+            "ui-plugin",
+            "packages/app/src/more.css",
+            "@plugin \"daisyui\";\n",
+        ),
+        (
+            "ui-own-plugin",
+            "packages/app/src/more.css",
+            "@plugin \"./hero.ts\";\n",
+        ),
+        (
+            "ui-ignored",
+            "packages/app/src/more.css",
+            "@import \"./generated/tokens.css\";\n",
+        ),
+        (
+            "ui-colour-package",
+            "packages/app/src/more.css",
+            "@import \"tailwindcss-more-colours/look.css\";\n",
+        ),
+        (
+            "ui-package",
+            "packages/app/src/more.css",
+            "@import \"@acme/look/theme.css\";\n",
+        ),
+    ] {
+        let mut repo = ready(name)?;
+        put(&repo, "packages/app/src/app.css", THEME)?;
+        put(&repo, path, body)?;
+        commit(&mut repo)?;
+        put(&repo, CHIP, chips(&["bg-blush-100", "bg-opacity-10"]))?;
+        let ran = check(&repo)?;
+        assert!(
+            !ran.said.contains("ui-unknown-colour"),
+            "{name}: {}",
+            ran.said
+        );
+    }
+    Ok(())
 }

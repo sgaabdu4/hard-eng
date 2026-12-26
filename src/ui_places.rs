@@ -7,6 +7,7 @@ use crate::project::{Project, Screens};
 use crate::report::Location;
 use crate::rules::{Context, Engine};
 use crate::ui_loading;
+use crate::ui_names::{self, Names};
 use crate::ui_styling::{self, Drawings, Drawn};
 use crate::work::CheckError;
 use std::cell::{OnceCell, RefCell};
@@ -44,6 +45,7 @@ const SETTINGS: [&str; 2] = ["tailwind.config.*", "*/tailwind.config.*"];
 const COLOURS: &str = "ui-typed-values";
 const LOADING: &str = "ui-loading-states";
 const STYLING: &str = "ui-screen-styling";
+const UNKNOWN: &str = "ui-unknown-colour";
 /// Words in the name of a part that shows that something loads. A skeleton needs no leave.
 const WAITING: [&str; 3] = ["Spin", "Load", "Progress"];
 /// The first words of the point of the design that says what a screen shows while it waits.
@@ -139,6 +141,7 @@ fn holds_copies(text: &str) -> bool {
 pub(crate) struct Beyond {
     root: PathBuf,
     colours: OnceCell<BTreeSet<String>>,
+    names: OnceCell<Option<Names>>,
     declared: RefCell<BTreeMap<String, Vec<String>>>,
     agreed: OnceCell<BTreeSet<String>>,
     drawings: Drawings,
@@ -149,6 +152,7 @@ impl Beyond {
         Beyond {
             root: root.to_path_buf(),
             colours: OnceCell::new(),
+            names: OnceCell::new(),
             declared: RefCell::default(),
             agreed: OnceCell::new(),
             drawings: Drawings::new(root),
@@ -231,6 +235,16 @@ impl Beyond {
             rule: Some(LOADING.to_owned()),
             message: None,
         }));
+        // The names stand in other files, so no pattern of one file finds these.
+        if engine.reads(COLOURS, path, places.context(path, text)) {
+            let unknown = ui_names::lines(path, text, || self.names())?;
+            kept.extend(unknown.into_iter().map(|line| Location {
+                file: path.to_owned(),
+                line: Some(line),
+                rule: Some(UNKNOWN.to_owned()),
+                message: None,
+            }));
+        }
         Ok(kept)
     }
 
@@ -252,6 +266,15 @@ impl Beyond {
             names.extend(config_colours(&file, &self.read(&file)));
         }
         Ok(self.colours.get_or_init(|| names))
+    }
+
+    /// What the style files define, when Tailwind 4 draws the project.
+    fn names(&self) -> Result<Option<&Names>, CheckError> {
+        if let Some(known) = self.names.get() {
+            return Ok(known.as_ref());
+        }
+        let names = Names::of(&self.root)?;
+        Ok(self.names.get_or_init(|| names).as_ref())
     }
 
     /// The colours and the lengths that the token files define.
