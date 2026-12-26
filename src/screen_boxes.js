@@ -229,7 +229,9 @@
   const smallText = () => {
     for (const { element, kind } of ink) {
       const size = parseFloat(style(element).fontSize);
-      if (kind === "text" && size < LEAST_TEXT && /[\p{L}\p{N}]/u.test(element.textContent)) add(element, "smallText", LEAST_TEXT - size);
+      // The initials in a picture of a person stand beside the name, so they are hidden from a screen reader.
+      const isInitials = element.closest("[aria-hidden=true]") && /^\p{L}{1,2}$/u.test(element.textContent.trim());
+      if (kind === "text" && size < LEAST_TEXT && !isInitials && /[\p{L}\p{N}]/u.test(element.textContent)) add(element, "smallText", LEAST_TEXT - size);
     }
   };
 
@@ -237,6 +239,8 @@
   const wrappedLabel = () => {
     for (const button of shown) {
       if (!button.matches("button, [role=button], a[href]") || !isBoxed(button) || style(button).display === "inline") continue;
+      // A choice in a list reads like a line of text: its words start at the left, where a drawn button centres them.
+      if (button.matches("button") && ["left", "start"].includes(style(button).textAlign)) continue;
       const outer = box(button);
       const isInside = ({ rect }) => rect.top > outer.top - 1 && rect.bottom < outer.bottom + 1 && rect.left > outer.left - 1 && rect.right < outer.right + 1;
       const texts = ink.filter((item) => item.kind === "text" && holds(button, item.element) && isInside(item));

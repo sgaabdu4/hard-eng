@@ -1,7 +1,7 @@
 //! What a screen shows while it waits: the view of each loading branch, read from the syntax tree.
 
 use crate::design_parts::{self as parts, line, nodes, unwrapped};
-use crate::ui_places::{Beyond, body_of};
+use crate::ui_places::{Beyond, body_of, is_name};
 use crate::work::CheckError;
 use fancy_regex::Regex;
 use std::collections::BTreeSet;
@@ -66,15 +66,21 @@ pub(crate) fn lines(
             || fallback(text, **node).is_some()
     };
     let of_branches: BTreeSet<u32> = all.iter().filter(is_branch).map(|it| line(*it)).collect();
-    let others = other_causes(text, &all);
+    let agreed = beyond.agreed()?;
+    let is_agreed = |view: &str| {
+        let mut words = view.split('<').skip(1);
+        words.any(|rest| agreed.contains(rest.split(|c| !is_name(c)).next().unwrap_or_default()))
+    };
+    let (others, free) = other_causes(text, &all, agreed);
     let mut lines: BTreeSet<u32> = of_rule
         .into_iter()
-        .filter(|at| others.contains(at) || !of_branches.contains(at))
+        .filter(|at| others.contains(at) || !(of_branches.contains(at) || free.contains(at)))
         .collect();
     for node in &all {
         let at = line(*node);
         if !lines.contains(&at)
             && let Some(branch) = branch(text, *node)
+            && !is_agreed(branch.view)
             && (branch.hides_frame || !file.draws_shapes(branch.view, DEPTH)?)
         {
             lines.insert(at);
@@ -371,17 +377,40 @@ fn fallback<'t>(text: &str, node: Node<'t>) -> Option<Node<'t>> {
     }
 }
 
-/// The lines with a loading text, or with a skeleton around the frame of the page.
-fn other_causes(text: &str, all: &[Node<'_>]) -> BTreeSet<u32> {
+/// A text that a list of the file or another part gets. The view that shows it is judged by its own branch.
+fn is_handed_on(node: Node<'_>) -> bool {
+    let value = node.parent().filter(|it| is_text(*it));
+    value
+        .and_then(|it| it.parent())
+        .is_some_and(|it| matches!(it.kind(), "pair" | "jsx_attribute"))
+}
+
+/// The lines with a loading text, or with a skeleton around the frame of the page, and the lines
+/// where such a text is no fault.
+fn other_causes(
+    text: &str,
+    all: &[Node<'_>],
+    agreed: &BTreeSet<String>,
+) -> (BTreeSet<u32>, BTreeSet<u32>) {
     let mut lines = BTreeSet::new();
+    let mut free = BTreeSet::new();
     for node in all {
         let is_cause = match node.kind() {
             "string_fragment" | "jsx_text" => {
-                let above = std::iter::successors(node.parent(), Node::parent);
-                holds!(LOADING_TEXT, parts::text(text, *node))
+                let above: Vec<_> = std::iter::successors(node.parent(), Node::parent).collect();
+                let is_told = holds!(LOADING_TEXT, parts::text(text, *node))
                     && !above
-                        .into_iter()
-                        .any(|above| holds!(HIDDEN, parts::text(text, above)))
+                        .iter()
+                        .any(|above| holds!(HIDDEN, parts::text(text, *above)));
+                let is_free = is_handed_on(*node)
+                    || above.iter().any(|it| {
+                        it.kind() == "jsx_element"
+                            && tag(text, *it).is_some_and(|name| agreed.contains(name))
+                    });
+                if is_told && is_free {
+                    free.insert(line(*node));
+                }
+                is_told && !is_free
             }
             "jsx_element" => {
                 let name = tag(text, *node).unwrap_or_default();
@@ -394,7 +423,7 @@ fn other_causes(text: &str, all: &[Node<'_>]) -> BTreeSet<u32> {
             lines.insert(line(*node));
         }
     }
-    lines
+    (lines, free)
 }
 
 struct File<'a> {
@@ -425,7 +454,10 @@ impl File<'_> {
             .filter(|it| it.kind() == "identifier")
             .map(|it| parts::text(view, *it))
             .filter(|name| name.starts_with(|c: char| c.is_ascii_uppercase()))
-            .filter(|name| name.contains(|c: char| c.is_ascii_lowercase()))
+            .filter(|name| {
+                name.contains(|c: char| c.is_ascii_lowercase())
+                    || body_of(self.text, name).is_some()
+            })
             .filter(|name| !matches!(*name, "Suspense" | "React" | "Fragment"))
             .collect();
         for name in names {
