@@ -19,7 +19,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "events-not-named",
-        "the code reads its event, and the project names none. Name them in appwrite.config.json or `functions` of hard-eng.json: `hard-eng read settings`",
+        "the code reads its event, and the project names none. Name them in hard-eng.json: `hard-eng read settings`. If none starts it, take this reading out",
     ),
     (
         "functions-in-a-circle",

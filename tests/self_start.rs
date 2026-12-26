@@ -6,6 +6,7 @@ use deployed::ready_to_deploy as ready;
 use hard_eng::record::Outcome;
 use std::error::Error;
 use std::fs;
+use std::time::{Duration, Instant};
 use ws::{Repo, git, text};
 
 type Fine = Result<(), Box<dyn Error>>;
@@ -1255,6 +1256,10 @@ fn a_function_that_reads_its_event_needs_its_events_in_the_project() -> Fine {
     // An entry with no events says that nothing starts it, and the code says otherwise.
     put(&repo, CONFIG, &config(&[("feed", &[])]))?;
     assert_eq!(unnamed(&repo)?, [place.as_str()]);
+    // A schedule alone can start it. Then there is no event to name, and the other way out is the true one.
+    let (lines, _, _) = said(&repo)?;
+    let way = "If none starts it, take this reading out (own-rules)";
+    assert!(lines.iter().all(|line| line.ends_with(way)), "{lines:?}");
     put(&repo, CONFIG, &config(&[("feed", &[HOME])]))?;
     assert_said(&repo, &[], &[])?;
 
@@ -1264,6 +1269,21 @@ fn a_function_that_reads_its_event_needs_its_events_in_the_project() -> Fine {
     commit(&mut repo)?;
     repo.append(file, "// later\n")?;
     assert_said(&repo, &[], &[OLD.to_owned()])
+}
+
+/// 0.1.9 went through the whole depth again for each text, and needed 20 seconds for this file.
+#[test]
+fn a_very_deep_text_is_judged_at_once() -> Fine {
+    let repo = project("self-deep")?;
+    put(&repo, CONFIG, &config(&[("feed", &[HOME])]))?;
+    let deep = format!("{}'b'{}", "('a' + ".repeat(3_000), ")".repeat(3_000));
+    let code = format!("Future<void> main(send) async {{\n  await send({deep});\n}}\n");
+    put(&repo, "functions/feed/lib/main.dart", &code)?;
+    let begun = Instant::now();
+    assert_said(&repo, &[], &[])?;
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    Ok(())
 }
 
 #[test]

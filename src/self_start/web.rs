@@ -69,22 +69,33 @@ fn method(call: &Node<'_>, arguments: &Node<'_>) -> Option<(String, Action)> {
     if LOGS.contains(&&*name.text()) {
         return None;
     }
-    arguments
-        .dfs()
-        .filter(|node| {
-            let outer = node.ancestors().find(is_call);
-            outer.is_some_and(|outer| outer.range() == call.range())
-        })
-        .find_map(|node| {
-            let word = literal(&node)?;
-            let is_named = node.parent().is_some_and(|above| {
-                let key = parts(&above).into_iter().next();
-                key.is_some_and(|key| key.text().trim_matches(['"', '\'', ':', ' ']) == "method")
-            });
-            let is_method = is_named || word.chars().all(|letter| letter.is_ascii_uppercase());
-            let action = verb(&word.to_ascii_uppercase()).filter(|_| is_method)?;
-            Some((word, action))
-        })
+    // The way down is walked by hand: to ask each text for the call around it goes through the whole depth again.
+    let mut open = vec![arguments.clone()];
+    while let Some(node) = open.pop() {
+        if is_call(&node) {
+            continue;
+        }
+        let word = literal(&node);
+        let action = word
+            .as_ref()
+            .and_then(|word| verb(&word.to_ascii_uppercase()));
+        if let (Some(word), Some(action)) = (word, action)
+            && (word.chars().all(|letter| letter.is_ascii_uppercase()) || is_method(&node))
+        {
+            return Some((word, action));
+        }
+        let inner: Vec<_> = node.children().collect();
+        open.extend(inner.into_iter().rev());
+    }
+    None
+}
+
+/// Whether the text is the value of the key `method`.
+fn is_method(word: &Node<'_>) -> bool {
+    word.parent().is_some_and(|above| {
+        let key = parts(&above).into_iter().next();
+        key.is_some_and(|key| key.text().trim_matches(['"', '\'', ':', ' ']) == "method")
+    })
 }
 
 /// A part of an address between two marks.
