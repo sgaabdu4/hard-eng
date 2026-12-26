@@ -167,7 +167,7 @@ impl Translations<'_> {
             .iter()
             .map(|(file, bytes)| (file, sha256_hex(bytes)))
             .collect();
-        let packages = fs::read(list.holder().join(CONFIG)).map_err(io)?;
+        let packages = fs::read(list.holder.join(CONFIG)).map_err(io)?;
         let parts = (
             (env!("PROGRAM_BUILD"), "translations"),
             (self.project, self.folder, self.sdk.version()?),
@@ -193,7 +193,7 @@ impl Translations<'_> {
     fn language(&self, list: &List) -> Option<String> {
         let manifest = yaml(&self.package().join("pubspec.yaml")).ok()?;
         let name = manifest.as_mapping()?.get("name")?.as_str()?;
-        let config = fs::read(list.holder().join(CONFIG)).ok()?;
+        let config = fs::read(list.holder.join(CONFIG)).ok()?;
         let config: serde_json::Value = serde_json::from_slice(&config).ok()?;
         let mut all = config["packages"].as_array()?.iter();
         let own = all.find(|one| one["name"] == name)?;
@@ -274,7 +274,7 @@ impl Translations<'_> {
             Ok(list) => list,
             Err(why) => return Ok(Answer::Unread(why)),
         };
-        let Some(tool) = list.folder(SLANG) else {
+        let Some(tool) = list.folders.get(SLANG) else {
             let why = format!("the resolved packages do not hold {SLANG}. Run `dart pub get`");
             return Ok(Answer::Unread(why));
         };
@@ -296,14 +296,14 @@ impl Translations<'_> {
             command
                 .arg(format!(
                     "--packages={}",
-                    git::path_text(&list.holder().join(CONFIG))?
+                    git::path_text(&list.holder.join(CONFIG))?
                 ))
                 .arg(tool.join("bin/slang.dart"));
             lease.output(command).map_err(io)
         })?;
         if !output.status.success() {
             let said = [output.stderr, output.stdout].concat();
-            let said = crate::check::escaped_output(&said);
+            let said = crate::git::escaped(&said);
             let lines = said.lines().map(str::trim);
             let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).take(4).collect();
             return Ok(Answer::Unread(lines.join(" ")));

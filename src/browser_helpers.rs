@@ -1,8 +1,10 @@
 //! The changed files of test folders of which no report can show a line: helpers of browser tests, which no job starts, and scripts that a test starts with Node.
 
+use crate::graph::stem;
 use crate::graph::{
     self, dependencies, join, literal, local, relative, script_grammar, script_spec,
 };
+use crate::tsc;
 use crate::verify::is_test_file;
 use crate::work::{Loaded, has_modules_folder};
 use serde_json::Value;
@@ -93,11 +95,6 @@ fn is_browser_config(file: &str) -> bool {
     name.starts_with("playwright.") && name.contains(".config.")
 }
 
-fn stem(file: &str) -> &str {
-    let name = file.rsplit('/').next().unwrap_or(file);
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
-}
-
 struct Script {
     text: String,
     /// What the file imports, read one time and only when a name in the text asks for it. The second part is false when an import cannot be read.
@@ -167,7 +164,7 @@ impl<'a> Users<'a> {
             .iter()
             .filter(|file| !has_modules_folder(file))
         {
-            if graph::is_script(file) {
+            if tsc::is_source(file) {
                 users.scripts.extend(
                     loaded
                         .text(file)
@@ -334,7 +331,7 @@ impl<'a> Users<'a> {
             }
             let mut parts = spec.rsplit('/');
             let last = parts.next().unwrap_or(spec);
-            let last = if graph::is_script(last) {
+            let last = if tsc::is_source(last) {
                 stem(last)
             } else {
                 last

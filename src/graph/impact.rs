@@ -496,7 +496,7 @@ impl Edges {
             .filter(|(_, kind)| languages.contains(kind))
             .collect();
         let read = |(file, kind): &(&String, Language)| {
-            let source = String::from_utf8(git::read_project_file(root, file)?).ok()?;
+            let source = git::project_text(root, file)?;
             if is_asked(&source) {
                 resolver.imports(file, &source, *kind)
             } else {
@@ -620,29 +620,20 @@ fn closure<'a>(mut found: Paths, steps: impl Iterator<Item = (&'a String, &'a St
 }
 
 fn affected(before: &Edges, after: &Edges, mut changed: Paths, unknown: &mut Paths) -> Paths {
-    let mut consumers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for (from, to) in before.imports.union(&after.imports) {
-        if from != to {
-            consumers.entry(to).or_default().push(from);
-        }
-    }
+    let imports = || before.imports.union(&after.imports);
+    let imported: BTreeSet<&str> = imports()
+        .filter(|(from, to)| from != to)
+        .map(|(_, to)| to.as_str())
+        .collect();
     for file in &changed {
-        if language(file).is_some() && !test(file) && !consumers.contains_key(file.as_str()) {
+        if language(file).is_some() && !test(file) && !imported.contains(file.as_str()) {
             unknown.insert(file.clone());
         }
     }
     for (_, target) in before.imports.difference(&after.imports) {
         changed.insert(target.clone());
     }
-    let mut pending: Vec<_> = changed.iter().cloned().collect();
-    while let Some(file) = pending.pop() {
-        for &consumer in consumers.get(file.as_str()).into_iter().flatten() {
-            if changed.insert(consumer.to_owned()) {
-                pending.push(consumer.to_owned());
-            }
-        }
-    }
-    changed
+    closure(changed, imports().map(|(from, to)| (to, from)))
 }
 
 fn undeclared(root: &Path) -> Paths {
@@ -694,7 +685,6 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
         pick_with(
             &old,
             &root,
-            &[],
             &paths.iter().cloned().collect::<Vec<_>>(),
             causes,
             super::ByPath::new(),

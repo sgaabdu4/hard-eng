@@ -619,9 +619,6 @@ def run(chosen, sources):
             }
             for kind, (repository, path) in UPSTREAM.items()
         },
-        "dropped": {
-            copy: f"byte-identical to {kept}" for copy, kept in DROPPED.items()
-        },
         "archive": {
             "file": "guides.zip",
             "sha256": hashlib.sha256(archive).hexdigest(),

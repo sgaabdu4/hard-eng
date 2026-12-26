@@ -18,7 +18,10 @@ pub(crate) use written::between as written_by_install;
 use written::{without, written};
 
 use crate::approval::shows_nothing;
-use crate::blocked_write;
+use crate::blocked_write::{
+    self,
+    shelf::{seal, unseal},
+};
 use crate::find_first;
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
@@ -104,31 +107,20 @@ pub fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> Ex
 }
 
 fn parse(words: &[&str]) -> Option<Args> {
-    let (mut root, mut base) = (None, None);
-    let (mut reply, mut decline, mut reason) = (None, None, None);
-    let (mut case, mut test, mut title) = (None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--reply" => &mut reply,
-            "--decline" => &mut decline,
-            "--reason" => &mut reason,
-            "--case" => &mut case,
-            "--test" => &mut test,
-            "--title" => &mut title,
-            _ => return None,
-        };
-        let value = match *flag {
-            "--reason" | "--title" => rest.next().copied()?,
-            _ => crate::cli::value_of(&mut rest)?,
-        };
-        if slot.replace(value.to_owned()).is_some() {
-            return None;
-        }
-    }
-    let number = |text: String| -> Option<_> { NonZeroU32::new(decimal(&text)?.try_into().ok()?) };
+    let names = [
+        "--root",
+        "--base",
+        "--reply",
+        "--decline",
+        "--reason",
+        "--case",
+        "--test",
+        "--title",
+    ];
+    let takes_any = |flag: &str| matches!(flag, "--reason" | "--title");
+    let [root, base, reply, decline, reason, case, test, title] =
+        crate::cli::flag_values(words, "", names, takes_any).ok()?;
+    let number = |text: &str| -> Option<_> { NonZeroU32::new(decimal(text)?.try_into().ok()?) };
     if test.is_some() != title.is_some() {
         return None;
     }
@@ -137,26 +129,26 @@ fn parse(words: &[&str]) -> Option<Args> {
         (Some(file), None, None, None, None) => Act::Reply(file.into()),
         (None, Some(point), Some(reason), None, None) => Act::Decline {
             point: number(point)?,
-            reason,
+            reason: reason.to_owned(),
         },
         (None, None, None, Some(point), Some((file, title))) => Act::Case(Case {
             point: number(point)?,
             shown_by: ShownBy::Test {
-                file,
-                title,
+                file: file.to_owned(),
+                title: title.to_owned(),
                 has_failed: false,
                 passed: None,
             },
         }),
         (None, None, Some(reason), Some(point), None) => Act::Case(Case {
             point: number(point)?,
-            shown_by: ShownBy::Words(reason),
+            shown_by: ShownBy::Words(reason.to_owned()),
         }),
         _ => return None,
     };
     Some(Args {
-        root,
-        base: base?,
+        root: root.map(str::to_owned),
+        base: base?.to_owned(),
         act,
     })
 }
@@ -453,13 +445,6 @@ impl Change {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sealed {
-    digest: String,
-    record: Record,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Record {
     format: u32,
     branch: String,
@@ -493,17 +478,9 @@ struct Round {
 
 impl Record {
     fn read(bytes: &[u8]) -> Option<Record> {
-        let Sealed { digest, record } = serde_json::from_slice(bytes).ok()?;
-        let is_whole = record.format == FORMAT
-            && record.digest().as_ref() == Some(&digest)
-            && record.lives.iter().all(Life::is_read_whole);
+        let record: Record = unseal(bytes)?;
+        let is_whole = record.format == FORMAT && record.lives.iter().all(Life::is_read_whole);
         is_whole.then_some(record)
-    }
-
-    fn digest(&self) -> Option<String> {
-        serde_json::to_vec(self)
-            .ok()
-            .map(|bytes| sha256_hex(&bytes))
     }
 
     fn keep(&mut self, place: usize, life: Life) {
@@ -537,7 +514,7 @@ impl Life {
             .map(|round| round.head.as_str())
             .collect();
         match round_lines(&change.top, &change.base, &heads) {
-            Ok(lines) => Some((lines.files().clone(), Some(lines))),
+            Ok(lines) => Some((lines.files.clone(), Some(lines))),
             Err(faults) => {
                 let several = |fault| matches!(fault, &Fault::SeveralMergeBases(Commit::Head(_)));
                 let left = || self.left(&change.top).ok();
@@ -678,9 +655,7 @@ impl Shelf {
     }
 
     fn save(&self, record: Record) -> Result<(), Refusal> {
-        let written = record
-            .digest()
-            .and_then(|digest| serde_json::to_vec(&Sealed { digest, record }).ok())
+        let written = seal(record)
             .ok_or_else(|| io::Error::other("it has no JSON form"))
             .and_then(|bytes| Store::save_stats(&self.file, &bytes));
         written.or_else(|error| {
@@ -1179,12 +1154,12 @@ fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>
             counts.repair, counts.first_change, counts.base, counts.no_place
         ),
     );
-    if lines.rebased() {
+    if lines.rebased {
         out.push_str("The branch moved to another place on the base since round 1, so each line that it changes counts as a line of a repair.\n");
     }
     for point in decided.points.iter().filter(|point| point.blocks()) {
         let place = point.finding.place();
-        if place.line().is_some() && lines.unknown().contains(place.file()) {
+        if place.line().is_some() && lines.unknown.contains(place.file()) {
             line(
                 out,
                 &format!(

@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 
 const MARKER: &str = "# hard-eng pre-push";
 /// How the line of each version starts.
-const OURS: [&str; 2] = ["hard_eng=", "command -v hard-eng >/dev/null || "];
+const OURS: &str = "hard_eng=";
 const FILE: &str = "pre-push";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
 /// The options of `set` that may stand above the line of Hard Eng. `noexec` would skip that line.
@@ -354,7 +354,7 @@ impl Held<'_> {
 }
 
 fn is_ours(line: &str) -> bool {
-    OURS.iter().any(|start| line.starts_with(start))
+    line.starts_with(OURS)
 }
 
 /// Whether the line leaves the refs, the arguments and the next line to the line of Hard Eng.
@@ -418,36 +418,23 @@ impl PushHook {
 
     /// What the person must know about the file that install writes.
     pub(super) fn note(&self) -> Result<String, InstallError> {
-        note(
-            &self.top,
-            &self.common,
-            &self.file.path,
-            &self.file.name,
-            self.husky,
-        )
+        let name = &self.file.name;
+        let mut note = if self.is_in_git_folder() {
+            format!("{name} is in no commit: run `hard-eng install` in each clone.")
+        } else if git::is_ignored(&self.top, &self.file.path).map_err(failed)? {
+            format!(
+                "Git ignores {name}, so no commit holds it: run `hard-eng install` in each clone."
+            )
+        } else {
+            format!(
+                "Commit {name} with the other files of this setup, so that each clone has the hook."
+            )
+        };
+        if self.husky && !self.top.join(".husky/_").join(FILE).exists() {
+            note.push_str(
+                "\nhusky has not written .husky/_/pre-push here, so Git runs no hook yet: install the project's packages.",
+            );
+        }
+        Ok(note)
     }
-}
-
-fn note(
-    top: &Path,
-    common: &Path,
-    path: &Path,
-    name: &str,
-    husky: bool,
-) -> Result<String, InstallError> {
-    let mut note = if path.starts_with(common) {
-        format!("{name} is in no commit: run `hard-eng install` in each clone.")
-    } else if git::is_ignored(top, path).map_err(failed)? {
-        format!("Git ignores {name}, so no commit holds it: run `hard-eng install` in each clone.")
-    } else {
-        format!(
-            "Commit {name} with the other files of this setup, so that each clone has the hook."
-        )
-    };
-    if husky && !top.join(".husky/_").join(FILE).exists() {
-        note.push_str(
-            "\nhusky has not written .husky/_/pre-push here, so Git runs no hook yet: install the project's packages.",
-        );
-    }
-    Ok(note)
 }

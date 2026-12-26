@@ -553,7 +553,6 @@ impl Live {
         }
         let before = words.get(..at).unwrap_or_default();
         let is_inline = |word: &Word| inline.iter().any(|option| holds(word, option));
-        let is_module = |one: &Argument| matches!(one, Argument::Value(name, _) if name == "-m");
         let script = words.get(at).map(|word| &*word.text);
         let reads = READS.iter().find(|(own, _)| *own == name);
         if reads.is_some_and(|(_, all)| {
@@ -575,15 +574,13 @@ impl Live {
             }
         } else if before.iter().any(is_inline) {
             self.add(Script::Inline);
-        } else if name.starts_with("python") && arguments.iter().any(is_module) {
-            let module = arguments.iter().find_map(|one| match one {
+        } else if name.starts_with("python")
+            && let Some(module) = arguments.iter().find_map(|one| match one {
                 Argument::Value(name, word) if name == "-m" => Some(&*word.text),
                 _ => None,
-            });
-            self.add(Script::Module(format!(
-                "python -m {}",
-                module.unwrap_or_default()
-            )));
+            })
+        {
+            self.add(Script::Module(format!("python -m {module}")));
         } else if name == "node"
             && let Some(at) = before
                 .iter()

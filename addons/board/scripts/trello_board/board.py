@@ -113,10 +113,10 @@ def fetch_cards(client: Client, board: str) -> list[Obj]:
     )
 
 
-def fetch_all_cards(client: Client, board: str) -> list[Obj]:
-    return objs(
-        client.request("GET", f"/boards/{board}/cards/all", {"fields": ALL_CARD_FIELDS})
-    )
+def fetch_all_cards(
+    client: Client, board: str, fields: str = ALL_CARD_FIELDS
+) -> list[Obj]:
+    return objs(client.request("GET", f"/boards/{board}/cards/all", {"fields": fields}))
 
 
 def comment_rows(actions: list[Obj], members: dict[str, str]) -> list[Json]:
@@ -136,9 +136,7 @@ def comment_rows(actions: list[Obj], members: dict[str, str]) -> list[Json]:
     return rows
 
 
-def card_detail(
-    client: Client, board_id: str, card_id: str, hidden: Collection[str] = ()
-) -> Obj:
+def card_detail(client: Client, board_id: str, card_id: str) -> Obj:
     detail = obj(
         client.request(
             "GET",
@@ -149,11 +147,7 @@ def card_detail(
     lists = fetch_names(client, board_id, "lists", "name")
     labels = fetch_names(client, board_id, "labels", "name")
     members = fetch_names(client, board_id, "members", "username")
-    actions = [
-        action
-        for action in paged(client, f"/cards/{card_id}/actions", {"filter": "commentCard"})
-        if text(action.get("id")) not in hidden
-    ]
+    actions = paged(client, f"/cards/{card_id}/actions", {"filter": "commentCard"})
     files = objs(
         client.request(
             "GET", f"/cards/{card_id}/attachments", {"fields": "id,name,url,date"}
@@ -192,6 +186,10 @@ def card_detail(
 def card_number(card: Obj) -> str:
     found = CARD_NUMBER.match(text(card.get("name")))
     return found.group(1) if found else ""
+
+
+def card_numbers(cards: list[Obj]) -> set[int]:
+    return {int(n) for card in cards if (n := card_number(card))}
 
 
 def ambiguous_numbers(cards: list[Obj]) -> frozenset[str]:

@@ -94,7 +94,8 @@ rules:
       - pattern: $ANY.quote(...)
       - pattern: shellescape(...)
       - pattern: shellEscape(...)
-      - patterns:
+      - &fixed-list
+        patterns:
           - pattern: $LIST[...]
           - metavariable-regex:
               metavariable: $LIST
@@ -118,7 +119,8 @@ rules:
               const $LIST = await $ANY.json()
               ...
     pattern-propagators:
-      - patterns:
+      - &each-item
+        patterns:
           - pattern-either:
               - pattern: $LIST.$EACH(($ONE, ...) => ...)
               - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
@@ -253,29 +255,7 @@ rules:
           - metavariable-regex:
               metavariable: $DATABASE
               regex: (?i)^.*(sql|db|database|conn|connection|pool|client)\w*$
-      - patterns:
-          - pattern: $LIST[...]
-          - metavariable-regex:
-              metavariable: $LIST
-              regex: ^[A-Z][A-Z0-9_]*$
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.body ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.query ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.params ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.headers ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.cookies ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = await $ANY.json()
-              ...
+      - *fixed-list
       - patterns:
           - pattern: $LIST.get(...)
           - metavariable-regex:
@@ -288,15 +268,7 @@ rules:
               ...
           - pattern: $SCHEMA.parse(...)
     pattern-propagators:
-      - patterns:
-          - pattern-either:
-              - pattern: $LIST.$EACH(($ONE, ...) => ...)
-              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
-          - metavariable-regex:
-              metavariable: $EACH
-              regex: ^(forEach|map|flatMap)$
-        from: $LIST
-        to: $ONE
+      - *each-item
       - pattern: $LIST.push($VALUE)
         from: $VALUE
         to: $LIST
@@ -311,11 +283,13 @@ rules:
           - pattern: "`...`"
           - pattern-not-inside: $TAG`...`
           - pattern-not-inside: new Error(...)
-          - pattern-not:
+          - &said-as-error
+            pattern-not:
               patterns:
                 - pattern: "{ ..., error: $SAID, ... }"
                 - focus-metavariable: $SAID
-          - pattern-not:
+          - &said-as-message
+            pattern-not:
               patterns:
                 - pattern: "{ ..., message: $SAID, ... }"
                 - focus-metavariable: $SAID
@@ -332,14 +306,8 @@ rules:
               - pattern: '"$SQL" + $VALUE'
           - pattern-not-inside: $TAG`...`
           - pattern-not-inside: new Error(...)
-          - pattern-not:
-              patterns:
-                - pattern: "{ ..., error: $SAID, ... }"
-                - focus-metavariable: $SAID
-          - pattern-not:
-              patterns:
-                - pattern: "{ ..., message: $SAID, ... }"
-                - focus-metavariable: $SAID
+          - *said-as-error
+          - *said-as-message
           - pattern-not-inside: console.$SAY(...)
           - pattern-not-inside: logger.$SAY(...)
           - pattern-not-inside: log.$SAY(...)
@@ -458,29 +426,7 @@ rules:
               - pattern: $URL.search = $VALUE
               - pattern: $URL.hash = $VALUE
           - focus-metavariable: $VALUE
-      - patterns:
-          - pattern: $LIST[...]
-          - metavariable-regex:
-              metavariable: $LIST
-              regex: ^[A-Z][A-Z0-9_]*$
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.body ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.query ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.params ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.headers ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.cookies ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = await $ANY.json()
-              ...
+      - *fixed-list
       - patterns:
           - pattern-either:
               - pattern: "`...`"
@@ -565,15 +511,7 @@ rules:
               metavariable: $FORM
               regex: ^([A-Z][A-Z0-9_]*$|/\^https\??:\\/\\/[\w(\[])
     pattern-propagators:
-      - patterns:
-          - pattern-either:
-              - pattern: $LIST.$EACH(($ONE, ...) => ...)
-              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
-          - metavariable-regex:
-              metavariable: $EACH
-              regex: ^(forEach|map|flatMap)$
-        from: $LIST
-        to: $ONE
+      - *each-item
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -713,39 +651,9 @@ rules:
           - focus-metavariable: $VALUE
       - pattern: "{...}"
       - pattern: "[...]"
-      - patterns:
-          - pattern: $LIST[...]
-          - metavariable-regex:
-              metavariable: $LIST
-              regex: ^[A-Z][A-Z0-9_]*$
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.body ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.query ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.params ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.headers ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = <... $ANY.cookies ...>
-              ...
-          - pattern-not-inside: |
-              const $LIST = await $ANY.json()
-              ...
+      - *fixed-list
     pattern-propagators:
-      - patterns:
-          - pattern-either:
-              - pattern: $LIST.$EACH(($ONE, ...) => ...)
-              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
-          - metavariable-regex:
-              metavariable: $EACH
-              regex: ^(forEach|map|flatMap)$
-        from: $LIST
-        to: $ONE
+      - *each-item
       - patterns:
           - pattern: $TEXT.$SAME(...)
           - pattern: $WHOLE

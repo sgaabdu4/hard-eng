@@ -1,4 +1,4 @@
-use hard_eng::tsc::{is_source, judge, left_out, lists_files, major, references, split_listing};
+use hard_eng::tsc::{is_source, judge, left_out, lists_files, references, split_listing};
 use std::path::Path;
 
 fn options(body: &str) -> String {
@@ -100,15 +100,13 @@ fn a_source_that_the_compiler_did_not_list_is_named() {
 }
 
 #[test]
-fn source_files_and_versions_are_told_apart() {
+fn source_files_are_told_apart() {
     for path in ["a.ts", "a/b.tsx", "x.mjs", "y.cjs", "z.d.ts", "w.js"] {
         assert!(is_source(path), "{path}");
     }
     for path in ["a.json", "README.md", "Makefile", "a.ts.map"] {
         assert!(!is_source(path), "{path}");
     }
-    assert_eq!(major("7.0.2"), Some(7));
-    assert_eq!(major("unknown"), None);
 }
 
 #[test]

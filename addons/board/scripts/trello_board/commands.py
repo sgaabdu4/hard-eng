@@ -206,13 +206,7 @@ def refuse_foreign_links(
     if not linked:
         return
     if cards is None:
-        cards = objs(
-            session.client.request(
-                "GET",
-                f"/boards/{session.config.board}/cards/all",
-                {"fields": "shortLink"},
-            )
-        )
+        cards = board.fetch_all_cards(session.client, session.config.board, "shortLink")
     known = {text(card.get("shortLink")) for card in cards}
     unknown = sorted(linked - known)
     if unknown:
@@ -229,8 +223,8 @@ def refuse_unbacked(
     def card_numbers() -> set[int]:
         rows = cards
         if rows is None:
-            rows = objs(client.request("GET", f"/boards/{board_id}/cards/all", {"fields": "name"}))
-        return {int(n) for row in rows if (n := board.card_number(row))}
+            rows = board.fetch_all_cards(client, board_id, "name")
+        return board.card_numbers(rows)
 
     def their_words() -> list[str]:
         if card is None:
@@ -443,10 +437,7 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
 
 
 def comment(session: Session, args: argparse.Namespace) -> Obj:
-    try:
-        body = Path(args.text_file).read_text()
-    except OSError as error:
-        raise TrelloError(f"Cannot read {args.text_file}") from error
+    body = read_file(args.text_file)
     refuse_private(session, body, files=args.image)
     refuse_wall(body)
     refuse_foreign_links(session, body)
@@ -540,30 +531,20 @@ def ask_people(
 
 def add_members(session: Session, card: Obj, asked: list[str]) -> list[Json]:
     ids = member_ids(session)
-    on_card = card.get("idMembers")
-    has = set(on_card) if isinstance(on_card, list) else set[object]()
-    added: list[Json] = []
-    for name in asked:
-        ident = ids.get(name, "")
-        if ident and ident not in has:
-            session.client.request(
-                "POST", f"/cards/{text(card.get('id'))}/idMembers", {"value": ident}
-            )
-            added.append(name)
-    return added
+    return [
+        name
+        for name in asked
+        if (ident := ids.get(name, ""))
+        and toggle_on_card(session, card, "idMembers", ident, "add")
+    ]
 
 
 def add_needs(session: Session, card: Obj, needs: dict[str, str]) -> list[Json]:
-    on_card = card.get("idLabels")
-    has = set(on_card) if isinstance(on_card, list) else set[object]()
-    added: list[Json] = []
-    for name, ident in needs.items():
-        if ident not in has:
-            session.client.request(
-                "POST", f"/cards/{text(card.get('id'))}/idLabels", {"value": ident}
-            )
-            added.append(name)
-    return added
+    return [
+        name
+        for name, ident in needs.items()
+        if toggle_on_card(session, card, "idLabels", ident, "add")
+    ]
 
 
 def list_id(session: Session, role: str) -> str:
@@ -579,17 +560,15 @@ def list_id(session: Session, role: str) -> str:
 
 def next_number(session: Session, cards: list[Obj] | None = None) -> int:
     if cards is None:
-        cards = objs(
-            session.client.request(
-                "GET", f"/boards/{session.config.board}/cards/all", {"fields": "name"}
-            )
-        )
-    numbers = [
-        int(found.group(1))
-        for card in cards
-        if (found := report.NUMBER.match(text(card.get("name"))))
-    ]
-    return max(numbers, default=0) + 1
+        cards = board.fetch_all_cards(session.client, session.config.board, "name")
+    return max(board.card_numbers(cards), default=0) + 1
+
+
+def read_file(path: str) -> str:
+    try:
+        return Path(path).read_text()
+    except OSError as error:
+        raise TrelloError(f"Cannot read {path}") from error
 
 
 def read_optional_file(path: str | None, label: str) -> str:
@@ -740,10 +719,7 @@ def check_move_args(args: argparse.Namespace) -> None:
 
 
 def testing_comment(session: Session, args: argparse.Namespace) -> str:
-    try:
-        body = Path(args.comment).read_text()
-    except OSError as error:
-        raise TrelloError(f"Cannot read {args.comment}") from error
+    body = read_file(args.comment)
     if args.check:
         body = body.rstrip() + "\n\nTo try: " + args.check.strip()
     refuse_private(session, body, *args.shows, files=args.proof)
@@ -1052,7 +1028,8 @@ def card(session: Session, args: argparse.Namespace) -> Obj:
     if args.run:
         require_live_run(session.place, "card --run", args.run, session.config.every_minutes)
         posted = state.posted_ids(session.place.state)
-        theirs = board.card_detail(client, board_id, card_id, posted)
+        rows = objs(shown["comments"])
+        theirs = {**shown, "comments": [r for r in rows if r.get("id") not in posted]}
         facts.record(
             session.place.state,
             args.run,
@@ -1130,14 +1107,10 @@ def fact(place: Place, config: Config, secrets: Secrets, args: argparse.Namespac
 
 def facts_check(place: Place, config: Config, secrets: Secrets, args: argparse.Namespace) -> Obj:
     run_id = state.live_lease(place.state, config.every_minutes)
-    try:
-        source = Path(args.file).read_text()
-    except OSError as error:
-        raise TrelloError(f"Cannot read {args.file}") from error
+    source = read_file(args.file)
 
     def card_numbers() -> set[int]:
-        rows = board.fetch_all_cards(Client(secrets), config.board)
-        return {int(n) for row in rows if (n := board.card_number(row))}
+        return board.card_numbers(board.fetch_all_cards(Client(secrets), config.board))
 
     missing = facts.unbacked(
         [source], lambda: facts.outputs(place.state, run_id), card_numbers, lambda: []
@@ -1173,19 +1146,8 @@ def build_parser() -> tuple[
     subs["save-secret"] = commands.add_parser("save-secret")
     subs["save-secret"].add_argument("name", choices=SAVED_NAMES)
     subs["save-secret"].add_argument("file")
-    for name in (
-        "comment",
-        "move",
-        "label",
-        "upload",
-        "download",
-        "card",
-        "update",
-        "detach",
-        "member",
-        "tick",
-        "archive",
-    ):
+    carded = [name for name in WRITE_COMMANDS if name != "new"]
+    for name in (*carded, "card", "download"):
         subs[name].add_argument("card")
     subs["comment"].add_argument("text_file")
     subs["comment"].add_argument("--image", nargs="+", action="extend", default=[])

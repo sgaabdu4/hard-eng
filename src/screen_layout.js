@@ -1,5 +1,5 @@
 (page) => {
-  const { everyElement, places, way, above, isShown, isUndrawn, ownText, pageWidth, moving } = page;
+  const { everyElement, places, way, above, isShown, isUndrawn, ownText, textRects, pageWidth, moving } = page;
   const NEAR = 4;
   const PANE = { width: 120, height: 60 };
   const SIDES = ["left", "right", "top", "bottom"];
@@ -10,22 +10,17 @@
   const CONTENT_BOXES =
     "main, [role=main], article, section, aside, dialog, [role=dialog], [role=alertdialog]";
   const found = new Map();
-  const add = (element, rule, amount) => {
-    const place = element ? places.get(element) : { part: "page", element: "screen" };
+  const note = (place, element, rule, amount) => {
     const key = `${place.part} ${place.element} ${rule}`;
     const whole = Math.max(1, Math.round(amount));
     if (whole > (found.get(key)?.amount ?? 0)) {
       found.set(key, { ...place, way: element ? way(element) : "body", rule, amount: whole });
     }
   };
+  const add = (element, rule, amount) => note(element ? places.get(element) : { part: "page", element: "screen" }, element, rule, amount);
   /** A fault of a whole part, with the way to the element that shows it. */
-  const addToPart = (element, rule, amount) => {
-    const { part } = places.get(element);
-    const key = `${part} screen ${rule}`;
-    const whole = Math.max(1, Math.round(amount));
-    if (whole > (found.get(key)?.amount ?? 0))
-      found.set(key, { part, element: "screen", way: way(element), rule, amount: whole });
-  };
+  const addToPart = (element, rule, amount) =>
+    note({ part: places.get(element).part, element: "screen" }, element, rule, amount);
 
   const styles = new Map();
   const style = (element) => {
@@ -90,14 +85,6 @@
     return seen.get(element);
   };
   const hasArea = (rect) => rect.width > 0 && rect.height > 0;
-  const textRects = (element) =>
-    [...element.childNodes]
-      .filter((node) => node.nodeType === 3 && node.data.trim() !== "")
-      .flatMap((node) => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        return [...range.getClientRects()].filter(hasArea);
-      });
 
   const reachable = everyElement.filter(
     (element) => element !== document.body && isSeen(element) && hasArea(box(element)),
@@ -124,6 +111,12 @@
       ink.push({ element, rect: box(element), kind: "control" });
   }
 
+  const isParked = (element, holder) => {
+    for (let at = element; at && at !== holder; at = above(at)) {
+      if (style(at).transform !== "none" || style(at).translate !== "none" || ["absolute", "fixed"].includes(style(at).position)) return true;
+    }
+    return false;
+  };
   const isPlaced = (element, outer) => {
     for (let at = element; at && at !== outer; at = above(at)) {
       if (["absolute", "fixed"].includes(style(at).position) || at.localName === "legend")
@@ -1226,19 +1219,11 @@
         if (cut < 8) continue;
         const isClamped = style(holder).webkitLineClamp !== "none";
         // A panel that is parked outside its box is closed, not cut.
-        let isParked = false;
-        if (cut >= rect.height) {
-          for (let at = control; at && at !== holder; at = above(at)) {
-            if (
-              style(at).transform !== "none" ||
-              style(at).translate !== "none" ||
-              ["absolute", "fixed"].includes(style(at).position)
-            )
-              isParked = true;
-          }
-        }
         const isMeant =
-          isClamped || isParked || referred.has(holder.id) || opensMore(holder, control);
+          isClamped ||
+          (cut >= rect.height && isParked(control, holder)) ||
+          referred.has(holder.id) ||
+          opensMore(holder, control);
         if (holder.clientHeight > 40 && !isMeant) add(control, "controlCut", cut);
         break;
       }
@@ -1586,6 +1571,7 @@
       textRects,
       clippers,
       innerBox,
+      isParked,
       isPlaced,
       opensMore,
       referred,

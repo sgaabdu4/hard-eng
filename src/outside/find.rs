@@ -7,9 +7,10 @@ use super::tree::{
     package, required, text, words,
 };
 use crate::git;
-use crate::graph::{is_script, literal, relative};
+use crate::graph::{literal, relative};
 use crate::test_calls;
 use crate::tools::sha256_hex;
+use crate::tsc::is_source;
 use serde::Deserialize;
 use std::cell::{Cell, RefCell};
 use std::collections::btree_map::Entry;
@@ -196,7 +197,7 @@ impl<'a> Reader<'a> {
     fn exported(&self, from: &str, spec: &str) -> Names {
         let mut found = Names::new();
         let candidates = relative(self.files, from, spec).unwrap_or_default();
-        for file in candidates.iter().filter(|file| is_script(file)) {
+        for file in candidates.iter().filter(|file| is_source(file)) {
             let known = self.clients_of.borrow().get(file).cloned();
             let clients = known.unwrap_or_else(|| {
                 let clients = self.clients_of_file(file);
@@ -212,8 +213,7 @@ impl<'a> Reader<'a> {
 
     fn clients_of_file(&self, file: &str) -> Names {
         let mut found = Names::new();
-        let bytes = git::read_project_file(self.root, file);
-        let Some(source) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+        let Some(source) = git::project_text(self.root, file) else {
             return found;
         };
         if source.len() > MOST_BYTES {

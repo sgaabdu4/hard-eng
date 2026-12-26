@@ -2,10 +2,12 @@
 //! the repository that it names. Nothing that is found here counts as a start.
 use super::commands::{DEPTH, STARTS, Shell, is_shell, names};
 use super::paths::{self, PYTHON_END, SCRIPT_ENDS, join};
-use crate::stack::find::{joined, split, upward};
+use crate::code;
+use crate::graph;
+use crate::stack::find::{split, upward};
 use crate::test_calls;
 use std::ops::Range;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 /// The names under which a path with no ending can be a file.
 const ENDINGS: [&str; 11] = [
@@ -118,12 +120,7 @@ fn script(root: Node<'_>, source: &str) -> Script {
 /// What a script holds; none for a language that has no reader here.
 pub(super) fn parsed(path: &str, text: &str) -> Option<Result<Script, ()>> {
     let tree = if path.ends_with(PYTHON_END) {
-        let mut parser = Parser::new();
-        parser
-            .set_language(&tree_sitter_python::LANGUAGE.into())
-            .ok()
-            .and_then(|()| parser.parse(text, None))
-            .filter(|tree| !tree.root_node().has_error())
+        code::whole(text, &tree_sitter_python::LANGUAGE.into())
     } else if SCRIPT_ENDS.iter().any(|end| path.ends_with(end)) {
         test_calls::parsed(path, text).ok()
     } else {
@@ -138,15 +135,6 @@ fn starts_across(literals: &[String]) -> bool {
         let is_tool = |text: &String| text.rsplit('/').next() == Some(*tool);
         literals.iter().any(is_tool) && literals.iter().any(|text| names(text, verb))
     })
-}
-
-fn names_on_one_line(text: &str) -> bool {
-    let starts = |line: &str| {
-        STARTS
-            .iter()
-            .any(|(tool, verb)| names(line, tool) && names(line, verb))
-    };
-    text.lines().any(starts)
 }
 
 impl Shell<'_> {
@@ -174,9 +162,7 @@ impl Shell<'_> {
         if depth > DEPTH {
             return self.unknown(path);
         }
-        if names_on_one_line(text) {
-            self.named(path);
-        }
+        self.mention(path, text);
         match parsed(path, text) {
             Some(Ok(script)) => {
                 if starts_across(&script.literals) {
@@ -217,7 +203,10 @@ impl Shell<'_> {
             .or_else(|| module.strip_prefix("~/"))
         {
             let found = upward(split(from).0).any(|at| {
-                let typed = [joined(at, below), joined(&joined(at, "src"), below)];
+                let typed = [
+                    graph::join(at, below),
+                    graph::join(&graph::join(at, "src"), below),
+                ];
                 typed
                     .iter()
                     .any(|path| self.follow(&format!("./{path}"), "", dir, depth))

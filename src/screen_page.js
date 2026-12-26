@@ -521,6 +521,7 @@
     isShown,
     isUndrawn,
     ownText,
+    textRects,
     pageWidth,
     moving,
   });

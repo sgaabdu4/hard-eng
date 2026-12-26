@@ -115,7 +115,7 @@ impl Places<'_> {
             return;
         }
         let is_kept = if kind.is_symlink() {
-            self.points_to_main(&path)
+            self.in_main(&path).is_some()
         } else {
             kind.is_file() && self.is_in_main(name)
         };
@@ -192,10 +192,6 @@ impl Places<'_> {
         let found = path.canonicalize().ok()?;
         let is_linked = self.linked.iter().any(|tree| found.starts_with(tree));
         (found.starts_with(main) && !is_linked).then_some(found)
-    }
-
-    fn points_to_main(&self, link: &Path) -> bool {
-        self.in_main(link).is_some()
     }
 
     fn is_in_main(&self, name: &Path) -> bool {

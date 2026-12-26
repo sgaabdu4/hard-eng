@@ -2,7 +2,7 @@ mod command;
 mod scratch;
 mod support;
 
-use hard_eng::graph::{Cause, Link, Pick, Reason, Side, pick, with_dependencies};
+use hard_eng::graph::{Cause, Pick, Side, pick, with_dependencies};
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -87,13 +87,6 @@ fn changed_shared() -> Vec<String> {
     ]
 }
 
-fn reasons<'a>(pick: &'a Pick, dir: &str) -> Result<&'a BTreeSet<Reason>, Box<dyn Error>> {
-    match pick {
-        Pick::Some { entries, .. } => Ok(entries.get(dir).ok_or("package not picked")?),
-        Pick::All { .. } => Err("the pick runs everything".into()),
-    }
-}
-
 fn all(causes: Vec<Cause>, known: &[&str]) -> Pick {
     Pick::All {
         causes,
@@ -109,29 +102,10 @@ fn a_change_in_the_shared_package_picks_both_consumers_and_not_the_unrelated_pac
 -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("shared-change", &fixture, &fixture)?;
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert_eq!(names(&result), set([SHARED, MID, APP]));
     assert!(!result.is_all());
     assert!(result.causes().is_empty());
-    assert_eq!(
-        reasons(&result, SHARED)?,
-        &BTreeSet::from([
-            Reason::Owner {
-                file: "packages/shared/src/a.ts".into()
-            },
-            Reason::Owner {
-                file: "packages/shared/src/b.ts".into()
-            },
-        ])
-    );
-    assert_eq!(
-        reasons(&result, MID)?,
-        &BTreeSet::from([Reason::Dependent { on: SHARED.into() }])
-    );
-    assert_eq!(
-        reasons(&result, APP)?,
-        &BTreeSet::from([Reason::Dependent { on: MID.into() }])
-    );
     Ok(())
 }
 
@@ -144,10 +118,10 @@ fn a_link_that_the_head_removes_still_picks_the_package_that_used_it_at_the_base
         ..Fixture::new()
     };
     let (base_dir, head_dir) = states("removed-link", &base, &head)?;
-    let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    let result = pick(&base_dir, &head_dir, &changed_shared());
     assert_eq!(names(&result), set([SHARED, MID, APP]));
 
-    let head_only = pick(&head_dir, &head_dir, &[], &changed_shared());
+    let head_only = pick(&head_dir, &head_dir, &changed_shared());
     assert_eq!(names(&head_only), set([SHARED]));
     Ok(())
 }
@@ -160,25 +134,8 @@ fn a_link_that_the_head_adds_picks_its_consumer() -> Result<(), Box<dyn Error>> 
         ..Fixture::new()
     };
     let (base_dir, head_dir) = states("added-link", &base, &head)?;
-    let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    let result = pick(&base_dir, &head_dir, &changed_shared());
     assert_eq!(names(&result), set([SHARED, MID, APP, LONER]));
-    Ok(())
-}
-
-#[test]
-fn an_explicit_link_picks_its_consumer_with_the_dependent_rule() -> Result<(), Box<dyn Error>> {
-    let fixture = Fixture::new();
-    let (base, head) = states("explicit-link", &fixture, &fixture)?;
-    let links = [Link {
-        from: "@fx/loner".into(),
-        to: "@fx/shared".into(),
-    }];
-    let result = pick(&base, &head, &links, &changed_shared());
-    assert_eq!(names(&result), set([SHARED, MID, APP, LONER]));
-    assert_eq!(
-        reasons(&result, LONER)?,
-        &BTreeSet::from([Reason::Dependent { on: SHARED.into() }])
-    );
     Ok(())
 }
 
@@ -186,7 +143,7 @@ fn an_explicit_link_picks_its_consumer_with_the_dependent_rule() -> Result<(), B
 fn a_change_in_the_unrelated_package_picks_only_that_package() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("loner-change", &fixture, &fixture)?;
-    let result = pick(&base, &head, &[], &["packages/loner/index.ts".into()]);
+    let result = pick(&base, &head, &["packages/loner/index.ts".into()]);
     assert_eq!(names(&result), set([LONER]));
     Ok(())
 }
@@ -200,7 +157,7 @@ fn a_consumer_that_cannot_be_resolved_widens_the_pick_to_every_package()
         ..Fixture::new()
     };
     let (base_dir, head_dir) = states("unresolved-consumer", &base, &head)?;
-    let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    let result = pick(&base_dir, &head_dir, &changed_shared());
     assert_eq!(
         result,
         all(
@@ -219,7 +176,7 @@ fn a_consumer_that_cannot_be_resolved_widens_the_pick_to_every_package()
 fn an_external_dependency_does_not_widen_the_pick() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("external-dependency", &fixture, &fixture)?;
-    let result = pick(&base, &head, &[], &["packages/mid/index.ts".into()]);
+    let result = pick(&base, &head, &["packages/mid/index.ts".into()]);
     assert_eq!(names(&result), set([MID, APP]));
     assert!(!result.is_all());
     Ok(())
@@ -235,7 +192,7 @@ fn a_changed_file_that_no_package_owns_widens_the_pick() -> Result<(), Box<dyn E
         "packages/loner-two/index.ts",
         "packages/index.ts",
     ] {
-        let result = pick(&base, &head, &[], &[path.into()]);
+        let result = pick(&base, &head, &[path.into()]);
         assert_eq!(
             result,
             all(vec![Cause::UnownedFile { path: path.into() }], &EVERY),
@@ -250,7 +207,7 @@ fn a_manifest_that_cannot_be_parsed_widens_the_pick() -> Result<(), Box<dyn Erro
     let fixture = Fixture::new();
     let (base, head) = states("broken-manifest", &fixture, &fixture)?;
     write(&head, "packages/loner/package.json", "{ \"name\": ")?;
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert_eq!(
         result,
         all(
@@ -269,34 +226,13 @@ fn a_missing_root_manifest_widens_the_pick() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("missing-root", &fixture, &fixture)?;
     std::fs::remove_file(base.join("package.json"))?;
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert_eq!(
         result,
         all(
             vec![Cause::UnreadableManifest {
                 side: Side::Base,
                 path: "package.json".into()
-            }],
-            &EVERY
-        )
-    );
-    Ok(())
-}
-
-#[test]
-fn an_unknown_name_in_an_explicit_link_widens_the_pick() -> Result<(), Box<dyn Error>> {
-    let fixture = Fixture::new();
-    let (base, head) = states("unknown-link", &fixture, &fixture)?;
-    let links = [Link {
-        from: "@fx/nobody".into(),
-        to: "@fx/shared".into(),
-    }];
-    let result = pick(&base, &head, &links, &changed_shared());
-    assert_eq!(
-        result,
-        all(
-            vec![Cause::UnknownLink {
-                name: "@fx/nobody".into()
             }],
             &EVERY
         )
@@ -312,7 +248,7 @@ fn a_workspace_pattern_that_is_not_supported_widens_the_pick() -> Result<(), Box
         ..Fixture::new()
     };
     let (base_dir, head_dir) = states("unsupported-pattern", &base, &head)?;
-    let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    let result = pick(&base_dir, &head_dir, &changed_shared());
     assert!(result.is_all());
     assert_eq!(
         result.causes(),
@@ -339,7 +275,7 @@ fn a_literal_scope_folder_is_a_supported_pattern_and_an_extended_glob_is_not()
             &json!({"name": "@scope/pkg"}).to_string(),
         )?;
     }
-    let found = pick(&base, &head, &[], &["packages/@scope/pkg/a.ts".into()]);
+    let found = pick(&base, &head, &["packages/@scope/pkg/a.ts".into()]);
     assert!(!found.is_all(), "{found:?}");
     assert_eq!(names(&found), set(["packages/@scope/pkg"]));
 
@@ -348,7 +284,7 @@ fn a_literal_scope_folder_is_a_supported_pattern_and_an_extended_glob_is_not()
         ..Fixture::new()
     };
     let (base, head) = states("scope-extglob", &glob, &glob)?;
-    let found = pick(&base, &head, &[], &changed_shared());
+    let found = pick(&base, &head, &changed_shared());
     assert!(found.is_all());
     for side in [Side::Base, Side::Head] {
         assert!(
@@ -396,7 +332,7 @@ fn a_folder_that_cannot_be_read_during_the_walk_widens_the_pick_with_the_folder_
     let (base, head) = states("unreadable-walk", &fixture, &fixture)?;
     write(&head, "packages/blocked/inner/package.json", "{}")?;
     let _closed = Unreadable::new(head.join("packages/blocked"))?;
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(result.is_all(), "{result:?}");
     assert!(
         result.causes().contains(&Cause::UnreadableFolder {
@@ -423,7 +359,7 @@ fn a_matched_folder_whose_manifest_cannot_be_looked_up_widens_the_pick_with_the_
     )?;
     write(&head, "apps/open/package.json", "{\"name\": \"open\"}")?;
     let _closed = Unreadable::new(head.join("apps/blocked"))?;
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(result.is_all(), "{result:?}");
     assert!(
         result.causes().contains(&Cause::UnreadableFolder {
@@ -446,7 +382,7 @@ fn a_literal_workspace_folder_that_is_a_symbolic_link_is_not_followed() -> Resul
     for side in [&base, &head] {
         std::os::unix::fs::symlink("shared", side.join("packages/alias"))?;
     }
-    let result = pick(&base, &head, &[], &["packages/alias/a.ts".into()]);
+    let result = pick(&base, &head, &["packages/alias/a.ts".into()]);
     assert!(result.is_all(), "{result:?}");
     assert!(names(&result).is_empty(), "{result:?}");
     Ok(())
@@ -472,7 +408,7 @@ fn a_double_star_pattern_finds_the_packages_at_any_depth() -> Result<(), Box<dyn
                 .to_string(),
         )?;
     }
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(!result.is_all(), "{result:?}");
     assert_eq!(
         names(&result),
@@ -518,7 +454,7 @@ fn a_dependency_with_a_path_links_to_the_package_at_that_path_whatever_its_name(
     ] {
         let (base, head) = states(case, &fixture, &fixture)?;
         rewrite_loner(&base, &head, section, name, spec);
-        let result = pick(&base, &head, &[], &changed_shared());
+        let result = pick(&base, &head, &changed_shared());
         assert!(!result.is_all(), "{case}: {result:?}");
         assert!(names(&result).contains(LONER), "{case}: {result:?}");
     }
@@ -531,7 +467,7 @@ fn optional_and_peer_dependencies_link_like_ordinary_ones() -> Result<(), Box<dy
     for section in ["optionalDependencies", "peerDependencies"] {
         let (base, head) = states(section, &fixture, &fixture)?;
         rewrite_loner(&base, &head, section, "@fx/shared", "^1.0.0");
-        let result = pick(&base, &head, &[], &changed_shared());
+        let result = pick(&base, &head, &changed_shared());
         assert!(names(&result).contains(LONER), "{section}: {result:?}");
     }
     Ok(())
@@ -556,7 +492,7 @@ fn a_path_that_leaves_the_workspace_or_names_no_package_widens_the_pick_with_the
     ] {
         let (base, head) = states(case, &fixture, &fixture)?;
         rewrite_loner(&base, &head, "dependencies", "far", spec);
-        let result = pick(&base, &head, &[], &changed_shared());
+        let result = pick(&base, &head, &changed_shared());
         assert!(result.is_all(), "{case}: {result:?}");
         for side in [Side::Base, Side::Head] {
             assert!(
@@ -610,7 +546,7 @@ fn a_symbolic_link_maps_to_its_package() -> Result<(), Box<dyn Error>> {
         std::os::unix::fs::symlink("shared", side.join("packages/alias"))?;
     }
     rewrite_loner(&base, &head, "dependencies", "local-lib", "link:../alias");
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(!result.is_all(), "{result:?}");
     assert!(names(&result).contains(LONER), "{result:?}");
     Ok(())
@@ -626,7 +562,7 @@ fn an_absolute_path_dependency_widens_the_base_side_and_keeps_its_mapping_at_the
         hard_eng::git::shown(&head.canonicalize()?.join(SHARED))
     );
     rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(result.is_all(), "{result:?}");
     assert!(
         result
@@ -671,7 +607,7 @@ fn an_absolute_path_through_a_link_that_was_retargeted_widens_the_pick()
         hard_eng::git::shown(&head.canonicalize()?.join("packages/redirect/current"))
     );
     rewrite_loner(&base, &head, "dependencies", "local-lib", &absolute);
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(result.is_all(), "{result:?}");
     assert!(
         result
@@ -706,7 +642,6 @@ fn a_nested_package_that_the_head_adds_does_not_hide_the_old_owner_of_a_file()
     let result = pick(
         &base,
         &head,
-        &[],
         &["packages/app/plugins/editor/main.ts".into()],
     );
     assert!(!result.is_all(), "{result:?}");
@@ -727,14 +662,10 @@ fn a_package_that_only_the_base_has_is_removed_and_its_dependents_are_picked()
     };
     let (base_dir, head_dir) = states("removed-package", &base, &head)?;
     std::fs::remove_dir_all(head_dir.join(SHARED))?;
-    let result = pick(&base_dir, &head_dir, &[], &changed_shared());
+    let result = pick(&base_dir, &head_dir, &changed_shared());
     assert!(!result.is_all(), "{result:?}");
     assert_eq!(names(&result), set([MID, APP]));
     assert_eq!(result.removed(), &BTreeSet::from([SHARED.to_owned()]));
-    assert_eq!(
-        reasons(&result, MID)?,
-        &BTreeSet::from([Reason::Dependent { on: SHARED.into() }])
-    );
     Ok(())
 }
 
@@ -750,7 +681,7 @@ fn workspaces_as_an_object_and_as_literal_paths_are_read() -> Result<(), Box<dyn
         ..Fixture::new()
     };
     let (base, head) = states("literal-workspaces", &fixture, &fixture)?;
-    let literal = pick(&base, &head, &[], &changed_shared());
+    let literal = pick(&base, &head, &changed_shared());
     assert_eq!(names(&literal), set([SHARED, MID, APP]));
 
     write(
@@ -763,7 +694,7 @@ fn workspaces_as_an_object_and_as_literal_paths_are_read() -> Result<(), Box<dyn
         "package.json",
         &json!({"name": "root", "workspaces": {"packages": ["packages/*"]}}).to_string(),
     )?;
-    let object = pick(&base, &head, &[], &changed_shared());
+    let object = pick(&base, &head, &changed_shared());
     assert_eq!(names(&object), set([SHARED, MID, APP]));
     Ok(())
 }
@@ -775,7 +706,7 @@ fn two_missing_root_manifests_widen_the_pick_with_the_unowned_files_and_both_man
     let (base, head) = states("no-roots", &fixture, &fixture)?;
     std::fs::remove_file(base.join("package.json"))?;
     std::fs::remove_file(head.join("package.json"))?;
-    let result = pick(&base, &head, &[], &changed_shared());
+    let result = pick(&base, &head, &changed_shared());
     assert!(result.is_all());
     assert_eq!(
         result.causes(),
@@ -803,7 +734,7 @@ fn two_missing_root_manifests_widen_the_pick_with_the_unowned_files_and_both_man
 fn a_change_with_no_files_is_an_empty_pick_that_is_not_everything() -> Result<(), Box<dyn Error>> {
     let fixture = Fixture::new();
     let (base, head) = states("no-change", &fixture, &fixture)?;
-    let result = pick(&base, &head, &[], &[]);
+    let result = pick(&base, &head, &[]);
     assert!(!result.is_all());
     assert!(result.packages().is_empty());
     Ok(())

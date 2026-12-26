@@ -2,7 +2,8 @@
 //! read again. A state is also read step by step.
 use crate::screen_drag::drag;
 use crate::screen_layout::Rule;
-use crate::screen_page::{Found, LAST_TRY_SCRIPT, Unread, data, names_script};
+use crate::screen_page::{Found, LAST_TRY_SCRIPT, Unread, data, names_script, said};
+use crate::screen_run::{Flow, Why};
 use crate::screen_state::Step;
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -16,16 +17,6 @@ const TAKES: u32 = 5;
 /// A tap that waits longer for the next frame is slow, and so is a frame that one task holds longer, in milliseconds.
 const SLOW: u32 = 200;
 const FLOW: &str = "window.hardEngFlow";
-
-/// The browser with one page. The requests for data of a page are held from its start.
-pub(crate) trait Driven {
-    type Stop: From<Unread>;
-    fn open_held(&self) -> Result<(), Self::Stop>;
-    fn call(&self, words: &[&str], input: &str) -> Result<String, Self::Stop>;
-    fn take_step(&self, step: &Step) -> Result<(), Self::Stop>;
-    /// The loaded page is still the one that was measured.
-    fn check_page(&self) -> Result<(), Self::Stop>;
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,42 +35,37 @@ struct Moment {
     script: String,
 }
 
-#[derive(Deserialize)]
-struct Told {
-    result: String,
-}
-
-fn eval<D: Driven>(page: &D, script: &str) -> Result<String, D::Stop> {
+fn eval(page: &Flow<'_>, script: &str) -> Result<String, Why> {
     let answer = page.call(&["eval", "--stdin"], script)?;
-    Ok(data::<Told>(&answer)?.result)
+    Ok(said(&answer)?)
 }
 
 /// Reads one moment of the open page.
-fn read<D: Driven>(page: &D, moment: &str, target: Option<&str>) -> Result<Moment, D::Stop> {
+fn read(page: &Flow<'_>, moment: &str, target: Option<&str>) -> Result<Moment, Why> {
     let asked = serde_json::json!({"moment": moment, "target": target}).to_string();
     let told = eval(page, &FLOW_SCRIPT.replace("ASKED", &asked))?;
     Ok(serde_json::from_str(&told).map_err(|_| Unread::AnswerForm)?)
 }
 
 /// Names the elements of the open page, then reads one moment of it.
-fn ask<D: Driven>(page: &D, moment: &str, target: Option<&str>) -> Result<Moment, D::Stop> {
+fn ask(page: &Flow<'_>, moment: &str, target: Option<&str>) -> Result<Moment, Why> {
     eval(page, &names_script())?;
     read(page, moment, target)
 }
 
-fn wait<D: Driven>(page: &D, until: &str) -> Result<(), D::Stop> {
+fn wait(page: &Flow<'_>, until: &str) -> Result<(), Why> {
     let answer = page.call(&["wait", "--fn", until], "")?;
     data::<serde_json::Value>(&answer)?;
     Ok(())
 }
 
-fn settle<D: Driven>(page: &D, action: &str) -> Result<(), D::Stop> {
+fn settle(page: &Flow<'_>, action: &str) -> Result<(), Why> {
     eval(page, &format!("String({FLOW}.{action}())"))?;
     wait(page, &format!("{FLOW}.isQuiet()"))
 }
 
 /// Opens the page and waits for its first request for data. A page that asks for none is waited for 1.5 seconds.
-fn start<D: Driven>(page: &D) -> Result<(), D::Stop> {
+fn start(page: &Flow<'_>) -> Result<(), Why> {
     page.open_held()?;
     wait(
         page,
@@ -88,7 +74,7 @@ fn start<D: Driven>(page: &D) -> Result<(), D::Stop> {
 }
 
 /// What the page does between its start and its data, for each request that follows the one before.
-pub(crate) fn loading<D: Driven>(page: &D) -> Result<Vec<Found>, D::Stop> {
+pub(crate) fn loading(page: &Flow<'_>) -> Result<Vec<Found>, Why> {
     start(page)?;
     let mut held = ask(page, "held", None)?;
     if held.waiting == 0 {
@@ -132,7 +118,7 @@ pub(crate) fn loading<D: Driven>(page: &D) -> Result<Vec<Found>, D::Stop> {
 }
 
 /// True when the page shows the same loading view after its requests failed.
-fn fails_in_silence<D: Driven>(page: &D) -> Result<bool, D::Stop> {
+fn fails_in_silence(page: &Flow<'_>) -> Result<bool, Why> {
     start(page)?;
     let held = ask(page, "failed", None)?;
     if held.waiting == 0 {
@@ -156,7 +142,7 @@ struct Take {
 }
 
 /// Takes the steps one by one, with the data of each step held until its first view is read.
-fn take<D: Driven>(page: &D, steps: &[Step]) -> Result<Take, D::Stop> {
+fn take(page: &Flow<'_>, steps: &[Step]) -> Result<Take, Why> {
     start(page)?;
     settle(page, "open")?;
     page.check_page()?;
@@ -204,7 +190,7 @@ fn slow_steps(times: &[(u32, u32)]) -> Vec<(bool, bool)> {
 }
 
 /// What each step of a state does to the page.
-pub(crate) fn stepped<D: Driven>(page: &D, steps: &[Step]) -> Result<Vec<Found>, D::Stop> {
+pub(crate) fn stepped(page: &Flow<'_>, steps: &[Step]) -> Result<Vec<Found>, Why> {
     let first = take(page, steps)?;
     let mut slow = slow_steps(&first.times);
     let mut found = first.found;
@@ -228,20 +214,12 @@ pub(crate) fn stepped<D: Driven>(page: &D, steps: &[Step]) -> Result<Vec<Found>,
         }
         takes += 1;
     }
-    for ((step, (is_slow_tap, is_long_frame)), script) in
-        steps.iter().zip(&slow).zip(&first.scripts)
-    {
-        for (is_shown, rule) in [
-            (is_slow_tap, Rule::SlowTap),
-            (is_long_frame, Rule::LongFrame),
-        ] {
-            if *is_shown && matches!(step, Step::Click(_)) {
-                let found_here = Found::screen(rule, 1);
-                found.push(match rule {
-                    Rule::LongFrame => found_here.with_script(script),
-                    _ => found_here,
-                });
-            }
+    for (&(is_slow_tap, is_long_frame), script) in slow.iter().zip(&first.scripts) {
+        if is_slow_tap {
+            found.push(Found::screen(Rule::SlowTap, 1));
+        }
+        if is_long_frame {
+            found.push(Found::screen(Rule::LongFrame, 1).with_script(script));
         }
     }
     let first_slow = slow_steps(&first.times);
@@ -256,8 +234,8 @@ pub(crate) fn stepped<D: Driven>(page: &D, steps: &[Step]) -> Result<Vec<Found>,
 }
 
 /// What still moves on the open page when the person asks for less motion.
-pub(crate) fn reduced<D: Driven>(page: &D) -> Result<Vec<Found>, D::Stop> {
-    let media = |words: &[&str]| -> Result<(), D::Stop> {
+pub(crate) fn reduced(page: &Flow<'_>) -> Result<Vec<Found>, Why> {
+    let media = |words: &[&str]| -> Result<(), Why> {
         data::<serde_json::Value>(&page.call(words, "")?)?;
         Ok(())
     };

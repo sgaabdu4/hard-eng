@@ -608,7 +608,7 @@ impl Run<'_> {
                 let said = [ended.stdout, ended.stderr].concat();
                 Err(Red {
                     why: RED.to_owned(),
-                    said: crate::check::escaped_output(&said),
+                    said: crate::git::escaped(&said),
                 })
             }
         })

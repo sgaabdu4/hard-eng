@@ -68,11 +68,7 @@ pub(crate) fn unchecked(root: &Path, from: &str, head: &str) -> Result<Option<St
 }
 
 fn step(root: &Path, command: &str, base: &str) -> String {
-    let folder = if root == Path::new(".") {
-        String::new()
-    } else {
-        format!(" --root {}", shell_word(root))
-    };
+    let folder = git::root_flag(root);
     let base = shell_word(Path::new(base));
     format!("`{} {command} --base {base}{folder}`", start::program(root))
 }

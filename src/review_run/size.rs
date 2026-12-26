@@ -321,7 +321,7 @@ fn parts(
     read: &Reached,
 ) -> Result<Vec<Part>, Refusal> {
     let Change { top, head, .. } = change;
-    let mut commits = git::history(top, from, head)?;
+    let mut commits = git::commits(top, Some(from), head)?;
     let mut start = from.to_owned();
     for (place, (commit, _)) in commits.iter().enumerate().rev() {
         if read.holds(objects, &change.start, commit)? {

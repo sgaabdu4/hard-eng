@@ -56,7 +56,7 @@ fn said(text: &str) -> Option<Vec<(usize, u16, &str)>> {
 
 /// The place of the file, when it lies there as the program wrote it.
 pub(crate) fn place(root: &Path) -> Option<&'static str> {
-    let text = String::from_utf8(git::read_project_file(root, NEW)?).ok()?;
+    let text = git::project_text(root, NEW)?;
     is_own(NEW, &text).then_some(NEW)
 }
 

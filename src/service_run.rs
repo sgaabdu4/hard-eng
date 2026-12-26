@@ -9,6 +9,7 @@ use crate::limits::Reached;
 use crate::plan_run;
 use crate::service::{self, ServiceRow};
 use crate::service_record::{self as record, Place};
+use crate::whole::some;
 use crate::work::{self, CheckError, Summary, TempFolder, Tool};
 use serde_json::Value;
 use std::fs;
@@ -33,21 +34,8 @@ struct Config {
 }
 
 fn parse(words: &[&str]) -> Result<Config, String> {
-    let (mut root, mut base, mut file, mut row) = (None, None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let value = cli::value_of(&mut rest).ok_or_else(|| format!("{flag} has no value"))?;
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--file" => &mut file,
-            "--row" => &mut row,
-            other => return Err(format!("{other} is not a flag of service")),
-        };
-        if slot.replace(value).is_some() {
-            return Err(format!("{flag} is given twice"));
-        }
-    }
+    let names = ["--root", "--base", "--file", "--row"];
+    let [root, base, file, row] = cli::flag_values(words, "service", names, |_| false)?;
     let file = file.ok_or("--file is required")?;
     let file = file.strip_prefix("./").unwrap_or(file);
     if !forms::is_path(file) {
@@ -64,33 +52,12 @@ fn parse(words: &[&str]) -> Result<Config, String> {
 pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
     let config = match parse(words) {
         Ok(config) => config,
-        Err(problem) => {
-            eprintln!(
-                "hard-eng: {problem}\nusage: hard-eng {}",
-                cli::usage_of(JOB)
-            );
-            return ExitCode::from(2);
-        }
+        Err(problem) => return plan_run::wrong_words(JOB, &problem),
     };
-    match run(&config, bun) {
-        Ok(summary) if summary.passed => {
-            for line in summary.lines {
-                println!("{line}");
-            }
-            ExitCode::SUCCESS
-        }
-        Ok(summary) => {
-            for line in summary.lines {
-                eprintln!("{line}");
-            }
-            ExitCode::FAILURE
-        }
-        Err(error) => {
-            eprintln!("hard-eng: {error}");
-            eprintln!("hard-eng service: stopped, so no run is recorded.");
-            ExitCode::FAILURE
-        }
-    }
+    plan_run::tell(
+        &run(&config, bun),
+        "hard-eng service: stopped, so no run is recorded.",
+    )
 }
 
 fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Summary, CheckError> {
@@ -104,15 +71,14 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
         ));
     }
     let text = git::name_of(&config.file)
-        .and_then(|name| git::read_project_file(&root, &name))
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|name| git::project_text(&root, &name))
         .ok_or_else(|| {
             CheckError(format!(
                 "{} is not a text file of the project. Next step: give --file the path of the criteria file from the project root.",
                 config.file
             ))
         })?;
-    let reading = service::read(&text)?;
+    let reading = service::read(&text);
     let row = asked_row(config, &text, &reading)?;
     let script = match row.call {
         ServiceCall::Script(script) => script,
@@ -143,17 +109,19 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
     let place = Place::of(&root, &config.file, &row.raw)?;
     let count = ran.calls.len();
     let (calls, failure) = (ran.calls.clone(), ran.failure.clone());
-    place.write(&root, &head, inputs, beside, calls, failure)?;
+    place.write(&head, inputs, beside, calls, failure)?;
     if let Some(why) = ran.failure {
         return Ok(Summary {
             passed: false,
             lines: vec![format!("hard-eng service: failed: {why}. {AGAIN}")],
         });
     }
-    let plural = if count == 1 { "call" } else { "calls" };
     let mut lines = vec![format!(
-        "hard-eng service: passed; {count} {plural} against {} ({}), recorded for row {} at the commit {head}.",
-        row.service, row.environment, row.id
+        "hard-eng service: passed; {} against {} ({}), recorded for row {} at the commit {head}.",
+        some(count, "call"),
+        row.service,
+        row.environment,
+        row.id
     )];
     let names = ran.calls.iter().take(SHOWN_CALLS);
     lines.extend(names.map(|name| format!("  {name}")));

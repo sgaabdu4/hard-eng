@@ -1,7 +1,8 @@
 use hard_eng::criteria::{
-    self, BadFact, Facts, Fault, Field, Missing, Moment, NamedTest, NotIn, Place, Proof, Reason,
-    SameCause, Tree, Verdict,
+    self, Facts, Fault, Field, Missing, Moment, NamedTest, NotIn, Place, Proof, Reason, SameCause,
+    Verdict,
 };
+use hard_eng::forms;
 use std::collections::BTreeSet;
 
 type Fields = Vec<(String, String)>;
@@ -106,7 +107,6 @@ fn typed(kind: &str, id: &str) -> Row {
     };
     Row {
         id: id.into(),
-        text: "The end holds.".into(),
         proof: match kind {
             "test" => Proof::Test(test),
             "journey" => Proof::Journey(test),
@@ -128,7 +128,7 @@ fn names(list: &[&str]) -> BTreeSet<String> {
 }
 
 fn facts_of(base: &[&str], head: &[&str], rules: &[&str]) -> Facts {
-    Facts::new(names(base), names(head), names(rules)).unwrap_or_else(|bad| unreachable!("{bad:?}"))
+    Facts::new(names(base), names(head), names(rules))
 }
 
 fn facts() -> Facts {
@@ -142,7 +142,6 @@ fn facts() -> Facts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Row {
     id: String,
-    text: String,
     proof: Proof,
 }
 
@@ -158,7 +157,7 @@ enum RowResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Reading {
-    header: Option<[String; 3]>,
+    header: Option<[String; 2]>,
     faults: Vec<Fault>,
     rows: Vec<RowResult>,
     verdict: Verdict,
@@ -169,7 +168,6 @@ fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let rows = reading.rows().iter().map(|row| match row {
         criteria::RowResult::Ready(row) => RowResult::Ready(Row {
             id: row.id().into(),
-            text: row.text().into(),
             proof: row.proof().clone(),
         }),
         criteria::RowResult::Waiting(missing) => RowResult::Waiting(missing.clone()),
@@ -181,7 +179,7 @@ fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     Reading {
         header: reading
             .header()
-            .map(|header| [header.outcome(), header.scope(), header.undo()].map(str::to_string)),
+            .map(|header| [header.outcome(), header.undo()].map(str::to_string)),
         faults: reading.faults().to_vec(),
         rows: rows.collect(),
         verdict: reading.verdict(),
@@ -1658,7 +1656,7 @@ fn a_text_may_hold_each_character_that_is_no_control_character() {
     let mut shape = file(vec![row("test", "good")]);
     change(&mut shape.fields, "outcome", &quoted(&all));
     let reading = read(&shape, Moment::Verify);
-    assert_eq!(reading.header.map(|[outcome, _, _]| outcome), Some(all));
+    assert_eq!(reading.header.map(|[outcome, _]| outcome), Some(all));
 }
 
 const PATH_CHARACTERS: &str = concat!(
@@ -1671,8 +1669,7 @@ const PATH_CHARACTERS: &str = concat!(
 fn passed_of_every_character(
     form: &str,
     refused_at: [&str; 4],
-    door: fn(BTreeSet<String>) -> Result<Facts, Vec<BadFact>>,
-    refusal: fn(usize) -> BadFact,
+    takes: fn(&str) -> bool,
 ) -> Vec<usize> {
     let positions = [("", ""), ("", "b"), ("a", ""), ("a", "b")];
     let mut passed = Vec::new();
@@ -1684,12 +1681,14 @@ fn passed_of_every_character(
             list.iter().map(|c| format!("{before}{c}{after}")).collect()
         };
         let bad = texts(&bad);
-        let found = door(bad.clone()).err().unwrap_or_default();
         assert!(
-            found.into_iter().eq((0..bad.len()).map(refusal)),
+            !bad.iter().any(|text| takes(text)),
             "{before:?} {after:?}: a character passed that may not"
         );
-        assert!(door(texts(&good)).is_ok(), "{before:?} {after:?}");
+        assert!(
+            texts(&good).iter().all(|text| takes(text)),
+            "{before:?} {after:?}"
+        );
         passed.push(good.len());
     }
     passed
@@ -1697,15 +1696,8 @@ fn passed_of_every_character(
 
 #[test]
 fn every_character_passes_or_is_refused_in_a_path_by_the_closed_set() {
-    let passed = passed_of_every_character(
-        PATH_CHARACTERS,
-        [" ./", " /", " /", ""],
-        |paths| Facts::new(paths, BTreeSet::new(), BTreeSet::new()),
-        |index| BadFact::NotPlainPath {
-            tree: Tree::Base,
-            index,
-        },
-    );
+    let passed =
+        passed_of_every_character(PATH_CHARACTERS, [" ./", " /", " /", ""], forms::is_path);
     assert_eq!(passed, [80, 81, 81, 83]);
 }
 
@@ -1735,32 +1727,6 @@ fn a_plain_path_may_hold_dots_inner_spaces_and_the_listed_marks() {
     }
 }
 
-fn not_plain(tree: Tree, index: usize) -> BadFact {
-    BadFact::NotPlainPath { tree, index }
-}
-
-fn folder(tree: Tree, path: &str) -> BadFact {
-    BadFact::Folder {
-        tree,
-        path: path.into(),
-    }
-}
-
-#[test]
-fn facts_refuse_a_path_that_is_not_plain_and_a_folder() {
-    let none = BTreeSet::new;
-    let tree = names(&["src", "src/a", "src/a/lib.rs", "src/a.rs", "./b.rs"]);
-    assert_eq!(
-        Facts::new(names(&["src/"]), tree, none()),
-        Err(vec![
-            not_plain(Tree::Base, 0),
-            not_plain(Tree::Head, 0),
-            folder(Tree::Head, "src"),
-            folder(Tree::Head, "src/a"),
-        ])
-    );
-}
-
 #[test]
 fn a_file_of_one_tree_may_be_a_folder_of_the_other() {
     let held = facts_of(&["tool"], &["tool/main.rs"], &[]);
@@ -1773,7 +1739,7 @@ fn a_file_of_one_tree_may_be_a_folder_of_the_other() {
 
 #[test]
 fn a_reading_gives_the_header_of_a_file_with_no_header_fault() {
-    let texts = ["The outcome.", "The scope.", "Revert the change."].map(str::to_string);
+    let texts = ["The outcome.", "Revert the change."].map(str::to_string);
     let mut bad = row("test", "bad");
     change(&mut bad.proof, "file", "5");
     for shape in [file(vec![row("test", "good")]), file(vec![bad])] {
@@ -1874,19 +1840,10 @@ const NAME_CHARACTERS: &str = concat!(
     "._-/+@#=",
 );
 
-fn with_rules(rules: BTreeSet<String>) -> Result<Facts, Vec<BadFact>> {
-    Facts::new(BTreeSet::new(), BTreeSet::new(), rules)
-}
-
 #[test]
 fn every_character_passes_or_is_refused_in_a_rule_id_by_the_closed_set() {
     let marks = "._-/+@#=";
-    let passed = passed_of_every_character(
-        NAME_CHARACTERS,
-        [marks, marks, "", ""],
-        with_rules,
-        |index| BadFact::NotRuleId { index },
-    );
+    let passed = passed_of_every_character(NAME_CHARACTERS, [marks, marks, "", ""], forms::is_name);
     assert_eq!(passed, [62, 62, 70, 70]);
 }
 
@@ -1908,18 +1865,13 @@ fn a_rule_id_outside_the_name_form_is_refused_at_both_doors() {
         "a\u{200b}",
         too_long.as_str(),
     ] {
-        let index = usize::from(id > "HE-FILE-LENGTH");
-        let refused = Err(vec![BadFact::NotRuleId { index }]);
-        assert_eq!(with_rules(names(&["HE-FILE-LENGTH", id])), refused);
+        assert!(!forms::is_name(id), "{id:?}");
         let mut bad = row("rule", "bad");
         change(&mut bad.proof, "rule", &quoted(id));
         let expected = fault("proof.rule", Reason::NotRuleId);
         assert_eq!(beside_a_good_row(bad), both_moments(&[expected]), "{id:?}");
     }
-    assert_eq!(
-        with_rules(names(&[""])),
-        Err(vec![BadFact::NotRuleId { index: 0 }])
-    );
+    assert!(!forms::is_name(""));
     for id in [
         "a",
         "0",
@@ -1937,40 +1889,6 @@ fn a_rule_id_outside_the_name_form_is_refused_at_both_doors() {
         );
         assert_eq!(reading.verdict, Verdict::Ready, "{id:?}");
     }
-}
-
-#[test]
-fn facts_name_each_bad_part_by_its_own_place_in_one_list() {
-    let tree = || names(&["../x", "src", "src/a.rs"]);
-    assert_eq!(
-        Facts::new(tree(), tree(), names(&["\n", "a", "b c"])),
-        Err(vec![
-            not_plain(Tree::Base, 0),
-            folder(Tree::Base, "src"),
-            not_plain(Tree::Head, 0),
-            folder(Tree::Head, "src"),
-            BadFact::NotRuleId { index: 0 },
-            BadFact::NotRuleId { index: 2 },
-        ])
-    );
-}
-
-#[test]
-fn a_path_that_is_not_plain_makes_no_other_path_a_folder() {
-    for (plain, odd) in [
-        ("src", "src/.."),
-        ("src", "src/."),
-        ("src", "src/"),
-        ("src", "src/a:b"),
-        ("a/b", "a/b//c"),
-        ("b.rs", "b.rs/"),
-    ] {
-        let found = Facts::new(names(&[plain, odd]), BTreeSet::new(), BTreeSet::new());
-        assert_eq!(found, Err(vec![not_plain(Tree::Base, 1)]));
-    }
-    let found = Facts::new(names(&[".", "./b.rs"]), BTreeSet::new(), BTreeSet::new());
-    let expected = [0, 1].map(|index| not_plain(Tree::Base, index));
-    assert_eq!(found, Err(expected.to_vec()));
 }
 
 #[test]
@@ -2151,33 +2069,6 @@ fn a_text_that_is_not_json_is_named_by_its_line_and_column() {
         let shown = format!("{:?}", reading.faults());
         assert!(shown.contains(&expected), "{shown}");
         assert!(!shown.contains(MARKER), "{shown}");
-    }
-}
-
-#[test]
-fn a_bad_fact_shows_a_text_only_when_it_passed_a_closed_form() {
-    let shown = |base: &[&str], head: &[&str], rules: &[&str]| {
-        let found = Facts::new(names(base), names(head), names(rules));
-        assert!(found.is_err(), "{base:?} {head:?} {rules:?}");
-        format!("{:?}", found.err())
-    };
-    for form in ["M:", " M", "M\0", "M\u{200b}", "../M"] {
-        let text = marked(form);
-        let tree = ["a.rs", text.as_str()];
-        for found in [
-            shown(&tree, &[], &[]),
-            shown(&[], &tree, &[]),
-            shown(&[], &[], &tree),
-        ] {
-            assert!(!found.contains(MARKER), "{found}");
-        }
-    }
-    let below = marked("M/a.rs");
-    for found in [
-        shown(&[MARKER, &below], &[], &[]),
-        shown(&[], &[MARKER, &below], &[]),
-    ] {
-        assert!(found.contains(MARKER), "{found}");
     }
 }
 
@@ -2396,18 +2287,6 @@ fn a_row_that_is_no_object_counts_in_the_index_of_a_shared_id() {
             }]),
         });
         assert_eq!(read(&shape, Moment::Verify).rows, expected, "{order:?}");
-    }
-}
-
-#[test]
-fn each_folder_above_a_deep_file_is_a_folder() {
-    let none = BTreeSet::new;
-    for above in ["a", "a/b", "a/b/c", "a/b/c/d", "a/b/c/d/e"] {
-        let tree = || names(&[above, "a/b/c/d/e/f.rs", "z.rs"]);
-        let in_base = Facts::new(tree(), none(), none());
-        assert_eq!(in_base, Err(vec![folder(Tree::Base, above)]));
-        let in_head = Facts::new(none(), tree(), none());
-        assert_eq!(in_head, Err(vec![folder(Tree::Head, above)]));
     }
 }
 

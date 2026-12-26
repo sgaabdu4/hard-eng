@@ -1,14 +1,14 @@
 use super::age::Ages;
 use super::holds::{self, Hold, Holds, Judged};
-use super::rule::{Known, Next, Verdict};
+use super::rule::{DAY, Known, Next, Verdict};
 use super::store::{self, Copy, Stored};
 use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, now, program};
 use crate::git;
+use crate::plain::first_of;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-const DAY: u64 = 86_400;
 /// In seconds. An older copy hides what came out since.
 const LIFE: u64 = 7 * DAY;
 
@@ -303,12 +303,7 @@ fn told(held: &Held, verdict: Verdict, known: &Known) -> (Word, String) {
 
 fn listed(faults: &BTreeSet<String>) -> String {
     const NAMED: usize = 3;
-    let named: Vec<&str> = faults.iter().take(NAMED).map(String::as_str).collect();
-    let end = match faults.len().saturating_sub(NAMED) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
-    format!("{}{end}", named.join(", "))
+    first_of(&Vec::from_iter(faults), NAMED)
 }
 
 fn advice(held: &Held, base: &Found) -> &'static str {

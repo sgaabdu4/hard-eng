@@ -25,8 +25,8 @@ fn sample() -> Record {
         },
         inputs: "key-1".into(),
         result: Outcome::Success,
-        evidence: Evidence::HostRun {
-            url: "https://ci.example/run/1001".into(),
+        evidence: Evidence::ToolReport {
+            path: "out/report.sarif".into(),
         },
     }
 }
@@ -41,15 +41,7 @@ fn read(value: &Value) -> Result<Record, serde_json::Error> {
 
 #[test]
 fn every_kind_writer_result_and_evidence_round_trips() -> Result<(), Box<dyn Error>> {
-    let kinds = [
-        Kind::CheckJob { job: "lint".into() },
-        Kind::Review {
-            target: "pr-1".into(),
-        },
-        Kind::Approval {
-            act: "drop-column".into(),
-        },
-    ];
+    let kinds = [Kind::CheckJob { job: "lint".into() }];
     let writers = [
         Writer::CiRun {
             workflow: "ci".into(),
@@ -57,9 +49,6 @@ fn every_kind_writer_result_and_evidence_round_trips() -> Result<(), Box<dyn Err
             attempt: 1,
         },
         Writer::DeveloperMachine {},
-        Writer::Person {
-            login: "reviewer".into(),
-        },
     ];
     let results = [
         Outcome::Success,
@@ -71,9 +60,6 @@ fn every_kind_writer_result_and_evidence_round_trips() -> Result<(), Box<dyn Err
     let evidences = [
         Evidence::ToolReport {
             path: "out/report.sarif".into(),
-        },
-        Evidence::HostRun {
-            url: "https://ci.example/run/7".into(),
         },
         Evidence::StoreHit {
             path: "out/js-test.junit.xml".into(),
@@ -98,7 +84,7 @@ fn every_kind_writer_result_and_evidence_round_trips() -> Result<(), Box<dyn Err
             }
         }
     }
-    assert_eq!(count, 135);
+    assert_eq!(count, 20);
     Ok(())
 }
 
@@ -163,7 +149,7 @@ fn a_missing_field_is_refused_at_every_level() -> Result<(), Box<dyn Error>> {
         ("/subject", "tree"),
         ("/subject", "base"),
         ("/subject", "paths"),
-        ("/evidence", "url"),
+        ("/evidence", "path"),
     ];
     for (pointer, field) in cases {
         let mut value = sample_json()?;

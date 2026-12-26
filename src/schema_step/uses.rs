@@ -398,8 +398,7 @@ fn places(
     // The includes of a config file that is not UTF-8 are not known, so their files count.
     let mut configs = Vec::new();
     for path in present.iter().filter(|path| is_config(path)) {
-        let bytes = git::read_project_file(&top, path);
-        if let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
+        if let Some(text) = git::project_text(&top, path) {
             configs.push((path.clone(), text));
         }
     }

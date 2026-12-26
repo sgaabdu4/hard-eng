@@ -1,3 +1,4 @@
+use crate::whole::some;
 use serde::Deserialize;
 use serde::de::{Deserializer, Error, MapAccess, Visitor};
 use serde_json::value::RawValue;
@@ -103,10 +104,6 @@ fn change(before: Option<&Row>, after: Option<&Row>) -> Option<String> {
     Some(format!("changed. Undo: put back {}", changed.join(", ")))
 }
 
-fn counted(count: usize) -> String {
-    format!("{count} row{}", if count == 1 { "" } else { "s" })
-}
-
 fn listed(ids: &[&String]) -> String {
     let mut text = String::new();
     for (at, id) in ids.iter().take(MOST).enumerate() {
@@ -152,7 +149,7 @@ fn compare(asked: &Asked) -> Result<String, String> {
         return Ok(format!(
             "{} of {} are in the list.",
             ids.len(),
-            counted(before.len())
+            some(before.len(), "row")
         ));
     };
     let all: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
@@ -172,7 +169,7 @@ fn compare(asked: &Asked) -> Result<String, String> {
         let _ = write!(
             text,
             "{} outside the list changed. Take the values from {}, which holds each row as it was.",
-            counted(outside.len()),
+            some(outside.len(), "row"),
             asked.before
         );
         return Err(text);
@@ -182,7 +179,7 @@ fn compare(asked: &Asked) -> Result<String, String> {
     let missing = |rows: &Rows| changed.iter().filter(|id| !rows.contains_key(**id)).count();
     let mut text = format!(
         "{} changed ({} new, {} gone), and each one is in the list. The file {} holds them as they were.",
-        counted(changed.len()),
+        some(changed.len(), "row"),
         missing(&before),
         missing(&after),
         asked.before
@@ -191,7 +188,7 @@ fn compare(asked: &Asked) -> Result<String, String> {
         let _ = write!(
             text,
             "\n{} of the list did not change: {}",
-            counted(same.len()),
+            some(same.len(), "row"),
             listed(&same)
         );
     }

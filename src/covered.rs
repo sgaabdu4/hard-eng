@@ -1,9 +1,10 @@
 use crate::booking::{self, Booking};
+use crate::dart_jobs::is_below;
 use crate::git;
 use crate::graph;
 use crate::jobs;
 use crate::reformatted::{Reformatted, Texts, formatted};
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::report::{self, Format, JsonType, Outcome};
 use crate::rules;
 use crate::screen_owed::format::is_same_code;
 use crate::tsc;
@@ -34,9 +35,10 @@ pub fn in_folder(folder: &str, file: &str) -> String {
 }
 
 pub fn project_path(folder: &str, file: &str) -> Option<String> {
-    if file.starts_with('/') {
-        return None;
-    }
+    (!file.starts_with('/')).then(|| walked(folder, file))?
+}
+
+pub(crate) fn walked(folder: &str, file: &str) -> Option<String> {
     let mut parts: Vec<&str> = Vec::new();
     for part in folder.split('/').chain(file.split('/')) {
         match part {
@@ -50,7 +52,7 @@ pub fn project_path(folder: &str, file: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-pub(crate) struct Changed {
+pub struct Changed {
     pub(crate) file: String,
     pub(crate) lines: Vec<u32>,
     pub(crate) unknown: bool,
@@ -171,7 +173,7 @@ pub(crate) fn unnamed_configs<'a>(
         if !counted(&every, file) || all.iter().any(|one| is_tool_config(one, file)) {
             continue;
         }
-        let text = git::read_project_file(root, file).and_then(|raw| String::from_utf8(raw).ok());
+        let text = git::project_text(root, file);
         found.retain(|setting| {
             !text
                 .as_deref()
@@ -252,12 +254,7 @@ pub fn counted(packages: &BTreeSet<&str>, path: &str) -> bool {
     tsc::is_source(path)
         && !is_test_file(path)
         && !has_modules_folder(path)
-        && packages.iter().any(|package| {
-            package.is_empty()
-                || path
-                    .strip_prefix(package)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
+        && packages.iter().any(|package| is_below(package, path))
 }
 
 fn owed_added(loaded: &Loaded) -> Result<git::Added, CheckError> {
@@ -288,6 +285,15 @@ pub(crate) fn without_format(
     }
 }
 
+fn untouched(path: &str) -> Changed {
+    Changed {
+        file: path.to_owned(),
+        lines: Vec::new(),
+        unknown: false,
+        repair: None,
+    }
+}
+
 fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, CheckError> {
     let packages = loaded.pick.packages();
     let mut found: BTreeMap<String, Changed> = BTreeMap::new();
@@ -307,12 +313,7 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
         }
         found
             .entry(line.path.clone())
-            .or_insert_with(|| Changed {
-                file: line.path.clone(),
-                lines: Vec::new(),
-                unknown: false,
-                repair: None,
-            })
+            .or_insert_with(|| untouched(&line.path))
             .lines
             .push(line.line);
     }
@@ -323,12 +324,7 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
     {
         found
             .entry(path.clone())
-            .or_insert_with(|| Changed {
-                file: path.clone(),
-                lines: Vec::new(),
-                unknown: false,
-                repair: None,
-            })
+            .or_insert_with(|| untouched(path))
             .unknown = true;
     }
     for change in &loaded.changes {
@@ -342,12 +338,7 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
         let bytes = fs::read(loaded.root.join(path)).map_err(io)?;
         if let Some(repair) = separator(&bytes) {
             let count = bytes.split_inclusive(|b| *b == b'\n').count();
-            let item = found.entry(path.clone()).or_insert_with(|| Changed {
-                file: path.clone(),
-                lines: Vec::new(),
-                unknown: false,
-                repair: None,
-            });
+            let item = found.entry(path.clone()).or_insert_with(|| untouched(path));
             item.repair = Some(repair);
             item.lines = (1..=u32::try_from(count)
                 .map_err(|_| CheckError("too many source lines".into()))?)
@@ -593,18 +584,8 @@ fn finding(file: &str, line: u32, rule: &str) -> serde_json::Value {
     serde_json::json!({ "file": file, "line": line, "rule": rule })
 }
 
-pub fn job(
-    loaded: &Loaded,
-    bun: &work::Tool,
-    dir: &Path,
-    source: &Source,
-) -> Result<(Job, BTreeSet<String>), CheckError> {
-    let (job, required, _) = job_and_lines(loaded, bun, dir, source)?;
-    Ok((job, required))
-}
-
 /// The job, the files that a test must load, and the changed lines, so the test rules do not read them again.
-pub(crate) fn job_and_lines(
+pub fn job(
     loaded: &Loaded,
     bun: &work::Tool,
     dir: &Path,
@@ -717,14 +698,6 @@ fn judge(
 }
 
 pub fn read_evidence(evidence: &Path) -> Outcome {
-    let spec = Format::Json(JsonSpec {
-        required: vec![("changed_lines".into(), JsonType::Number)],
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    });
+    let spec = Format::Json(&[("changed_lines", JsonType::Number)]);
     report::read(&spec, Some(0), evidence)
 }

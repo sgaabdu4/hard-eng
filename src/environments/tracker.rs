@@ -31,17 +31,11 @@ struct Sent<'v> {
 }
 
 fn all<'v>(value: &'v Value, key: &Key, sent: &mut Vec<Sent<'v>>) {
-    let below = |name: &str| {
-        key.iter()
-            .cloned()
-            .chain([name.to_owned()])
-            .collect::<Key>()
-    };
     match value {
         Value::Object(inner) => {
             let tag = inner.get(TAG).and_then(Value::as_str);
             for (name, value) in inner {
-                let key = below(name);
+                let key = text::below(key, name);
                 let Some(text) = value.as_str() else {
                     all(value, &key, sent);
                     continue;
@@ -54,7 +48,7 @@ fn all<'v>(value: &'v Value, key: &Key, sent: &mut Vec<Sent<'v>>) {
         }
         Value::Array(items) => {
             for item in items.iter().filter(|item| item.is_object()) {
-                all(item, &below("[]"), sent);
+                all(item, &text::below(key, "[]"), sent);
             }
         }
         _ => {}

@@ -52,14 +52,6 @@ rule:
                                 all:
                                   - has: {field: pattern, pattern: $BASE}
                                   - has: {kind: identifier, pattern: $ITEM, stopBy: end, inside: *loop}
-  not:
-    inside:
-      any: [{kind: mod_item}, {kind: function_item}]
-      stopBy: end
-      follows:
-        kind: attribute_item
-        regex: '^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
-        stopBy: {not: {any: [{kind: attribute_item}, {kind: line_comment}, {kind: block_comment}]}}
 ---
 bad:
   - source: |-

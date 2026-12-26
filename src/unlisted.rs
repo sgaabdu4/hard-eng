@@ -1,6 +1,9 @@
 //! Puts each source file that no type compile reads into a settings file of its package.
 
 use crate::check::{self, Compiler, NO_SETTINGS, Package, UNLISTED};
+use crate::graph::below;
+use crate::graph::folder_of;
+use crate::plain::first_of;
 use crate::setup::{Change, in_object};
 use crate::work::{CheckError, TempFolder, io};
 use crate::{by_tool, covered, git, graph, tsc};
@@ -41,18 +44,6 @@ pub(crate) fn repair(
     .map(drop)
 }
 
-fn folder_of(file: &str) -> &str {
-    file.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
-
-/// The rest of `file` below `folder`, or none when it does not lie there.
-fn below<'a>(folder: &str, file: &'a str) -> Option<&'a str> {
-    match folder {
-        "" => Some(file),
-        _ => file.strip_prefix(folder)?.strip_prefix('/'),
-    }
-}
-
 fn from_folder(folder: &str, file: &str) -> String {
     let mut up: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
     let mut down: Vec<&str> = file.split('/').collect();
@@ -63,14 +54,6 @@ fn from_folder(folder: &str, file: &str) -> String {
     let mut parts = vec![".."; up.len()];
     parts.extend(down);
     parts.join("/")
-}
-
-fn named(files: &[String]) -> String {
-    let shown: Vec<&str> = files.iter().take(NAMED).map(String::as_str).collect();
-    match files.len().saturating_sub(NAMED) {
-        0 => shown.join(", "),
-        more => format!("{} and {more} more", shown.join(", ")),
-    }
 }
 
 /// The files that a settings file of these contents reads, wherever it lies.
@@ -128,7 +111,7 @@ fn into_settings(
     if !unsure.is_empty() {
         lines.push(format!(
             "setup cannot tell which settings file of {own} should read these files, so it changed none for them: {}. Next step: add each one to the files of one referenced settings file.",
-            named(&unsure)
+            first_of(&unsure, NAMED)
         ));
     }
     for (settings, files) in wanted {
@@ -211,7 +194,7 @@ fn held_by_root_dir<'a>(
         let outside: Vec<String> = outside.into_iter().cloned().collect();
         lines.push(format!(
             "{settings}: its rootDir does not hold these files, and the compiler would check nothing with one of them, so setup added none: {}. Next step: move them, or read them with a settings file of their own.",
-            named(&outside)
+            first_of(&outside, NAMED)
         ));
     }
     held
@@ -267,19 +250,13 @@ fn widen(
     if include.is_empty() && listed.is_empty() {
         return Ok(());
     }
-    let held = match changes.get(settings) {
-        Some(change) => change.new.clone(),
-        None => git::read_project_file(compiler.root(), settings)
-            .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
-    };
-    let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
     let gained = Gained {
         include: !include.is_empty(),
         files: !listed.is_empty(),
         types: !types.is_empty(),
     };
     keep_heirs(compiler, settings, &gained, changes, lines)?;
-    let new = in_object(&text, |object| {
+    edit(compiler.root(), settings, changes, |object| {
         append(object, "include", &include)?;
         append(object, "files", &listed)?;
         if types.is_empty() {
@@ -291,15 +268,30 @@ fn widen(
             "types",
             &types,
         )
-    })
-    .map_err(cannot)?
-    .into_bytes();
+    })?;
     let gained: Vec<String> = [("include", &include), ("files", &listed), ("types", &types)]
         .into_iter()
         .filter(|(_, added)| !added.is_empty())
-        .map(|(key, added)| format!("{key} gained {}", named(added)))
+        .map(|(key, added)| format!("{key} gained {}", first_of(added, NAMED)))
         .collect();
     lines.push(format!("{settings}: {}", gained.join("; ")));
+    Ok(())
+}
+
+fn edit(
+    root: &Path,
+    settings: &str,
+    changes: &mut Changes,
+    change: impl FnOnce(&CstObject) -> Result<(), String>,
+) -> Result<(), CheckError> {
+    let cannot = |why: String| CheckError(format!("{settings} cannot be changed: {why}"));
+    let held = match changes.get(settings) {
+        Some(change) => change.new.clone(),
+        None => git::read_project_file(root, settings)
+            .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
+    };
+    let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
+    let new = in_object(&text, change).map_err(cannot)?.into_bytes();
     changes
         .entry(settings.to_owned())
         .or_insert_with(|| Change {
@@ -308,6 +300,14 @@ fn widen(
         })
         .new = new;
     Ok(())
+}
+
+fn types_of(layers: &[tsc::Layer]) -> Option<(usize, Vec<String>)> {
+    layers.iter().enumerate().find_map(|(at, (_, layer))| {
+        let list = layer.get("compilerOptions")?.get("types")?.as_array()?;
+        let names = list.iter().filter_map(Value::as_str).map(str::to_owned);
+        Some((at, names.collect()))
+    })
 }
 
 struct Gained {
@@ -368,23 +368,11 @@ fn keep_heirs(
                 listed.map(|(_, entries)| entries).unwrap_or_default(),
             ));
         }
-        let types = layers.iter().enumerate().find_map(|(at, (_, layer))| {
-            let list = layer.get("compilerOptions")?.get("types")?.as_array()?;
-            let names = list.iter().filter_map(Value::as_str).map(str::to_owned);
-            Some((at, names.collect::<Vec<_>>()))
-        });
-        let types = types.filter(|(at, _)| gained.types && *at > 0);
+        let types = types_of(&layers).filter(|(at, _)| gained.types && *at > 0);
         if kept.is_empty() && types.is_none() {
             continue;
         }
-        let cannot = |why: String| CheckError(format!("{heir} cannot be changed: {why}"));
-        let held = match changes.get(heir) {
-            Some(change) => change.new.clone(),
-            None => git::read_project_file(root, heir)
-                .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
-        };
-        let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
-        let new = in_object(&text, |object| {
+        edit(root, heir, changes, |object| {
             for (key, entries) in &kept {
                 set_if_absent(object, key, entries);
             }
@@ -394,18 +382,10 @@ fn keep_heirs(
                 set_if_absent(&options, "types", names);
             }
             Ok(())
-        })
-        .map_err(cannot)?;
+        })?;
         lines.push(format!(
             "{heir}: holds its own list of files now, because it extends {settings}"
         ));
-        changes
-            .entry(heir.clone())
-            .or_insert_with(|| Change {
-                old: Some(text.into_bytes()),
-                new: Vec::new(),
-            })
-            .new = new.into_bytes();
     }
     Ok(())
 }
@@ -479,16 +459,10 @@ fn with_types<'a>(
     let starts = |quote: char| [format!("{quote}bun:"), format!("{quote}bun{quote}")];
     let words = [starts('"'), starts('\'')].concat();
     let needs_bun = |file: &&String| {
-        let bytes = git::read_project_file(root, file);
-        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        let text = git::project_text(root, file);
         text.is_some_and(|text| words.iter().any(|word| text.contains(word)))
     };
-    let set = layers.iter().enumerate().find_map(|(at, (_, layer))| {
-        let list = layer.get("compilerOptions")?.get("types")?.as_array()?;
-        let names = list.iter().filter_map(Value::as_str).map(str::to_owned);
-        Some((at, names.collect::<Vec<_>>()))
-    });
-    let (at, mut names) = set.unwrap_or_default();
+    let (at, mut names) = types_of(layers).unwrap_or_default();
     if names
         .iter()
         .any(|name| [BUN, "*", "bun-types"].contains(&name.as_str()))
@@ -507,7 +481,7 @@ fn with_types<'a>(
             let of_bun: Vec<String> = of_bun.into_iter().cloned().collect();
             lines.push(format!(
                 "{settings}: it reads the types of the Workers runtime ({of_workers}), and these files need the types of Bun. Both declare the same globals, so setup added none of the files: {}. Next step: split {settings} in three. Move what it holds to tsconfig.src.json. Write a tsconfig.json for these files in their folder that extends that one, with \"types\": [\"bun\"] and an \"include\" of the folder and of the sources that they import. Give both \"composite\": true, \"noEmit\": false and \"emitDeclarationOnly\": true. Leave {settings} with \"files\": [] and \"references\" to the two.",
-                named(&of_bun)
+                first_of(&of_bun, NAMED)
             ));
         }
         return (others, Vec::new());

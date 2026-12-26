@@ -1,8 +1,9 @@
 //! Queries of the Supabase client against the types that Supabase generates from the database.
 use super::{Found, NO_TABLE, Texts, UNKNOWN, grammar, line};
+use crate::design_parts;
 use crate::plain;
 use std::collections::{BTreeMap, BTreeSet};
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::Node;
 
 /// Stands at the start of a line in each file that `supabase gen types` writes.
 pub(super) const TYPES: &str = "export type Database = {";
@@ -66,27 +67,10 @@ pub(super) fn asks(text: &str) -> bool {
     })
 }
 
-fn parsed(file: &str, text: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser.set_language(&grammar(file)).ok()?;
-    parser.parse(text, None)
-}
-
-fn said<'t>(node: Node<'_>, text: &'t str) -> &'t str {
-    text.get(node.byte_range()).unwrap_or_default()
-}
-
 /// All nodes of this kind, in the order of the text.
 fn of_kind<'t>(root: Node<'t>, kind: &str) -> Vec<Node<'t>> {
-    let mut found = Vec::new();
-    let mut waiting = vec![root];
-    while let Some(node) = waiting.pop() {
-        if node.kind() == kind {
-            found.push(node);
-        }
-        waiting.extend(node.children(&mut node.walk()));
-    }
-    found.sort_by_key(Node::start_byte);
+    let mut found = design_parts::nodes(root);
+    found.retain(|node| node.kind() == kind);
     found
 }
 
@@ -97,7 +81,7 @@ fn properties<'t>(node: Node<'t>, text: &str) -> Vec<(String, Option<Node<'t>>)>
     let signs = children.filter(|child| child.kind() == "property_signature");
     signs
         .filter_map(|child| {
-            let name = said(child.child_by_field_name("name")?, text);
+            let name = design_parts::text(text, child.child_by_field_name("name")?);
             let kept = child.child_by_field_name("type");
             let object = kept
                 .and_then(|kept| kept.named_child(0))
@@ -111,14 +95,14 @@ fn properties<'t>(node: Node<'t>, text: &str) -> Vec<(String, Option<Node<'t>>)>
 pub(super) fn tables(schemas: &Texts) -> Option<Tables> {
     let mut tables = Tables::default();
     for (file, text) in schemas {
-        let Some(tree) = parsed(file, text) else {
+        let Some(tree) = design_parts::parse(text, &grammar(file)) else {
             continue;
         };
         let aliases = of_kind(tree.root_node(), "type_alias_declaration");
         let database = aliases.into_iter().filter_map(|alias| {
             let name = alias.child_by_field_name("name")?;
             let value = alias.child_by_field_name("value")?;
-            (said(name, text) == "Database").then_some(value)
+            (design_parts::text(text, name) == "Database").then_some(value)
         });
         let schemas = database.flat_map(|value| properties(value, text));
         let mut lists = Vec::new();
@@ -219,7 +203,7 @@ fn arguments(call: Node<'_>) -> Vec<Node<'_>> {
 }
 
 fn literal<'t>(node: Node<'_>, text: &'t str) -> Option<&'t str> {
-    let said = said(node, text);
+    let said = design_parts::text(text, node);
     (node.kind() == "string").then(|| said.get(1..said.len().checked_sub(1)?))?
 }
 
@@ -254,8 +238,12 @@ fn asked<'t>(call: Node<'t>, text: &'t str) -> Option<Asked<'t>> {
     };
     let at = *table;
     let table = literal(at, text).filter(|table| is_plain(table))?;
-    let client = said(client, text);
-    (said(method, text) == FROM && is_client(client)).then_some(Asked { client, at, table })
+    let client = design_parts::text(text, client);
+    (design_parts::text(text, method) == FROM && is_client(client)).then_some(Asked {
+        client,
+        at,
+        table,
+    })
 }
 
 /// The names of this file that hold a client of a schema that the types do not hold, such as `const api = db.schema('private')`.
@@ -277,17 +265,17 @@ fn other_clients<'t>(root: Node<'_>, text: &'t str, tables: &Tables) -> BTreeSet
                 continue;
             };
             let has_call = of_kind(value, "call_expression").into_iter().any(|call| {
-                called(call).is_some_and(|(_, method)| said(method, text) == "schema")
+                called(call).is_some_and(|(_, method)| design_parts::text(text, method) == "schema")
                     && arguments(call).first().is_some_and(|name| is_other(*name))
             });
             let has_option = of_kind(value, "pair").into_iter().any(|pair| {
                 let key = pair.child_by_field_name("key");
-                key.is_some_and(|key| said(key, text) == "schema")
+                key.is_some_and(|key| design_parts::text(text, key) == "schema")
                     && pair.child_by_field_name("value").is_some_and(is_other)
             });
             if has_call || has_option {
                 let name = name.child_by_field_name("property").unwrap_or(name);
-                names.insert(said(name, text));
+                names.insert(design_parts::text(text, name));
             }
         }
     }
@@ -312,7 +300,7 @@ fn chained(mut at: Node<'_>) -> Vec<Node<'_>> {
 
 pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
     let mut found = Vec::new();
-    let Some(tree) = parsed(file, text) else {
+    let Some(tree) = design_parts::parse(text, &grammar(file)) else {
         return found;
     };
     let mut add = |node: Node<'_>, rule, said| {
@@ -330,7 +318,8 @@ pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
         };
         let calls = chained(call);
         let first = calls.first().and_then(|call| called(*call));
-        let is_query = first.is_none_or(|(_, method)| ASKS.contains(&said(method, text)));
+        let is_query =
+            first.is_none_or(|(_, method)| ASKS.contains(&design_parts::text(text, method)));
         if !is_query || others.contains(client) {
             continue;
         }
@@ -350,7 +339,7 @@ pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
             .collect();
         let selects = calls
             .iter()
-            .filter(|(method, _)| said(*method, text) == SELECT);
+            .filter(|(method, _)| design_parts::text(text, *method) == SELECT);
         let selects: Vec<_> = selects
             .filter_map(|(_, arguments)| arguments.first())
             .map(|select| literal(*select, text))
@@ -365,14 +354,14 @@ pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
             rows.contains(name) || selects.contains(&None) && tables.all.contains_key(name)
         };
         for (method, arguments) in &calls {
-            let named = said(*method, text);
+            let named = design_parts::text(text, *method);
             let Some((first, rest)) = arguments.split_first() else {
                 continue;
             };
             // The order of an embedded table names a column of that table.
             let is_other = named == "order"
                 && rest.iter().any(|node| {
-                    let options = said(*node, text);
+                    let options = design_parts::text(text, *node);
                     node.kind() != "object"
                         || options.contains("referencedTable")
                         || options.contains("foreignTable")

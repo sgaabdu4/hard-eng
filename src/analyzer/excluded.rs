@@ -3,6 +3,7 @@
 use super::packages::{List, layers, list, there, yaml};
 use super::{CONFIG, OPTIONS};
 use crate::git;
+use crate::graph::within;
 use fancy_regex::Regex;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -135,19 +136,6 @@ pub(super) fn packages_of(dir: &Path) -> Option<List> {
     List::read(app, &top).ok()
 }
 
-/// The path from `dir`, or none when it lies elsewhere.
-fn inside<'a>(dir: &str, path: &'a str) -> Option<&'a str> {
-    if dir.is_empty() {
-        return Some(path);
-    }
-    let rest = path.strip_prefix(dir)?;
-    if rest.is_empty() {
-        Some(rest)
-    } else {
-        rest.strip_prefix('/')
-    }
-}
-
 fn folders(path: &str) -> impl Iterator<Item = &str> {
     Path::new(path).ancestors().filter_map(Path::to_str)
 }
@@ -177,10 +165,10 @@ impl<'a> Excluded<'a> {
     }
 
     fn by(&self, dir: &str, start: &str, path: &str) -> bool {
-        let Some((patterns, path)) = self.at(dir).zip(inside(dir, path)) else {
+        let Some((patterns, path)) = self.at(dir).zip(within(dir, path)) else {
             return false;
         };
-        patterns.leaves_out(inside(dir, start), path)
+        patterns.leaves_out(within(dir, start), path)
     }
 
     /// True when the analyzer finds nothing of the package in `folder` from the start above it.
@@ -188,7 +176,7 @@ impl<'a> Excluded<'a> {
         let probe = format!("{folder}/_");
         let above = folders(folder).skip(1);
         let mut between: BTreeSet<&str> = above
-            .take_while(|dir| inside(start, dir).is_some())
+            .take_while(|dir| within(start, dir).is_some())
             .collect();
         between.extend(self.nearest(start));
         between.iter().any(|dir| self.by(dir, start, &probe))

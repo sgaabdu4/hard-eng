@@ -20,21 +20,15 @@ const NO_HOST: [&str; 8] = [
 
 /// Each setting that holds no object with settings of its own, and each entry of a list.
 pub(super) fn leaves<'v>(value: &'v Value, key: &Key, each: &mut dyn FnMut(&Key, &'v Value)) {
-    let below = |name: &str| {
-        key.iter()
-            .cloned()
-            .chain([name.to_owned()])
-            .collect::<Key>()
-    };
     match value {
         Value::Object(inner) if !inner.is_empty() => {
             for (name, value) in inner {
-                leaves(value, &below(name), each);
+                leaves(value, &text::below(key, name), each);
             }
         }
         Value::Array(items) if !items.is_empty() => {
             for item in items {
-                leaves(item, &below("[]"), each);
+                leaves(item, &text::below(key, "[]"), each);
             }
         }
         other => each(key, other),

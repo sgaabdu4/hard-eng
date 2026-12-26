@@ -611,15 +611,12 @@ fn a_record_that_claims_a_ci_writer_does_not_pass_when_the_host_says_the_job_fai
 }
 
 #[test]
-fn a_record_written_by_a_person_or_a_developer_machine_or_another_workflow_is_a_forged_writer()
+fn a_record_written_by_a_developer_machine_or_another_workflow_is_a_forged_writer()
 -> Result<(), Box<dyn Error>> {
     let case = case("decide-forged")?;
     let job = case.jobs[0].clone();
     for writer in [
         Writer::DeveloperMachine {},
-        Writer::Person {
-            login: "someone".into(),
-        },
         Writer::CiRun {
             workflow: ".github/workflows/other.yml".into(),
             run_id: RUN.to_string(),

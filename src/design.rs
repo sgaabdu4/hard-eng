@@ -81,7 +81,7 @@ pub(crate) fn library_of(screens: &Screens, files: &BTreeSet<String>) -> Vec<Str
 /// A project whose pages this job can judge, by the names of its files.
 fn has_pages(root: &Path, files: &BTreeSet<String>) -> bool {
     let is_flutter = |text: &str| text.contains("sdk: flutter");
-    let read = |file: &String| read_now(root, file);
+    let read = |file: &String| git::project_text(root, file);
     files
         .iter()
         .any(|file| match file.rsplit('/').next().unwrap_or(file) {
@@ -147,7 +147,6 @@ pub(crate) fn config(
 
 pub(crate) fn expected(config: Option<&Config>) -> Option<jobs::Expected> {
     config.map(|_| jobs::Expected {
-        workflow: jobs::WORKFLOW.to_owned(),
         job: jobs::DESIGN.to_owned(),
     })
 }
@@ -162,10 +161,6 @@ fn texts_at(root: &Path, rev: &str, folders: &[String]) -> Result<Files, CheckEr
 fn read_at(root: &Path, rev: &str, path: &str) -> Option<String> {
     let bytes = git::file_at(root, rev, path).ok().flatten()?;
     String::from_utf8(bytes).ok()
-}
-
-pub(crate) fn read_now(root: &Path, path: &str) -> Option<String> {
-    String::from_utf8(git::read_project_file(root, path)?).ok()
 }
 
 /// The files of the folders as they stand on the disk, and a note for each folder with none.
@@ -226,8 +221,8 @@ fn rules_at(root: &Path, rev: &str) -> Result<Option<String>, CheckError> {
 
 fn rules_now(root: &Path) -> Option<String> {
     match fs::read_link(root.join(RULES_FILE)) {
-        Ok(link) => read_now(root, &target(link.to_str()?)?),
-        Err(_) => read_now(root, RULES_FILE),
+        Ok(link) => git::project_text(root, &target(link.to_str()?)?),
+        Err(_) => git::project_text(root, RULES_FILE),
     }
 }
 
@@ -581,7 +576,7 @@ impl Judged {
         let folders = union(&config.base.pages, &config.head.pages);
         // With no folder named, each page of an app counts.
         let is_in = |path: &str| folders.is_empty() || under(&folders, path);
-        let read = |path: &str| read_now(run.root, path);
+        let read = |path: &str| git::project_text(run.root, path);
         let library_files: Files = tree
             .files
             .iter()
@@ -682,7 +677,7 @@ impl Judged {
 pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     judged.notes.extend(run.config.note.clone());
-    let read = |path: &str| read_now(run.root, path);
+    let read = |path: &str| git::project_text(run.root, path);
     let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
     let screens = &run.config.head;
     let folders = library_of(screens, &tree.files);
@@ -725,16 +720,9 @@ fn written(run: &Run<'_>, judged: Judged) -> Result<(Job, Vec<String>), CheckErr
     let evidence = run.dir.join(EVIDENCE);
     fs::write(&evidence, &text).map_err(io)?;
     let inputs = identity(run.root, jobs::DESIGN, std::slice::from_ref(&text), &[]);
-    let outcome = match judged.findings.len() {
-        0 => Outcome::Pass,
-        count => Outcome::Findings {
-            count,
-            locations: judged.findings,
-        },
-    };
     let job = Job {
         name: jobs::DESIGN,
-        outcome,
+        outcome: Outcome::of(judged.findings),
         skipped: false,
         inputs,
         evidence,

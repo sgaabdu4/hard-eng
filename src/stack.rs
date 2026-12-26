@@ -9,7 +9,8 @@ mod redact;
 mod supabase;
 mod tool;
 
-use crate::booking::{Hashing, Program};
+use crate::booking::{self, Hashing, Program};
+use crate::dart_jobs::is_below;
 use crate::git;
 use crate::plain;
 use crate::record::decimal;
@@ -35,15 +36,24 @@ struct Config {
     action: Action,
 }
 
+pub(crate) fn local_client(time: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .proxy(None)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(time))
+        .build()
+        .into()
+}
+
 /// The time that a start has to get healthy, and the signal that ends it sooner.
-pub(crate) struct Waiting<'a> {
-    signals: &'a Hashing,
+pub(crate) struct Waiting {
     wait: Duration,
 }
 
-impl Waiting<'_> {
+impl Waiting {
     fn refuse_interrupted(&self) -> Result<(), String> {
-        if self.signals.is_interrupted() {
+        if booking::is_stopping() {
             return Err("the run was interrupted".into());
         }
         Ok(())
@@ -109,7 +119,7 @@ impl Stack {
         }
     }
 
-    fn up(&mut self, waiting: &Waiting<'_>) -> Result<String, String> {
+    fn up(&mut self, waiting: &Waiting) -> Result<String, String> {
         match self {
             Stack::Supabase(stack) => stack.up(waiting),
             Stack::Appwrite(stack) => stack.up(waiting),
@@ -200,17 +210,9 @@ fn chosen(config: &Config) -> Result<Stack, String> {
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let files = git::tree_files(&root, ".").map_err(|error| error.0)?;
-    let read = |path: &str| {
-        let bytes = git::read_project_file(&root, path)?;
-        String::from_utf8(bytes).ok()
-    };
+    let read = |path: &str| git::project_text(&root, path);
     let found = find::find(&files, &read);
-    let inside = |path: &str| {
-        config.app.is_empty()
-            || path
-                .strip_prefix(&config.app)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-    };
+    let inside = |path: &str| is_below(&config.app, path);
     let mut backends: Vec<&find::Backend> = found
         .backends
         .iter()
@@ -283,7 +285,7 @@ fn judged(program: &[String], stack: &Stack) -> Result<u8, String> {
     }
 }
 
-fn run(config: &Config, signals: &Hashing) -> Result<u8, String> {
+fn run(config: &Config) -> Result<u8, String> {
     let mut stack = chosen(config)?;
     if let Some(note) = stack.note() {
         eprintln!("hard-eng stack: note: {note}");
@@ -305,10 +307,7 @@ fn run(config: &Config, signals: &Hashing) -> Result<u8, String> {
         return Ok(0);
     }
     let ran_before = stack.runs()?;
-    let waiting = Waiting {
-        signals,
-        wait: config.wait,
-    };
+    let waiting = Waiting { wait: config.wait };
     let done = stack.up(&waiting).and_then(|address| match &config.action {
         Action::Run(program) => judged(program, &stack),
         _ => {
@@ -336,14 +335,14 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let signals = match Hashing::begin() {
+    let _signals = match Hashing::begin() {
         Ok(signals) => signals,
         Err(error) => {
             eprintln!("hard-eng stack: signals cannot be read: {error}");
             return ExitCode::FAILURE;
         }
     };
-    match run(&config, &signals) {
+    match run(&config) {
         Ok(code) => ExitCode::from(code),
         Err(problem) => {
             eprintln!("hard-eng stack: {problem}");

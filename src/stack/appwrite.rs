@@ -2,7 +2,7 @@
 use super::console::Setup;
 use super::find::split;
 use super::pin::{self, Pinned, Wanted};
-use super::{Waiting, compose, redact, tool};
+use super::{Waiting, compose, local_client, redact, tool};
 use crate::tools::{self, sha256_hex};
 use crate::work::TempFolder;
 use serde_json::Value;
@@ -83,13 +83,7 @@ fn password(name: &str) -> Result<String, String> {
 }
 
 fn answer(address: &str) -> Result<Result<String, String>, String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(5)))
-        .build()
-        .into();
+    let agent = local_client(Duration::from_secs(5));
     let mut response = match agent.get(format!("{address}{HEALTH}")).call() {
         Ok(response) => response,
         Err(error) => return Ok(Err(tool::hidden(&error.to_string(), &[]))),
@@ -287,7 +281,7 @@ impl Appwrite {
         })
     }
 
-    pub(crate) fn up(&mut self, waiting: &Waiting<'_>) -> Result<String, String> {
+    pub(crate) fn up(&mut self, waiting: &Waiting) -> Result<String, String> {
         if self.has_only_example {
             eprintln!("hard-eng stack: note: there is no .env file, so .env.example is used");
         }

@@ -94,7 +94,7 @@ impl Tables {
         let (FromTable::WithFromKeyword(from) | FromTable::WithoutKeyword(from)) = &delete.from;
         let mut tables: Vec<String> = delete.tables.iter().map(|one| self.name(one)).collect();
         if tables.is_empty() {
-            tables.extend(from.first().and_then(|one| self.table_of(one)));
+            tables.extend(from.first().and_then(|one| self.factor(&one.relation)));
         }
         tables
     }

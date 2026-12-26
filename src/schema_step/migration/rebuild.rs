@@ -92,7 +92,7 @@ impl Tables {
         let reads_old = select
             .from
             .iter()
-            .any(|from| self.table_of(from).as_deref() == Some(old));
+            .any(|from| self.factor(&from.relation).as_deref() == Some(old));
         (self.name(into) == new && reads_old).then_some(insert)
     }
 

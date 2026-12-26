@@ -38,12 +38,6 @@ bad:
     lines: [2, 3]
   - source: |-
       Future<void> f() async {
-        tester.tapAt(Offset(1, 2));
-      }
-    path: test/view_test.dart
-    lines: [2]
-  - source: |-
-      Future<void> f() async {
         By.css('ul:nth-child(2)');
       }
     path: test/view_test.dart

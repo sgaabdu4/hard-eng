@@ -38,21 +38,13 @@ pub fn read(
     stderr: &[u8],
 ) -> Outcome {
     changed(sources, code, stdout, stderr).map_or_else(Outcome::Invalid, |files| {
-        if files.is_empty() {
-            return Outcome::Pass;
-        }
-        Outcome::Findings {
-            count: files.len(),
-            locations: files
-                .into_iter()
-                .map(|file| Location {
-                    file,
-                    line: None,
-                    rule: Some("format".into()),
-                    message: Some("not in the standard format. Run `dart format` on it".into()),
-                })
-                .collect(),
-        }
+        let locations = files.into_iter().map(|file| Location {
+            file,
+            line: None,
+            rule: Some("format".into()),
+            message: Some("not in the standard format. Run `dart format` on it".into()),
+        });
+        Outcome::of(locations.collect())
     })
 }
 

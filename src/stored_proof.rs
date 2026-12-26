@@ -1,3 +1,4 @@
+use crate::blocked_write::shelf;
 use crate::criteria::Moment;
 use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
@@ -9,7 +10,6 @@ use crate::service;
 use crate::store::Store;
 use crate::test_calls::is_test_file;
 use crate::test_calls::{self, Calls};
-use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::{CheckError, Summary, TempFolder, Tool};
 use nix::unistd::{AccessFlags, access};
 use serde_json::Value;
@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const NO_RUN: &str = "a regression row needs a run";
+const STOPPED: &str = "hard-eng plan: stopped, so nothing is verified.";
 
 pub(crate) enum Fault {
     /// A run that proves a row is not stored.
@@ -54,12 +55,7 @@ impl Proof {
             // The files stay the same when a commit that the file names goes or lands.
             "commits": [named.lost, named.own],
         });
-        let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
-        let common = git::common_dir(root)?;
-        let place = data
-            .join("proofs")
-            .join(sha256_hex(common.as_os_str().as_encoded_bytes()))
-            .join(format!("{}.json", sha256_hex(key.to_string().as_bytes())));
+        let place = shelf::place(root, "proofs", &key.to_string()).map_err(CheckError)?;
         Ok(Proof { place, key })
     }
 
@@ -118,10 +114,10 @@ fn is_at_head(root: &Path) -> bool {
 pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
     let config = match plan_run::parse(words) {
         Ok(config) => config,
-        Err(problem) => return plan_run::wrong_words(&problem),
+        Err(problem) => return plan_run::wrong_words("plan", &problem),
     };
     if config.moment == Moment::Plan {
-        return plan_run::tell(&plan_run::run(&config, bun));
+        return plan_run::tell(&plan_run::run(&config, bun), STOPPED);
     }
     let proof = || Proof::of(&config.root, &config.base, "HEAD", &config.file).ok();
     let before = proof();
@@ -130,10 +126,11 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         && service::all_held(&config.root, &config.base, &config.file)
     {
         lines.push("This is the stored result; no test ran.".into());
-        return plan_run::tell(&Ok(Summary {
+        let stored = Summary {
             passed: true,
             lines,
-        }));
+        };
+        return plan_run::tell(&Ok(stored), STOPPED);
     }
     let told = plan_run::run_and_name_copies(&config, bun);
     if let Some(proof) = proof() {
@@ -156,7 +153,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
             }
         }
     }
-    plan_run::tell(&told.map(|(summary, _)| summary))
+    plan_run::tell(&told.map(|(summary, _)| summary), STOPPED)
 }
 
 pub(crate) fn is_criteria(file: &str, body: &[u8]) -> bool {

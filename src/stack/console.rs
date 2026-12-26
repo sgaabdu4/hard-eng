@@ -1,6 +1,6 @@
 //! The calls that the Appwrite Console makes, for a stack that no person has opened.
 //! Appwrite documents the account, session and team calls, and not the project and key calls.
-use super::tool;
+use super::{local_client, tool};
 use serde_json::{Value, json};
 use std::time::Duration;
 
@@ -64,13 +64,7 @@ fn scopes(version: &str) -> Vec<&'static str> {
 
 impl Setup<'_> {
     fn post(&self, path: &str, cookie: &str, body: &Value) -> Result<Answer, String> {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(60)))
-            .build()
-            .into();
+        let agent = local_client(Duration::from_secs(60));
         let failed = |error: ureq::Error| {
             format!(
                 "POST {path} failed: {}",

@@ -2,6 +2,7 @@
 
 use crate::git::Change;
 use crate::recordings::{Finding, Found};
+use crate::work::base_name;
 use crate::work::has_modules_folder;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::Path;
@@ -50,13 +51,9 @@ const NAMESPACES: [&str; 14] = [
     "home.arpa",
 ];
 
-fn name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 /// A file that holds the settings of one environment, or the example of one.
 fn is_settings(path: &str) -> bool {
-    let file = name(path);
+    let file = base_name(path);
     if has_modules_folder(path) {
         return false;
     }
@@ -69,7 +66,7 @@ fn is_settings(path: &str) -> bool {
 
 /// The environment `local` is the machine of the person who works.
 fn is_local_environment(path: &str) -> bool {
-    let file = name(path);
+    let file = base_name(path);
     let words: Vec<&str> = file.split('.').collect();
     let is_named = match words.as_slice() {
         ["local", ..] => true,
@@ -97,8 +94,7 @@ pub(crate) fn judge(
         .map(|change| change.path.as_str())
         .filter(|path| is_settings(path) && !is_local_environment(path));
     for path in files {
-        let bytes = crate::git::read_project_file(root, path);
-        let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+        let Some(text) = crate::git::project_text(root, path) else {
             found.notes.push(format!(
                 "{path} is no regular file of UTF-8 text, so its addresses are not judged"
             ));
@@ -142,7 +138,9 @@ enum Host {
 
 fn is_comment(path: &str, before: &str) -> bool {
     let start = before.trim_start();
-    let ending = name(path).rsplit_once('.').map_or("", |(_, ending)| ending);
+    let ending = base_name(path)
+        .rsplit_once('.')
+        .map_or("", |(_, ending)| ending);
     match ending {
         "ts" | "js" | "json" => {
             start.starts_with("//") || start.starts_with('*') || before.contains(" //")

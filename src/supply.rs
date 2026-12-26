@@ -9,7 +9,7 @@ use crate::owed::Why;
 use crate::packages::{self, Advisory, List, Lock, Package, Scanner, Stored, Young};
 use crate::reformatted::Reformatted;
 use crate::registry;
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::report::{JsonType, Outcome};
 use crate::rule_cache;
 use crate::secrets;
 use crate::store::{Lookup, Store};
@@ -162,7 +162,7 @@ impl Place {
                 Some((packages::lock(&root, &text).ok()?, text))
             }
             Place::Other(path) => {
-                let text = String::from_utf8(git::read_project_file(root, path)?).ok()?;
+                let text = git::project_text(root, path)?;
                 let lock = other_locks::read(path, other_locks::format(path)?, &text).ok()?;
                 let text = scanned_text(&lock);
                 Some((lock, text))
@@ -763,7 +763,7 @@ fn judge_other(
     let Some(format) = other_locks::format(path) else {
         return refuse(format!("{path} is no lock that the program knows"));
     };
-    let text = git::read_project_file(run.root, path).and_then(|text| String::from_utf8(text).ok());
+    let text = git::project_text(run.root, path);
     let Some(text) = text else {
         return refuse(format!("{path} is not a regular UTF-8 file"));
     };
@@ -1126,45 +1126,21 @@ fn line_of(text: &str, id: &str) -> usize {
 }
 
 fn placed(run: &Run<'_>, name: &'static str, file: &str, report: &[u8]) -> Result<Job, CheckError> {
-    let evidence = run.dir.join(file);
-    fs::write(&evidence, report).map_err(io)?;
-    let required = if name == jobs::SECRETS {
-        vec![("files".into(), JsonType::Number)]
+    let required: &[_] = if name == jobs::SECRETS {
+        &[("files", JsonType::Number)]
     } else {
-        vec![
-            ("packages".into(), JsonType::Number),
-            ("old".into(), JsonType::Number),
-            ("old_faults".into(), JsonType::Array),
+        &[
+            ("packages", JsonType::Number),
+            ("old", JsonType::Number),
+            ("old_faults", JsonType::Array),
         ]
     };
-    let spec = Format::Json(JsonSpec {
-        required,
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    });
     let text = String::from_utf8(report.to_vec()).unwrap_or_default();
-    Ok(Job {
-        name,
-        outcome: report::read(&spec, Some(0), &evidence),
-        skipped: false,
-        inputs: identity(run.root, name, &[text], &[]),
-        evidence,
-    })
+    let inputs = identity(run.root, name, &[text], &[]);
+    work::placed_job(run.dir.join(file), name, required, report, inputs)
 }
 
 /// A job with no answer that can be trusted.
 fn refused(run: &Run<'_>, name: &'static str, file: &str, why: String) -> Result<Job, CheckError> {
-    let evidence = run.dir.join(file);
-    fs::write(&evidence, json!({ "refused": why }).to_string()).map_err(io)?;
-    Ok(Job {
-        name,
-        inputs: identity(run.root, name, std::slice::from_ref(&why), &[]),
-        outcome: Outcome::Invalid(why),
-        skipped: false,
-        evidence,
-    })
+    work::refused_job(run.root, name, run.dir.join(file), why)
 }

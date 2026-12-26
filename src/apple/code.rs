@@ -66,23 +66,17 @@ fn fingerprint(text: &str) -> String {
 /// A template of Flutter as it looks in an app that is no plugin.
 fn plain_app(template: &str) -> String {
     let mut text = template.to_owned();
-    while let Some((before, rest)) = text.split_once("{{^") {
-        let Some((name, rest)) = rest.split_once("}}") else {
-            break;
-        };
-        let Some((kept, after)) = rest.split_once(&format!("{{{{/{name}}}}}")) else {
-            break;
-        };
-        text = format!("{before}{kept}{after}");
-    }
-    while let Some((before, rest)) = text.split_once("{{#") {
-        let Some((name, rest)) = rest.split_once("}}") else {
-            break;
-        };
-        let Some((_, after)) = rest.split_once(&format!("{{{{/{name}}}}}")) else {
-            break;
-        };
-        text = format!("{before}{after}");
+    for (opening, keeps) in [("{{^", true), ("{{#", false)] {
+        while let Some((before, rest)) = text.split_once(opening) {
+            let Some((name, rest)) = rest.split_once("}}") else {
+                break;
+            };
+            let Some((kept, after)) = rest.split_once(&format!("{{{{/{name}}}}}")) else {
+                break;
+            };
+            let kept = if keeps { kept } else { "" };
+            text = format!("{before}{kept}{after}");
+        }
     }
     text
 }
@@ -121,13 +115,11 @@ pub(super) fn is_starter(path: &str, text: &str, more: &BTreeSet<String>) -> boo
 /// Whether the file holds something that runs. One with types or protocols alone is in no coverage report.
 pub(super) fn runs(text: &str) -> bool {
     let code = code(text);
-    let mut words = code.split(|c: char| !c.is_alphanumeric() && c != '_');
     let has = |wanted: &[&str]| {
         let mut words = code.split(|c: char| !c.is_alphanumeric() && c != '_');
         words.any(|word| wanted.contains(&word))
     };
     let is_type = has(&["class", "struct", "enum", "extension", "actor"]);
-    let is_function =
-        words.any(|word| ["func", "init", "deinit", "subscript", "body"].contains(&word));
+    let is_function = has(&["func", "init", "deinit", "subscript", "body"]);
     is_function && (is_type || !has(&["protocol"]))
 }

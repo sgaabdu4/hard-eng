@@ -1,6 +1,7 @@
 //! Packages of a workspace that others use through a build that no commit holds.
 
 use crate::git;
+use crate::graph::join;
 use crate::graph::{self, ONE_PACKAGE};
 use crate::work::{self, CheckError};
 use serde_json::Value;
@@ -16,13 +17,13 @@ pub(crate) fn missing(root: &Path, files: &BTreeSet<&str>) -> BTreeSet<String> {
         .filter_map(|file| graph::owner(all.iter(), file));
     let mut found = graph::with_dependencies(root, &owners.cloned().collect()).unwrap_or_default();
     found.retain(|package| {
-        let manifest = git::read_project_file(root, &inside(package, "package.json"));
+        let manifest = git::read_project_file(root, &join(package, "package.json"));
         let manifest: Option<Value> = manifest.and_then(|text| serde_json::from_slice(&text).ok());
         manifest.is_some_and(|manifest| {
             manifest["scripts"]["build"].is_string()
                 && entries(&manifest)
                     .iter()
-                    .any(|entry| !is_there(root, &inside(package, entry)))
+                    .any(|entry| !is_there(root, &join(package, entry)))
         })
     });
     found
@@ -55,14 +56,6 @@ pub(crate) fn fault(packages: &BTreeSet<String>, commit: &str) -> String {
 pub(crate) fn shown(packages: &BTreeSet<String>) -> String {
     let names: Vec<&str> = packages.iter().map(|one| graph::shown(one)).collect();
     names.join(", ")
-}
-
-fn inside(package: &str, file: &str) -> String {
-    if package == ONE_PACKAGE {
-        file.to_owned()
-    } else {
-        format!("{package}/{file}")
-    }
 }
 
 /// The files that other packages get from this one, without the types and without what stands after a `*`.

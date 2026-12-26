@@ -1,4 +1,6 @@
 use super::arms::{arm_row, counts_default, element_row, is_null_aware};
+use crate::code::all_children;
+use crate::dart_names::OWNERS;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Tree, TreeCursor};
 
@@ -17,13 +19,6 @@ const FUNCTIONS: [&str; 7] = [
     "external_getter_declaration",
     "external_setter_declaration",
     "local_function_declaration",
-];
-const CLASSES: [&str; 5] = [
-    "class_declaration",
-    "mixin_declaration",
-    "enum_declaration",
-    "extension_declaration",
-    "extension_type_declaration",
 ];
 const JUMPS: [&str; 4] = [
     "return_statement",
@@ -106,13 +101,8 @@ pub struct Reach {
     pub always_listed: bool,
 }
 
-pub fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut cursor = node.walk();
-    node.children(&mut cursor).collect()
-}
-
 pub fn holds(node: Node<'_>, kind: &str) -> bool {
-    children(node).iter().any(|child| child.kind() == kind)
+    all_children(node).iter().any(|child| child.kind() == kind)
 }
 
 pub fn line_of(row: usize) -> u32 {
@@ -142,7 +132,7 @@ fn is_lazy(node: Node<'_>) -> bool {
 
 fn is_plain_text(node: Node<'_>) -> bool {
     node.kind() == "string_literal"
-        && !children(node)
+        && !all_children(node)
             .into_iter()
             .any(|part| holds(part, "template_substitution"))
 }
@@ -157,7 +147,7 @@ fn is_silent(value: Node<'_>) -> bool {
 
 fn is_plain(value: Node<'_>) -> bool {
     let parts = || {
-        children(value)
+        all_children(value)
             .into_iter()
             .filter(|part| part.is_named() && !matches!(part.kind(), "type_arguments" | "label"))
     };
@@ -247,12 +237,12 @@ impl<'t> Walk<'t> {
         } else {
             owner
         };
-        if CLASSES.contains(&kind) {
+        if OWNERS.contains(&kind) {
             return self.class(node);
         }
         if FUNCTIONS.contains(&kind) {
             let own = self.function(start(node), owner);
-            return self.all(children(node), own, class);
+            return self.all(all_children(node), own, class);
         }
         match kind {
             "member_declaration" => self.member(node, class),
@@ -265,13 +255,13 @@ impl<'t> Walk<'t> {
                     class.callbacks.push(row);
                 }
                 let own = self.region(start(node), Kind::Function, owner);
-                self.all(children(node), own, class);
+                self.all(all_children(node), own, class);
             }
-            "block" => self.sequence(children(node), owner, class, text),
+            "block" => self.sequence(all_children(node), owner, class, text),
             "switch_block" => self.cases(node, owner, class, text),
             "switch_expression_case" => {
                 let mut own = self.region(start(node), Kind::Label, owner);
-                for part in children(node) {
+                for part in all_children(node) {
                     self.pending.push((part, own, class));
                     if part.kind() == "=>" {
                         own = self.arm(start(part), Kind::Arm, owner, node.parent());
@@ -284,15 +274,15 @@ impl<'t> Walk<'t> {
             }
             "catch_clause" => {
                 let own = self.region(start(node), Kind::Label, owner);
-                self.all(children(node), own, class);
+                self.all(all_children(node), own, class);
             }
             _ if is_null_aware(node) => {
                 if let Some(row) = element_row(node) {
                     self.region(row, Kind::Arm, owner);
                 }
-                self.all(children(node), owner, class);
+                self.all(all_children(node), owner, class);
             }
-            _ if node.child_count() > 0 => self.all(children(node), owner, class),
+            _ if node.child_count() > 0 => self.all(all_children(node), owner, class),
             _ => {
                 let word = text
                     .get(node.byte_range())
@@ -318,7 +308,7 @@ impl<'t> Walk<'t> {
             constant,
             ..Class::default()
         };
-        let header = children(node).into_iter().find(|part| {
+        let header = all_children(node).into_iter().find(|part| {
             matches!(
                 part.kind(),
                 "primary_constructor" | "extension_type_representation"
@@ -332,7 +322,7 @@ impl<'t> Walk<'t> {
         }
         class.header = own;
         self.reach.classes.push(class);
-        for part in children(node) {
+        for part in all_children(node) {
             let owner = if Some(part) == header {
                 own
             } else {
@@ -343,7 +333,7 @@ impl<'t> Walk<'t> {
     }
 
     fn member(&mut self, node: Node<'t>, class: Option<usize>) {
-        let parts = children(node);
+        let parts = all_children(node);
         let Some(inner) = parts
             .iter()
             .copied()
@@ -354,10 +344,10 @@ impl<'t> Walk<'t> {
         let Some((index, known)) =
             class.and_then(|index| Some((index, self.reach.classes.get(index)?)))
         else {
-            return self.all(children(inner), Owner::Nothing, class);
+            return self.all(all_children(inner), Owner::Nothing, class);
         };
         let (constant, header) = (known.constant, known.header);
-        let signature = children(inner)
+        let signature = all_children(inner)
             .into_iter()
             .find(|part| part.kind() == "method_signature")
             .unwrap_or(inner);
@@ -388,14 +378,14 @@ impl<'t> Walk<'t> {
         } else {
             Owner::Nothing
         };
-        self.all(children(inner), own, class);
+        self.all(all_children(inner), own, class);
     }
 
     fn variables(&mut self, node: Node<'t>, class: Option<usize>) {
         let shared = class.is_none() || holds(node, "static");
         let late = holds(node, "late");
         let constant = holds(node, "const");
-        for part in children(node) {
+        for part in all_children(node) {
             if !matches!(
                 part.kind(),
                 "static_final_declaration_list" | "initialized_identifier_list"
@@ -403,7 +393,7 @@ impl<'t> Walk<'t> {
                 self.pending.push((part, Owner::Nothing, class));
                 continue;
             }
-            for variable in children(part) {
+            for variable in all_children(part) {
                 let row = named_at(variable);
                 let value = variable.child_by_field_name("value").filter(|_| !constant);
                 let own = match (value, class) {
@@ -414,7 +404,7 @@ impl<'t> Walk<'t> {
                     (Some(value), Some(index)) if !shared => self.instance(value, index, row, late),
                     _ => Owner::Nothing,
                 };
-                self.all(children(variable), own, class);
+                self.all(all_children(variable), own, class);
             }
         }
     }
@@ -464,7 +454,7 @@ impl<'t> Walk<'t> {
 
     fn cases(&mut self, node: Node<'t>, owner: Owner, class: Option<usize>, text: &str) {
         let mut group = None;
-        let cases = children(node);
+        let cases = all_children(node);
         let default_counts = counts_default(&cases);
         for case in cases {
             if !matches!(
@@ -478,7 +468,7 @@ impl<'t> Walk<'t> {
             let (row, is_counted) =
                 *group.get_or_insert((start(case), !is_default || default_counts));
             let label = self.region(row, Kind::Label, owner);
-            let mut parts = children(case).into_iter();
+            let mut parts = all_children(case).into_iter();
             for part in parts.by_ref() {
                 self.pending.push((part, label, class));
                 if part.kind() == ":" {

@@ -182,10 +182,6 @@ def _is_special(path: Path) -> bool:
     return not (stat.S_ISREG(kind) or stat.S_ISDIR(kind) or stat.S_ISLNK(kind))
 
 
-def git(root: Path, env: Mapping[str, str], *words: str) -> str:
-    return checked(["git", *words], root, env)
-
-
 def copy_tree(source: Path, target: Path, *, share_modules: bool = False) -> None:
     """`share_modules` links the installed packages, for a copy that only runs tests. A pipe or a socket stays behind."""
     top = source / "node_modules"

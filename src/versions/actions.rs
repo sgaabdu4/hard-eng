@@ -1,11 +1,11 @@
 //! The actions that workflow files pin, and what their repository says about one.
 use super::rule::{Known, Next, Verdict, judge, order};
 use super::tree::{Found, From, Held, Kind, Tree};
+use crate::graph::visit;
 use crate::host::{Host, is_repo_name};
 use crate::packages::unix_seconds;
-use crate::version_only::split;
-use ast_grep_core::tree_sitter::StrDoc;
-use ast_grep_language::SupportLang;
+use crate::stack::find::split;
+use ast_grep_language::{LanguageExt, SupportLang};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -156,14 +156,8 @@ const MORE: &str = "changes more than the version of an action";
 
 /// Each `uses:` of a step or a job. A comment and the text of a script have no place in the tree.
 fn uses(text: &str) -> Option<Vec<Use<'_>>> {
-    let doc = StrDoc::try_new(text, SupportLang::Yaml).ok()?;
-    if doc.tree.root_node().has_error() {
-        return None;
-    }
     let mut found = Vec::new();
-    let mut cursor = doc.tree.walk();
-    loop {
-        let node = cursor.node();
+    visit(text, SupportLang::Yaml.get_ts_language(), |node| {
         if is_pair(&node) && key(&node, text) == Some("uses") && is_step(&node, text) {
             let value = node.child_by_field_name("value")?;
             let end = value.end_byte();
@@ -179,15 +173,9 @@ fn uses(text: &str) -> Option<Vec<Use<'_>>> {
                 rest,
             });
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return Some(found);
-            }
-        }
-    }
+        Some(())
+    })?;
+    Some(found)
 }
 
 fn is_pair(node: &Node<'_>) -> bool {
