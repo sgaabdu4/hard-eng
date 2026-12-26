@@ -99,6 +99,16 @@ impl Store {
             .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
     }
 
+    /// The compiled form of a tool's own scripts, beside the results. Another version starts with an empty folder and removes the one from before.
+    pub(crate) fn compiled(&self, tool: &str, version: &str) -> PathBuf {
+        let versions = self.dir.with_file_name("compiled-tools").join(tool);
+        let folder = versions.join(version);
+        if !folder.exists() {
+            let _ = fs::remove_dir_all(versions);
+        }
+        folder
+    }
+
     /// The inputs beside the files that the last run of this job had here.
     pub(crate) fn inputs(&self, root: &Path, job: &str) -> PathBuf {
         let place = [root.as_os_str().as_encoded_bytes(), b"\0", job.as_bytes()].concat();

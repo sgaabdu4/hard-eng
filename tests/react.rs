@@ -9,9 +9,10 @@ mod scratch;
 mod support;
 
 use dart_project::{Files, Project, git, said};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -31,7 +32,7 @@ const GOOD: &str = "export const Name = ({ name }: { name: string }) => <p>{name
 const KEY: &str = "react-doctor/no-array-index-as-key";
 
 /// The pinned React Doctor, as `hard-eng tools install react-doctor` put it into the data folder.
-fn doctor() -> Result<std::path::PathBuf, Box<dyn Error>> {
+fn doctor() -> Result<PathBuf, Box<dyn Error>> {
     let version = hard_eng::react_doctor::VERSION;
     let folder = command::bun_dir()?.with_file_name("react-doctor");
     let program = folder
@@ -142,6 +143,66 @@ fn the_same_state_starts_no_tool_again() -> Fine {
     project.edit(&[("src/b.tsx", GOOD)])?;
     assert!(started(&project.check()?));
     Ok(())
+}
+
+#[test]
+fn a_kept_compiled_tool_does_not_grow_and_a_damaged_one_hides_no_finding() -> Fine {
+    let base = [MANIFEST, ("src/a.tsx", GOOD)];
+    let project = project("react-compiled", &base, &[("src/b.tsx", GOOD)])?;
+    let versions = project
+        .root
+        .with_file_name("xdg/hard-eng/compiled-tools/react-doctor");
+    let kept = versions.join(hard_eng::react_doctor::VERSION);
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    let mut first = files_under(&kept)?;
+    assert!(
+        !first.is_empty(),
+        "nothing is kept in {}",
+        hard_eng::git::path_text(&kept)?
+    );
+    // The tool ends before it has written all of it, so a few runs fill the folder.
+    let mut is_full = false;
+    for turn in 0..8 {
+        project.edit(&[("src/b.tsx", &format!("{GOOD}// {turn}\n"))])?;
+        assert!(started(&project.check()?));
+        let now = files_under(&kept)?;
+        is_full = now == first;
+        first = now;
+        if is_full {
+            break;
+        }
+    }
+    assert!(is_full, "each run adds files to the {} there", first.len());
+    for (number, file) in first.iter().enumerate() {
+        let bytes = fs::read(file)?;
+        let half = bytes.get(..bytes.len() / 2).unwrap_or_default();
+        let damaged = if number % 2 == 0 { half } else { b"no code" };
+        fs::write(file, damaged)?;
+    }
+    project.edit(&[("src/b.tsx", KEYED)])?;
+    let all = project.check()?;
+    assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
+
+    let before = versions.join("0.0.1");
+    fs::rename(&kept, &before)?;
+    project.edit(&[("src/b.tsx", &format!("{GOOD}// last\n"))])?;
+    assert!(started(&project.check()?));
+    assert!(kept.exists() && !before.exists());
+    Ok(())
+}
+
+fn files_under(folder: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn Error>> {
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.append(&mut files_under(&path)?);
+        } else {
+            found.insert(path);
+        }
+    }
+    Ok(found)
 }
 
 #[test]
