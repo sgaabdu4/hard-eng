@@ -190,7 +190,7 @@ fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     }
 }
 
-/// A `try` or `if` that only picks what to import, such as `try: import yaml` with `yaml = None` below `except`.
+/// A `try` or `if` that only picks what to import, such as `try: import yaml` with `yaml = None` below `except`. An assignment that works something out is code of its own.
 fn guards_imports(node: &Node<'_>) -> bool {
     let mut imports = false;
     let mut open: Vec<_> = node.children().collect();
@@ -201,7 +201,11 @@ fn guards_imports(node: &Node<'_>) -> bool {
         } else if kind.contains("import") {
             imports = true;
         } else if kind.ends_with("_definition") || kind.ends_with("_statement") {
-            let gives = one.children().all(|child| child.kind() == "assignment");
+            let gives = one.children().all(|child| {
+                let value = child.field("right");
+                child.kind() == "assignment"
+                    && value.is_some_and(|value| value.is_named_leaf() || value.kind() == "string")
+            });
             if kind != "pass_statement" && !(kind == "expression_statement" && gives) {
                 return false;
             }
