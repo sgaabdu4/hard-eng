@@ -21,6 +21,15 @@
         "file": "tests/python_whole.rs",
         "test": "a_copy_of_code_is_stopped_and_an_old_copy_is_not"
       }
+    },
+    {
+      "id": "decorators",
+      "text": "Equal decorators over two functions are a copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "equal_decorators_over_two_functions_are_a_copy"
+      }
     }
   ]
 }
