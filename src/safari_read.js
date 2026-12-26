@@ -1,6 +1,6 @@
 ((needs) => {
   const kept = window[Symbol.for("hard-eng")];
-  if (!kept || !document.body) return JSON.stringify({ isReady: false, errors: [], seen: [], broken: [], wide: 0 });
+  if (!kept || !document.body) return JSON.stringify({ isReady: false, errors: [], seen: [], broken: [], wide: 0, asked: [], hasBadDate: false });
   const UNDRAWN = "script, style, template, noscript, link, meta";
   // The words that a date or a number shows when the engine cannot read it.
   const BROKEN = /(^|[^\p{L}\p{N}])(Invalid Date|NaN)($|[^\p{L}\p{N}])/u;
@@ -35,5 +35,7 @@
     seen: [...kept.seen],
     broken,
     wide: Math.max(0, document.documentElement.scrollWidth - innerWidth),
+    asked: [...kept.asked],
+    hasBadDate: kept.hasBadDate,
   });
 })(NEEDS)

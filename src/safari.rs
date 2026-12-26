@@ -18,6 +18,8 @@ pub(crate) const TOOL: &str = "webkit";
 const START_SCRIPT: &str = include_str!("safari_start.js");
 const READ_SCRIPT: &str = include_str!("safari_read.js");
 const CLICK_SCRIPT: &str = include_str!("safari_click.js");
+/// One small part can take others with it.
+const MOST_TOLD: usize = 3;
 const HEIGHT: u32 = 844;
 /// The width of a phone, where the plan has it.
 const PHONE: u32 = 390;
@@ -47,27 +49,53 @@ struct Seen {
     seen: BTreeSet<String>,
     broken: BTreeSet<String>,
     wide: u32,
+    /// The names that Safari on a phone has and this engine lacks, and that the page asked for.
+    asked: BTreeSet<String>,
+    /// The engine could not read a date that stands in a text.
+    has_bad_date: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Fault {
     NoPage,
     Script(String),
-    /// An element that Chrome shows and this engine does not.
+    /// Most of the page does not appear.
+    Empty,
+    /// An element that Chrome shows and this engine does not. A page may also show it only to a browser that can do more, so it is told.
     Lost(String),
+    /// The page breaks after it asked for a name that only this engine lacks.
+    Lacks(String),
     /// A date or a number that this engine cannot read.
     Broken(String),
     Wide,
 }
 
 impl Fault {
+    fn is_told(&self) -> bool {
+        matches!(self, Self::Lost(_) | Self::Lacks(_))
+    }
+
+    /// Two builds of one fault have the same kind, although its place and its short names differ.
+    fn kind(&self) -> String {
+        match self {
+            Self::Script(error) => without_short_names(error),
+            Self::Lost(_) => "lost".into(),
+            Self::Broken(_) => "broken".into(),
+            other => other.text(0),
+        }
+    }
+
     fn text(&self, wide: u32) -> String {
         match self {
             Self::NoPage => "the page does not open".into(),
             Self::Script(error) => format!("a script of the page breaks: {error}"),
+            Self::Empty => "most of what Chrome shows does not appear".into(),
             Self::Lost(way) => {
                 format!("a part that Chrome shows does not appear; find it with {way}")
             }
+            Self::Lacks(name) => format!(
+                "not judged, because the page asks for {name}, which Safari on a phone has and this engine lacks"
+            ),
             Self::Broken(way) => format!(
                 "a text shows Invalid Date or NaN, so give the date in the form 2026-12-31T10:00:00; find it with {way}"
             ),
@@ -78,24 +106,58 @@ impl Fault {
     }
 }
 
+/// A tool that packs a page gives its variables other short names each time.
+fn without_short_names(error: &str) -> String {
+    let is_letter = |one: char| one.is_alphanumeric() || one == '_' || one == '$';
+    let (mut kept, mut word) = (String::new(), String::new());
+    for one in error.chars().chain(['\n']) {
+        if is_letter(one) {
+            word.push(one);
+            continue;
+        }
+        // The name of a property stays the same, however short it is.
+        if word.chars().count() > 3 || kept.ends_with('.') {
+            kept.push_str(&word);
+        }
+        word.clear();
+        kept.push(one);
+    }
+    kept
+}
+
 /// What this engine breaks on the page, compared with the elements that Chrome shows. With no `shapes` no part counts as lost.
 fn faults(seen: Option<&Seen>, shapes: Option<&Shapes>, is_wide: bool) -> BTreeSet<Fault> {
     let Some(seen) = seen else {
         return [Fault::NoPage].into();
     };
+    let lacks = seen.asked.first().cloned().map(Fault::Lacks);
     if !seen.errors.is_empty() {
         // A part that is not there comes from the script that broke.
-        return seen.errors.iter().cloned().map(Fault::Script).collect();
+        let is_own = |error: &&String| {
+            lacks.is_none() || error.contains("Can't find variable") || error.starts_with("Syntax")
+        };
+        let own = seen.errors.iter().filter(is_own);
+        let own: BTreeSet<Fault> = own.cloned().map(Fault::Script).collect();
+        return if own.is_empty() {
+            lacks.into_iter().collect()
+        } else {
+            own
+        };
     }
     let has_room = |shape: &str| {
         let numbers = shape.split(' ').next().unwrap_or_default();
         numbers.split(',').skip(2).all(|size| size != "0")
     };
     let ways = shapes.into_iter().flatten();
-    let lost: BTreeSet<&String> = ways
-        .filter(|(way, shape)| has_room(shape) && !seen.seen.contains(*way) && *way != "body")
+    let ways: Vec<&String> = ways
+        .filter(|(way, shape)| has_room(shape) && *way != "body")
         .map(|(way, _)| way)
         .collect();
+    let lost = ways.iter().copied().filter(|way| !seen.seen.contains(*way));
+    let lost: BTreeSet<&String> = lost.collect();
+    if lost.len() * 4 > ways.len() * 3 {
+        return [lacks.unwrap_or(Fault::Empty)].into();
+    }
     let is_inner = |way: &str| {
         std::iter::successors(way.rsplit_once(" > "), |(above, _)| {
             above.rsplit_once(" > ")
@@ -104,7 +166,9 @@ fn faults(seen: Option<&Seen>, shapes: Option<&Shapes>, is_wide: bool) -> BTreeS
     };
     let lost = lost.iter().filter(|way| !is_inner(way));
     let mut all: BTreeSet<Fault> = lost.map(|way| Fault::Lost((*way).clone())).collect();
-    all.extend(seen.broken.iter().cloned().map(Fault::Broken));
+    if seen.has_bad_date {
+        all.extend(seen.broken.iter().cloned().map(Fault::Broken));
+    }
     if seen.wide > 1 && !is_wide {
         all.insert(Fault::Wide);
     }
@@ -694,7 +758,11 @@ impl<'a> Look<'a> {
                     let line = |fault: &Fault| {
                         format!("{screen}, in the engine of Safari: {}", fault.text(wide))
                     };
-                    told.new.extend(all.iter().map(line));
+                    let (told_only, new): (Vec<&Fault>, Vec<&Fault>) =
+                        all.iter().partition(|fault| fault.is_told());
+                    told.new.extend(new.into_iter().map(line));
+                    told.unchecked
+                        .extend(told_only.into_iter().take(MOST_TOLD).map(line));
                 }
                 Err(Silent::Stopped) => return told,
                 Err(Silent::Step(step)) => {
@@ -743,7 +811,11 @@ impl<'a> Look<'a> {
         }
         let old = self.open(base, &[])?;
         let old = faults(old.as_ref(), chrome.base, false);
-        all.retain(|fault| !old.contains(fault));
+        let count = |faults: &BTreeSet<Fault>, kind: &str| {
+            faults.iter().filter(|fault| fault.kind() == kind).count()
+        };
+        let now = all.clone();
+        all.retain(|fault| count(&now, &fault.kind()) > count(&old, &fault.kind()));
         Ok((all, wide))
     }
 }
