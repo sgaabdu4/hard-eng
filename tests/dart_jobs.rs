@@ -2256,3 +2256,77 @@ fn a_dart_test_that_puts_the_path_together_is_started_by_the_first_folder_or_by_
     assert_eq!(read_by(&env, "web/src/other.ts")?, "built_test.dart");
     Ok(())
 }
+
+const ORDERS: &str = "import 'store.dart';
+
+Future<String?> ownerOf(Store store, String id) async {
+  return (await store.get('orders', id))?.owner;
+}
+";
+const ORDERS_TWICE: &str = "import 'store.dart';
+
+Future<String?> ownerOf(Store store, String id) async {
+  if (await store.get('orders', id) == null) return null;
+  return nameOf(store, id);
+}
+
+Future<String?> nameOf(Store store, String id) async =>
+    (await store.get('orders', id))?.owner;
+";
+/// It answers as the counter would: the code that asks twice does so in a request, and the other code does not.
+const COUNTING: &str = r#"[ "$2" = test ] || exit 0
+[ -n "$HARD_ENG_COUNT" ] || exit 1
+cat lib/orders.dart >> "$HOME/ran"
+cat test/hard_eng_count/part_0_test.dart lib/hard_eng_counter.dart > /dev/null || exit 1
+grep -q nameOf lib/orders.dart || exit 0
+cat "$HOME/calls" > "$HARD_ENG_COUNT/log/1.jsonl"
+"#;
+const CALLS: &str = r#"{"n":1,"e":1,"t":"test/orders_test.dart:5","s":1,"a":["=\"orders\"","=\"o1\""]}
+{"k":1,"v":[]}
+{"n":2,"e":1,"t":"test/orders_test.dart:5","s":0,"a":["=\"orders\"","=\"o1\""],"w":"test/orders_test.dart","f":["lib/orders.dart:9","lib/orders.dart:5"],"g":["lib/orders.dart:4"]}
+{"k":2,"v":[]}
+"#;
+
+#[test]
+fn dart_code_is_counted_in_a_copy_and_the_project_stays_as_it_is() -> Fine {
+    let edits = [("lib/orders.dart", ORDERS_TWICE)];
+    let project = Project::new(
+        "db-calls-dart",
+        &[
+            ("pubspec.yaml", "name: own\n"),
+            (
+                "lib/store.dart",
+                "class Order {\n  Order(this.owner);\n  final String owner;\n}\n\nabstract class Store {\n  Future<Order?> get(String table, String id);\n}\n",
+            ),
+            (
+                "lib/remote.dart",
+                "import 'package:dart_appwrite/dart_appwrite.dart';\nimport 'store.dart';\n\nclass RemoteStore implements Store {\n  @override\n  Future<Order?> get(String table, String id) async => null;\n}\n",
+            ),
+            ("lib/orders.dart", ORDERS),
+            (
+                "test/orders_test.dart",
+                "import 'package:own/orders.dart';\n\nvoid main() {\n  test('an order has an owner', () async {\n    await ownerOf(store, 'o1');\n  });\n}\n",
+            ),
+        ],
+        &edits,
+    )?;
+    dart_sdk::dart(&project.root.with_file_name("sdk/bin/dart"), COUNTING)?;
+    let home = project.home();
+    fs::write(home.join("calls"), CALLS)?;
+    let said = project.run("verify", 1)?;
+    let line = "lib/orders.dart:9 database-asked-twice: `get(\"orders\", ...)` was already asked in ownerOf (line 4). Pass that on, or name this one fresh... to read again";
+    assert!(said.contains(line), "{said}");
+    let ran = fs::read_to_string(home.join("ran"))?;
+    for part in [
+        "import 'package:own/hard_eng_counter.dart'; import 'store.dart';",
+        "await (heCall(0,'get',2),store.get(heValue(0,'','orders'), heValue(0,'',id))).heGot",
+    ] {
+        assert!(ran.contains(part), "no {part:?} in {ran}");
+    }
+    assert_eq!(
+        fs::read_to_string(project.root.join("lib/orders.dart"))?,
+        ORDERS_TWICE
+    );
+    assert!(!project.root.join("lib/hard_eng_counter.dart").exists());
+    Ok(())
+}

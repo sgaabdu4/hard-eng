@@ -2,6 +2,7 @@ use crate::booking::{self, Booking};
 use crate::bun_pin;
 use crate::check::Keys;
 use crate::covered::{self, Source};
+use crate::db_calls;
 use crate::foreign;
 use crate::git::{self, TreeHasher};
 use crate::graph;
@@ -800,6 +801,10 @@ fn other_languages(
     ledger: &mut work::RunLedger,
 ) -> Result<Vec<Job>, CheckError> {
     let mut verified = languages::verify(loaded, dir)?;
+    if let Some((job, notes)) = db_calls::run(loaded, &options.tools.bun, dir)? {
+        verified.jobs.push(job);
+        verified.notes.extend(notes);
+    }
     if verified.jobs.is_empty() {
         return Ok(verified.jobs);
     }
