@@ -257,6 +257,8 @@ struct Python {
     own: Vec<PathBuf>,
     is_of_machine: bool,
     brings_pytest: bool,
+    /// The pinned coverage holds no compiled part.
+    brings_coverage: bool,
     /// The settings of a Django project that names no pytest.
     django: Option<Django>,
 }
@@ -411,6 +413,7 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
         own,
         is_of_machine: found.is_none(),
         brings_pytest: has("pytest"),
+        brings_coverage: has("pytest") && has("coverage"),
         django: (has("django") && !has("pytest"))
             .then(|| django_settings(root, folder))
             .flatten(),
@@ -547,7 +550,12 @@ impl<'a> Tests<'a> {
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONHASHSEED", "0");
         if self.has_arms {
-            command.env("COVERAGE_CORE", "ctrace");
+            let core = if self.python.brings_coverage {
+                "ctrace"
+            } else {
+                "pytrace"
+            };
+            command.env("COVERAGE_CORE", core);
         } else if self.python.minor >= 12 {
             command.env("COVERAGE_CORE", "sysmon");
         }

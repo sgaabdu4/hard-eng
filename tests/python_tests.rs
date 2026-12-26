@@ -1853,20 +1853,29 @@ fn a_django_project_in_a_folder_below_its_list_of_packages_is_tested() -> Tested
     Ok(())
 }
 
+const OPS: &str = "OPS = {\n    \"double\": lambda one: one * 2,\n    \"half\": lambda one: one // 0,\n}\n\n\ndef price(one: int, vip: bool) -> int:\n    return (\n        one // 0\n        if vip\n        else one\n    )\n\n\ndef name(one: int) -> str:\n    return \"a\" if one else \"b\"\n";
+const TEST_OPS: &str = "from ops import OPS, name, price\n\n\ndef test_ops() -> None:\n    assert OPS[\"double\"](2) == 4\n    assert price(2, False) == 2\n    assert name(1) == \"a\"\n";
+
 #[test]
 fn a_part_of_a_long_statement_that_never_ran_is_a_finding() -> Tested {
-    let repo = project("py-arms", &[])?;
-    let ops = "OPS = {\n    \"double\": lambda one: one * 2,\n    \"half\": lambda one: one // 0,\n}\n\n\ndef price(one: int, vip: bool) -> int:\n    return (\n        one // 0\n        if vip\n        else one\n    )\n\n\ndef name(one: int) -> str:\n    return \"a\" if one else \"b\"\n";
-    let test = "from ops import OPS, name, price\n\n\ndef test_ops() -> None:\n    assert OPS[\"double\"](2) == 4\n    assert price(2, False) == 2\n    assert name(1) == \"a\"\n";
-    write(&repo.root, "ops.py", ops)?;
-    write(&repo.root, "test_ops.py", test)?;
-    let said = verify(&repo, 1)?;
+    parts_of_a_statement(&project("py-arms", &[])?)
+}
+
+#[test]
+fn a_part_of_a_long_statement_counts_with_the_pinned_coverage_too() -> Tested {
+    parts_of_a_statement(&bare("py-arms-pinned", &[])?)
+}
+
+fn parts_of_a_statement(repo: &Repo) -> Tested {
+    write(&repo.root, "ops.py", OPS)?;
+    write(&repo.root, "test_ops.py", TEST_OPS)?;
+    let said = verify(repo, 1)?;
     has(&said, &["ops.py:3 not-covered", "ops.py:9 not-covered"]);
     assert_eq!(said.matches("not-covered").count(), 2, "{said}");
-    write(&repo.root, "ops.py", &ops.replace("// 0", "// 1"))?;
+    write(&repo.root, "ops.py", &OPS.replace("// 0", "// 1"))?;
     let more = "    assert OPS[\"half\"](2) == 2\n    assert price(2, True) == 2\n";
-    write(&repo.root, "test_ops.py", &format!("{test}{more}"))?;
-    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, "test_ops.py", &format!("{TEST_OPS}{more}"))?;
+    has(&verify(repo, 0)?, &["(2 jobs)"]);
     Ok(())
 }
 
