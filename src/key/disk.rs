@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod settings;
@@ -138,7 +139,7 @@ impl Index {
         workers: usize,
         mut validate: impl FnMut(&Path, bool) -> Result<(), Unnamed>,
     ) -> Result<(), Unnamed> {
-        walk(place, "", &mut self.entries, workers)?;
+        walk(place, &mut self.entries, workers)?;
         for entry in &self.entries {
             validate(Path::new(&entry.path), entry.value.starts_with("link "))?;
         }
@@ -778,12 +779,76 @@ fn dart_output(root: &Path, dir: &str) -> &'static [&'static str] {
         .map_or(&[], |(_, names)| names)
 }
 
-fn walk(
+/// The folders that wait, and how many are being read and can still bring more.
+type Waiting = (Vec<String>, usize);
+
+/// One folder that is being read. A stop in the middle counts too, else the others wait for ever.
+struct Reading<'a>(&'a Mutex<Waiting>, &'a Condvar);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).1 -= 1;
+        self.1.notify_all();
+    }
+}
+
+/// Every worker takes the next folder that waits, because one folder often holds nearly all files.
+fn walk(place: &Scope<'_>, entries: &mut Vec<Entry>, workers: usize) -> Result<(), Unnamed> {
+    let waiting: Mutex<Waiting> = Mutex::new((vec![String::new()], 0));
+    let more = Condvar::new();
+    let held = || waiting.lock().unwrap_or_else(PoisonError::into_inner);
+    let next = || {
+        let mut state = held();
+        loop {
+            if let Some(dir) = state.0.pop() {
+                state.1 += 1;
+                return Some(dir);
+            }
+            if state.1 == 0 {
+                return None;
+            }
+            state = more.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    };
+    let work = || {
+        let mut found = Vec::new();
+        let mut faults = Vec::new();
+        while let Some(dir) = next() {
+            let _reading = Reading(&waiting, &more);
+            match list_folder(place, &dir, &mut found, workers > 0) {
+                Ok(folders) => held().0.extend(folders),
+                Err(fault) => faults.push((dir, fault)),
+            }
+        }
+        (found, faults)
+    };
+    let mut faults = std::thread::scope(|scope| {
+        let others: Vec<_> = (1..workers).map(|_| scope.spawn(work)).collect();
+        let (mut found, mut faults) = work();
+        entries.append(&mut found);
+        for other in others {
+            let (mut found, mut more) = other
+                .join()
+                .map_err(|_| Repair::Retry.refuse("directory walk failed"))?;
+            entries.append(&mut found);
+            faults.append(&mut more);
+        }
+        Ok::<_, Unnamed>(faults)
+    })?;
+    faults.sort_by(|(one, _), (other, _)| one.cmp(other));
+    faults
+        .into_iter()
+        .next()
+        .map_or(Ok(()), |(_, fault)| Err(fault))
+}
+
+/// Adds what stands directly in this folder and gives the folders in it.
+fn list_folder(
     place: &Scope<'_>,
     dir: &str,
     entries: &mut Vec<Entry>,
-    workers: usize,
-) -> Result<(), Unnamed> {
+    has_stats: bool,
+) -> Result<Vec<String>, Unnamed> {
     let Scope { root, prefix, .. } = *place;
     let mut folders = Vec::new();
     let mut remaining = FILE_BATCH;
@@ -804,7 +869,7 @@ fn walk(
             stat: None,
             value: "checkout".to_owned(),
         });
-        return Ok(());
+        return Ok(folders);
     }
     let output = dart_output(root, dir);
     for entry in listing {
@@ -834,11 +899,7 @@ fn walk(
             );
         }
         let value = if kind.is_dir() {
-            if workers > 1 {
-                folders.push(path.clone());
-            } else {
-                walk(place, &path, entries, workers)?;
-            }
+            folders.push(path.clone());
             "folder".to_owned()
         } else if kind.is_symlink() {
             let rule = if Path::new(&path).starts_with(prefix) {
@@ -879,7 +940,7 @@ fn walk(
         } else {
             return Err(Repair::Special.refuse(format!("{path} is not a regular file")));
         };
-        let stat = if workers > 0 && kind.is_file() && remaining > 0 {
+        let stat = if has_stats && kind.is_file() && remaining > 0 {
             remaining -= 1;
             Some(Stat::from_metadata(Path::new(&path), entry.metadata())?)
         } else {
@@ -887,31 +948,7 @@ fn walk(
         };
         entries.push(Entry { path, stat, value });
     }
-    if folders.is_empty() || folders.len() < workers {
-        for folder in folders {
-            walk(place, &folder, entries, workers)?;
-        }
-        return Ok(());
-    }
-    std::thread::scope(|scope| {
-        let mut tasks = Vec::new();
-        for chunk in folders.chunks(folders.len().div_ceil(workers)) {
-            tasks.push(scope.spawn(move || {
-                let mut found = Vec::new();
-                for folder in chunk {
-                    walk(place, folder, &mut found, 1)?;
-                }
-                Ok::<_, Unnamed>(found)
-            }));
-        }
-        for task in tasks {
-            entries.extend(
-                task.join()
-                    .map_err(|_| Repair::Retry.refuse("directory walk failed"))??,
-            );
-        }
-        Ok(())
-    })
+    Ok(folders)
 }
 
 #[cfg(test)]
@@ -1268,6 +1305,43 @@ mod tests {
     }
 
     #[test]
+    fn many_workers_find_the_same_files_and_name_the_same_fault_as_one()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("shared-walk")?;
+        let root = folder.path().join("install");
+        for i in 0..40 {
+            let deep = root.join(format!("node_modules/@group/one{i}/lib/deep"));
+            fs::create_dir_all(&deep)?;
+            fs::write(deep.join("index.js"), i.to_string())?;
+            fs::write(
+                root.join(format!("node_modules/@group/one{i}/package.json")),
+                "{}",
+            )?;
+        }
+        let found = |workers| {
+            let mut entries = Vec::new();
+            let done = super::walk(&super::Scope::plain(&root), &mut entries, workers);
+            let mut paths: Vec<String> = entries.into_iter().map(|one| one.path).collect();
+            paths.sort_unstable();
+            done.map(|()| paths).map_err(|why| why.0)
+        };
+        let alone = found(1)?;
+        // Two shared folders, then three folders and two files in each of the forty.
+        assert_eq!(alone.len(), 2 + 40 * 5);
+        assert_eq!(found(4)?, alone);
+
+        for i in [31, 7] {
+            fs::create_dir(root.join(format!("node_modules/@group/one{i}/lib/.git")))?;
+        }
+        let fault = found(1).err().ok_or("a nested repository was read")?;
+        assert!(fault.contains("one31"), "{fault}");
+        for _ in 0..20 {
+            assert_eq!(found(4), Err(fault.clone()));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn a_late_file_in_a_large_folder_is_checked_before_reusing_the_digest()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = crate::work::TempFolder::create("large-folder")?;
@@ -1277,7 +1351,7 @@ mod tests {
             fs::write(root.join(i.to_string()), "old")?;
         }
         let mut entries = Vec::new();
-        super::walk(&super::Scope::plain(&root), "", &mut entries, 1).map_err(|e| e.0)?;
+        super::walk(&super::Scope::plain(&root), &mut entries, 1).map_err(|e| e.0)?;
         assert_eq!(entries.len(), 300);
         let late = entries.last().ok_or("empty install")?;
         assert!(late.needs_stat(), "no deferred file after the first batch");
