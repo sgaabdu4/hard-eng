@@ -384,3 +384,38 @@ fn a_file_of_a_skill_has_no_risk_score_and_stops_no_run() -> Fine {
     assert_eq!(named, ["src/a.ts"]);
     Ok(())
 }
+
+/// #1616
+#[test]
+fn a_tested_function_in_a_parameter_and_a_tested_constructor_of_parameters_stop_nothing() -> Fine {
+    let arrow = "const Of = (_f: unknown) => (_of: object, _key: unknown, _at: number): void => undefined;\nexport class Orders {\n  pick(\n    @Of((n: number) => {\n      if (n === 1) return 1;\n      if (n === 2) return 2;\n      if (n === 3) return 3;\n      if (n === 4) return 4;\n      if (n === 5) return 5;\n      return 0;\n    }) a: number,\n  ): number {\n    return a;\n  }\n}\n";
+    let arrow_tested = arrow.replace("const Of = (_f: unknown) =>", "export const held: Array<(n: number) => number> = [];\nconst Of = (f: (n: number) => number) => (held.push(f), ").replace("void => undefined;", "void => undefined);");
+    let call = "for (const n of [0,1,2,3,4,5]) all.held[0]!(n);\n";
+    assert_eq!(places(&arrow_tested, call)?, []);
+    let props = "export class Orders {\n  constructor(\n    private readonly a?: string,\n    private readonly b: string = a ?? \"x\",\n    private readonly c: string = a ? \"1\" : \"2\",\n    private readonly d: string = a || \"y\",\n    private readonly e: string = a && b ? \"1\" : \"2\",\n    private readonly f: string = a ? \"1\" : \"2\",\n  ) {}\n  all() { return [this.a, this.b, this.c, this.d, this.e, this.f]; }\n}\n";
+    let made = "new all.Orders().all(); new all.Orders(\"q\").all();\n";
+    assert_eq!(places(props, made)?, []);
+    let private = "export class Orders {\n  readonly z: number;\n  constructor(\n    private readonly a: number,\n    private readonly b: number,\n  ) {\n    if (a === 1) this.z = 1;\n    else if (a === 2) this.z = 2;\n    else if (a === 3) this.z = 3;\n    else if (a === 4) this.z = 4;\n    else if (b === 5) this.z = 5;\n    else this.z = 0;\n  }\n}\n";
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 7 lines)";
+    assert_eq!(places(private, "")?, [(Some(3), none.to_owned())]);
+    assert_eq!(
+        places(
+            private,
+            "for (const n of [0,1,2,3,4]) new all.Orders(n, 5); new all.Orders(9, 9);\n"
+        )?,
+        []
+    );
+    assert_eq!(
+        places(private, "new all.Orders(1, 5); new all.Orders(2, 9);\n")?,
+        []
+    );
+    let dflt = "export class Orders {\n  constructor(\n    private readonly f = (n: number): number => {\n      if (n === 1) return 1;\n      if (n === 2) return 2;\n      if (n === 3) return 3;\n      if (n === 4) return 4;\n      if (n === 5) return 5;\n      return 0;\n    },\n  ) {}\n  go(n: number) { return this.f(n); }\n}\n";
+    assert_eq!(
+        places(
+            dflt,
+            "for (const n of [0,1,2,3,4,5]) new all.Orders().go(n);\n"
+        )?,
+        []
+    );
+    Ok(())
+}
