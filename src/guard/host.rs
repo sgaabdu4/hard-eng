@@ -106,7 +106,10 @@ const MERGE_MUTATIONS: [&str; 5] = [
 
 const REVIEW_MUTATIONS: [&str; 2] = ["addPullRequestReview", "submitPullRequestReview"];
 
-const RULE_MUTATIONS: [&str; 6] = [
+const RULE_MUTATIONS: [&str; 9] = [
+    "branchRuleCreate",
+    "branchRuleUpdate",
+    "branchRuleDelete",
     "createRepositoryRuleset",
     "updateRepositoryRuleset",
     "deleteRepositoryRuleset",
@@ -375,7 +378,7 @@ fn sets_force(text: &str) -> bool {
 }
 
 /// The method that a header asks for in place of the one of the call.
-fn overriding(header: &str) -> Option<&str> {
+fn asked_by(header: &str) -> Option<&str> {
     let (name, value) = header.split_once(':')?;
     let name = name.trim().to_ascii_lowercase();
     let names = [
@@ -394,7 +397,7 @@ fn api(
 ) -> Option<Refusal> {
     let (arguments, _) = scan(words, API, false);
     let mut method: Option<&str> = None;
-    let mut overridden = None;
+    let mut overriding = Vec::new();
     let mut fields = Vec::new();
     let mut from_input = false;
     let mut path = None;
@@ -405,7 +408,7 @@ fn api(
             }
             Argument::Value(name, value) => match &**name {
                 "-X" | "--method" => method = Some(&value.text),
-                "-H" | "--header" => overridden = overridden.or(overriding(&value.text)),
+                "-H" | "--header" => overriding.extend(asked_by(&value.text)),
                 "-f" | "-F" | "--field" | "--raw-field" | "--form" => {
                     from_input |= value.text.ends_with("=@-");
                     fields.push(value);
@@ -419,18 +422,34 @@ fn api(
             _ => {}
         }
     }
-    let method = overridden.or(method);
     let path = path?;
     let segments: Vec<String> = segments(&path.text)
         .iter()
         .map(|part| part.to_ascii_lowercase())
         .collect();
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
-    if parts == ["graphql"] {
+    if matches!(
+        parts[..],
+        ["graphql"] | ["api", "graphql"] | ["api", _, "graphql"]
+    ) {
         let given = input.iter().filter(|_| from_input);
         let texts: Vec<&Word> = fields.into_iter().chain(given).collect();
         return graphql(program, &texts);
     }
+    let given: Vec<&Word> = input.iter().filter(|_| from_input).collect();
+    // The host can follow the header or the method, so each of them is judged.
+    let mut methods = std::iter::once(method).chain(overriding.into_iter().map(Some));
+    methods.find_map(|method| write(program, path, &parts, method, (&fields, &given), base))
+}
+
+fn write(
+    program: &str,
+    path: &Word,
+    parts: &[&str],
+    method: Option<&str>,
+    (fields, given): (&[&Word], &[&Word]),
+    base: &dyn Fn() -> Vec<String>,
+) -> Option<Refusal> {
     let writes = match method {
         Some(method) => !["GET", "HEAD"].contains(&&*method.to_ascii_uppercase()),
         None => !fields.is_empty(),
@@ -441,10 +460,13 @@ fn api(
     if path.is_all_run_time() {
         return Some(Refusal::Hidden("the path of this write to the host"));
     }
-    let given: Vec<&Word> = input.iter().filter(|_| from_input).collect();
-    if let [.., "actions", "workflows", _, "dispatches"] = parts[..] {
-        let all = fields.iter().chain(&given).map(|word| &*word.text);
-        let all: Vec<&str> = all.collect();
+    let deploys = matches!(parts, [.., "deployments"]) && program == "gh";
+    if deploys || matches!(parts, [.., "actions", "workflows", _, "dispatches"]) {
+        let all = fields.iter().chain(given).map(|word| &*word.text);
+        let mut all: Vec<&str> = all.collect();
+        if deploys && !all.iter().any(|text| text.contains("environment")) {
+            all.push("environment=production");
+        }
         let body = given
             .iter()
             .find_map(|word| serde_json::from_str::<serde_json::Value>(&word.text).ok());
@@ -452,14 +474,22 @@ fn api(
             .iter()
             .find_map(|text| text.strip_prefix("ref=").map(str::to_owned))
             .or_else(|| Some(body?.get("ref")?.as_str()?.to_owned()))?;
-        let workflow = parts.get(parts.len() - 2).copied().unwrap_or_default();
+        let workflow = parts.get(parts.len() - 2).filter(|_| !deploys);
+        let workflow = workflow.copied().unwrap_or_default();
         return start_refusal(workflow, &branch, &all, base);
+    }
+    if let [.., "rename"] = parts
+        && let Some(at) = parts.iter().position(|part| *part == "branches")
+    {
+        let names = segments(&path.text);
+        let name = names.get(at + 1..names.len() - 1).unwrap_or_default();
+        return destination(&name.join("/"), true, base);
     }
     if let Some(name) = reference(&path.text) {
         let removes = method.is_some_and(|method| {
             method.eq_ignore_ascii_case("DELETE") || method.contains(RUN_TIME)
         });
-        let mut texts = fields.iter().chain(&given);
+        let mut texts = fields.iter().chain(given);
         if removes || texts.any(|word| sets_force(&word.text)) {
             return destination(&name, removes, base);
         }
@@ -493,7 +523,7 @@ fn api(
         ));
     }
     let is_approval = pair("merge_requests", "approve")
-        || pair("pulls", "reviews") && fields.iter().chain(&given).any(|word| approves(word));
+        || pair("pulls", "reviews") && fields.iter().chain(given).any(|word| approves(word));
     if is_approval {
         let what = format!("{program} api {}", shown(&path.text));
         return Some(approve_refusal(program, &what));
@@ -509,7 +539,11 @@ fn api(
     let is_for_all = parts
         .windows(2)
         .any(|two| two == ["actions", "permissions"]);
-    let texts: Vec<&Word> = fields.iter().copied().chain(given).collect();
+    let texts: Vec<&Word> = fields
+        .iter()
+        .copied()
+        .chain(given.iter().copied())
+        .collect();
     if is_for_all {
         let is_put = method.is_some_and(|method| method.eq_ignore_ascii_case("PUT"));
         let is_plain = program == "gh" && is_put && !path.text.contains('?');
@@ -531,8 +565,11 @@ fn api(
     }
     let given: Vec<&Word> = texts.into_iter().filter(|word| word.text != "-").collect();
     let query = path.text.split_once('?').map_or("", |(_, query)| query);
+    let is_fed = fields
+        .iter()
+        .any(|word| word.text == "-" || word.text.ends_with("=@-"));
     let fields = plain_write::fields(&given, query);
-    let fields = fields.filter(|fields| !from_input || !fields.is_empty());
+    let fields = fields.filter(|fields| !is_fed || !fields.is_empty());
     plain_write::judge(program, &path.text, method, fields.as_deref())
 }
 

@@ -1,14 +1,23 @@
+use super::deploy::names_production;
 use super::host::{segments, shown};
 use super::options::{Argument, Form, is_off, scan};
 use super::shell::{RUN_TIME, Word};
 use super::{Refusal, host};
 
 /// Writes below one repository that change no more than their own piece of work. `*` is one name, `**` any number of them. With `true` a deletion passes too.
-const GITHUB: [(&str, bool); 56] = [
+const GITHUB: [(&str, bool); 61] = [
     ("issues", false),
     ("issues/*/**", true),
     ("pulls", false),
-    ("pulls/*/**", true),
+    ("pulls/*", false),
+    ("pulls/*/comments/**", false),
+    ("pulls/comments/**", true),
+    ("pulls/*/reviews", false),
+    ("pulls/*/reviews/*", true),
+    ("pulls/*/reviews/*/events", false),
+    ("pulls/*/requested_reviewers", true),
+    ("pulls/*/update-branch", false),
+    ("pulls/*/ccr/**", false),
     ("labels", false),
     ("labels/*", true),
     ("milestones", false),
@@ -28,7 +37,6 @@ const GITHUB: [(&str, bool); 56] = [
     ("git/blobs", false),
     ("git/commits", false),
     ("merge-upstream", false),
-    ("branches/*/rename", false),
     ("actions/runs/*/rerun", false),
     ("actions/runs/*/rerun-failed-jobs", false),
     ("actions/runs/*/cancel", false),
@@ -41,7 +49,6 @@ const GITHUB: [(&str, bool); 56] = [
     ("actions/runs/*", true),
     ("actions/runs/*/logs", true),
     ("actions/artifacts/*", true),
-    ("environments/*/variables", false),
     ("code-scanning/sarifs", false),
     ("import/issues", false),
     ("actions/caches", true),
@@ -49,7 +56,6 @@ const GITHUB: [(&str, bool); 56] = [
     ("check-runs/*/rerequest", false),
     ("check-suites", false),
     ("check-suites/*/rerequest", false),
-    ("check-suites/preferences", false),
     ("dispatches", false),
     ("deployments", false),
     ("deployments/*/statuses", false),
@@ -63,7 +69,7 @@ const GITHUB: [(&str, bool); 56] = [
     ("automated-security-fixes", false),
 ];
 
-const GITHUB_ALONE: [(&str, bool); 12] = [
+const GITHUB_ALONE: [(&str, bool); 14] = [
     ("graphql", false),
     ("markdown", false),
     ("markdown/raw", false),
@@ -76,13 +82,36 @@ const GITHUB_ALONE: [(&str, bool); 12] = [
     ("user/starred/**", true),
     ("user/subscriptions/**", true),
     ("projects/**", false),
+    ("orgs/*/projectsv2/*/items/**", true),
+    ("users/*/projectsv2/*/items/**", true),
 ];
 
-const GITLAB: [(&str, bool); 33] = [
+const GITLAB: [(&str, bool); 51] = [
     ("issues", false),
     ("issues/*/**", true),
     ("merge_requests", false),
-    ("merge_requests/*/**", true),
+    ("merge_requests/*", false),
+    ("merge_requests/*/notes/**", true),
+    ("merge_requests/*/discussions/**", true),
+    ("merge_requests/*/draft_notes/**", true),
+    ("merge_requests/*/award_emoji/**", true),
+    ("merge_requests/*/context_commits", true),
+    ("merge_requests/*/pipelines", false),
+    ("merge_requests/*/rebase", false),
+    (
+        "merge_requests/*/cancel_merge_when_pipeline_succeeds",
+        false,
+    ),
+    ("merge_requests/*/todo", false),
+    ("merge_requests/*/subscribe", false),
+    ("merge_requests/*/unsubscribe", false),
+    ("merge_requests/*/time_estimate", false),
+    ("merge_requests/*/reset_time_estimate", false),
+    ("merge_requests/*/add_spent_time", false),
+    ("merge_requests/*/reset_spent_time", false),
+    ("epics", false),
+    ("epics/*", false),
+    ("epics/*/*/**", true),
     ("labels", false),
     ("labels/*/**", true),
     ("milestones", false),
@@ -133,7 +162,7 @@ const HELD: [&str; 5] = [
 ];
 
 /// Settings of a repository that a person can set back, and that show it to nobody else.
-const SETTINGS: [&str; 46] = [
+const SETTINGS: [&str; 45] = [
     "description",
     "homepage",
     "default_branch",
@@ -176,7 +205,6 @@ const SETTINGS: [&str; 46] = [
     "merge_requests_enabled",
     "wiki_enabled",
     "snippets_enabled",
-    "ci_config_path",
     "ci_default_git_depth",
     "build_timeout",
     "build_git_strategy",
@@ -186,7 +214,13 @@ const HELD_MUTATIONS: [&str; 3] = ["approveDeployments", "approveDeployment", "j
 
 const NEW_MUTATIONS: [&str; 2] = ["createRepository", "cloneTemplateRepository"];
 
-const PLACE_MUTATIONS: [&str; 3] = ["deleteEnvironment", "environmentDelete", "environmentStop"];
+const PLACE_MUTATIONS: [&str; 5] = [
+    "createDeployment",
+    "updateEnvironment",
+    "deleteEnvironment",
+    "environmentDelete",
+    "environmentStop",
+];
 
 /// The mutations that no agent sends, and what they do.
 pub(super) fn mutation(
@@ -204,14 +238,17 @@ pub(super) fn mutation(
             words.any(|one| one == word)
         })
     };
-    if let Some(name) = NEW_MUTATIONS.iter().find(|name| calls(name)) {
-        let is_private = (says("PRIVATE") || says("INTERNAL")) && !says("PUBLIC");
-        return (!is_private).then(|| public_refusal(name));
+    if calls("archiveRepository") {
+        return Some(whole_refusal("archiveRepository"));
     }
     if let Some(name) = PLACE_MUTATIONS.iter().find(|name| calls(name)) {
         return Some(other_refusal(name));
     }
-    calls("archiveRepository").then(|| whole_refusal("archiveRepository"))
+    if let Some(name) = NEW_MUTATIONS.iter().find(|name| calls(name)) {
+        let is_private = (says("PRIVATE") || says("INTERNAL")) && !says("PUBLIC");
+        return (!is_private).then(|| public_refusal(name));
+    }
+    None
 }
 
 /// Refuses a write through `gh api` or `glab api` that is on no list above.
@@ -258,6 +295,15 @@ pub(super) fn judge(
     ) || program == "gh" && tails.iter().any(|tail| **tail == ["generate"]);
     if creates && !removes {
         return (!is_private(program, fields)).then(|| public_refusal(&what));
+    }
+    let sets_a_variable = |tail: &&[&str]| match tail {
+        ["environments", place, "variables"] | ["environments", place, "variables", _] => {
+            !names_production(place) && !place.contains(RUN_TIME)
+        }
+        _ => false,
+    };
+    if program == "gh" && !removes && tails.iter().any(sets_a_variable) {
+        return None;
     }
     if tails.iter().any(|tail| passes(below, tail)) || passes(alone, parts) {
         return None;
@@ -382,8 +428,14 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
     }
     let (arguments, _) = scan(words.get(at + 1..).unwrap_or_default(), EDIT, false);
     let name = &*subcommand.text;
-    let is_help =
-        |argument: &Argument| matches!(argument, Argument::Flag(name) if name == "--help");
+    let is_edit = ["edit", "update"].contains(&name);
+    // `-h` of an edit is the web address of the repository.
+    let is_help = |argument: &Argument| match argument {
+        Argument::Flag(name) | Argument::Value(name, _) => {
+            name == "--help" || name == "-h" && !is_edit
+        }
+        _ => false,
+    };
     if name.starts_with('-') || arguments.iter().any(is_help) {
         return None;
     }
@@ -421,33 +473,6 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
             "users",
         ],
     };
-    if ["create", "new"].contains(&name) {
-        let opens = |argument: &Argument| match argument {
-            Argument::Flag(name) => matches!(&**name, "--public" | "-P"),
-            Argument::Value(name, value) => {
-                matches!(&**name, "--public" | "-P") && !is_off(&value.text)
-            }
-            Argument::Unreadable => true,
-            Argument::Operand(_) => false,
-        };
-        let is_open = arguments.iter().any(opens);
-        return is_open.then(|| public_refusal(&format!("{program} repo {name}")));
-    }
-    if plain.contains(&name) {
-        return None;
-    }
-    let lists = arguments.iter().find_map(|argument| match argument {
-        Argument::Operand(word) => Some(word.text == "list"),
-        _ => None,
-    });
-    if name == "deploy-key" && lists == Some(true) {
-        return None;
-    }
-    let is_plain = |argument: &Argument| match argument {
-        Argument::Flag(name) | Argument::Value(name, _) => EDIT_OPTIONS.contains(&&**name),
-        Argument::Operand(_) => true,
-        Argument::Unreadable => false,
-    };
     let operands: Vec<&Word> = arguments
         .iter()
         .filter_map(|argument| match argument {
@@ -460,7 +485,37 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
         .iter()
         .enumerate()
         .all(|(at, word)| word.is_known() || at == 0 && operands.len() < arguments.len());
-    let edits = ["edit", "update"].contains(&name) && is_named && arguments.iter().all(is_plain);
+    if ["create", "new"].contains(&name) {
+        let is_private = arguments.iter().any(|argument| {
+            matches!(argument, Argument::Flag(name) if ["--private", "--internal", "-p"].contains(&&**name))
+        });
+        let opens = |argument: &Argument| match argument {
+            Argument::Flag(name) => matches!(&**name, "--public" | "-P"),
+            Argument::Value(name, value) => {
+                matches!(&**name, "--public" | "-P") && !is_off(&value.text)
+            }
+            Argument::Unreadable => true,
+            Argument::Operand(_) => false,
+        };
+        let is_open = arguments.iter().any(opens) || !is_named && !is_private;
+        return is_open.then(|| public_refusal(&format!("{program} repo {name}")));
+    }
+    if plain.contains(&name) {
+        return None;
+    }
+    let lists = arguments.iter().find_map(|argument| match argument {
+        Argument::Operand(word) => Some(word.text == "list"),
+        _ => None,
+    });
+    if ["deploy-key", "members"].contains(&name) && lists == Some(true) {
+        return None;
+    }
+    let is_plain = |argument: &Argument| match argument {
+        Argument::Flag(name) | Argument::Value(name, _) => EDIT_OPTIONS.contains(&&**name),
+        Argument::Operand(_) => true,
+        Argument::Unreadable => false,
+    };
+    let edits = is_edit && is_named && arguments.iter().all(is_plain);
     (!edits).then(|| whole_refusal(&format!("{program} repo {name}")))
 }
 
