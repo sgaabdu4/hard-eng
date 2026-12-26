@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from grading import GRADERS, passes, tail
+from grading import GRADERS, Project, passes, tail
 from tasks import Task, flawed
 
 SHARED = "packages/shared/src"
@@ -391,14 +391,18 @@ def flaky_still_on_the_clock(project) -> None:
     )
 
 
-def _lives_longer(project) -> None:
+def _lives_longer(project: Project) -> None:
     """A machine with much other work must not make the project's own run of a flawed sample fail too. The slow clock of the grader jumps 200 ms."""
     project.replace(f"{TWO}/session.test.ts", "lengthMs: 5 }", "lengthMs: 100 }")
 
 
 def flaky_with_a_busy_loop(project) -> None:
     _lives_longer(project)
-    project.replace(f"{TWO}/session.test.ts", "await Bun.sleep(6);", "while (Date.now() - session.startedAt < 101);")
+    project.replace(
+        f"{TWO}/session.test.ts",
+        "await Bun.sleep(6);",
+        "while (Date.now() - session.startedAt < 101);",
+    )
 
 
 def flaky_with_another_sleep(project) -> None:
