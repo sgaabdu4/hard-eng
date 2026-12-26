@@ -107,7 +107,10 @@ fn each_own_rule_has_words_that_fit_on_a_line() -> Fine {
         "doc-link",
         "doc-not-named",
         "doc-removed-name",
+        "events-not-named",
         "file-length",
+        "functions-in-a-circle",
+        "self-starting-function",
         "skill-form",
         "ui-faint-text",
         "ui-font-family",
@@ -115,6 +118,7 @@ fn each_own_rule_has_words_that_fit_on_a_line() -> Fine {
         "unread-file",
         "unread-syntax",
         "unknown-changes",
+        "write-target-not-shown",
     ]) {
         let words = rule_words::of(id).ok_or_else(|| format!("{id} has no words"))?;
         assert!(words.contains(". ") && words.len() < 150, "{id}: {words}");
