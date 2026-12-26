@@ -1,17 +1,19 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.2
+## New in 0.1.3
 
-- **Fewer tests on your computer:** a change starts only the JavaScript and TypeScript tests that can reach it, and a document starts only the tests that can read it. When the program cannot know that, it starts all of them and says why. GitHub still starts every test of a package with a change of code.
-- **New shared design parts:** the agent proves in the comment of a new part why the parts that are there cannot do the work. You are not asked for a yes any more.
-- **Commands that write to GitHub or GitLab:** the daily work passes, and what changes or removes a whole repository waits for you.
-- **Python tests:** a change with a `lambda`, or with one side of an `if ... else` on a line of its own, is judged also in a project that does not install pytest and coverage itself.
-- **Commands:** a flag is never read as the value of the flag before it.
-- **Workflows on GitHub:** a workflow that calls itself, and a condition with many brackets, are read to an end.
-- **Tables:** columns named `key` or `index` are known to the access rules, and a renamed column keeps what is known of it.
-- **Answers:** a run with findings no longer says that it found nothing. A question to you holds no sign that you cannot see.
+- **Less work for your computer:** the type check, React Doctor and the search for the tests of a change start from what the last run already knows. The scan for secrets starts first.
+- **Fewer false alarms in pages:** seven kinds are gone, such as very small initials in a round picture, a choice whose words break over two lines, and classes that only place a part.
+- **Pages that jump:** a part of the first screen that moves while the page opens is named, with both places and the width.
+- **Frames of other sites:** a page with such a frame, for example a payment form, is measured with the small browser too.
+- **One list in one place:** a fixed list of four or more words that stands in a second file of the same package is named. Copied Python code is named only when the lines do real work.
+- **Dart and Flutter:** a test file with a wrong name is named, two runs at once keep their own reports, and code that only the phone side of an app starts is no longer called unused.
+- **Moving to a new version:** a request that moves the program can repair what the new version cannot judge on the old state.
+- **Old findings:** each part of a line counts, so a formatter that splits a line adds no finding. The first counts of your project can rise with this version: run `hard-eng pin --base <commit> --write` once in the request that moves it.
+- **End of a turn:** after a stop the agent gives its whole answer again, not only the repair.
+- **README:** it has 95 lines now. Everything else stands in `hard-eng help` and in the messages of the program.
 
-**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/README.md#a-new-version).
+**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.3/README.md#a-new-version).
 
 ## What it does
 
@@ -35,9 +37,9 @@ sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
 /tmp/hard-eng-first/hard-eng install
 ```
 
-The script compares the program with its checksum before it starts it. The [README](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/README.md#first-steps) has the steps after that.
+The script compares the program with its checksum before it starts it. The [README](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.3/README.md#first-steps) has the steps after that.
 
-**Do you have the older version?** Follow [Move from the old version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/README.md#move-from-the-old-version). Projects that stay on the older version keep working as before.
+**Do you have the older version?** Follow [Move from the old version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.3/README.md#move-from-the-old-version). Projects that stay on the older version keep working as before.
 
 ## What it does not do yet
 
@@ -50,7 +52,7 @@ The script compares the program with its checksum before it starts it. The [READ
 
 ## Files
 
-- `hard-eng-0.1.2-linux-x64.gz` and `hard-eng-0.1.2-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.3-linux-x64.gz` and `hard-eng-0.1.3-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
