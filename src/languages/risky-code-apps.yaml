@@ -135,3 +135,24 @@ rules:
       include:
         - "*.plist"
     pattern-regex: '<key>(NSAllowsArbitraryLoads|NSAllowsArbitraryLoadsInWebContent|NSAllowsArbitraryLoadsForMedia|NSExceptionAllowsInsecureHTTPLoads)</key>\s*<true\s*/>'
+  - id: flutter-impeller-off
+    message: >-
+      This setting turns the Impeller renderer of Flutter off, so the app draws with the old one, which
+      stutters. Take the setting out.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "*.plist"
+        - AndroidManifest.xml
+        - "linux/**/*.cc"
+        - "windows/**/*.cpp"
+    # A comment is read first and passed over.
+    pattern-either:
+      - pattern-regex: '<!--[\s\S]*?-->(*SKIP)(*FAIL)|<key>\s*FLTEnableImpeller\s*</key>\s*<false\s*/>'
+      - pattern-regex: >-
+          <!--[\s\S]*?-->(*SKIP)(*FAIL)|<meta-data\b(?=[^>]*?android:value\s*=\s*["']false["'])[^>]*?\K\bandroid:name\s*=\s*["']io\.flutter\.embedding\.android\.EnableImpeller["']
+      - pattern-regex: >-
+          (?://[^\n]*|/\*[\s\S]*?\*/)(*SKIP)(*FAIL)|fl_dart_project_set_enable_impeller\s*\((?:[^,()]|\([^()]*\))+,\s*(?:FALSE|false|0)\s*\)
+      - pattern-regex: >-
+          (?://[^\n]*|/\*[\s\S]*?\*/)(*SKIP)(*FAIL)|set_impeller_switch\s*\(\s*(?:flutter\s*::\s*)?ImpellerSwitch\s*::\s*Disabled\s*\)
