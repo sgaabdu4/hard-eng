@@ -109,18 +109,14 @@ fn decide(facts: Facts, cost: Cost, used: u64) -> Decision {
     Decision::Start(n)
 }
 
-/// What a first test run books for each worker, because nothing is measured yet: 3.25 GiB. The largest worker of the real test suites that were measured held 3.05 GiB (README.md, "Memory booking").
-const FIRST_TEST_WORKER: Cost = Cost {
-    shared: 0,
-    worker: 13 * 1024 * 1024 / 4,
-};
-
-/// The same for the tests of Dart. The compiler of Flutter runs once beside all workers: whole test sets of ten apps
-/// took 1.5 to 2.8 GiB with one worker and 3.8 GiB with four, and up to 4.5 GiB when all files shared one process.
-const FIRST_DART_TEST: Cost = Cost {
+/// What a first test run books, because nothing is measured yet. Its workers share the files, so four hold far less than four times one: a set of 438 Bun test files took 1.9 GiB with one worker, 3.3 GiB with four and 5.1 GiB with eight. The compiler of Flutter runs once beside all workers: whole test sets of ten apps took 1.5 to 2.8 GiB with one worker and 3.8 GiB with four, and up to 4.5 GiB when all files shared one process.
+const FIRST_TEST: Cost = Cost {
     shared: 3 * 1024 * 1024 / 2,
     worker: 1024 * 1024,
 };
+
+/// The most that one worker of the measured test suites held was 3.05 GiB (README.md, "Memory booking"). A first run starts no more workers than the memory holds of that size, so a wrong guess does not end in a kill.
+const LARGEST_TEST_WORKER: u64 = 13 * 1024 * 1024 / 4;
 
 /// What a first test run leaves free, so that four small jobs can start beside its guess.
 const ROOM_BESIDE: u64 = 2 * 1024 * 1024;
@@ -131,17 +127,16 @@ fn guesses(ci: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// The cost and the most workers of a job that has no complete run yet.
-fn first_run(facts: Facts, job: &str, guesses: bool, used: u64) -> (Cost, u64) {
-    let guess = if job == jobs::DART_TEST {
-        FIRST_DART_TEST
-    } else {
-        FIRST_TEST_WORKER
+fn first_run(facts: Facts, guesses: bool, used: u64) -> (Cost, u64) {
+    let facts = Facts {
+        cpus: facts.cpus.min(facts.hard / LARGEST_TEST_WORKER).max(1),
+        ..facts
     };
     if guesses
         && let Decision::Start(workers @ 2..) =
-            decide(facts, guess, used.saturating_add(ROOM_BESIDE))
+            decide(facts, FIRST_TEST, used.saturating_add(ROOM_BESIDE))
     {
-        return (guess, workers);
+        return (FIRST_TEST, workers);
     }
     (Cost::default(), 1)
 }
@@ -262,7 +257,7 @@ impl Scheduler {
                     let history = table.costs.get(&key);
                     let (cost, most) = match history {
                         Some(record) => (record.cost, facts.cpus),
-                        None => first_run(facts, job, guesses, used),
+                        None => first_run(facts, guesses, used),
                     };
                     facts.cpus = most;
                     if ONE_PROCESS.contains(&job) {
