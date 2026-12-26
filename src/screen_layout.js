@@ -581,7 +581,8 @@
       if (height < innerHeight - 0.5 || element.scrollHeight > element.clientHeight + 1)
         return false;
       const own = style(element);
-      if (own.position === "sticky" && box(element).bottom + scrollY < root.scrollHeight - 0.5) return false;
+      if (own.position === "sticky" && box(element).bottom + scrollY < root.scrollHeight - 0.5)
+        return false;
       const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"];
       const inner =
         own.boxSizing === "border-box"

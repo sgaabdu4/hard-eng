@@ -1,35 +1,84 @@
 (tools) => {
-  const { shown, ink, add, above, style, box, holds, isSeen, hasArea, isBoxed, fills, drawsSide, textRects, clippers, innerBox, isPlaced, opensMore, referred, pageWidth, CONTROLS, MEDIA, POPUPS } = tools;
+  const {
+    shown,
+    ink,
+    add,
+    above,
+    style,
+    box,
+    holds,
+    isSeen,
+    hasArea,
+    isBoxed,
+    fills,
+    drawsSide,
+    textRects,
+    clippers,
+    innerBox,
+    isPlaced,
+    opensMore,
+    referred,
+    pageWidth,
+    CONTROLS,
+    MEDIA,
+    POPUPS,
+  } = tools;
   const isShownBox = new Set(shown);
   const AXES = {
-    y: { overflow: "overflowY", content: "scrollHeight", view: "clientHeight", start: "top", end: "bottom", size: "height" },
-    x: { overflow: "overflowX", content: "scrollWidth", view: "clientWidth", start: "left", end: "right", size: "width" },
+    y: {
+      overflow: "overflowY",
+      content: "scrollHeight",
+      view: "clientHeight",
+      start: "top",
+      end: "bottom",
+      size: "height",
+    },
+    x: {
+      overflow: "overflowX",
+      content: "scrollWidth",
+      view: "clientWidth",
+      start: "left",
+      end: "right",
+      size: "width",
+    },
   };
   const canScroll = (element, axis) => ["auto", "scroll"].includes(style(element)[axis.overflow]);
-  const hasRange = (element, axis) => canScroll(element, axis) && element[axis.content] > element[axis.view] + 1;
+  const hasRange = (element, axis) =>
+    canScroll(element, axis) && element[axis.content] > element[axis.view] + 1;
   const isParked = (element, holder) => {
     for (let at = element; at && at !== holder; at = above(at)) {
-      if (style(at).transform !== "none" || style(at).translate !== "none" || ["absolute", "fixed"].includes(style(at).position)) return true;
+      if (
+        style(at).transform !== "none" ||
+        style(at).translate !== "none" ||
+        ["absolute", "fixed"].includes(style(at).position)
+      )
+        return true;
     }
     return false;
   };
   /** A page behind an open layer stands still on purpose. */
   const isBehindLayer = shown.some(
     (element) =>
-      element.matches(POPUPS) || (style(element).position === "fixed" && box(element).height >= innerHeight * 0.8 && box(element).width >= pageWidth * 0.8),
+      element.matches(POPUPS) ||
+      (style(element).position === "fixed" &&
+        box(element).height >= innerHeight * 0.8 &&
+        box(element).width >= pageWidth * 0.8),
   );
   const roots = [document.documentElement, document.body];
-  const isPageHeld = () => roots.some((element) => ["hidden", "clip"].includes(style(element).overflowY));
+  const isPageHeld = () =>
+    roots.some((element) => ["hidden", "clip"].includes(style(element).overflowY));
 
   /** A box that scrolls the same way as a box around it catches the finger or the wheel before the outer one ends. */
   const nestedScroll = () => {
     for (const element of shown) {
-      if (element.matches("textarea, [contenteditable]") || element.closest(`pre, ${POPUPS}`)) continue;
+      if (element.matches("textarea, [contenteditable]") || element.closest(`pre, ${POPUPS}`))
+        continue;
       for (const axis of Object.values(AXES)) {
         if (!hasRange(element, axis)) continue;
         const outer = clippers(element).find((holder) => hasRange(holder, axis));
         // A layer over the pane, such as an open list of choices, is not part of what the pane scrolls.
-        if (outer && !isPlaced(element, outer)) add(element, "nestedScroll", box(element)[axis.size]);
+        if (outer && !isPlaced(element, outer))
+          add(element, "nestedScroll", box(element)[axis.size]);
       }
     }
   };
@@ -37,8 +86,12 @@
   /** How much of the end of the content is only empty room. */
   const emptyEnd = (element) => {
     const inner = innerBox(element);
-    const ends = ink.filter((item) => item.element !== element && holds(element, item.element)).map((item) => item.rect.bottom);
-    return ends.length ? Math.max(0, inner.top - element.scrollTop + element.scrollHeight - Math.max(...ends)) : null;
+    const ends = ink
+      .filter((item) => item.element !== element && holds(element, item.element))
+      .map((item) => item.rect.bottom);
+    return ends.length
+      ? Math.max(0, inner.top - element.scrollTop + element.scrollHeight - Math.max(...ends))
+      : null;
   };
   /** How much of the lower part of a box nothing can bring into view. */
   const outOfReach = (element) => {
@@ -74,11 +127,17 @@
       if (kind !== "text" || element.closest(`[aria-hidden=true], ${POPUPS}`)) continue;
       const holder = clippers(element).find((one) => style(one).overflowY !== "visible");
       if (!holder) {
-        const isOut = rect.top >= innerHeight && isPageHeld() && !isBehindLayer && !isPlaced(element, null);
+        const isOut =
+          rect.top >= innerHeight && isPageHeld() && !isBehindLayer && !isPlaced(element, null);
         if (isOut) note(null, rect.bottom - innerHeight);
         continue;
       }
-      if (canScroll(holder, AXES.y) || holder.clientHeight <= 40 || rect.top < innerBox(holder).bottom) continue;
+      if (
+        canScroll(holder, AXES.y) ||
+        holder.clientHeight <= 40 ||
+        rect.top < innerBox(holder).bottom
+      )
+        continue;
       const isMeant =
         style(holder).webkitLineClamp !== "none" ||
         isParked(element, holder) ||
@@ -107,7 +166,9 @@
     const side = box(list);
     let host = above(list);
     for (let step = 0; host && step < 4; step += 1, host = above(host)) {
-      const pane = [...host.querySelectorAll("section, article, main, [role=region], [role=tabpanel]")].find(
+      const pane = [
+        ...host.querySelectorAll("section, article, main, [role=region], [role=tabpanel]"),
+      ].find(
         (one) =>
           one.matches("[aria-label], [aria-labelledby]") &&
           !holds(one, list) &&
@@ -122,42 +183,73 @@
   };
   const opensOther = (action, row) => {
     if (action.matches(":disabled, [aria-disabled=true]")) return false;
-    const named = (action.getAttribute("aria-controls") ?? "").split(/\s+/).map((id) => document.getElementById(id));
+    const named = (action.getAttribute("aria-controls") ?? "")
+      .split(/\s+/)
+      .map((id) => document.getElementById(id));
     if (named.some((one) => one && !holds(row, one))) return true;
     if (action.matches("[aria-haspopup]:not([aria-haspopup=false])")) return true;
     // A link to a part of this page opens nothing. A route behind a hash does.
-    if (action.matches("a") && !/^(#(?![/!])|javascript:)/.test(action.getAttribute("href"))) return true;
+    if (action.matches("a") && !/^(#(?![/!])|javascript:)/.test(action.getAttribute("href")))
+      return true;
     const CHOICE = "[aria-pressed], [aria-selected], [aria-current]";
     return (action.matches(CHOICE) || row.matches(CHOICE)) && hasPaneBeside(above(row));
   };
   const showsSign = (action, row) => {
     const middle = box(row).left + box(row).width / 2;
     const isTurned = style(row).direction === "rtl";
-    const isAtEnd = (rect) => (isTurned ? rect.left + rect.width / 2 < middle : rect.left + rect.width / 2 > middle);
+    const isAtEnd = (rect) =>
+      isTurned ? rect.left + rect.width / 2 < middle : rect.left + rect.width / 2 > middle;
     const all = [row, ...row.querySelectorAll("*")].filter(isSeen);
     // The headlines of a news page are known to open.
     if (all.some((one) => one.matches("h1, h2, h3, h4, h5, h6, [role=heading]"))) return true;
-    if (all.some((one) => one.matches("[aria-hidden=true], [role=img]") && isAtEnd(box(one)))) return true;
-    if (all.some((one) => one !== action && one.textContent.trim() !== "" && fills(one) && parseFloat(style(one).borderTopLeftRadius) > 0)) return true;
-    const isLinkColoured = action.matches("a") && all.some((one) => style(one).color !== style(row).color && holds(action, one));
+    if (all.some((one) => one.matches("[aria-hidden=true], [role=img]") && isAtEnd(box(one))))
+      return true;
+    if (
+      all.some(
+        (one) =>
+          one !== action &&
+          one.textContent.trim() !== "" &&
+          fills(one) &&
+          parseFloat(style(one).borderTopLeftRadius) > 0,
+      )
+    )
+      return true;
+    const isLinkColoured =
+      action.matches("a") &&
+      all.some((one) => style(one).color !== style(row).color && holds(action, one));
     if (isLinkColoured || /[›»→❯▸▶⟩>]\s*$/.test(row.innerText)) return true;
-    if (ink.some(({ element, rect, kind }) => kind === "media" && holds(row, element) && isAtEnd(rect))) return true;
-    if (all.some((one) => holds(action, one) && style(one).textDecorationLine.includes("underline"))) return true;
+    if (
+      ink.some(
+        ({ element, rect, kind }) => kind === "media" && holds(row, element) && isAtEnd(rect),
+      )
+    )
+      return true;
+    if (
+      all.some((one) => holds(action, one) && style(one).textDecorationLine.includes("underline"))
+    )
+      return true;
     return all.some((one) =>
       ["::before", "::after"].some((pseudo) => {
         const own = getComputedStyle(one, pseudo);
         if (["none", "normal"].includes(own.content)) return false;
-        return own.content !== '""' || own.backgroundImage !== "none" || own.maskImage !== "none" || own.transform !== "none";
+        return (
+          own.content !== '""' ||
+          own.backgroundImage !== "none" ||
+          own.maskImage !== "none" ||
+          own.transform !== "none"
+        );
       }),
     );
   };
   /** A row that opens something, and looks like plain text. */
   const noCue = () => {
-    const LISTS = "nav, header, footer, [role=navigation], [role=menu], [role=menubar], [role=tablist], [role=toolbar]";
+    const LISTS =
+      "nav, header, footer, [role=navigation], [role=menu], [role=menubar], [role=tablist], [role=toolbar]";
     /** A side bar that stays in place and marks the open page is a navigation, also when it does not say so. */
     const isSideBar = (list) => {
       for (let at = list; at; at = above(at)) {
-        if (["sticky", "fixed"].includes(style(at).position)) return at.querySelector("a[aria-current], a[data-active=true]") !== null;
+        if (["sticky", "fixed"].includes(style(at).position))
+          return at.querySelector("a[aria-current], a[data-active=true]") !== null;
       }
       return false;
     };
@@ -167,14 +259,18 @@
       lists.set(above(row), [...(lists.get(above(row)) ?? []), [row, action]]);
     }
     for (const rows of lists.values()) {
-      const isStacked = rows.every(([row], at) => at === 0 || box(row).top >= box(rows[at - 1][0]).bottom - 1);
+      const isStacked = rows.every(
+        ([row], at) => at === 0 || box(row).top >= box(rows[at - 1][0]).bottom - 1,
+      );
       if (rows.length < 2 || !isStacked || isSideBar(above(rows[0][0]))) continue;
       const bare = rows.filter(([row, action]) => !showsSign(action, row));
       if (bare.length > 0) add(bare[0][0], "noCue", bare.length);
     }
   };
 
-  const ofPreview = (element) => style(element).pointerEvents === "none" || element.closest("[aria-hidden=true], [role=img], [inert]") !== null;
+  const ofPreview = (element) =>
+    style(element).pointerEvents === "none" ||
+    element.closest("[aria-hidden=true], [role=img], [inert]") !== null;
   /** The lowest or the highest thing that is drawn in a block, and whether it is more than text. */
   const drawnEnd = (outer, side) => {
     const isBottom = side === "bottom";
@@ -183,45 +279,73 @@
       if (!isShownBox.has(element) || ofPreview(element) || element.closest("svg *")) continue;
       const control = element === outer ? null : above(element).closest(CONTROLS);
       if (control && holds(outer, control)) continue;
-      const draws = fills(element) || drawsSide(element, side) || style(element).boxShadow !== "none";
-      const isPlainLabel = element.matches("button, a[href], [role=button], [role=link]") && !draws && element.children.length === 0;
+      const draws =
+        fills(element) || drawsSide(element, side) || style(element).boxShadow !== "none";
+      const isPlainLabel =
+        element.matches("button, a[href], [role=button], [role=link]") &&
+        !draws &&
+        element.children.length === 0;
       const lines = isPlainLabel ? textRects(element) : [];
-      const isFirm = lines.length > 0 || draws || element.matches(`${CONTROLS}, img, svg, video, canvas, hr`);
+      const isFirm =
+        lines.length > 0 || draws || element.matches(`${CONTROLS}, img, svg, video, canvas, hr`);
       if (!isFirm && textRects(element).length === 0) continue;
       const rects = lines.length > 0 ? lines : [box(element)];
-      const at = isBottom ? Math.max(...rects.map((rect) => rect.bottom)) : Math.min(...rects.map((rect) => rect.top));
+      const at = isBottom
+        ? Math.max(...rects.map((rect) => rect.bottom))
+        : Math.min(...rects.map((rect) => rect.top));
       const further = end ? (isBottom ? at - end.at : end.at - at) : 1;
-      if (further > 0.5 || (further >= -0.5 && isFirm && !end.isFirm)) end = { at, isFirm, isDrawn: draws || element.matches(MEDIA), element };
+      if (further > 0.5 || (further >= -0.5 && isFirm && !end.isFirm))
+        end = { at, isFirm, isDrawn: draws || element.matches(MEDIA), element };
     }
     return end;
   };
   /** Two drawn blocks with no room between them. */
   const touching = () => {
     const GROUPS = `${CONTROLS}, table, [role=grid], [role=group], [role=radiogroup], [role=toolbar], [role=tablist], [role=menu], [role=menubar], [role=listbox]`;
-    const isInFlow = (element) => !["absolute", "fixed"].includes(style(element).position) && !style(element).display.startsWith("inline");
-    const isSquare = (element) => ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].every((corner) => parseFloat(style(element)[`border${corner}Radius`]) === 0);
+    const isInFlow = (element) =>
+      !["absolute", "fixed"].includes(style(element).position) &&
+      !style(element).display.startsWith("inline");
+    const isSquare = (element) =>
+      ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].every(
+        (corner) => parseFloat(style(element)[`border${corner}Radius`]) === 0,
+      );
     /** Square boxes are often stacked on purpose, as bands, rows and panes. */
-    const isRound = ({ element }, corners) => corners.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) >= 2);
+    const isRound = ({ element }, corners) =>
+      corners.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) >= 2);
     // A thin line, such as the one between two steps, is no block.
-    const isBlock = (end) => end?.isDrawn && Math.min(box(end.element).height, box(end.element).width) >= 24;
+    const isBlock = (end) =>
+      end?.isDrawn && Math.min(box(end.element).height, box(end.element).width) >= 24;
     const isBand = (end) => box(end.element).width >= pageWidth - 1;
     const share = (one, two) => Math.min(one.right, two.right) - Math.max(one.left, two.left);
     for (const element of shown) {
       let before = element.previousElementSibling;
       while (before && !isShownBox.has(before)) before = before.previousElementSibling;
-      if (!before || !isInFlow(before) || !isInFlow(element) || ofPreview(element) || above(element).closest(GROUPS)) continue;
+      if (
+        !before ||
+        !isInFlow(before) ||
+        !isInFlow(element) ||
+        ofPreview(element) ||
+        above(element).closest(GROUPS)
+      )
+        continue;
       const [one, two] = [box(before), box(element)];
       if (two.top < one.bottom - 0.5 || two.top >= one.bottom + 1 || share(one, two) <= 1) continue;
       if (before.matches("label, legend") || element.matches("label, legend")) continue;
       // Rows of one table or list share their lines.
-      const isAlike = before.localName === element.localName && before.className === element.className;
+      const isAlike =
+        before.localName === element.localName && before.className === element.className;
       if (isAlike && isSquare(before) && isSquare(element)) continue;
       const upper = drawnEnd(before, "bottom");
       const lower = drawnEnd(element, "top");
       if (!isBlock(upper) || !isBlock(lower) || (isBand(upper) && isBand(lower))) continue;
-      if (!isRound(upper, ["BottomLeft", "BottomRight"]) && !isRound(lower, ["TopLeft", "TopRight"])) continue;
+      if (
+        !isRound(upper, ["BottomLeft", "BottomRight"]) &&
+        !isRound(lower, ["TopLeft", "TopRight"])
+      )
+        continue;
       const gap = lower.at - upper.at;
-      if (gap >= -0.5 && gap < 1 && share(box(upper.element), box(lower.element)) > 1) add(element, "touching", 1);
+      if (gap >= -0.5 && gap < 1 && share(box(upper.element), box(lower.element)) > 1)
+        add(element, "touching", 1);
     }
   };
 
@@ -230,27 +354,52 @@
     for (const { element, kind } of ink) {
       const size = parseFloat(style(element).fontSize);
       // The initials in a picture of a person stand beside the name, so they are hidden from a screen reader.
-      const isInitials = element.closest("[aria-hidden=true]") && /^\p{L}{1,2}$/u.test(element.textContent.trim());
-      if (kind === "text" && size < LEAST_TEXT && !isInitials && /[\p{L}\p{N}]/u.test(element.textContent)) add(element, "smallText", LEAST_TEXT - size);
+      const isInitials =
+        element.closest("[aria-hidden=true]") && /^\p{L}{1,2}$/u.test(element.textContent.trim());
+      if (
+        kind === "text" &&
+        size < LEAST_TEXT &&
+        !isInitials &&
+        /[\p{L}\p{N}]/u.test(element.textContent)
+      )
+        add(element, "smallText", LEAST_TEXT - size);
     }
   };
 
   /** A drawn button whose few words do not stand on one line. */
   const wrappedLabel = () => {
     for (const button of shown) {
-      if (!button.matches("button, [role=button], a[href]") || !isBoxed(button) || style(button).display === "inline") continue;
+      if (
+        !button.matches("button, [role=button], a[href]") ||
+        !isBoxed(button) ||
+        style(button).display === "inline"
+      )
+        continue;
       // A choice in a list reads like a line of text: its words start at the left, where a drawn button centres them.
       if (button.matches("button") && ["left", "start"].includes(style(button).textAlign)) continue;
       const outer = box(button);
-      const isInside = ({ rect }) => rect.top > outer.top - 1 && rect.bottom < outer.bottom + 1 && rect.left > outer.left - 1 && rect.right < outer.right + 1;
-      const texts = ink.filter((item) => item.kind === "text" && holds(button, item.element) && isInside(item));
+      const isInside = ({ rect }) =>
+        rect.top > outer.top - 1 &&
+        rect.bottom < outer.bottom + 1 &&
+        rect.left > outer.left - 1 &&
+        rect.right < outer.right + 1;
+      const texts = ink.filter(
+        (item) => item.kind === "text" && holds(button, item.element) && isInside(item),
+      );
       // Parts that are laid out below each other, such as a name and a price, are no broken label.
-      const parts = [...new Set(texts.map((item) => item.element))].filter((one) => one !== button && !style(one).display.startsWith("inline"));
-      const isApart = (one, two) => box(one).bottom <= box(two).top + 1 || box(two).bottom <= box(one).top + 1;
-      const isStacked = parts.some((one, at) => parts.slice(at + 1).some((two) => isApart(one, two)));
+      const parts = [...new Set(texts.map((item) => item.element))].filter(
+        (one) => one !== button && !style(one).display.startsWith("inline"),
+      );
+      const isApart = (one, two) =>
+        box(one).bottom <= box(two).top + 1 || box(two).bottom <= box(one).top + 1;
+      const isStacked = parts.some((one, at) =>
+        parts.slice(at + 1).some((two) => isApart(one, two)),
+      );
       if (isStacked || button.innerText.trim().length > 40) continue;
       const rects = texts.map((item) => item.rect).sort((one, two) => one.top - two.top);
-      const lines = rects.filter((rect, at) => at === 0 || rect.top >= rects[at - 1].bottom - rect.height / 2);
+      const lines = rects.filter(
+        (rect, at) => at === 0 || rect.top >= rects[at - 1].bottom - rect.height / 2,
+      );
       if (lines.length > 1) add(button, "wrappedLabel", lines.length);
     }
   };
@@ -272,12 +421,18 @@
   const lateMedia = () => {
     const late = [];
     for (const picture of shown) {
-      if (!picture.naturalHeight || /^data:/.test(picture.currentSrc) || box(picture).top >= innerHeight) continue;
+      if (
+        !picture.naturalHeight ||
+        /^data:/.test(picture.currentSrc) ||
+        box(picture).top >= innerHeight
+      )
+        continue;
       const ratio = style(picture).aspectRatio;
       if (ratio !== "auto" && !/\b0 \/ 0\b/.test(ratio)) continue;
       const isTall = !hasOwnHeight(picture);
       const isWide = String(picture.computedStyleMap().get("width")) === "auto";
-      if (isTall || isWide) late.push({ picture, isTall, isWide, was: picture.getAttribute("style") });
+      if (isTall || isWide)
+        late.push({ picture, isTall, isWide, was: picture.getAttribute("style") });
     }
     if (late.length === 0) return;
     const pictures = new Set(late.map(({ picture }) => picture));
@@ -298,19 +453,27 @@
       const [one, two] = [before[at], box(element)];
       const distance = Math.max(Math.abs(one.left - two.left), Math.abs(one.top - two.top));
       if (distance < 3 || !hasArea(one)) return;
-      const seen = [one, two].filter((rect) => rect.top < innerHeight && rect.bottom > 0 && rect.left < innerWidth && rect.right > 0);
-      if (seen.length > 0) far = Math.max(far, Math.min(distance, Math.max(innerWidth, innerHeight)));
+      const seen = [one, two].filter(
+        (rect) =>
+          rect.top < innerHeight && rect.bottom > 0 && rect.left < innerWidth && rect.right > 0,
+      );
+      if (seen.length > 0)
+        far = Math.max(far, Math.min(distance, Math.max(innerWidth, innerHeight)));
       for (const rect of seen) {
-        const cell = (value, size) => Math.min(CELLS, Math.max(0, Math.round((value / size) * CELLS)));
+        const cell = (value, size) =>
+          Math.min(CELLS, Math.max(0, Math.round((value / size) * CELLS)));
         for (let y = cell(rect.top, innerHeight); y < cell(rect.bottom, innerHeight); y += 1) {
-          for (let x = cell(rect.left, innerWidth); x < cell(rect.right, innerWidth); x += 1) cells.add(y * CELLS + x);
+          for (let x = cell(rect.left, innerWidth); x < cell(rect.right, innerWidth); x += 1)
+            cells.add(y * CELLS + x);
         }
       }
     });
     const shift = (cells.size / CELLS ** 2) * (far / Math.max(innerWidth, innerHeight));
     if (shift <= MOST_SHIFT) return;
-    const worst = late.reduce((most, one) => (box(one.picture).height > box(most.picture).height ? one : most));
+    const worst = late.reduce((most, one) =>
+      box(one.picture).height > box(most.picture).height ? one : most,
+    );
     add(worst.picture, "lateMedia", far);
   };
   return [nestedScroll, lostEnd, lostText, noCue, touching, smallText, wrappedLabel, lateMedia];
-}
+};
