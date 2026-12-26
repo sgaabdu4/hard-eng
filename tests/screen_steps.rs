@@ -108,20 +108,12 @@ fn a_blank_frame_of_one_take_only_is_no_fault() -> Fine {
 }
 
 #[test]
-fn a_slow_tap_and_a_control_that_moves_when_pressed_are_new() -> Fine {
+fn a_slow_tap_is_new() -> Fine {
     let slow = pressed(
         "",
         "const end = performance.now() + 400; while (performance.now() < end) {} out.textContent = 'done';",
     );
-    let fold = "room.style.height = '80px'; go.setAttribute('aria-expanded', 'true');";
-    let jumps = pressed("<div id=room></div>", fold)
-        .replace("<button id=go>", "<button id=go aria-expanded=false>");
     let quick = pressed("", "out.textContent = 'done';");
-    // A button under a list moves down as the list grows, and that is what a person expects.
-    let grows = pressed(
-        "<ul id=list></ul>",
-        "list.innerHTML = '<li>a row</li><li>a row</li>';",
-    );
     // The press answers at once, and one task then holds the page.
     let later = pressed(
         "",
@@ -129,6 +121,38 @@ fn a_slow_tap_and_a_control_that_moves_when_pressed_are_new() -> Fine {
     );
     // A page of many elements: the time that the measures take on it is not the time of the page.
     let large = pressed(&"<p>row</p>".repeat(3000), "out.textContent = 'done';");
+    let pages = vec![
+        ("/busy", slow),
+        ("/quick", quick),
+        ("/later", later),
+        ("/large", large),
+    ];
+    let steps = [
+        ("/busy", STEP),
+        ("/quick", STEP),
+        ("/later", STEP),
+        ("/large", STEP),
+    ];
+    assert_lines(
+        pages,
+        &steps,
+        &[
+            ("/busy", "a tap takes more than 200 ms"),
+            ("/later", "one task holds a frame for more than 200 ms"),
+        ],
+    )
+}
+
+#[test]
+fn a_control_that_moves_when_pressed_is_new() -> Fine {
+    let fold = "room.style.height = '80px'; go.setAttribute('aria-expanded', 'true');";
+    let jumps = pressed("<div id=room></div>", fold)
+        .replace("<button id=go>", "<button id=go aria-expanded=false>");
+    // A button under a list moves down as the list grows, and that is what a person expects.
+    let grows = pressed(
+        "<ul id=list></ul>",
+        "list.innerHTML = '<li>a row</li><li>a row</li>';",
+    );
     // Page buttons under a list, and a button that shows the rest of the list above it.
     let pager = page(
         "<main><ul><li>Bed 1</li><li>Bed 2</li><li>Bed 3</li><li>Bed 4</li></ul><nav aria-label=pages><button id=go>2</button></nav></main><script>go.onclick = () => { document.querySelector('ul').innerHTML = '<li>Bed 5</li>'; }</script>",
@@ -138,34 +162,19 @@ fn a_slow_tap_and_a_control_that_moves_when_pressed_are_new() -> Fine {
         "go.setAttribute('aria-expanded', 'true'); list.insertAdjacentHTML('beforeend', '<li>a row</li><li>a row</li>');",
     )
     .replace("<button id=go>", "<button id=go aria-expanded=false>");
+    let pages = vec![
+        ("/jumps", jumps),
+        ("/grows", grows),
+        ("/pager", pager),
+        ("/more", more),
+    ];
     let steps = [
-        ("/busy", STEP),
         ("/jumps", STEP),
-        ("/quick", STEP),
         ("/grows", STEP),
-        ("/later", STEP),
-        ("/large", STEP),
         ("/pager", STEP),
         ("/more", STEP),
     ];
-    assert_lines(
-        vec![
-            ("/busy", slow),
-            ("/jumps", jumps),
-            ("/quick", quick),
-            ("/grows", grows),
-            ("/later", later),
-            ("/large", large),
-            ("/pager", pager),
-            ("/more", more),
-        ],
-        &steps,
-        &[
-            ("/busy", "a tap takes more than 200 ms"),
-            ("/jumps", "moves away under the finger"),
-            ("/later", "one task holds a frame for more than 200 ms"),
-        ],
-    )
+    assert_lines(pages, &steps, &[("/jumps", "moves away under the finger")])
 }
 
 #[test]
