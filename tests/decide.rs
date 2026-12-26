@@ -2944,6 +2944,40 @@ fn a_newest_run_that_names_no_pull_request_is_no_pass() -> Result<(), Box<dyn Er
     Ok(())
 }
 
+/// #1381
+#[test]
+fn a_small_change_of_a_model_call_that_no_eval_lists_needs_a_review() -> Result<(), Box<dyn Error>>
+{
+    let call = |model: &str, extra: &str| {
+        format!(
+            "import OpenAI from \"openai\";\nconst client = new OpenAI();\nexport const limit = {extra};\nexport const reply = (text: string) =>\n  client.chat.completions.create({{ model: \"{model}\", messages: [{{ role: \"user\", content: text }}] }});\n"
+        )
+    };
+    let file = "packages/shared/src/reply.ts";
+    for (name, model, extra, is_small) in [
+        ("decide-model", "large", "1", false),
+        ("decide-model-beside", "tiny", "2", true),
+    ] {
+        let repo = repo(name, false)?;
+        write_all(&repo, &[(file, &call("tiny", "1"))])?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "a call"])?;
+        let case = case_from(repo, "", |repo| {
+            write_all(repo, &[(file, &call(model, extra))])?;
+            Ok(())
+        })?;
+        let base = &case.repo.base;
+        git(&case.repo.root, &["checkout", "-q", "--detach", base])?;
+        let answer = judged(&case)?;
+        if is_small {
+            answer.allows("Review: not needed for a small change");
+        } else {
+            answer.line("review-missing: ")?;
+        }
+    }
+    Ok(())
+}
+
 const EVAL: &str = r#"{"schema_version":1,"feature":"prices","model":"a","files":["packages/shared/src/money.ts"],"score":"bun score.ts","floors":{"test_per_1000":{"least":900}}}"#;
 
 /// A pull request with a small change of a file that an eval lists. `measured` runs the eval on the change.

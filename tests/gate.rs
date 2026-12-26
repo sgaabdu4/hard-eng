@@ -134,6 +134,32 @@ fn names_of(ran: &Ran) -> Vec<String> {
     names.map(str::to_owned).collect()
 }
 
+/// #1708: `versions` reads the workflows of this project, and a new project gets the texts of `text/`.
+#[test]
+fn the_workflows_for_new_projects_pin_the_same_actions_as_our_own() {
+    let own = [
+        include_str!("../.github/workflows/build.yml"),
+        include_str!("../.github/workflows/ci.yml"),
+        include_str!("../.github/workflows/guides.yml"),
+    ];
+    let shipped = [
+        include_str!("../text/apple.yml"),
+        include_str!("../text/ci.yml"),
+    ];
+    let pins = |texts: &[&str]| -> BTreeSet<(String, String)> {
+        let lines = texts.iter().flat_map(|text| text.lines());
+        let uses = lines.filter_map(|line| line.split_once("uses: ")?.1.split_once('@'));
+        let repository = |path: &str| path.split('/').take(2).collect::<Vec<_>>().join("/");
+        uses.map(|(path, pin)| (repository(path), pin.trim().to_owned()))
+            .collect()
+    };
+    let (own, shipped) = (pins(&own), pins(&shipped));
+    let names: BTreeSet<&String> = own.iter().map(|(name, _)| name).collect();
+    assert_eq!(names.len(), own.len(), "one action has two pins: {own:?}");
+    let other: Vec<_> = shipped.difference(&own).collect();
+    assert!(!shipped.is_empty() && other.is_empty(), "{other:?}");
+}
+
 fn seconds() -> Result<Vec<(String, u32)>, Box<dyn Error>> {
     include_str!("seconds.txt")
         .lines()
