@@ -9,7 +9,7 @@ mod signals;
 mod within;
 pub(crate) use idle::idle;
 pub(crate) use processes::started_with;
-pub(crate) use signals::{Bound, Hashing, Hold, Tool as Program, is_stopping};
+pub(crate) use signals::{Beside, Bound, Hashing, Hold, Tool as Program, is_stopping};
 pub(crate) use within::{fed, hurried, output, stopped_by_limit};
 #[cfg(all(test, target_os = "linux"))]
 mod leftover_tests;
