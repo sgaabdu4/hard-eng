@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "outcome": "The tests of a large Flutter package give the same answer sooner, because its test files share one process.",
+  "scope": "Only the way in which Dart and Flutter tests start. Which tests run, and what a changed line needs, stays. A file with an effect on the whole process runs alone as before.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "one-process",
+      "text": "The test files of a large Flutter package run in one process, and the pass is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/dart_together.rs",
+        "test": "many_flutter_tests_share_one_process_and_the_pass_is_kept"
+      }
+    },
+    {
+      "id": "alone-counts",
+      "text": "A file that does not pass beside the others counts only as it ends alone.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/dart_together.rs",
+        "test": "a_file_that_does_not_pass_beside_the_others_counts_only_as_it_ends_alone"
+      }
+    },
+    {
+      "id": "way-back",
+      "text": "A cut report or code that does not compile sends all files back to their own process.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/dart_together.rs",
+        "test": "a_cut_report_and_code_that_does_not_compile_send_all_files_back_to_their_own_process"
+      }
+    },
+    {
+      "id": "lost-process",
+      "text": "A test process that Dart loses is started again one time.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/dart_jobs.rs",
+        "test": "a_test_process_that_dart_loses_is_started_again_one_time"
+      }
+    }
+  ]
+}
