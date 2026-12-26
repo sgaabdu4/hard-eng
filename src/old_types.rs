@@ -41,7 +41,7 @@ pub(crate) struct Run<'a> {
 }
 
 /// Takes the old findings out of the reports. What is given back names them and goes to the end of the
-/// joined report. `compile` gives the report of one settings file in another folder, or nothing when
+/// joined report, and nothing is given back when the base commit cannot be judged. `compile` gives the report of one settings file in another folder, or nothing when
 /// it cannot be trusted there. `install` starts the install of the packages.
 pub(crate) fn leave_old(
     run: &Run<'_>,
@@ -56,14 +56,14 @@ pub(crate) fn leave_old(
     let (lines, places): (Vec<String>, Vec<Location>) = found.into_iter().unzip();
     let tidied = (run.tidied)(&places.iter().map(|at| at.file.as_str()).collect())?;
     let Some(before) = Before::of(run.root, run.base, run.changes, &places, &tidied)? else {
-        return Ok(None);
+        return Ok(Some(String::new()));
     };
     let Some(had) = at_base(run, &tidied, install, compile)? else {
         return Ok(None);
     };
     let old = before.old(&places, &had);
     if old.is_empty() {
-        return Ok(None);
+        return Ok(Some(String::new()));
     }
     let gone: BTreeSet<&str> = old
         .iter()

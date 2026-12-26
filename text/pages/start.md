@@ -1,6 +1,6 @@
 # Start
 
-For a project on GitHub, in its top folder, with no open change. A project with `.hooks/hard-eng.py` has the older version: read `hard-eng read move` first.
+For a project on GitHub or GitLab, in its top folder, with no open change. A project with `.hooks/hard-eng.py` has the older version: read `hard-eng read move` first.
 
 1. Install the packages of the project first, for example with `bun install`. A script such as `prepare` can set the folder of the Git hooks, and `install` writes the push hook into the folder that is set at that moment.
 
@@ -42,4 +42,6 @@ For a project on GitHub, in its top folder, with no open change. A project with 
 
 5. Open a pull request. Its checks `stage`, `check` and `verify` come from the workflow. `.he/hard-eng branch-rules --repo <owner>/<name>` says how GitHub asks for them before a merge.
 
-When something is missing, the command names its next step. On GitLab, `.he/hard-eng pipeline --write` writes the pipeline.
+When something is missing, the command names its next step.
+
+On GitLab `install` writes `.he/gitlab-ci.yml`, and your own `.gitlab-ci.yml` includes it: `install` names the lines. When the address of the project does not say GitLab, put an empty `.gitlab-ci.yml` there first. A project that changes its host takes out what `install` wrote for the old one first: `.github/workflows/ci.yml`, or `.gitlab-ci.yml`, `.he/gitlab-ci.yml` and `.he/gitlab.sh`. There is no `stage`, and `branch-rules`, `decide` and `merge` take `--gitlab <address>` and the token in `GITLAB_TOKEN`.

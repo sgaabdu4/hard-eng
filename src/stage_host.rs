@@ -1,10 +1,11 @@
 use crate::decision::Found;
 use crate::forms::is_object_id;
 use crate::git::{self, GitError};
-use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, Run, Step};
+use crate::host::{Artifact, ArtifactRun, CommitPull, Job, Run, Step};
 use crate::jobs;
 use crate::record::{self, Kind, Outcome, Record, Unread, read_archive};
 use crate::stage::{Class, JobSpec, Prior, Witness};
+use crate::stage_source::Source;
 use crate::verify::Reports;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -90,6 +91,7 @@ struct Request {
 }
 
 struct JobFacts {
+    id: Option<u64>,
     attempt: u32,
     conclusion: Outcome,
     ran_steps: bool,
@@ -126,7 +128,7 @@ impl Newest {
     }
 }
 
-pub fn gather(ask: &Ask, host: &Host) -> Gathered {
+pub fn gather(ask: &Ask, host: &dyn Source) -> Gathered {
     let mut gathered = Gathered::default();
     if let Some(head) = ask.head {
         gather_one(ask, host, head, &mut gathered);
@@ -143,7 +145,7 @@ fn records_attempt(name: &str) -> Option<u32> {
     attempt.parse().ok()
 }
 
-fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
+fn gather_one(ask: &Ask, host: &dyn Source, head: &str, gathered: &mut Gathered) {
     let gap = |job: Option<&JobSpec>, fact| Gap {
         head: head.to_owned(),
         job: job.map(|spec| spec.name.clone()),
@@ -152,7 +154,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
     if !is_object_id(head) {
         return gathered.gaps.push(gap(None, COMMIT_ID));
     }
-    let Ok(runs) = host.runs(ask.repo, head, "pull_request") else {
+    let Ok(runs) = host.runs(ask.repo, head) else {
         return gathered.gaps.push(gap(None, RUNS_UNREAD));
     };
     let Some(run) = runs
@@ -265,6 +267,7 @@ fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
             workflow: ask.workflow.to_owned(),
             run_id: run.id.to_string(),
             job: spec.name.clone(),
+            job_id: facts.and_then(|facts| facts.id),
             tree: request.tree.clone(),
             inputs_read,
             head_holds_base: head_holds_base && facts.is_some(),
@@ -481,6 +484,7 @@ fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'sta
                     .is_some_and(|word| word != "skipped")
         });
     Ok(Seen::Facts(JobFacts {
+        id: job.id,
         attempt,
         conclusion,
         ran_steps,
@@ -523,7 +527,7 @@ fn brings_nothing(root: &Path, before: &str, head: &str, shared: &str) -> bool {
 }
 
 /// Says that the head holds all of `before`, and names the shared commit when `before` is the merge of an earlier release.
-fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<Option<String>, &'static str> {
+fn compare_holds(ask: &Ask, host: &dyn Source, head: &str) -> Result<Option<String>, &'static str> {
     let compared = host
         .compare(ask.repo, ask.before, head)
         .map_err(|_| COMPARE_UNREAD)?;
@@ -566,7 +570,7 @@ fn owner_fault(owner: &ArtifactRun, run: &Run, request: &Request) -> Result<(), 
 
 fn archive(
     ask: &Ask,
-    host: &Host,
+    host: &dyn Source,
     run: &Run,
     request: &Request,
     artifacts: &[Artifact],

@@ -64,12 +64,17 @@ fn records(
     base: &str,
 ) -> BTreeMap<String, Result<Record, String>> {
     let mut found = BTreeMap::new();
+    let mut is_same: BTreeMap<String, bool> = BTreeMap::new();
     for item in expected {
         let Some(mut record) = work::read_record(dir, &item.job) else {
             continue;
         };
         if let Ok(record) = &mut record
-            && git::compared(root, &record.subject.base).is_ok_and(|named| named.from == base)
+            && *is_same
+                .entry(record.subject.base.clone())
+                .or_insert_with_key(|asked| {
+                    git::compared(root, asked).is_ok_and(|named| named.from == base)
+                })
         {
             base.clone_into(&mut record.subject.base);
         }

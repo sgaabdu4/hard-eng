@@ -274,6 +274,10 @@ const RULES: &[(&str, &str)] = &[
         "a failed test starts again, so a fault that shows from time to time passes. Remove the retry and repair the test or the code",
     ),
     (
+        "ui-unknown-colour",
+        "Tailwind has no style for a class name here, so it draws nothing. Use a colour that `@theme` defines, or define this one. For `bg-opacity-50` write the share behind the colour: `bg-black/50`",
+    ),
+    (
         "test-not-run",
         "no command names or finds this test. Add it to a command that a check runs, or remove it",
     ),

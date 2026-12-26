@@ -450,7 +450,7 @@ fn a_source_file_left_out_of_the_compile_is_refused() -> Result<(), Box<dyn Erro
 }
 
 #[test]
-fn a_no_check_setting_is_refused_even_when_the_code_has_a_type_error() -> Result<(), Box<dyn Error>>
+fn a_no_check_setting_is_refused_beside_the_type_error_that_it_hides() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("check-no-check")?;
     repo.edit("packages/shared/tsconfig.json", |text| {
@@ -470,7 +470,7 @@ fn a_no_check_setting_is_refused_even_when_the_code_has_a_type_error() -> Result
         errors.contains("packages/shared/tsconfig.json noCheck is on"),
         "{errors}"
     );
-    assert!(!errors.contains("TS2322"), "{errors}");
+    assert!(errors.contains("TS2322"), "{errors}");
     refused_only(&repo, "js-types")
 }
 
@@ -1700,7 +1700,7 @@ fn inherited_jsonc_settings_are_judged_and_cycles_are_refused() -> Result<(), Bo
 }
 
 #[test]
-fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_does_not_start()
+fn every_settings_fault_of_every_package_is_named_in_one_run_with_the_type_errors()
 -> Result<(), Box<dyn Error>> {
     let control = ready("check-all-settings-control")?;
     control.append("packages/consumer/src/summary.ts", WRONG_TYPE)?;
@@ -1749,8 +1749,134 @@ fn every_settings_fault_of_every_package_is_named_in_one_run_and_the_compiler_do
     ] {
         assert!(errors.contains(wanted), "{wanted}: {errors}");
     }
-    assert!(!errors.contains("TS2322"), "{errors}");
-    assert!(!errors.contains("packages/consumer"), "{errors}");
+    let of_consumer = "packages/consumer/src/summary.ts:";
+    assert!(
+        errors
+            .lines()
+            .any(|line| line.contains(of_consumer) && line.contains("TS2322")),
+        "{errors}"
+    );
+    Ok(())
+}
+
+const ROUND_BASE: &str = "../../tsconfig.base.json";
+
+/// The settings of app-two in the base read only the files named here, and check no JavaScript.
+fn one_round_repo(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    fs::write(
+        repo.root.join("packages/app-two/tsconfig.json"),
+        format!(
+            r#"{{ "extends": "{ROUND_BASE}", "compilerOptions": {{ "checkJs": false }}, "include": ["src/index.ts", "src/counter.ts", "src/words.ts"] }}"#
+        ),
+    )?;
+    repo.append(
+        "packages/app-two/src/counter.ts",
+        "\nexport const old: number = \"old\";\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(repo)
+}
+
+const LEFT_OUT: &str = "packages/app-two/src/lonely.ts this source file is not in the compiled set";
+
+#[test]
+fn settings_left_out_files_and_type_errors_are_told_in_one_round_without_the_old_errors()
+-> Result<(), Box<dyn Error>> {
+    let repo = one_round_repo("check-one-round")?;
+    repo.append("packages/app-two/src/words.ts", WRONG_TYPE)?;
+    fs::write(
+        repo.root.join("packages/app-two/src/lonely.ts"),
+        "export const lonely = 1;\n",
+    )?;
+    let errors = types_text(&repo)?;
+    for wanted in [
+        "packages/app-two/tsconfig.json checkJs is not on",
+        LEFT_OUT,
+        "packages/app-two/src/words.ts:",
+        "TS2322",
+    ] {
+        assert!(errors.contains(wanted), "{wanted}: {errors}");
+    }
+    assert_eq!(errors.matches("TS2322: Type").count(), 1, "{errors}");
+    refused_only(&repo, "js-types")?;
+    // No flag ends this fault, so the compiler cannot answer for the time after it.
+    repo.edit("packages/app-two/tsconfig.json", |text| {
+        text.replace("\"checkJs\"", "\"generateTrace\": \"trace\", \"checkJs\"")
+    })?;
+    let errors = types_text(&repo)?;
+    let waits = "checkJs is not on: the types of this package are not judged yet";
+    assert!(errors.contains(waits), "{errors}");
+    assert!(!errors.contains("TS2322: Type"), "{errors}");
+    Ok(())
+}
+
+#[test]
+fn type_errors_wait_while_a_left_out_file_can_declare_types_for_the_others()
+-> Result<(), Box<dyn Error>> {
+    let global = "declare global {\n  var fromLonely: string;\n}\n";
+    let cases = [
+        ("global", format!("export {{}};\n{global}")),
+        ("script", "var fromLonely = \"a\";\n".to_owned()),
+        (
+            "set-up",
+            "import \"matchers\";\n\nexport const lonely = 1;\n".to_owned(),
+        ),
+    ];
+    for (name, lonely) in cases {
+        let repo = one_round_repo(&format!("check-one-round-{name}"))?;
+        let matchers = repo.root.join("node_modules/matchers");
+        fs::create_dir_all(&matchers)?;
+        fs::write(
+            matchers.join("index.d.ts"),
+            format!("export {{}};\n{global}"),
+        )?;
+        repo.append(
+            "packages/app-two/src/words.ts",
+            "\nexport const shared: string = fromLonely;\n",
+        )?;
+        fs::write(repo.root.join("packages/app-two/src/lonely.ts"), lonely)?;
+        let errors = types_text(&repo)?;
+        let waits = format!("{LEFT_OUT}: it can declare types for other files, so");
+        assert!(errors.contains(&waits), "{name}: {errors}");
+        assert!(!errors.contains("TS2304"), "{name}: {errors}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_old_type_error_stays_old_beside_settings_that_give_no_answer() -> Result<(), Box<dyn Error>> {
+    let repo = one_round_repo("check-one-round-other")?;
+    repo.append("packages/app-two/src/words.ts", WRONG_TYPE)?;
+    repo.edit("packages/shared/tsconfig.json", |text| {
+        let types = "\"compilerOptions\": { \"types\": [\"nothere\"] }, \"include\"";
+        text.replace("\"include\"", types)
+    })?;
+    let errors = types_text(&repo)?;
+    assert!(errors.contains("the result cannot be trusted"), "{errors}");
+    assert_eq!(errors.matches("TS2322: Type").count(), 1, "{errors}");
+    Ok(())
+}
+
+#[test]
+fn type_errors_wait_while_an_installed_package_has_some_of_its_own() -> Result<(), Box<dyn Error>> {
+    let repo = one_round_repo("check-one-round-installed")?;
+    let broken = repo.root.join("node_modules/broken");
+    fs::create_dir_all(&broken)?;
+    let twice = "export type Twice = 1;\nexport type Twice = 2;\n";
+    fs::write(broken.join("index.d.ts"), twice)?;
+    repo.edit("packages/app-two/tsconfig.json", |text| {
+        text.replace("\"checkJs\"", "\"skipLibCheck\": false, \"checkJs\"")
+    })?;
+    let uses = format!("\nexport type {{ Twice }} from \"broken\";\n{WRONG_TYPE}");
+    repo.append("packages/app-two/src/words.ts", &uses)?;
+    let errors = types_text(&repo)?;
+    let waits = "packages/app-two/tsconfig.json the types of these files are not judged yet";
+    assert!(errors.contains(waits), "{errors}");
+    assert!(!errors.contains("TS2322: Type"), "{errors}");
+    assert!(!errors.contains("TS2300"), "{errors}");
     Ok(())
 }
 

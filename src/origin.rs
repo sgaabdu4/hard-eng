@@ -72,9 +72,13 @@ pub(crate) fn default_branch() -> Option<String> {
     Some(branch.to_owned())
 }
 
-/// The branch whose push started this run on GitHub.
+/// The branch whose push started this run of the host.
 pub(crate) fn pushed_branch() -> Option<String> {
     let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|found| found == value);
+    if is("GITLAB_CI", "true") {
+        let is_push = is("CI_PIPELINE_SOURCE", "push");
+        return is_push.then(|| std::env::var("CI_COMMIT_BRANCH").ok())?;
+    }
     if !is("GITHUB_ACTIONS", "true") || !is("GITHUB_EVENT_NAME", "push") {
         return None;
     }

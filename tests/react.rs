@@ -185,10 +185,27 @@ fn a_kept_compiled_tool_does_not_grow_and_a_damaged_one_hides_no_finding() -> Fi
     assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
 
     let before = versions.join("0.0.1");
-    fs::rename(&kept, &before)?;
-    project.edit(&[("src/b.tsx", &format!("{GOOD}// last\n"))])?;
-    assert!(started(&project.check()?));
-    assert!(kept.exists() && !before.exists());
+    for is_late in [false, true] {
+        fs::create_dir_all(&kept)?;
+        fs::rename(&kept, &before)?;
+        if is_late {
+            fs::create_dir_all(&kept)?;
+        }
+        // A process of the run before can still write into the moved folder while it is removed, so the
+        // next run takes the rest.
+        for turn in 0..3 {
+            let text = format!("{GOOD}// late {is_late} {turn}\n");
+            project.edit(&[("src/b.tsx", &text)])?;
+            assert!(started(&project.check()?));
+            if !before.exists() {
+                break;
+            }
+        }
+        assert!(
+            !before.exists(),
+            "the older version stays, late write: {is_late}"
+        );
+    }
     Ok(())
 }
 
@@ -599,10 +616,14 @@ fn the_own_work_of_a_check_follows_the_change_and_not_the_size_of_the_project() 
     };
     check(&project, 0, "")?;
     let small = check(&project, 1, "")?;
-    let most = (small.git.len(), small.ticks + 100);
     grow(&mut project)?;
-    let say = |cost: &Cost| slower("a check", &cost.git, cost.ticks, most);
     let large = check(&project, 2, "")?;
+    // A slow machine can ask Git twice more in the small project, whose files are younger. Only more
+    // work in the large one is a fault.
+    let starts = small.git.len().min(large.git.len());
+    let most = (starts, small.ticks + 100);
+    let say = |cost: &Cost| slower("a check", &cost.git, cost.ticks, most);
+    assert!(large.git.len() <= small.git.len(), "{:?}", large.git);
     assert_eq!((say(&large), large.code), (None, small.code));
     let said = say(&check(&project, 3, &BUSY.repeat(9))?).unwrap_or_default();
     assert!(said.contains("processor time"), "{said}");

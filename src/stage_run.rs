@@ -2,13 +2,16 @@ use crate::check::Keys;
 use crate::decision::Found;
 use crate::forms::{is_name, is_object_id};
 use crate::git::{self, TreeHasher};
+use crate::gitlab::is_project_path;
 use crate::host::{CommitPull, Host, HostError, Limits, Run, RunRef};
+use crate::install::gitlab::PIPELINE;
 use crate::install::pin::LOCK;
 use crate::jobs;
 use crate::plain::one_line;
 use crate::record::{Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Prior, Verdict, plan};
 use crate::stage_host::{Ask, Gap, gather, job_spec};
+use crate::stage_source::{GitlabJobs, Source};
 use crate::verify::Reports;
 use std::cell::OnceCell;
 use std::fmt;
@@ -39,6 +42,10 @@ pub enum Fault {
     Before,
     After,
     BaseFlag,
+    Project,
+    Pipeline,
+    Commit,
+    CommitBefore,
 }
 
 impl Fault {
@@ -52,6 +59,10 @@ impl Fault {
             Fault::Before => "event.before",
             Fault::After => "event.after",
             Fault::BaseFlag => "--base",
+            Fault::Project => "CI_PROJECT_PATH",
+            Fault::Pipeline => "CI_PIPELINE_ID",
+            Fault::Commit => "CI_COMMIT_SHA",
+            Fault::CommitBefore => "CI_COMMIT_BEFORE_SHA",
         }
     }
 }
@@ -59,6 +70,8 @@ impl Fault {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Push {
     repo: String,
+    /// The file that the jobs of the run come from.
+    workflow: &'static str,
     pub run_id: String,
     pub before: Option<String>,
     pub after: String,
@@ -93,6 +106,9 @@ pub fn event(
 ) -> Result<Event, Vec<Fault>> {
     if !is_name(base_branch) {
         return Err(vec![Fault::BaseBranch]);
+    }
+    if get("GITLAB_CI").as_deref() == Some("true") {
+        return in_gitlab(get, base_branch, base);
     }
     if get("GITHUB_ACTIONS").as_deref() != Some("true") {
         return Ok(Event::Other("not-actions"));
@@ -146,8 +162,54 @@ pub fn event(
         (Some(repo), Some(run_id), Some((before, after))) if faults.is_empty() => {
             Ok(Event::Push(Push {
                 repo,
+                workflow: jobs::WORKFLOW,
                 run_id,
                 before,
+                after,
+                base_branch: base_branch.to_owned(),
+            }))
+        }
+        _ => Err(faults),
+    }
+}
+
+fn in_gitlab(
+    get: &dyn Fn(&str) -> Option<String>,
+    base_branch: &str,
+    base: &str,
+) -> Result<Event, Vec<Fault>> {
+    match get("CI_PIPELINE_SOURCE").as_deref() {
+        Some("push") => {}
+        Some("merge_request_event") => return Ok(Event::Other("pull-request")),
+        _ => return Ok(Event::Other("other-event")),
+    }
+    if get("CI_COMMIT_BRANCH").as_deref() != Some(base_branch) {
+        return Ok(Event::Other("other-branch"));
+    }
+    let mut faults = Vec::new();
+    let mut given = |name: &str, fault: Fault, holds: &dyn Fn(&str) -> bool| {
+        let value = get(name).filter(|value| holds(value));
+        if value.is_none() {
+            faults.push(fault);
+        }
+        value
+    };
+    let repo = given("CI_PROJECT_PATH", Fault::Project, &is_project_path);
+    let number = |id: &str| decimal(id).is_some_and(|number| number > 0);
+    let run_id = given("CI_PIPELINE_ID", Fault::Pipeline, &number);
+    let commit = |id: &str| is_object_id(id) && !zero_id(id);
+    let after = given("CI_COMMIT_SHA", Fault::Commit, &commit);
+    let before = given("CI_COMMIT_BEFORE_SHA", Fault::CommitBefore, &is_object_id);
+    if before.as_deref().is_some_and(|before| before != base) {
+        faults.push(Fault::BaseFlag);
+    }
+    match (repo, run_id, after, before) {
+        (Some(repo), Some(run_id), Some(after), Some(before)) if faults.is_empty() => {
+            Ok(Event::Push(Push {
+                repo,
+                workflow: PIPELINE,
+                run_id,
+                before: (!zero_id(&before)).then_some(before),
                 after,
                 base_branch: base_branch.to_owned(),
             }))
@@ -307,7 +369,7 @@ fn unread(asked: &str, error: &HostError) -> String {
     format!("{asked}: not read, {}", error.0)
 }
 
-fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
+fn archives(host: &dyn Source, repo: &str, run: &Run, lines: &mut Vec<String>) {
     let list = match host.artifacts(repo, run.id) {
         Ok(list) => list,
         Err(error) => return lines.push(unread(&format!("archives of run {}", run.id), &error)),
@@ -545,7 +607,7 @@ fn same_repository(pull: &CommitPull) -> bool {
     id(&pull.head).is_some() && id(&pull.head) == id(&pull.base)
 }
 
-fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<String> {
+fn request_head(host: &dyn Source, push: &Push, lines: &mut Vec<String>) -> Option<String> {
     let base_branch = push.base_branch.as_str();
     let pulls = match host.commit_pulls(&push.repo, &push.after) {
         Ok(pulls) => pulls,
@@ -574,7 +636,7 @@ fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<Str
 }
 
 fn probe(
-    host: &Host,
+    host: &dyn Source,
     push: &Push,
     head: &str,
     place: &Place,
@@ -597,7 +659,7 @@ fn probe(
             Err(_) => "compare of before and the request head: not read".to_owned(),
         });
     }
-    let runs = match host.runs(repo, head, "pull_request") {
+    let runs = match host.runs(repo, head) {
         Ok(runs) => runs,
         Err(error) => {
             lines.push(unread("runs of the request head", &error));
@@ -606,7 +668,7 @@ fn probe(
     };
     let ours: Vec<&Run> = runs
         .iter()
-        .filter(|run| run.path == jobs::WORKFLOW && run.event == "pull_request")
+        .filter(|run| run.path == push.workflow && run.event == "pull_request")
         .collect();
     lines.push(format!("runs of the request head: {}", ours.len()));
     lines.extend(ours.iter().map(|run| run_line(run, place.top, pushed_tree)));
@@ -695,7 +757,7 @@ fn key_line(
 pub fn report(
     push: &Push,
     place: &Place,
-    host: &Host,
+    host: &dyn Source,
     listed: Listed,
     owners: Owners,
 ) -> (Vec<String>, Parts) {
@@ -736,7 +798,7 @@ impl Judged {
     }
 }
 
-fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owners) -> Judged {
+fn judged(push: &Push, place: &Place, host: &dyn Source, listed: Listed, owners: Owners) -> Judged {
     let mut lines = vec!["stage: base-push".to_owned()];
     let held = match push.before.as_deref() {
         None => {
@@ -794,7 +856,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
             job_spec(
                 place.top,
                 tree,
-                jobs::WORKFLOW,
+                push.workflow,
                 tool_lock,
                 name,
                 class,
@@ -811,7 +873,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
         &Ask {
             root: place.top,
             repo: &push.repo,
-            workflow: jobs::WORKFLOW,
+            workflow: push.workflow,
             tool_lock,
             base_branch: &push.base_branch,
             pushed: &push.after,
@@ -847,8 +909,8 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
     }
     let now = Now {
         repo: push.repo.clone(),
-        workflow: jobs::WORKFLOW.to_owned(),
-        run_id: push.run_id.to_owned(),
+        workflow: push.workflow.to_owned(),
+        run_id: push.run_id.clone(),
         tree: tree.clone(),
         base: before.to_owned(),
         source_holds_base: held,
@@ -941,9 +1003,14 @@ pub fn run(
             Parts::default(),
         ),
         Ok(Event::Other(word)) => (vec![format!("stage: none, {word}")], Parts::default()),
-        Ok(Event::Push(push)) => pushed(&push, &flags, connect, owners),
+        Ok(Event::Push(push)) => pushed(&push, &flags, get, connect, owners),
     };
-    let shown = written(parts, output.filter(|_| open), append);
+    // The jobs of GitLab read the last line.
+    let shown = if get("GITLAB_CI").as_deref() == Some("true") {
+        parts
+    } else {
+        written(parts, output.filter(|_| open), append)
+    };
     if actions && (!open || shown != parts) {
         lines.push("stage: the step output is not written".to_owned());
     }
@@ -961,6 +1028,7 @@ fn empty_or_missing(dir: &Path) -> bool {
 fn pushed(
     push: &Push,
     flags: &Flags,
+    get: &dyn Fn(&str) -> Option<String>,
     connect: &dyn Fn() -> Result<Host, String>,
     owners: Owners,
 ) -> (Vec<String>, Parts) {
@@ -980,25 +1048,33 @@ fn pushed(
             none,
         );
     }
-    let Ok(host) = connect() else {
-        return (vec!["stage: refused, no host connection".to_owned()], none);
-    };
-    let host = host.limited(limits());
-    let host = match flags.keep {
-        Some(dir) => host.keeping(PathBuf::from(dir)),
-        None => host,
-    };
+    let no_host = || (vec!["stage: refused, no host connection".to_owned()], none);
+    let real = project.canonicalize();
     let listed = push.before.as_deref().and_then(|before| {
         let found = jobs::at(project, before).ok()?;
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
     let mut listed = Listed::of(listed);
     // Git gives `top` as a real path, and CI names the project from the repository.
-    let real = project.canonicalize();
     if !real.is_ok_and(|real| crate::key::installed(&real, &top)) {
         listed.refuse_empty_verify();
     }
     let place = Place { top: &top, project };
+    if push.workflow == PIPELINE {
+        let (address, token) = (get("CI_SERVER_URL"), get("CI_JOB_TOKEN"));
+        let host = address
+            .zip(token)
+            .and_then(|(address, token)| GitlabJobs::new(&address, token, &top, &push.after).ok());
+        return host.map_or_else(no_host, |host| report(push, &place, &host, listed, owners));
+    }
+    let Ok(host) = connect() else {
+        return no_host();
+    };
+    let host = host.limited(limits());
+    let host = match flags.keep {
+        Some(dir) => host.keeping(PathBuf::from(dir)),
+        None => host,
+    };
     let (mut lines, parts) = report(push, &place, &host, listed, owners);
     if let Some((kept, faults)) = host.kept() {
         lines.push(format!("kept: {kept} replies, {faults} not kept"));
