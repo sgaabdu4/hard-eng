@@ -341,8 +341,8 @@ fn dart_parsed(source: &str) -> Option<Tree> {
 }
 
 /// The places in the tree are those of `source`. The grammar takes a bare `&` in the text or in an attribute of JSX,
-/// such as `<p>Terms & Conditions</p>`, for the start of an entity, and it does not know a type such as
-/// `import("./x").Y[]`. Other bytes stand there for the parser.
+/// such as `<p>Terms & Conditions</p>`, for the start of an entity, `using` for the start of a declaration also where
+/// it is a name, and it does not know a type such as `import("./x").Y[]`. Other bytes stand there for the parser.
 pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
     let grammar = if file.ends_with(".tsx") || file.ends_with(".jsx") || file.ends_with(".js") {
         tree_sitter_typescript::LANGUAGE_TSX
@@ -357,7 +357,15 @@ pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
     if !tree.root_node().has_error() {
         return Ok(tree);
     }
-    without_ands(&mut parser, without_import_calls(source).into_bytes()).ok_or(NotParsed)
+    let bytes = without_using_names(&without_import_calls(source)).into_bytes();
+    without_ands(&mut parser, bytes).ok_or(NotParsed)
+}
+
+/// The tree of a script that only has errors where its grammar is wrong, with other bytes in the same places.
+pub(crate) fn reread(grammar: &tree_sitter::Language, source: &str) -> Option<Tree> {
+    let mut parser = Parser::new();
+    parser.set_language(grammar).ok()?;
+    without_ands(&mut parser, without_using_names(source).into_bytes())
 }
 
 /// The tree of a script when each bare `&` in the text or in an attribute of its JSX is another byte, and none when it has another error.
@@ -427,6 +435,52 @@ fn without_import_calls(source: &str) -> String {
         rest = after.get(end + 1..).unwrap_or_default();
     }
     text + rest
+}
+
+/// A word of the same length stands for each `using` that is a name and starts no declaration.
+fn without_using_names(source: &str) -> String {
+    const WORD: &str = "using";
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    let mut text = String::with_capacity(source.len());
+    let mut rest = source;
+    while let Some((before, after)) = rest.split_once(WORD) {
+        text.push_str(before);
+        let is_word = !text.ends_with(is_part) && !after.starts_with(is_part);
+        let is_name = is_word && starts_no_declaration(after);
+        text.push_str(if is_name { "usin_" } else { WORD });
+        rest = after;
+    }
+    text + rest
+}
+
+/// A declaration has the name of its variable behind `using`, on the same line.
+fn starts_no_declaration(after: &str) -> bool {
+    let next = past_blanks(after);
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '\\');
+    let word = next.split(|c| !is_part(c)).next().unwrap_or_default();
+    let behind = next.get(word.len()..).unwrap_or_default();
+    match word {
+        "" => !next.starts_with('{'),
+        "in" | "instanceof" | "as" | "satisfies" | "of" => {
+            let behind = past_blanks(behind);
+            !behind.starts_with('=') || behind.starts_with("==")
+        }
+        _ => false,
+    }
+}
+
+/// The text behind the spaces and the comments that end on the same line.
+fn past_blanks(mut text: &str) -> &str {
+    loop {
+        text = text.trim_start_matches([' ', '\t']);
+        let comment = text
+            .strip_prefix("/*")
+            .and_then(|inner| inner.split_once("*/"));
+        match comment {
+            Some((inner, behind)) if !inner.contains('\n') => text = behind,
+            _ => return text,
+        }
+    }
 }
 
 /// One error can hide the next one. Most files need one round.

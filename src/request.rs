@@ -1,6 +1,8 @@
 use crate::criteria::{self, Facts, Moment};
 use crate::git;
+use crate::named_commits;
 use crate::plain::{one_line, sentences};
+use crate::private_text;
 use fancy_regex::Regex;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, BTreeSet};
@@ -133,6 +135,8 @@ struct Scan {
     paragraphs: Vec<Lined>,
     /// What can close an issue: all text but code.
     said: Lined,
+    /// The text and the inline code outside of links.
+    named: Lined,
     visible: usize,
     pictures: Vec<(usize, String)>,
     /// The open `<details>` and comments.
@@ -173,6 +177,7 @@ impl Scan {
             Event::Code(code) => {
                 self.shown(&code);
                 self.said.push("\0", line);
+                self.name(&code, line);
             }
             Event::Html(html) | Event::InlineHtml(html) => {
                 // A tag inside a line hides no word from its number, but a link in it counts.
@@ -194,6 +199,7 @@ impl Scan {
             Event::SoftBreak | Event::HardBreak => {
                 self.shown(" ");
                 self.said.push("\n", line);
+                self.named.push("\n", line);
                 if let Some(paragraph) = &mut self.paragraph {
                     paragraph.push("\n", line);
                 }
@@ -235,6 +241,7 @@ impl Scan {
                 self.paragraph = Some(Lined::default());
             }
             Tag::CodeBlock(_) => self.in_code = true,
+            Tag::Item => self.named.push("\n", line),
             Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::Table(_) => {
                 self.around += 1;
             }
@@ -266,6 +273,13 @@ impl Scan {
         }
         if !matches!(tag, TagEnd::Link | TagEnd::Image) {
             self.said.push("\0", line);
+            self.named.push("\n", line);
+        }
+    }
+
+    fn name(&mut self, text: &str, line: usize) {
+        if self.links == 0 {
+            self.named.push(text, line);
         }
     }
 
@@ -284,6 +298,7 @@ impl Scan {
             self.opening.heading.push_str(text);
         }
         self.said.push(text, line);
+        self.name(text, line);
         if self.links == 0
             && let Some(paragraph) = &mut self.paragraph
         {
@@ -416,6 +431,19 @@ fn whole(text: &str) -> Vec<&str> {
     found
 }
 
+/// The words with their lines. One with a slash is an address, a path or a commit of another repository, and is left out.
+fn plain_words(text: &Lined) -> Vec<(usize, &str)> {
+    let mut at = 0;
+    let mut words = Vec::new();
+    for word in text.text.split_inclusive(char::is_whitespace) {
+        if !word.contains('/') && !word.trim().is_empty() {
+            words.push((text.line(at), word.trim()));
+        }
+        at += word.len();
+    }
+    words
+}
+
 /// Each fault of the body of a pull request. `not_default` says why a closing word cannot work.
 pub(crate) fn faults(
     body: &str,
@@ -480,6 +508,25 @@ pub(crate) fn faults(
                     "`{}` closes an issue only from a request into the default branch, and {why}. Next step: write `Refs #N`.",
                     one_line(said)
                 ),
+            );
+        }
+    }
+    let words = plain_words(&scan.named);
+    let text: Vec<&str> = words.iter().map(|(_, word)| *word).collect();
+    for name in named_commits::unheld(root, &text.join(" ")) {
+        let place = words.iter().find(|(_, word)| word.contains(&name));
+        fault(
+            place.map_or(1, |(line, _)| *line),
+            format!(
+                "the text names the commit {name}, which no branch or tag of this clone holds, as after a rebase, a squash or an amend, so a reader does not find it. Next step: name the commit that holds the change now, or say in words what it did."
+            ),
+        );
+    }
+    for (line, word) in &words {
+        if private_text::names_a_session(word) {
+            fault(
+                *line,
+                "this is the ID of an agent session, which leads nowhere for a reader. Next step: leave it out.".into(),
             );
         }
     }

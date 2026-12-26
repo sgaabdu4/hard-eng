@@ -7,7 +7,7 @@ mod installed;
 mod loaders;
 mod played;
 pub(crate) use by_path::{ByPath, Names, Texts, by_path, parted, quoted};
-pub(crate) use closure::{closure, is_script};
+pub(crate) use closure::{closure, is_built_in, is_script};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{
     Edges, Resolver, dart_uris, impact, imports_file, literal, local, named_by, named_edges,

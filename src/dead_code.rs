@@ -6,8 +6,9 @@ use crate::dart_layers;
 use crate::dart_lints;
 use crate::fallow::aged::Ages;
 use crate::fallow::started::started;
-use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE};
+use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE, Unbuilt};
 use crate::git::{self, Change, DetachedCheckout};
+use crate::graph;
 use crate::jobs;
 use crate::layers;
 use crate::owed::Why;
@@ -66,6 +67,8 @@ const UNREAD_LAYERS: &str = "unread_layers";
 const SETTINGS: &str = "changed_settings";
 /// The changed files that a tool wrote.
 const WRITTEN: &str = "changed_files_of_a_tool";
+/// The changed files of a package whose manifest names a built file that no source gives.
+const UNBUILT: &str = "changed_files_of_an_unbuilt_package";
 /// The unused files that a text starts, each with that text.
 const STARTED: &str = "files_that_a_text_starts";
 const MODULES: &str = "node_modules";
@@ -101,6 +104,10 @@ pub(crate) struct Beside(Option<JoinHandle<Result<Option<Answer>, CheckError>>>)
 impl Beside {
     pub(crate) fn start(due: Run) -> Beside {
         Beside(Some(std::thread::spawn(move || stored_or_run(&due))))
+    }
+
+    pub(crate) fn is_over(&self) -> bool {
+        self.0.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
     pub(crate) fn answer(mut self) -> Result<Option<Answer>, CheckError> {
@@ -216,6 +223,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .flatten()
         .map(|layers| format!(" {layers}"))
         .collect();
+    let unbuilt = RefCell::new(Unbuilt::new());
     let judged = booking::run(&run.root, name, BTreeSet::<&str>::new(), |lease| {
         let start = |root: &Path, files: &BTreeSet<String>, starts: &BTreeSet<String>| {
             let is_source = |file: &str| match run.language {
@@ -235,13 +243,22 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             let generated = Split::of(root, &run.base, &all)?.left.into_iter().collect();
             let output = |command| lease.output(command);
             match run.language {
-                Language::Script => fallow::marked(
-                    &program,
-                    root,
-                    (&sources, &generated),
-                    (&layers, starts),
-                    output,
-                ),
+                Language::Script => {
+                    let judged = fallow::marked(
+                        &program,
+                        root,
+                        (&sources, &generated),
+                        (&layers, starts),
+                        output,
+                    )?;
+                    Ok(judged.map(|(marked, found)| {
+                        // The base is judged in another folder, and only the present one is told.
+                        if root == run.root {
+                            unbuilt.replace(found);
+                        }
+                        marked
+                    }))
+                }
                 Language::React => {
                     let mut left = Vec::new();
                     let store = run.store.as_ref();
@@ -354,7 +371,17 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .map(|change| change.path.clone())
         .collect();
     let written = Split::of(&run.root, &run.base, &changed)?.left;
-    let body = json!({ WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
+    let unbuilt = unbuilt.into_inner();
+    let paths = run.changes.iter().map(|change| &change.path);
+    let paths = paths.filter(|file| is_script(file) || file.ends_with("package.json"));
+    let told: Vec<String> = fallow::of_unbuilt(&run.root, &run.listed, &unbuilt, paths)
+        .into_iter()
+        .map(|(file, folder)| {
+            let entry = unbuilt.get(&folder).map_or("", String::as_str);
+            format!("{file} ({}: {entry})", graph::join(&folder, "package.json"))
+        })
+        .collect();
+    let body = json!({ UNBUILT: told, WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -426,8 +453,13 @@ fn note_of(name: &str, report: &[u8]) -> Option<String> {
         STARTED,
         "no code uses these files, and they count as used because a text starts them",
     );
+    let unbuilt = of_files(
+        UNBUILT,
+        "a manifest names a built file that no source gives, so it is not known what uses the files of its package, and an unused file or export there can pass",
+    );
     let notes: Vec<String> = old_note(name, &body)
         .into_iter()
+        .chain(unbuilt)
         .chain(started)
         .chain(written)
         .chain(changed)

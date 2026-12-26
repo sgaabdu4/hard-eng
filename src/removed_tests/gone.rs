@@ -176,7 +176,7 @@ fn bindings(
     clause: Node<'_>,
     is_gone: &dyn Fn(&str) -> bool,
     is_no_module: bool,
-    arrived: &Arrived,
+    moved_to: &dyn Fn(&str) -> Option<(String, String)>,
 ) -> Brought {
     let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default().to_owned();
     let (mut kept, mut lost, mut named) = (Vec::new(), Vec::new(), Vec::new());
@@ -199,8 +199,14 @@ fn bindings(
                     let name_there = text(name);
                     if !is_gone(&name_there) {
                         named.push(text(one));
-                    } else if let Some(module) = arrived.get(&name_there) {
-                        moved.push((text(one), module.clone()));
+                    } else if let Some((module, there)) = moved_to(&name_there) {
+                        let local = text(one.child_by_field_name("alias").unwrap_or(name));
+                        let spec = if there == name_there {
+                            text(one)
+                        } else {
+                            format!("{there} as {local}")
+                        };
+                        moved.push((spec, module));
                     } else {
                         lost.push(text(one.child_by_field_name("alias").unwrap_or(name)));
                     }
@@ -215,8 +221,13 @@ fn bindings(
     Brought { kept, lost, moved }
 }
 
-/// The one module that exports each name since the change.
-pub(super) type Arrived = BTreeMap<String, String>;
+#[derive(Default)]
+pub(super) struct Arrived {
+    /// The one module that exports each name since the change.
+    one: BTreeMap<String, String>,
+    /// A line that gave a name of a module another name and is gone: its file and that other name.
+    renamed: BTreeMap<(String, String), (String, String)>,
+}
 
 /// Each name that a module exports. With a module of the project and the name there when it only passes the name on.
 type Given = BTreeMap<String, Option<(String, String)>>;
@@ -276,7 +287,7 @@ fn given(
 }
 
 /// The names that a changed module exports and did not at the base, and those that it passed on at the base and no
-/// longer does. A name that leads to two modules leads nowhere, but an index and the module behind it are one.
+/// longer does, also under another name. A name that leads to two modules leads nowhere, but an index and the module behind it are one.
 pub(super) fn arrived<'f>(
     files: &Paths,
     changed: impl Iterator<Item = &'f str>,
@@ -285,15 +296,19 @@ pub(super) fn arrived<'f>(
 ) -> Arrived {
     let mut found: BTreeMap<String, Given> = BTreeMap::new();
     let mut passed = BTreeMap::new();
+    let mut renamed = BTreeMap::new();
     for file in changed.filter(|file| is_code(file)) {
         let names = |read: &dyn Fn(&str) -> Option<String>| given(files, read, file, &read(file)?);
         let old = names(before).unwrap_or_default();
         let new = names(now).unwrap_or_default();
         for (name, origin) in &old {
-            if let (false, Some((module, there))) = (new.contains_key(name), origin)
-                && name == there
-            {
-                passed.insert(name.clone(), module.clone());
+            if let (false, Some((module, there))) = (new.contains_key(name), origin) {
+                if name == there {
+                    passed.insert(name.clone(), module.clone());
+                } else {
+                    let line = (file.to_owned(), name.clone());
+                    renamed.insert(line, (module.clone(), there.clone()));
+                }
             }
         }
         for (name, origin) in new {
@@ -305,20 +320,23 @@ pub(super) fn arrived<'f>(
             }
         }
     }
-    let mut one: Arrived = found
+    let is_there = |module: &str, name: &str| {
+        now(module)
+            .and_then(|text| given(files, now, module, &text))
+            .is_some_and(|names| names.contains_key(name))
+    };
+    let mut one: BTreeMap<String, String> = found
         .into_iter()
         .filter_map(|(name, modules)| Some((name.clone(), first_of(files, now, &name, &modules)?)))
         .collect();
     for (name, module) in passed {
-        let is_there = now(&module)
-            .and_then(|text| given(files, now, &module, &text))
-            .is_some_and(|names| names.contains_key(&name));
-        if is_there {
+        if is_there(&module, &name) {
             one.entry(name).or_insert(module);
         }
     }
     one.remove("default");
-    one
+    renamed.retain(|_, (module, there)| is_there(module, there));
+    Arrived { one, renamed }
 }
 
 /// The module that the others take the name from, or the first one of those that pass on the same thing.
@@ -449,6 +467,8 @@ pub(super) fn without_gone_imports(
         return (source.to_owned(), gone);
     };
     let mut edits = Vec::new();
+    let mut with_lines = universe.clone();
+    with_lines.extend(arrived.renamed.keys().map(|(line, _)| line.clone()));
     let root = tree.root_node();
     let mut cursor = root.walk();
     for statement in root.named_children(&mut cursor) {
@@ -465,8 +485,19 @@ pub(super) fn without_gone_imports(
         let is_gone = |name: &str| {
             targets.is_empty() || exports.as_ref().is_some_and(|known| !known.contains(name))
         };
+        // The file with the gone line can be gone too.
+        let lines = meant(&with_lines, file, spec).unwrap_or_default();
+        let moved_to = |name: &str| {
+            let by_name = arrived.one.get(name);
+            let by_name = by_name.map(|module| (module.clone(), name.to_owned()));
+            by_name.or_else(|| {
+                let mut lines = lines.iter();
+                let line = |line: &String| (line.clone(), name.to_owned());
+                lines.find_map(|one| arrived.renamed.get(&line(one)).cloned())
+            })
+        };
         let brought = clause.map_or_else(Brought::default, |clause| {
-            bindings(source, clause, &is_gone, targets.is_empty(), arrived)
+            bindings(source, clause, &is_gone, targets.is_empty(), &moved_to)
         });
         let Brought { kept, lost, moved } = brought;
         if lost.is_empty() && moved.is_empty() && !targets.is_empty() {

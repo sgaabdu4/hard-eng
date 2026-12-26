@@ -20,7 +20,7 @@ rule:
           - inside: {kind: assignment, field: left}
           - inside: {kind: function_definition, field: name}
     - kind: string
-      regex: '(?i)\bjsonb\b|->>|#>>'
+      regex: '(?i)\bjsonb\b|->>|#>>|\bjsonb_path_(?:exists|match|query(?:_array|_first)?)\s*\(\s*[A-Za-z_][\w.]*\s*,'
       inside:
         any: [{kind: call}, {kind: assignment}, {kind: return_statement}]
         stopBy: end

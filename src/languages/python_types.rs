@@ -580,8 +580,9 @@ fn packages_in(path: &str, text: &str) -> Option<String> {
                     None => (line, ""),
                 };
                 let is_name = |one: char| one.is_ascii_alphanumeric() || "-_.".contains(one);
-                let is_words = rest.trim_start().starts_with(char::is_alphabetic);
-                Some(name.chars().all(is_name) && !is_words)
+                // A table of names and numbers is no list of packages either.
+                let is_text = rest.trim_start().starts_with(char::is_alphanumeric);
+                Some(name.chars().all(is_name) && !is_text)
             };
             let mut found = Vec::new();
             for line in lines {

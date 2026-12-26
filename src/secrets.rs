@@ -23,7 +23,7 @@ use zip::ZipArchive;
 
 const FOUND_EXIT: i32 = 200;
 /// The scanner whose rules `WINDOWS` names.
-const VERSION: &str = "2.23.0";
+const VERSION: &str = "2.25.0";
 const AUDIT: &str = "kingfisher.repository-audit.v1";
 const REPORT: &str = "report.sarif";
 const UNPACKED_BYTES: u64 = 1 << 26;
@@ -48,8 +48,18 @@ const RULES: &str = include_str!("secret-rules.yml");
 const RULES_FILE: &str = "rules.yml";
 /// The rule of the scanner for a password in an address.
 const ADDRESS: &str = "betterleaks.generic-credential-uri";
-const STRIPE: &str = "betterleaks.stripe-access-token";
-const OWN_STRIPE: &str = "hard-eng.stripe-key";
+/// An own rule, and the rules of the scanner that name the same key.
+const TWICE: [(&str, &[&str]); 2] = [
+    ("hard-eng.stripe-key", &["betterleaks.stripe-access-token"]),
+    (
+        "hard-eng.service-key",
+        &[
+            "betterleaks.supabase-project-api-key",
+            "betterleaks.artifactory-api-key",
+            "betterleaks.artifactory-reference-token",
+        ],
+    ),
+];
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
 const PASSWORD: &str = "hard-eng.password";
 const FIREBASE: &str = "betterleaks.gcp-api-key";
@@ -59,6 +69,7 @@ const PROGRAM_TEXT: [&str; 22] = [
     "mts", "php", "py", "rb", "rs", "swift", "ts", "tsx",
 ];
 const DATABASE: &str = "hard-eng.database-address";
+const SERVICE: &str = "hard-eng.service-address";
 const FLAGS: [&str; 12] = [
     "scan",
     "--no-validate",
@@ -535,10 +546,12 @@ fn places(
             let (file, is_before, lines) = place
                 .read(files)
                 .ok_or("the secret scanner names a file that it was not given")?;
+            // An old key that an own rule finds alone stays new for the rule that needs its address.
+            let is_own = TWICE.iter().any(|(own, _)| *own == finding.rule_id);
             let at = (
                 (&file.path, &file.commit),
                 lines,
-                place.physical_location.region.start_column,
+                (place.physical_location.region.start_column, is_own),
             );
             if is_before {
                 before.insert(at);
@@ -604,11 +617,15 @@ fn places(
             .push(span(place, copies));
         places.insert(key);
     }
-    // The own rule is for the made-up keys that the filters of the scanner drop.
+    // The own rules are for the keys that the filters of the scanner drop.
     let named: Vec<_> = places
         .iter()
-        .filter(|(_, _, rule)| rule == STRIPE)
-        .map(|(file, line, _)| (file.clone(), *line, OWN_STRIPE.to_owned()))
+        .flat_map(|(file, line, rule)| {
+            let same = TWICE
+                .iter()
+                .filter(|(_, theirs)| theirs.contains(&rule.as_str()));
+            same.map(|(own, _)| (file.clone(), *line, (*own).to_owned()))
+        })
         .collect();
     for place in &named {
         places.remove(place);
@@ -715,9 +732,15 @@ pub fn rules_hash() -> String {
 /// Enough for the first run on a machine, which compiles the rules.
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
-pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outcome {
+/// `tree` is the state that is judged. A file with other bytes stops the scan.
+pub fn scan(
+    scanner: &Path,
+    root: &Path,
+    (added, tree): (&Added, Option<&str>),
+    limit: Duration,
+) -> Outcome {
     scan_by(
-        root,
+        (root, tree),
         (added, &[]),
         || first_scan::rules(scanner, None, output),
         |folder, args| {
@@ -774,12 +797,12 @@ pub fn compile_rules(scanner: &Path, data: &Path) -> Result<(), String> {
 /// `first` gives the rules of the first scan. `start` starts the scanner in the folder with the
 /// arguments and gives its exit code. The second value is the number of copies that it read.
 pub(crate) fn scan_by(
-    root: &Path,
+    state: (&Path, Option<&str>),
     changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> (Outcome, usize, Texts) {
-    match scanned(root, changes, first, start) {
+    match scanned(state, changes, first, start) {
         Ok((places, count, texts)) => (outcome(places), count, texts),
         Err(why) => (Outcome::Invalid(why), 0, Texts::new()),
     }
@@ -787,14 +810,14 @@ pub(crate) fn scan_by(
 
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
 fn scanned(
-    root: &Path,
+    state: (&Path, Option<&str>),
     changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     mut start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> Result<(Places, usize, Texts), String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
-    let (files, own) = copy_changes(root, changes, temp.path())?;
+    let (files, own) = copy_changes(state, changes, temp.path())?;
     if files.is_empty() {
         return Ok((Places::new(), 0, Texts::new()));
     }
@@ -824,7 +847,7 @@ fn scanned(
     for (file, line, rule) in own {
         // The scanner names most of these addresses too, by a rule of its own.
         let is_named = places.iter().any(|one| one.0 == file && one.1 == line);
-        if rule != DATABASE || !is_named {
+        if ![DATABASE, SERVICE].contains(&rule.as_str()) || !is_named {
             places.insert((file, line, rule));
         }
     }
@@ -862,7 +885,7 @@ fn within(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> 
 /// do not have is new, also on a line that did not change. The second value names each file that is
 /// or holds a key store: it is encrypted, so its name is all that there is to find.
 fn copy_changes(
-    root: &Path,
+    (root, tree): (&Path, Option<&str>),
     (added, earlier): (&Added, &[Earlier]),
     folder: &Path,
 ) -> Result<(Vec<File>, Places), String> {
@@ -883,9 +906,19 @@ fn copy_changes(
     let mut files = Vec::new();
     let mut own = Places::new();
     let mut shared = UNPACKED_BYTES;
+    let held = tree.map(|tree| git::Held::of(root, tree)).transpose();
+    let held = held.map_err(|error| error.0)?;
     let now = changed.into_iter().map(|(path, lines)| {
         let content = fs::read(root.join(path))
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
+        // A file can change and come back before the end of the run, and only these bytes are scanned.
+        if let Some(held) = &held
+            && !held.is_same(path, &content).map_err(|error| error.0)?
+        {
+            return Err(format!(
+                "{path} changed while the secret check read it. Next step: run the check again"
+            ));
+        }
         Ok::<_, String>((path, None, content, lines, Arc::default()))
     });
     let earlier = earlier.iter().map(|one| {
@@ -923,7 +956,7 @@ fn copy_changes(
         let named = !packed && !has_packed_name(path);
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| unread(why.to_owned()))?;
-            here.extend(database_addresses(path, &text, lines.as_ref(), &sent));
+            here.extend(address_passwords(path, &text, lines.as_ref(), &sent));
             // Such a text is no secret, so it is not worth a new history.
             if commit.is_none() {
                 here.extend(private_texts(path, &text, lines.as_ref()));
@@ -971,7 +1004,7 @@ fn copy_changes(
                 });
             }
             if let Some(text) = without_zeros(&text) {
-                here.extend(database_addresses(path, &text, None, &sent));
+                here.extend(address_passwords(path, &text, None, &sent));
                 let copy = read_as_is(&text);
                 write(folder, &format!("n/{}", files.len()), &copy)?;
                 files.push(File {
@@ -1032,37 +1065,41 @@ fn name_lines(path: &str) -> String {
     lines.iter().flat_map(|line| [line, "\n"]).collect()
 }
 
-/// Kingfisher drops such an address when its own database code cannot read a parameter of it.
-fn database_addresses(
+/// Kingfisher drops such an address when its own database code cannot read a parameter of it, and
+/// one with a weak password on every host.
+fn address_passwords(
     path: &str,
     text: &[u8],
     changed: Option<&BTreeSet<u32>>,
     sent: &str,
 ) -> Places {
-    let is_new = |line: &str| {
+    let is_new = |line: &str, schemes: &[&str]| {
         let ends = |one: char| one.is_whitespace() || "\"'`".contains(one);
         let mut words = line
             .split(ends)
-            .filter(|word| address::opens_database(word));
-        address::opens_database(line)
+            .filter(|word| address::opens(word, schemes));
+        address::opens(line, schemes)
             && (words.clone().next().is_none() || words.any(|word| !holds(sent, word)))
+    };
+    let rules = |line: &[u8]| {
+        let line =
+            str::from_utf8(line).map_or_else(|_| line.escape_ascii().to_string(), str::to_owned);
+        let kinds = [
+            (DATABASE, &address::DATABASES[..]),
+            (SERVICE, &address::SERVICES),
+        ];
+        kinds.map(|(rule, schemes)| is_new(&line, schemes).then_some(rule))
     };
     (1..)
         .zip(text.split(|byte| *byte == b'\n'))
-        .filter(|(number, line)| {
-            changed.is_none_or(|changed| changed.contains(number))
-                && is_new(
-                    &str::from_utf8(line)
-                        .map_or_else(|_| line.escape_ascii().to_string(), str::to_owned),
-                )
+        .filter(|(number, _)| changed.is_none_or(|changed| changed.contains(number)))
+        .flat_map(|(number, line)| {
+            rules(line)
+                .into_iter()
+                .flatten()
+                .map(move |rule| (number, rule))
         })
-        .map(|(number, _)| {
-            (
-                path.to_owned(),
-                changed.map(|_| number),
-                DATABASE.to_owned(),
-            )
-        })
+        .map(|(number, rule)| (path.to_owned(), changed.map(|_| number), rule.to_owned()))
         .collect()
 }
 

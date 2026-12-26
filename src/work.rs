@@ -20,7 +20,7 @@ use std::sync::{OnceLock, PoisonError};
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
-const MANIFEST: &str = "package.json";
+pub(crate) const MANIFEST: &str = "package.json";
 pub const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 pub const TOOL_ENV: [(&str, &str); 3] = [
     ("DO_NOT_TRACK", "1"),
@@ -230,6 +230,67 @@ impl Loaded {
         self.changes.is_empty() && self.passed.is_empty()
     }
 
+    /// The files that are as in the base on the disk, while HEAD or the staged state holds another text, which a push or the next commit sends.
+    pub(crate) fn unheld(&self) -> Option<String> {
+        let is_changed = |path: &str| self.changes.iter().any(|change| change.path == path);
+        let is_other = |one: &&git::Passed| {
+            let here = git::read_project_file(&self.root, &one.path);
+            one.commit == git::STAGED
+                || git::file_at(&self.root, "HEAD", &one.path).is_ok_and(|text| text != here)
+        };
+        let files: BTreeSet<&str> = self
+            .passed
+            .iter()
+            .filter(|one| !is_changed(&one.path))
+            .filter(is_other)
+            .map(|one| one.path.as_str())
+            .collect();
+        let shown = unjudged::places("", &files.into_iter().collect::<Vec<_>>())?;
+        Some(format!(
+            "{}{}: HEAD or what is staged holds another text than the file on the disk, {}. Next step: commit the file, or bring its text back",
+            unjudged::START,
+            unjudged::NO_JOB,
+            shown.replacen("  ", " ", 1)
+        ))
+    }
+
+    /// The files that a changed script imports and that Git ignores. The jobs here find them on the disk, and a clone does not have them.
+    fn uncommittable(&self) -> Option<String> {
+        let mut open: Vec<(&str, String)> = Vec::new();
+        for change in &self.changes {
+            let path = change.path.as_str();
+            if change.deleted || !crate::tsc::is_source(path) || has_modules_folder(path) {
+                continue;
+            }
+            let text = self.text(path).unwrap_or_default();
+            for (_, spec) in graph::quoted(&text) {
+                let is_relative = spec.starts_with("./") || spec.starts_with("../");
+                let is_open = |found: BTreeSet<String>| found.is_empty();
+                if is_relative && graph::relative(&self.listed, path, spec).is_some_and(is_open) {
+                    open.push((path, spec.to_owned()));
+                }
+            }
+        }
+        if open.is_empty() {
+            return None;
+        }
+        let ignored = git::ignored_files(&self.root).ok()?.into_iter().collect();
+        let found: BTreeSet<String> = open
+            .iter()
+            .filter_map(|(path, spec)| graph::relative(&ignored, path, spec))
+            .flatten()
+            .collect();
+        let shown = unjudged::places(
+            "ignored",
+            &found.iter().map(String::as_str).collect::<Vec<_>>(),
+        )?;
+        Some(format!(
+            "{}{}: a changed file imports what Git ignores, {shown}. A clone does not have it, unless a step of the project makes it",
+            unjudged::START,
+            unjudged::NO_JOB
+        ))
+    }
+
     pub(crate) fn text(&self, file: &str) -> Option<String> {
         git::read_project_file(&self.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
     }
@@ -313,6 +374,9 @@ impl Loaded {
             &languages::untested(self),
             &crate::apple::judged(self),
         ));
+        lines.extend(self.unheld());
+        lines.extend(crate::weaker::lines(self));
+        lines.extend(self.uncommittable());
         lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());
         lines.extend(self.dart.unjudged(&self.changes));

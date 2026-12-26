@@ -15,7 +15,7 @@ rule:
               field: property
               regex: '^jsonb$'
     - kind: string
-      regex: &read '(?i)\bjsonb\b|->>|#>>'
+      regex: &read '(?i)\bjsonb\b|->>|#>>|\bjsonb_path_(?:exists|match|query(?:_array|_first)?)\s*\(\s*[A-Za-z_][\w.]*\s*,'
       not:
         inside:
           kind: pair

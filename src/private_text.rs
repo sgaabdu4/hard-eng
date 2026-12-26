@@ -302,6 +302,28 @@ fn plain(name: &str) -> String {
         .to_owned()
 }
 
+/// What stands behind the last dot in the name of a container file for one stage or one part of the project.
+const STAGES: [&str; 18] = [
+    "api",
+    "base",
+    "build",
+    "ci",
+    "debug",
+    "dev",
+    "development",
+    "local",
+    "prod",
+    "production",
+    "release",
+    "runtime",
+    "stage",
+    "staging",
+    "test",
+    "testing",
+    "web",
+    "worker",
+];
+
 /// A container file or a CI file names the folders of the machine that it makes or gets.
 pub(crate) fn makes_a_machine(path: &str) -> bool {
     let path = path.to_lowercase();
@@ -310,10 +332,13 @@ pub(crate) fn makes_a_machine(path: &str) -> bool {
     let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
     let is_text = name.ends_with(".md") || name.ends_with(".txt");
     let is_named = |start: &str| name == start || name.starts_with(&format!("{start}."));
-    // `Dockerfile-dev`, and no `dockerfile-parser.ts`.
+    // `Dockerfile-dev` and `Dockerfile-web.prod`, and no `dockerfile-parser` with the ending of a program.
     let is_kind = |start: &str| {
         let rest = name.strip_prefix(start);
-        rest.is_some_and(|rest| rest.starts_with(['-', '_']) && !rest.contains('.'))
+        rest.is_some_and(|rest| {
+            let is_stage = |(_, end): (&str, &str)| STAGES.contains(&end);
+            rest.starts_with(['-', '_']) && rest.rsplit_once('.').is_none_or(is_stage)
+        })
     };
     let is_file = |start: &str| is_named(start) || is_kind(start);
     let is_container = is_file("dockerfile") || is_file("containerfile");
@@ -399,7 +424,7 @@ fn is_drive(front: &str) -> bool {
         .is_some_and(|front| !front.ends_with(|one: char| one.is_alphanumeric()))
 }
 
-fn names_a_session(line: &str) -> bool {
+pub(crate) fn names_a_session(line: &str) -> bool {
     SESSIONS.iter().any(|start| {
         line.match_indices(start).any(|(at, _)| {
             let front = line.get(..at).unwrap_or_default();

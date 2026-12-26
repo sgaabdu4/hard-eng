@@ -3,7 +3,7 @@
 use crate::check::{self, Compiler, NO_SETTINGS, Package, UNLISTED};
 use crate::setup::{Change, in_object};
 use crate::work::{CheckError, TempFolder, io};
-use crate::{covered, git, graph, tsc};
+use crate::{by_tool, covered, git, graph, tsc};
 use jsonc_parser::cst::{CstInputValue, CstObject};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -117,6 +117,9 @@ fn into_settings(
     let mut wanted: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
     let mut unsure = Vec::new();
     for file in &package.left {
+        if by_tool::is_made_types(compiler.root(), file) {
+            continue;
+        }
         match target(package, &own, file) {
             Some(settings) => wanted.entry(settings).or_default().push(file),
             None => unsure.push(file.clone()),

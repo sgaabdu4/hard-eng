@@ -28,6 +28,8 @@ pub struct Config {
     pub repo: String,
     pub pulls: Vec<u64>,
     pub root: PathBuf,
+    /// Only the join, before the pull requests are approved.
+    pub is_early: bool,
 }
 
 /// The lines of an answer, or every reason why there is none.
@@ -66,7 +68,11 @@ pub fn run(
             .map(|one| config.fault(*one))
             .collect::<Vec<_>>()
     })?;
-    let checks = Checks::new(&root, bun).map_err(|why| vec![why])?;
+    let checks = if config.is_early {
+        None
+    } else {
+        Some(Checks::new(&root, bun).map_err(|why| vec![why])?)
+    };
     Judging {
         config,
         batch,
@@ -88,12 +94,10 @@ fn approved(config: &Config, reader: &Host, host: &WriteHost) -> Result<Approved
     for number in &config.pulls {
         let name = format!("pull request {number}");
         let Ok(found) = host.pull(repo, *number) else {
-            told.push(format!(
-                "{name}: unread: the host does not give it in a form that the program knows. Next step: check the number and that GITHUB_TOKEN has the right pull-requests: read, then run the command again."
-            ));
+            told.push(unread(&name));
             continue;
         };
-        if found.draft {
+        if found.draft && !config.is_early {
             told.push(format!(
                 "{name}: draft: it is a draft. Next step: mark it as ready for review, or leave it out."
             ));
@@ -103,6 +107,16 @@ fn approved(config: &Config, reader: &Host, host: &WriteHost) -> Result<Approved
             told.push(format!(
                 "{name}: other-base-branch: it does not have the base branch of pull request {first}. Next step: leave it out, and run one batch for each base branch."
             ));
+        }
+        if config.is_early {
+            match reader.pull(repo, *number) {
+                Ok(pull) if pull.state == "open" => heads.push((number.to_string(), pull.head.sha)),
+                Ok(_) => told.push(format!(
+                    "{name}: not-open: it is closed or merged. Next step: leave it out."
+                )),
+                Err(_) => told.push(unread(&name)),
+            }
+            continue;
         }
         let asked = decide::Config {
             repo: repo.clone(),
@@ -138,6 +152,12 @@ fn approved(config: &Config, reader: &Host, host: &WriteHost) -> Result<Approved
         Some((_, branch)) if told.is_empty() => Ok(Approved { branch, heads }),
         _ => Err(told),
     }
+}
+
+fn unread(name: &str) -> String {
+    format!(
+        "{name}: unread: the host does not give it in a form that the program knows. Next step: check the number and that GITHUB_TOKEN has the right pull-requests: read, then run the command again."
+    )
 }
 
 impl Config {
@@ -209,19 +229,23 @@ fn unknown(refusal: &Refusal) -> String {
 struct Judging<'a> {
     config: &'a Config,
     batch: Batch,
-    checks: Checks<'a>,
+    /// `None` for an early join, which the host judges.
+    checks: Option<Checks<'a>>,
     without_tests: BTreeSet<String>,
 }
 
 impl Judging<'_> {
     fn answer(mut self) -> Told {
         let told = self.decided();
+        let Some(runs) = &self.checks else {
+            return told;
+        };
         let checks = &self.batch.facts().checks;
         let has_failed = |one: &Checked| matches!(one, Checked::Failed { .. });
         let note = checks
             .values()
             .any(has_failed)
-            .then(|| ignored_files(self.checks.root))
+            .then(|| ignored_files(runs.root))
             .flatten();
         let with_note = |mut lines: Vec<String>| {
             lines.extend(note.clone());
@@ -313,7 +337,11 @@ impl Judging<'_> {
     }
 
     fn judged(&mut self, tree: &str) -> Result<Checked, Vec<String>> {
-        let seen = self.checks.run(tree).map_err(|why| vec![why])?;
+        let Some(checks) = &mut self.checks else {
+            self.batch.checked(tree, Checked::Passed);
+            return Ok(Checked::Passed);
+        };
+        let seen = checks.run(tree).map_err(|why| vec![why])?;
         if seen.without_tests {
             self.without_tests.insert(tree.to_owned());
         }
@@ -331,15 +359,25 @@ impl Judging<'_> {
             .map(|one| format!(" -p {}", one.head))
             .collect();
         let mut lines: Vec<String> = aside.iter().map(set_aside).collect();
+        let make = format!(
+            "Next step: run git commit-tree {tree} -p {base}{parents} -m 'Join pull requests {names}' in this repository. It prints a commit. Push it with git push <remote> <commit>:refs/heads/<new branch>, open one pull request for that branch, and let its checks run"
+        );
+        if self.checks.is_none() {
+            lines.push(format!(
+                "joined: pull requests {names}. Git joins them with no conflict in the tree {tree} on the base commit {base}. Nothing in it is checked or approved yet."
+            ));
+            lines.push(format!(
+                "{make} while each of them is still reviewed. After a push to one of them, or when one is taken out, run this command again. When a check of the joined one fails, hard-eng batch without --early names the pull request that breaks it, once all of them are approved."
+            ));
+            return lines;
+        }
         lines.push(format!(
             "stays: pull requests {names}. js-test and js-types over every package pass in their joined tree {tree} on the base commit {base}."
         ));
         if self.without_tests.contains(tree) {
             lines.push("no-test: no package of the joined tree has a test file, so js-test ran no test and only js-types judged the tree.".to_owned());
         }
-        lines.push(format!(
-            "Next step: run git commit-tree {tree} -p {base}{parents} -m 'Join pull requests {names}' in this repository. It prints a commit. Push it with git push <remote> <commit>:refs/heads/<new branch>, open one pull request for that branch, and let its checks run."
-        ));
+        lines.push(format!("{make}."));
         lines
     }
 }
@@ -498,9 +536,16 @@ fn result_of(folder: &Path, job: &str) -> Option<Outcome> {
 }
 
 fn parse(words: &[&str]) -> Result<Config, String> {
-    let (mut repo, mut root, mut pulls) = (None, None, Vec::new());
+    let (mut repo, mut root, mut pulls, mut is_early) = (None, None, Vec::new(), false);
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
+        if *flag == "--early" {
+            if is_early {
+                return Err("--early is given twice".into());
+            }
+            is_early = true;
+            continue;
+        }
         let value = cli::value_of(&mut rest).ok_or_else(|| format!("{flag} has no value"))?;
         let slot = match *flag {
             "--repo" => &mut repo,
@@ -531,6 +576,7 @@ fn parse(words: &[&str]) -> Result<Config, String> {
         repo: repo.to_owned(),
         pulls,
         root: PathBuf::from(root.unwrap_or(".")),
+        is_early,
     })
 }
 

@@ -1,4 +1,4 @@
-//! The commits that the texts of a criteria file name.
+//! The commits that a criteria file or the text of a request names.
 
 use crate::git;
 use crate::project::{FILE, named_base};
@@ -19,10 +19,7 @@ pub(crate) struct Named {
 /// the change did not write it.
 pub(crate) fn read(root: &Path, base: &str, head: &str, file: &str, text: &str) -> Named {
     let mut named = Named::default();
-    let known: Vec<(String, String)> = names(text)
-        .into_iter()
-        .filter_map(|name| Some((commit_of(root, &name)?, name)))
-        .collect();
+    let known = known(root, names(text));
     if known.is_empty() {
         return named;
     }
@@ -78,12 +75,25 @@ fn holds(root: &Path, tip: &str, commit: &str) -> bool {
     git::merge_base(root, commit, tip).is_ok_and(|shared| shared == commit)
 }
 
-/// The commit whose ID starts with `name`. A branch or a tag of this name is none.
-fn commit_of(root: &Path, name: &str) -> Option<String> {
-    let commit = git::resolve(root, name).ok()?;
-    commit
-        .starts_with(&name.to_ascii_lowercase())
-        .then_some(commit)
+/// The names that a commit of this clone starts with, each behind that commit. A branch or a tag of this name is none.
+fn known(root: &Path, names: BTreeSet<String>) -> Vec<(String, String)> {
+    let asked: Vec<&str> = names.iter().map(String::as_str).collect();
+    let commits = git::commits_named(root, &asked).unwrap_or_default();
+    let found = commits.into_iter().zip(names);
+    found
+        .filter_map(|(commit, name)| Some((commit?, name)))
+        .filter(|(commit, name)| commit.starts_with(&name.to_ascii_lowercase()))
+        .collect()
+}
+
+/// The names in a text whose commit this clone knows, and no branch, no tag and no HEAD reaches it.
+pub(crate) fn unheld(root: &Path, text: &str) -> BTreeSet<String> {
+    let known = known(root, ids(text).collect());
+    let commits: Vec<&str> = known.iter().map(|(commit, _)| commit.as_str()).collect();
+    let lost = git::unreached(root, &commits, &["--all"]).unwrap_or_default();
+    let is_lost = |(commit, _): &&(String, String)| lost.contains(&commit.as_str());
+    let named = known.iter().filter(is_lost);
+    named.map(|(_, name)| name.clone()).collect()
 }
 
 fn names(text: &str) -> BTreeSet<String> {
@@ -91,16 +101,18 @@ fn names(text: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     while let Some(value) = values.pop() {
         match value {
-            Value::String(text) => {
-                let words = text.split(|c: char| !c.is_ascii_alphanumeric());
-                found.extend(words.filter(|word| is_name(word)).map(str::to_owned));
-            }
+            Value::String(text) => found.extend(ids(&text)),
             Value::Array(more) => values.extend(more),
             Value::Object(more) => values.extend(more.into_iter().map(|(_, one)| one)),
             _ => {}
         }
     }
     found
+}
+
+fn ids(text: &str) -> impl Iterator<Item = String> {
+    let words = text.split(|c: char| !c.is_ascii_alphanumeric());
+    words.filter(|word| is_name(word)).map(str::to_owned)
 }
 
 /// At least the seven digits that Git shows, with a letter: a plain number is a count or a date.

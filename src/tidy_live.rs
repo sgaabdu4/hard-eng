@@ -1,6 +1,7 @@
 //! Who uses a worktree now.
 use crate::plain::one_line;
 use crate::private::parts;
+use crate::tidy_lsof;
 use crate::tidy_work::{Why, unread, why};
 use std::fs::{self, File, TryLockError};
 use std::path::Path;
@@ -54,6 +55,16 @@ fn process_in(tree: &Path) -> Result<Option<String>, Why> {
             "remove it with `git worktree remove` when no program works in it",
         )
     };
+    if cfg!(target_os = "macos") {
+        return tidy_lsof::process_in(tidy_lsof::ON_A_MAC, tree).map_err(|problem| {
+            why(
+                format!(
+                    "the processes of this machine are not known ({problem}), so it may be in use"
+                ),
+                "remove it with `git worktree remove` when no program works in it",
+            )
+        });
+    }
     if !cfg!(target_os = "linux") || fs::read_link("/proc/self/cwd").is_err() {
         return Err(unknown());
     }

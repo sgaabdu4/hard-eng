@@ -4,7 +4,7 @@ use ast_grep_language::SupportLang;
 use serde_json::Value;
 
 /// The top table with the comments in their order. YAML of one document with names that are text.
-pub(super) fn read(text: &str) -> Result<(Object, Vec<String>), String> {
+pub(crate) fn read(text: &str) -> Result<(Object, Vec<String>), String> {
     let unread = "cannot be read as YAML";
     let read: yaml_serde::Value = yaml_serde::from_str(text).map_err(|_| unread)?;
     let plain = plain(&read).ok_or("has a name or a tag that the program does not understand")?;

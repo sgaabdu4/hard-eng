@@ -318,7 +318,7 @@ fn plan<'a>(
         }
         let folder = match &held.from {
             From::Bun { folder, .. } => folder,
-            From::Host { .. } | From::Tool(_) => "",
+            From::Host { .. } | From::Tool(_) | From::Pub(_) => "",
         };
         let released = known.releases.get(&to).copied().flatten();
         let age = ages.whole(held);
@@ -369,7 +369,7 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
     )?;
     let done = match order.kind {
         Kind::Action => move_actions::run(&root, &steps)?,
-        Kind::Package | Kind::Tool => move_packages::run(&root, &steps)?,
+        Kind::Package | Kind::Tool | Kind::Dart => move_packages::run(&root, &steps)?,
     };
     let word = order.kind.word();
     if steps.is_empty() {

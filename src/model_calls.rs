@@ -1,6 +1,6 @@
+use crate::added_places::{children, language, lines};
 use crate::evals_run;
 use crate::git::{self, GitError};
-use crate::hidden_errors::{children, is_read, language, lines};
 use crate::model_values::{Values, is_function};
 use crate::rules;
 use ast_grep_language::{LanguageExt, SupportLang as Language};
@@ -129,7 +129,7 @@ struct Place {
 /// The questions of the brief with the added places that shape a call to a model, or an empty text without one.
 pub(crate) fn questions(root: &Path, top: &Path, from: &str, to: &str) -> Result<String, GitError> {
     let mut places = Vec::new();
-    for file in git::texts_between(top, from, to, is_read)? {
+    for file in git::texts_between(top, from, to, |path| language(path).is_some())? {
         let shapes = shapes(&file.path, &file.text);
         if shapes.is_empty() || rules::is_generated(&file.path, &file.text) {
             continue;

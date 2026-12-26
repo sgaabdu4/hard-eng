@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::tidy_cache;
 use crate::tidy_doubt::{self, INSTALLED};
 use crate::tidy_git;
 
@@ -132,7 +133,11 @@ impl Places<'_> {
             .ancestors()
             .find(|one| is_installed(one) && one.starts_with(folder));
         match installed {
-            Some(top) if top != name && name.parent() != Some(top) => {}
+            // Git lists each name of a folder that ignores itself, the folders in it too.
+            Some(top)
+                if top != name
+                    && !is_repository(name)
+                    && (name.parent() != Some(top) || self.tree.join(name).is_dir()) => {}
             _ => self.walk(name, found),
         }
     }
@@ -154,6 +159,11 @@ impl Places<'_> {
             found.push(name.to_owned());
             return;
         };
+        // A repository of its own can hold commits that are nowhere else.
+        if is_repository(name) || is_bare(&path) {
+            found.push(name.to_owned());
+            return;
+        }
         let is_symbols = name
             .extension()
             .is_some_and(|end| end.eq_ignore_ascii_case("dsym"));
@@ -163,12 +173,15 @@ impl Places<'_> {
                 return;
             };
             if is_installed(name) {
-                names.retain(|one| !self.tree.join(one).is_dir());
+                names.retain(|one| is_repository(one) || !self.tree.join(one).is_dir());
             }
             for inner in names {
                 self.walk(&inner, found);
             }
-        } else if !kind.is_symlink() && tidy_doubt::is_personal(name) {
+        } else if !kind.is_symlink()
+            && tidy_doubt::is_personal(name)
+            && !tidy_cache::is_proved(self.tree, name)
+        {
             self.keep(name, found);
         }
     }
@@ -228,6 +241,16 @@ fn inside(path: &Path, name: &Path) -> Option<Vec<PathBuf>> {
         .collect();
     names.sort();
     Some(names)
+}
+
+fn is_repository(name: &Path) -> bool {
+    name.file_name()
+        .is_some_and(|last| last.eq_ignore_ascii_case(".git"))
+}
+
+/// A repository with no working tree, whose folder can have any name.
+fn is_bare(path: &Path) -> bool {
+    path.join("HEAD").is_file() && path.join("objects").is_dir() && path.join("refs").is_dir()
 }
 
 fn is_installed(folder: &Path) -> bool {
