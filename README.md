@@ -10,7 +10,9 @@
 flowchart LR
   Y(["You say<br>what you want"]) --> A["An agent<br>writes the code"] --> H{{"<b>Hard Eng</b><br>checks it"}}
   H -- "wrong: what, where,<br>and the next step" --> A
-  H -- "every check passed" --> M(["Merged"])
+  H -- "every check passed" --> M(["Merged"]) ~~~ room["room for buttons"]
+  classDef room fill:none,stroke:none,color:transparent
+  class room room
   classDef a fill:#e7edf2,stroke:#4b6477,color:#14212b
   classDef h fill:#0f6478,stroke:#082f3a,color:#ffffff
   classDef m fill:#dcf1dd,stroke:#3f7d3a,color:#14330f
@@ -144,7 +146,9 @@ Each tool has a fixed version and a checksum, so each machine gets the same answ
 flowchart LR
   B["<b>plan, build</b><br>the agent"] --> C{{"<b>check</b><br>each turn"}}
   C --> V{{"<b>verify</b><br>the tests"}} --> R["<b>review</b><br>a second<br>agent"]
-  R --> G{{"<b>GitHub</b><br>checks<br>again"}} --> D{{"<b>decide</b><br>is all<br>proved?"}} --> M(["<b>merge</b>"])
+  R --> G{{"<b>GitHub</b><br>checks<br>again"}} --> D{{"<b>decide</b><br>is all<br>proved?"}} --> M(["<b>merge</b>"]) ~~~ room["buttons"]
+  classDef room fill:none,stroke:none,color:transparent
+  class room room
   C & V & D -. "faults" .-> B
   classDef a fill:#e7edf2,stroke:#4b6477,color:#14212b
   classDef h fill:#0f6478,stroke:#082f3a,color:#ffffff
@@ -196,7 +200,9 @@ flowchart LR
     W["check and verify<br>again"] --> Q[("Proofs of<br>GitHub's own run")]
   end
   L -- push --> W
-  Q --> D{{"decide,<br>then merge"}}
+  Q --> D{{"decide,<br>then merge"}} ~~~ room["buttons"]
+  classDef room fill:none,stroke:none,color:transparent
+  class room room
   classDef a fill:#e7edf2,stroke:#4b6477,color:#14212b
   classDef h fill:#0f6478,stroke:#082f3a,color:#ffffff
   class K,T,S,Q a
