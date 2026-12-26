@@ -37,7 +37,7 @@
       "proof": {
         "kind": "test",
         "file": "tests/setup.rs",
-        "test": "setup_changes_nothing_with_open_work_or_on_the_default_branch"
+        "test": "one_commit_formats_the_files_and_sets_the_types_so_that_a_first_change_passes"
       }
     },
     {
