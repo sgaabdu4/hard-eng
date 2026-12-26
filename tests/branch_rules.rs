@@ -696,8 +696,12 @@ fn the_work_base_is_develop_when_the_host_has_it_or_the_named_branch() -> Tested
     let alone = at.ask(&[])?;
     alone.passes();
     assert!(alone.has("judged: main (default branch)"), "{}", alone.out);
-    assert!(!alone.out.contains("develop"), "{}", alone.out);
-    at.ask(&["--base", "main"])?.passes();
+    // #1204
+    let note = "note: main: there is no branch develop, so work goes straight to main.";
+    assert!(alone.has(note), "{}", alone.out);
+    let named = at.ask(&["--base", "main"])?;
+    named.passes();
+    assert!(!named.out.contains("develop"), "{}", named.out);
     at.ask(&["--base", "trunk"])?
         .fails(&["check-not-required: main: the check \"release source\""]);
     for words in [

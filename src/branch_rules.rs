@@ -680,6 +680,12 @@ fn run(config: &Config, host: &Host) -> Result<Report, String> {
         0,
         format!("judged: {} (default branch){work}", shown(&default_branch)),
     );
+    if base.is_none() && config.base.is_none() && report.passed {
+        report.lines.push(format!(
+            "note: {0}: there is no branch develop, so work goes straight to {0}. If a push to it deploys to production or to a store, each merge is a release. Next step: make develop from {0}, let work go there, and release with a request from develop into {0}",
+            shown(&default_branch)
+        ));
+    }
     let jobs = [jobs::CHECK_HOST, jobs::VERIFY_HOST];
     let mut wanted = vec![(default_branch.as_str(), jobs.to_vec())];
     if let Some(base) = &base {
