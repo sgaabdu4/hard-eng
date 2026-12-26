@@ -660,6 +660,59 @@ fn an_app_with_unread_routes_owes_a_look_only_for_what_its_start_loads() -> Fine
 }
 
 #[test]
+fn an_index_page_that_does_not_start_the_whole_app_leaves_no_file_out() -> Fine {
+    let page = |script: &str| format!("<script src=\"{script}\"></script>\n");
+    for (dependencies, script, part) in [
+        (
+            r#"{"@11ty/eleventy":"3.0.0","vite":"8.0.0"}"#,
+            "/js/a.js",
+            "about.njk",
+        ),
+        (
+            r#"{"@angular/core":"21.0.0","vite":"8.0.0"}"#,
+            "/js/a.js",
+            "src/styles.css",
+        ),
+        (
+            r#"{"react-router":"8.0.0","vite":"8.0.0"}"#,
+            "/env.js",
+            "src/main.tsx",
+        ),
+        (
+            r#"{"react-router":"8.0.0","webpack":"6.0.0"}"#,
+            "/js/a.js",
+            "src/main.tsx",
+        ),
+        (
+            r#"{"react-router":"8.0.0","@react-router/dev":"8.0.0","vite":"8.0.0"}"#,
+            "/js/a.js",
+            "src/main.tsx",
+        ),
+        (
+            r#"{"vue-router":"5.0.0","vite":"8.0.0"}"#,
+            "/js/routes.js",
+            "src/pages/a.vue",
+        ),
+    ] {
+        let manifest = format!(r#"{{"name":"web","dependencies":{dependencies}}}"#);
+        let index = page(script);
+        let repo = Repo::new(&[
+            ("package.json", &manifest),
+            ("index.html", &index),
+            ("js/a.js", "window.a = 1;\n"),
+            (
+                "js/routes.js",
+                "import { routes } from 'vue-router/auto-routes';\nexport default routes;\n",
+            ),
+            ("public/env.js", "window.env = {};\n"),
+            (part, "export default 1;\n"),
+        ])?;
+        assert!(is_asked(&repo, "", part)?, "{dependencies} {part}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_app_with_no_known_start_owes_a_look_for_its_folder_and_what_that_imports() -> Fine {
     let repo = Repo::new(&[
         (
@@ -676,6 +729,11 @@ fn an_app_with_no_known_start_owes_a_look_for_its_folder_and_what_that_imports()
         ),
         ("apps/web/src/worker.ts", "export default 1;\n"),
         ("apps/web/e2e/first.spec.ts", "export default 1;\n"),
+        ("apps/web/src/words.po", "msgid \"a\"\n"),
+        ("apps/web/.eleventy.js", "export default 1;\n"),
+        ("apps/web/e2e/data.json", "{}\n"),
+        ("apps/web/e2e/help.ts", "export const help = 1;\n"),
+        ("apps/web/e2e/more.ts", "import './help';\n"),
         ("assets/mark.svg", "<svg />\n"),
         (
             "packages/shared/package.json",
@@ -691,12 +749,17 @@ fn an_app_with_no_known_start_owes_a_look_for_its_folder_and_what_that_imports()
         "functions/jobs/main.dart",
         "scripts/move.py",
         "apps/web/e2e/first.spec.ts",
+        "apps/web/e2e/data.json",
+        "apps/web/e2e/help.ts",
+        "apps/web/NOTES.md",
     ] {
         assert!(!is_asked(&repo, "apps/web", path)?, "{path}");
     }
     for path in [
         "apps/web/src/routes/index.tsx",
         "apps/web/src/worker.ts",
+        "apps/web/src/words.po",
+        "apps/web/.eleventy.js",
         "packages/shared/index.ts",
         "assets/mark.svg",
     ] {

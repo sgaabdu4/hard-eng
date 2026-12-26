@@ -1,7 +1,7 @@
 //! The files that no page and no server loads: tests with their helpers and the settings of their runner, and the notes of this program.
 //! A test beside a file proves nothing: a real part with a test has the same shape when its user cannot be seen.
 
-use super::{Paths, Read, SCRIPTS, Tree, has};
+use super::{Pages, Paths, Read, SCRIPTS, Tree, has};
 use crate::browser_helpers::lies_with_tests;
 use crate::git;
 use crate::graph::stem;
@@ -76,6 +76,22 @@ impl Tree<'_> {
         let mut apart = self.seen.apart.borrow_mut();
         apart.insert(file.to_owned(), answer);
         answer
+    }
+
+    /// The pages without the files that belong to the tests: scripts that only tests load, and data in their folders.
+    pub(super) fn without_tests(&self, pages: &Pages) -> Pages {
+        let is_part = |file: &&String| {
+            let is_data = !has(SCRIPTS, ending_of(file));
+            !self.is_apart(file) && !(is_data && lies_with_tests(file) == Some(true))
+        };
+        let entries = pages.entries.iter().map(|(route, files)| {
+            let files = files.iter().filter(is_part).cloned().collect();
+            (route.clone(), files)
+        });
+        Pages {
+            entries: entries.collect(),
+            wide: pages.wide.clone(),
+        }
     }
 
     fn only_tests(&self, file: &str) -> bool {
