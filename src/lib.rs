@@ -186,6 +186,7 @@ mod schema_step;
 pub mod screen;
 mod screen_apps;
 pub mod screen_browser;
+pub(crate) mod screen_drag;
 pub(crate) mod screen_flow;
 pub mod screen_frame;
 mod screen_job;
