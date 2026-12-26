@@ -62,6 +62,7 @@ struct Context<'a> {
     pin: String,
     changes: Vec<Change>,
     listed: BTreeSet<String>,
+    base_files: Vec<String>,
     lintable: Vec<String>,
     format: Split,
     pick: Pick,
@@ -135,6 +136,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         pin: pinned("bun")?,
         changes: loaded.changes,
         listed: loaded.listed,
+        base_files: loaded.base_files,
         lintable: asked.lintable,
         format: asked.format,
         pick: loaded.pick,
@@ -415,7 +417,7 @@ fn attempt(
         &loaded.base,
         &loaded.changes,
         |_| true,
-        |path| own_rules::is_ruled(&loaded.root, path),
+        |path| own_rules::keeps(&loaded.root, path),
     )?;
     let added = std::sync::Arc::new(added);
     let scope = crate::verify::scope(&loaded)?;
@@ -426,6 +428,7 @@ fn attempt(
         loaded.dart.has_source(&added),
         &loaded,
     );
+    let has_own_rules = expected.iter().any(|item| item.job == jobs::OWN_RULES);
     // A newer list only counts old faults, so a turn end does not wait for it.
     if !options.tools.is_turn_end
         && !expected.iter().any(|item| item.job == jobs::PACKAGES)
@@ -492,12 +495,13 @@ fn attempt(
     let own_key = |context: &Context<'_>, name: &str| {
         let disk = store.and(context.disk().as_ref().ok())?;
         let (tree, base) = (&context.tree, &context.base);
-        Some(diff_key(name, tree, base, (&diff_identity, &commits), disk))
+        let diff = (diff_identity.as_str(), commits.as_slice());
+        Some(diff_key(name, &context.root, tree, base, diff, disk))
     };
     // On a machine with no stored result no lookup is worth the wait for all installed files.
     let is_first = may_start_early && context.start();
     let own_rules_key = |context: &Context<'_>| {
-        own_rules::reads(&context.root, &context.changes)
+        has_own_rules
             .then(|| own_key(context, jobs::OWN_RULES))
             .flatten()
     };
@@ -594,9 +598,7 @@ fn attempt(
         jobs::OWN_RULES,
         jobs::TYPES,
     ] {
-        if name == jobs::OWN_RULES && !own_rules::reads(&context.root, &context.changes)
-            || name == jobs::TYPES && !has_types
-        {
+        if name == jobs::OWN_RULES && !has_own_rules || name == jobs::TYPES && !has_types {
             continue;
         }
         let saved = if is_first {
@@ -630,6 +632,8 @@ fn attempt(
                     base: &context.base,
                     tree: &context.tree,
                     changes: &context.changes,
+                    listed: &context.listed,
+                    base_files: &context.base_files,
                     added: &added,
                     reformatted: &context.reformatted,
                 })?;
@@ -746,7 +750,7 @@ fn attempt(
                     |disk| {
                         let (tree, base) = (&context.tree, &context.base);
                         let diff = (diff_identity.as_str(), commits.as_slice());
-                        key == diff_key(jobs::SECRETS, tree, base, diff, &disk)
+                        key == diff_key(jobs::SECRETS, &context.root, tree, base, diff, &disk)
                     },
                 )
             }
@@ -923,6 +927,7 @@ fn attempt(
         {
             job.inputs = diff_key(
                 job.name,
+                &context.root,
                 &context.tree,
                 &context.base,
                 (&diff_identity, &commits),
@@ -1904,7 +1909,14 @@ impl Owner<'_> {
             self.loaded.diff_identity.as_str(),
             self.loaded.passed.as_slice(),
         );
-        let key = diff_key(name, self.tree, self.base, diff, self.disk);
+        let key = diff_key(
+            name,
+            &self.loaded.root,
+            self.tree,
+            self.base,
+            diff,
+            self.disk,
+        );
         if name == jobs::PACKAGES {
             return crate::supply::packages_key(&key);
         }
@@ -1997,7 +2009,7 @@ pub(crate) fn prior(
         jobs::SWITCH_OFFS,
         owner.diff_job(jobs::SWITCH_OFFS),
     );
-    if own_rules::reads(&loaded.root, &loaded.changes) {
+    if own_rules::reads(&loaded.project()) {
         ledger.prior(stamp.dir, jobs::OWN_RULES, owner.diff_job(jobs::OWN_RULES));
     }
     if design::config(&loaded.root, &loaded.base, &loaded.changes)
@@ -2062,7 +2074,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     };
     let hash = bun_hash(bun);
     let mut jobs = BTreeMap::new();
-    let ruled = own_rules::reads(&loaded.root, &loaded.changes).then_some(jobs::OWN_RULES);
+    let ruled = own_rules::reads(&loaded.project()).then_some(jobs::OWN_RULES);
     let supply = owner.supply_jobs();
     let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
     let screens = screens.map(|_| jobs::DESIGN);
@@ -2088,16 +2100,20 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
 
 pub(crate) fn diff_key(
     job: &str,
+    root: &Path,
     tree: &str,
     base: &str,
     (diff, passed): (&str, &[git::Passed]),
     disk: &key::Disk,
 ) -> String {
+    // The rules for documents ask Git what it ignores, and this file of the clone is one answer.
+    let local = (job == jobs::OWN_RULES).then(|| git::local_ignores(root));
     let key = tools::sha256_hex(
         format!(
-            "{job} {} {tree} {base} {diff} {}",
+            "{job} {} {tree} {base} {diff} {} {}",
             env!("PROGRAM_BUILD"),
-            disk.digest()
+            disk.digest(),
+            local.unwrap_or_default()
         )
         .as_bytes(),
     );
