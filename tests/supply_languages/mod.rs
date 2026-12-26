@@ -140,11 +140,22 @@ fn a_link_to_a_lock_of_the_project_is_judged_as_that_lock_and_any_other_link_is_
     )?;
     has(&repo.run("check")?, true, &[]);
 
+    // A clean lock that becomes the link brings the fault to its place.
+    let link = repo.root.join("delete/requirements.txt");
+    fs::remove_file(&link)?;
+    write(&repo, "delete/requirements.txt", "paint==2.0.0\n")?;
+    commit(&mut repo)?;
+    fs::remove_file(&link)?;
+    symlink("../requirements.txt", &link)?;
+    has(&repo.run("check")?, false, &[found]);
+
     let outside = repo.xdg.join("outside.txt");
     fs::write(&outside, pinned)?;
     fs::write(repo.root.join("notes.txt"), pinned)?;
-    let link = repo.root.join("delete/requirements.txt");
+    write(&repo, ".gitignore", "node_modules\nhidden/\n")?;
+    write(&repo, "hidden/requirements.txt", "paint==2.0.0\n")?;
     for target in [
+        "../hidden/requirements.txt".as_ref(),
         outside.as_path(),
         "../notes.txt".as_ref(),
         "gone.txt".as_ref(),
