@@ -272,3 +272,31 @@ fn a_helper_of_the_tests_an_example_and_a_written_file_are_no_page() -> Fine {
     assert_eq!(ran.found(), wanted, "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn a_flutter_app_with_no_library_makes_one_frame_when_two_pages_draw_it() -> Fine {
+    let app = "packages/app-one/pubspec.yaml";
+    let needs = "name: app_one\ndependencies:\n  flutter:\n    sdk: flutter\n";
+    let repo = based("design-own-frames", &json!({}), &[(app, needs)])?;
+    put(
+        &repo,
+        "packages/app-one/lib/sale.dart",
+        &screen("Scaffold()"),
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    put(
+        &repo,
+        "packages/app-one/lib/bill.dart",
+        &screen("Scaffold()"),
+    )?;
+    let ran = check(&repo)?;
+    let both = ["bill", "sale"].map(|name| format!("packages/app-one/lib/{name}.dart:3 own-frame"));
+    assert_eq!(ran.found(), both, "{}", ran.said);
+    assert!(
+        ran.told().contains("Make one, such as AppScaffold"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}

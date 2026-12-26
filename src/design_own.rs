@@ -1,5 +1,6 @@
 //! A page uses the dialog and the frame that the library holds, and draws none itself.
 
+use crate::design_imports::Tree;
 use crate::design_parts::{self as parts, Lang, ending, grammar, line, nodes, parse, script, text};
 use crate::git::{self, Change};
 use crate::report::Location;
@@ -179,8 +180,10 @@ pub(crate) fn judge(
     changes: &[Change],
     library: &[String],
     owned: &Owned,
-    read: &dyn Fn(&str) -> Option<String>,
+    alone: &BTreeMap<String, String>,
+    tree: &Tree<'_>,
 ) -> Result<Vec<Location>, CheckError> {
+    let read = tree.read;
     let is_inside = |path: &str| {
         library.iter().any(|folder| {
             path.strip_prefix(folder.as_str())
@@ -189,30 +192,19 @@ pub(crate) fn judge(
     };
     let is_dart = |path: &str| ending(path) == "dart";
     let is_judged = |path: &str| {
-        let is_wanted = if is_dart(path) {
-            owned.dart_dialog.is_some() || owned.dart_frame.is_some()
-        } else {
-            owned.web_dialog.is_some()
-                && (matches!(ending(path), "tsx" | "jsx" | "js") || MARKUP.contains(&ending(path)))
-        };
-        is_wanted && !is_inside(path) && !parts::is_aside(path)
+        let is_wanted = is_dart(path)
+            || owned.web_dialog.is_some()
+                && (matches!(ending(path), "tsx" | "jsx" | "js") || MARKUP.contains(&ending(path)));
+        is_wanted && !alone.contains_key(path) && !is_inside(path) && !parts::is_aside(path)
     };
     let drawn = |path: &str, source: &str| -> [Vec<Drawn>; 2] {
         if !is_dart(path) {
             return [web_dialogs(path, source), Vec::new()];
         }
-        let calls = |part: &Option<String>, names: &[&str], constructors: &[&str]| {
-            let part = part.as_ref();
-            part.map_or(Vec::new(), |_| dart_calls(source, names, constructors))
-        };
-        [
-            calls(
-                &owned.dart_dialog,
-                &FLUTTER_DIALOGS,
-                &["adaptive", "fullscreen"],
-            ),
-            calls(&owned.dart_frame, &FLUTTER_FRAMES, &[]),
-        ]
+        let dialogs = owned.dart_dialog.as_ref().map_or(Vec::new(), |_| {
+            dart_calls(source, &FLUTTER_DIALOGS, &["adaptive", "fullscreen"])
+        });
+        [dialogs, dart_calls(source, &FLUTTER_FRAMES, &[])]
     };
     let judged = changes.iter().filter(|change| is_judged(&change.path));
     let judged: Vec<&Change> = judged.collect();
@@ -242,6 +234,18 @@ pub(crate) fn judge(
             *lost.entry((is_dart(path), kind)).or_default() += old.len().saturating_sub(left);
         }
     }
+    // One page alone shares its frame with nobody.
+    let has_frames = || {
+        let all = tree
+            .files
+            .iter()
+            .filter(|path| is_dart(path) && is_judged(path));
+        let framed = all.filter(|path| {
+            read(path).is_some_and(|text| !dart_calls(&text, &FLUTTER_FRAMES, &[]).is_empty())
+        });
+        framed.take(2).count() == 2
+    };
+    let mut is_shared = None;
     let mut found = Vec::new();
     for (path, kinds) in now {
         let parts = if is_dart(path) {
@@ -258,16 +262,23 @@ pub(crate) fn judge(
             for one in more(own, old.map_or(&[], Vec::as_slice)) {
                 if *moved > 0 {
                     *moved -= 1;
-                } else if let Some(part) = part {
-                    found.push(Location {
-                        file: path.to_owned(),
-                        line: Some(one.line),
-                        rule: Some(rule.to_owned()),
-                        message: Some(format!(
-                            "{what} outside the library. Use {part}, or give that part the kind that this page needs"
-                        )),
-                    });
+                    continue;
                 }
+                let message = match part {
+                    Some(part) => format!(
+                        "{what} outside the library. Use {part}, or give that part the kind that this page needs"
+                    ),
+                    None if *is_shared.get_or_insert_with(has_frames) => format!(
+                        "{what} outside the library, and the library holds none. Make one, such as AppScaffold, and use it on each page"
+                    ),
+                    None => continue,
+                };
+                found.push(Location {
+                    file: path.to_owned(),
+                    line: Some(one.line),
+                    rule: Some(rule.to_owned()),
+                    message: Some(message),
+                });
             }
         }
     }
