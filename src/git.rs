@@ -1,5 +1,6 @@
 use crate::booking::{self, Hashing};
 use crate::forms;
+use crate::index_times;
 use crate::private::PrivateFolder;
 use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
@@ -812,11 +813,37 @@ fn compared_entries(root: &Path, sides: &[&str]) -> Result<Vec<(Entry, String)>,
     let failed = |error: std::io::Error| GitError(format!("the index cannot be copied: {error}"));
     let folder = PrivateFolder::create(&temp_dir(), "hard-eng-index-").map_err(failed)?;
     let copy = folder.path().join("index");
-    let real = accepted(&trusted_git(root)?, root)?.index;
-    copy_index(&real, &copy).map_err(failed)?;
+    let known = accepted(&trusted_git(root)?, root)?;
+    fresh_index(&known.top, &known.index, &copy)?;
     command.env("GIT_INDEX_FILE", &copy);
     let args = [&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], sides, &["--"]].concat();
     parse_entries(split_nul(&finished(command, &args)?)?)
+}
+
+/// Like `copy_index`, but the copy knows the times that the files of `top` have now.
+///
+/// It keeps the time of the real index, so Git still reads each file that changed since then.
+fn fresh_index(top: &Path, real: &Path, copy: &Path) -> Result<(), GitError> {
+    let failed = |error: std::io::Error| GitError(format!("the index cannot be copied: {error}"));
+    let refresh = || {
+        let folder = PrivateFolder::create(&temp_dir(), "hard-eng-index-").ok()?;
+        let own = folder.path().join("index");
+        copy_index(real, &own).ok()?;
+        // Its exit code says that a file has other content, which is no fault here.
+        let args = ["update-index", "-q", "--refresh"];
+        git_output(top, &args, Some(&own)).ok()?;
+        fs::read(own).ok()
+    };
+    let taken = index_times::bytes(top, real, refresh)
+        .and_then(|bytes| fs::write(copy, bytes.as_slice()))
+        .and_then(|()| keep_index_time(real, copy));
+    match taken {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = fs::remove_file(copy);
+            Ok(())
+        }
+        taken => taken.map_err(failed),
+    }
 }
 
 /// A clone with no index gets no copy.
@@ -2227,6 +2254,60 @@ fn a_mark_that_comes_after_the_first_hash_is_refused() -> Result<(), Box<dyn std
 }
 
 #[test]
+fn files_with_only_a_new_status_time_are_read_once_and_each_edit_is_still_found()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (folder, hasher) = guard_test_repo()?;
+    let root = hasher.root.canonicalize()?;
+    let file = root.join("file");
+    // A second name keeps the place on the disk, so no later file can get it.
+    fs::hard_link(&file, folder.path().join("first"))?;
+    git(&root, &["add", "file"], None)?;
+    let real = root.join(".git/index");
+    // An index that is younger than its files, so Git trusts the times in it.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&real)?
+        .set_modified(later)?;
+    let unread = |name: &str| -> Result<Vec<u8>, GitError> {
+        let copy = folder.path().join(name);
+        fresh_index(&root, &real, &copy)?;
+        git(&root, &["diff-files", "--name-only"], Some(&copy))
+    };
+    assert_eq!(unread("same")?, b"");
+    // Another file on the disk with the same time, as in a folder that was copied or restored.
+    let time = fs::metadata(&file)?.modified()?;
+    let put = |text: &str| {
+        let made = folder.path().join("made");
+        fs::write(&made, text)?;
+        let opened = fs::OpenOptions::new().write(true).open(&made)?;
+        opened.set_modified(time)?;
+        fs::rename(&made, &file)
+    };
+    put("content")?;
+    let before = fs::read(&real)?;
+    let first = hasher.hash()?;
+    assert_eq!(git(&root, &["diff-files", "--name-only"], None)?, b"file\n");
+    assert_eq!(
+        unread("moved")?,
+        b"",
+        "each start of Git reads the file again"
+    );
+    assert!(fs::read(&real)? == before, "the index was written again");
+    assert_eq!(fs::metadata(&real)?.modified()?, later);
+    assert_eq!(hasher.hash()?, first);
+
+    // An edit with the size and the time of the known file.
+    put("CONTENT")?;
+    assert_eq!(unread("edited")?, b"file\n");
+    assert_ne!(hasher.hash()?, first);
+    // And a newly staged state is a new question.
+    git(&root, &["add", "file"], None)?;
+    assert_eq!(unread("staged")?, b"");
+    Ok(())
+}
+
+#[test]
 fn a_hash_retries_after_cleanup_replaces_its_guard() -> Result<(), Box<dyn std::error::Error>> {
     let (_folder, hasher) = guard_test_repo()?;
     let expected = TreeHasher::new(&hasher.root).hash()?;
@@ -2505,14 +2586,7 @@ impl TreeHasher {
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
         let copy = IndexCopy::acquire(self.index.clone(), create)?;
         let path = &copy.path;
-        match fs::copy(real, path) {
-            Ok(_) => keep_index_time(real, path)
-                .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let _ = fs::remove_file(path);
-            }
-            Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
-        }
+        fresh_index(top, real, path)?;
         let but = but_seen_work_folders(top)?;
         let all = ["add", "-A", "--", "."].into_iter();
         let all: Vec<&str> = all.chain(but.iter().map(String::as_str)).collect();
