@@ -40,7 +40,7 @@ program=
 session=$2; shift 5
 script=
 if [ "$1" = eval ]; then
-  case "$(cat)" in *'.ready()'*) script=ready ;; *'.late()'*) script=late ;; *'"visit"'*) script=visit ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+  case "$(cat)" in *'.ready()'*) script=ready ;; *'.ready(true)'*) script=step ;; *'.late()'*) script=late ;; *'"visit"'*) script=visit ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
@@ -109,7 +109,7 @@ case "$1 $2" in
         [ -e "$here/open" ] && open=1 || open=0
         echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"kept\":\"'"$n"'\"}"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
-      ready) echo '{"success":true,"data":{"result":"ready"}}'; exit ;;
+      ready|step) echo '{"success":true,"data":{"result":"ready"}}'; exit ;;
       late) echo '{"success":true,"data":{"result":"false"}}'; exit ;;
       visit) echo '{"success":true,"data":{"result":"{\\"kind\\":\\"visit\\",\\"status\\":200,\\"at\\":\\"\\",\\"headings\\":[],\\"password\\":false}"}}'; exit ;;
       flow) echo '{"success":true,"data":{"result":"{\\"found\\":[],\\"signs\\":{},\\"view\\":\\"\\",\\"waiting\\":0,\\"failures\\":0}"}}'; exit ;;
@@ -805,7 +805,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "network requests",
     ];
     let steps = [
-        "eval --stdin ready",
+        "eval --stdin step",
         "click menu",
         "wait --load load",
         "network requests",
@@ -827,7 +827,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "eval --stdin page",
         "eval --stdin page",
         "eval --stdin flow",
-        "eval --stdin ready",
+        "eval --stdin step",
         "click menu",
         "wait 100",
         "eval --stdin flow",
