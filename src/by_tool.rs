@@ -18,11 +18,21 @@ impl ByTool {
         base: &str,
         marked: BTreeSet<String>,
     ) -> Result<ByTool, GitError> {
+        ByTool::by(root, base, marked, tool_output::is_generated)
+    }
+
+    /// The same with another way to know the output of a tool.
+    pub(crate) fn by(
+        root: &Path,
+        base: &str,
+        marked: BTreeSet<String>,
+        is_generated: impl Fn(&str, &str) -> bool,
+    ) -> Result<ByTool, GitError> {
         let names = marked.iter().map(String::as_str).collect();
         let before = git::before(root, base, &names)?;
         let is_own = |file: &String| {
             before.get(file).is_some_and(|(path, text)| {
-                !tool_output::is_generated(path, text.as_deref().unwrap_or_default())
+                !is_generated(path, text.as_deref().unwrap_or_default())
             })
         };
         let (claimed, written) = marked.into_iter().partition(is_own);

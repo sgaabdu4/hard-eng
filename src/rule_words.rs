@@ -62,6 +62,22 @@ const RULES: &[(&str, &str)] = &[
         "two runs of this workflow are in the way of each other, so a test can read the deploy of another run. Give the whole workflow one `concurrency` group for all runs that deploy here, with `cancel-in-progress: false`",
     ),
     (
+        "agent-text-size",
+        "past this line the text is over its limit: 8,000 bytes, 36,000 for a further page of a skill. Cut what a check already says, or link a page",
+    ),
+    (
+        "doc-link",
+        "this link leads to no file or heading of the project. Name the right one, or remove the link",
+    ),
+    (
+        "doc-not-named",
+        "no other file names this page. Remove it if it only reports work that is done, or link it from the document that its readers open",
+    ),
+    (
+        "doc-removed-name",
+        "this line names a file, script, target or part of the code that is not there. Name the one that took its place, or remove the line",
+    ),
+    (
         "file-length",
         "the file is too long to be read whole. Split it, or mark it linguist-generated or linguist-vendored in .gitattributes if it is no own work",
     ),
@@ -216,6 +232,10 @@ const RULES: &[(&str, &str)] = &[
     (
         "workflow-secret-upload",
         "a failed run uploads files that can hold a secret. Upload only named report files",
+    ),
+    (
+        "skill-form",
+        "a skill needs a header that each host reads. Give it a YAML header with the name of its folder and a description of up to 1024 characters",
     ),
     (
         "starter-readme",
