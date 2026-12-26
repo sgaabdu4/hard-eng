@@ -730,6 +730,14 @@ impl Host {
         listed(&path, Some(runs.total_count), runs.workflow_runs, next)
     }
 
+    /// The newest runs that a clock started. The host starts these only on the default branch.
+    pub fn scheduled(&self, repo: &str) -> Result<Vec<Run>, HostError> {
+        let path =
+            format!("/repos/{repo}/actions/runs?event=schedule&status=completed&per_page={PAGE}");
+        let (runs, _): (Runs, Next) = self.page(&path)?;
+        Ok(runs.workflow_runs)
+    }
+
     pub fn jobs(&self, repo: &str, run: u64, attempt: u32) -> Result<Vec<Job>, HostError> {
         let path =
             format!("/repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page={PAGE}");
