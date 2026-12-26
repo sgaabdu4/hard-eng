@@ -183,8 +183,14 @@ fn what_the_base_breaks_in_safari_too_is_old() -> Fine {
         ("/date", page(DATE)),
         ("/packed", packed("e")),
         ("/lost", page(LOST)),
+        ("/two", page(DATE)),
     ];
+    let two = DATE.replace("</main>", "<p id=end></p></main>").replace(
+        "</script>",
+        "; end.textContent = String(day).slice(0, 15)</script>",
+    );
     let head = vec![
+        ("/two", page(&two)),
         ("/packed", packed("t")),
         (
             "/lost",
@@ -194,7 +200,11 @@ fn what_the_base_breaks_in_safari_too_is_old() -> Fine {
         ("/date", page(&changed)),
     ];
     let outcome = opened(base, head, &[])?;
-    assert_eq!(outcome.in_safari, Vec::<String>::new());
+    let lines = &outcome.in_safari;
+    assert!(
+        matches!(&lines[..], [line] if line.starts_with("/two") && line.ends_with("p:nth-child(3)")),
+        "{lines:?}"
+    );
     let told = outcome.told_lines();
     assert!(
         !told.iter().any(|line| line.contains("engine of Safari")),

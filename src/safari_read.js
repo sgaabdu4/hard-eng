@@ -1,6 +1,15 @@
 ((needs) => {
   const kept = window[Symbol.for("hard-eng")];
-  if (!kept || !document.body) return JSON.stringify({ isReady: false, errors: [], seen: [], broken: [], wide: 0, asked: [], hasBadDate: false });
+  if (!kept || !document.body)
+    return JSON.stringify({
+      isReady: false,
+      errors: [],
+      seen: [],
+      broken: [],
+      wide: 0,
+      asked: [],
+      hasBadDate: false,
+    });
   const UNDRAWN = "script, style, template, noscript, link, meta";
   // The words that a date or a number shows when the engine cannot read it.
   const BROKEN = /(^|[^\p{L}\p{N}])(Invalid Date|NaN)($|[^\p{L}\p{N}])/u;
@@ -12,7 +21,9 @@
       const way = `${start} > ${tag}:nth-child(${at + 1})`;
       if (element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) {
         kept.seen.add(way);
-        const own = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.data);
+        const own = [...element.childNodes]
+          .filter((node) => node.nodeType === Node.TEXT_NODE)
+          .map((node) => node.data);
         if (BROKEN.test(own.join(" "))) broken.push(way);
       }
       if (element.shadowRoot) walk(element.shadowRoot, way);
@@ -22,7 +33,9 @@
   walk(document.body, "body");
   const isThere = (selector) => {
     try {
-      return document.querySelector(selector)?.checkVisibility({ visibilityProperty: true }) ?? false;
+      return (
+        document.querySelector(selector)?.checkVisibility({ visibilityProperty: true }) ?? false
+      );
     } catch {
       // The tool of the other pass knows more ways to name an element.
       return true;
@@ -38,4 +51,4 @@
     asked: [...kept.asked],
     hasBadDate: kept.hasBadDate,
   });
-})(NEEDS)
+})(NEEDS);
