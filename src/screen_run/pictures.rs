@@ -146,7 +146,7 @@ pub(super) fn take(
             App::Base => &plan.base,
             App::Head => &plan.head,
         };
-        let browser = Browser::new(app, 0, tool, plan.browser.as_deref(), plan.is_data_kept)?;
+        let browser = Browser::new(app, 0, tool, plan)?;
         let mut pages = Vec::new();
         for (at, place) in changed.iter().enumerate() {
             let is_there = app == App::Head || base.looks.contains_key(place);

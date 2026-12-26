@@ -284,6 +284,8 @@ mod screen_jump;
 mod screen_layout;
 #[path = "../screen_menus.rs"]
 mod screen_menus;
+#[path = "../screen_net.rs"]
+mod screen_net;
 #[path = "../screen_owed.rs"]
 mod screen_owed;
 #[path = "../screen_page.rs"]

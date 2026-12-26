@@ -13,7 +13,7 @@ use crate::work::{KEPT_ENV, TOOL_ENV};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-const FORMAT: &str = "hard-eng-screen 7";
+const FORMAT: &str = "hard-eng-screen 8";
 
 /// Files of a screen check that only choose what is measured, judge what was, or take the pictures for a look.
 #[cfg(test)]
@@ -59,6 +59,8 @@ pub struct Sources {
     /// The digest of the folder of the browser, and of the name of the program in it.
     pub browser: String,
     pub program: String,
+    /// The hosts that a page may call beside this machine.
+    pub open: String,
 }
 
 /// The captures of earlier runs. The caller answers for each source: no part of this module can prove what an address serves.
@@ -120,6 +122,7 @@ struct Record {
     ways: BTreeMap<String, String>,
     shapes: BTreeMap<String, String>,
     may_ask_again: bool,
+    blocked: BTreeSet<String>,
     facts: CaptureFacts,
 }
 
@@ -144,6 +147,7 @@ impl KeptApp<'_> {
         line(&["app", self.app]);
         line(&["tool", &self.sources.tool]);
         line(&["browser", &self.sources.browser, &self.sources.program]);
+        line(&["open", &self.sources.open]);
         line(&["audit", AUDIT_TAGS]);
         for (name, source) in SOURCES {
             line(&["source", name, &sha256_hex(source.as_bytes())]);
@@ -209,6 +213,7 @@ impl KeptApp<'_> {
             ways: record.ways,
             shapes: record.shapes,
             may_ask_again: record.may_ask_again,
+            blocked: record.blocked,
         })
     }
 
@@ -222,6 +227,7 @@ impl KeptApp<'_> {
             ways: capture.ways.clone(),
             shapes: capture.shapes.clone(),
             may_ask_again: capture.may_ask_again,
+            blocked: capture.blocked.clone(),
             facts: capture.facts.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {
