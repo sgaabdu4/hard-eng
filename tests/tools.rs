@@ -275,6 +275,31 @@ fn a_second_install_starts_no_download() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// While this job downloads, another job on the machine installs the same tool.
+struct Slower<'a>(&'a Case);
+
+impl Fetch for Slower<'_> {
+    fn get(&self, url: &str) -> Result<Vec<u8>, ToolsError> {
+        let other = self.0;
+        install(&other.lock, "tool", PLATFORM, &other.data, &other.fetch)?;
+        fs::File::open(other.data.join("tools/tool/1.0.0/tool-bin"))
+            .and_then(|file| file.set_modified(std::time::UNIX_EPOCH))
+            .map_err(|error| ToolsError::Io(error.to_string()))?;
+        other.fetch.get(url)
+    }
+}
+
+#[test]
+fn a_slower_job_leaves_the_program_that_a_faster_job_already_runs() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-two-jobs")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &Slower(&case))?;
+    let kept = fs::metadata(&done.path)?.modified()?;
+    assert_eq!(kept, std::time::UNIX_EPOCH, "the program was replaced");
+    let names = entries(&case.data.join("tools/tool"))?;
+    assert_eq!(names, ["1.0.0"]);
+    Ok(())
+}
+
 #[test]
 fn a_changed_checksum_in_the_lock_replaces_the_old_install() -> Result<(), Box<dyn Error>> {
     let first = good_case("tools-replace")?;
