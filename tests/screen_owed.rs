@@ -593,6 +593,118 @@ fn a_framework_that_is_not_read_asks_for_every_page_by_name() -> Fine {
     Ok(())
 }
 
+/// Whether an edit owes a look at an app whose pages have no names.
+fn is_asked(repo: &Repo, app: &str, path: &str) -> Result<bool, Box<dyn Error>> {
+    repo.after(app, path, "export const other = 2;\n")?;
+    let owed = repo.owed(app)?;
+    assert!(owed.pages.is_empty() && owed.every.is_empty(), "{path}");
+    Ok(owed.all.is_some())
+}
+
+#[test]
+fn an_app_with_unread_routes_owes_a_look_only_for_what_its_start_loads() -> Fine {
+    let manifest = r#"{"name":"web","scripts":{"start":"bun server/main.ts"},"dependencies":{"react-router":"8.0.0","vite":"8.0.0"}}"#;
+    let repo = Repo::new(&[
+        ("package.json", manifest),
+        (
+            "index.html",
+            "<script type=\"module\" src=\"/src/main.tsx\"></script>\n",
+        ),
+        ("vite.config.ts", "export default {};\n"),
+        ("hard-eng.old.json", "{}\n"),
+        (
+            "src/main.tsx",
+            "import '../public/tokens.css';\nconst late = () => import('./late');\nexport default late;\n",
+        ),
+        (
+            "src/late.tsx",
+            "import { shape } from './shape';\nexport default shape;\n",
+        ),
+        ("src/shape.ts", "export const shape = 1;\n"),
+        ("src/late.test.tsx", "import './late';\n"),
+        ("public/tokens.css", "a { color: red; }\n"),
+        ("functions/lib/jobs.ts", "export const jobs = 1;\n"),
+        ("server/main.ts", "import './answer';\n"),
+        ("server/answer.ts", "export const answer = 1;\n"),
+    ])?;
+    for path in [
+        "functions/lib/jobs.ts",
+        "hard-eng.old.json",
+        "src/late.test.tsx",
+        "server/answer.ts",
+    ] {
+        assert!(!is_asked(&repo, "", path)?, "{path}");
+    }
+    for path in [
+        "src/main.tsx",
+        "src/late.tsx",
+        "src/shape.ts",
+        "vite.config.ts",
+        "public/tokens.css",
+        "index.html",
+    ] {
+        assert!(is_asked(&repo, "", path)?, "{path}");
+    }
+    repo.reset()?;
+    repo.write("server/answer.ts", "export const answer = 2;\n")?;
+    let served = repo.owed_below("", "", &["--start", "bun run start"])?;
+    assert!(served.all.is_some(), "the app itself runs it");
+    repo.reset()?;
+    repo.remove("src/shape.ts")?;
+    repo.write("src/late.tsx", "export default 1;\n")?;
+    assert!(repo.owed("")?.all.is_some());
+    repo.reset()?;
+    repo.remove("functions/lib/jobs.ts")?;
+    assert!(repo.owed("")?.all.is_none());
+    Ok(())
+}
+
+#[test]
+fn an_app_with_no_known_start_owes_a_look_for_its_folder_and_what_that_imports() -> Fine {
+    let repo = Repo::new(&[
+        (
+            "package.json",
+            r#"{"private":true,"workspaces":["apps/*","packages/*"]}"#,
+        ),
+        (
+            "apps/web/package.json",
+            r#"{"name":"web","dependencies":{"@tanstack/react-start":"1.0.0","shared":"workspace:*"}}"#,
+        ),
+        (
+            "apps/web/src/routes/index.tsx",
+            "import { box } from 'shared';\nimport '../../../../assets/mark.svg';\nexport default box;\n",
+        ),
+        ("apps/web/src/worker.ts", "export default 1;\n"),
+        ("apps/web/e2e/first.spec.ts", "export default 1;\n"),
+        ("assets/mark.svg", "<svg />\n"),
+        (
+            "packages/shared/package.json",
+            r#"{"name":"shared","main":"index.ts"}"#,
+        ),
+        ("packages/shared/index.ts", "export const box = 1;\n"),
+        ("functions/jobs/main.ts", "export default 1;\n"),
+        ("functions/jobs/main.dart", "void main() {}\n"),
+        ("scripts/move.py", "print(1)\n"),
+    ])?;
+    for path in [
+        "functions/jobs/main.ts",
+        "functions/jobs/main.dart",
+        "scripts/move.py",
+        "apps/web/e2e/first.spec.ts",
+    ] {
+        assert!(!is_asked(&repo, "apps/web", path)?, "{path}");
+    }
+    for path in [
+        "apps/web/src/routes/index.tsx",
+        "apps/web/src/worker.ts",
+        "packages/shared/index.ts",
+        "assets/mark.svg",
+    ] {
+        assert!(is_asked(&repo, "apps/web", path)?, "{path}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_part_of_a_workspace_package_owes_the_pages_that_import_it() -> Fine {
     const INDEX: (&str, &str) = ("src/index.ts", "export * from './button';\n");
