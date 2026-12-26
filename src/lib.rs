@@ -115,6 +115,7 @@ mod live_version;
 mod local_backend;
 mod look;
 mod lost_checks;
+mod machine_programs;
 mod made_images;
 pub mod merge;
 mod missing;

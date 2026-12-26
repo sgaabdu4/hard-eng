@@ -32,10 +32,15 @@ impl std::error::Error for GitError {}
 static GIT_ON_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
 
 fn locate_git() -> Option<PathBuf> {
+    on_path("git")
+}
+
+/// The file that a start of `name` finds.
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     std::env::split_paths(&path)
         .filter_map(|dir| dir.canonicalize().ok())
-        .map(|dir| dir.join("git"))
+        .map(|dir| dir.join(name))
         .find(|candidate| {
             fs::metadata(candidate).is_ok_and(|found| found.is_file() && is_executable(&found))
         })
