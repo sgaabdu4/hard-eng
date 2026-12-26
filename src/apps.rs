@@ -1,5 +1,6 @@
 use crate::apps_deploy::Deploy;
 use crate::booking::{self, Hashing, Program};
+use crate::cut_off;
 use crate::git::{self, TreeHasher};
 use crate::jobs;
 use crate::limits::{self, Meter};
@@ -308,6 +309,7 @@ impl Config {
     where
         W: FnMut() -> Result<Option<T>, CheckError>,
     {
+        cut_off::ready()?;
         let root = self.root.canonicalize().map_err(io)?;
         let base = git::compared(&root, &self.base)?.from;
         git::refuse_hidden(&root)?;
@@ -452,7 +454,7 @@ impl Config {
         let programs = [own].into_iter().chain(PROGRAMS.map(PathBuf::from));
         let path = std::env::join_paths(programs)
             .map_err(|error| CheckError(format!("the temporary folder: {error}")))?;
-        let mut command = work::tool_command(bun, &ground.dir);
+        let mut command = cut_off::command(bun, &ground.dir);
         command
             .env("PATH", path)
             .env("HOME", ground.folder.path().join("home"))
@@ -654,9 +656,9 @@ impl Config {
             })
             .collect();
         Ok(if shown.is_empty() {
-            " It wrote no output.".into()
+            format!("{} It wrote no output.", cut_off::note())
         } else {
-            format!(" Its last lines:{shown}")
+            format!("{} Its last lines:{shown}", cut_off::note())
         })
     }
 }
