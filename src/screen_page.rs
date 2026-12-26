@@ -498,10 +498,15 @@ pub(crate) fn names_script() -> String {
 fn page_script(targets: &str, is_listed: bool) -> String {
     // The targets hold text of the page, so they come last.
     PAGE_SCRIPT
-        .replace("LAYOUT", LAYOUT_SCRIPT.trim_end())
-        .replace("MORE_RULES", BOXES_SCRIPT.trim_end())
+        .replace("LAYOUT", &as_value(LAYOUT_SCRIPT))
+        .replace("MORE_RULES", &as_value(BOXES_SCRIPT))
         .replace("IS_LISTED", if is_listed { "true" } else { "false" })
         .replace("TARGETS", targets)
+}
+
+/// The formatter ends a file with a semicolon and takes brackets away that the file alone does not need.
+fn as_value(script: &str) -> String {
+    format!("({})", script.trim_end().trim_end_matches(';'))
 }
 
 fn check_of(rule: &str) -> Option<Check> {
