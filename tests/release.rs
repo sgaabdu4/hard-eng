@@ -1,5 +1,7 @@
+mod program_file;
 mod scratch;
 
+use program_file::program_file;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -36,12 +38,12 @@ impl World {
         let dir = scratch::scratch(name)?;
         let bin = dir.join("bin");
         fs::create_dir(&bin)?;
-        executable(&bin.join("curl"), CURL)?;
-        executable(
+        program_file(&bin.join("curl"), CURL)?;
+        program_file(
             &bin.join("uname"),
             "#!/bin/sh\n[ \"$1\" = -s ] && echo \"${SYSTEM:-Linux}\" || echo x86_64\n",
         )?;
-        executable(&dir.join("built"), PROGRAM)?;
+        program_file(&dir.join("built"), PROGRAM)?;
         let world = World { dir };
         let packed = world.run("pack.sh", &["built", "linux-x64", ADDRESS, "out"], &[])?;
         assert_eq!((packed.code, packed.err.as_str()), (Some(0), ""));
@@ -107,14 +109,8 @@ impl World {
 
     fn older(&self) -> Tested {
         fs::create_dir_all(self.dir.join("tools"))?;
-        executable(&self.installed(), "older")
+        program_file(&self.installed(), "older")
     }
-}
-
-fn executable(path: &Path, text: &str) -> Tested {
-    fs::write(path, text)?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-    Ok(())
 }
 
 #[test]
@@ -267,7 +263,7 @@ fn a_named_archive_is_checked_the_same_way_and_needs_no_download() -> Tested {
 fn packing_the_same_program_twice_gives_the_same_bytes() -> Tested {
     let world = World::new("release-same-bytes")?;
     let first = (fs::read(world.archive())?, fs::read(world.lock())?);
-    executable(&world.dir.join("again"), PROGRAM)?;
+    program_file(&world.dir.join("again"), PROGRAM)?;
     let ran = world.run("pack.sh", &["again", "linux-x64", ADDRESS, "out"], &[])?;
     assert_eq!(ran.code, Some(0));
     assert_eq!(first, (fs::read(world.archive())?, fs::read(world.lock())?));
@@ -278,7 +274,7 @@ fn packing_the_same_program_twice_gives_the_same_bytes() -> Tested {
 fn a_program_that_does_not_name_its_version_is_not_packed() -> Tested {
     let world = World::new("release-no-version")?;
     for said in ["hard-eng", "other 1.2.3", "hard-eng 1.2.3/../x"] {
-        executable(
+        program_file(
             &world.dir.join("odd"),
             &format!("#!/bin/sh\necho '{said}'\n"),
         )?;
@@ -312,7 +308,7 @@ fn a_lock_that_fetch_would_refuse_is_never_written() -> Tested {
         ("sha256sum", "the SHA-256 cannot be made"),
     ] {
         let stand_in = world.dir.join("bin").join(tool);
-        executable(&stand_in, "#!/bin/sh\nexit 0\n")?;
+        program_file(&stand_in, "#!/bin/sh\nexit 0\n")?;
         let ran = world.run("pack.sh", &["built", "linux-x64", ADDRESS, "bad-out"], &[])?;
         assert_eq!(ran.code, Some(1), "{tool}");
         assert!(ran.err.contains(reason), "{}", ran.err);
@@ -418,8 +414,8 @@ fn each_package_of_the_program_brings_its_license_text() -> Tested {
     let dir = scratch::scratch("release-licenses")?;
     let bin = dir.join("bin");
     fs::create_dir(&bin)?;
-    executable(&bin.join("cargo"), "#!/bin/sh\ncat packages.json\n")?;
-    executable(&bin.join("rustc"), "#!/bin/sh\necho rust\n")?;
+    program_file(&bin.join("cargo"), "#!/bin/sh\ncat packages.json\n")?;
+    program_file(&bin.join("rustc"), "#!/bin/sh\necho rust\n")?;
     let library = dir.join("rust/share/doc/rust");
     fs::create_dir_all(&library)?;
     let library = library.join("COPYRIGHT-library.html");

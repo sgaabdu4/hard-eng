@@ -4,6 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use super::program_file::program_file;
 use super::sealed::{SEALED, own_git};
 
 /// One test of this file in a new process. Of the variables of the machine, it has only the folders
@@ -95,19 +96,6 @@ impl Commits {
         }
         Ok(ids)
     }
-}
-
-/// Only a child has the file open for writing. Else a start in a parallel test can hold it open, and
-/// then the system does not start the program: "Text file busy".
-pub fn program_file(file: &Path, script: &str) -> Result<(), Box<dyn Error>> {
-    let write = "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"";
-    let made = Command::new("sh")
-        .args(["-c", write, "sh"])
-        .arg(file)
-        .arg(script)
-        .status()?;
-    assert!(made.success(), "{made}");
-    Ok(())
 }
 
 /// Runs one test of this file again in a child process and gives the Git commands that it started.
