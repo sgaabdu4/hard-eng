@@ -549,6 +549,7 @@ fn sources(letters: [&str; 5]) -> Sources {
         tool,
         browser,
         program,
+        open: String::new(),
     }
 }
 
