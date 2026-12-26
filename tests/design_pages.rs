@@ -415,6 +415,36 @@ fn the_document_around_all_pages_is_no_frame_of_a_page() -> Fine {
     Ok(())
 }
 
+#[test]
+fn an_error_boundary_around_all_pages_is_no_frame_of_a_page() -> Fine {
+    let boundary = "import { ErrorStep } from \"./error-step\";\nexport class PageGuard extends Component {\n  render() {\n    return this.state.bad ? <ErrorStep /> : this.props.children;\n  }\n}\n";
+    let error = "export function ErrorStep() {\n  return <main>It broke</main>;\n}\n";
+    let layout = |file: &str, name: &str| {
+        FRAMED
+            .replace("PageFrame", name)
+            .replace("page-frame", file)
+            .replace("<div>bill</div>", "{children}")
+            .replace("Page()", "Layout({ children })")
+            .replace("../../../../shared", "../../../shared")
+    };
+    let root = format!("{APP}/layout.tsx");
+    let guarded = layout("page-guard", "PageGuard");
+    let mut files = base_files();
+    files.push(("packages/shared/src/ui/templates/page-guard.tsx", boundary));
+    files.push(("packages/shared/src/ui/templates/error-step.tsx", error));
+    files.push((&root, &guarded));
+    let repo = based("design-guard", &folders(), &files)?;
+    let sale = page("sale");
+    put(&repo, &sale, DRAWN)?;
+    let ran = check(&repo)?;
+    let wanted = [format!("{sale} page-template")];
+    assert_eq!(ran.found(), wanted, "{}", ran.said);
+    put(&repo, &root, &layout("page-frame", "PageFrame"))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    Ok(())
+}
+
 /// #1201
 #[test]
 fn a_start_page_that_is_blank_until_its_script_runs_is_new_and_an_old_one_is_not() -> Fine {
