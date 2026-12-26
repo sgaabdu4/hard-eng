@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ws::{Repo, git, hard_eng, program, ready, repo, text};
 
+const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const WORKFLOW: &str = ".github/workflows/ci.yml";
 const REPO: &str = "owner/name";
 const RUN: u64 = 100;
@@ -1368,6 +1369,34 @@ fn a_record_of_a_verify_job_found_in_the_check_artifact_is_refused() -> Result<(
     refused(&answer, "no-record", Some("changed-lines-covered"));
     refused(&answer, "no-record", Some("test-rules"));
     assert_eq!(answer.err.matches("no-record").count(), 3, "{}", answer.err);
+    Ok(())
+}
+
+#[test]
+fn a_record_of_the_whole_run_is_no_second_record_and_no_replacement() -> Result<(), Box<dyn Error>>
+{
+    let case = case("decide-whole-records")?;
+    let mut own = Vec::new();
+    let mut whole = Vec::new();
+    for job in case.jobs.iter().filter(|job| host_of(job) == "check") {
+        let body = |base: &str| {
+            record(job, &case.tree, base, ci_writer(RUN, 1), Outcome::Success).to_json()
+        };
+        let name = format!("{}/{job}.json", case.tree);
+        whole.push((format!("whole/{name}"), body(EMPTY_TREE)?.into_bytes()));
+        own.push((name, body(&case.repo.base)?.into_bytes()));
+    }
+    let mut world = standard(&case)?;
+    world
+        .blobs
+        .insert(1000, zip_of(&[whole.clone(), own].concat())?);
+    let answer = ask(&case, &start(world)?, &[])?;
+    assert_eq!(answer.code, Some(0), "{}", answer.err);
+
+    let mut world = standard(&case)?;
+    world.blobs.insert(1000, zip_of(&whole)?);
+    let answer = ask(&case, &start(world)?, &[])?;
+    refused(&answer, "no-record", Some("js-lint"));
     Ok(())
 }
 

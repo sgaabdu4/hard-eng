@@ -111,6 +111,10 @@ fn writer(job: u64) -> Value {
 }
 
 fn archive(case: &Case, host: &str, writer: &Value) -> Result<Vec<u8>, Box<dyn Error>> {
+    zip_of(&records(case, host, writer, "hard-eng-records"))
+}
+
+fn records(case: &Case, host: &str, writer: &Value, folder: &str) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     for name in case.jobs.iter().filter(|name| host_of(name) == host) {
         let record = json!({
@@ -122,11 +126,11 @@ fn archive(case: &Case, host: &str, writer: &Value) -> Result<Vec<u8>, Box<dyn E
             "evidence": {"type": "tool_report", "path": "report"},
         });
         files.push((
-            format!("{}/{name}.json", case.tree),
+            format!("{folder}/{}/{name}.json", case.tree),
             record.to_string().into_bytes(),
         ));
     }
-    zip_of(&files)
+    files
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -246,6 +250,25 @@ fn a_subgroup_project_with_matching_records_is_allowed() -> Tested {
             assert_eq!(token.as_deref(), Some(TOKEN), "{call:?}");
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_record_of_the_whole_run_is_left_out_and_replaces_none() -> Tested {
+    let case = case("gitlab-whole-records")?;
+    let from = writer(CHECK_JOB);
+    let own = records(&case, "check", &from, "hard-eng-records");
+    let whole = records(&case, "check", &from, "hard-eng-records/whole");
+
+    let mut world = standard(&case)?;
+    world
+        .artifacts
+        .insert(CHECK_JOB, zip_of(&[own, whole.clone()].concat())?);
+    allows(&judged(&case, world)?);
+
+    let mut world = standard(&case)?;
+    world.artifacts.insert(CHECK_JOB, zip_of(&whole)?);
+    refused(&judged(&case, world)?, "no-record");
     Ok(())
 }
 
