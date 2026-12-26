@@ -17,6 +17,8 @@ pub(super) struct Write {
     pub(super) action: Action,
     /// `None` for a call that does not show its target.
     pub(super) ids: Option<Ids>,
+    /// The project names several tables, and this is one that the call can write.
+    pub(super) is_guess: bool,
 }
 
 pub(super) fn language(path: &str) -> Option<Language> {
@@ -114,9 +116,10 @@ fn target<'a>(
     (kind, method): (Kind, &str),
     names: &Seen<'_, 'a>,
 ) -> Option<Option<Ids>> {
-    // One row is named by three ids, and a call for many rows or a new file by fewer.
+    // One row and a new file need three arguments, and a call for many rows or an old file fewer.
     let least = match kind {
         Kind::Database if !method.ends_with('s') => 3,
+        Kind::Bucket if method == "createFile" => 3,
         _ => 2,
     };
     let (slots, needed): (&[&[&str]], usize) = match kind {
@@ -169,7 +172,10 @@ fn target<'a>(
     let has_key = named
         .iter()
         .any(|(name, _)| targets.clone().any(|keys| keys.contains(&name.as_str())));
-    if has_key || object.is_none() && positional.len() >= least {
+    // Python can give the first ids by place and the rest by name.
+    let is_mixed = object.is_none() && positional.len() >= needed;
+    let given = positional.len() + if is_mixed { named.len() } else { 0 };
+    if has_key || object.is_none() && given >= least {
         let ids = slots.iter().enumerate().map(|(at, keys)| {
             let by_name = named.iter().find(|(name, _)| keys.contains(&name.as_str()));
             let found = by_name.map(|(_, value)| value).or(positional.get(at));
@@ -204,6 +210,7 @@ fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> Option<Writ
         kind,
         action,
         ids: target(arguments, (kind, &sdk), names)?,
+        is_guess: false,
     })
 }
 

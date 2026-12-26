@@ -87,8 +87,6 @@ pub(crate) struct Found {
     event: String,
     #[serde(skip)]
     target: Option<Ids>,
-    #[serde(skip)]
-    folder: String,
 }
 
 #[derive(Default)]
@@ -257,7 +255,9 @@ fn told(writes: Vec<code::Write>, function: &Function) -> Vec<code::Write> {
             all.push(write);
             continue;
         }
+        let is_guess = named.len() > 1;
         all.extend(named.into_iter().map(|ids| code::Write {
+            is_guess,
             file: write.file.clone(),
             line: write.line,
             method: write.method.clone(),
@@ -307,10 +307,11 @@ fn judge(part: &Part, weighed: &mut Weighed) {
                 event.fit(write.kind, write.action, write.ids.as_ref()) == wanted
             })
         };
-        if let Some((event, _)) = fit(events::Fit::Yes) {
+        let own = fit(events::Fit::Yes);
+        if let Some((event, _)) = own.filter(|_| !write.is_guess) {
             let found = Found::of(write, Rule::SelfStartingFunction, part, event.clone());
             weighed.new.push(found);
-        } else if fit(events::Fit::NotKnown).is_some() {
+        } else if own.or_else(|| fit(events::Fit::NotKnown)).is_some() {
             // It can be a call of another service or a method of the code itself, so it stops nothing.
             let call = (write.file.clone(), part.id.clone(), write.method.clone());
             weighed.unsure.insert(call);
@@ -325,7 +326,6 @@ impl Found {
             line: write.line,
             rule,
             function: part.id.clone(),
-            folder: part.folder.clone(),
             method: write.method.clone(),
             event,
             target: write.ids.clone().map(|mut ids| {
@@ -555,7 +555,6 @@ impl Before {
             // A file that moved keeps its old places, and all of its lines count as added.
             let old = was.new.iter().position(|old| {
                 (one.rule, &one.method, &one.target) == (old.rule, &old.method, &old.target)
-                    && (one.folder == old.folder || one.function == old.function)
                     && if one.file == old.file {
                         !fresh.has(&one.file, one.line)
                     } else {
@@ -592,7 +591,7 @@ impl Weighed {
         });
         let unsure = self.unsure.iter().map(|(file, function, method)| {
             format!(
-                "{file}: not judged whether function `{function}` starts itself with `{method}`, because the code does not show which table it writes. Name the table in `functions` of {}",
+                "{file}: not judged whether function `{function}` starts itself with `{method}`, because neither the code nor `functions` of {} shows the one table that it writes",
                 project::FILE
             )
         });

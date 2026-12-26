@@ -101,7 +101,6 @@ pub(super) fn find<'a>(
             method: String::new(),
             event: String::new(),
             target: None,
-            folder: String::new(),
         })
         .collect())
 }

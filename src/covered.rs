@@ -221,7 +221,7 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
         ("written by a tool", BTreeSet::new()),
         ("stories of Storybook", BTreeSet::new()),
         (
-            "browser tests use these helpers, and no job starts them",
+            "browser tests use these helpers, and no report shows them",
             BTreeSet::new(),
         ),
         (

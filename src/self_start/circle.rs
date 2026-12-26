@@ -27,6 +27,9 @@ fn is_apart(one: &Part, other: &Part) -> bool {
 
 fn starts<'a>(write: &Write, next: &'a Part) -> Option<&'a str> {
     let fits = |event: &Event| event.fit(write.kind, write.action, write.ids.as_ref());
+    if write.is_guess {
+        return None;
+    }
     let found = next.events.iter().find(|(_, one)| fits(one) == Fit::Yes)?;
     Some(&found.0)
 }

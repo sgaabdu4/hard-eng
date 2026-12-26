@@ -32,7 +32,7 @@ const FORMS: [&str; 11] = [
 /// These give the text before them, or an address with the same path.
 const KEEPS: [&str; 4] = ["replace", "strip", "toString", "trim"];
 /// `delete` and `put` of these are no request.
-const STORES: [&str; 5] = ["cache", "map", "seen", "set", "store"];
+const STORES: [&str; 6] = ["cache", "map", "redis", "seen", "set", "store"];
 
 fn verb(word: &str) -> Option<Action> {
     match word {
@@ -289,5 +289,6 @@ pub(super) fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> 
         kind: Kind::Database,
         action,
         ids: Some(address),
+        is_guess: false,
     })
 }
