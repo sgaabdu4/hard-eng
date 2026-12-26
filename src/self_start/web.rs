@@ -121,32 +121,32 @@ fn address(text: &str) -> Option<Ids> {
 }
 
 /// Builds the text of an address from the code, with a gap for each part that it does not tell.
-struct Builder<'n, 'a> {
-    names: &'n Seen<'n, 'a>,
+struct Builder {
     left: Cell<usize>,
 }
 
-impl<'a> Builder<'_, 'a> {
-    fn text(&self, node: &Node<'a>, steps: usize) -> String {
+impl Builder {
+    fn text<'a>(&self, node: &Node<'a>, names: Seen<'_, 'a>, steps: usize) -> String {
         let gap = || GAP.to_string();
         if self.left.get() == 0 || node.kind() == "await_expression" {
             return gap();
         }
         self.left.set(self.left.get() - 1);
         let node = &bare(node.clone());
-        if let Some(value) = self.names.value(node) {
+        if let Some(value) = names.value(node) {
             return value;
         }
         let from = |name: &str| {
             let steps = steps.checked_sub(1)?;
-            let made = self.names.made(name, node.range().start)?;
+            let (made, there) = names.made(name, node.range().start)?;
             // A name that is changed by itself, or a function around this place.
-            let is_around = made.range().contains(&node.range().start);
-            (!is_around).then(|| self.text(&returned(made), steps))
+            let is_around =
+                names.is_same_file(&there) && made.range().contains(&node.range().start);
+            (!is_around).then(|| self.text(&returned(made), there, steps))
         };
         match node.kind().as_ref() {
             "string" | "template_string" | "string_literal" | "concatenated_string" => {
-                self.pieces(node, steps)
+                self.pieces(node, names, steps)
             }
             "identifier" | "shorthand_property_identifier" | "identifier_dollar_escaped" => {
                 from(&node.text()).unwrap_or_else(gap)
@@ -154,18 +154,19 @@ impl<'a> Builder<'_, 'a> {
             "binary_expression" | "additive_expression" | "binary_operator" => parts(node)
                 .iter()
                 .filter(|part| part.kind() != "additive_operator")
-                .map(|part| self.text(part, steps))
+                .map(|part| self.text(part, names, steps))
                 .collect(),
             "call_expression" | "call" | "new_expression" => {
-                self.called(node, steps, &from).unwrap_or_else(gap)
+                self.called(node, names, steps, &from).unwrap_or_else(gap)
             }
             _ => gap(),
         }
     }
 
-    fn called(
+    fn called<'a>(
         &self,
         call: &Node<'a>,
+        names: Seen<'_, 'a>,
         steps: usize,
         from: &dyn Fn(&str) -> Option<String>,
     ) -> Option<String> {
@@ -176,7 +177,7 @@ impl<'a> Builder<'_, 'a> {
             let mut all = parts(call).into_iter();
             let list =
                 all.find(|it| matches!(it.kind().as_ref(), "arguments" | "argument_list"))?;
-            return Some(self.text(parts(&list).first()?, steps));
+            return Some(self.text(parts(&list).first()?, names, steps));
         }
         if words.is_empty() {
             return from(&name);
@@ -185,11 +186,11 @@ impl<'a> Builder<'_, 'a> {
         words
             .first()
             .filter(|_| is_kept)
-            .map(|owner| self.text(owner, steps))
+            .map(|owner| self.text(owner, names, steps))
     }
 
     /// A text with its inner expressions, without its marks.
-    fn pieces(&self, node: &Node<'a>, steps: usize) -> String {
+    fn pieces<'a>(&self, node: &Node<'a>, names: Seen<'_, 'a>, steps: usize) -> String {
         let is_hole = |node: &Node<'_>| {
             matches!(
                 node.kind().as_ref(),
@@ -212,7 +213,7 @@ impl<'a> Builder<'_, 'a> {
             };
             text.push_str(&marks(before));
             match parts(&hole).first() {
-                Some(inner) => text.push_str(&self.text(inner, steps)),
+                Some(inner) => text.push_str(&self.text(inner, names, steps)),
                 None => text.push(GAP),
             }
             at = range.end - start;
@@ -278,10 +279,9 @@ pub(super) fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> 
         .find(|part| matches!(part.kind().as_ref(), "arguments" | "argument_list"))?;
     let (method, action) = method(call, &arguments)?;
     let builder = Builder {
-        names,
         left: Cell::new(MOST),
     };
-    let address = address(&builder.text(&place(&arguments)?, STEPS))?;
+    let address = address(&builder.text(&place(&arguments)?, *names, STEPS))?;
     Some(Write {
         file: file.to_owned(),
         line: u32::try_from(call.start_pos().line() + 1).unwrap_or(u32::MAX),

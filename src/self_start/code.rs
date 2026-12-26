@@ -174,7 +174,12 @@ fn target<'a>(
         .any(|(name, _)| targets.clone().any(|keys| keys.contains(&name.as_str())));
     // Python can give the first ids by place and the rest by name.
     let is_mixed = object.is_none() && positional.len() >= needed;
-    let given = positional.len() + if is_mixed { named.len() } else { 0 };
+    let is_own = |name: &&(String, Node<'a>)| {
+        let name = name.0.as_str();
+        matches!(name, "data" | "file") || slots.iter().any(|keys| keys.contains(&name))
+    };
+    let by_name = named.iter().filter(is_own).count();
+    let given = positional.len() + if is_mixed { by_name } else { 0 };
     if has_key || object.is_none() && given >= least {
         let ids = slots.iter().enumerate().map(|(at, keys)| {
             let by_name = named.iter().find(|(name, _)| keys.contains(&name.as_str()));

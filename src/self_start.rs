@@ -246,11 +246,11 @@ fn told(writes: Vec<code::Write>, function: &Function) -> Vec<code::Write> {
             let mut pairs = shown.zip(ids);
             pairs.all(|(shown, named)| shown.is_none() || named.is_none() || shown == named)
         };
-        let named: Vec<Ids> = places
+        let named = places
             .iter()
             .filter(|(kind, ids)| is_hidden && *kind == write.kind && fits(ids))
             .map(|(_, ids)| ids.clone())
-            .collect();
+            .collect::<BTreeSet<_>>();
         if named.is_empty() {
             all.push(write);
             continue;
@@ -446,7 +446,7 @@ impl Before {
             },
         };
         let was = self.state(&state)?;
-        Ok(self.compared(now, was, fresh))
+        self.compared(now, was, fresh)
     }
 
     fn is_touched(&self, function: &Function) -> bool {
@@ -516,8 +516,15 @@ impl Before {
             .enumerate()
             .filter(|(_, is_touched)| **is_touched)
         {
-            for (write, next, event) in circle::find(&parts, at) {
-                let Some(part) = parts.get(at) else { continue };
+            let Some(part) = parts.get(at) else { continue };
+            let sure = circle::find(&parts, at, false);
+            for (write, ..) in circle::find(&parts, at, true) {
+                if !sure.iter().any(|(one, ..)| std::ptr::eq(*one, write)) {
+                    let call = (write.file.clone(), part.id.clone(), write.method.clone());
+                    found.unsure.insert(call);
+                }
+            }
+            for (write, next, event) in sure {
                 let event = format!("function `{next}` by `{event}`, which leads back to it");
                 found
                     .new
@@ -550,18 +557,45 @@ impl Before {
         reader::find(all.iter().map(String::as_str), state, functions)
     }
 
-    fn compared(&self, mut now: Weighed, mut was: Weighed, fresh: &Fresh) -> Weighed {
+    /// Whether the code of a function went from one file to the other, and is not that of a new function.
+    fn is_moved(&self, old: &Found, one: &Found) -> Result<bool, CheckError> {
+        if self.root.join(&old.file).exists() {
+            return Ok(false);
+        }
+        if !one.function.is_empty() && one.function == old.function {
+            return Ok(true);
+        }
+        let before = self.read(&old.file)?.unwrap_or_default();
+        let after = self.head(&one.file).unwrap_or_default();
+        let known: BTreeSet<&str> = before.lines().map(str::trim).collect();
+        let lines = after.lines().map(str::trim).filter(|line| line.len() > 3);
+        let (same, other): (Vec<&str>, Vec<&str>) = lines.partition(|line| known.contains(line));
+        Ok(same.len() > other.len())
+    }
+
+    fn compared(
+        &self,
+        mut now: Weighed,
+        mut was: Weighed,
+        fresh: &Fresh,
+    ) -> Result<Weighed, CheckError> {
         for one in std::mem::take(&mut now.new) {
             // A file that moved keeps its old places, and all of its lines count as added.
-            let old = was.new.iter().position(|old| {
-                (one.rule, &one.method, &one.target) == (old.rule, &old.method, &old.target)
-                    && if one.file == old.file {
-                        !fresh.has(&one.file, one.line)
-                    } else {
-                        !self.root.join(&old.file).exists()
-                    }
-            });
-            match old {
+            let mut found = None;
+            for (at, old) in was.new.iter().enumerate() {
+                let is_same =
+                    (one.rule, &one.method, &one.target) == (old.rule, &old.method, &old.target);
+                let is_old = if one.file == old.file {
+                    is_same && !fresh.has(&one.file, one.line)
+                } else {
+                    is_same && self.is_moved(old, &one)?
+                };
+                if is_old {
+                    found = Some(at);
+                    break;
+                }
+            }
+            match found {
                 Some(at) => {
                     was.new.swap_remove(at);
                     now.old.push(one);
@@ -569,7 +603,7 @@ impl Before {
                 None => now.new.push(one),
             }
         }
-        now
+        Ok(now)
     }
 }
 

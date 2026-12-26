@@ -25,16 +25,23 @@ fn is_apart(one: &Part, other: &Part) -> bool {
         && one.folder != other.folder
 }
 
-fn starts<'a>(write: &Write, next: &'a Part) -> Option<&'a str> {
+/// `guesses`: also a table counts that the project names beside others.
+fn starts<'a>(write: &Write, next: &'a Part, guesses: bool) -> Option<&'a str> {
     let fits = |event: &Event| event.fit(write.kind, write.action, write.ids.as_ref());
-    if write.is_guess {
+    if write.is_guess && !guesses {
         return None;
     }
     let found = next.events.iter().find(|(_, one)| fits(one) == Fit::Yes)?;
     Some(&found.0)
 }
 
-fn reaches(all: &[Part], from: usize, to: usize, seen: &mut BTreeSet<usize>) -> bool {
+fn reaches(
+    all: &[Part],
+    from: usize,
+    to: usize,
+    seen: &mut BTreeSet<usize>,
+    guesses: bool,
+) -> bool {
     if from == to {
         return true;
     }
@@ -46,14 +53,14 @@ fn reaches(all: &[Part], from: usize, to: usize, seen: &mut BTreeSet<usize>) -> 
             && part
                 .writes
                 .iter()
-                .any(|write| starts(write, next).is_some())
-            && reaches(all, at, to, seen)
+                .any(|write| starts(write, next, guesses).is_some())
+            && reaches(all, at, to, seen, guesses)
     })
 }
 
 /// For each write of the function `at` that starts another one which leads back to it: the write, that function and the event.
 /// A write that starts its own function again has a finding of its own.
-pub(super) fn find(all: &[Part], at: usize) -> Vec<(&Write, &str, &str)> {
+pub(super) fn find(all: &[Part], at: usize, guesses: bool) -> Vec<(&Write, &str, &str)> {
     let mut found = Vec::new();
     let Some(first) = all.get(at) else {
         return found;
@@ -61,11 +68,12 @@ pub(super) fn find(all: &[Part], at: usize) -> Vec<(&Write, &str, &str)> {
     for write in first
         .writes
         .iter()
-        .filter(|write| starts(write, first).is_none())
+        .filter(|write| starts(write, first, guesses).is_none())
     {
         let next = all.iter().enumerate().find_map(|(next, part)| {
-            let event = starts(write, part).filter(|_| is_apart(first, part))?;
-            reaches(all, next, at, &mut BTreeSet::new()).then_some((part.id.as_str(), event))
+            let event = starts(write, part, guesses).filter(|_| is_apart(first, part))?;
+            reaches(all, next, at, &mut BTreeSet::new(), guesses)
+                .then_some((part.id.as_str(), event))
         });
         if let Some((id, event)) = next {
             found.push((write, id, event));

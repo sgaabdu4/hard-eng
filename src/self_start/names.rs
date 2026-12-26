@@ -44,6 +44,8 @@ struct Import {
 /// The names of one file.
 pub(super) struct Names<'a> {
     path: &'a str,
+    /// The files whose names this one hands on as its own.
+    handed: Vec<String>,
     bound: BTreeMap<String, Vec<Binding<'a>>>,
     at: Option<Node<'a>>,
 }
@@ -69,6 +71,7 @@ impl<'a> Names<'a> {
     pub(super) fn new(path: &'a str) -> Names<'a> {
         Names {
             path,
+            handed: Vec::new(),
             bound: BTreeMap::new(),
             at: None,
         }
@@ -191,70 +194,109 @@ impl<'a> Names<'a> {
     }
 }
 
+/// How many files a name can go through until the one that holds it.
+const FILES: usize = 4;
+
 /// The names of all files, as the code of one file sees them.
+#[derive(Clone, Copy)]
 pub(super) struct Seen<'n, 'a> {
     pub(super) own: &'n Names<'a>,
     pub(super) all: &'n [Names<'a>],
 }
 
+/// A binding and the names of the file that it stands in.
+type Held<'n, 'a> = (&'n Names<'a>, &'n Binding<'a>);
+
 impl<'n, 'a> Seen<'n, 'a> {
     /// What the name is bound to, in this file or in the file that an import names. Empty: it is not known.
-    fn bindings(&self, name: &str, at: usize) -> Vec<&'n Binding<'a>> {
+    fn bindings(&self, name: &str, at: usize) -> Vec<Held<'n, 'a>> {
         let own = self.own.inner(name, at);
-        let (owner, rest) = match name.split_once('.') {
-            Some((owner, rest)) if own.is_empty() => (owner, Some(rest)),
-            _ => (name, None),
-        };
-        let owners = self.own.inner(owner, at);
-        let import = match owners.as_slice() {
+        let owner = name.split('.').next().filter(|_| own.is_empty());
+        match self.own.inner(owner.unwrap_or(name), at).as_slice() {
             // Dart gives the names of another file with no word of it here.
-            [] => return self.top(None, name),
-            [only] => only.import.as_ref(),
-            several if several.iter().any(|one| one.import.is_some()) => return Vec::new(),
-            _ => None,
+            [] => self.top(None, name),
+            [only] if only.import.is_some() => self.given(only, name, FILES),
+            several if several.iter().any(|one| one.import.is_some()) => Vec::new(),
+            _ => own.into_iter().map(|one| (self.own, one)).collect(),
+        }
+    }
+
+    /// What a name, or the field of a name, is in the file that its import means.
+    fn given(&self, held: &Binding<'a>, name: &str, left: usize) -> Vec<Held<'n, 'a>> {
+        let Some(import) = &held.import else {
+            return Vec::new();
         };
-        match (import, rest) {
-            (None, _) => own,
-            (Some(import), rest) => match (&import.name, rest) {
-                (Some(there), Some(rest)) => {
-                    self.top(Some(&import.file), &format!("{there}.{rest}"))
-                }
-                (Some(there), None) => self.top(Some(&import.file), there),
-                (None, rest) => {
-                    let named = self.top(Some(&import.file), name);
-                    match rest.filter(|_| named.is_empty()) {
-                        Some(rest) => self.top(Some(&import.file), rest),
-                        None => named,
-                    }
-                }
-            },
+        let rest = name.split_once('.').map(|(_, rest)| rest);
+        let there = match (&import.name, rest) {
+            (Some(there), Some(rest)) => format!("{there}.{rest}"),
+            (Some(there), None) => there.clone(),
+            (None, _) => name.to_owned(),
+        };
+        let found = self.file(&import.file, &there, left);
+        match rest.filter(|_| found.is_empty() && import.name.is_none()) {
+            Some(rest) => self.file(&import.file, rest, left),
+            None => found,
+        }
+    }
+
+    /// What the name is in one file, also when that file only hands it on from another one.
+    fn file(&self, file: &str, name: &str, left: usize) -> Vec<Held<'n, 'a>> {
+        let Some(left) = left.checked_sub(1) else {
+            return Vec::new();
+        };
+        let found = self.top(Some(file), name);
+        match found.as_slice() {
+            [] => {}
+            [(_, only)] if only.import.is_some() => return self.given(only, name, left),
+            _ => return found,
+        }
+        let owner = name.split('.').next().unwrap_or(name);
+        match self.top(Some(file), owner).as_slice() {
+            [] => {
+                let files = self.all.iter().filter(|names| names.is_file(file));
+                let handed = files.flat_map(|names| &names.handed);
+                handed
+                    .flat_map(|next| self.file(next, name, left))
+                    .collect()
+            }
+            [(_, only)] => self.given(only, name, left),
+            _ => Vec::new(),
         }
     }
 
     /// What the name is at the top of a file, or of all files.
-    fn top(&self, file: Option<&str>, name: &str) -> Vec<&'n Binding<'a>> {
-        let files = self.all.iter();
-        files
-            .filter(|names| file.is_none_or(|file| names.is_file(file)))
-            .filter_map(|names| names.bound.get(name))
-            .flatten()
-            .filter(|one| one.scope.is_none())
-            .collect()
+    fn top(&self, file: Option<&str>, name: &str) -> Vec<Held<'n, 'a>> {
+        let mut found = Vec::new();
+        for names in self.all {
+            if file.is_none_or(|file| names.is_file(file)) {
+                let held = names.bound.get(name).into_iter().flatten();
+                let held = held.filter(|one| one.scope.is_none());
+                found.extend(held.map(|one| (names, one)));
+            }
+        }
+        found
     }
 
     fn get(&self, name: &str, at: usize) -> Option<String> {
         let found = self.bindings(name, at);
         let values: BTreeSet<Option<&String>> =
-            found.iter().map(|one| one.value.as_ref()).collect();
+            found.iter().map(|(_, one)| one.value.as_ref()).collect();
         values.first().filter(|_| values.len() == 1)?.cloned()
     }
 
-    /// What a name of this file is made from, when one place alone makes it.
-    pub(super) fn made(&self, name: &str, at: usize) -> Option<Node<'a>> {
+    /// What a name is made from, when one place alone makes it, and the names as that place sees them.
+    pub(super) fn made(&self, name: &str, at: usize) -> Option<(Node<'a>, Seen<'n, 'a>)> {
         match self.bindings(name, at).as_slice() {
-            [only] => only.from.clone(),
+            [(names, only)] => {
+                let all = self.all;
+                Some((only.from.clone()?, Seen { own: names, all }))
+            }
             _ => None,
         }
+    }
+
+    pub(super) fn is_same_file(&self, other: &Seen<'_, '_>) -> bool {
+        self.own.path == other.own.path
     }
 
     pub(super) fn value(&self, node: &Node<'a>) -> Option<String> {
@@ -399,6 +441,21 @@ fn bound<'a>(node: &Node<'a>, names: &mut Names<'a>) {
     match node.kind().as_ref() {
         "variable_declarator" => declared(node, names),
         "import_statement" | "import_from_statement" => imported(node, names),
+        // `export { LOG } from './ids.js'` and `export * from './ids.js'`
+        "export_statement" => {
+            let Some(file) = node.field("source").and_then(|it| literal(&it)) else {
+                return;
+            };
+            let file = names.target(&file);
+            let is_all = node.children().any(|word| word.kind() == "*");
+            for part in node.dfs().filter(|part| part.kind() == "export_specifier") {
+                if let Some(there) = part.field("name") {
+                    let name = part.field("alias").unwrap_or(there.clone());
+                    names.import(&name, &file, Some(&there));
+                }
+            }
+            names.handed.extend(is_all.then_some(file));
+        }
         "public_field_definition" | "field_definition" => {
             let is_static = node.children().any(|word| word.kind() == "static");
             let class = owner(node, &["class_declaration", "class"]);
