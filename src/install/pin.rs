@@ -41,7 +41,12 @@ const SCRIPTS: &str = r#"      - name: Run the build and the browser tests of th
           COMMAND: ${{ github.job }}
 @VARIABLES@        run: test "$COMMAND" != check || .he/hard-eng scripts --base "$BASE_SHA"
 "#;
-const UV: &str = "0.11.32";
+/// The commands of `prepare` stand in later steps and may call uv too.
+const UV: [&str; 3] = [
+    ".he/hard-eng tools install uv",
+    r#"uv="$(.he/hard-eng tools path uv)""#,
+    r#"PATH="${uv%/*}:$PATH"; echo "${uv%/*}" >> "$GITHUB_PATH""#,
+];
 const BUN_ON_PATH: &str = r#"PATH="$(dirname "$(.he/hard-eng tools path bun)"):$PATH""#;
 const HOSTED: &str = "linux-x64";
 const GITLAB: &str = ".gitlab-ci.yml";
@@ -357,8 +362,7 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     }
     let python = crate::languages::hosted_installs(root);
     if !python.is_empty() {
-        let first = [format!("pipx install uv=={UV}")];
-        let lines = first.into_iter().chain(python);
+        let lines = UV.map(str::to_owned).into_iter().chain(python);
         steps.push_str(&step("Install the Python packages of the project", lines));
     }
     let has_screens = own.as_ref().is_some_and(Project::has_screened_app);
