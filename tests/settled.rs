@@ -827,7 +827,7 @@ fn a_fault_that_the_type_job_or_the_graph_meets_refuses_every_job_and_stores_not
             "above-folder",
             "packages/package.json",
             Makes::Folder,
-            Some(NOTES),
+            Some(INVOICE),
         ),
         row(
             "preload",
@@ -1495,7 +1495,7 @@ fn a_command_judges_its_settings_one_time() -> Fine {
         put(&repo.root.join("packages/app-one/jsconfig.json"), text)?;
         put(
             &repo.root.join("packages/app-one/src/place.test.ts"),
-            "import { expect, test } from \"bun:test\";\n\ntest(`never stored: ${import.meta.dir}`, () => {\n  expect(1).toBe(1);\n});\n",
+            "import { expect, test } from \"bun:test\";\nimport \"./invoice\";\n\ntest(`never stored: ${import.meta.dir}`, () => {\n  expect(1).toBe(1);\n});\n",
         )?;
         Ok(repo)
     };

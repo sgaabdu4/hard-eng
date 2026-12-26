@@ -108,6 +108,27 @@ impl Reader<'_> {
         found
     }
 
+    /// Whether no package from outside leads to a package of the project. `forced` holds those that an override names.
+    pub fn is_apart(&self, forced: &BTreeSet<String>, lock: Option<&Lock>) -> bool {
+        let Some(lock) = lock.filter(|_| forced.is_empty()) else {
+            return false;
+        };
+        let is_own = |name: &str| self.by_name.contains_key(name);
+        let leads =
+            |one: &Dependency| is_own(&one.name) || alias_in_spec(&one.spec).is_some_and(is_own);
+        let is_far = |one: &Dependency| self.root_links(one).is_some_and(|links| links.is_empty());
+        !lock.stated.iter().any(leads) && lock.placed.iter().all(is_far)
+    }
+
+    /// The names under which the root takes a package of the project.
+    pub fn root_names(&self) -> BTreeSet<String> {
+        let mut own = Vec::new();
+        collect_deps(self.manifest, &mut own);
+        let is_near = |one: &Dependency| self.root_links(one).is_none_or(|links| !links.is_empty());
+        own.retain(is_near);
+        own.into_iter().map(|one| one.name).collect()
+    }
+
     fn root_links(&self, one: &Dependency) -> Option<Vec<String>> {
         let mut found = self.links("", one).0;
         let is_own = |name: &str| name == one.name;

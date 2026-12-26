@@ -563,6 +563,10 @@ fn a_change_of_code_runs_only_the_tests_that_can_reach_it() -> Result<(), Box<dy
             "expect(Bun.spawnSync([process.execPath, \"--version\"]).exitCode).toBe(0);",
         ),
         (
+            "start-by-name",
+            "expect(require(\"bun\").spawnSync([process.execPath, \"--version\"]).exitCode).toBe(0);",
+        ),
+        (
             "load",
             "expect(import([\"./inv\", \"oice\"].join(\"\"))).toBeDefined();",
         ),

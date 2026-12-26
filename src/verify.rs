@@ -134,6 +134,16 @@ impl Scope {
         }
     }
 
+    /// Takes all tests back, because a settings file that the program cannot trust can lead to any file.
+    fn widen(&mut self, all: BTreeSet<String>) {
+        let count = all.len();
+        self.said = Some(format!(
+            "all {count} test files run, because the settings are refused"
+        ));
+        self.is_part = false;
+        self.tests = all;
+    }
+
     /// Tests that must run have no start.
     fn is_short(&self) -> bool {
         !self.vanished.is_empty() || !self.stray.is_empty()
@@ -847,24 +857,31 @@ fn verify_changed(
 
     let mut scope = scope(loaded)?;
     let in_ci = origin::in_ci(&writer, ci);
+    let all = scope.tests.clone();
     if !in_ci {
         scope.narrow(loaded);
     }
     scope.leave_out_format(loaded, &options.tools.bun)?;
-    let (plans, owners) = plan_starts(loaded, &scope);
-    if !plans.is_empty()
+    let mut started = plan_starts(loaded, &scope);
+    if !started.0.is_empty()
         && let Some(why) = bun_pin::refusal(&loaded.root)?
     {
         return Err(CheckError(why));
     }
-    let naming = Naming {
-        options,
-        loaded,
-        plans: &plans,
-        owners: &owners,
-        left_out: left_out(options, &records),
+    let open = |started: &Started| {
+        let naming = Naming::of(options, loaded, started, &records);
+        Reuse::open(options, in_ci, &naming, &hasher)
     };
-    let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
+    let (mut tree, mut reuse) = open(&started)?;
+    if scope.tests.len() < all.len() && reuse.is_unsure() {
+        scope.widen(all);
+        started = plan_starts(loaded, &scope);
+        if matches!(reuse.named, Some(Ok(_))) {
+            (tree, reuse) = open(&started)?;
+        }
+    }
+    let naming = Naming::of(options, loaded, &started, &records);
+    let plans = naming.plans;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let dir = fs::canonicalize(dir).map_err(io)?;
@@ -1136,7 +1153,25 @@ struct Naming<'a> {
     left_out: Vec<PathBuf>,
 }
 
-impl Naming<'_> {
+/// The test starts and the packages that own them.
+type Started = (Vec<Plan>, BTreeSet<String>);
+
+impl<'a> Naming<'a> {
+    fn of(
+        options: &'a Options,
+        loaded: &'a work::Loaded,
+        started: &'a Started,
+        records: &Path,
+    ) -> Self {
+        Self {
+            options,
+            loaded,
+            plans: &started.0,
+            owners: &started.1,
+            left_out: left_out(options, records),
+        }
+    }
+
     fn snapshot(&self, store: Option<&Store>) -> Result<key::Snapshot, Unnamed> {
         let bun = self
             .options
@@ -1399,6 +1434,15 @@ impl Reuse {
                 written: None,
             },
         ))
+    }
+
+    /// The inputs of the tests could not all be read.
+    fn is_unsure(&self) -> bool {
+        match &self.named {
+            Some(Ok(named)) => named.fault().is_some(),
+            Some(Err(_)) => true,
+            None => false,
+        }
     }
 
     fn key(&self) -> Option<&str> {
