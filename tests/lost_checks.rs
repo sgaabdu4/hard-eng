@@ -185,6 +185,14 @@ fn a_dart_check_of_a_part_that_stays_does_not_go_with_a_helper() -> Result<(), B
             1,
         ),
         (
+            "found by a text that stays",
+            dart_test(
+                "",
+                &[("a", "run(OldTheme()); expect(find.text(price(2)), 6);")],
+            ),
+            0,
+        ),
+        (
             "the part itself",
             dart_test("", &[("a", "expect(OldTheme().dark, 36);")]),
             0,
@@ -230,7 +238,7 @@ fn a_dart_check_of_a_part_that_stays_does_not_go_with_a_helper() -> Result<(), B
     for (at, (name, _, expected)) in cases.iter().enumerate() {
         assert_eq!(count(at), *expected, "{name}\n{said}");
     }
-    let note = "switch-offs-added: 2 removed tests went with the part that it was about: test/case_8_test.dart: a; test/case_9_test.dart: a";
+    let note = "switch-offs-added: 3 removed tests gone together with the tested part: test/case_10_test.dart: a; test/case_8_test.dart: a; test/case_9_test.dart: a";
     assert!(said.contains(note), "{said}");
     Ok(())
 }

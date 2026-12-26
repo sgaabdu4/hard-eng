@@ -121,6 +121,15 @@ impl Reader<'_> {
             "call_expression" | "member_expression" | "null_aware_member_expression" => {
                 vec![self.chain(node)]
             }
+            "assignable_expression" => {
+                let mut parts = named(node).into_iter();
+                let mut given = self.each(parts.by_ref().take(1).collect());
+                let members = parts.map(|one| self.said(one));
+                if let Some(first) = given.first_mut() {
+                    first.members.extend(members);
+                }
+                given
+            }
             "const_object_expression"
             | "new_expression"
             | "constructor_invocation"
@@ -145,8 +154,9 @@ impl Reader<'_> {
             "assignment_expression" => {
                 let parts = named(node);
                 let target = parts.first().filter(|one| {
-                    let mut within = code::below(**one).into_iter();
-                    within.all(|one| matches!(one.kind(), "identifier" | "assignable_expression"))
+                    let all = code::below(**one).into_iter();
+                    all.filter(|one| one.is_named()).count() <= 2
+                        && matches!(one.kind(), "identifier" | "assignable_expression")
                 });
                 let Some(target) = target.copied() else {
                     return self.each(parts);

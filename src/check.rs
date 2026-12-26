@@ -1769,7 +1769,7 @@ fn let_go_note(evidence: &Path) -> Option<String> {
         .collect();
     (!tests.is_empty()).then(|| {
         format!(
-            "{}: {} went with the part that it was about: {}",
+            "{}: {} gone together with the tested part: {}",
             jobs::SWITCH_OFFS,
             some(tests.len() as u64, "removed test"),
             tests.join("; ")

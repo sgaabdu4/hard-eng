@@ -86,7 +86,10 @@ impl Gone {
             if is_kept && one.members.iter().any(is_extended) {
                 return true;
             }
-            open.extend(&one.given);
+            // `find.text(l10n.save)` says what to look for on the screen, not what is asked.
+            if !is_kept || one.name != "find" {
+                open.extend(&one.given);
+            }
             if seen.insert(one.name.as_str()) {
                 open.extend(made.into_iter().flatten());
             }
