@@ -226,9 +226,23 @@ pub(crate) fn places(kind: &str, files: &[&str]) -> Option<String> {
     Some(format!("{} {kind} {word}, first {first}", files.len()))
 }
 
-pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
+/// The browser tests that nothing starts, and the changed ones that only a hosted run starts.
+pub(crate) fn played(
+    unstarted: &BTreeSet<String>,
+    hosted: &BTreeSet<String>,
+    changes: &[Change],
+) -> Vec<String> {
     let why = "Playwright runs these files and no job starts it";
-    left(why, files, changes)
+    let advice = "Give their package a script `test:ui`: the hosted run starts it";
+    let never = left(why, unstarted, changes).map(|line| format!("{line}. {advice}"));
+    let is_changed = |file: &&String| changes.iter().any(|change| change.path == **file);
+    let changed: BTreeSet<String> = hosted.iter().filter(is_changed).cloned().collect();
+    let later = left(
+        "only the hosted run starts these files of Playwright",
+        &changed,
+        &[],
+    );
+    never.into_iter().chain(later).collect()
 }
 
 /// The tests that no job starts, and those of them that changed.
