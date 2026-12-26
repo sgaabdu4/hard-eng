@@ -1,5 +1,5 @@
 mod scratch;
-mod ui_rules;
+mod ui_rule_cases;
 mod ws;
 
 use hard_eng::record::Outcome;

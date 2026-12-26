@@ -20,35 +20,40 @@ from fakes import CONFIG, KEY, NOW, TOKEN, FakeTrello, Project, comment, make_ca
 from trello_board import api, claim, health, secrets, state
 
 CLAIM_REF = "refs/trello-coordinator/claim"
-SEAL = None
+SEAL: Path | None = None
 
 
 def seal():
     """No test reads this machine's Git settings or `gh` sign-in, or reaches a network."""
     global SEAL
-    if SEAL:
-        return SEAL
-    SEAL = Path(tempfile.mkdtemp(prefix="board-tests-")).resolve()
-    atexit.register(shutil.rmtree, SEAL, ignore_errors=True)
-    (SEAL / "gitconfig").write_text(
-        "[user]\n\tuseConfigOnly = true\n[core]\n\tcompression = 0\n\tlooseCompression = 0\n"
-        "[init]\n\tdefaultBranch = main\n"
-    )
-    (SEAL / "gh").write_text("#!/bin/sh\nexit 1\n")
-    (SEAL / "gh").chmod(0o755)
+    if not SEAL:
+        SEAL = make_seal()
     for name in [n for n in os.environ if n.startswith(("GIT_", "GH_"))]:
         del os.environ[name]
+    path = os.environ.get("PATH", "").removeprefix(f"{SEAL}{os.pathsep}")
     os.environ |= {
         "GIT_CONFIG_GLOBAL": str(SEAL / "gitconfig"),
         "GIT_CONFIG_NOSYSTEM": "1",
         "HOME": str(SEAL),
-        "PATH": f"{SEAL}{os.pathsep}{os.environ.get('PATH', '')}",
+        "PATH": f"{SEAL}{os.pathsep}{path}",
         "HTTPS_PROXY": "http://127.0.0.1:9",
         "HTTP_PROXY": "http://127.0.0.1:9",
         "NO_PROXY": "127.0.0.1,localhost",
     }
     api.BASE = "http://127.0.0.1:9/1"
     return SEAL
+
+
+def make_seal() -> Path:
+    folder = Path(tempfile.mkdtemp(prefix="board-tests-")).resolve()
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    (folder / "gitconfig").write_text(
+        "[user]\n\tuseConfigOnly = true\n[core]\n\tcompression = 0\n\tlooseCompression = 0\n"
+        "[init]\n\tdefaultBranch = main\n"
+    )
+    (folder / "gh").write_text("#!/bin/sh\nexit 1\n")
+    (folder / "gh").chmod(0o755)
+    return folder
 
 
 def git(root, *arguments):
@@ -82,7 +87,8 @@ def add_origin(root):
 
 def build_template():
     """One project with its origin and its claim; each test works on a copy."""
-    folder = seal() / "template"
+    assert SEAL, "the template stands in the sealed folder of a test"
+    folder = SEAL / "template"
     if folder.is_dir():
         return folder
     folder.mkdir()
@@ -185,6 +191,8 @@ class Case(unittest.TestCase):
                 setattr(cls, name, each_row(method))
 
     def setUp(self):
+        # Tests of another folder can run in this process later, and they need the machine as it was.
+        self.machine = dict(os.environ)
         self.tmp = Path(tempfile.mkdtemp(dir=seal()))
         self.patch = Patch()
         self._project = None
@@ -195,6 +203,8 @@ class Case(unittest.TestCase):
 
     def tearDown(self):
         self.patch.close()
+        os.environ.clear()
+        os.environ.update(self.machine)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     @property
