@@ -62,7 +62,8 @@ fn names<const N: usize>(all: [&str; N]) -> BTreeSet<String> {
     all.map(str::to_owned).into()
 }
 
-const BAD: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
+const BAD: &str =
+    "import re\n\ndef valid(texts):\n    return [re.match(\"a+\", text) for text in texts]\n";
 const GOOD: &str = "def valid(text: str) -> bool:\n    return bool(text)\n\n\nvalid(\"\")\n";
 
 #[test]

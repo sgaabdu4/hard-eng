@@ -1,5 +1,5 @@
 use super::{call_of, each, is_wrapper, named_by};
-use crate::code::{Code, DEPTH, arguments, children, field, taker};
+use crate::code::{Code, DEPTH, ancestors, arguments, below, children, field, taker};
 use tree_sitter::Node;
 
 /// Calls that give the same moment in another form.
@@ -14,6 +14,8 @@ const FORMS: [&str; 9] = [
     "add",
     "subtract",
 ];
+/// Fields that say when a record was written.
+const STAMPS: [&str; 4] = ["createdAt", "updatedAt", "$createdAt", "$updatedAt"];
 const DART_NUMBERS: [&str; 2] = ["millisecondsSinceEpoch", "microsecondsSinceEpoch"];
 
 /// Each reading of the clock on the line only measures a time span, or only fills a field that nothing reads.
@@ -185,7 +187,42 @@ fn is_harmless<'t>(code: Code<'t>, node: Node<'t>, depth: usize) -> bool {
             })
         });
     }
-    fills_unread_field(code, value)
+    fills_unread_field(code, value) || is_stamp(code, value)
+}
+
+/// The present moment as the stamp of a made-up record, when the file names that field only to fill it.
+fn is_stamp<'t>(code: Code<'t>, value: Node<'t>) -> bool {
+    let is_moved = |node: &Node<'t>| {
+        node.kind() == "binary_expression"
+            || matches!(code.property(*node), Some("add" | "subtract"))
+    };
+    let Some(field) = value
+        .parent()
+        .filter(|_| !below(value).iter().any(is_moved))
+    else {
+        return false;
+    };
+    let Some(name) = key(code, field).filter(|name| STAMPS.contains(name)) else {
+        return false;
+    };
+    let fills = |node: &&Node<'t>| {
+        ancestors(**node)
+            .take(2)
+            .any(|outer| key(code, outer) == Some(name) && !is_compared(code, outer))
+    };
+    let filled = code.named(name, code.root).iter().filter(fills).count();
+    filled == code.text.matches(name).count()
+}
+
+fn is_compared(code: Code<'_>, node: Node<'_>) -> bool {
+    ancestors(node)
+        .filter_map(|outer| field(outer, "function"))
+        .any(|called| {
+            let called = code.said(called);
+            ["expect", "assert", "verify"]
+                .iter()
+                .any(|word| called.starts_with(word))
+        })
 }
 
 /// One step from a value to the field that holds it: the name of the field and the names beside it.
