@@ -500,7 +500,7 @@ impl Old {
                 .filter(|path| !path.starts_with(".git"))
                 .and_then(Path::to_str);
             let done = match tracked {
-                _ if own.is_file() => fs::rename(&own, hook),
+                _ if own.is_file() && !self.git_hooks.contains(&own) => fs::rename(&own, hook),
                 Some(name) => remove(&self.top, name),
                 None => fs::remove_file(hook),
             };
@@ -865,7 +865,10 @@ impl WayBack {
         }
         let mut hooks = old.git_hooks.iter();
         let own_push = hooks
-            .find(|hook| hook.ends_with("pre-push") && beside(hook).is_file())
+            .find(|hook| {
+                let own = beside(hook);
+                hook.ends_with("pre-push") && own.is_file() && !old.git_hooks.contains(&own)
+            })
             .map(|hook| old.shown(hook));
         Ok(WayBack { held, own_push })
     }
