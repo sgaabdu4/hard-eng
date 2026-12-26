@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use url::form_urlencoded;
 
-pub(crate) const USAGE: &str = "usage: hard-eng screen --from <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] [--route <path>]... [--width <pixels>]... [--browser <file>] [--steps-keep-data] [--views] [--old]
+pub(crate) const USAGE: &str = "usage: hard-eng screen --from <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] [--route <path>]... [--width <pixels>]... [--open <host>]... [--browser <file>] [--steps-keep-data] [--views] [--old]
   after a --route: --state <name> with its steps, as in the form with --base and --head";
 /// The flags of the form that starts both apps itself.
 const OWN: [&str; 11] = [
@@ -31,7 +31,8 @@ const OWN: [&str; 11] = [
 ];
 /// The flags that this form gives by itself.
 const GIVEN: [&str; 4] = ["--base", "--head", "--base-digest", "--head-digest"];
-const SHARED: [&str; 10] = [
+const SHARED: [&str; 11] = [
+    "--open",
     "--pictures",
     "--as",
     "--see",
