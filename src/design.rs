@@ -254,7 +254,7 @@ fn screens_at(root: &Path, rev: &str) -> Result<Screens, CheckError> {
 fn between(root: &Path, base: &str, head: &str) -> Result<(Vec<Delta>, Library), CheckError> {
     let screens = screens_at(root, head)?;
     let files = if screens.library.is_empty() {
-        git::files_at(root, head, ".")?.into_iter().collect()
+        git::readable_at(root, head)?
     } else {
         BTreeSet::new()
     };
