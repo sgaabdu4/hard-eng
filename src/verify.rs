@@ -555,7 +555,7 @@ fn only_screens(
     };
     let look = Look::new(loaded, &tree, store);
     let ran = look
-        .due()
+        .begun()
         .and_then(|due| look.settle(due, &stamp, &mut ledger, false));
     let screens = match ran {
         Ok(screens) => screens,
@@ -653,7 +653,11 @@ fn no_package(
         }
     };
     let look = Look::new(loaded, &tree, store.clone());
-    let screens = look.settle(look.due()?, &stamp, ledger, refusal.is_some())?;
+    let begun = match refusal {
+        Some(_) => None,
+        None => look.begun()?,
+    };
+    let screens = look.settle(begun, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
@@ -899,10 +903,20 @@ fn verify_changed(
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
     let dir = fs::canonicalize(dir).map_err(io)?;
+    let look = Look::new(loaded, &tree, reuse.store.clone());
+    let screens = look.due()?;
+    let begun = OnceCell::new();
+    let begin = || -> Result<(), CheckError> {
+        if let (Some(due), None) = (&screens, begun.get()) {
+            let _ = begun.set(look.begin(due)?);
+        }
+        Ok(())
+    };
     let (ran, tested) = if plans.is_empty() {
+        begin()?;
         (None, test_job(loaded, &dir, &scope, None, reuse.key())?)
     } else {
-        let (ran, tested) = reuse.obtain(&naming, &dir, &scope)?;
+        let (ran, tested) = reuse.obtain(&naming, &dir, &scope, &begin)?;
         (Some(ran), tested)
     };
 
@@ -933,8 +947,6 @@ fn verify_changed(
     let dart = &loaded.dart;
     let has_dart_source =
         dart.has_source(&dart.source(&loaded.root, &loaded.base, &loaded.changes)?);
-    let look = Look::new(loaded, &tree, reuse.store.clone());
-    let screens = look.due()?;
     let mut expected = jobs::planned(
         !lintable.is_empty(),
         !tested.skipped,
@@ -1100,7 +1112,12 @@ fn verify_changed(
             });
         }
     };
-    let screens = look.settle(screens, &stamp, ledger, refusal.is_some())?;
+    let screens = look.settle(
+        screens.zip(begun.into_inner()),
+        &stamp,
+        ledger,
+        refusal.is_some(),
+    )?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
@@ -1554,6 +1571,7 @@ impl Reuse {
         naming: &Naming<'_>,
         dir: &Path,
         scope: &Scope,
+        beside: &dyn Fn() -> Result<(), CheckError>,
     ) -> Result<(Ran, Job), CheckError> {
         let loaded = naming.loaded;
         let plans = naming.plans;
@@ -1562,6 +1580,7 @@ impl Reuse {
             match store.lookup(&key) {
                 Lookup::Hit(outputs) if outputs.len() == plans.len() => {
                     self.hit = true;
+                    beside()?;
                     let ran = restore(plans, outputs, dir, &key)?;
                     let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
                     return Ok((ran, tested));
@@ -1571,6 +1590,8 @@ impl Reuse {
             }
         }
         booking::run_tests(&loaded.root, jobs::TEST, naming.owners, |lease| {
+            // After the booking of the tests, so that they get their workers first.
+            beside()?;
             let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
             let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
             if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {
