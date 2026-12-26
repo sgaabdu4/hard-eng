@@ -91,7 +91,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "hot-path-regex-in-function",
-        "a constant pattern is built on each call. Build it one time at the top level",
+        "a constant pattern is built again on each pass or call. Build it one time at the top level",
     ),
     (
         "hot-path-sequential-awaits",
@@ -195,7 +195,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "ui-loading-states",
-        "a loading text or spinner stands in for the content. Show a skeleton in the shape of the content",
+        "a loading text, a spinner or nothing stands in for the content. Show a skeleton in the shape of the content",
     ),
     (
         "ui-screen-styling",

@@ -1074,7 +1074,8 @@ fn the_same_findings_against_another_base_block_again() -> Tested {
     Ok(())
 }
 
-const BAD_PYTHON: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
+const BAD_PYTHON: &str =
+    "import re\n\ndef valid(texts):\n    return [re.match(\"a+\", text) for text in texts]\n";
 
 #[test]
 fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
