@@ -65,6 +65,43 @@ fn a_state_waits_for_what_the_page_still_has_to_do() -> Fine {
     assert_lines(pages, &steps, &[])
 }
 
+/// On a busy machine the scripts of a page work for longer than its requests pause, and what they draw or ask for comes after that.
+#[test]
+fn a_page_whose_scripts_still_work_is_not_taken_as_finished() -> Fine {
+    let part = "<p style='font-size:8px'>Three beds are open.</p>";
+    let quick = page(&format!("<main id=m><h1>Beds</h1>{part}</main>"));
+    let busy = |end: &str| {
+        page(&format!(
+            "<main id=m><h1>Beds</h1></main><script>const {{ port1, port2 }} = new MessageChannel(); let left = 40; port1.onmessage = () => {{ const end = performance.now() + 40; while (performance.now() < end); left -= 1; if (left > 0) port2.postMessage(0); else {{ {end} }} }}; port2.postMessage(0);</script>"
+        ))
+    };
+    let draw = format!("m.insertAdjacentHTML('beforeend', \"{part}\")");
+    let drawn = busy(&draw);
+    let asked = busy(&format!("fetch('/slow.json').then(() => {{ {draw} }})"));
+    for base in [drawn, asked] {
+        let app = |body: String| {
+            serve(move |path| match path {
+                "/" => Reply::ok(&body),
+                "/slow.json" => {
+                    std::thread::sleep(std::time::Duration::from_millis(900));
+                    Reply::ok("{}")
+                }
+                _ => Reply::none(),
+            })
+        };
+        let (base, head) = (app(base)?, app(quick.clone())?);
+        let program = screen_app::browser()?;
+        let mut words = vec![
+            "--base", &base, "--head", &head, "--route", "/", "--width", "390",
+        ];
+        words.extend(program.iter().map(String::as_str));
+        let plan = Plan::read(&words).map_err(|bad| format!("{bad:?}"))?;
+        let outcome = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
+        assert_eq!(outcome.new_lines(), Vec::<String>::new());
+    }
+    Ok(())
+}
+
 #[test]
 fn a_state_waits_for_a_loop_and_for_a_page_that_loads_itself_again() -> Fine {
     let ready = "m.innerHTML = '<p id=list>Three beds are open.</p>'";

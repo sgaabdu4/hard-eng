@@ -40,7 +40,7 @@ program=
 session=$2; shift 5
 script=
 if [ "$1" = eval ]; then
-  case "$(cat)" in *'.ready()'*) script=ready ;; *'.ready(true)'*) script=step ;; *'.late()'*) script=late ;; *'"visit"'*) script=visit ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+  case "$(cat)" in *'.ready()'*) script=ready ;; *'.ready(true)'*) script=step ;; *'.late()'*) script=late ;; *'"visit"'*) script=visit ;; *requestIdleCallback*) script=idle ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
@@ -110,6 +110,7 @@ case "$1 $2" in
         echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"kept\":\"'"$n"'\"}"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
       ready|step) echo '{"success":true,"data":{"result":"ready"}}'; exit ;;
+      idle) echo '{"success":true,"data":{"result":"idle"}}'; exit ;;
       late) echo '{"success":true,"data":{"result":"false"}}'; exit ;;
       visit) echo '{"success":true,"data":{"result":"{\\"kind\\":\\"visit\\",\\"status\\":200,\\"at\\":\\"\\",\\"headings\\":[],\\"password\\":false}"}}'; exit ;;
       flow) echo '{"success":true,"data":{"result":"{\\"found\\":[],\\"signs\\":{},\\"view\\":\\"\\",\\"waiting\\":0,\\"failures\\":0}"}}'; exit ;;
@@ -783,7 +784,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         .lines()
         .filter_map(|line| line.strip_prefix(start))
         .collect();
-    // The requests are read until no new one came for some time.
+    // The requests are read until no new one came for some time, and once more when the page has no work left.
     own.dedup_by(|one, before| one == before && *one == "network requests");
     let show = [
         "close",
@@ -792,6 +793,8 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "set viewport 1280 900",
         "open http://localhost:4200/a",
         "wait --load load",
+        "network requests",
+        "eval --stdin idle",
         "network requests",
         "eval --stdin visit",
     ];
@@ -809,6 +812,8 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "eval --stdin step",
         "click menu",
         "wait --load load",
+        "network requests",
+        "eval --stdin idle",
         "network requests",
     ];
     let dead = ["eval --stdin settle", "eval --stdin page"];
