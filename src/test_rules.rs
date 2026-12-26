@@ -60,6 +60,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) loaded: &'a Loaded,
     pub(crate) dir: &'a Path,
     pub(crate) tests: &'a BTreeSet<String>,
+    /// Not all tests of the packages ran, so they say nothing of the floor of line cover.
+    pub(crate) is_part: bool,
     pub(crate) starts: &'a [Start],
     pub(crate) test_key: Option<&'a str>,
     pub(crate) store: Option<&'a Store>,
@@ -307,7 +309,7 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
     };
     let mut findings = Vec::new();
     for (package, files) in &production {
-        if below_floor(loaded, package, files, &cover)?.is_some() {
+        if !inputs.is_part && below_floor(loaded, package, files, &cover)?.is_some() {
             // Who uses each script of a test folder takes time to find, so it is asked only here.
             let files = browser_helpers::without_test_scripts(loaded, files);
             findings.extend(below_floor(loaded, package, &files, &cover)?);

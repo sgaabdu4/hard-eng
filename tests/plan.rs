@@ -120,7 +120,7 @@ fn the_expected_jobs_are_the_fixture_jobs_and_the_names_the_commands_write()
 #[test]
 fn a_change_with_no_source_file_expects_only_the_jobs_that_run() -> Result<(), Box<dyn Error>> {
     let repo = ready("plan-prose")?;
-    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    fs::write(repo.root.join("notes.txt"), "words, not code\n")?;
     let pairs = listed(&repo)?;
     let wanted: BTreeSet<String> = [
         "switch-offs-added",
@@ -256,10 +256,23 @@ fn a_change_that_reaches_no_app_gives_no_unit() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn a_document_that_no_file_reads_expects_no_job_of_a_package() -> Result<(), Box<dyn Error>> {
+    let repo = ready("plan-document")?;
+    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    let wanted: BTreeSet<String> = ["switch-offs-added", "secrets"].map(String::from).into();
+    assert_eq!(names(&listed(&repo)?), wanted);
+    assert!(repo.run("check")?.status.success());
+    assert!(repo.run("verify")?.status.success());
+    assert_eq!(succeeded(&repo)?, wanted);
+    assert_eq!(reached(&repo)?, set(&[]));
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_gives_every_unit() -> Result<(), Box<dyn Error>> {
     let repo = repo("units-widened", false)?;
     fs::write(
-        repo.root.join("NOTES.md"),
+        repo.root.join("notes.txt"),
         "a root file that no package owns\n",
     )?;
     assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]));
@@ -722,6 +735,9 @@ fn a_dependency_with_a_path_makes_verify_run_the_tests_of_the_dependent_package(
                 "\"type\": \"module\",",
                 &format!("\"type\": \"module\", \"{section}\": {{\"alias\": \"{form}\"}},"),
             )
+        })?;
+        repo.edit("packages/consumer/src/summary.test.ts", |body| {
+            format!("import type {{ Counter }} from \"alias\";\n{body}\nexport type Counted = Counter;\n")
         })?;
         commit_all(&mut repo, "a path dependency")?;
         repo.append("packages/app-two/src/counter.test.ts", EXTRA_TEST)?;

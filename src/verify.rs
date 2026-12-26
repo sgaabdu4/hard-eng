@@ -95,11 +95,43 @@ pub struct Scope {
     pub(crate) played: BTreeSet<String>,
     /// Deno runs these files, so no start of Bun gets them.
     of_deno: BTreeSet<String>,
+    /// Not all tests of the picked packages.
+    is_part: bool,
+    /// How many tests run, and why.
+    said: Option<String>,
 }
+
+/// From here on a run of all test files says why, also when each one can reach the change.
+const MANY: usize = 50;
 
 impl Scope {
     pub fn runs(&self) -> bool {
         !self.tests.is_empty() || self.is_short()
+    }
+
+    /// Leaves out the tests that the change cannot reach.
+    fn narrow(&mut self, loaded: &work::Loaded) {
+        if self.tests.is_empty() || self.is_part || self.said.is_some() {
+            return;
+        }
+        let all = self.tests.len();
+        match crate::js_reach::reached(loaded, &self.tests) {
+            Ok(tests) if tests.len() < all => {
+                work::stat(&format!(
+                    "js-test: {} of {all} test files can reach the change",
+                    tests.len()
+                ));
+                self.is_part = true;
+                self.tests = tests;
+            }
+            Ok(_) if all < MANY => {}
+            Ok(_) => {
+                self.said = Some(format!(
+                    "all {all} test files run, because each one can reach the change"
+                ))
+            }
+            Err(why) => self.said = Some(format!("all {all} test files run, because {why}")),
+        }
     }
 
     /// Tests that must run have no start.
@@ -163,6 +195,8 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         is_format_only: false,
         played: BTreeSet::new(),
         of_deno: BTreeSet::new(),
+        is_part: false,
+        said: None,
     };
     if !loaded.has_package {
         return Ok(found);
@@ -205,6 +239,10 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             found.vanished.push(package.to_owned());
         }
         found.tests.extend(now);
+    }
+    // Another change always reaches a test, so only a start asks which ones.
+    if crate::js_reach::only_documents(loaded) {
+        found.narrow(loaded);
     }
     if !is_emptied {
         let lost = lost_with_the_shape(loaded, &played, &was_played);
@@ -808,6 +846,10 @@ fn verify_changed(
     fs::create_dir_all(&records).map_err(io)?;
 
     let mut scope = scope(loaded)?;
+    let in_ci = origin::in_ci(&writer, ci);
+    if !in_ci {
+        scope.narrow(loaded);
+    }
     scope.leave_out_format(loaded, &options.tools.bun)?;
     let (plans, owners) = plan_starts(loaded, &scope);
     if !plans.is_empty()
@@ -822,7 +864,6 @@ fn verify_changed(
         owners: &owners,
         left_out: left_out(options, &records),
     };
-    let in_ci = origin::in_ci(&writer, ci);
     let (tree, mut reuse) = Reuse::open(options, in_ci, &naming, &hasher)?;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
@@ -1053,13 +1094,14 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(loaded.unowned());
+    lines.extend(scope.said.clone());
     lines.extend(loaded.freed());
     lines.extend(scope.unjudged(&loaded.changes));
     lines.extend(foreign::lines(&loaded.root, &loaded.changes));
@@ -1432,6 +1474,7 @@ impl Reuse {
             loaded,
             dir,
             tests: &scope.tests,
+            is_part: scope.is_part,
             starts: &starts,
             test_key: self.key(),
             store: self.store.as_ref(),
@@ -1783,17 +1826,28 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
     for (package, files) in owned {
         owners.insert(package.clone());
         let own_file = format!("{package}/{BUNFIG}");
+        let named = |inside: &str| -> Vec<String> {
+            let named = files.iter().filter_map(|file| file.strip_prefix(inside));
+            named
+                .map(|file| format!("./{}", file.trim_start_matches('/')))
+                .collect()
+        };
         if loaded.bunfigs.contains(&own_file) {
             plans.push(Plan {
                 folder: package.clone(),
-                paths: vec!["./".to_owned()],
+                paths: if scope.is_part {
+                    named(package)
+                } else {
+                    vec!["./".to_owned()]
+                },
                 left_to_playwright: ignored(&left, package),
                 expected: files,
             });
         } else {
-            shared.0.push(match package.as_str() {
-                graph::ONE_PACKAGE => "./".to_owned(),
-                _ => format!("./{package}/"),
+            shared.0.extend(match package.as_str() {
+                _ if scope.is_part => named(""),
+                graph::ONE_PACKAGE => vec!["./".to_owned()],
+                _ => vec![format!("./{package}/")],
             });
             shared.1.extend(files);
         }
@@ -1852,8 +1906,11 @@ fn test_job(
         let evidence = dir.join("js-test.txt");
         if !scope.is_short() {
             // `check` planned this job without the format tool, so a merge waits for its record.
+            let is_out_of_reach = scope.is_part && !crate::js_reach::only_documents(loaded);
             let said = if scope.is_format_only {
                 "tests in no package, and their folders only got the format\n"
+            } else if is_out_of_reach {
+                "no test file can reach the change\n"
             } else {
                 "no test file in a picked package\n"
             };
@@ -1861,7 +1918,7 @@ fn test_job(
             return Ok(Job {
                 name: jobs::TEST,
                 outcome: Outcome::Pass,
-                skipped: !scope.is_format_only,
+                skipped: !scope.is_format_only && !is_out_of_reach,
                 evidence,
                 inputs,
             });

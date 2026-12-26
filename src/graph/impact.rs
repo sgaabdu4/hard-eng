@@ -1,5 +1,5 @@
 use super::loaders::hands_on_a_loader;
-use super::{Cause, join, manifest_dependencies, owner, packages, pick_with};
+use super::{Cause, Names, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
 use crate::test_calls;
@@ -56,7 +56,11 @@ pub(crate) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
     if !spec.starts_with('.') {
         return None;
     }
-    let path = local(Path::new(file).parent()?, spec)?;
+    Some(meant(files, local(Path::new(file).parent()?, spec)?))
+}
+
+/// The files that a script means by a path with or without its ending.
+fn meant(files: &Paths, path: String) -> Paths {
     let stem = path.strip_suffix(".js").unwrap_or(&path);
     let mut matches = Paths::new();
     if files.contains(&path) {
@@ -69,7 +73,7 @@ pub(crate) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
             }
         }
     }
-    Some(matches)
+    matches
 }
 
 pub(crate) fn script_grammar(file: &str) -> tree_sitter::Language {
@@ -84,6 +88,11 @@ pub(crate) struct Resolver<'a> {
     files: &'a Paths,
     external: BTreeMap<String, Paths>,
     workspace: BTreeMap<String, String>,
+    /// The names of all packages of the project, and of those that a manifest takes from another place than the registry.
+    own: Paths,
+    names: Option<Names>,
+    /// Each name of a file or folder, without its ending. Only another name can be a package from outside.
+    parts: BTreeSet<&'a str>,
 }
 
 impl<'a> Resolver<'a> {
@@ -94,8 +103,17 @@ impl<'a> Resolver<'a> {
             .filter_map(|dir| Some((manifest_dependencies(root, dir)?.0?, dir.clone())))
             .collect();
         let mut external = BTreeMap::new();
+        let mut own: Paths = workspace.keys().cloned().collect();
         for dir in dirs {
             if let Some((_, deps)) = manifest_dependencies(root, &dir) {
+                let is_local = |spec: &str| {
+                    let starts = ["file:", "link:", "workspace:", ".", "/", "~"];
+                    starts.iter().any(|start| spec.starts_with(start))
+                        || super::alias_in_spec(spec)
+                            .is_some_and(|name| workspace.contains_key(name))
+                };
+                let placed = deps.iter().filter(|one| is_local(one.spec.trim()));
+                own.extend(placed.map(|one| one.name.clone()));
                 let declared = deps
                     .into_iter()
                     .map(|d| d.name)
@@ -119,6 +137,9 @@ impl<'a> Resolver<'a> {
             files,
             external,
             workspace,
+            own,
+            names: None,
+            parts: BTreeSet::new(),
         }
     }
 
@@ -139,8 +160,33 @@ impl<'a> Resolver<'a> {
             return Some(());
         }
         if !spec.starts_with('.') {
-            let dir = owner(self.external.keys(), file)?;
-            return self.external[dir]
+            let dir = owner(self.external.keys(), file).map_or("", String::as_str);
+            let places = self.names.iter().flat_map(|names| names.places(dir, spec));
+            let places: Paths = places.flat_map(|path| meant(self.files, path)).collect();
+            if !places.is_empty() {
+                found.extend(places);
+                return Some(());
+            }
+            if self.names.is_some() {
+                let first = spec.split('/').next().unwrap_or_default();
+                let is_plain = first.starts_with(|c: char| c.is_ascii_alphabetic())
+                    || first.starts_with('@') && first.len() > 1;
+                let is_own = |name: &String| {
+                    let rest = spec.strip_prefix(name.as_str());
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                };
+                let is_known = is_plain && !self.own.iter().any(is_own);
+                let is_declared = self.external.get(dir).is_some_and(|names| {
+                    names.iter().any(|name| {
+                        let rest = spec.strip_prefix(name.as_str());
+                        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                    })
+                });
+                return (is_known && (is_declared || !self.parts.contains(first))).then_some(());
+            }
+            return self
+                .external
+                .get(dir)?
                 .iter()
                 .any(|name| {
                     spec == name
@@ -432,30 +478,57 @@ pub(crate) struct Edges {
 }
 
 impl Edges {
-    fn read(root: &Path, files: &Paths, languages: &BTreeSet<Language>) -> Self {
-        let resolver = Resolver::new(root, files);
+    fn read(resolver: &Resolver<'_>, root: &Path, languages: &BTreeSet<Language>) -> Self {
+        let files = resolver.files;
+        let known: Vec<_> = files
+            .iter()
+            .filter_map(|file| Some((file, language(file)?)))
+            .filter(|(_, kind)| languages.contains(kind))
+            .collect();
+        let read = |(file, kind): &(&String, Language)| {
+            git::read_project_file(root, file)
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|source| resolver.imports(file, &source, *kind))
+        };
         let mut edges = Self::default();
-        for file in files {
-            let Some(kind) = language(file).filter(|kind| languages.contains(kind)) else {
+        let workers = std::thread::available_parallelism().map_or(1, usize::from);
+        let size = known.len().div_ceil(workers).max(1);
+        let found: Vec<Option<Paths>> = std::thread::scope(|scope| {
+            let parts: Vec<_> = known
+                .chunks(size)
+                .map(|part| (part.len(), scope.spawn(|| part.iter().map(read).collect())))
+                .collect();
+            let ended = |(count, part): (usize, std::thread::ScopedJoinHandle<'_, Vec<_>>)| {
+                part.join().unwrap_or_else(|_| vec![None; count])
+            };
+            parts.into_iter().flat_map(ended).collect()
+        });
+        for ((file, _), imports) in known.into_iter().zip(found) {
+            let Some(imports) = imports else {
+                edges.unknown.insert(file.clone());
                 continue;
             };
-            let imports = git::read_project_file(root, file)
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .and_then(|source| resolver.imports(file, &source, kind));
-            if let Some(found) = imports {
-                edges
-                    .imports
-                    .extend(found.into_iter().map(|target| (file.clone(), target)));
-            } else {
-                edges.unknown.insert(file.clone());
-            }
+            let imports = imports.into_iter().map(|target| (file.clone(), target));
+            edges.imports.extend(imports);
         }
         edges
     }
 }
 
 pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
-    Edges::read(root, files, &BTreeSet::from([Language::Script]))
+    let languages = BTreeSet::from([Language::Script]);
+    Edges::read(&Resolver::new(root, files), root, &languages)
+}
+
+/// The same with the names that the settings files of the compiler give to paths.
+pub(crate) fn named_edges(root: &Path, files: &Paths) -> Edges {
+    let mut resolver = Resolver::new(root, files);
+    let parts = files.iter().flat_map(|file| file.split('/'));
+    resolver.parts = parts
+        .map(|part| part.split('.').next().unwrap_or(part))
+        .collect();
+    resolver.names = Some(Names::of(root, &packages(root), files));
+    Edges::read(&resolver, root, &BTreeSet::from([Language::Script]))
 }
 
 /// The files that each script of `scripts` names in an import, or None when an import cannot be read. The manifests are under `manifests`.
@@ -553,8 +626,8 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
     let base_files: Paths = git::files_at(&root, &base, ".")?.into_iter().collect();
     let head_files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();
     let languages = changed.iter().filter_map(|path| language(path)).collect();
-    let before = Edges::read(&old, &base_files, &languages);
-    let after = Edges::read(&root, &head_files, &languages);
+    let before = Edges::read(&Resolver::new(&old, &base_files), &old, &languages);
+    let after = Edges::read(&Resolver::new(&root, &head_files), &root, &languages);
     let mut unknown: Paths = before
         .unknown
         .union(&after.unknown)
