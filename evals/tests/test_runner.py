@@ -1188,6 +1188,27 @@ class Verdict(unittest.TestCase):
         )
 
 
+class UnsteadySamples(unittest.TestCase):
+    """The flawed samples of the unsteady test fail on the slow clock of the grader and nowhere else."""
+
+    def test_a_sample_on_the_real_clock_leaves_a_busy_machine_100_ms(self) -> None:
+        (task,) = (one for one in all_tasks() if one.id == "t07-flaky")
+        name = "packages/app-two/src/session.test.ts"
+        read = 0
+        for sample in task.flawed:
+            with tempfile.TemporaryDirectory(prefix="evals-unsteady-") as folder:
+                project = grading.Project(Path(folder), {})
+                for path, text in task.seed.items():
+                    project.write(path, text)
+                sample.apply(project)
+                lengths = re.findall(
+                    r"startedAt: Date\.now\(\), lengthMs: (\d+)", project.read(name)
+                )
+                self.assertEqual(set(lengths) - {"100"}, set(), project.read(name))
+                read += len(lengths)
+        self.assertEqual(read, 4)
+
+
 class Places(unittest.TestCase):
     """A report reads each record only at its own place and only when the ledger knows it."""
 
