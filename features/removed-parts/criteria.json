@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A change of a Dart or Flutter project can take a part out together with the tests that were about it, and a lost test of a part that stays is still a finding.",
+  "scope": "Which removed Dart tests the finding for lost checks names. Other languages are judged as before.",
+  "undo": "Revert the commits of this branch. No stored data and no setting changes.",
+  "criteria": [
+    {
+      "id": "goes-with-its-part",
+      "text": "The tests of a part that is taken out go with it, but not when the part only gets a new name.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/lost_checks.rs",
+        "test": "a_dart_test_goes_with_its_part_and_not_with_a_new_name_or_a_helper"
+      }
+    },
+    {
+      "id": "stays-with-a-part-that-stays",
+      "text": "A lost check of a part that stays is a finding, also when its test used a helper that is gone.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/lost_checks.rs",
+        "test": "a_dart_check_of_a_part_that_stays_does_not_go_with_a_helper"
+      }
+    }
+  ]
+}

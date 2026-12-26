@@ -662,6 +662,9 @@ fn attempt(
         if name == jobs::LINT {
             notes.extend(format_only_note(&job.evidence));
         }
+        if name == jobs::SWITCH_OFFS {
+            notes.extend(let_go_note(&job.evidence));
+        }
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
             passed = false;
@@ -1755,6 +1758,25 @@ fn without_format_only(
     Ok(serde_json::to_vec(&report).ok())
 }
 
+/// The removed tests that no finding names, so that a reader can judge them.
+fn let_go_note(evidence: &Path) -> Option<String> {
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(evidence).ok()?).ok()?;
+    let tests: Vec<&str> = report
+        .get("let_go")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    (!tests.is_empty()).then(|| {
+        format!(
+            "{}: {} went with the part that it was about: {}",
+            jobs::SWITCH_OFFS,
+            some(tests.len() as u64, "removed test"),
+            tests.join("; ")
+        )
+    })
+}
+
 fn format_only_note(evidence: &Path) -> Option<String> {
     let report: serde_json::Value = serde_json::from_slice(&fs::read(evidence).ok()?).ok()?;
     let count = |name: &str| report.get(FORMAT_ONLY)?.get(name)?.as_u64();
@@ -2208,11 +2230,10 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .chain(retries.iter().copied().map(found("test-retry")))
         .chain(markers.iter().map(found("left-over-conflict-marker")))
         .chain(unknown)
-        .chain(lost.iter().cloned())
+        .chain(lost.findings.iter().cloned())
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
-    let body =
-        serde_json::json!({ "scanned": added.len(), "generated": generated, "findings": findings });
+    let body = serde_json::json!({ "scanned": added.len(), "generated": generated, "findings": findings, "let_go": lost.let_go });
     work::placed_job(
         evidence,
         NAME,

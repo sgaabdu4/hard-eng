@@ -1,14 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.6
+## New in 0.1.7
 
-- **Projects on GitLab:** `install` writes the pipeline, a merge does not run the checks a second time, and `hard-eng branch-rules --gitlab` reads the rules of the branch. A change that takes the pipeline out, or lets it leave out a job, is a finding.
-- **One round instead of three:** `check` names wrong settings, left out files and type errors together. A push names each answer that the merge still needs, also when it is refused for another reason.
-- **Colours that do not exist:** a Tailwind class with a colour that the theme does not define draws nothing, and is named now.
-- **Fewer looks at pages:** a change of test files, test settings or notes alone asks for no look.
-- **Tests:** `verify` says when too few lines run although a test fails, so you repair the test first.
+- **A test may go with its part:** when a change of a Flutter app takes a part out, its own tests may go too. A lost test of a part that stays is still a finding.
+- **Loading states:** the finding for a screen that shows nothing while it loads names the skeleton part that the project has already.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.6/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.7/text/pages/update.md).
 
 ## What it does
 
@@ -47,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.6-linux-x64.gz` and `hard-eng-0.1.6-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.7-linux-x64.gz` and `hard-eng-0.1.7-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program

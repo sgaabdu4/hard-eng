@@ -3,6 +3,7 @@
 use crate::code::{self, field};
 use crate::dart_added::is_declared;
 use crate::dart_names::OWNERS;
+use crate::dart_uses::{Made, Use, Uses};
 use crate::design_parts;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,10 +50,48 @@ impl Gone {
         }
     }
 
-    /// `used`: what a removed test used. One type of it went with its code, and each part that stays has a test left.
-    pub(crate) fn is_taken_out(&self, used: &BTreeSet<String>) -> bool {
-        used.iter().any(|name| self.is_dropped_type(name))
-            && !used.iter().any(|name| self.is_untested(name))
+    /// Whether a removed test, with what stands `around` it in its file, was about a type that went with its code, and
+    /// each part that stays has a test left.
+    pub(crate) fn is_test_of_it(&self, test: &Uses, around: &Made) -> bool {
+        self.reaches(&test.body, (test, around), false)
+            && !test.names(around).iter().any(|name| self.is_untested(name))
+    }
+
+    /// Whether the value that a check asks about comes from a part that stays.
+    pub(crate) fn asks_what_stays(&self, value: &[Use], test: &Uses, around: &Made) -> bool {
+        self.reaches(value, (test, around), true)
+    }
+
+    /// Goes from the uses to what their variables are made of, until a part of the product that stays or that went.
+    fn reaches(&self, uses: &[Use], (test, around): (&Uses, &Made), is_kept: bool) -> bool {
+        let mut open: Vec<&Use> = uses.iter().collect();
+        let mut seen = BTreeSet::new();
+        while let Some(one) = open.pop() {
+            let made = test.made_of(&one.name, around);
+            if made.is_none() && !one.name.is_empty() && !one.is_named_only() {
+                if self.is_declared(&one.name) {
+                    if is_kept {
+                        return true;
+                    }
+                    continue;
+                }
+                if self.is_dropped_type(&one.name) {
+                    if !is_kept {
+                        return true;
+                    }
+                    continue;
+                }
+            }
+            let is_extended = |member: &String| self.is_declared(&format!(".{member}"));
+            if is_kept && one.members.iter().any(is_extended) {
+                return true;
+            }
+            open.extend(&one.given);
+            if seen.insert(one.name.as_str()) {
+                open.extend(made.into_iter().flatten());
+            }
+        }
+        false
     }
 
     fn is_dropped_type(&self, name: &str) -> bool {
@@ -126,8 +165,8 @@ impl Gone {
         })
     }
 
-    fn is_untested(&self, name: &str) -> bool {
-        let names = self.names.get_or_init(|| {
+    fn names(&self) -> &Names {
+        self.names.get_or_init(|| {
             let mut names = Names {
                 declared: BTreeSet::new(),
                 unread: Vec::new(),
@@ -140,15 +179,23 @@ impl Gone {
                 }
             }
             for text in &self.parts.tests {
-                let said = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
                 if let Some(tree) = parsed(text) {
-                    names.used.extend(used(tree.root_node(), &said));
+                    let all = Uses::of(tree.root_node(), text, &|_| false);
+                    names.used.extend(all.all_names());
                 }
             }
             names
-        });
-        !names.used.contains(name)
-            && (names.declared.contains(name) || names.unread.iter().any(|text| holds(text, name)))
+        })
+    }
+
+    fn is_declared(&self, name: &str) -> bool {
+        let names = self.names();
+        names.declared.contains(name)
+            || !name.starts_with('.') && names.unread.iter().any(|text| holds(text, name))
+    }
+
+    fn is_untested(&self, name: &str) -> bool {
+        !self.names().used.contains(name) && self.is_declared(name)
     }
 }
 
@@ -195,60 +242,36 @@ fn is_named(node: Node<'_>, text: &str, name: &str) -> bool {
     field(node, "name").and_then(|one| text.get(one.byte_range())) == Some(name)
 }
 
-/// The names that a Dart text declares outside of a type and a function.
+/// The names that a Dart text declares outside of a type and a function, and each member of an extension, as `.cents`.
 fn declared(tree: &Tree, text: &str) -> BTreeSet<String> {
-    let is_inside = |node: Node<'_>| {
-        let kind = node.kind();
-        kind.ends_with("body")
-            || matches!(kind, "block" | "formal_parameter_list" | "type_parameters")
-    };
-    let mut open = vec![tree.root_node()];
+    let mut open = vec![(tree.root_node(), false)];
     let mut found = BTreeSet::new();
-    while let Some(node) = open.pop() {
+    while let Some((node, is_extension)) = open.pop() {
         let mut cursor = node.walk();
         for child in node.children(&mut cursor) {
+            let kind = child.kind();
+            let said = text.get(child.byte_range()).unwrap_or_default();
             if is_declared(child, Some(&node)) {
-                found.extend(text.get(child.byte_range()).map(str::to_owned));
+                let is_member = is_extension && node.kind() != "extension_declaration";
+                found.insert(if is_member {
+                    format!(".{said}")
+                } else {
+                    said.to_owned()
+                });
             }
-            if !is_inside(child) {
-                open.push(child);
+            let is_inside = kind.ends_with("body") && !(is_extension && kind == "extension_body")
+                || matches!(kind, "block" | "formal_parameter_list" | "type_parameters");
+            if !is_inside {
+                open.push((child, is_extension || kind == "extension_declaration"));
             }
         }
     }
     found
 }
 
-/// The types that Dart code calls, as `Card(…)` and `Card.wide(…)`, and each other name that is no member of a value.
-pub(crate) fn used<'t>(within: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> BTreeSet<String> {
-    let names = design_parts::nodes(within).into_iter().filter_map(|node| {
-        let text = said(node);
-        if node.kind() == "identifier" {
-            let is_member = node
-                .prev_sibling()
-                .is_some_and(|one| said(one).ends_with('.'));
-            let is_type = text.starts_with(|sign: char| sign.is_ascii_uppercase());
-            return (!is_member && !is_type).then(|| text.to_owned());
-        }
-        let is_call = matches!(
-            node.kind(),
-            "call_expression" | "const_object_expression" | "new_expression"
-        );
-        let text = ["const ", "new "]
-            .iter()
-            .find_map(|word| text.strip_prefix(word))
-            .unwrap_or(text);
-        let name = text.split(['(', '.', '<']).next()?.trim();
-        let is_name = name
-            .chars()
-            .all(|sign| sign.is_alphanumeric() || sign == '_');
-        (is_call && is_name && !name.is_empty()).then(|| name.to_owned())
-    });
-    names.collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Gone, Parts};
+    use super::{Gone, Made, Parts, Uses, parsed};
 
     const CARD: &str = "class Card extends Tile {\n  final int size = 4;\n  int get edge => size * 4;\n  bool get isWide => size > 3;\n}\n";
     const PAGE: &str = "class Page extends StatefulWidget {\n  final int first = 1;\n  State<Page> createState() => _PageState();\n}\nclass _PageState extends State<Page> {\n  int count = 7;\n  void add() => count += 2;\n}\n";
@@ -266,7 +289,11 @@ mod tests {
             still: all(&[PLAIN, "class Old {\n  @override\n  int draw() {\n  }\n}\n"]),
             tests: all(&[tests]),
         });
-        gone.is_taken_out(&used.iter().map(|&name| name.to_owned()).collect())
+        let calls: Vec<String> = used.iter().map(|name| format!("{name}();")).collect();
+        let text = format!("void main() {{ {} }}", calls.concat());
+        let tree = parsed(&text);
+        let test = tree.map(|tree| Uses::of(tree.root_node(), &text, &|_| false));
+        gone.is_test_of_it(&test.unwrap_or_default(), &Made::new())
     }
 
     #[test]
