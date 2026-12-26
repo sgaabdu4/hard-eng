@@ -1,4 +1,4 @@
-//! The measures of scroll boxes, rows, blocks, small text, broken button words, late pictures, blocks on the line of their card and lost fixed bars: for each one planted pages that fail and near-miss pages that pass.
+//! The measures of scroll boxes, rows, blocks, small text, broken button words, late pictures, far ends of rows, blocks on the line of their card and lost fixed bars: for each one planted pages that fail and near-miss pages that pass.
 mod screen_app;
 
 use hard_eng::screen_run::{Outcome, Plan, run};
@@ -600,6 +600,43 @@ fn a_fixed_bar_that_its_parent_carries_away_is_new() -> Fine {
             ("/layer", layer),
             ("/menu", &menu),
             ("/whole", whole),
+        ],
+    )
+}
+
+fn orders(list: &str, cells: &str) -> String {
+    let row = |at| {
+        format!(
+            "<li style='padding:12px;border-bottom:1px solid #777'><div style='display:flex;justify-content:space-between'><span>Order {at}</span>{cells}</div></li>"
+        )
+    };
+    let rows: String = (1..=4).map(row).collect();
+    format!("<ul style='margin:0;padding:0;list-style:none;{list}'>{rows}</ul>")
+}
+
+/// #909
+#[test]
+fn rows_whose_ends_are_far_apart_on_a_wide_screen_are_new() -> Fine {
+    let ends = orders("", "<span>Paid</span>");
+    let table = "<table style='width:100%'><tbody><tr><td>Order 1<td align=right>Paid<tr><td>Order 2<td align=right>Paid<tr><td>Order 3<td align=right>Paid</table>";
+    let narrow = orders("max-width:900px", "<span>Paid</span>");
+    let cells = orders(
+        "",
+        "<span>Monday</span><span>7 parts</span><span>Paid</span>",
+    );
+    let dots = orders(
+        "",
+        "<span style='flex:1;border-bottom:1px dotted #333'></span><span>Paid</span>",
+    );
+    let two = "<div style='display:flex;justify-content:space-between;padding:12px'><b>Orders</b><span>Help</span></div><div style='display:flex;justify-content:space-between;padding:12px'><b>Open</b><span>7</span></div>";
+    judge(
+        "between their first and last content",
+        &[("/ends", &ends), ("/table", table)],
+        &[
+            ("/narrow", &narrow),
+            ("/cells", &cells),
+            ("/dots", &dots),
+            ("/two", two),
         ],
     )
 }
