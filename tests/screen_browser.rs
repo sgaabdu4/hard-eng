@@ -930,7 +930,7 @@ const DATABASE: &str = "const open=()=>new Promise((done)=>{const ask=indexedDB.
 /// An app with one address for its two views: the signed-in view needs an entry in the database of the page.
 fn signed_app(account: &str) -> Pages {
     let sign_in = format!(
-        "<input id=who aria-label=who style='height:44px'><input id=word type=password aria-label=word style='height:44px'>{BUTTON}<script>{DATABASE}let typed='',ready=false;const own=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');Object.defineProperty(word,'value',{{get:own.get,set(){{}}}});word.onfocus=()=>{{ready=true}};word.oninput=()=>{{if(ready)typed=word.value}};const mine=()=>document.body.append(Object.assign(document.createElement('p'),{{id:'hello',textContent:'hello'}}));b.onclick=()=>{{document.cookie='form=2';if(typed!=='open sesame')return;mine();setTimeout(async()=>{{const all=await open();all.transaction('keys','readwrite').objectStore('keys').put(who.value,'who')}},1500)}}</script>"
+        "<input id=who aria-label=who style='height:44px'><input id=word type=password aria-label=word style='height:44px'>{BUTTON}<script>{DATABASE}let typed='',ready=false;const own=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');Object.defineProperty(word,'value',{{get:own.get,set(){{}}}});word.onfocus=()=>{{ready=true}};word.oninput=()=>{{if(ready)typed=word.value}};const mine=()=>document.body.append(Object.assign(document.createElement('p'),{{id:'hello',textContent:'hello'}}));b.onclick=()=>{{document.cookie='form=2';if(typed!=='open sesame')return;mine();setTimeout(async()=>{{const all=await open();all.transaction('keys','readwrite').objectStore('keys').put(who.value,'who')}},3000)}}</script>"
     );
     let view = format!(
         "<p id=p>wait</p><script>{DATABASE}open().then((all)=>{{const ask=all.transaction('keys').objectStore('keys').get('who');ask.onsuccess=()=>{{if(ask.result){{p.outerHTML={account:?}}}else p.textContent='please sign in'}}}})</script>"
@@ -938,7 +938,7 @@ fn signed_app(account: &str) -> Pages {
     BTreeMap::from([("/in", html(&sign_in)), ("/account", html(&view))])
 }
 
-/// #1820, #1525, #1043: a sign-in that is saved late is waited for, one that saves nothing is told as that, and the secret is in no output.
+/// #1820, #1525, #1043, #1781: a sign-in that is saved late is waited for, one that saves nothing is told as that, and the secret is in no output.
 #[test]
 fn a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all() -> Fine {
     let base = serve(signed_app("<p id=mine>mine</p>"))?;
