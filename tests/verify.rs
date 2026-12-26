@@ -1487,6 +1487,72 @@ fn a_package_in_a_dot_folder_that_is_one_no_longer_does_not_lose_its_tests()
     Ok(())
 }
 
+/// #1482
+#[test]
+fn browser_tests_that_nothing_starts_are_named_also_when_another_package_changed()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-playwright-unstarted")?;
+    own_settings_package(&repo)?;
+    let journey = "packages/shared/e2e/home.spec.ts";
+    let manifest = "packages/shared/package.json";
+    let text_of = |script: &str| -> Result<String, Box<dyn Error>> {
+        let before = fs::read_to_string(repo.root.join(manifest))?;
+        let mut all: serde_json::Value = serde_json::from_str(&before)?;
+        all["scripts"][script] = "playwright test".into();
+        all["devDependencies"]["@playwright/test"] = "1.61.0".into();
+        Ok(serde_json::to_string_pretty(&all)? + "\n")
+    };
+    let plain = text_of("journeys")?;
+    let hosted = text_of("test:ui")?;
+    put(&repo.root, manifest, &plain)?;
+    put(
+        &repo.root,
+        journey,
+        "import { test } from \"@playwright/test\";\n\ntest(\"opens\", () => {});\n",
+    )?;
+    locks::write_matching_lock(&repo)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a journey"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(
+        &repo.root,
+        "packages/app-two/src/more.ts",
+        "export type More = string;\n",
+    )?;
+    let said = || -> Result<String, Box<dyn Error>> {
+        let out = repo.run("verify")?;
+        Ok(text(&out.stdout) + &text(&out.stderr))
+    };
+    let line = format!(
+        "not judged by tests: Playwright runs these files and no job starts it, 1 test file, first {journey}. Give their package a script `test:ui`"
+    );
+    let heard = said()?;
+    assert!(heard.contains(&line), "{heard}");
+    let flow = ".github/workflows/journeys.yml";
+    put(
+        &repo.root,
+        flow,
+        "on: push\njobs: {a: {steps: [{run: bun run journeys}]}}\n",
+    )?;
+    let heard = said()?;
+    assert!(!heard.contains("Playwright"), "{heard}");
+    fs::remove_file(repo.root.join(flow))?;
+    put(&repo.root, manifest, &hosted)?;
+    let heard = said()?;
+    assert!(!heard.contains("Playwright"), "{heard}");
+    put(
+        &repo.root,
+        journey,
+        "import { test } from \"@playwright/test\";\n\ntest(\"opens it\", () => {});\n",
+    )?;
+    let heard = said()?;
+    let line = format!(
+        "only the hosted run starts these files of Playwright, 1 test file, first {journey}"
+    );
+    assert!(heard.contains(&line), "{heard}");
+    Ok(())
+}
+
 #[test]
 fn a_playwright_test_is_named_and_not_run_by_bun_and_every_other_test_still_runs()
 -> Result<(), Box<dyn Error>> {
