@@ -101,7 +101,7 @@ pub struct Scope {
     said: Option<String>,
 }
 
-/// From here on a run of all test files says why, also when each one can reach the change.
+/// From here on a run of all test files says why, also when each one can reach the change, and a run of a part tells what a worker costs.
 const MANY: usize = 50;
 
 impl Scope {
@@ -1507,11 +1507,7 @@ impl Reuse {
         booking::run_tests(&loaded.root, jobs::TEST, naming.owners, |lease| {
             let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
             let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
-            if tested.outcome != Outcome::Pass
-                || plans
-                    .iter()
-                    .any(|plan| plan.paths.iter().any(|p| !p.ends_with('/')))
-            {
+            if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {
                 lease.partial();
             }
             Ok((ran, tested))

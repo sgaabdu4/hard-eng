@@ -580,6 +580,37 @@ fn a_change_of_code_runs_only_the_tests_that_can_reach_it() -> Result<(), Box<dy
     Ok(())
 }
 
+/// Whether the machine learned what a worker of the tests costs from a run of so many test files among more.
+fn is_learned(name: &str, count: usize) -> Result<bool, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    let body = "import { expect, test } from \"bun:test\";\nimport { formatCents } from \"./money\";\ntest(\"one\", () => {\n  expect(formatCents).toBeDefined();\n});\n";
+    for number in 0..count {
+        let file = format!("packages/shared/src/more{number}.test.ts");
+        put(&repo.root, &file, body)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    repo.base = commit(&repo, "many")?;
+    repo.append(MONEY, COMMENT.1)?;
+    let out = repo.run("verify")?;
+    assert!(out.status.success(), "{}", both(&out));
+    assert!(
+        both(&out).contains(&format!("{} test files", count + 3)),
+        "{}",
+        both(&out)
+    );
+    let table = fs::read_to_string(repo.xdg.join("hard-eng/bookings/table.json"))?;
+    let table: serde_json::Value = serde_json::from_str(&table)?;
+    let costs = table["costs"].as_object().ok_or("no costs")?;
+    Ok(costs.keys().any(|key| key.ends_with("/js-test")))
+}
+
+#[test]
+fn a_part_of_many_tests_tells_what_a_worker_costs_and_a_few_do_not() -> Result<(), Box<dyn Error>> {
+    assert!(is_learned("verify-learned", 50)?);
+    assert!(!is_learned("verify-not-learned", 5)?);
+    Ok(())
+}
+
 #[test]
 fn a_run_on_github_starts_every_test_of_the_package() -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-reach-ci")?;
