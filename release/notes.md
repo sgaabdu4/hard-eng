@@ -1,11 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.7
+## New in 0.1.8
 
-- **A test may go with its part:** when a change of a Flutter app takes a part out, its own tests may go too. A lost test of a part that stays is still a finding.
-- **Loading states:** the finding for a screen that shows nothing while it loads names the skeleton part that the project has already.
+- **GitLab, a start by hand:** a pipeline that a person or a schedule starts runs `check` and `verify` too, so a deploy job that needs them can start. They judge what came after the last commit that passed.
+- **Lock files that are links:** a link to a lock file of the same project is checked as that lock file. Before, it stopped the check of the packages.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.7/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.8/text/pages/update.md).
 
 ## What it does
 
@@ -44,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.7-linux-x64.gz` and `hard-eng-0.1.7-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.8-linux-x64.gz` and `hard-eng-0.1.8-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
