@@ -10,9 +10,11 @@ use screen_press::{STEP, pressed};
 use screen_time::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+const SEE_OUT: &[&str] = &["--click", "#go", "--see", "#out:not(:empty)"];
+
 /// Each page is sound, and its state needs what the page still has to do when the step or the `--see` comes.
 #[test]
-fn a_state_waits_for_what_the_page_still_has_to_do() -> Fine {
+fn a_state_waits_for_the_answer_that_comes_after_a_loop_was_ended() -> Fine {
     let cancelled = pressed(
         "<canvas id=c width=200 height=60></canvas>",
         "cancelAnimationFrame(id); c.remove(); setTimeout(() => { out.textContent = 'done'; }, 1500);",
@@ -29,6 +31,12 @@ fn a_state_waits_for_what_the_page_still_has_to_do() -> Fine {
         "<script>go.onclick",
         "<script>let id; const poll = () => { document.getElementById('c').textContent = 'Tick'; id = setTimeout(poll, 400); }; poll(); go.onclick",
     );
+    let pages = vec![("/cancelled", cancelled), ("/polled", polled)];
+    assert_lines(pages, &[("/cancelled", SEE_OUT), ("/polled", SEE_OUT)], &[])
+}
+
+#[test]
+fn a_state_waits_for_what_the_page_still_has_to_do() -> Fine {
     // A note that the answer calls off, before it would come.
     let hint = pressed(
         "<div id=v></div>",
@@ -41,10 +49,7 @@ fn a_state_waits_for_what_the_page_still_has_to_do() -> Fine {
         "",
         "setTimeout(() => { out.insertAdjacentHTML('afterend', '<button id=next>Next</button>'); next.onclick = () => { out.textContent = 'done'; }; }, 400);",
     );
-    let see_out: &[&str] = &["--click", "#go", "--see", "#out:not(:empty)"];
-    let states: [(&'static str, String, &[&str]); 5] = [
-        ("/cancelled", cancelled, see_out),
-        ("/polled", polled, see_out),
+    let states: [(&'static str, String, &[&str]); 3] = [
         (
             "/hint",
             hint,
