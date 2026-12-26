@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A large Python test file is judged in seconds again, not in minutes.",
+  "scope": "The order in which the rule about real dates in Python tests asks its questions. What it finds is unchanged.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "cheap-first",
+      "text": "No rule reads the whole file before its cheap parts have left out most places.",
+      "proof": {
+        "kind": "test",
+        "file": "src/rules/tests.rs",
+        "test": "a_rule_reads_the_whole_file_only_for_what_its_cheap_parts_leave"
+      }
+    },
+    {
+      "id": "same-answers",
+      "text": "Every rule gives the same answers as before on all stored variants.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/rule_variants.rs",
+        "test": "grammar_variants"
+      }
+    }
+  ]
+}
