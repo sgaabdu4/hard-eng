@@ -17,6 +17,7 @@ keep=
 # These hold the program to a time. The parts of GitHub start a program that builds fast, so a part of its own runs these with an optimized one.
 timed='check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
 guard::many_values_do_not_slow_the_guard
+screen_layout::the_measure_time_grows_in_line_with_the_page
 settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # This one waits a minute for a tool, whatever the program is, so it shares a machine only with the whole browser.
 alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
