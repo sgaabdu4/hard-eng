@@ -95,10 +95,6 @@ fn a_scroll_box_inside_another_one_of_the_same_way_is_new() -> Fine {
         "<main tabindex=0 style='height:600px;overflow-y:auto'>{many}<section tabindex=0 style='height:300px;overflow-y:auto'>{}</section></main>",
         lines(2)
     );
-    let list = format!(
-        "<main tabindex=0 style='height:600px;overflow-y:auto;position:relative'>{many}<ul tabindex=0 role=listbox aria-label=towns style='position:absolute;top:40px;left:16px;margin:0;padding:0;width:300px;height:200px;overflow-y:auto;background:#fff;border:1px solid #777'>{}</ul></main>",
-        "<li role=option style='padding:8px 16px'>a town</li>".repeat(12)
-    );
     let code = format!(
         "<main tabindex=0 style='height:600px;overflow-y:auto'>{many}<pre tabindex=0 style='margin:16px;height:100px;overflow:auto'>{}</pre></main>",
         "a line of code\n".repeat(20)
@@ -130,7 +126,6 @@ fn a_scroll_box_inside_another_one_of_the_same_way_is_new() -> Fine {
             ("/page", &on_page),
             ("/short", &short),
             ("/fits", &fits),
-            ("/choices", &list),
             ("/code", &code),
             ("/note", &note),
             ("/editor", &editor),

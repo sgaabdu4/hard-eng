@@ -2093,7 +2093,7 @@ fn judged_change(name: &str) -> Result<Project, Box<dyn Error>> {
 }
 
 #[test]
-fn stored_results_count_whatever_happened_to_ignored_files_path_and_packages() -> Fine {
+fn stored_results_count_after_ignored_changes_and_only_as_this_build_wrote_them() -> Fine {
     let project = judged_change("push-stored-anyway")?;
     write(&project.root, "dev.log", "a line of a dev server\n")?;
     fs::remove_dir_all(project.root.join("node_modules"))?;
@@ -2110,6 +2110,16 @@ fn stored_results_count_whatever_happened_to_ignored_files_path_and_packages() -
     stdin.write_all(line.as_bytes())?;
     drop(stdin);
     has(&child.wait_with_output()?, true, &["stored pass"]);
+    let record = record_of(&project, "js-test")?;
+    let written = fs::read_to_string(&record)?;
+    fs::write(&record, format!("{written}\n"))?;
+    has(&project.push("feature")?, false, &["js-test (not-counted)"]);
+    fs::write(&record, &written)?;
+    has(&project.push("feature")?, true, &[]);
+    fs::remove_file(record.with_file_name(".js-test.build"))?;
+    has(&project.push("feature")?, false, &["js-test (not-counted)"]);
+    fs::write(&record, "{}")?;
+    has(&project.push("feature")?, false, &["js-test (unreadable)"]);
     Ok(())
 }
 
@@ -2156,23 +2166,6 @@ fn a_broken_package_file_that_is_test_data_stops_no_push() -> Fine {
 fn record_of(project: &Project, job: &str) -> Result<PathBuf, Box<dyn Error>> {
     let tree = ws::single_entry(&project.records)?.ok_or("no records")?;
     Ok(tree.join(format!("{job}.json")))
-}
-
-#[test]
-fn a_record_that_this_build_did_not_write_takes_the_pass_away() -> Fine {
-    let project = judged_change("push-other-build")?;
-    has(&project.push("feature")?, true, &["stored pass"]);
-    let record = record_of(&project, "js-test")?;
-    let written = fs::read_to_string(&record)?;
-    fs::write(&record, format!("{written}\n"))?;
-    has(&project.push("feature")?, false, &["js-test (not-counted)"]);
-    fs::write(&record, &written)?;
-    has(&project.push("feature")?, true, &[]);
-    fs::remove_file(record.with_file_name(".js-test.build"))?;
-    has(&project.push("feature")?, false, &["js-test (not-counted)"]);
-    fs::write(&record, "{}")?;
-    has(&project.push("feature")?, false, &["js-test (unreadable)"]);
-    Ok(())
 }
 
 #[test]

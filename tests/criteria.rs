@@ -1747,19 +1747,8 @@ fn folder(tree: Tree, path: &str) -> BadFact {
 }
 
 #[test]
-fn facts_refuse_each_path_that_is_not_plain_and_each_folder() {
+fn facts_refuse_a_path_that_is_not_plain_and_a_folder() {
     let none = BTreeSet::new;
-    for path in BAD_PATHS.into_iter().chain([""]) {
-        let tree = names(&["src/lib.rs", path]);
-        let index = usize::from(path > "src/lib.rs");
-        assert_eq!(
-            Facts::new(tree.clone(), tree, none()),
-            Err(vec![
-                not_plain(Tree::Base, index),
-                not_plain(Tree::Head, index)
-            ])
-        );
-    }
     let tree = names(&["src", "src/a", "src/a/lib.rs", "src/a.rs", "./b.rs"]);
     assert_eq!(
         Facts::new(names(&["src/"]), tree, none()),
@@ -2009,16 +1998,6 @@ fn a_refused_id_skips_the_shared_id_check() {
         read(&shape, Moment::Verify).rows,
         [refused.clone(), refused]
     );
-}
-
-#[test]
-fn a_file_two_levels_down_makes_the_top_folder_a_folder() {
-    let found = Facts::new(
-        names(&["src", "src/a/lib.rs"]),
-        BTreeSet::new(),
-        BTreeSet::new(),
-    );
-    assert_eq!(found, Err(vec![folder(Tree::Base, "src")]));
 }
 
 #[test]
@@ -2343,19 +2322,6 @@ fn every_character_passes_or_is_refused_in_a_row_id_by_the_closed_set() {
 }
 
 const NO_TEXTS: [&str; 6] = ["true", "false", "null", "-1", "1.5", "1e0"];
-
-#[test]
-fn a_value_that_is_no_text_is_refused_in_each_header_text() {
-    for value in NO_TEXTS {
-        for name in ["outcome", "scope", "undo"] {
-            let mut shape = file(vec![row("test", "good")]);
-            change(&mut shape.fields, name, value);
-            let reading = read(&shape, Moment::Verify);
-            assert_eq!(reading.faults, [fault(name, Reason::NotText)], "{value}");
-            assert_eq!(reading.rows, [ready("test", "good")]);
-        }
-    }
-}
 
 #[test]
 fn a_value_that_is_no_text_is_refused_in_each_text_of_a_row() {

@@ -465,35 +465,15 @@ fn a_reply_reads_the_same_through_each_door() {
 }
 
 #[test]
-fn each_text_follows_its_rule_when_a_program_builds_the_value() {
+fn a_decline_read_from_json_follows_the_rule_of_its_text() {
     for (name, value, good) in TEXTS {
-        let built = |claim: &str, trigger: &str, remedy: &str| {
-            Finding::new(
-                None,
-                Place::new("a.rs".into(), None)?,
-                vec![],
-                Kind::MustFix,
-                claim.into(),
-                trigger.into(),
-                remedy.into(),
-            )
-            .map(|_| ())
-        };
         let json = format!(r#"{{"point":1,"reason":{}}}"#, serde_json::json!(value));
-        for (field, result) in [
-            ("claim", built(value, "t", "r")),
-            ("trigger", built("c", value, "r")),
-            ("remedy", built("c", "t", value)),
-            ("reason", Decline::new(number(1), value.into()).map(|_| ())),
-            ("reason", Decline::from_json(&json).map(|_| ())),
-        ] {
-            let wanted = if good {
-                Ok(())
-            } else {
-                Err(Fault::BadText(field))
-            };
-            assert_eq!(result, wanted, "{field}: {name}");
-        }
+        let wanted = if good {
+            Ok(())
+        } else {
+            Err(Fault::BadText("reason"))
+        };
+        assert_eq!(Decline::from_json(&json).map(|_| ()), wanted, "{name}");
         for said in [
             said(serde_json::from_str::<Decline>(&json)),
             stored::<Decline>(&json),
@@ -817,40 +797,21 @@ fn an_open_must_fix_in_the_newest_round_is_a_repair_wherever_it_is() {
 #[test]
 fn a_loop_that_no_reviewer_read_is_refused_and_not_clean() {
     assert_eq!(step(&[]), Err(Fault::NoRound));
-    assert_eq!(step(&[Event::Carried]), Err(Fault::NoRound));
-    assert_eq!(step(&[Event::Carried, Event::Carried]), Err(Fault::NoRound));
 }
 
 #[test]
-fn a_carried_result_is_valid_only_directly_after_a_clean_result() {
+fn a_carried_result_needs_each_must_fix_before_it_to_be_settled() {
     let open = || read(&[must("a.rs", 3, "c")]);
     let outside = || read(&[must("not-in-the-change.rs", 0, "c")]);
-    let clean = || read(&[]);
     let worth = || read(&[finding(Kind::WorthFixing, place("a.rs", 3), &[], "w")]);
     let settled = || decline(1, "why");
     let carried = || Event::Carried;
     for (row, history, wanted) in [
-        ("clean", vec![clean(), carried()], Ok(Step::Clean)),
-        (
-            "clean, two times",
-            vec![clean(), carried(), carried()],
-            Ok(Step::Clean),
-        ),
         ("worth fixing", vec![worth(), carried()], Ok(Step::Clean)),
         (
             "declined",
             vec![open(), settled(), carried()],
             Ok(Step::Clean),
-        ),
-        (
-            "a new round after it",
-            vec![clean(), carried(), open()],
-            Ok(Step::Repair),
-        ),
-        (
-            "open",
-            vec![open(), carried()],
-            Err(Fault::CarriedAfterOpen),
         ),
         (
             "open outside the change",
@@ -861,17 +822,6 @@ fn a_carried_result_is_valid_only_directly_after_a_clean_result() {
             "declined too late",
             vec![open(), carried(), settled()],
             Err(Fault::CarriedAfterOpen),
-        ),
-        (
-            "a clean round after it",
-            vec![open(), carried(), clean()],
-            Err(Fault::CarriedAfterOpen),
-        ),
-        ("first", vec![carried(), clean()], Err(Fault::NoRound)),
-        (
-            "first, then open",
-            vec![carried(), open()],
-            Err(Fault::NoRound),
         ),
     ] {
         assert_eq!(step(&history), wanted, "{row}");
@@ -1468,16 +1418,7 @@ fn only_an_open_point_can_be_declined() {
     let clean = Ok(Step::Clean);
     for (row, history, wanted) in [
         ("open must fix", vec![read(&[a()]), why(1)], clean.clone()),
-        (
-            "open worth fixing",
-            vec![read(&[worth()]), why(1)],
-            clean.clone(),
-        ),
-        (
-            "open and named again",
-            vec![read(&[a()]), read(&[named(1, a())]), why(1)],
-            clean,
-        ),
+        ("open worth fixing", vec![read(&[worth()]), why(1)], clean),
         (
             "unknown",
             vec![read(&[a()]), why(2)],

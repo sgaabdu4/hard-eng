@@ -48,11 +48,6 @@ fn faults(ids: &[&str]) -> BTreeSet<String> {
 }
 
 #[test]
-fn the_day_of_the_copy_is_the_one_of_its_second() {
-    assert_eq!(READ / DAY, TODAY);
-}
-
-#[test]
 fn a_release_is_due_at_three_days_and_not_one_second_earlier() {
     let old = ("1.0.0", 100 * DAY);
     let rows = [

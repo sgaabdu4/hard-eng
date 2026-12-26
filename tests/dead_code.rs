@@ -167,9 +167,13 @@ fn old_findings_do_not_block_a_change_and_are_counted() -> Fine {
     project.repo.edit(MONEY, |text| {
         format!("const one = 1;\n{text}\nexport const two = one + 1;\n")
     })?;
-    project.names(&[&format!("{MONEY}:")])?;
-    let (lines, _) = project.judged()?;
-    assert!(lines[0].contains("Export 'two'"), "{lines:?}");
+    let (lines, passed) = project.judged()?;
+    assert!(!passed);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(&format!("{MONEY}:")) && lines[0].contains("Export 'two'"),
+        "{lines:?}"
+    );
     project
         .repo
         .edit(MONEY, |text| text.replace("export const two", "const two"))?;

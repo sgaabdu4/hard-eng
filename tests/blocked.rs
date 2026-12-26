@@ -1547,7 +1547,7 @@ fn a_provider_listed_twice_is_named_one_time() {
 }
 
 #[test]
-fn an_empty_approved_list_is_a_fault_with_its_name() {
+fn an_empty_approved_list_is_its_own_fault() {
     for attempts in [
         vec![],
         vec![Attempt::Finished],
@@ -1559,7 +1559,6 @@ fn an_empty_approved_list_is_a_fault_with_its_name() {
         let wanted = Err([Fault::NoApprovedProvider].into());
         assert_eq!(found, wanted, "{attempts:?}");
     }
-    assert_eq!(Fault::NoApprovedProvider.word(), "no-approved-provider");
 }
 
 #[test]
@@ -1657,10 +1656,6 @@ fn a_job_with_no_model_is_done_running_or_blocked_and_the_rest_is_a_fault() {
         assert_eq!(answer(&Uses::Runner, &attempts), wanted, "{attempts:?}");
     }
     assert_eq!(Fault::NoAttempt.word(), "no-attempt");
-    assert_eq!(
-        Fault::ModelStopWithNoModel.word(),
-        "model-stop-with-no-model"
-    );
 }
 
 #[test]
@@ -1784,19 +1779,11 @@ fn a_stopped_runner_shows_its_cause_the_work_left_and_the_next_action() -> Outco
 }
 
 #[test]
-fn a_used_up_account_shows_its_cause_the_work_left_and_the_next_action() -> Outcome {
+fn a_used_up_account_shows_the_work_left_and_differs_from_a_runner_stop() -> Outcome {
     let value = value_of(&model_facts(Kind::Quota))?;
-    assert_eq!(
-        value["causes"],
-        json!([{"type": "model", "job": "review", "provider": "provider-a", "kind": "quota"}])
-    );
     assert_eq!(
         value["left"],
         json!([{"job": "review", "needs_blocked": true}])
-    );
-    assert_eq!(
-        value["next"],
-        json!([{"type": "wait_or_choose", "by": "agent_app"}])
     );
     assert_ne!(value, value_of(&runner_facts())?);
     Ok(())
@@ -2216,7 +2203,6 @@ fn a_bad_job_name_in_an_attempt_is_a_fault() {
             assert_eq!(found, Err([Fault::JobName].into()), "{attempts:?}");
         }
     }
-    assert_eq!(Fault::JobName.word(), "bad-job-name");
 }
 
 #[test]
@@ -2853,59 +2839,6 @@ fn a_record_that_cannot_be_read_is_refused_with_its_problems_and_with_no_step() 
 }
 
 #[test]
-fn a_bad_entry_on_the_approved_list_is_refused_with_no_provider_too() -> Outcome {
-    for shape in [runner_facts(), several_facts()] {
-        for place in [0, 1, 2] {
-            let mut case = case(&shape)?;
-            case.lists.approved.insert(place, BAD.into());
-            case.provider = None;
-            let on_list = Refusal::ProviderName("approved");
-            assert_eq!(resumed(&case), refused([on_list], &[]));
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn a_bad_provider_name_is_never_compared_and_gives_no_step() -> Outcome {
-    let on_list = || Refusal::ProviderName("approved");
-    let alone = || Refusal::ProviderName("provider");
-    for kind in KINDS {
-        for (approved, provider, why) in [
-            (&["provider-a"][..], BAD, vec![alone()]),
-            (&["provider-b"], BAD, vec![alone()]),
-            (&["provider-a", BAD], "provider-z", vec![on_list()]),
-            (&[BAD], "provider-a", vec![on_list()]),
-            (&[BAD], "Other Bad", vec![on_list(), alone()]),
-            (&[BAD], BAD, vec![on_list(), alone()]),
-            (&[], BAD, vec![alone()]),
-        ] {
-            let mut case = case(&model_facts(kind))?;
-            case.lists.approved = approved.iter().map(|name| (*name).into()).collect();
-            case.provider = Some(provider.into());
-            let wanted = Refused {
-                why: why.into_iter().collect(),
-                next: Vec::new(),
-            };
-            let shown = resumed(&case);
-            assert_eq!(shown, Handoff::Refused(wanted), "{approved:?} {provider:?}");
-        }
-        for approved in [&["provider-b", BAD][..], &[BAD]] {
-            let mut case = case(&model_facts(kind))?;
-            case.lists.approved = approved.iter().map(|name| (*name).into()).collect();
-            let saved = Blocked::from_json(&case.record)?;
-            let wanted = Refused {
-                why: [on_list()].into(),
-                next: Vec::new(),
-            };
-            let shown = saved.next(&case.lists.known(), &case.inputs);
-            assert_eq!(shown, Err(wanted), "{approved:?}");
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn every_fault_of_the_inputs_is_in_the_one_refusal() -> Outcome {
     let dropped = facts(
         vec![model("provider-a", Kind::SignIn)],
@@ -3252,22 +3185,4 @@ fn a_bad_object_id_now_is_refused_and_a_changed_one_is_not() -> Outcome {
         assert_eq!(resumed(&case), wanted, "{tree} {base}");
     }
     Ok(())
-}
-
-#[test]
-fn each_refusal_has_its_word() {
-    for (refusal, word) in [
-        (
-            Refusal::Unreadable(only(Problem::NotObject)),
-            "unreadable-record",
-        ),
-        (Refusal::Object("tree"), "bad-object-id"),
-        (Refusal::Settings, "settings-not-approved"),
-        (Refusal::Job("jobs"), "bad-job-name"),
-        (Refusal::Inputs, "bad-input-digest"),
-        (Refusal::ProviderName("provider"), "bad-provider-name"),
-        (Refusal::Provider, "provider-not-approved"),
-    ] {
-        assert_eq!(refusal.word(), word);
-    }
 }

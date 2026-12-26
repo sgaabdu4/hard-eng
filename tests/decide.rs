@@ -943,7 +943,7 @@ fn a_runs_reply_with_an_unread_link_header_is_refused_with_its_own_words()
 }
 
 #[test]
-fn the_old_form_with_a_record_file_path_is_not_a_command_any_more() -> Result<(), Box<dyn Error>> {
+fn a_bad_command_line_prints_the_usage() -> Result<(), Box<dyn Error>> {
     let case = case("decide-usage")?;
     let out = hard_eng(
         &case.repo.root,

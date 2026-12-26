@@ -42,62 +42,56 @@ const IN_FRAME: &str = "<iframe title=pay width=300 height=80 srcdoc=\"<!doctype
 const IN_SHADOW: &str =
     "<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<button></button>'</script>";
 const TABLE: &str = "<div style='overflow:auto'><table style='width:900px'><tr><td>one</td><td>two</td></tr></table></div>";
-/// The rule, its route and the body that breaks it.
-const PLANTED: [(&str, &str, &str); 14] = [
-    ("button-name", "/button", NO_NAME),
-    ("button-name", "/frame", IN_FRAME),
-    ("button-name", "/shadow", IN_SHADOW),
+/// The rules that one page breaks together, and the body that breaks each.
+const TOGETHER: [(&str, &str); 12] = [
+    ("button-name", NO_NAME),
     (
         "link-name",
-        "/link",
         "<a href=/a style='display:block;width:44px;height:44px'></a>",
     ),
-    ("label", "/field", "<input type=email>"),
-    (
-        "select-name",
-        "/select",
-        "<select><option>one</option></select>",
-    ),
+    ("label", "<input type=email>"),
+    ("select-name", "<select><option>one</option></select>"),
     (
         "image-alt",
-        "/image",
         "<img width=40 height=40 src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\">",
     ),
     (
         "aria-required-attr",
-        "/aria",
         "<div role=checkbox tabindex=0 aria-label=all style='width:44px;height:44px'></div>",
     ),
     (
         "aria-hidden-focus",
-        "/hidden",
         "<div aria-hidden=true><button>Send</button></div>",
     ),
-    ("list", "/list", "<ul><div>one</div></ul>"),
+    ("list", "<ul><div>one</div></ul>"),
     (
         "nested-interactive",
-        "/nested",
         "<div role=button tabindex=0>Open <a href=/a>one</a></div>",
     ),
     (
         "svg-img-alt",
-        "/svg",
         "<svg role=img width=40 height=40><path d='M0 0h9v9z'/></svg>",
     ),
-    ("scrollable-region-focusable", "/scroll", TABLE),
+    ("scrollable-region-focusable", TABLE),
     (
         "meta-refresh",
-        "/refresh",
-        "<meta http-equiv=refresh content='900; url=/refresh'>",
+        "<meta http-equiv=refresh content='900; url=/all'>",
     ),
+];
+/// A button with no name in a frame and in a shadow tree, each on its own page, so that neither hides the loss of another.
+const ALONE: [(&str, &str, &str); 2] = [
+    ("button-name", "/frame", IN_FRAME),
+    ("button-name", "/shadow", IN_SHADOW),
 ];
 
 #[test]
 fn each_new_fault_of_the_accessibility_audit_is_a_finding_and_an_old_one_is_not() -> Fine {
-    let mut rows: Vec<Row> = PLANTED
+    let mut rows: Vec<Row> = ALONE
         .iter()
         .map(|(_, route, body)| (*route, page("<p>old</p>"), page(body)))
         .collect();
+    let together: String = TOGETHER.iter().map(|(_, body)| *body).collect();
+    rows.push(("/all", page("<p>old</p>"), page(&together)));
     rows.push((
         "/lang",
         page("<p>a</p>"),
@@ -114,7 +108,8 @@ fn each_new_fault_of_the_accessibility_audit_is_a_finding_and_an_old_one_is_not(
         ("html-has-lang", "/lang", ""),
         ("document-title", "/title", ""),
     ];
-    for (rule, route, _) in PLANTED.iter().chain(&page_rules) {
+    let together = TOGETHER.map(|(rule, _)| (rule, "/all", ""));
+    for (rule, route, _) in together.iter().chain(&ALONE).chain(&page_rules) {
         let start = format!("{route} at ");
         let own: Vec<&String> = lines
             .iter()
@@ -136,7 +131,7 @@ fn each_new_fault_of_the_accessibility_audit_is_a_finding_and_an_old_one_is_not(
         .collect();
     let told = compared(&old)?;
     assert_eq!(told.new_lines(), Vec::<String>::new());
-    assert!(told.judged.old_findings().len() >= PLANTED.len());
+    assert!(told.judged.old_findings().len() >= TOGETHER.len() + ALONE.len());
     Ok(())
 }
 
@@ -158,19 +153,17 @@ fn what_no_person_can_reach_or_the_project_does_not_own_is_no_finding() -> Fine 
                 "{NO_NAME}<div role=dialog aria-modal=true aria-label=ask style='position:fixed;inset:0;background:#fff'><button>Yes</button></div>"
             ),
         ),
-        // tests/lint_rules.rs holds that the lint accepts the same box.
-        (
-            "/region",
-            TABLE.replace("<div", "<div role=region aria-label=Sums tabindex=0"),
-        ),
         (
             "/menu",
             "<div aria-hidden=true><button>Open</button></div><div role=menu aria-label=more><div role=menuitem tabindex=-1 id=i>Copy</div></div><script>i.focus()</script>".into(),
         ),
-        ("/inert", format!("<div inert>{NO_NAME}</div>")),
+        // tests/lint_rules.rs holds that the lint accepts the same box.
         (
-            "/foreign",
-            format!("<iframe title=map width=300 height=80 src='{foreign}/map'></iframe>"),
+            "/region",
+            format!(
+                "{}<div inert>{NO_NAME}</div><iframe title=map width=300 height=80 src='{foreign}/map'></iframe>",
+                TABLE.replace("<div", "<div role=region aria-label=Sums tabindex=0")
+            ),
         ),
     ];
     let rows: Vec<Row> = bodies

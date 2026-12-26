@@ -6,6 +6,7 @@ mod scratch;
 mod support;
 
 use language_repo::{Repo, git, has, project, run, said, workflow};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use support::write;
@@ -537,7 +538,7 @@ fn a_switch_off_that_came_with_a_moved_file_is_old() -> Tested {
 #[test]
 fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Tested {
     let repo = project("faults-words", &[])?;
-    for words in [
+    let kept = [
         "pyright: strict",
         "pyright: reportMissingImports=error",
         "mypy: strict",
@@ -546,10 +547,8 @@ fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Teste
         "mypy: no-implicit-optional",
         "Ruff: this file keeps the usual names.",
         "mypy: this file is easy to read, with no trick",
-    ] {
-        passes(&repo, "app.py", &format!("# {words}\nprint(1)\n"))?;
-    }
-    for words in [
+    ];
+    let stopped = [
         "pyright: basic",
         "pyright: ignore",
         "pyright: strict, reportMissingImports=false",
@@ -562,14 +561,27 @@ fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Teste
         "ruff: isort: skip_file",
         "ruff: disable[F401]",
         "flake8: noqa",
-    ] {
-        stops(
-            &repo,
-            "app.py",
+    ];
+    for (at, words) in kept.iter().enumerate() {
+        write(
+            &repo.root,
+            &format!("kept{at}.py"),
             &format!("# {words}\nprint(1)\n"),
-            "app.py:1 switch-off",
         )?;
     }
+    said(&repo, "check", 0)?;
+    let mut wanted = BTreeSet::new();
+    for (at, words) in stopped.iter().enumerate() {
+        let file = format!("stopped{at}.py");
+        write(&repo.root, &file, &format!("# {words}\nprint(1)\n"))?;
+        wanted.insert(file);
+    }
+    let heard = said(&repo, "check", 1)?;
+    let named = heard.lines().filter_map(|line| {
+        let (file, _) = line.split_once(":1 switch-off")?;
+        Some(file.to_owned())
+    });
+    assert_eq!(named.collect::<BTreeSet<_>>(), wanted, "{heard}");
     Ok(())
 }
 

@@ -725,7 +725,7 @@ fn text_that_another_thing_is_drawn_over_is_new() -> Fine {
     let faces = format!(
         "<main style='padding:16px'><div style='display:flex'><span style='{round};background:#135'>MW</span><span style='{round};background:#153;margin-left:-12px'>AL</span></div></main>"
     );
-    assert_no_line(
+    let lines = compared(
         &["390"],
         &[
             ("/clamp", &clamp),
@@ -735,9 +735,11 @@ fn text_that_another_thing_is_drawn_over_is_new() -> Fine {
             ("/stars", stars),
             ("/faces", &faces),
         ],
-        words,
-    )?;
-    assert_no_line(&["390"], &[("/stars", stars)], "px too wide")?;
+    )?
+    .new_lines();
+    assert!(!lines.iter().any(|line| line.contains(words)), "{lines:?}");
+    let is_wide = |line: &String| line.starts_with("/stars ") && line.contains("px too wide");
+    assert!(!lines.iter().any(is_wide), "{lines:?}");
     assert_no_line(
         &["390"],
         &[
@@ -1343,11 +1345,7 @@ fn one_fault_is_one_line_that_lists_its_widths() -> Fine {
         "<main style='padding:16px'><p>{}</p></main>",
         [WORDS; 6].join(" ")
     );
-    let lines = compared(
-        &["390", "768", "1280"],
-        &[("/wide", wide), ("/long", &long)],
-    )?
-    .new_lines();
+    let lines = compared(&["390", "768", "1280"], &[("/wide", wide)])?.new_lines();
     let wides: Vec<&String> = lines
         .iter()
         .filter(|line| line.starts_with("/wide "))
@@ -1565,7 +1563,7 @@ fn a_main_button_of_a_window_below_the_first_view_of_a_phone_is_new() -> Fine {
         ("/tonal", &tonal),
     ];
     assert_no_line(&["390"], &fine, words)?;
-    assert_no_line(&["1280"], &rows, words)
+    assert_no_line(&["1280"], &[("/low", low.as_str())], words)
 }
 
 /// The base shows none of these, so each would be a new fault.

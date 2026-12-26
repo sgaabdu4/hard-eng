@@ -1,7 +1,7 @@
 //! A longer identifier that is exactly the name of another thing that stays is no use of the shorter one.
 
 use super::super::ws::ready;
-use super::uses::{blocked, let_through, shop_of};
+use super::uses::{blocked, judged, let_through, shop_of, tags};
 use super::{Fine, commit, put};
 use std::fs;
 
@@ -19,30 +19,42 @@ const NICK: &str = "{\"key\":\"nick\"},";
 
 #[test]
 fn an_identifier_that_names_a_thing_that_stays_is_no_use_of_the_shorter_name() -> Fine {
-    let repo = shop_of("longer", NICKS, &[])?;
-    put(&repo, CONFIG, &NICKS.replace(NICK, ""))?;
+    let uses = [
+        "find_by_nick@\n",
+        "findByNick@Name\n",
+        "nick@Names\n",
+        "nick@NameList\n",
+        "row.nick@\n",
+        "row.nick@Name; row.Nick@\n",
+    ];
+    let columns: String = tags()
+        .take(uses.len())
+        .map(|tag| format!("{{\"key\":\"nick{tag}\"}},{{\"key\":\"nick{tag}_name\"}},"))
+        .collect();
+    let config = NICKS.replace(NICK, &format!("{NICK}{columns}"));
+    let repo = shop_of("longer", &config, &[])?;
+    let mut left = config.replace(NICK, "");
+    let mut blocked = Vec::new();
+    for (text, tag) in uses.iter().zip(tags()) {
+        left = left.replace(&format!("{{\"key\":\"nick{tag}\"}},"), "");
+        let path = format!("app/{tag}.py");
+        put(&repo, &path, &text.replace('@', &tag))?;
+        blocked.push((PLACE.to_owned(), format!("{path}:1 (1 place)")));
+    }
+    put(&repo, CONFIG, &left)?;
     // A column, a table and its display name, a bucket and its, and the far side of a relation.
-    for text in [
+    for (at, text) in [
         "row.nickName\n",
         "row['NICK_NAME'] = row['nick-name']\n",
         "nickList = nickBook\n",
         "nickFiles + nickPhotos + user.nickWorks\n",
-    ] {
-        put(&repo, APP, text)?;
-        let_through(&repo, "the column main.people.nick")?;
+    ]
+    .iter()
+    .enumerate()
+    {
+        put(&repo, &format!("app/stays{at}.py"), text)?;
     }
-    for text in [
-        "find_by_nick\n",
-        "findByNickName\n",
-        "nickNames\n",
-        "nickNameList\n",
-        "row.nick\n",
-        "row.nickName; row.Nick\n",
-    ] {
-        put(&repo, APP, text)?;
-        blocked(&repo, PLACE, &["app/users.py:1", "(1 place)"])?;
-    }
-    Ok(())
+    judged(&repo, &blocked, &["the column main.people.nick "])
 }
 
 #[test]

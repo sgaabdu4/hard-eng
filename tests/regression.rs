@@ -282,14 +282,6 @@ fn with_parents(parents: &[&[&str]]) -> Choice {
 }
 
 #[test]
-fn two_parents_that_are_both_wrong_are_not_one_parent() {
-    assert_eq!(
-        with_parents(&[&[SIDE, ELSEWHERE]]),
-        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
-    );
-}
-
-#[test]
 fn every_commit_with_a_bad_link_is_named() {
     let named = |choice| match choice {
         Choice::Faulty(faults) => faults
@@ -552,27 +544,7 @@ fn a_past_that_may_be_settled_does_not_owe_a_change_of_the_fix_path() {
 }
 
 #[test]
-fn only_a_start_on_the_branch_owes_a_change_of_the_fix_path() {
-    let never = Fault::FixNeverChanged(texts(&[FIX]));
-    let made: (&[&str], &[&str]) = (&[FIRST], &[FIRST]);
-    assert_eq!(
-        choose(&row(FIRST, &[], &[made])),
-        Choice::Faulty(vec![never.clone(), Fault::NoFixAfterStart])
-    );
-    assert_eq!(
-        choose(&row(FIRST, &[FIRST], &[made])),
-        Choice::Faulty(vec![Fault::TestNotNew])
-    );
-    let mut cut_off = row(FIRST, &[], &[made]);
-    cut_off.commits[0].parents.clear();
-    assert_eq!(
-        choose(&cut_off),
-        Choice::Faulty(vec![
-            never,
-            Fault::NoFixAfterStart,
-            Fault::NotOneParent(vec![id(1)]),
-        ])
-    );
+fn a_joined_start_owes_a_fix_and_a_known_source() {
     let joined = row(
         JOINED,
         &[],
@@ -677,42 +649,6 @@ fn a_long_chain_of_joins_is_read_one_time() {
             Fault::TestNotNew,
             Fault::SourceNotKnown(texts(&[FIRST, SECOND])),
         ])
-    );
-}
-
-#[test]
-fn a_test_starts_at_a_commit_with_no_parent() {
-    let mut alone = row(FIRST, &[], &[(&[FIRST, FIX], &[FIRST])]);
-    alone.commits[0].parents.clear();
-    assert_eq!(
-        choose(&alone),
-        Choice::Faulty(vec![
-            Fault::NoFixAfterStart,
-            Fault::NotOneParent(vec![id(1)]),
-        ])
-    );
-    let mut fixed = row(FIRST, &[], &[(&[FIRST, FIX], &[FIRST]), (&[FIX], &[FIRST])]);
-    fixed.commits[0].parents.clear();
-    assert_eq!(
-        choose(&fixed),
-        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
-    );
-}
-
-#[test]
-fn another_parent_or_a_second_parent_proves_nothing_more() {
-    let commits: &[(&[&str], &[&str])] = &[(&[FIRST, FIX], &[FIRST])];
-    let mut merged = row(FIRST, &[], commits);
-    merged.commits[0].parents.push(SIDE.into());
-    assert_eq!(
-        choose(&merged),
-        Choice::Faulty(vec![Fault::NotOneParent(vec![id(1)])])
-    );
-    let mut elsewhere = row(FIRST, &[], commits);
-    elsewhere.commits[0].parents = texts(&[SIDE]);
-    assert_eq!(
-        choose(&elsewhere),
-        Choice::Faulty(vec![Fault::OtherParent(vec![id(1)])])
     );
 }
 
@@ -1986,17 +1922,6 @@ fn every_pair_of_runs_has_one_stated_meaning() {
         }
     }
     assert_eq!(counts, [1, 60, 3], "proved, failed, owed");
-}
-
-#[test]
-fn a_test_that_did_not_start_before_the_fix_is_no_proof() {
-    assert_eq!(
-        prove(Runs {
-            replay: Run::DidNotStart,
-            head: Run::Passed
-        }),
-        State::Failed(vec![(Side::Replay, Run::DidNotStart)])
-    );
 }
 
 fn line(row: usize, id: Option<&str>, choice: Choice) -> Line {

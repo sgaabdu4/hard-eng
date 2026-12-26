@@ -148,18 +148,18 @@ fn a_time_that_only_one_capture_has_is_no_change_of_the_page() -> Fine {
     );
     let count = AtomicUsize::new(0);
     let head = serve(move |path| match path {
-        "/slow/" => Reply::ok(&body),
-        "/slow/takes.js" => {
+        "/takes/" => Reply::ok(&body),
+        "/takes/takes.js" => {
             let takes = count.fetch_add(1, Ordering::SeqCst);
             Reply::ok(&format!("const takes = {takes};"))
         }
         _ => Reply::none(),
     })?;
-    let base = app(vec![("/slow/", page("<p style='padding:16px'>old</p>"))])?;
+    let base = app(vec![("/takes/", page("<p style='padding:16px'>old</p>"))])?;
     let mut words = vec!["--base", &base, "--head", &head, "--width", "390"];
     let more = kept_data()?;
     words.extend(more.iter().map(String::as_str));
-    words.extend(["--route", "/slow/", "--state", "used"]);
+    words.extend(["--route", "/takes/", "--state", "used"]);
     words.extend(STEP);
     let plan = Plan::read(&words).map_err(|bad| format!("{bad:?}"))?;
     let outcome = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;

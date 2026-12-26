@@ -7,13 +7,17 @@ fn settings(age: &str, excludes: &str) -> String {
     format!("[install]\nminimumReleaseAge = {age}\nminimumReleaseAgeExcludes = [{excludes}]\n")
 }
 
-fn told(ground: &Ground, age: u64) -> Result<(String, Option<i32>), Box<dyn std::error::Error>> {
+fn known_at(ground: &Ground, age: u64) -> Result<(), Box<dyn std::error::Error>> {
     let releases = [
         ("1.0.0", MIDNIGHT - 90 * DAY),
         ("1.1.0", MIDNIGHT - age * DAY),
     ];
     ground.answers("late", "1.1.0", &releases)?;
     ground.refresh()?;
+    Ok(())
+}
+
+fn line_of(ground: &Ground) -> Result<(String, Option<i32>), Box<dyn std::error::Error>> {
     let out = ground.run(&[], READ)?;
     let line = said(&out).lines().next().unwrap_or_default().to_owned();
     Ok((line, out.status.code()))
@@ -54,9 +58,14 @@ fn a_longer_age_of_the_project_is_waited_for_and_a_shorter_one_is_not_used() -> 
         ("[test]\n", 10, "overdue", "due since 2026-12-17", 1),
         (&settings("1e300", ""), 10, "soon", "due from ", 0),
     ];
+    let mut last = None;
     for (text, age, word, day, code) in known {
         ground.write("bunfig.toml", text)?;
-        let (line, own) = told(&ground, age)?;
+        if last != Some(age) {
+            known_at(&ground, age)?;
+            last = Some(age);
+        }
+        let (line, own) = line_of(&ground)?;
         assert!(
             line.starts_with(&format!("{word} package late")),
             "{text}: {line}"
@@ -65,7 +74,7 @@ fn a_longer_age_of_the_project_is_waited_for_and_a_shorter_one_is_not_used() -> 
         assert_eq!(own, Some(code), "{text}: {line}");
     }
     ground.write("bunfig.toml", &settings("\"a month\"", ""))?;
-    let (line, code) = told(&ground, 10)?;
+    let (line, code) = line_of(&ground)?;
     assert!(
         line.starts_with(
             "not known package late in package.json: bunfig.toml cannot be read: minimumReleaseAge"

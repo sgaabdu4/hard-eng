@@ -207,6 +207,7 @@ struct Commits {
     changed_tool_pin: String,
     other_tree: String,
     same_tree: String,
+    head_tree: String,
 }
 
 fn commit(root: &Path, files: &[(&str, &str)], message: &str) -> Result<String, Box<dyn Error>> {
@@ -254,6 +255,7 @@ fn commits(name: &str) -> Result<Commits, Box<dyn Error>> {
             "same tree",
         ],
     )?;
+    let head_tree = git(&root, &["rev-parse", &format!("{head}^{{tree}}")])?;
     Ok(Commits {
         root,
         base,
@@ -263,10 +265,14 @@ fn commits(name: &str) -> Result<Commits, Box<dyn Error>> {
         changed_tool_pin,
         other_tree,
         same_tree,
+        head_tree,
     })
 }
 
 fn tree(commits: &Commits, commit: &str) -> Result<String, Box<dyn Error>> {
+    if commit == commits.head {
+        return Ok(commits.head_tree.clone());
+    }
     git(&commits.root, &["rev-parse", &format!("{commit}^{{tree}}")])
 }
 
@@ -396,7 +402,7 @@ fn written_record(
     facts: &Facts,
     result: Outcome,
 ) -> Result<Record, Box<dyn Error>> {
-    let head_tree = tree(commits, &commits.head)?;
+    let head_tree = commits.head_tree.clone();
     Ok(Record {
         kind: Kind::CheckJob { job: job.into() },
         writer: Writer::CiRun {
@@ -452,7 +458,7 @@ fn world(
     written_override: Option<Outcome>,
 ) -> Result<World, Box<dyn Error>> {
     let facts = facts_of(earlier);
-    let head_tree = tree(commits, &commits.head)?;
+    let head_tree = commits.head_tree.clone();
     let mut run = json!({
         "id": RUN,
         "path": WORKFLOW,
@@ -954,7 +960,7 @@ fn a_changed_input_gives_run_with_the_reason_that_names_it() -> Result<(), Box<d
 fn a_record_written_for_a_closed_request_with_another_base_covers_no_job()
 -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-closed-base")?;
-    let head_tree = tree(&commits, &commits.head)?;
+    let head_tree = commits.head_tree.clone();
     for (class, want) in [
         (Class::Tree, format!("{LINT}: run other-inputs")),
         (Class::Diff, format!("{LINT}: run other-base")),
@@ -1066,7 +1072,7 @@ fn oracle_prior(
     earlier: Earlier,
 ) -> Result<Prior, Box<dyn Error>> {
     let facts = facts_of(earlier);
-    let head_tree = tree(commits, &commits.head)?;
+    let head_tree = commits.head_tree.clone();
     let found = match facts.written {
         Some(result) => Found::Record(Box::new(written_record(name, commits, &facts, result)?)),
         None => Found::NoArtifact,
@@ -2790,7 +2796,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
 #[test]
 fn a_folder_is_not_a_definition_or_tool_pin_file() -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-folder")?;
-    let head_tree = tree(&commits, &commits.head)?;
+    let head_tree = commits.head_tree.clone();
     let spec = |workflow: &str, lock: &str| {
         job_spec(
             &commits.root,

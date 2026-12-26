@@ -105,7 +105,7 @@ fn an_interrupt_ends_the_whole_command_and_a_move_gives_its_bytes_back() -> Fine
     shop.before_bun(&format!(
         "if [ \"$2\" != registry ]; then echo >> \"$here/starts\"; {HANGS}; fi"
     ))?;
-    for words in ["move", "refresh"] {
+    for (words, signal) in [("move", "-INT"), ("refresh", "-TERM")] {
         let below = shop.ground.tools.join("below");
         let starts = shop.ground.tools.join("starts");
         for file in [&below, &starts] {
@@ -125,7 +125,7 @@ fn an_interrupt_ends_the_whole_command_and_a_move_gives_its_bytes_back() -> Fine
         }
         let pid = child.id().to_string();
         std::process::Command::new("kill")
-            .args(["-INT", &pid])
+            .args([signal, &pid])
             .status()?;
         let out = child.wait_with_output()?;
         assert!(start.elapsed() < LONG, "{words}");

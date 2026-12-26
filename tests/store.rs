@@ -2728,28 +2728,14 @@ fn count(calls: &[String], command: &str) -> usize {
 }
 
 #[test]
-fn a_repeated_check_takes_the_tree_at_its_start_and_at_its_end() -> Fine {
-    let (out, calls) = check_again("again-tree", ":")?;
-    assert!(out.status.success(), "{}", say(&out));
-    assert_eq!(count(&calls, " write-tree"), 2, "{calls:#?}");
-    Ok(())
-}
-
-#[test]
-fn a_repeated_check_reads_the_old_files_of_each_kind_in_one_start() -> Fine {
-    let (out, calls) = check_again("again-blobs", ":")?;
-    assert!(out.status.success(), "{}", say(&out));
-    assert_eq!(count(&calls, " show "), 0, "{calls:#?}");
-    assert_eq!(count(&calls, " cat-file "), 2, "{calls:#?}");
-    Ok(())
-}
-
-#[test]
 fn a_repeated_check_starts_git_eighteen_times() -> Fine {
     let (out, calls) = check_again("again-all", ":")?;
     assert!(out.status.success(), "{}", say(&out));
     // One of them reads the messages of the new commits.
     assert_eq!(calls.len(), 18, "{calls:#?}");
+    assert_eq!(count(&calls, " write-tree"), 2, "{calls:#?}");
+    assert_eq!(count(&calls, " show "), 0, "{calls:#?}");
+    assert_eq!(count(&calls, " cat-file "), 2, "{calls:#?}");
     Ok(())
 }
 

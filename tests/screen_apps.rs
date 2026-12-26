@@ -67,6 +67,11 @@ fn styled(body: &str) -> String {
     page("<link rel=stylesheet href=/style.css>", body)
 }
 
+/// c.html with a box of this width, so that one page changes and not the three of the sheet.
+fn boxed(width: u32) -> String {
+    styled(&format!("<div class=box style=width:{width}px>c</div>"))
+}
+
 struct Told {
     code: Option<i32>,
     out: String,
@@ -398,7 +403,7 @@ fn a_change_of_a_native_screen_alone_asks_for_no_browser_picture() -> Tested {
 fn a_change_of_three_pages_with_one_route_measures_all_three_from_the_commit() -> Tested {
     let project = Project::plain("sa-three")?;
     let base = project.head()?;
-    project.commit(&[("style.css", ".box { width: 100px }\nbody { color: #111 }\n")])?;
+    let head = project.commit(&[("style.css", ".box { width: 900px }\n")])?;
     let words = form(
         &base,
         &["--setting", "MARK", "--route", "/a.html", "--width", "390"],
@@ -415,20 +420,19 @@ fn a_change_of_three_pages_with_one_route_measures_all_three_from_the_commit() -
     assert!(!project.mark().exists(), "an app was started");
     git(&project.root, &["checkout", "-q", "b.html"])?;
     project.run(&words)?.says(
-        0,
+        1,
         &[
             "added --route /b.html",
             "added --route /c.html",
-            "6 screens measured now, 0 taken from the store",
             &base,
-            &project.head()?,
+            &head,
         ],
-        &[],
+        &[
+            "6 screens measured now, 0 taken from the store",
+            "new: /c.html at 390 px",
+            "too wide",
+        ],
     );
-    let head = project.commit(&[("style.css", ".box { width: 900px }\n")])?;
-    let wide = project.run(&words)?;
-    wide.says(1, &[], &["new: /c.html at 390 px", "too wide"]);
-    assert!(wide.out.contains(&head), "{}", wide.out);
     Ok(())
 }
 
@@ -437,18 +441,18 @@ fn a_change_of_three_pages_with_one_route_measures_all_three_from_the_commit() -
 fn a_commit_of_the_same_bytes_takes_no_base_capture_and_another_base_commit_does() -> Tested {
     let project = Project::plain("sa-store")?;
     let first = project.head()?;
-    let second = project.commit(&[("a.html", &styled("one")), ("b.html", &styled("new"))])?;
-    project.commit(&[("a.html", &styled("two"))])?;
+    let second = project.commit(&[("b.html", &styled("new"))])?;
+    project.commit(&[("README.md", "two\n")])?;
     let browser = project.browser()?;
     let kept = ["--closed", "--browser", &browser, "--route", "/b.html"];
     let started = Instant::now();
     project.run(&form(&first, &kept))?.says(
         0,
         &[
-            "/a.html at 390 px",
-            "/a.html at 768 px",
-            "/a.html at 1280 px",
-            "12 screens measured now, 0 taken from the store",
+            "/b.html at 390 px",
+            "/b.html at 768 px",
+            "/b.html at 1280 px",
+            "6 screens measured now, 0 taken from the store",
         ],
         &[],
     );
@@ -466,12 +470,12 @@ fn a_commit_of_the_same_bytes_takes_no_base_capture_and_another_base_commit_does
     let started = Instant::now();
     project.run_in(&other, &form(&first, &kept))?.says(
         0,
-        &["0 screens measured now, 12 taken from the store"],
+        &["0 screens measured now, 6 taken from the store"],
         &[],
     );
     eprintln!("second run, from another worktree: {:?}", started.elapsed());
     let told = project.run(&form(&second, &kept))?;
-    told.says(0, &["6 screens measured now, 6 taken from the store"], &[]);
+    told.says(0, &["3 screens measured now, 3 taken from the store"], &[]);
     // A capture of the base in the place of one of the head would show the old page here.
     let same = "looks different from the base: /b.html";
     assert!(!told.out.contains(same), "{}", told.out);
@@ -729,7 +733,10 @@ fn verify_compares_each_page_that_a_change_can_alter_and_keeps_only_a_pass() -> 
         assert!(project.started()?, "a failure came from the store");
     }
 
-    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    project.commit(&[
+        ("style.css", ".box { width: 101px }\n"),
+        ("c.html", &boxed(102)),
+    ])?;
     for (secret, starts) in [("a", true), ("a", false), ("b", true)] {
         let passed = project.verify(&base, secret)?;
         passed.says(0, &["1 passed here, 0 failed"], &[]);
@@ -780,7 +787,7 @@ fn a_push_takes_the_stored_pass_of_the_screens_and_no_other_one() -> Tested {
         Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
     };
 
-    project.commit(&[("style.css", ".box { width: 900px }\n")])?;
+    project.commit(&[("c.html", &boxed(900))])?;
     let told = pushed()?;
     assert!(told.contains("screens (no-record)"), "{told}");
     project
@@ -788,7 +795,7 @@ fn a_push_takes_the_stored_pass_of_the_screens_and_no_other_one() -> Tested {
         .says(1, &[], &["1 failed: screens"]);
     let told = pushed()?;
     assert!(told.contains("1 failed: screens"), "{told}");
-    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    project.commit(&[("c.html", &boxed(102))])?;
     project
         .verify(&base, "a")?
         .says(0, &["1 passed here, 0 failed"], &[]);
@@ -876,9 +883,10 @@ fn a_pass_with_a_yes_is_asked_again_and_a_bare_new_page_is_told() -> Tested {
     project.started()?;
     let lost = project.verify(&base, "a")?;
     lost.says(1, &[], &["the footer is gone"]);
-    let words = ["--setting", "MARK", "--width", "390", "--closed"];
-    let told = project.run(&form(&base, &words))?;
-    let (_, record) = told.err.split_once("<<'ASK'\n").ok_or("no question")?;
+    let tree = git(&project.root, &["rev-parse", "HEAD^{tree}"])?;
+    let records = data()?.join("hard-eng/records").join(tree);
+    let told = fs::read_to_string(records.join("screens.txt"))?;
+    let (_, record) = told.split_once("<<'ASK'\n").ok_or("no question")?;
     let (record, _) = record.split_once("\nASK").ok_or("no end")?;
     let id = project.asks(record)?;
     project.answers("yes")?;
@@ -889,12 +897,10 @@ fn a_pass_with_a_yes_is_asked_again_and_a_bare_new_page_is_told() -> Tested {
     project
         .verify(&base, "a")?
         .says(1, &[], &["the person said no"]);
-    project.answers(&format!("{id} 1"))?;
-    project.verify(&base, "a")?.says(0, &[], &[]);
     git(&project.root, &["checkout", "-q", "-b", "other"])?;
-    project
-        .verify(&base, "a")?
-        .says(1, &[], &["the footer is gone"]);
+    let other = project.verify(&base, "a")?;
+    other.says(1, &[], &["the footer is gone"]);
+    assert!(!other.err.contains("the person said no"), "{}", other.err);
     Ok(())
 }
 
@@ -1341,13 +1347,13 @@ fn verify_of_a_package_compares_its_pages_too() -> Tested {
     let project = Project::plain("sa-pack")?;
     fs::create_dir(project.root.join("node_modules"))?;
     let base = project.commit(&[(".gitignore", "node_modules\n"), ("hard-eng.json", ENTRY)])?;
-    project.commit(&[("style.css", ".box { width: 900px }\n")])?;
+    project.commit(&[("c.html", &boxed(900))])?;
     project.verify(&base, "a")?.says(
         1,
         &[],
         &["/c.html at 390 px", "too wide", "1 failed: screens"],
     );
-    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    project.commit(&[("c.html", &boxed(102))])?;
     let passed = project.verify(&base, "a")?;
     passed.says(0, &["1 passed here, 0 failed"], &[]);
     let tree = git(&project.root, &["rev-parse", "HEAD^{tree}"])?;
@@ -1460,7 +1466,7 @@ fn verify_below_the_top_compares_a_page_that_uses_a_file_beside_the_project() ->
 fn a_long_run_keeps_no_ended_process_of_its_closed_browsers() -> Tested {
     let project = Project::plain("sa-end")?;
     let base = project.head()?;
-    project.commit(&[("style.css", ".box { width: 101px }\n")])?;
+    project.commit(&[("a.html", &styled("changed"))])?;
     let mut child = project
         .screen_in(
             &project.root,
@@ -1493,7 +1499,7 @@ fn a_long_run_keeps_no_ended_process_of_its_closed_browsers() -> Tested {
         last = last.max(least);
     }
     assert!(child.wait()?.success());
-    // All of its browsers leave 144. Those of the ones that close at this moment can be there.
+    // All of its browsers leave about 48. Those of the ones that close at this moment can be there.
     assert!(last <= 12, "{last} ended processes stay");
     Ok(())
 }
@@ -1894,7 +1900,7 @@ fn a_look_where_the_app_cannot_run_names_the_question_for_the_person() -> Tested
 fn with_no_width_the_form_that_starts_both_apps_resizes_to_the_ends() -> Tested {
     let project = Project::plain("sa-ends")?;
     let base = project.head()?;
-    project.commit(&[("style.css", ".box { width: 350px }\n")])?;
+    project.commit(&[("c.html", &boxed(350))])?;
     project
         .run(&form(&base, &["--setting", "MARK", "--route", "/c.html"]))?
         .says(1, &[], &["new: /c.html", "after a resize to 320 px"]);
