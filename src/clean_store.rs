@@ -20,7 +20,7 @@ const ANALYZER_SIZE: u64 = 1_000_000_000;
 const TOLD_ABOVE: u64 = 100_000_000;
 const LOCK: &str = "clean.lock";
 /// The folders of the data folder in which the program writes a file under another name first.
-const WRITTEN: [&[&str]; 8] = [
+const WRITTEN: [&[&str]; 9] = [
     &[],
     &["install-stat"],
     &["turn-ends"],
@@ -28,6 +28,7 @@ const WRITTEN: [&[&str]; 8] = [
     &["turn-unjudged"],
     &["turn-starts"],
     &["turn-results"],
+    &["look-back"],
     &["advisories", "releases"],
 ];
 

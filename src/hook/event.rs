@@ -24,6 +24,7 @@ pub(super) enum Kind {
     },
     TurnEnd {
         has_helper: bool,
+        transcript: Option<PathBuf>,
     },
     /// The agent shows the question tool with this input.
     Card(Value),
@@ -226,6 +227,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
                 .iter()
                 .flatten()
                 .any(|task| ["subagent", "workflow", "teammate"].contains(&task.kind.as_str())),
+            transcript: input.transcript_path,
         },
         _ => return Ok(None),
     };
@@ -258,7 +260,10 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
             is_new: true,
             is_helper: false,
         },
-        "Stop" if is_main && is_own_end => Kind::TurnEnd { has_helper: false },
+        "Stop" if is_main && is_own_end => Kind::TurnEnd {
+            has_helper: false,
+            transcript: None,
+        },
         _ => return Ok(None),
     };
     Ok(Some(Event {

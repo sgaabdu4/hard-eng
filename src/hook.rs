@@ -11,6 +11,7 @@ use crate::guard;
 use crate::install::{self, PushHookGap, START};
 use crate::live_data;
 use crate::live_run;
+use crate::look_back_store;
 use crate::others;
 use crate::plain::one_line;
 use crate::project::Project;
@@ -23,6 +24,7 @@ use crate::tools::sha256_hex;
 use crate::versions;
 use crate::work::{Branch, Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
+pub(crate) use mockup::{said, typed};
 use state::{Last, Run, Slot, Subject};
 use std::fs;
 use std::io::Read;
@@ -179,9 +181,18 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             };
             Some(Reply::Context(name, line))
         }
-        Kind::TurnEnd { has_helper } => {
-            let has_helper = *has_helper;
-            turn_end(event, has_helper, check)
+        Kind::TurnEnd {
+            has_helper,
+            transcript,
+        } => {
+            let (has_helper, transcript) = (*has_helper, transcript.clone());
+            let look = std::thread::spawn(move || look_back_store::look(&transcript?));
+            let progress = Progress::default();
+            let reply = turn_end(event, has_helper, check, &progress);
+            if let (Some(root), Ok(Some(look))) = (progress.root(), look.join()) {
+                look.keep(&root);
+            }
+            reply
         }
     }
 }
@@ -620,6 +631,11 @@ impl Progress {
         *seen = (Some(root.to_owned()), base.map(str::to_owned));
     }
 
+    fn root(&self) -> Option<PathBuf> {
+        let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
+        seen.0.clone()
+    }
+
     fn told(&self) -> MutexGuard<'_, Told> {
         self.found.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -905,10 +921,9 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
 /// Without it the last message tells of the repair only, and the answer with its questions is lost.
 const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
-fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
+fn turn_end(event: Event, has_helper: bool, check: Check, progress: &Progress) -> Option<Reply> {
     let blocks = Slot::block(&event.session);
     let is_continued = event.is_continued;
-    let progress = Progress::default();
     let (done, result) = mpsc::channel();
     let seen = progress.clone();
     let worker = std::thread::spawn(move || done.send(failure(&event, check, &seen)));
@@ -968,7 +983,7 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
             "hard-eng check still fails{same}: {first}"
         )));
     }
-    let reason = repeat::reason(&progress, &failure);
+    let reason = repeat::reason(progress, &failure);
     Some(Reply::Block(format!("{reason}\n{WHOLE_ANSWER}")))
 }
 

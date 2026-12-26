@@ -146,6 +146,8 @@ mod lint_rules;
 mod live_data;
 #[path = "../local_backend.rs"]
 mod local_backend;
+#[path = "../look_back.rs"]
+mod look_back;
 #[path = "../lost_checks.rs"]
 mod lost_checks;
 #[path = "../made_images.rs"]
