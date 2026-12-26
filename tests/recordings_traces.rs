@@ -204,11 +204,153 @@ fn the_test_results_or_the_html_report_alone_keep_the_traces() -> Fine {
     Ok(())
 }
 
+const LEFT_OUT: &str = "test-left-out";
+const TRACE: &str = "  use: { trace: \"retain-on-failure\" },\n";
+const TEST: &str = "import { expect, test } from \"@playwright/test\";\n\ntest(\"a\", () => {\n  expect(1).toBe(1);\n});\n";
+
+/// The findings of the rule after the settings are changed to this body.
+fn after(repo: &Repo, body: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    put(
+        repo,
+        "playwright.config.ts",
+        &settings(&format!("{TRACE}{body}")),
+    )?;
+    let said = check(repo)?;
+    let lines = said.0.lines().filter(|line| line.contains(LEFT_OUT));
+    Ok(lines.map(str::to_owned).collect())
+}
+
 /// What stands in the folder is the base from now on.
 fn landed(repo: &mut Repo) -> Fine {
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "before"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(())
+}
+
+fn project(name: &str) -> Result<Repo, Box<dyn std::error::Error>> {
+    let mut repo = ready(name)?;
+    for file in ["a", "b", "c"] {
+        put(&repo, &format!("e2e/{file}.spec.ts"), TEST)?;
+    }
+    put(
+        &repo,
+        "playwright.config.ts",
+        &settings(&format!("{TRACE}  testDir: \"e2e\",\n")),
+    )?;
+    landed(&mut repo)?;
+    Ok(repo)
+}
+
+#[test]
+fn a_browser_test_that_the_settings_leave_out_is_named() -> Fine {
+    let repo = project("left-out")?;
+    let project = |name: &str, more: &str| format!("    {{ name: \"{name}\", {more} }},\n");
+    let projects =
+        |all: &[String]| format!("  testDir: \"e2e\",\n  projects: [\n{}  ],\n", all.concat());
+    let stopped = [
+        (
+            "  testDir: \"e2e\",\n  testIgnore: [\"a.spec.ts\"],\n".to_owned(),
+            "a.spec.ts",
+        ),
+        (
+            "  testDir: \"e2e\",\n  testIgnore: /[ab]\\.spec/,\n".to_owned(),
+            "e2e/a.spec.ts, e2e/b.spec.ts",
+        ),
+        (
+            "  testDir: \"e2e\",\n  testMatch: \"**/a.spec.ts\",\n".to_owned(),
+            "e2e/b.spec.ts, e2e/c.spec.ts",
+        ),
+        ("  testDir: \"other\",\n".to_owned(), "e2e/a.spec.ts"),
+        (
+            projects(&[project("desk", "testIgnore: \"c.spec.ts\"")]),
+            "e2e/c.spec.ts",
+        ),
+    ];
+    for (body, wanted) in &stopped {
+        let found = after(&repo, body)?;
+        assert_eq!(found.len(), 1, "{body}\n{found:?}");
+        assert!(found[0].contains(wanted), "{body}\n{found:?}");
+    }
+    let passing = [
+        "  testDir: \"./e2e\",\n  workers: 2,\n".to_owned(),
+        "  testDir: \"e2e\",\n  testIgnore: \"**/helpers/**\",\n".to_owned(),
+        projects(&[
+            project("desk", "testIgnore: \"c.spec.ts\""),
+            project("phone", "testMatch: /c\\.spec\\.ts/"),
+        ]),
+        // A filter names no file, and a run of its own can take what it leaves out.
+        "  testDir: \"e2e\",\n  grepInvert: /@slow/,\n".to_owned(),
+        // Playwright takes these forms so.
+        "  testDir: \"e2e\",\n  testMatch: \"**/*.spec.ts{,x}\",\n".to_owned(),
+        "  testDir: \"e2e\",\n  testMatch: \"**/*.Spec.ts\",\n".to_owned(),
+        // A value that only the run knows is no finding.
+        "  testDir: \"e2e\",\n  testIgnore: process.env.LEFT ? [\"a.spec.ts\"] : [],\n".to_owned(),
+    ];
+    for body in &passing {
+        assert_eq!(after(&repo, body)?, Vec::<String>::new(), "{body}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_browser_test_that_other_settings_take_is_not_named_as_left_out() -> Fine {
+    let left = "  testDir: \"e2e\",\n  testIgnore: \"a.spec.ts\",\n";
+    let takes = |body: &str| settings(&format!("{TRACE}{body}"));
+    let only = "  testDir: \"e2e\",\n  testMatch: \"a.spec.ts\",\n";
+    let all = "  testDir: \"e2e\",\n";
+    let live = "import base from \"./playwright.base.config\";\nexport default { ...base };\n";
+    let started = |file: &str| {
+        format!("{{\"name\":\"x\",\"scripts\":{{\"live\":\"playwright test -c {file}\"}}}}\n")
+    };
+    let rows = [
+        (
+            "own-settings",
+            vec![("playwright.live.config.ts", takes(only))],
+            0,
+        ),
+        // A name of its own, which only a command tells.
+        (
+            "other-name",
+            vec![("e2e/live.config.ts", takes("  testMatch: \"a.spec.ts\",\n"))],
+            0,
+        ),
+        (
+            "started-base",
+            vec![
+                ("playwright.base.config.ts", takes(all)),
+                ("playwright.phone.config.ts", live.to_owned()),
+                ("web/package.json", started("../playwright.base.config.ts")),
+            ],
+            0,
+        ),
+        // No run takes a shared part by itself.
+        (
+            "shared-base",
+            vec![
+                ("playwright.base.config.ts", takes(all)),
+                (
+                    "playwright.phone.config.ts",
+                    "import base from \"./playwright.base.config\";\nexport default { ...base, testMatch: \"b.spec.ts\" };\n".to_owned(),
+                ),
+            ],
+            1,
+        ),
+    ];
+    for (name, files, wanted) in rows {
+        let repo = project(&format!("left-out-{name}"))?;
+        for (path, text) in &files {
+            put(&repo, path, text)?;
+        }
+        let found = after(&repo, left)?;
+        assert_eq!(found.len(), wanted, "{name}\n{found:?}");
+    }
+    // Settings that only the run knows may never have taken the test.
+    let mut repo = project("left-out-unknown")?;
+    let unknown = "  testDir: \"e2e\",\n  testIgnore: process.env.LIVE ? [] : [\"a.spec.ts\"],\n";
+    after(&repo, unknown)?;
+    landed(&mut repo)?;
+    assert_eq!(after(&repo, left)?, Vec::<String>::new());
     Ok(())
 }
 

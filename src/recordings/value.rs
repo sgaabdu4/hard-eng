@@ -15,6 +15,8 @@ pub(super) enum Js {
     Fallback(Box<Js>, String),
     /// The `devices` of Playwright, which set no trace.
     Devices,
+    /// A regular expression as it stands in the file.
+    Pattern(String),
     /// The text that cannot be read.
     Unread(String),
 }
