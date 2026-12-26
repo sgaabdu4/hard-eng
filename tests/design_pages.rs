@@ -1,3 +1,4 @@
+mod faults;
 mod scratch;
 mod screens;
 mod ws;
@@ -5,6 +6,7 @@ mod ws;
 use hard_eng::record::Outcome;
 use screens::{Fine, based, check, put};
 use serde_json::{Value, json};
+use std::error::Error;
 use std::fs;
 
 const UI: &str = "packages/shared/src/ui";
@@ -301,5 +303,137 @@ fn a_page_drawn_with_its_own_styled_parts_blocks_and_a_markdown_page_is_named() 
     let named = named.lines().find(|line| line.contains("not judged"));
     let is_named = named.is_some_and(|line| line.contains("terms/page.mdx"));
     assert!(is_named, "{}", ran.said);
+    Ok(())
+}
+
+fn command(repo: &ws::Repo, words: &[&str]) -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let out = ws::program()?
+        .args(words)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("CI", "")
+        .current_dir(&repo.root)
+        .output()?;
+    let said = ws::text(&out.stdout) + &ws::text(&out.stderr);
+    Ok((out.status.code(), said))
+}
+
+fn whole(repo: &ws::Repo) -> Result<String, Box<dyn Error>> {
+    let records = hard_eng::git::path_text(&repo.records)?.to_owned();
+    let (_, said) = command(repo, &["whole", "--records", &records])?;
+    assert!(!said.contains("stopped: "), "{said}");
+    Ok(said)
+}
+
+/// #1718: with a named library, with one of a usual name and with none.
+fn old_pages_fall_due(name: &str, folders: &Value, has_library: bool, step: &str) -> Fine {
+    let pages: Vec<String> = (0..10).map(|number| page(&format!("p{number}"))).collect();
+    let mut files = base_files();
+    files.retain(|(path, _)| has_library || !path.starts_with(UI));
+    files.push(("DESIGN.md", "# Design\n\nEach page uses the frame.\n"));
+    files.extend(pages.iter().map(|path| (path.as_str(), DRAWN)));
+    let mut repo = based(name, folders, &files)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let said = whole(&repo)?;
+    assert!(said.contains("count: 12 design page-template"), "{said}");
+    let (code, said) = command(&repo, &["old", "start"])?;
+    assert_eq!(code, Some(0), "{said}");
+    screens::commit(&mut repo)?;
+
+    put(
+        &repo,
+        "packages/shared/src/later.ts",
+        "export const later = 1;\n",
+    )?;
+    whole(&repo)?;
+    let words = ["old", "--base", &repo.base, "--kind", "ordinary"];
+    let (code, said) = command(&repo, &words)?;
+    let is_due = said.contains("design page-template: ") && said.contains("allowed 11, must go 1");
+    assert!(code == Some(1) && is_due, "{said}");
+
+    // A new page stops at once, and a reason in the settings lets it stand alone.
+    let landing = page("landing");
+    put(&repo, &landing, DRAWN)?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{landing} page-template")],
+        "{}",
+        ran.said
+    );
+    assert!(ran.told().contains(step), "{}", ran.said);
+    let mut screens = folders.clone();
+    screens["alone"] = json!({ landing.as_str(): "because" });
+    put(&repo, "hard-eng.json", &screens::project(&screens))?;
+    assert!(ws::text(&repo.run("check")?.stderr).contains("three words"));
+    screens["alone"] = json!({ landing.as_str(): "a landing page shows no menu" });
+    put(&repo, "hard-eng.json", &screens::project(&screens))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    assert!(
+        ran.told().contains("these pages stand alone"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
+fn old_pages_fall_due_by_a_tenth_and_a_design_file_settles_none() -> Fine {
+    old_pages_fall_due("due-named", &folders(), true, "Use PageFrame (")
+}
+
+#[test]
+fn old_pages_fall_due_with_a_library_that_only_has_a_usual_name() -> Fine {
+    old_pages_fall_due("due-usual", &json!({}), true, "Use PageFrame (")
+}
+
+#[test]
+fn old_pages_fall_due_with_no_library() -> Fine {
+    old_pages_fall_due("due-none", &json!({}), false, "make one, such as PageFrame")
+}
+
+#[test]
+fn the_document_around_all_pages_is_no_frame_of_a_page() -> Fine {
+    let document = "export function RootDocument() {\n  return <html lang=\"en\" />;\n}\n";
+    let layout = FRAMED
+        .replace("PageFrame", "RootDocument")
+        .replace("page-frame", "root");
+    let layout = layout.replace("../../../../shared", "../../../shared");
+    let mut files = base_files();
+    files.push(("packages/shared/src/ui/templates/root.tsx", document));
+    files.push(("packages/app-one/src/app/layout.tsx", &layout));
+    let repo = based("design-document", &folders(), &files)?;
+    let sale = page("sale");
+    put(&repo, &sale, DRAWN)?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{sale} page-template")],
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
+fn an_app_with_no_shared_parts_gets_a_next_step_that_does_not_block() -> Fine {
+    let needs = "{\"name\": \"web\", \"dependencies\": {\"react-dom\": \"19.0.0\"}}";
+    let files = [
+        ("web/package.json", needs),
+        ("web/src/Home.tsx", DRAWN),
+        ("web/src/Shell.tsx", DRAWN),
+    ];
+    let repo = based("design-no-library", &json!({}), &files)?;
+    put(&repo, "web/src/sum.ts", "export const sum = 1;\n")?;
+    let ran = check(&repo)?;
+    assert!(!ran.told().contains("Next step"), "{}", ran.said);
+    put(&repo, "web/src/Shell.tsx", &DRAWN.replace("bill", "sale"))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+    assert!(
+        ran.told().contains("move a part that two of them use"),
+        "{}",
+        ran.said
+    );
     Ok(())
 }

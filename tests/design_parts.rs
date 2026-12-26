@@ -820,3 +820,19 @@ fn the_names_of_a_family_in_one_file_need_one_short_reason_each() -> Fine {
     passes(&check(&repo)?);
     Ok(())
 }
+
+#[test]
+fn a_library_that_only_has_a_usual_name_asks_for_the_line_too() -> Fine {
+    let mut files = base_files();
+    files.push((
+        "web/package.json",
+        "{\"name\": \"web\", \"dependencies\": {\"react-dom\": \"19.0.0\"}}",
+    ));
+    let repo = based("design-usual-name", &json!({}), &files)?;
+    put(&repo, HOME, "export const Home = () => <PromoSpinner />;\n")?;
+    let ran = promo(&repo, "")?;
+    let found = [format!("{UI}/promo.tsx:1 design-part")];
+    assert_eq!(ran.found(), found, "{}", ran.said);
+    passes(&promo(&repo, &format!("// Not Spinner: {EXACT}\n"))?);
+    Ok(())
+}

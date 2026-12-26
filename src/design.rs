@@ -12,6 +12,7 @@ use crate::git::{self, Change};
 use crate::jobs;
 use crate::project::{Project, Screens};
 use crate::report::{Location, Outcome};
+use crate::ui_places::is_usual_library;
 use crate::work::{CheckError, Job, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,6 +34,62 @@ pub(crate) struct Config {
     note: Option<String>,
 }
 
+/// The folders that hold shared parts by their usual names.
+fn usual_library(files: &BTreeSet<String>) -> Vec<String> {
+    let all = files.iter().filter_map(|file| {
+        let ends = file.match_indices('/').map(|(at, _)| at);
+        let mut above = ends.filter_map(|at| file.get(..at));
+        above.find(|folder| is_usual_library(&format!("{folder}/part")))
+    });
+    let all: BTreeSet<&str> = all.collect();
+    all.into_iter().map(str::to_owned).collect()
+}
+
+/// If a file with this ending can draw a part of a screen.
+fn is_screen(path: &str) -> bool {
+    ["tsx", "jsx", "js", "vue", "svelte", "astro", "dart"]
+        .contains(&crate::design_parts::ending(path))
+}
+
+/// The next step for a project that changes a screen and has no place for the parts that screens share.
+fn no_library(run: &Run<'_>, library: &[String], files: &BTreeSet<String>) -> Option<String> {
+    let is_screen = |path: &str| {
+        is_screen(path)
+            && crate::design_parts::ending(path) != "js"
+            && !crate::design_parts::is_aside(path)
+    };
+    let count = files.iter().filter(|path| is_screen(path)).count();
+    let is_due =
+        library.is_empty() && count > 1 && run.changes.iter().any(|change| is_screen(&change.path));
+    is_due.then(|| {
+        format!(
+            "{count} files can draw a screen, and no folder holds the parts that they share. Next step: move a part that two of them use, such as a button, to components/atoms beside them, and name that folder as `library` of `screens` in {FILE}"
+        )
+    })
+}
+
+/// The library that the settings name, or the folders with a usual name.
+pub(crate) fn library_of(screens: &Screens, files: &BTreeSet<String>) -> Vec<String> {
+    if screens.library.is_empty() {
+        usual_library(files)
+    } else {
+        screens.library.clone()
+    }
+}
+
+/// A project whose pages this job can judge, by the names of its files.
+fn has_pages(root: &Path, files: &BTreeSet<String>) -> bool {
+    let is_flutter = |text: &str| text.contains("sdk: flutter");
+    let read = |file: &String| read_now(root, file);
+    files
+        .iter()
+        .any(|file| match file.rsplit('/').next().unwrap_or(file) {
+            "pubspec.yaml" => read(file).is_some_and(|text| is_flutter(&text)),
+            "package.json" => read(file).is_some_and(|text| pages::names_app(&text)),
+            name => pages::starts_app(name),
+        })
+}
+
 fn project_in(bytes: Option<Vec<u8>>) -> Result<Option<Project>, String> {
     let Some(bytes) = bytes else {
         return Ok(None);
@@ -46,7 +103,7 @@ fn is_empty(screens: &Screens) -> bool {
     screens.pages.is_empty() && screens.library.is_empty()
 }
 
-/// `None`: neither the base nor the head names a screen folder, so there is no job.
+/// `None`: neither the base nor the head names a screen folder, and no page can be judged.
 pub(crate) fn config(
     root: &Path,
     base: &str,
@@ -67,12 +124,22 @@ pub(crate) fn config(
     } else {
         head.clone()
     };
-    let is_off = is_empty(&before) && is_empty(&head);
-    Ok((!is_off).then_some(Config {
+    let is_named = !(is_empty(&before) && is_empty(&head));
+    let config = Config {
         base: before,
         head,
         note,
-    }))
+    };
+    if is_named {
+        return Ok(Some(config));
+    }
+    let is_due = |change: &Change| change.path == FILE || is_screen(&change.path);
+    if !changes.iter().any(is_due) {
+        return Ok(None);
+    }
+    let mut files = git::tracked(root)?;
+    files.extend(changes.iter().map(|change| change.path.clone()));
+    Ok(has_pages(root, &files).then_some(config))
 }
 
 pub(crate) fn expected(config: Option<&Config>) -> Option<jobs::Expected> {
@@ -99,23 +166,17 @@ pub(crate) fn read_now(root: &Path, path: &str) -> Option<String> {
 }
 
 /// The files of the folders as they stand on the disk, and a note for each folder with none.
-pub(crate) fn files_now(
-    root: &Path,
-    folders: &[String],
-    notes: &mut Vec<String>,
-) -> Result<Files, CheckError> {
-    let mut found = BTreeMap::new();
+pub(crate) fn files_now(folders: &[String], tree: &Tree<'_>, notes: &mut Vec<String>) -> Files {
     for folder in folders {
-        let paths = git::tree_paths(root, folder)?;
-        if paths.is_empty() {
+        let inside = std::slice::from_ref(folder);
+        if !tree.files.iter().any(|path| under(inside, path)) {
             notes.push(format!("the screen folder {folder} holds no file"));
         }
-        for path in paths {
-            let text = read_now(root, &path);
-            found.insert(path, text);
-        }
     }
-    Ok(found.into_iter().collect())
+    let inside = tree.files.iter().filter(|path| under(folders, path));
+    inside
+        .map(|path| (path.clone(), (tree.read)(path)))
+        .collect()
 }
 
 /// Where the integration branch and the head part, when that is after the base. A task that starts from this branch has none, and in a release it holds what landed.
@@ -188,7 +249,13 @@ fn screens_at(root: &Path, rev: &str) -> Result<Screens, CheckError> {
 
 /// The new parts from one commit to a later one, with the library that holds them.
 fn between(root: &Path, base: &str, head: &str) -> Result<(Vec<Delta>, Library), CheckError> {
-    let folders = screens_at(root, head)?.library;
+    let screens = screens_at(root, head)?;
+    let files = if screens.library.is_empty() {
+        git::files_at(root, head, ".")?.into_iter().collect()
+    } else {
+        BTreeSet::new()
+    };
+    let folders = library_of(&screens, &files);
     if folders.is_empty() {
         return Ok((Vec::new(), Library::default()));
     }
@@ -298,13 +365,18 @@ fn named(list: &[String]) -> String {
 
 impl Judged {
     /// The new parts, and the folders that leave the settings.
-    fn parts(&mut self, run: &Run<'_>, head: &Library, tree: &Tree<'_>) -> Result<(), CheckError> {
+    fn parts(
+        &mut self,
+        run: &Run<'_>,
+        folders: &[String],
+        head: &Library,
+        tree: &Tree<'_>,
+    ) -> Result<(), CheckError> {
         // The empty tree, against which the whole project is judged, is no commit, and nothing is new since it.
         if git::resolve(run.root, run.base).is_err() {
             return Ok(());
         }
         let config = run.config;
-        let folders = &config.head.library;
         // A part of a folder that the settings named before is an old one, also when the folder moved.
         let all_folders = union(&config.base.library, folders);
         let old = library_at(run.root, run.base, &all_folders)?;
@@ -404,7 +476,7 @@ impl Judged {
 fn new_pages<'p>(
     run: &Run<'_>,
     tree: &Tree<'_>,
-    folders: &[String],
+    is_in: &dyn Fn(&str) -> bool,
     found: &'p [String],
 ) -> Result<BTreeSet<&'p str>, CheckError> {
     let all = found.iter().map(String::as_str);
@@ -420,7 +492,7 @@ fn new_pages<'p>(
         && !new.is_empty()
     {
         for (path, (from, _)) in git::renamed(run.root, run.base, now, &new)? {
-            if under(folders, &from) && matches!(pages::page_of(tree, &from), Page::Yes(_)) {
+            if is_in(&from) && matches!(pages::page_of(tree, &from), Page::Yes(_)) {
                 new.remove(path.as_str());
             }
         }
@@ -441,32 +513,63 @@ impl Judged {
         Ok(())
     }
 
-    fn pages(&mut self, run: &Run<'_>, tree: Tree<'_>) -> Result<(), CheckError> {
+    /// The dialogs and page frames that stand outside the library.
+    fn own(
+        &mut self,
+        run: &Run<'_>,
+        library: &[String],
+        head: &Library,
+        tree: &Tree<'_>,
+    ) -> Result<(), CheckError> {
+        let parts = head.parts.iter();
+        let owned = Owned::of(parts.map(|((lang, name), entry)| (*lang, &**name, &*entry.file)));
+        self.findings.extend(own::judge(
+            run.root,
+            run.base,
+            run.changes,
+            library,
+            &owned,
+            &run.config.head.alone,
+            tree,
+        )?);
+        Ok(())
+    }
+
+    fn pages(
+        &mut self,
+        run: &Run<'_>,
+        library: &[String],
+        tree: Tree<'_>,
+    ) -> Result<(), CheckError> {
         let config = run.config;
         let folders = union(&config.base.pages, &config.head.pages);
-        let library = union(&config.base.library, &config.head.library);
-        if folders.is_empty() {
-            return Ok(());
-        }
+        // With no folder named, each page of an app counts.
+        let is_in = |path: &str| folders.is_empty() || under(&folders, path);
         let read = |path: &str| read_now(run.root, path);
         let library_files: Files = tree
             .files
             .iter()
-            .filter(|path| under(&library, path))
+            .filter(|path| under(library, path))
             .map(|path| (path.clone(), read(path)))
             .collect();
-        let templates = pages::templates(&library, &library_files);
+        let templates = pages::templates(library, &library_files);
         let found: Vec<String> = tree
             .files
             .iter()
-            .filter(|path| under(&folders, path) && !under(&library, path))
+            .filter(|path| is_in(path) && !under(library, path))
             .cloned()
             .collect();
-        let new = new_pages(run, &tree, &folders, &found)?;
+        let new = new_pages(run, &tree, &is_in, &found)?;
         let is_changed = |path: &str| run.changes.iter().any(|change| change.path == path);
         let mut walker = Walker::new(tree, &templates);
         let (mut old, mut unjudged, mut unjudged_old) = (Vec::new(), Vec::new(), 0);
-        let mut without_frame = Vec::new();
+        let mut count: BTreeMap<String, usize> = BTreeMap::new();
+        for path in &found {
+            if matches!(pages::page_of(&walker.tree, path), Page::Yes(_)) {
+                *count.entry(walker.tree.home(path).to_owned()).or_default() += 1;
+            }
+        }
+        let mut alone = Vec::new();
         for path in &found {
             let app = match pages::page_of(&walker.tree, path) {
                 Page::Yes(app) => app,
@@ -476,20 +579,32 @@ impl Judged {
                 }
                 Page::Unjudged(_) | Page::No => continue,
             };
-            let Some(frame) = pages::usable(&walker.tree, &templates, app, path) else {
-                without_frame.push(path.clone());
+            if config.head.alone.contains_key(path) {
+                alone.push(path.clone());
                 continue;
+            }
+            let step = match pages::usable(&walker.tree, &templates, app, path) {
+                Some(frame) => format!(
+                    "Use {} ({}), directly or through its layout, or add a template that fits this page",
+                    frame.name, frame.file
+                ),
+                // One page alone shares its frame with nobody.
+                None if count.get(walker.tree.home(path)).is_none_or(|all| *all < 2) => continue,
+                None => format!(
+                    "The library holds none, so make one, such as PageFrame in {}, and use it on each page. A page with a good reason to stand alone goes with that reason into `alone` of `screens` in {FILE}",
+                    library.first().map_or_else(
+                        || "components/templates".to_owned(),
+                        |folder| format!("{folder}/templates")
+                    )
+                ),
             };
-            let frame = format!("{} ({})", frame.name, frame.file);
             match walker.page(app, path) {
                 Reached::Template | Reached::Nothing => {}
                 Reached::Bare if new.contains(path.as_str()) => self.findings.push(Location {
                     file: path.clone(),
                     line: None,
                     rule: Some(PAGE_RULE.to_owned()),
-                    message: Some(format!(
-                        "the page uses no template of the library. Use {frame}, directly or through its layout, or add a template that fits this page"
-                    )),
+                    message: Some(format!("the page uses no template of the library. {step}")),
                 }),
                 Reached::Bare => old.push(path.clone()),
                 Reached::Unjudged(why) if is_changed(path) => {
@@ -514,10 +629,10 @@ impl Judged {
                 named(&old)
             ));
         }
-        if !without_frame.is_empty() {
+        if !alone.is_empty() {
             self.notes.push(format!(
-                "the library holds no page template that these pages can import, so they are not judged: {}",
-                named(&without_frame)
+                "{FILE} says that these pages stand alone: {}",
+                named(&alone)
             ));
         }
         Ok(())
@@ -528,9 +643,13 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     judged.notes.extend(run.config.note.clone());
     let read = |path: &str| read_now(run.root, path);
-    let folders = &run.config.head.library;
-    let head_files = files_now(run.root, folders, &mut judged.notes)?;
-    let head = Library::read(folders, &head_files, &read);
+    let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
+    let screens = &run.config.head;
+    let folders = library_of(screens, &tree.files);
+    judged.notes.extend(no_library(run, &folders, &tree.files));
+    let head_files = files_now(&folders, &tree, &mut judged.notes);
+    let head = Library::read(&folders, &head_files, &read);
+    let library = union(&run.config.base.library, &folders);
     let unread: Vec<String> = head
         .unread
         .iter()
@@ -540,22 +659,11 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     if !unread.is_empty() {
         judged.notes.push(named(&unread));
     }
-    let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
-    judged.parts(run, &head, &tree)?;
+    judged.parts(run, &folders, &head, &tree)?;
     judged.look(run)?;
     judged.styles(run, &tree)?;
-    let parts = head.parts.iter();
-    let owned = Owned::of(parts.map(|((lang, name), entry)| (*lang, &**name, &*entry.file)));
-    let library = union(&run.config.base.library, &run.config.head.library);
-    judged.findings.extend(own::judge(
-        run.root,
-        run.base,
-        run.changes,
-        &library,
-        &owned,
-        &read,
-    )?);
-    judged.pages(run, tree)?;
+    judged.own(run, &library, &head, &tree)?;
+    judged.pages(run, &library, tree)?;
     written(run, judged)
 }
 

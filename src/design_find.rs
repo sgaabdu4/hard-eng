@@ -1,8 +1,10 @@
 //! `hard-eng parts`: the parts and templates of the library that fit a job in plain words, with no network and no model.
 
 use crate::design::{self, words_of};
+use crate::design_imports::Tree;
 use crate::design_pages::templates;
 use crate::design_parts::{self as parts, Lang};
+use crate::git;
 use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -198,13 +200,16 @@ fn told(parts: &[&Listed]) -> Vec<String> {
 /// The list, and the lines on the files that are not read.
 fn listed(root: &Path, job: &str) -> Result<Vec<String>, String> {
     let screens = Project::screens(root).map_err(|why| why.to_string())?;
-    let library = screens.map(|screens| screens.library).unwrap_or_default();
-    let no_library = "hard-eng.json names no screens.library folder. Next step: add it, such as \"screens\": {\"library\": [\"src/components/ui\"]}.";
+    let read = |path: &str| design::read_now(root, path);
+    let paths = git::tree_paths(root, ".").map_err(|why| why.to_string())?;
+    let tree = Tree::new(paths.into_iter().collect(), &read);
+    let library = design::library_of(&screens.unwrap_or_default(), &tree.files);
+    let no_library = "hard-eng.json names no screens.library folder, and no folder has a usual name. Next step: add it, such as \"screens\": {\"library\": [\"src/components/ui\"]}.";
     if library.is_empty() {
         return Err(no_library.into());
     }
     let mut notes = Vec::new();
-    let files = design::files_now(root, &library, &mut notes).map_err(|why| why.to_string())?;
+    let files = design::files_now(&library, &tree, &mut notes);
     let mut every: BTreeMap<(Lang, String), Listed> = BTreeMap::new();
     for (file, text) in &files {
         let Some(read) = text.as_deref().and_then(|text| parts::read(file, text)) else {

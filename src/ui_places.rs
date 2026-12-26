@@ -51,6 +51,22 @@ const WAITING_POINT: [&str; 2] = ["Loading", "Waiting"];
 /// Words that turn a sentence about a part into a ban.
 const BANS: [&str; 7] = ["never", "not", "no", "avoid", "without", "don't", "instead"];
 
+/// Whether a file is a shared part in a project that names no library.
+pub(crate) fn is_usual_library(path: &str) -> bool {
+    let folders: Vec<&str> = path.rsplit('/').skip(1).collect();
+    for (at, folder) in folders.iter().enumerate() {
+        if SCREENS.contains(folder) {
+            return false;
+        }
+        let above = folders.get(at + 1);
+        let is_shared = PARTS.contains(folder) && above.is_some_and(|above| SHARED.contains(above));
+        if is_shared || LIBRARY.contains(folder) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The screen folders of a project, without the files that only a finding needs.
 #[derive(Default)]
 pub(crate) struct Places(Screens);
@@ -62,22 +78,11 @@ impl Places {
     }
 
     fn is_library(&self, path: &str) -> bool {
-        if !self.0.library.is_empty() {
-            return under(&self.0.library, path);
+        if self.0.library.is_empty() {
+            is_usual_library(path)
+        } else {
+            under(&self.0.library, path)
         }
-        let folders: Vec<&str> = path.rsplit('/').skip(1).collect();
-        for (at, folder) in folders.iter().enumerate() {
-            if SCREENS.contains(folder) {
-                return false;
-            }
-            let above = folders.get(at + 1);
-            let is_shared =
-                PARTS.contains(folder) && above.is_some_and(|above| SHARED.contains(above));
-            if is_shared || LIBRARY.contains(folder) {
-                return true;
-            }
-        }
-        false
     }
 
     pub(crate) fn context(&self, path: &str, text: &str) -> Context {
