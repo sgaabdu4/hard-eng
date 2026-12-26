@@ -385,8 +385,9 @@ fn reports() -> (Value, Value, Value) {
         json!({
             "kind": "combined",
             "version": VERSION,
-            "check": { "total_issues": 1 },
-            "dupes": { "stats": { "clone_instances": 0 }, "clone_groups": [] },
+            "dead_code": { "total_findings": 1 },
+            "architecture": { "total_findings": 0 },
+            "duplication": { "stats": { "clone_instances": 0 }, "findings": [] },
             "health": { "summary": { "files_analyzed": 1 }, "findings": [] },
             "workspace_diagnostics": [],
         }),
@@ -422,12 +423,12 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
     for code in [None, Some(1), Some(2), Some(101)] {
         assert!(judge(code, |_, _, _| ()).is_err(), "{code:?}");
     }
-    let changes: [Change; 17] = [
+    let changes: [Change; 18] = [
         |_, _, facts| facts["kind"] = json!("health"),
         |_, _, facts| facts["version"] = json!("3.0.0"),
         |_, _, facts| facts["workspace_diagnostics"] = Value::Null,
         |_, _, facts| facts["health"]["findings"] = Value::Null,
-        |_, _, facts| facts["dupes"]["clone_groups"] = Value::Null,
+        |_, _, facts| facts["duplication"]["findings"] = Value::Null,
         |listed, _, _| listed["files"] = json!(["a.ts", "b.ts"]),
         |listed, _, _| *listed = json!({}),
         |_, findings, _| *findings = json!("cut"),
@@ -436,10 +437,11 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
         |_, findings, _| findings["runs"][0]["tool"]["driver"]["version"] = json!("3.0.0"),
         |_, findings, _| findings["runs"][0]["results"][0]["locations"] = json!([]),
         |_, findings, _| findings["runs"][0]["results"] = json!([]),
-        |_, _, facts| facts["check"]["total_issues"] = json!(2),
-        |_, _, facts| facts["dupes"]["stats"]["clone_instances"] = json!(2),
+        |_, _, facts| facts["dead_code"]["total_findings"] = json!(2),
+        |_, _, facts| facts["architecture"]["total_findings"] = json!(1),
+        |_, _, facts| facts["duplication"]["stats"]["clone_instances"] = json!(2),
         |_, _, facts| {
-            facts["health"]["findings"] = json!([{ "path": "a.ts", "name": "f", "line": 1, "cyclomatic": 30, "cognitive": 1 }]);
+            facts["health"]["findings"] = json!([{ "details": { "path": "a.ts", "name": "f", "line": 1, "cyclomatic": 30, "cognitive": 1 } }]);
         },
         |_, _, facts| {
             facts["workspace_diagnostics"] =
@@ -450,6 +452,44 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
         let outcome = judge(Some(0), change);
         assert!(outcome.is_err(), "{number}: {outcome:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_function_over_one_limit_has_the_rule_of_that_limit() -> Fine {
+    let index = fs::read_to_string(format!("{FIXTURE}/packages/shared/src/index.ts"))?;
+    let used = "export { flat } from \"./flat\";\n";
+    let branches: String = (0..21)
+        .map(|n| format!("    case {n}:\n      return {};\n", n * n))
+        .collect();
+    let flat = format!(
+        "export function flat(n: number): number {{\n  switch (n) {{\n{branches}    default:\n      return 0;\n  }}\n}}\n"
+    );
+    let project = Project::new(&[
+        ("packages/shared/src/flat.ts", &flat),
+        ("packages/shared/src/index.ts", &format!("{index}{used}")),
+    ])?;
+    assert_eq!(
+        project.named()?,
+        [place(
+            "packages/shared/src/flat.ts",
+            Some(1),
+            "fallow/high-cyclomatic-complexity"
+        )]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_deprecated_name_that_is_still_in_use_is_no_finding() -> Fine {
+    let index = fs::read_to_string(format!("{FIXTURE}/packages/shared/src/index.ts"))?;
+    let used = "import { older } from \"./older\";\nexport const newer = older() + 1;\n";
+    let older = "/** @deprecated use newer */\nexport function older(): number {\n  return 1;\n}\n";
+    let project = Project::new(&[
+        ("packages/shared/src/older.ts", older),
+        ("packages/shared/src/index.ts", &format!("{index}{used}")),
+    ])?;
+    assert_eq!(project.named()?, []);
     Ok(())
 }
 

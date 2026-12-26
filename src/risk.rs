@@ -16,7 +16,8 @@ use tree_sitter::Node;
 /// A function with this score or more needs more tests or fewer branches. Its score is
 /// `complexity² × untested³ + complexity`, where `untested` is the part of its lines that no test runs.
 pub const LIMIT: u32 = 30;
-/// With these limits Fallow names each function.
+/// With these limits Fallow names each function under this rule, and some under others too.
+const EACH_FUNCTION: &str = "high-cyclomatic-complexity";
 const SETTINGS: &str = r#"{
   "sealed": true,
   "failOnParseError": true,
@@ -32,7 +33,7 @@ pub type Cover = BTreeMap<String, BTreeMap<u32, u64>>;
 struct Report {
     kind: String,
     version: String,
-    findings: Vec<Function>,
+    findings: Vec<Finding>,
     summary: Summary,
     workspace_diagnostics: Vec<Diagnostic>,
 }
@@ -41,6 +42,12 @@ struct Report {
 struct Summary {
     files_analyzed: usize,
     functions_analyzed: usize,
+}
+
+#[derive(Deserialize)]
+struct Finding {
+    rule: String,
+    details: Function,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +120,8 @@ fn scored(
     let functions: Vec<&Function> = report
         .findings
         .iter()
+        .filter(|one| one.rule == EACH_FUNCTION)
+        .map(|one| &one.details)
         .filter(|one| one.component_rollup.is_none())
         .collect();
     if functions.len() != report.summary.functions_analyzed {

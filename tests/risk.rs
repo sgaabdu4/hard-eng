@@ -233,7 +233,7 @@ struct Made {
 }
 
 fn made(complexity: u32, hits: &[(u32, u64)]) -> Made {
-    let function = json!({ "path": SOURCE, "name": "pick", "line": 1, "col": 0, "line_count": 11, "cyclomatic": complexity });
+    let function = json!({ "rule": "high-cyclomatic-complexity", "details": { "path": SOURCE, "name": "pick", "line": 1, "col": 0, "line_count": 11, "cyclomatic": complexity } });
     Made {
         listed: json!({ "files": [SOURCE] }),
         code: Some(1),

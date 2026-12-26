@@ -10,6 +10,7 @@ use crate::layers::Layers;
 use crate::tools::sha256_hex;
 use crate::tsc;
 use crate::work::{self, CheckError, TempFolder, io};
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,20 +18,24 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-pub const VERSION: &str = "3.59.1";
+pub const VERSION: &str = "4.0.1";
 /// A function over one of these is a finding. A project cannot move them.
 pub const MOST_BRANCHES: u32 = 20;
 pub const MOST_COGNITIVE: u32 = 15;
 /// With these settings no file of the project gives Fallow other ones. The risk score needs the
 /// cover of the tests, so its limit is out of reach here. The patterns make Fallow read the
-/// folders that it leaves out by their name alone.
+/// folders that it leaves out by their name alone. A name marked as deprecated can still be in use
+/// while its users move, so that is no finding. A comment that raises a limit has no effect here.
 const SETTINGS: &str = r#"{
   "sealed": true,
   "keepExportTags": [],
   "failOnParseError": true,
   "ignorePatterns": ["!**/build/**", "!**/dist/**", "!**/coverage/**", "!**/*.min.js"],
-  "duplicates": {
+  "rules": { "deprecated-export-in-use": "off", "invalid-threshold-override": "off" },
+  "duplication": {
     "ignoreDefaults": false,
+    "ignoreSymlinks": false,
+    "tests": { "ignore": false },
     "ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]
   },
   "health": { "maxCrap": 1000000000, "inlineThresholdOverrides": false, LIMITS }
@@ -42,12 +47,12 @@ fn with_limits() -> String {
     SETTINGS.replace("LIMITS", &limits)
 }
 
-/// A history with no commit. Fallow otherwise reads the whole history of Git for advice that is no
-/// finding, and that takes most of its time.
-const NO_HISTORY: &str = r#"{ "schema": "fallow-churn/v1", "events": [] }"#;
 /// What to change first, made from the other findings.
 const ADVICE: &str = "fallow/refactoring-target";
 const COMPLEX: &str = "fallow/high-";
+const MANY_BRANCHES: &str = "fallow/high-cyclomatic-complexity";
+/// A function over both limits. Fallow names it twice, once for each limit.
+const TOO_COMPLEX: &str = "fallow/high-complexity";
 const COPY: &str = "fallow/code-duplication";
 pub(crate) const UNUSED_FILE: &str = "fallow/unused-file";
 const UNUSED_MEMBER: &str = "fallow/unused-class-member";
@@ -189,21 +194,28 @@ struct Region {
 struct Facts {
     kind: String,
     version: String,
-    check: Dead,
-    dupes: Copies,
+    dead_code: Dead,
+    architecture: Dead,
+    duplication: Copies,
     health: Health,
     workspace_diagnostics: Vec<Diagnostic>,
 }
 
 #[derive(Deserialize)]
 struct Dead {
-    total_issues: usize,
+    total_findings: usize,
+}
+
+/// One finding with what its rule knows of it.
+#[derive(Deserialize)]
+struct Row<T> {
+    details: T,
 }
 
 #[derive(Deserialize)]
 struct Copies {
     stats: CopyCount,
-    clone_groups: Vec<Group>,
+    findings: Vec<Row<Group>>,
 }
 
 #[derive(Deserialize)]
@@ -227,7 +239,15 @@ struct CopyCount {
 #[derive(Deserialize)]
 struct Health {
     summary: Summary,
-    findings: Vec<Function>,
+    findings: Vec<Row<Unhealthy>>,
+}
+
+/// A finding of a style sheet has no function.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Unhealthy {
+    Function(Function),
+    Other(IgnoredAny),
 }
 
 #[derive(Deserialize)]
@@ -421,7 +441,7 @@ pub(crate) fn form<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
 /// The copies and the complex functions by their file and first line.
 struct Details {
     copies: BTreeMap<(String, u32), Vec<(Mark, String)>>,
-    complex: BTreeMap<(String, u32), Vec<Mark>>,
+    complex: BTreeMap<(String, u32), BTreeSet<Mark>>,
 }
 
 impl Details {
@@ -430,7 +450,7 @@ impl Details {
             copies: BTreeMap::new(),
             complex: BTreeMap::new(),
         };
-        for group in &facts.dupes.clone_groups {
+        for Row { details: group } in &facts.duplication.findings {
             for (number, one) in group.instances.iter().enumerate() {
                 let other = group.instances.iter().enumerate();
                 let other = other
@@ -449,18 +469,39 @@ impl Details {
                     .push((Mark::Copied(plain(&one.fragment)), words));
             }
         }
-        for one in &facts.health.findings {
+        for row in &facts.health.findings {
+            let Unhealthy::Function(one) = &row.details else {
+                continue;
+            };
             found
                 .complex
                 .entry((one.path.clone(), one.line))
                 .or_default()
-                .push(Mark::Complex {
+                .insert(Mark::Complex {
                     function: one.name.clone(),
                     cyclomatic: one.cyclomatic,
                     cognitive: one.cognitive,
                 });
         }
         found
+    }
+}
+
+/// The rule that a function breaks. Old findings keep the one name for a function over both limits.
+fn too_complex(mark: &Mark) -> Option<&'static str> {
+    let Mark::Complex {
+        cyclomatic,
+        cognitive,
+        ..
+    } = mark
+    else {
+        return None;
+    };
+    match (*cyclomatic > MOST_BRANCHES, *cognitive > MOST_COGNITIVE) {
+        (true, true) => Some(TOO_COMPLEX),
+        (true, false) => Some(MANY_BRANCHES),
+        (false, true) => Some("fallow/high-cognitive-complexity"),
+        (false, false) => None,
     }
 }
 
@@ -503,8 +544,8 @@ fn findings(
                 let place = place.physical_location;
                 let mut file = place.artifact_location.uri;
                 if !listed.contains(&file) {
-                    // Fallow writes only these two characters of a path in another form.
-                    file = file.replace("%5B", "[").replace("%5D", "]");
+                    // Fallow writes the path as a part of a web address.
+                    file = git::name_of(&file).unwrap_or(file);
                 }
                 if finding.rule_id != UNUSED_FILE && generated.contains(&file) {
                     continue;
@@ -520,8 +561,18 @@ fn findings(
                         }
                     }
                     (_, Some(all)) if finding.rule_id.starts_with(COMPLEX) => {
-                        for mark in all {
-                            add(&mut marked, place.clone(), mark.clone(), words.clone());
+                        let named = all
+                            .iter()
+                            .filter_map(|mark| Some((mark, too_complex(mark)?)));
+                        let said = finding.rule_id.as_str();
+                        let own = named.filter(|(_, rule)| [said, TOO_COMPLEX].contains(rule));
+                        let own: Vec<_> = own.collect();
+                        if own.is_empty() {
+                            return Err(format!("Fallow names no function for {said}"));
+                        }
+                        for (mark, rule) in own {
+                            let place = (place.0.clone(), place.1, rule.to_owned());
+                            add(&mut marked, place, mark.clone(), words.clone());
                         }
                     }
                     _ => add(&mut marked, place, Mark::Said(words.clone()), words.clone()),
@@ -530,8 +581,10 @@ fn findings(
         }
     }
     // One fault can have several places in the report, but none can be left out.
-    let least = facts.check.total_issues + facts.health.findings.len();
-    if copies != facts.dupes.stats.clone_instances || others < least {
+    let least = facts.dead_code.total_findings
+        + facts.architecture.total_findings
+        + facts.health.findings.len();
+    if copies != facts.duplication.stats.clone_instances || others < least {
         return Err("the two reports of Fallow do not hold the same findings".into());
     }
     Ok(marked)
@@ -741,7 +794,7 @@ pub(crate) fn command(fallow: &Path, root: &Path, settings: &Path) -> Command {
 
 pub(crate) fn list_files(fallow: &Path, root: &Path, settings: &Path) -> Command {
     let mut list = command(fallow, root, settings);
-    list.args(["--format", "json", "list", "--files"]);
+    list.args(["--format", "json", "project", "info", "--files"]);
     list
 }
 
@@ -782,12 +835,10 @@ pub(crate) fn marked(
         return Ok(Ok((Marked::new(), Unbuilt::new())));
     }
     let own = TempFolder::create("hard-eng-fallow")?;
-    let (settings, facts, history) = (
+    let (settings, facts) = (
         own.path().join("fallow.json"),
         own.path().join("facts.json"),
-        own.path().join("history.json"),
     );
-    fs::write(&history, NO_HISTORY).map_err(io)?;
     let mut own_settings: Value = serde_json::from_str(&with_limits())
         .map_err(|error| CheckError(format!("the settings of Fallow: {error}")))?;
     let layers_setting = layers.setting();
@@ -822,10 +873,12 @@ pub(crate) fn marked(
         let mut judge = command(fallow, root, &settings);
         judge
             .args(["--no-production", "--no-baseline", "--no-package-baselines"])
+            .arg("--report-only")
             .args(["--format", "sarif", "--json-file"])
             .arg(&facts)
-            .arg("--churn-file")
-            .arg(&history);
+            // Without Git it cannot read the whole history for advice that is no finding, and that
+            // takes most of its time.
+            .env("PATH", own.path());
         let done = output(judge).map_err(io)?;
         let answers = Answers {
             listed: str::from_utf8(&listed.stdout).unwrap_or_default(),
