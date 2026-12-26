@@ -9,6 +9,7 @@ use serde_json::value::RawValue;
 use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 const FORMAT: u32 = 1;
 /// From this number on a repeat is told.
@@ -103,6 +104,7 @@ enum Event {
     },
     Done {
         id: String,
+        text: String,
     },
     /// The person ended a turn, or refused a call of the agent.
     Stopped,
@@ -171,13 +173,15 @@ fn of_claude(part: Part) -> Option<Event> {
             let is_cancelled = text.contains("Sibling tool call errored")
                 || text.contains("Cancelled: parallel tool call");
             Some(if is_cancelled {
-                Event::Done { id }
+                let text = String::new();
+                Event::Done { id, text }
             } else {
                 Event::Failed { id, text }
             })
         }
         "tool_result" => Some(Event::Done {
             id: part.tool_use_id.into_owned(),
+            text: part.content.map(text_of).unwrap_or_default(),
         }),
         _ => None,
     }
@@ -213,7 +217,10 @@ fn of_codex(payload: &Payload) -> Vec<Event> {
                     id: id.clone(),
                     text: aggregated_output.unwrap_or_default(),
                 },
-                _ => Event::Done { id: id.clone() },
+                _ => Event::Done {
+                    id: id.clone(),
+                    text: aggregated_output.unwrap_or_default(),
+                },
             };
             // The words of a shell call end with its text.
             let command = command.pop();
@@ -320,19 +327,23 @@ fn is_fault(line: &str) -> bool {
     opens || of_a_program
 }
 
-/// The words of the first program that a command starts, without one that only starts it.
-fn first_program(command: &str) -> Option<Vec<String>> {
-    // The reader of commands takes long for a very long one.
+/// The programs that a command starts. The reader of commands takes long for a very long one.
+fn programs(command: &str) -> Vec<Vec<String>> {
     if command.len() > LONGEST_COMMAND {
-        return None;
+        return Vec::new();
     }
-    let mut programs = guard::programs(command).into_iter().skip_while(|words| {
+    guard::programs(command)
+}
+
+/// The words of the first program, without one that only starts it.
+fn first_program(programs: &[Vec<String>]) -> Option<&Vec<String>> {
+    let mut programs = programs.iter().skip_while(|words| {
         let first = words.first().map_or("", String::as_str);
         first.is_empty() || first.contains('=') || first == "cd"
     });
     let mut words = programs.next()?;
     for inner in programs {
-        if inner.is_empty() || !words.ends_with(&inner) {
+        if inner.is_empty() || !words.ends_with(inner) {
             break;
         }
         words = inner;
@@ -341,8 +352,17 @@ fn first_program(command: &str) -> Option<Vec<String>> {
 }
 
 /// Runs that fail while the work goes on as it should.
-const RUNS: [&str; 12] = [
+const RUNS: [&str; 21] = [
     "test",
+    "tests",
+    "nextest",
+    "make",
+    "vet",
+    "verify",
+    "eslint",
+    "biome",
+    "ruff",
+    "mypy",
     "check",
     "build",
     "lint",
@@ -356,32 +376,65 @@ const RUNS: [&str; 12] = [
     "typecheck",
 ];
 
-/// A program with its subcommand. None where a failure in many threads is no slip, and for Hard Eng, whose findings have a record of their own.
-fn program(command: &str) -> Option<String> {
-    let words = first_program(command)?;
-    let name = words.first()?.rsplit('/').next()?;
-    let is_run = |word: &String| {
-        RUNS.iter()
-            .any(|run| word.split([':', '-']).any(|one| one == *run))
+fn name(words: &[String]) -> &str {
+    let first = words.first().map_or("", String::as_str);
+    first.rsplit('/').next().unwrap_or(first)
+}
+
+/// Whether the words start Hard Eng, whose findings have a record of their own.
+fn is_own(words: &[String]) -> bool {
+    let is_launcher = matches!(
+        name(words),
+        "npx" | "bunx" | "pnpx" | "pnpm" | "yarn" | "bun"
+    );
+    let looked_at = if is_launcher { 4 } else { 1 };
+    words
+        .iter()
+        .take(looked_at)
+        .any(|word| word.ends_with("hard-eng"))
+}
+
+fn is_run(words: &[String]) -> bool {
+    let is_word = |word: &String| {
+        let mut parts = word.split([':', '-']);
+        parts.any(|part| RUNS.contains(&part))
     };
-    if name == "hard-eng" || words.iter().take(4).any(is_run) || RUNS.contains(&name) {
+    RUNS.contains(&name(words)) || words.iter().take(4).any(is_word)
+}
+
+/// The first program with its subcommand. None where a failure in many threads is no slip: a test in a chain can be the part that failed.
+fn program(programs: &[Vec<String>]) -> Option<String> {
+    if programs.iter().any(|words| is_run(words)) {
         return None;
     }
+    let words = first_program(programs)?;
     let is_plain = |word: &&String| word.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
     let next = words.get(1).filter(is_plain);
     let next = next.filter(|word| !word.starts_with('-'));
-    Some(format!("{name} {}", next.map_or("", String::as_str)))
+    Some(format!(
+        "{} {}",
+        name(words),
+        next.map_or("", String::as_str)
+    ))
 }
 
-/// Whether the command hands work over: a push.
-fn delivers(command: &str) -> bool {
-    let is_push = |words: &Vec<String>| {
-        let is_git = words.first().is_some_and(|name| name.ends_with("git"));
-        is_git && words.iter().any(|word| word == "push")
+/// Whether the command hands work over: a push that sends something.
+fn delivers(command: &str, programs: &[Vec<String>]) -> bool {
+    let is_other = |words: &Vec<String>| {
+        let sends_nothing = |word: &String| matches!(&**word, "--help" | "-h" | "--delete" | "-d");
+        name(words) == "git" && words.iter().any(sends_nothing)
     };
     command.contains("push")
-        && command.len() <= LONGEST_COMMAND
-        && guard::programs(command).iter().any(is_push)
+        && !programs.is_empty()
+        && !programs.iter().any(is_other)
+        && !guard::pushed_from(command, Path::new("")).is_empty()
+}
+
+/// A push behind a pipe ends well although the other side refused it.
+fn is_refused(text: &str) -> bool {
+    ["rejected]", "failed to push"]
+        .iter()
+        .any(|words| text.contains(words))
 }
 
 /// Words that open a message against the last work. In a labelled sample 4 of 5 hits were one.
@@ -404,13 +457,21 @@ const AGAINST: [&str; 15] = [
 ];
 
 /// Friendly words that open the same way.
-const FRIENDLY: [&str; 6] = [
+const FRIENDLY: [&str; 14] = [
     "no problem",
     "no worries",
     "no thanks",
     "no need",
     "not bad",
     "why not",
+    "no rush",
+    "no idea",
+    "no that's all",
+    "no that's fine",
+    "not yet",
+    "not sure",
+    "don't worry",
+    "still good",
 ];
 
 fn is_against(message: &str) -> bool {
@@ -421,11 +482,13 @@ fn is_against(message: &str) -> bool {
         let rest = start.strip_prefix(word);
         rest.is_some_and(|rest| !rest.starts_with(is_part))
     };
+    let plain = start.replace([',', '\''], "");
+    let is_friendly = |words: &str| plain.starts_with(&words.replace('\'', ""));
     // A bare `no` answers a question.
     let is_bare = start.trim_end_matches(|c| !is_part(c)) == "no";
     message.chars().count() <= LONGEST_WORD
         && !is_bare
-        && !FRIENDLY.iter().any(|words| opens(words))
+        && !FRIENDLY.iter().any(|words| is_friendly(words))
         && AGAINST
             .iter()
             .any(|word| opens(word) || opens(&word.replace('\'', "")))
@@ -465,12 +528,11 @@ impl Call {
                 delivers: false,
             },
             (_, Some(command)) => {
-                let first = first_program(command);
-                let first = first.as_ref().and_then(|words| words.first());
+                let programs = programs(command);
                 Kind {
-                    program: program(command).map(|name| digest(&[&name])),
-                    is_own: first.is_some_and(|name| name.ends_with("hard-eng")),
-                    delivers: delivers(command),
+                    program: program(&programs).map(|name| digest(&[&name])),
+                    is_own: programs.iter().any(|words| is_own(words)),
+                    delivers: delivers(command, &programs),
                 }
             }
         })
@@ -571,9 +633,10 @@ impl Seen {
                 };
                 self.calls.insert(id, call);
             }
-            Event::Done { id } => {
+            Event::Done { id, text } => {
                 let call = self.calls.remove(&digest(&[&id]));
-                self.is_delivered |= call.is_some_and(|call| call.kind().delivers);
+                let delivers = call.is_some_and(|call| call.kind().delivers);
+                self.is_delivered |= delivers && !is_refused(&text);
             }
             Event::Failed { id, text } => {
                 if let Some(call) = self.calls.remove(&digest(&[&id])) {
@@ -705,11 +768,19 @@ enum Repeat<'a> {
 
 impl Repeat<'_> {
     /// None when no record has the words any more.
-    fn line(&self, rows: Rows) -> Option<String> {
+    /// The words of another thread can hold what this one must not see, so a line for one thread has only its own.
+    fn line(&self, rows: Rows, origin: Option<&str>) -> Option<String> {
         Some(match self {
             Repeat::Across { threads, all } => {
-                let words = all.iter().find_map(|one| one.words(rows))?;
-                format!("- in {threads} threads, the last time: {words}")
+                let is_shown = |one: &&One| origin.is_none_or(|origin| one.seen.origin() == origin);
+                let mut shown = all.iter().filter(is_shown);
+                let words = shown.find_map(|one| one.words(rows))?;
+                let place = if origin.is_some() {
+                    "in this one"
+                } else {
+                    "the last time"
+                };
+                format!("- in {threads} threads, {place}: {words}")
             }
             Repeat::Within(one) => {
                 format!(
@@ -810,7 +881,7 @@ fn repeats<'a>(all: &[&'a Seen]) -> Vec<Repeat<'a>> {
 
 pub(crate) fn told(all: &[&Seen], rows: Rows) -> Vec<String> {
     let lines = repeats(all);
-    let lines = lines.iter().filter_map(|repeat| repeat.line(rows));
+    let lines = lines.iter().filter_map(|repeat| repeat.line(rows, None));
     lines.take(MOST_TOLD).collect()
 }
 
@@ -824,7 +895,7 @@ pub(crate) fn untold(
     let lines = repeats(all);
     let lines = lines.iter().filter_map(|repeat| {
         let name = repeat.name(of.origin()).filter(|name| !is_told(name))?;
-        Some((name, repeat.line(rows)?))
+        Some((name, repeat.line(rows, Some(of.origin()))?))
     });
     lines.take(MOST_AT_ONCE).collect()
 }

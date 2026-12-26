@@ -187,9 +187,11 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         } => {
             let (has_helper, transcript) = (*has_helper, transcript.clone());
             let progress = Progress::default();
+            let blocks = Slot::block(&event.session);
             let reply = turn_end(event, has_helper, check, &progress);
             if let (Some(record), Some(root)) = (transcript, progress.root()) {
-                let may_tell = reply.is_none() && !has_helper;
+                // A turn end that is silent on what it told before keeps that open.
+                let may_tell = reply.is_none() && !has_helper && blocks.read().is_none();
                 if let Some(lines) = look_back_store::turn_end(&record, &root, may_tell) {
                     return Some(Reply::Block(came_back(&lines)));
                 }
