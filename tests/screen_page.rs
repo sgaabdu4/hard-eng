@@ -515,7 +515,7 @@ fn the_page_script_gets_the_address_of_each_element() {
     let small = "Target has insufficient size (4px by 4px";
     let audit = report(&[rule("target-size", &[("a[href=\"/x\"]", small)])], &[]);
     let script = Audit::read(&audit).map(|audit| audit.script());
-    assert!(script.is_ok_and(|text| text.ends_with("([[\"a[href=\\\"/x\\\"]\"]])\n")));
+    assert!(script.is_ok_and(|text| text.ends_with("([[\"a[href=\\\"/x\\\"]\"]]);\n")));
 }
 
 #[test]

@@ -88,8 +88,8 @@ fn a_fault_that_is_in_the_project_already_is_told_and_counted() -> Fine {
     Ok(())
 }
 
-const ONE_LINE: &str = "export const Card = ({ on }: { on: boolean }) => <p className={on ? \"p-4 flex\" : \"p-2 flex\"}>a</p>;\n";
-const SPLIT: &str = "export const Card = ({ on }: { on: boolean }) => (\n  <p\n    className={\n      on\n        ? \"p-4 flex\"\n        : \"p-2 flex\"\n    }\n  >\n    a\n  </p>\n);\n";
+const ONE_LINE: &str = "export const Card = ({ on }: { on: boolean }) => <p className={on ? \"p-4 font-bold\" : \"p-2 font-thin\"}>a</p>;\n";
+const SPLIT: &str = "export const Card = ({ on }: { on: boolean }) => (\n  <p\n    className={\n      on\n        ? \"p-4 font-bold\"\n        : \"p-2 font-thin\"\n    }\n  >\n    a\n  </p>\n);\n";
 
 #[test]
 fn a_line_that_is_split_or_joined_changes_no_count() -> Fine {
