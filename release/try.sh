@@ -57,3 +57,29 @@ step "verify of a failing test" 1 "each item counts one time" "$program" verify 
 test_of 2
 step "check of the tested change" 0 "0 failed" "$program" check --base HEAD
 step "verify of the tested change" 0 "0 failed, 0 owed" "$program" verify --base HEAD
+
+# On a Mac an app and the test browser start cut off from the internet, and reach this machine all the same.
+if [ "$(uname)" = Darwin ]; then
+    mkdir "$work/page"
+    cd "$work/page"
+    git init -q -b main
+    git config user.name fixture
+    git config user.email fixture@example.invalid
+    git config commit.gpgsign false
+    printf '{ "name": "page", "private": true }\n' >package.json
+    cat >server.ts <<'END'
+const call = (address: string) => fetch(address, { signal: AbortSignal.timeout(5000) }).then(() => "open", () => "shut");
+const own = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("own") });
+const said = `outside ${await call("http://1.1.1.1/")}, name ${await call("https://example.com/")}, own ${await call(own.url.href)}`;
+const page = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width"><link rel="icon" href="data:,"><title>Trial</title></head><body><main><h1>Trial</h1><p>${said}</p></main></body></html>`;
+Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch: () => new Response(page, { headers: { "content-type": "text/html" } }) });
+END
+    "$("$program" tools path bun)" install
+    git add -A
+    git commit -qm base
+    echo "// a change" >>server.ts
+    git commit -qam change
+    step "an app on a Mac" 0 "outside shut, name shut, own open" "$program" apps --base HEAD~1 --start server.ts -- curl --silent '{head-url}'
+    step "the test browser on a Mac" 0 "screen: " "$program" screen --from HEAD~1 --start server.ts --route /
+    cat "$work/said"
+fi

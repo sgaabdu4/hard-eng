@@ -44,6 +44,7 @@ mod code;
 mod conflict_markers;
 pub mod covered;
 pub mod criteria;
+mod cut_off;
 mod dart_added;
 pub mod dart_cover;
 pub mod dart_decimate;
