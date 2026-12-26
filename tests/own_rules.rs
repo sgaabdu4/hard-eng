@@ -293,9 +293,9 @@ fn a_text_for_screen_readers_and_a_page_that_waits_with_its_content_are_free() -
     let body = "export const View = ({ rows, saved }) => (
   <main>
     <p className=\"sr-only\" role=\"status\">{saved}</p>
-    <p className=\"sr-only p-4\">{saved}</p>
-    <p className=\"sr-only\" style={{ width: 1 }}>{saved}</p>
-    <Card className=\"sr-only\" innerClassName=\"p-4\">{saved}</Card>
+    <p className=\"sr-only bg-card\">{saved}</p>
+    <p className=\"sr-only\" style={{ color: ink }}>{saved}</p>
+    <Card className=\"sr-only\" innerClassName=\"bg-card\">{saved}</Card>
     <Suspense fallback={<Rows rows={rows} filters={emptyFilters} />}><Browser rows={rows} /></Suspense>
     <Suspense fallback={null}><Browser rows={rows} /></Suspense>
     <Suspense fallback={<Dot size={rows} />}><Browser rows={rows} /></Suspense>
@@ -323,7 +323,7 @@ fn a_text_for_screen_readers_and_a_page_that_waits_with_its_content_are_free() -
     let mut wanted: Vec<String> = [8, 9, 10, 11, 12, 18, 19, 20]
         .map(|line| at(path, line, "ui-loading-states"))
         .into();
-    wanted.extend([4, 5, 6, 25].map(|line| at(path, line, "ui-screen-styling")));
+    wanted.extend([4, 5, 6].map(|line| at(path, line, "ui-screen-styling")));
     wanted.sort();
     let ran = check(&repo)?;
     let mut found: Vec<String> = ran

@@ -423,10 +423,18 @@ fn text_under_eleven_pixels_is_new() -> Fine {
     let least = card("11px", "sent on Monday");
     let hidden = card("10px", "<span style='display:none'>sent on Monday</span>");
     let dot = card("8px", "\u{2022}");
-    let meant = one_page(&[&least, &hidden, &dot]);
+    let initials = card("10px", "<span aria-hidden=true>RS</span>");
+    let code = card("10px", "<span>RS</span>");
+    let unheard = card("10px", "<span aria-hidden=true>sent on Monday</span>");
+    let meant = one_page(&[&least, &hidden, &dot, &initials]);
     judge(
         "less than the least size",
-        &[("/tiny", &tiny), ("/shrunk", shrunk)],
+        &[
+            ("/tiny", &tiny),
+            ("/shrunk", shrunk),
+            ("/code", &code),
+            ("/unheard", &unheard),
+        ],
         &[("/meant", &meant)],
     )
 }
@@ -456,8 +464,11 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
     let choice = bar(&format!(
         "<button style='{drawn};width:300px;text-align:left'>Send it to me by post, and tell me by mail on the day it leaves the house</button>"
     ));
+    let row = bar(&format!(
+        "<button aria-pressed=false style='{drawn};width:150px;text-align:left'>Blood sugar or blood fat</button>"
+    ));
     let plain = bar("<a href=/x style='width:100px'>Read more about the order</a>");
-    let meant = one_page(&[&wide, &icon, &parts, &choice, &plain]);
+    let meant = one_page(&[&wide, &icon, &parts, &choice, &row, &plain]);
     judge(
         "a button whose words break into 2 lines",
         &[("/narrow", &narrow), ("/link", &link)],

@@ -5,6 +5,7 @@ use tree_sitter::Node;
 mod claims;
 mod clock;
 mod patterns;
+mod placing;
 mod screens;
 mod waits;
 mod writes;

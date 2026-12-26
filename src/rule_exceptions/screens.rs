@@ -1,4 +1,4 @@
-use super::each;
+use super::{each, placing};
 use crate::code::{Code, ancestors, below, children, field, taker};
 use tree_sitter::Node;
 
@@ -15,27 +15,45 @@ const WAITING: [&str; 7] = [
 /// Calls that join class names.
 const JOINS: [&str; 4] = ["cn", "clsx", "classNames", "twMerge"];
 
-/// The only styling on the line is `className="sr-only"`: a text for screen readers has no look.
+/// The styling on the line has no look: it only places parts, or it stands on a text for screen readers.
 pub(super) fn are_unseen(code: Code<'_>, row: usize) -> bool {
     let nodes = code.on_row(row);
+    let is_style =
+        |node: &Node<'_>| node.kind().contains("identifier") && code.said(*node) == "style";
+    let styles: Vec<_> = nodes.iter().copied().filter(is_style).collect();
+    let in_style = |text: Node<'_>| {
+        ancestors(text).any(|outer| styles.iter().any(|style| style.parent() == Some(outer)))
+    };
     let texts: Vec<_> = nodes
         .iter()
         .copied()
         .filter(|node| matches!(node.kind(), "string" | "template_string"))
+        .filter(|text| !in_style(*text))
         .collect();
-    let has_class = texts.iter().any(|text| is_unseen(code, *text));
-    let is_styled = nodes
-        .iter()
-        .any(|node| node.kind() == "import_statement" || code.said(*node) == "style");
-    has_class && !is_styled && each(&texts, |text| is_unseen(code, text) || is_plain(code, text))
+    let has_class = texts.iter().any(|text| !is_plain(code, *text));
+    let is_import = nodes.iter().any(|node| node.kind() == "import_statement");
+    (has_class || !styles.is_empty())
+        && !is_import
+        && styles
+            .iter()
+            .all(|style| placing::is_placing_style(code, *style))
+        && texts
+            .iter()
+            .all(|text| is_plain(code, *text) || is_placing(code, *text))
 }
 
-fn is_unseen<'t>(code: Code<'t>, text: Node<'t>) -> bool {
-    attribute(code, text) == Some("className")
-        && code.said(text).trim_matches(['"', '\'']).trim() == "sr-only"
+/// The words of a class list, without the texts that a template takes in. These stand as texts of their own.
+fn is_placing(code: Code<'_>, text: Node<'_>) -> bool {
+    let words: Vec<_> = children(text)
+        .into_iter()
+        .filter(|part| part.kind() != "template_substitution")
+        .map(|part| code.said(part))
+        .collect();
+    placing::only_place(&words.join(" "))
 }
 
-/// A text of another attribute, or of a call such as `t("saved")` that joins no class names.
+/// A text of another attribute, of a call such as `t("saved")` that joins no class names, or the choice of a look that a
+/// shared part gives, such as `buttonClass("primary")`.
 fn is_plain<'t>(code: Code<'t>, text: Node<'t>) -> bool {
     let is_class = ancestors(text)
         .find(|outer| outer.kind() == "jsx_attribute")
@@ -44,7 +62,11 @@ fn is_plain<'t>(code: Code<'t>, text: Node<'t>) -> bool {
     let is_told = taker(text)
         .and_then(|call| field(call, "function"))
         .is_some_and(|called| !JOINS.contains(&code.said(called)));
-    !is_class && (is_told || attribute(code, text).is_some())
+    let word = code.said(text).trim_matches(['"', '\'']);
+    match is_class {
+        true => is_told && placing::is_choice(word),
+        false => is_told || attribute(code, text).is_some(),
+    }
 }
 
 /// The name of the attribute of which `value` is the whole value.

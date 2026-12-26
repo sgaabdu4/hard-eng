@@ -29,14 +29,14 @@ fn a_screen_is_judged_by_each_rule_for_screens_and_a_shared_part_may_hold_the_st
         &repo,
         PAGE,
         page(
-            "  if (isLoading) return <Spinner />;\n  return (\n    <main>\n      <button type=\"button\" />\n      <details />\n      <p className=\"flex p-4\" />\n      <p title=\"#a1b2c3\" color=\"#a1b2c3\" />\n    </main>\n  );",
+            "  if (isLoading) return <Spinner />;\n  return (\n    <main>\n      <button type=\"button\" />\n      <details />\n      <p className=\"flex bg-card\" />\n      <p title=\"#a1b2c3\" color=\"#a1b2c3\" />\n    </main>\n  );",
         ),
     )?;
     let native = "app/lib/features/home/home_screen.dart";
     put(
         &repo,
         native,
-        "import 'package:flutter/widgets.dart';\n\nfinal box = Padding(\n  padding: EdgeInsets.all(8),\n);\n",
+        "import 'package:flutter/widgets.dart';\n\nfinal box = DecoratedBox(\n  decoration: BoxDecoration(),\n  padding: EdgeInsets.all(8),\n);\n",
     )?;
     put(
         &repo,
@@ -55,8 +55,8 @@ fn a_screen_is_judged_by_each_rule_for_screens_and_a_shared_part_may_hold_the_st
         at(PAGE, 6, "ui-disclosure-part"),
         at(PAGE, 7, "ui-screen-styling"),
         at(PAGE, 8, "ui-typed-values"),
-        at(native, 3, "ui-screen-styling"),
         at(native, 4, "ui-screen-styling"),
+        at(native, 5, "ui-screen-styling"),
     ];
     assert_own(&repo, &wanted, false)
 }
@@ -152,7 +152,7 @@ fn a_class_list_beside_a_value_is_read_and_a_text_with_one_such_word_is_not() ->
     put(
         &repo,
         PAGE,
-        "export function Home({ mark, best }: { mark: number; best: number }) {\n  const root = `overflow-hidden rounded-2xl ${mark}`.trim();\n  const note = `fixed ${mark}`;\n  const key = `flex-${mark}`;\n  return (\n    <main id={root} title={note + key}>\n      <Star\n        className={`size-5 ${mark <= best\n          ? \"on\"\n          : \"off\"}`}\n      />\n      <Star title={`block ${mark < 2 ? \"one\" : \"two\"}`} />\n    </main>\n  );\n}\n",
+        "export function Home({ mark, best }: { mark: number; best: number }) {\n  const root = `overflow-hidden rounded-2xl ${mark}`.trim();\n  const note = `fixed ${mark}`;\n  const key = `flex-${mark}`;\n  return (\n    <main id={root} title={note + key}>\n      <Star\n        className={`size-5 rounded-full ${mark <= best\n          ? \"on\"\n          : \"off\"}`}\n      />\n      <Star title={`block ${mark < 2 ? \"one\" : \"two\"}`} />\n    </main>\n  );\n}\n",
     )?;
     let wanted = [
         at(PAGE, 2, "ui-screen-styling"),
@@ -404,5 +404,211 @@ fn a_folder_is_shared_by_its_name_and_the_one_above_it_and_a_swift_screen_is_jud
         at(own, 1, "ui-base-elements-in-library"),
         at(screen, 1, "ui-base-elements-in-library"),
     ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_screen_may_place_its_parts_and_not_give_them_a_look() -> Fine {
+    let mut repo = ready("ui-placing")?;
+    put(
+        &repo,
+        "packages/app/src/app.css",
+        "@import \"./tokens.css\";\n",
+    )?;
+    put(
+        &repo,
+        "packages/app/src/tokens.css",
+        ":root {\n  --ink: 1;\n}\n",
+    )?;
+    put(
+        &repo,
+        "packages/app/src/routes/hero.css",
+        ".hero {\n  top: 0;\n}\n",
+    )?;
+    commit(&mut repo)?;
+    let lines = [
+        ("import \"../app.css\";", true),
+        ("import \"./hero.css\";", false),
+        ("import sheet from \"../app.css\";", false),
+        ("const FILL = { width: \"100%\", height: \"100%\" };", true),
+        ("const NOTE = { margin: 0, color: \"var(--ink)\" };", true),
+        ("const TONE = \"var(--ink)\";", true),
+        ("const tick = (at: number) => ({ left: `${at}%` });", true),
+        (
+            "const mark = (at: number) => ({ left: `${at}%`, fontSize: `${at}px` });",
+            true,
+        ),
+        ("export const Home = ({ at, wide }: Props) => (", true),
+        ("  <main>", true),
+        ("    <p className=\"contents\" />", true),
+        (
+            "    <p className={`contents [&_b]:min-h-11 ${wide ? \"\" : \"[&_nav]:invisible\"}`} />",
+            true,
+        ),
+        (
+            "    <p className={`grid gap-x-4 @lg:gap-x-6 ${wide ? \"grid-cols-2\" : \"grid-cols-[repeat(2,1fr)]\"}`} />",
+            true,
+        ),
+        (
+            "    <p className={cn(\"flex -mt-2 md:hidden\", wide && \"!w-full text-center\")} />",
+            true,
+        ),
+        (
+            "    <p className={`${look(\"primary\", \"md\")} w-full`} />",
+            true,
+        ),
+        (
+            "    <p style={{ width: `${at}%`, marginTop: \"var(--gap)\" }} />",
+            true,
+        ),
+        ("    <p style={FILL} />", true),
+        ("    <p style={wide ? FILL : undefined} />", true),
+        ("    <p style={{ ...FILL, zIndex: at }} />", true),
+        ("    <p style={tick(at)} />", true),
+        ("    <p style={{ \"--at\": at }} />", true),
+        ("    <p className=\"flex bg-card\" />", false),
+        ("    <p className=\"flex text-lg\" />", false),
+        ("    <p className=\"grid hover:rounded-md\" />", false),
+        ("    <p className=\"p-4 border-t\" />", false),
+        ("    <p className=\"p-4 shadow\" />", false),
+        ("    <p className=\"flex font-bold\" />", false),
+        ("    <p className=\"uppercase\" />", false),
+        ("    <p className=\"flex [&_b]:bg-card\" />", false),
+        ("    <p className=\"flex [color:var(--ink)]\" />", false),
+        (
+            "    <p className={`flex ${wide ? \"p-2\" : \"bg-card\"}`} />",
+            false,
+        ),
+        (
+            "    <p className={cn(\"flex\", wide && \"text-muted flex\")} />",
+            false,
+        ),
+        (
+            "    <p className={`${look(\"uppercase\")} w-full`} />",
+            false,
+        ),
+        ("    <p className={`${look(\"bg-card\")} w-full`} />", false),
+        (
+            "    <p className=\"flex\" style={{ color: TONE }} />",
+            false,
+        ),
+        ("    <p style={{ width: at, background: TONE }} />", false),
+        ("    <p style={NOTE} />", false),
+        ("    <p style={{ ...NOTE, width: at }} />", false),
+        ("    <p style={wide ? FILL : NOTE} />", false),
+        ("    <p style={mark(at)} />", false),
+        ("    <p style={{ \"--tone\": TONE }} />", false),
+        ("    <p style={given} />", false),
+        ("  </main>", true),
+        (");", true),
+    ];
+    let body: Vec<&str> = lines.iter().map(|(line, _)| *line).collect();
+    put(&repo, PAGE, body.join("\n") + "\n")?;
+    let native = "app/lib/features/home/home_screen.dart";
+    put(
+        &repo,
+        native,
+        "import 'package:flutter/widgets.dart';\n\nfinal box = Padding(\n  padding: EdgeInsets.all(Space.md),\n);\nfinal raw = EdgeInsets.symmetric(\n  horizontal: 13,\n);\nfinal none = EdgeInsets.all(0);\nfinal look = BoxDecoration(borderRadius: BorderRadius.zero);\nfinal text = TextStyle();\n",
+    )?;
+    let swift = "ios/Home/HomeView.swift";
+    put(
+        &repo,
+        swift,
+        "import SwiftUI\n\nstruct HomeView: View {\n  var body: some View {\n    Text(\"a\")\n      .padding(.top, Space.md)\n      .padding(12)\n      .shadow(radius: Space.md)\n  }\n}\n",
+    )?;
+    let mut wanted: Vec<String> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, is_free))| !is_free)
+        .map(|(row, _)| at(PAGE, row + 1, "ui-screen-styling"))
+        .collect();
+    wanted.extend([6, 10, 11].map(|line| at(native, line, "ui-screen-styling")));
+    wanted.extend([7, 8].map(|line| at(swift, line, "ui-screen-styling")));
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn the_parts_of_a_pdf_and_of_a_drawn_picture_may_hold_their_look_and_a_page_beside_them_may_not()
+-> Fine {
+    let mut repo = ready("ui-drawn")?;
+    put(
+        &repo,
+        "packages/app/src/app.css",
+        "@theme {\n  --color-brand: #334455;\n}\n",
+    )?;
+    let theme = "packages/app/src/pdf/theme.ts";
+    put(
+        &repo,
+        theme,
+        "export type Pdf = typeof import(\"@react-pdf/renderer\");\nexport const styles = { padding: 12, color: \"#a1b2c3\" };\n",
+    )?;
+    put(
+        &repo,
+        "packages/app/src/app/card/route.tsx",
+        "import { ImageResponse } from \"next/og\";\nimport { Card, Both } from \"../../cards\";\nexport const GET = () => new ImageResponse(<Card />);\nexport const PUT = () => new ImageResponse(<Both />);\n",
+    )?;
+    put(
+        &repo,
+        "packages/app/src/routes/Shop.tsx",
+        "export const Shop = () => <Both />;\n",
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        "packages/app/src/pdf/Header.tsx",
+        "import type { Pdf } from \"./theme\";\nexport const Header = ({ pdf }: { pdf: Pdf }) => (\n  <pdf.View style={{ padding: 12, color: \"#a1b2c3\" }} />\n);\n",
+    )?;
+    put(
+        &repo,
+        "packages/app/src/pdf/bill.tsx",
+        "export async function bill() {\n  const { Page, View } = await import(\"@react-pdf/renderer\");\n  return <Page style={{ padding: 12 }}><View style={{ color: \"#a1b2c3\" }} /></Page>;\n}\n",
+    )?;
+    let download = "packages/app/src/routes/Download.tsx";
+    put(
+        &repo,
+        download,
+        "import type { Pdf } from \"../pdf/theme\";\nexport const Download = ({ pdf }: { pdf: Pdf }) => (\n  <Panel style={{ color: \"#a1b2c3\" }} />\n);\n",
+    )?;
+    let mixed = "packages/app/src/routes/Mixed.tsx";
+    put(
+        &repo,
+        mixed,
+        "import type { Pdf } from \"../pdf/theme\";\nexport const Mixed = ({ pdf }: { pdf: Pdf }) => (\n  <div style={{ color: \"#a1b2c3\" }}><pdf.View /></div>\n);\n",
+    )?;
+    let card = "packages/app/src/cards/Card.tsx";
+    put(
+        &repo,
+        card,
+        "export const Card = () => (\n  <div style={{ padding: 24, color: \"#334455\" }}>\n    <p style={{ color: \"#a1b2c3\" }} />\n  </div>\n);\n",
+    )?;
+    let both = "packages/app/src/cards/Both.tsx";
+    put(
+        &repo,
+        both,
+        "export const Both = () => (\n  <div style={{ padding: 24, color: \"red\" }} />\n);\n",
+    )?;
+    let mut wanted = vec![at(card, 3, "ui-typed-values")];
+    for (file, line) in [(download, 3), (mixed, 3), (both, 2)] {
+        wanted.push(at(file, line, "ui-screen-styling"));
+        wanted.push(at(file, line, "ui-typed-values"));
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_loading_part_that_the_design_names_is_free_and_another_spinner_is_not() -> Fine {
+    let mut repo = ready("ui-agreed")?;
+    put(
+        &repo,
+        "DESIGN.md",
+        "# Design\n\nWhole screens show a centred `SpinnerStatus`. A choice is a `Panel`.\n",
+    )?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        PAGE,
+        "const LABELS = { rows: \"Loading rows\" };\nconst ROWS = [<Skeleton />];\nconst Rows = () => <List rows={ROWS} />;\nexport function Home({ isLoading, data }: Props) {\n  if (isLoading) return <SpinnerStatus>Loading rows</SpinnerStatus>;\n  if (isLoading) return <Rows />;\n  if (isLoading) return <Spinner />;\n  if (isLoading) return <Panel>Loading rows</Panel>;\n  return (\n    <main title={LABELS.rows}>\n      {isLoading ? \"Loading rows\" : <List />}\n      <Screen label=\"Loading rows\" />\n      <p>Loading rows…</p>\n    </main>\n  );\n}\n",
+    )?;
+    let wanted = [7, 8, 11, 13].map(|line| at(PAGE, line, "ui-loading-states"));
     assert_own(&repo, &wanted, false)
 }
