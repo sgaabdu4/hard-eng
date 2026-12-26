@@ -32,49 +32,75 @@ fn load(file: &Path) -> Option<Seen> {
     (size <= LARGEST).then(|| serde_json::from_slice(&bytes).ok())?
 }
 
-/// The new rows of a record, counted, for `keep`.
-pub(crate) struct Look {
-    seen: Seen,
-    file: PathBuf,
-    is_new: bool,
+/// Counts what is new in the record of a thread. When its work was handed over and `may_tell` holds, gives the lines on what repeated.
+/// A record that cannot be read is no fault of the turn.
+pub(crate) fn turn_end(record: &Path, root: &Path, may_tell: bool) -> Option<Vec<String>> {
+    let (rows, size) = opened(record)?;
+    let name = record.to_str()?;
+    let project = project(root)?;
+    let folder = folder()?;
+    let start = sha256_hex(name.as_bytes());
+    let file = folder.join(format!("{start}-{project}.json"));
+    // A record that is shorter now was written anew.
+    let is_whole = |seen: &Seen| seen.is_of(name) && seen.place <= size;
+    let kept = load(&file).filter(is_whole);
+    if kept.is_none() {
+        remove_old(&folder);
+    }
+    // A thread can go from one project to another, and each one counts its own part.
+    let others = files(&folder).filter(|other| {
+        let name = other.file_name().and_then(|name| name.to_str());
+        *other != file && name.is_some_and(|name| name.starts_with(&start))
+    });
+    let others = others.filter_map(|other| load(&other)).filter(is_whole);
+    let place = others.map(|other| other.place).max().unwrap_or(0);
+    let mut seen = kept.unwrap_or_else(|| Seen::new(&project, name, place));
+    seen.place = seen.place.max(place);
+    let before = (seen.place, seen.is_delivered);
+    read(&mut seen, rows)?;
+    let lines = (may_tell && seen.is_delivered)
+        .then(|| untold(&mut seen, &folder))
+        .flatten();
+    if before != (seen.place, seen.is_delivered) {
+        seen.at = now();
+        Store::save_stats(&file, &serde_json::to_vec(&seen).ok()?).ok()?;
+    }
+    lines
 }
 
-/// None when nothing is new. A record that cannot be read is no fault of the turn.
-pub(crate) fn look(record: &Path) -> Option<Look> {
-    let (mut rows, size) = opened(record)?;
-    let name = record.to_str()?;
-    let file = folder()?.join(format!("{}.json", sha256_hex(name.as_bytes())));
-    // A record that is shorter now was written anew.
-    let kept = load(&file).filter(|seen| seen.is_of(name) && seen.place <= size);
-    let is_new = kept.is_none();
-    let mut seen = kept.unwrap_or_else(|| Seen::new("", name));
-    if seen.place == size {
-        return None;
-    }
+fn read(seen: &mut Seen, mut rows: File) -> Option<()> {
     rows.seek(SeekFrom::Start(seen.place)).ok()?;
     let mut bytes = Vec::new();
     rows.take(PIECE).read_to_end(&mut bytes).ok()?;
-    let whole = bytes.iter().rposition(|byte| *byte == b'\n');
-    match whole {
+    match bytes.iter().rposition(|byte| *byte == b'\n') {
         Some(end) => seen.read(bytes.get(..=end)?),
         // A row that is longer than a piece holds no command.
         None if bytes.len() as u64 == PIECE => seen.place += PIECE,
-        None => return None,
+        None => {}
     }
-    Some(Look { seen, file, is_new })
+    Some(())
 }
 
-impl Look {
-    /// The project is asked after the check, which knows it already, so this starts no Git.
-    pub(crate) fn keep(mut self, root: &Path) -> Option<()> {
-        if self.is_new {
-            self.seen.project = project(root)?;
-            remove_old(self.file.parent()?);
-        }
-        self.seen.at = now();
-        let bytes = serde_json::to_vec(&self.seen).ok()?;
-        Store::save_stats(&self.file, &bytes).ok()
+/// Each repeat is told one time in a project, and stored as told before it is said.
+fn untold(seen: &mut Seen, folder: &Path) -> Option<Vec<String>> {
+    seen.is_delivered = false;
+    let file = folder.join(format!("{}.told", seen.project));
+    let mut told = fs::read_to_string(&file).unwrap_or_default();
+    let mut all = of_project(folder, &seen.project);
+    all.retain(|other| other.record != seen.record);
+    let is_told = |name: &str| told.lines().any(|line| line == name);
+    let this = std::slice::from_ref(seen);
+    let all: Vec<&Seen> = all.iter().chain(this).collect();
+    let found = look_back::untold(&all, seen, &is_told, &row);
+    if found.is_empty() {
+        return None;
     }
+    for (name, _) in &found {
+        told.push_str(name);
+        told.push('\n');
+    }
+    Store::save_stats(&file, told.as_bytes()).ok()?;
+    Some(found.into_iter().map(|(_, line)| line).collect())
 }
 
 /// One name for all worktrees of a repository.
@@ -100,20 +126,24 @@ fn remove_old(folder: &Path) {
     }
 }
 
-/// What repeated in the threads of the project of `root`.
-pub(crate) fn told(root: &Path) -> Vec<String> {
-    let all = || {
-        let project = project(root)?;
-        let kept = files(&folder()?).filter(|file| !is_old(file));
-        let kept = kept.filter_map(|file| load(&file));
-        Some(kept.filter(|seen| seen.project == project).collect())
-    };
-    let all: Vec<Seen> = all().unwrap_or_default();
-    look_back::told(&all, &|seen, place| row(Path::new(&seen.record), place))
+fn of_project(folder: &Path, project: &str) -> Vec<Seen> {
+    let end = format!("-{project}.json");
+    let of_it = files(folder).filter(|file| {
+        let name = file.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| name.ends_with(&end)) && !is_old(file)
+    });
+    of_it.filter_map(|file| load(&file)).collect()
 }
 
-fn row(record: &Path, place: u64) -> Option<Vec<u8>> {
-    let (mut rows, _) = opened(record)?;
+/// What repeated in the threads of the project of `root`.
+pub(crate) fn told(root: &Path) -> Vec<String> {
+    let all = || Some(of_project(&folder()?, &project(root)?));
+    let all = all().unwrap_or_default();
+    look_back::told(&all.iter().collect::<Vec<_>>(), &row)
+}
+
+fn row(seen: &Seen, place: u64) -> Option<Vec<u8>> {
+    let (mut rows, _) = opened(Path::new(&seen.record))?;
     rows.seek(SeekFrom::Start(place)).ok()?;
     let mut line = Vec::new();
     let mut rows = BufReader::new(rows.take(PIECE));
