@@ -14,6 +14,13 @@ fi
 # This file mostly waits for a browser, so it runs beside the others.
 waits=screen_browser
 keep=
+# These hold the program to a time. The parts of GitHub start a program that builds fast, so a part of its own runs these with an optimized one.
+timed='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size
+check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
+guard::many_values_do_not_slow_the_guard'
+# The parts use a small build of the browser. That part looks at every kind of page fault, and at sound pages, once more in the whole one.
+whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
+screen_browser::a_planted_fault_of_each_kind_is_a_new_finding'
 
 # Reads each file as one line, because an attribute can stand on several.
 switch_offs='
@@ -98,11 +105,12 @@ guarded() {
     export HARD_ENG_TEST_SCRATCH="$scratch"
     guard=$(mktemp -d)
     other=
-    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
+    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; rm -rf -- "$guard" "$guard.beside" "$guard.digests" 2>/dev/null || :' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
     export HARD_ENG_TEST_GUARD="$guard"
+    export HARD_ENG_TEST_DIGESTS="$guard.digests"
     export XDG_DATA_HOME="$guard"
     status=0
     "$@" || status=$?
@@ -161,13 +169,28 @@ run_named() {
     return "$ended"
 }
 
-tests() {
-    listed=$("$3/all" --list --format terse) || exit 1
+listed() {
+    listed=$("$1/all" --list --format terse) || exit 1
     names=$(printf '%s\n' "$listed" | sed -n 's/: test$//p')
     if [ -z "$names" ]; then
         echo "gate: no test is listed. At least one real test must run." >&2
         exit 1
     fi
+}
+
+timed() {
+    listed "$1"
+    wanted=$(printf '%s\n' "$timed" "$whole_browser")
+    names=$(printf '%s\n' "$names" | grep -Fx "$wanted" || true)
+    if [ "$names" != "$wanted" ]; then
+        echo "gate: a test that gate.sh names in \`timed\` or \`whole_browser\` is gone." >&2
+        exit 1
+    fi
+    guarded run_named "$1/all"
+}
+
+tests() {
+    listed "$3"
     files=$(printf '%s\n' "$names" | sed 's/::.*//' | LC_ALL=C sort -u)
     mine=$(files_of_part "$1" "$2")
     if [ -z "$mine" ]; then
@@ -177,6 +200,7 @@ tests() {
     names=$(printf '%s\n' "$names" | MINE="$mine" awk -F '::' '
         BEGIN { split(ENVIRON["MINE"], list, "\n"); for (i in list) mine[list[i]] = 1 }
         $1 in mine')
+    [ "$2" = 1 ] || names=$(printf '%s\n' "$names" | grep -Fxv "$timed")
     # GitHub throws the machine of a part away, so nothing waits there up to 30 seconds for a removal.
     keep=${GITHUB_ACTIONS:-}
     guarded run_named "$3/all"
@@ -194,6 +218,7 @@ case "$#:${1:-}:${2:-}" in
     1:lint:) lint ;;
     1:library:) library ;;
     2:build:?*) build "$2" ;;
+    2:timed:?*) timed "$2" ;;
     3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9])
         part=${2%/*}
         parts=${2#*/}
@@ -204,7 +229,7 @@ case "$#:${1:-}:${2:-}" in
         tests "$part" "$parts" "$3"
         ;;
     *)
-        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder>]" >&2
+        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | timed <folder>]" >&2
         exit 2
         ;;
 esac

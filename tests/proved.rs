@@ -479,7 +479,18 @@ fn a_job_behind_the_question_starts_also_when_nobody_asked_it() -> Tested {
     }
     behind.remove(0);
     behind.sort();
-    assert_eq!(behind, ["build", "gate", "lint", "reference", "tests"]);
+    assert_eq!(
+        behind,
+        [
+            "build",
+            "gate",
+            "lint",
+            "optimized",
+            "reference",
+            "tests",
+            "timed"
+        ]
+    );
     for job in behind {
         let condition = jobs[&job]["if"].as_str().unwrap_or_default();
         assert!(
