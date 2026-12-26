@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "Four stops of the older version that this one had lost stand again, each with a test.",
+  "scope": "The four named stops only.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "gitlab-merge-by-itself", "text": "An agent cannot set a GitLab request to merge by itself.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "a_direct_merge_is_refused" } },
+    { "id": "live-values-apart", "text": "Production values do not go into a file that local programs read.",
+      "proof": { "kind": "test", "file": "tests/live_data.rs", "test": "production_values_do_not_go_into_a_file_that_programs_read_by_themselves" } },
+    { "id": "emptied-script", "text": "A build or test script that can no longer fail is named.",
+      "proof": { "kind": "test", "file": "tests/recordings_traces.rs", "test": "a_script_that_proves_nothing_any_more_is_named" } },
+    { "id": "browser-test-left-out", "text": "A browser test that a change of the settings takes out of the run is named.",
+      "proof": { "kind": "test", "file": "tests/recordings_traces.rs", "test": "a_browser_test_that_the_settings_leave_out_is_named" } }
+  ]
+}
