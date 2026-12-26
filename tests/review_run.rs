@@ -211,6 +211,10 @@ impl Lab {
         Ok(())
     }
 
+    fn top(&self) -> &Path {
+        self.root.parent().unwrap_or(&self.root)
+    }
+
     fn stored(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
         let mut found = vec![];
         for folder in fs::read_dir(self.data.join("hard-eng/reviews"))? {
@@ -237,6 +241,49 @@ fn with_key(key: &str, json: &str) -> String {
 fn end_mark(key: &str) -> String {
     let mark = sha256_hex(format!("end of {key}").as_bytes());
     mark.chars().take(12).collect()
+}
+
+#[test]
+fn a_session_in_another_clone_reviews_with_two_files() -> Tested {
+    let lab = Lab::new("review-two-clones")?;
+    let brief = lab.review(&[])?.out;
+    let head = lab.head()?;
+    let step = format!("`git switch --detach {head}`");
+    assert!(brief.contains(&step), "{brief}");
+
+    // The other clone has only the pushed commits, a data folder of its own, and the brief as a file.
+    let folder = lab.top().join("other");
+    let from = hard_eng::git::path_text(&lab.root)?;
+    let to = hard_eng::git::path_text(&folder)?;
+    lab.git(&["clone", "-q", "-b", "main", from, to])?;
+    let other = Lab {
+        root: folder,
+        data: lab.top().join("other-data"),
+        replies: lab.replies.clone(),
+        person: lab.person.clone(),
+    };
+    other.git(&["fetch", "-q"])?;
+    other.git(&["switch", "-q", "--detach", &head])?;
+    let diff = format!("{}..{head}", lab.git(&["rev-parse", "main"])?);
+    assert!(brief.contains(&format!("{{\"diff\":\"{diff}\"")), "{brief}");
+    assert_eq!(other.git(&["diff", "--name-only", &diff])?, "a.txt");
+    let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
+    let end = end.lines().next().ok_or("no word of the end mark")?;
+    let answer = format!("{{\"diff\":\"{diff}\",\"end\":\"{end}\",\"findings\":[]}}");
+
+    // A file that arrives in part, and a checkout that moved on, record nothing.
+    let part = answer.get(..answer.len() - 2).ok_or("no part")?;
+    lab.hand_in("main", part)?.refuses("is not recorded");
+    lab.commit("a.txt", "second\n")?;
+    lab.hand_in("main", &answer)?.refuses("another diff");
+    lab.git(&["reset", "-q", "--hard", &head])?;
+    lab.review(&[])?.is_brief(1);
+
+    lab.hand_in("main", &answer)?.is(0, "clean");
+    lab.hand_in("main", &answer)?
+        .refuses("already read this HEAD");
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
 }
 
 /// The stored text with one part changed and a true digest for it.
@@ -532,12 +579,82 @@ fn a_reply_counts_only_for_the_diff_of_its_brief_and_once() -> Tested {
 }
 
 #[test]
-fn an_error_text_of_the_provider_is_shown_with_the_step_that_records_it() -> Tested {
+fn an_error_text_of_the_provider_is_named_with_its_line_and_the_step_that_records_it() -> Tested {
     let lab = Lab::new("review-error-text")?;
-    let said = lab.reply("\nClaude AI usage limit reached\nmore")?;
-    said.refuses("it is no JSON, and it starts with");
-    said.refuses("Claude AI usage limit reached");
-    said.refuses("record it with the `hard-eng blocked` command on the last line of the brief");
+    let start = lab.git(&["merge-base", "main", "HEAD"])?;
+    let step = |cause: &str| {
+        format!("blocked --base {start} --job review --cause {cause} --provider <name>`")
+    };
+    for (text, says, line, cause) in [
+        (
+            "\nClaude AI usage limit reached\nmore",
+            "has no quota left",
+            "Claude AI usage limit reached",
+            "quota",
+        ),
+        (
+            "Warning: Code Mode is not available.\nAPI Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}\n",
+            "has no quota left",
+            "API Error: 429",
+            "quota",
+        ),
+        (
+            "Warning: advisor is off\nInvalid API key. Please run /login",
+            "is not signed in",
+            "Invalid API key",
+            "sign-in",
+        ),
+        (
+            r#"{"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired"}}"#,
+            "is not signed in",
+            "authentication_error",
+            "sign-in",
+        ),
+        (
+            r#"{"type":"result","is_error":true,"result":"You've hit your weekly limit"}"#,
+            "has no quota left",
+            "weekly limit",
+            "quota",
+        ),
+        (
+            "Warning: advisor is off\nAPI Error: 400 unknown provider for model x",
+            "its line is: API Error: 400 unknown provider",
+            "API Error: 400 unknown provider",
+            "<cause>",
+        ),
+    ] {
+        let said = lab.reply(text)?;
+        said.refuses("is not recorded: it is no review");
+        said.refuses(says);
+        said.refuses(line);
+        said.refuses(&step(cause));
+        assert_eq!(said.err.lines().count(), 1, "{said:?}");
+        assert!(!said.err.contains("Warning:"), "{said:?}");
+    }
+    let long = format!("API Error: 500 {}END", "x".repeat(400));
+    let said = lab.reply(&long)?;
+    assert!(!said.err.contains("END"), "{said:?}");
+    let said = lab.reply("usage limit\u{1b}[31m reached")?;
+    assert!(!said.err.contains('\u{1b}'), "{said:?}");
+    lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn a_reply_that_only_mentions_a_quota_or_a_sign_in_is_no_error_text() -> Tested {
+    let lab = Lab::new("review-mentions")?;
+    let wrong = must_fix("a.txt").replace("\"place\"", "\"note\":\"rate limit\",\"place\"");
+    let said = lab.reply(&wrong)?;
+    said.refuses("unknown field \"note\"");
+    assert!(!said.err.contains("quota"), "{said:?}");
+    let said = lab.reply(r#"{"note":"the invalid API key case is right"}"#)?;
+    said.refuses("unknown field \"note\"");
+    assert!(!said.err.contains("is not signed in"), "{said:?}");
+    let said = lab.reply("Error handling, by the quota rule:\n{\"findings\":[]}")?;
+    said.refuses("not one JSON object");
+    assert!(!said.err.contains("no quota"), "{said:?}");
+    let finding = must_fix("a.txt").replace("\"claim\":\"", "\"claim\":\"Quota and sign-in: ");
+    lab.reply(&finding)?.is(1, "repair");
     Ok(())
 }
 

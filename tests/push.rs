@@ -2581,3 +2581,250 @@ fn a_pushed_commit_and_a_change_of_documents_need_no_result_for_a_review() -> Fi
     has(&review(&project)?, true, &["Review brief: round 1 of "]);
     Ok(())
 }
+
+fn pub_lock(names: &[&str]) -> String {
+    let hash = "a".repeat(64);
+    let packages: String = names
+        .iter()
+        .map(|name| {
+            format!(
+                "  {name}:\n    dependency: \"direct main\"\n    description:\n      name: {name}\n      sha256: {hash}\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"10.7.0\"\n"
+            )
+        })
+        .collect();
+    format!("packages:\n{packages}sdks:\n  dart: \">=3.5.0 <4.0.0\"\n")
+}
+
+#[test]
+fn a_push_that_moves_a_pubspec_lock_names_the_lock_file_of_a_mac_that_stayed() -> Fine {
+    let mut project = plain("push-native-lock")?;
+    project.compiled_rules()?;
+    write(&project.root, "app/pubspec.yaml", "name: app\n")?;
+    write(
+        &project.root,
+        "app/pubspec.lock",
+        &pub_lock(&["path", "sentry"]),
+    )?;
+    write(&project.root, "app/ios/Podfile.lock", "old\n")?;
+    project.commit_all("app")?;
+    project.publish_main()?;
+    let start = "app/ios/Podfile.lock did not change with app/pubspec.lock. If a moved package has code for iOS, run this on a Mac and commit the file: cd app && flutter pub get && ";
+
+    project.commit("README.md", "Two notes.\n")?;
+    let out = project.push("feature")?;
+    assert!(
+        !said(&out).contains(" did not change with "),
+        "{}",
+        said(&out)
+    );
+
+    // A lock file that only loses a package needs no list of known faults.
+    project.commit("app/pubspec.lock", &pub_lock(&["path"]))?;
+    let out = project.push("feature")?;
+    assert_eq!(said(&out).matches(start).count(), 1, "{}", said(&out));
+
+    // It is told and stops nothing: with stored passes the push goes on.
+    project.passed("check")?;
+    has(&project.push("feature")?, true, &[start]);
+
+    project.commit("app/ios/Podfile.lock", "new\n")?;
+    let out = project.push("feature")?;
+    assert!(
+        !said(&out).contains(" did not change with "),
+        "{}",
+        said(&out)
+    );
+    Ok(())
+}
+
+/// A lock file that names `program` of the release `version` for both platforms.
+fn lock_of(version: &str, program: &str) -> String {
+    let line = |platform: &str| {
+        let tag = format!("hard-eng-{version}");
+        let archive = "a".repeat(64);
+        format!(
+            "{platform} {archive} {program} https://github.com/o/he/releases/download/{tag}/{tag}-{platform}.gz\n"
+        )
+    };
+    format!(
+        "hard-eng-lock 1\n{}{}",
+        line("darwin-arm64"),
+        line("linux-x64")
+    )
+}
+
+impl Project {
+    /// Puts a program where the launcher of a project looks, and gives its digest.
+    fn pinnable(&self, program: &[u8]) -> Result<String, Box<dyn Error>> {
+        let digest = hard_eng::tools::sha256_hex(program);
+        let place = self.xdg.join("hard-eng/programs").join(&digest);
+        fs::create_dir_all(&place)?;
+        fs::write(place.join("hard-eng"), program)?;
+        let mode = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(place.join("hard-eng"), mode)?;
+        Ok(digest)
+    }
+
+    /// The commit of `branch` becomes the default branch of the remote, with no hook.
+    fn publish(&self, branch: &str) -> Fine {
+        let bare = self.root.with_file_name("origin.git");
+        let from = format!("+refs/heads/{branch}:refs/heads/main");
+        git(&bare, &["fetch", "-q", "../work", &from])?;
+        git(&self.root, &["fetch", "-q", "origin"])?;
+        Ok(())
+    }
+}
+
+#[test]
+fn a_commit_that_pins_a_newer_version_is_judged_by_it_and_never_by_an_older_checkout() -> Fine {
+    let mut project = plain("push-older-checkout")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let own = project.pinnable(&fs::read(env!("CARGO_BIN_EXE_hard-eng"))?)?;
+    let newer = project.pinnable(b"#!/bin/sh\necho \"newer judges $1\" >&2\n")?;
+    write(&project.root, ".he/hard-eng.lock", &lock_of("0.1.0", &own))?;
+    has(&project.install()?, true, &[]);
+    project.commit_all("pin")?;
+    git(&project.root, &["branch", "behind"])?;
+    write(
+        &project.root,
+        ".he/hard-eng.lock",
+        &lock_of("9.0.0", &newer),
+    )?;
+    project.commit_all("move the pin")?;
+    project.publish("feature")?;
+    git(&project.root, &["switch", "-q", "-c", "notes"])?;
+    project.commit("docs/a.md", "a\n")?;
+    git(&project.root, &["branch", "proto/idea"])?;
+    git(&project.root, &["switch", "-q", "behind"])?;
+    let path = program_on_path()?;
+
+    let step = "Next step: run `git switch notes`, then push again.";
+    for (branch, step) in [
+        ("notes", step),
+        ("proto/idea", "git switch proto/idea"),
+        ("feature", "git switch feature"),
+    ] {
+        let out = project.git_push(&["push", "origin", branch], &path)?;
+        has(&out, false, &["pins hard-eng 9.0.0", step]);
+        assert!(!said(&out).contains("newer judges"), "{}", said(&out));
+    }
+    assert_eq!(project.remote_branch("notes")?, "");
+
+    git(&project.root, &["switch", "-q", "notes"])?;
+    let out = project.git_push(&["push", "origin", "notes"], &path)?;
+    has(&out, true, &["newer judges push"]);
+    assert_eq!(project.remote_branch("notes")?, project.head()?);
+
+    // The files of the checkout can name an older version than its commit does.
+    project.commit("docs/a.md", "b\n")?;
+    write(&project.root, ".he/hard-eng.lock", &lock_of("0.1.0", &own))?;
+    let out = project.git_push(&["push", "origin", "notes"], &path)?;
+    has(
+        &out,
+        false,
+        &["run `git stash push -- .he`, then push again."],
+    );
+    git(&project.root, &["stash", "push", "-q", "--", ".he"])?;
+    let out = project.git_push(&["push", "origin", "notes"], &path)?;
+    has(&out, true, &["newer judges push"]);
+
+    git(&project.root, &["switch", "-q", "behind"])?;
+    let held = project.root.with_file_name("held");
+    let folder = hard_eng::git::path_text(&held)?;
+    git(
+        &project.root,
+        &["worktree", "add", "-q", folder, "proto/idea"],
+    )?;
+    let out = project.git_push(&["push", "origin", "proto/idea"], &path)?;
+    has(&out, false, &[folder]);
+    assert!(!said(&out).contains("git switch"), "{}", said(&out));
+    let inside = Project(Repo {
+        root: held,
+        records: project.records.clone(),
+        xdg: project.xdg.clone(),
+        base: project.base.clone(),
+    });
+    let out = inside.git_push(&["push", "origin", "proto/idea"], &path)?;
+    has(&out, true, &["newer judges push"]);
+
+    // An older commit than the checkout is no reason to stop.
+    git(&project.root, &["switch", "-q", "-c", "older"])?;
+    write(
+        &project.root,
+        ".he/hard-eng.lock",
+        &lock_of("0.0.9", &"1".repeat(64)),
+    )?;
+    project.commit_all("an older pin")?;
+    project.publish("older")?;
+    git(&project.root, &["switch", "-q", "-c", "old-notes"])?;
+    project.commit("docs/b.md", "b\n")?;
+    git(&project.root, &["switch", "-q", "behind"])?;
+    let out = project.git_push(&["push", "origin", "old-notes"], &path)?;
+    has(&out, true, &["old-notes: pass, only documents changed"]);
+    Ok(())
+}
+
+/// A version that refuses a push while one of these files is there.
+fn version_that_refuses(name: &str, files: &str) -> Vec<u8> {
+    format!(
+        "#!/bin/sh\nfor file in {files}; do\n    if [ -e $file ]; then echo {name} refuses $file >&2; exit 1; fi\ndone\necho {name} judges >&2\n"
+    )
+    .into_bytes()
+}
+
+/// Makes `branch` from `from` with these files, where `None` takes one away, and pushes it.
+fn pushed(
+    project: &Project,
+    from: &str,
+    branch: &str,
+    files: &[(&str, Option<&str>)],
+) -> Result<Output, Box<dyn Error>> {
+    git(&project.root, &["switch", "-q", "-c", branch, from])?;
+    for (file, content) in files {
+        match content {
+            Some(content) => write(&project.root, file, content)?,
+            None => fs::remove_file(project.root.join(file))?,
+        }
+    }
+    project.commit_all(branch)?;
+    project.git_push(&["push", "origin", branch], &program_on_path()?)
+}
+
+#[test]
+fn each_branch_is_pushed_through_the_version_that_it_pins() -> Fine {
+    let mut project = plain("push-own-version")?;
+    project.publish_main()?;
+    let own = project.pinnable(&fs::read(env!("CARGO_BIN_EXE_hard-eng"))?)?;
+    let one = project.pinnable(&version_that_refuses("one", "bun.lock red"))?;
+    let two = project.pinnable(&version_that_refuses("two", "pnpm-lock.yaml"))?;
+    let (at_one, at_two) = (lock_of("1.0.0", &one), lock_of("2.0.0", &two));
+    write(&project.root, ".he/hard-eng.lock", &lock_of("0.1.0", &own))?;
+    has(&project.install()?, true, &[]);
+    write(&project.root, ".he/hard-eng.lock", &at_one)?;
+    project.commit("pnpm-lock.yaml", "old form\n")?;
+    project.publish("feature")?;
+
+    let lock = (".he/hard-eng.lock", Some(at_two.as_str()));
+    let repair = [("pnpm-lock.yaml", None), ("bun.lock", Some("new form\n"))];
+    let out = pushed(&project, "feature", "both", &[lock, repair[0], repair[1]])?;
+    has(&out, true, &["two judges"]);
+    let out = pushed(&project, "feature", "repair-alone", &repair)?;
+    has(&out, false, &["one refuses bun.lock"]);
+    let out = pushed(&project, "feature", "move-alone", &[lock])?;
+    has(&out, false, &["two refuses pnpm-lock.yaml"]);
+    let out = pushed(&project, "feature", "other", &[("docs/a.md", Some("a\n"))])?;
+    has(&out, true, &["one judges"]);
+
+    // The old version is red on the base, and the move alone still goes up.
+    git(&project.root, &["switch", "-q", "feature"])?;
+    project.commit("red", "\n")?;
+    git(&project.root, &["rm", "-q", "pnpm-lock.yaml"])?;
+    project.commit_all("a base that the old version refuses")?;
+    project.publish("feature")?;
+    let out = pushed(&project, "feature", "stuck", &[("docs/b.md", Some("b\n"))])?;
+    has(&out, false, &["one refuses red"]);
+    let out = pushed(&project, "feature", "move", &[lock])?;
+    has(&out, true, &["two judges"]);
+    Ok(())
+}

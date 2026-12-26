@@ -191,14 +191,17 @@ fn a_session_start_names_a_newer_release_that_is_out_for_a_week() -> Fine {
     let settings = r#"{"schema_version": 1, "base_branch": "main"}"#;
     ground.write("hard-eng.json", settings)?;
     ground.write("AGENTS.md", "<!-- hard-eng:start -->\n")?;
-    let start = |now: u64| -> Result<String, Box<dyn Error>> {
-        let event = json!({
+    let asked_by = |now: u64, helper: Option<&str>| -> Result<String, Box<dyn Error>> {
+        let mut event = json!({
             "hook_event_name": "SessionStart",
             "session_id": "s",
             "source": "startup",
             "transcript_path": "/transcripts/s.jsonl",
             "cwd": ground.root,
         });
+        if let Some(helper) = helper {
+            event["agent_id"] = json!(helper);
+        }
         let mut hook = ground.command(&[], now)?;
         // The hook takes the place of the command `versions`.
         let program = hook.get_program().to_owned();
@@ -223,13 +226,21 @@ fn a_session_start_names_a_newer_release_that_is_out_for_a_week() -> Fine {
         drop(stdin);
         Ok(said(&child.wait_with_output()?))
     };
-    let line = "This project is on Hard Eng 1.1.0, and 1.2.0 is out since 2026-12-15. Next step: ";
+    let start = |now: u64| asked_by(now, None);
+    let line = "This project is on Hard Eng 1.1.0, and 1.2.0 is out since 2026-12-15. ";
     let before = start(READ)?;
     assert!(before.contains("the base branch"), "{before}");
     assert!(!before.contains("This project is on"), "{before}");
     told(&ground, two)?;
     let late = start(READ)?;
     assert!(late.contains(line), "{late}");
+    // The version moves by a decision, and a session that did not get it only reports.
+    let who = "Moving it is a request of its own, which the person or the main session decides: a helper, or a session that did not start the work, only reports this. Next step: tell the person.";
+    assert!(late.contains(who), "{late}");
+    let helper = asked_by(READ, Some("helper-1"))?;
+    assert!(helper.contains("the base branch"), "{helper}");
+    assert!(!helper.contains("This project is on"), "{helper}");
+    assert!(!helper.contains("pin move"), "{helper}");
     told(&ground, often)?;
     let late = start(READ)?;
     assert!(late.contains(line), "{late}");

@@ -170,6 +170,8 @@ struct World {
     rules: Value,
     writers: Value,
     flaky: bool,
+    /// How many reads of the runs still find the run in progress.
+    running: usize,
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -191,6 +193,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         rules: json!([]),
         writers: json!([]),
         flaky: false,
+        running: 0,
     })
 }
 
@@ -236,7 +239,7 @@ fn after(world: &World) -> Reply {
     reply(&(world.after.0, with(pull(world), &world.after.1)))
 }
 
-fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
+fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize) -> Reply {
     let path = call.target.split('?').next().unwrap_or_default();
     if let Some(at) = path.strip_prefix("/blob/") {
         return Reply::bytes(world.archives[usize::from(at == "1")].clone());
@@ -256,9 +259,14 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
             ..reply(&world.put)
         };
     }
+    let (status, conclusion) = match world.running {
+        0 => ("completed", json!("success")),
+        running if time > running => ("completed", json!(world.conclusion)),
+        _ => ("in_progress", Value::Null),
+    };
     let run = json!({
         "id": RUN, "path": WORKFLOW, "head_sha": world.head, "event": "pull_request",
-        "run_attempt": 1, "status": "completed", "conclusion": "success",
+        "run_attempt": 1, "status": status, "conclusion": conclusion,
         "head_repository": {"full_name": REPO},
         "pull_requests": [{
             "number": 7,
@@ -333,14 +341,19 @@ fn start(world: World) -> Result<Fake, Box<dyn Error>> {
         if world.flaky && !is_put(call) && time % 2 == 1 {
             return reply(&(504, json!({})));
         }
-        route(&world, &asked, call, port)
+        route(&world, &asked, call, port, time)
     })?)
 }
 
 fn ask_as(case: &Case, world: World, method: &str) -> Result<Answer, Box<dyn Error>> {
+    ask_with(case, world, &["--method", method])
+}
+
+fn ask_with(case: &Case, world: World, more: &[&str]) -> Result<Answer, Box<dyn Error>> {
     let fake = start(world)?;
     let out = program()?
-        .args(["merge", "--repo", REPO, "--pr", "7", "--method", method])
+        .args(["merge", "--repo", REPO, "--pr", "7"])
+        .args(more)
         .current_dir(&case.root)
         .env("GITHUB_ACTIONS", "true")
         .env("GITHUB_API_URL", fake.address())
@@ -400,6 +413,31 @@ fn a_pull_request_that_the_decision_refuses_is_not_merged() -> Tested {
     for job in &case.jobs {
         let line = format!("job-failed: job {job}: ");
         assert!(answer.err.contains(&line), "{line:?} not in {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_run_that_ends_while_merge_waits_is_judged_and_then_merged_or_not() -> Tested {
+    let case = case("merge-wait")?;
+    let wait = ["--method", "rebase", "--wait", "60"];
+    for conclusion in ["success", "failure"] {
+        let world = World {
+            running: 1,
+            conclusion,
+            ..standard(&case)?
+        };
+        let answer = ask_with(&case, world, &wait)?;
+        let runs = answer.calls.iter();
+        let runs = runs.filter(|call| call.target.contains("/actions/runs?"));
+        assert_eq!(runs.count(), 2, "{:?}", answer.calls);
+        if conclusion == "success" {
+            assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+            assert!(answer.out.contains(" is merged as "), "{}", answer.out);
+            assert_eq!(answer.puts().len(), 1, "{:?}", answer.calls);
+        } else {
+            answer.stopped("job-failed: ", 0);
+        }
     }
     Ok(())
 }

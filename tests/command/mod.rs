@@ -18,7 +18,8 @@ pub fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
         let target = to.join(entry.file_name());
         if entry.file_type()?.is_dir() {
             link_tree(&entry.path(), &target)?;
-        } else if fs::hard_link(entry.path(), &target).is_err() {
+        } else if !target.try_exists()? && fs::hard_link(entry.path(), &target).is_err() {
+            // A copy onto a link of the same file would empty the installed tool.
             fs::copy(entry.path(), &target)?;
         }
     }

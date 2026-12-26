@@ -8,6 +8,10 @@ mod support;
 use language_repo::{Repo, git, has, project, run, said, workflow};
 use std::error::Error;
 use std::fs;
+use std::net::TcpListener;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use support::write;
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -573,6 +577,48 @@ fn the_installed_packages_give_the_types_and_a_project_without_them_gets_no_pass
         "from paint import mix\n\nprint(mix(\"red\"))\n",
     )?;
     has(&said(&repo, "check", 1)?, &["app.py:3 bad-argument-type"]);
+    Ok(())
+}
+
+#[test]
+fn an_installed_git_dependency_is_judged_with_its_source_gone_and_nothing_fetches_it() -> Tested {
+    // Stands for the host of the source, which gives no repository and counts who asks.
+    let host = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}/paint.git", host.local_addr()?);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    thread::spawn(move || {
+        for _ in host.incoming() {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let manifest = format!(
+        "[project]\nname = \"a\"\nversion = \"1\"\ndependencies = [\"paint\"]\n\n[tool.uv.sources]\npaint = {{ git = \"{url}\" }}\n"
+    );
+    let lock = format!(
+        "version = 1\n\n[[package]]\nname = \"a\"\nversion = \"1\"\nsource = {{ virtual = \".\" }}\ndependencies = [{{ name = \"paint\" }}]\n\n[[package]]\nname = \"paint\"\nversion = \"1.0.0\"\nsource = {{ git = \"{url}#{commit}\" }}\n"
+    );
+    let files = [
+        (".gitignore", ".venv\n"),
+        ("pyproject.toml", manifest.as_str()),
+        ("uv.lock", lock.as_str()),
+    ];
+    let repo = project("types-git-source", &files)?;
+    install(&repo, "")?;
+    write(
+        &repo.root,
+        "app.py",
+        "from paint import mix\n\nprint(mix(1))\n",
+    )?;
+    said(&repo, "check", 0)?;
+    write(
+        &repo.root,
+        "app.py",
+        "from paint import mix\n\nprint(mix(\"red\"))\n",
+    )?;
+    has(&said(&repo, "check", 1)?, &["app.py:3 bad-argument-type"]);
+    assert_eq!(asked.load(Ordering::SeqCst), 0, "the source was asked");
     Ok(())
 }
 

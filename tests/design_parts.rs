@@ -820,3 +820,17 @@ fn the_names_of_a_family_in_one_file_need_one_short_reason_each() -> Fine {
     passes(&check(&repo)?);
     Ok(())
 }
+
+#[test]
+fn a_new_part_in_a_file_that_takes_using_as_a_name_is_judged() -> Fine {
+    let mut files = base_files();
+    let picker = "export function Picker({ using }: { using: boolean }) {\n  return using ? null : null;\n}\n";
+    let path = format!("{UI}/picker.tsx");
+    files.push((path.as_str(), picker));
+    let repo = based("design-using", &library(), &files)?;
+    repo.append(&path, "\nexport function Added() {\n  return null;\n}\n")?;
+    let ran = check(&repo)?;
+    let asked = format!("{path}:5 design-part: no screen uses the new part Added.");
+    assert!(ran.said.contains(&asked), "{}", ran.said);
+    Ok(())
+}

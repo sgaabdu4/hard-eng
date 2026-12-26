@@ -25,8 +25,9 @@ const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
 const ADDRESSES: &str = include_str!("fixtures/supply-chain/secrets-addresses.sarif");
 const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
 const STRIPE: &str = include_str!("fixtures/supply-chain/secrets-stripe.sarif");
+const KEYS: &str = include_str!("fixtures/supply-chain/secrets-keys.sarif");
 /// The rules that the scanner had for these two reports.
-const PASSWORD_RULES: &str = "77cca7cf73ba24d0d1d1cd298b81e7367cc30a70b5fb2817eb15407d86ae57cf";
+const PASSWORD_RULES: &str = "5e58f3aa5911331b1ad6291937f41fda4c845109d96b4d550abd8295f7baed11";
 // Read with a YAML parser from the rule files of that release of the scanner.
 const DISTANCES: &str = include_str!("fixtures/supply-chain/kingfisher-2.23.0-distances.txt");
 const STAND_IN: &str = concat!(
@@ -256,7 +257,7 @@ fn a_secret_of_two_parts_counts_when_the_change_brings_one_of_them() {
     let files = [
         changed("src/aws.ts", 91, &[2]),
         changed("src/base.ts", 125, &[3]),
-        changed("src/late.ts", 143, &[32]),
+        changed("src/late.ts", 143, &[12]),
     ];
     assert_eq!(
         read(PARTS, Some(200), &files),
@@ -378,7 +379,7 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
             |report| {
                 report["runs"][0]["tool"]["driver"]["semanticVersion"] = json!("2.24.0");
             },
-            "not version 2.23.0",
+            "not version 2.25.0",
         ),
         (
             |report| audit(report)["schema"] = json!("kingfisher.repository-audit.v2"),
@@ -505,7 +506,7 @@ fn answer(findings: &[(&str, u32)], copies: &[u64], named: usize) -> String {
         repositories.push(repository("p", named, 0, 0));
     }
     json!({ "version": "2.1.0", "runs": [{
-        "tool": { "driver": { "semanticVersion": "2.23.0" } },
+        "tool": { "driver": { "semanticVersion": "2.25.0" } },
         "results": results,
         "properties": { "repository_audit": {
             "schema": "kingfisher.repository-audit.v1",
@@ -558,7 +559,12 @@ impl Project {
     }
 
     fn scan_within(&self, added: &Added, limit: Duration) -> Outcome {
-        scan(&self.root.join(".fake/scanner"), &self.root, added, limit)
+        scan(
+            &self.root.join(".fake/scanner"),
+            &self.root,
+            (added, None),
+            limit,
+        )
     }
 }
 
@@ -1048,6 +1054,10 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
         ("ios/Podfile.lock", podspec),
         ("ios/Podfile.lock", "    :git: https://auth:"),
         (
+            "ios/Podfile.lock",
+            "    :git: https://a.example/b?api_key= ",
+        ),
+        (
             "functions/deno.lock",
             "    \"https://repo.acme.example/a.ts?token=",
         ),
@@ -1195,6 +1205,11 @@ fn only_the_key_of_the_app_passes_in_the_worker_for_push_messages() -> Result<()
             "const a = { apiKey: \"",
             "\", messagingSenderId: \"1\" };",
         ),
+        (
+            worker,
+            "const a = { apiKey: \"",
+            "\", projectId: \"a\", appId: \"1\" };",
+        ),
     ] {
         assert!(is_found(path, front, behind)?, "{path} {front} {behind}");
     }
@@ -1217,6 +1232,20 @@ fn a_key_in_the_name_of_a_file_or_folder_is_found() -> Result<(), Box<dyn Error>
     let rule = format!("{PAT} in the name of the file or of a folder");
     assert_eq!(outcome, found(vec![at(&path, None, &rule)]));
     assert_eq!(project.given("n/1")?.trim_ascii_start(), name.as_bytes());
+
+    // A long name with large and small letters can be a key without a digit too.
+    let key = "qRtLmXvZkBnWcaZxQfHsDgYeXuMpJwTb";
+    let path = format!("ops/{key}.txt");
+    project.write(&path, b"a\n")?;
+    let name = format!("{path}\n{key}\n{key}.txt\n");
+    let sizes = [copy_size(b"a\n"), copy_size(name.as_bytes())];
+    project.answer("report.json", &answer(&[], &sizes, 1))?;
+    project.answer("report.exit", "0")?;
+    assert_eq!(project.scan(&added(&[(&path, 1)], &[])), Outcome::Pass);
+    assert_eq!(
+        project.given("n/1")?.trim_ascii(),
+        name.trim_ascii_end().as_bytes()
+    );
     Ok(())
 }
 
@@ -1410,6 +1439,7 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         "Jenkinsfile",
         "Dockerfile-dev",
         "docker/dockerfile_test",
+        "Dockerfile-web.prod",
         "azure-pipelines.yml",
         "azure-pipelines-release.yml",
         "bitbucket-pipelines.yml",
@@ -1430,6 +1460,9 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         "src/entrypoint.ts",
         "src/dockerfile-parser.ts",
         "src/dockerfile_parser.py",
+        "lib/dockerfile-parser.dart",
+        "lib/containerfile_reader.swift",
+        "docs/dockerfile-notes.html",
         "action.md",
         "k8s/values.md",
     ] {
@@ -1453,6 +1486,7 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         ("kubeconfig.yaml", &config, 2),
         ("kubeconfig.yaml", &noted, 2),
         ("kubeconfig.yaml", &of(&start("\"Config\"")), 2),
+        ("kubeconfig.yaml", &of(&start("'Config' # mine")), 2),
         ("other.yaml", &no_kind, 2),
         ("other.yaml", &no_version, 2),
     ] {
@@ -1592,7 +1626,7 @@ const NOT_LOCAL: [&str; 20] = [
     "http://u:{p}@[fd00::1]:3000/",
     "http://u:{p}@localhost.prod.test/",
     "postgres://u:{p}@167772167/x",
-    concat!("postgres://localhost:80?", "{p}@db.prod.test/x"),
+    concat!("postgres://localhost:80", "{p}@db.prod.test/x"),
     r#"["postgres://u:{p}@localhost/x", "postgres://u:{p}@db.prod.test/x"]"#,
     r#"["postgres://u:{p}@db.prod.test/x", "postgres://u:{p}@localhost/x"]"#,
     "redis://:{p}@localhost:6379/0,redis://:{p}@db.prod.test:6379/0",
@@ -1752,6 +1786,91 @@ fn a_password_in_a_database_address_that_the_scanner_drops_is_found() -> Result<
     assert_eq!(
         project.scan(&added(&[], &["app.env"])),
         found(vec![at_line(None)])
+    );
+    Ok(())
+}
+
+// Kingfisher takes a weak password for an example on every host, but this one is on a real one.
+const SERVICE: [(&str, &str); 10] = [
+    ("https://admin:{p}@shop.prod.test/x", "token123"),
+    ("http://admin:{p}@10.0.0.7:3000/", "password"),
+    ("redis://:{p}@cache.prod.test:6379", "redis_password"),
+    ("rediss://default:{p}@cache.prod.test:6379/0", "p4sswQz"),
+    ("amqps://app:{p}@mq.prod.test", "supersecret"),
+    ("ldap://cn:{p}@dir.prod.test", "changeme"),
+    ("smtp://mail:{p}@mail.prod.test:587", "mail"),
+    ("ftp://app:{p}@files.prod.test", "pass"),
+    ("ssh://app:{p}@files.prod.test", "test"),
+    ("https://app:{p}@shop.prod.test?a=b", "%40pass"),
+];
+const NO_SERVICE_PASSWORD: [(&str, &str); 14] = [
+    ("https://admin:{p}@localhost:3000/x", "token123"),
+    ("redis://:{p}@cache:6379", "redis_password"),
+    ("https://user:{p}@example.com/", "password"),
+    ("https://user:{p}@api.example.org/", "pass"),
+    ("https://user:{p}@shop.example/", "pass"),
+    ("https://user:{p}@shop.invalid/", "pass"),
+    ("https://app:{p}@shop.prod.test", "${TOKEN}"),
+    ("https://app:{p}@shop.prod.test", "<token>"),
+    ("https://app:{p}@shop.prod.test", "REDIS_PASSWORD"),
+    ("https://app:{p}@shop.prod.test", "your-password"),
+    ("https://app:{p}@shop.prod.test", "xxxx"),
+    ("https://app:{p}@shop.prod.test", "placeholder"),
+    ("https://app@shop.prod.test/a:b@c", ""),
+    ("https://shop.prod.test/a:b@c", ""),
+];
+
+#[test]
+fn a_weak_password_in_an_address_that_the_scanner_takes_for_an_example_is_found()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-service")?;
+    let weak = [
+        ("postgres://app:{p}@db.prod.test/app", "password"),
+        ("mysql://app:{p}@db.prod.test/app", "app"),
+    ];
+    let lines = weak.iter().chain(&SERVICE).chain(&NO_SERVICE_PASSWORD);
+    let text: String = lines
+        .map(|(line, word)| format!("{}\n", line.replace("{p}", word)))
+        .collect();
+    project.write("app.env", text.as_bytes())?;
+    project.answer(
+        "report.json",
+        &answer(&[], &[copy_size(text.as_bytes())], 1),
+    )?;
+    project.answer("report.exit", "0")?;
+    let changed: Vec<_> = (1..=26).map(|line| ("app.env", line)).collect();
+    let databases = (1..=2).map(|line| at("app.env", Some(line), "hard-eng.database-address"));
+    let services = (3..=12).map(|line| at("app.env", Some(line), "hard-eng.service-address"));
+    assert_eq!(
+        project.scan(&added(&changed, &[])),
+        found(databases.chain(services).collect())
+    );
+    Ok(())
+}
+
+/// The scanner names such a key only with the address of its service at most 15 lines away.
+#[test]
+fn a_key_that_stands_far_from_the_address_of_its_service_is_found() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-far-keys")?;
+    let long = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3hJ5kL7nP9rS1tU3wX5zA7cE9gJ1lM3oQ5rT7uW9";
+    let part = |length: usize| long.get(..length).unwrap_or_default();
+    let supabase = format!("k = \"sb_secret_{}\"\n", part(31));
+    let text = format!(
+        "{supabase}k = \"AKCp{}\"\nk = \"cmVmd{}\"\nk = \"no key of a service stands on this line.\"\nk = \"sb_secret_short\"\n{}https://abcdefghijklmnopqrst.supabase.co\n{supabase}",
+        part(69),
+        part(59),
+        "\n".repeat(20),
+    );
+    project.write("app.env", text.as_bytes())?;
+    project.answer("report.json", KEYS)?;
+    project.answer("report.exit", "200")?;
+    let changed: Vec<_> = (1..=27).map(|line| ("app.env", line)).collect();
+    let far = (1..=3).map(|line| at("app.env", Some(line), "hard-eng.service-key"));
+    // One line gives one finding, by the name of the scanner.
+    let near = at("app.env", Some(27), "betterleaks.supabase-project-api-key");
+    assert_eq!(
+        project.scan(&added(&changed, &[])),
+        found(far.chain([near]).collect())
     );
     Ok(())
 }
@@ -2175,7 +2294,7 @@ fn a_change_with_no_file_content_starts_no_scanner() -> Result<(), Box<dyn Error
         scan(
             &root.join("no-scanner"),
             &root,
-            &added(&[], &["link", "link-to-file", "gone"]),
+            (&added(&[], &["link", "link-to-file", "gone"]), None),
             TIME_LIMIT
         ),
         Outcome::Pass
@@ -2192,10 +2311,74 @@ fn a_path_outside_the_project_is_not_copied() -> Result<(), Box<dyn Error>> {
     let outcome = scan(
         &project.root.join(".fake/scanner"),
         &inner,
-        &change,
+        (&change, None),
         TIME_LIMIT,
     );
     says(&outcome, "../x.ts is not a path inside the project");
+    Ok(())
+}
+
+/// The bytes of a file can be away only while the scan reads, and the state before and after is the same.
+#[test]
+fn only_the_bytes_of_the_judged_state_are_scanned() -> Result<(), Box<dyn Error>> {
+    judged_bytes("sha1")?;
+    judged_bytes("sha256")
+}
+
+fn judged_bytes(objects: &str) -> Result<(), Box<dyn Error>> {
+    let project = Project::new(&format!("secrets-state-{objects}"))?;
+    let run = |args: &[&str]| {
+        let done = hard_eng::work::tool_command(Path::new("git"), &project.root)
+            .args(args)
+            .status()?;
+        assert!(done.success(), "{args:?}");
+        Ok::<_, Box<dyn Error>>(())
+    };
+    run(&["init", "-q", "--object-format", objects])?;
+    let attributes =
+        b"*.crlf text eol=crlf\n*.wide text working-tree-encoding=UTF-16LE-BOM\n.fake export-ignore\n";
+    project.write(".gitattributes", attributes)?;
+    project.write(".gitignore", b".fake\nignored.ts\n")?;
+    let wide: Vec<u8> = "\u{feff}one\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let files: [(&str, &[u8]); 7] = [
+        ("src/plain.ts", b"one\n"),
+        ("src/Icon\r", b"one\n"),
+        ("src/line\nend.ts", b"one\n"),
+        ("src/ends.crlf", b"one\r\ntwo\r\n"),
+        ("src/ends.wide", &wide),
+        ("src/mixed.ts", b"one\r\ntwo\n"),
+        ("ignored.ts", b"one\n"),
+    ];
+    for (path, content) in files {
+        project.write(path, content)?;
+    }
+    let tree = hard_eng::git::TreeHasher::new(&project.root).hash()?;
+    let judged_in = |root: &Path, path: &str| {
+        scan(
+            &project.root.join("no-scanner"),
+            root,
+            (&added(&[(path, 1)], &[]), Some(&tree)),
+            TIME_LIMIT,
+        )
+    };
+    let judged = |path: &str| judged_in(&project.root, path);
+    // The scanner is absent, so a scan that begins says that.
+    for (path, _) in files {
+        says(&judged(path), "cannot start");
+    }
+    for (path, content) in files.iter().take(6) {
+        project.write(path, &[content, b"key\n".as_slice()].concat())?;
+        says(&judged(path), "changed while the secret check read it");
+        project.write(path, content)?;
+        says(&judged(path), "cannot start");
+    }
+    let inner = project.root.join("src");
+    says(&judged_in(&inner, "plain.ts"), "cannot start");
+    project.write("src/plain.ts", b"key\n")?;
+    says(&judged_in(&inner, "plain.ts"), "changed while");
     Ok(())
 }
 
@@ -2214,7 +2397,7 @@ fn a_scanner_that_fails_or_is_absent_is_no_pass_and_its_text_is_not_repeated()
     let absent = scan(
         &project.root.join("no-scanner"),
         &project.root,
-        &change,
+        (&change, None),
         TIME_LIMIT,
     );
     says(&absent, "cannot start");
@@ -2225,7 +2408,7 @@ fn a_scanner_that_fails_or_is_absent_is_no_pass_and_its_text_is_not_repeated()
     Ok(())
 }
 
-/// Compiles the rules as Kingfisher 2.23.0 does: only into a folder that is closed to others, and
+/// Compiles the rules as Kingfisher 2.25.0 does: only into a folder that is closed to others, and
 /// not below one that is open.
 const STRICT_SCANNER: &str = r#"#!/bin/bash
 [ "$1" = rules ] && { printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'; exit; }

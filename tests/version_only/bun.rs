@@ -640,3 +640,71 @@ fn a_direct_package_that_gets_a_lower_version_is_a_no() {
     )];
     judge_rows(&project, &[LOCKED], rows);
 }
+
+#[test]
+fn a_version_in_resolutions_moves_and_an_added_key_there_does_not() {
+    // Bun reads `resolutions` when there are no `overrides`, and writes them as `overrides`.
+    let root = ROOT.replace(r#""overrides""#, r#""resolutions""#);
+    let project = [(TOP, root.as_str()), (INNER, APP), (LOCKED, LOCK)];
+    let delta = |file| (file, r#""delta": "1.4.0""#, r#""delta": "1.10.0""#);
+    let moved = [
+        delta(TOP),
+        delta(LOCKED),
+        (LOCKED, "delta@1.4.0", "delta@1.10.0"),
+        (LOCKED, "sha512-delta140", "sha512-delta1100"),
+    ];
+    let added = |file| {
+        (
+            file,
+            r#""delta": "1.4.0""#,
+            r#""alpha": "1.9.0", "delta": "1.4.0""#,
+        )
+    };
+    let rows = vec![
+        yes(
+            "a version that moves",
+            &moved,
+            &[
+                "package.json: delta 1.4.0 -> 1.10.0",
+                "bun.lock: delta 1.4.0 -> 1.10.0",
+            ],
+        ),
+        no(
+            "a key that is added",
+            &[added(TOP), added(LOCKED)],
+            "package.json alpha is added to resolutions",
+        ),
+    ];
+    judge_rows(&project, &[LOCKED], rows);
+}
+
+#[test]
+fn a_change_of_pnpm_overrides_is_no_move_of_versions() {
+    // The program does not read the settings of pnpm, so it does not say that they only move.
+    let root = ROOT.replace(
+        r#""trustedDependencies""#,
+        r#""pnpm": { "overrides": { "delta": "1.4.0" } }, "trustedDependencies""#,
+    );
+    let project = [(TOP, root.as_str()), (INNER, APP), (LOCKED, LOCK)];
+    let rows = vec![
+        no(
+            "a version that moves",
+            &[(
+                TOP,
+                r#""pnpm": { "overrides": { "delta": "1.4.0""#,
+                r#""pnpm": { "overrides": { "delta": "1.4.1""#,
+            )],
+            "package.json pnpm changes, and it is no table of versions",
+        ),
+        no(
+            "a key that is added",
+            &[(
+                TOP,
+                r#""pnpm": { "overrides": { "#,
+                r#""pnpm": { "overrides": { "alpha": "1.9.0", "#,
+            )],
+            "package.json pnpm changes, and it is no table of versions",
+        ),
+    ];
+    judge_rows(&project, &[LOCKED], rows);
+}

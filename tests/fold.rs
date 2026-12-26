@@ -459,6 +459,127 @@ fn a_clean_join_of_the_default_branch_owes_no_new_review() -> Tested {
     Ok(())
 }
 
+/// `develop` with a commit of its own, `main` with two merged hotfixes that `origin` holds, and `work` at `develop`.
+fn two_hotfixes(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    let shared: String = (0..40).map(|line| format!("line {line}\n")).collect();
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("shared", &[("shared.txt", &shared)])?;
+    lab.git(&["switch", "-q", "-c", "develop"])?;
+    let ours = shared.replace("line 0\n", "line zero\n");
+    lab.commit("of develop", &[("shared.txt", &ours)])?;
+    for (branch, line) in [("first", "line 20\n"), ("second", "line 39\n")] {
+        lab.git(&["switch", "-q", "-c", branch, "main"])?;
+        let now = fs::read_to_string(lab.root.join("shared.txt"))?;
+        let now = now.replace(line, "repaired\n");
+        lab.commit(branch, &[("shared.txt", &now), (branch, "1\n")])?;
+        lab.git(&["switch", "-q", "main"])?;
+        lab.git(&["merge", "-q", "--no-ff", "-m", "land", branch])?;
+    }
+    lab.git(&["update-ref", "refs/remotes/origin/main", "main"])?;
+    lab.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/main",
+    ])?;
+    lab.git(&["switch", "-q", "-C", "work", "develop"])?;
+    Ok(lab)
+}
+
+fn review_for_develop(lab: &Lab) -> Result<Said, Box<dyn Error>> {
+    lab.start(&["review", "--base", "develop"])
+}
+
+const JOIN: [&str; 6] = ["merge", "-q", "--no-ff", "-m", "join main", "main"];
+const NOT_NEEDED: &str = "hard-eng review: not needed";
+
+#[test]
+fn a_clean_join_of_two_landed_hotfixes_into_another_branch_owes_no_review() -> Tested {
+    let lab = two_hotfixes("fold-join-hotfixes")?;
+    lab.git(&JOIN)?;
+    review_for_develop(&lab)?.says(0, &[NOT_NEEDED, "origin/main"]);
+    // The base went on, and the branch took it in with a second join.
+    lab.git(&["switch", "-q", "develop"])?;
+    lab.commit("more of develop", &[("more.txt", "1\n")])?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "--no-ff", "-m", "join develop", "develop"])?;
+    review_for_develop(&lab)?.says(0, &[NOT_NEEDED]);
+    Ok(())
+}
+
+#[test]
+fn a_join_with_work_that_the_default_branch_lacks_keeps_its_review() -> Tested {
+    let lab = two_hotfixes("fold-join-own-work")?;
+    let from = lab.head()?;
+    let brief = "Review brief: round 1";
+
+    lab.git(&JOIN)?;
+    let join = lab.head()?;
+    lab.commit("own", &[("own.txt", "1\n")])?;
+    review_for_develop(&lab)?.says(0, &[brief]);
+
+    lab.git(&["reset", "-q", "--hard", &join])?;
+    write(&lab.root, "slipped-in.txt", "1\n")?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "--amend", "--no-edit"])?;
+    review_for_develop(&lab)?.says(0, &[brief]);
+
+    // A hotfix that is on `main` here and not on the remote has landed nowhere.
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("not pushed", &[("late.txt", "1\n")])?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["reset", "-q", "--hard", &from])?;
+    lab.git(&JOIN)?;
+    review_for_develop(&lab)?.says(0, &[brief]);
+    lab.git(&["update-ref", "refs/remotes/origin/main", "main"])?;
+    review_for_develop(&lab)?.says(0, &[NOT_NEEDED]);
+    lab.git(&["symbolic-ref", "-d", "refs/remotes/origin/HEAD"])?;
+    review_for_develop(&lab)?.says(0, &[brief]);
+    Ok(())
+}
+
+#[test]
+fn a_join_whose_conflict_was_solved_by_hand_keeps_its_review() -> Tested {
+    let lab = two_hotfixes("fold-join-conflict")?;
+    lab.git(&["switch", "-q", "develop"])?;
+    lab.commit("same place", &[("first", "2\n")])?;
+    lab.git(&["switch", "-q", "-C", "work", "develop"])?;
+    assert!(lab.git(&JOIN).is_err(), "the join has no conflict");
+    lab.commit("join main", &[("first", "1\n")])?;
+    assert_eq!(
+        lab.git(&["rev-list", "--count", "--merges", "-1", "HEAD"])?,
+        "1"
+    );
+    review_for_develop(&lab)?.says(0, &["Review brief: round 1"]);
+    Ok(())
+}
+
+#[test]
+fn an_open_point_on_a_join_of_landed_hotfixes_still_counts() -> Tested {
+    let lab = two_hotfixes("fold-join-open-point")?;
+    lab.git(&JOIN)?;
+    let join = lab.head()?;
+    lab.commit("own", &[("own.txt", "1\n")])?;
+    let brief = review_for_develop(&lab)?.out;
+    let end = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?.1;
+    let end = end.lines().next().ok_or("no word of the end mark")?;
+    let start = lab.git(&["rev-parse", "develop"])?;
+    let finding = r#"{"place":{"file":"first"},"kind":"must_fix","claim":"wrong","trigger":"a call","remedy":"repair it"}"#;
+    let reply = format!(
+        "{{\"diff\":\"{start}..{}\",\"end\":\"{end}\",\"findings\":[{finding}]}}",
+        lab.head()?
+    );
+    let file = lab.top.join("reply.json");
+    fs::write(&file, reply)?;
+    let file = hard_eng::git::path_text(&file)?;
+    lab.start(&["review", "--base", "develop", "--reply", file])?
+        .says(1, &["hard-eng review: repair"]);
+    lab.git(&["reset", "-q", "--hard", &join])?;
+    let said = review_for_develop(&lab)?;
+    assert!(!said.out.contains(NOT_NEEDED), "{said:?}");
+    Ok(())
+}
+
 #[test]
 fn a_clean_join_of_the_default_branch_judges_no_landed_row_again() -> Tested {
     let lab = project("fold-join-rows")?;
