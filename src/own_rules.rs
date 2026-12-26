@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WORKERS: usize = 8;
 pub(crate) const EVIDENCE: &str = "own-rules.evidence.json";
+pub(crate) const PARTS: &str = "parts";
 const NOTED_FILES: usize = 10;
 const NO_FILE: &str = "the project holds no file for it";
 /// The rules about deploys. The program reads them with code of its own and not with a pattern.
@@ -520,6 +521,8 @@ pub(crate) struct Judged {
     findings: BTreeSet<(String, u32, String)>,
     /// The words of the findings that do not take those of their rule.
     said: BTreeMap<(String, u32, String), BTreeSet<String>>,
+    /// How many parts of a line one rule found, so that a count stays the same when the line is split.
+    parts: BTreeMap<(String, u32, String), u64>,
     old: usize,
     files: Vec<String>,
     unread: Vec<Value>,
@@ -675,7 +678,10 @@ impl Judged {
             .iter()
             .flat_map(|key| {
                 let (file, line, rule) = key;
-                let place = json!({ "file": file, "line": line, "rule": rule });
+                let mut place = json!({ "file": file, "line": line, "rule": rule });
+                if let Some(parts) = self.parts.get(key).filter(|parts| **parts > 1) {
+                    place[PARTS] = json!(parts);
+                }
                 let Some(words) = self.said.get(key) else {
                     return vec![place];
                 };
@@ -842,6 +848,11 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         }
     }
     let from = |path: &str| origins.get(path).map_or(path, String::as_str).to_owned();
+    for place in &found {
+        let rule = place.rule.clone().unwrap_or_default();
+        let key = (place.file.clone(), place.line.unwrap_or(1), rule);
+        *judged.parts.entry(key).or_default() += 1;
+    }
     let groups = grouped(found, &texts);
     let mut asked: BTreeSet<String> = groups
         .iter()
