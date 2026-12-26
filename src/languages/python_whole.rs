@@ -3,7 +3,7 @@
 use super::before::{old_texts, put};
 use super::python::{self, MANIFEST, is_source, projects};
 use super::python_circles::{Edges, circles, new_circles};
-use super::python_code::{self, is_test_file};
+use super::python_code::{self, is_test_file, named_tests};
 use super::python_types::{installed, needs_packages};
 use super::{Files, NAMED, Run, Told, Tools, is_generated, is_in_pack, report, some, text_of};
 use crate::git::{self, EMPTY_TREE};
@@ -124,11 +124,10 @@ fn is_list(path: &str) -> bool {
     ending.is_some_and(|ending| ["toml", "txt", "in", "cfg"].contains(&ending))
 }
 
-fn is_test(path: &str) -> bool {
+/// A file beside the tests that helps them.
+fn is_help(path: &str) -> bool {
     let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-    is_test_file(path)
-        || name == "conftest.py"
-        || folder.split('/').any(|one| one == "tests" || one == "test")
+    name == "conftest.py" || folder.split('/').any(|one| one == "tests" || one == "test")
 }
 
 /// A comment that switches jscpd or deptry off says nothing here.
@@ -264,12 +263,10 @@ fn unused(
     let script = run.dir.join("py-whole-unused.py");
     fs::write(&script, UNUSED_TEXT).map_err(io)?;
     let asked = run.dir.join("py-whole-files.json");
-    let tests: Vec<&String> = project
-        .sources
-        .iter()
-        .filter(|path| is_test(path))
-        .collect();
-    let list = json!({"files": project.sources, "tests": tests}).to_string();
+    let tests = named_tests(run.root, &project.sources);
+    let sources = project.sources.iter();
+    let helps: Vec<&String> = sources.filter(|path| is_help(path)).collect();
+    let list = json!({"files": project.sources, "named_tests": tests, "helps": helps}).to_string();
     fs::write(&asked, list).map_err(io)?;
     let mut command = work::tool_command(python, project.root());
     command
@@ -384,6 +381,9 @@ fn copies(
 ) -> Result<Result<Vec<Copy>, String>, CheckError> {
     let place = run.dir.join("py-whole-copies");
     let mut command = tools.command(COPIES, project.root())?;
+    let mut own = named_tests(run.root, &project.sources);
+    own.retain(|path| !is_test_file(path));
+    own.push(TESTS.to_owned());
     command
         .args(work::os(&[
             ".",
@@ -394,7 +394,7 @@ fn copies(
             "--max-lines=1000000",
             "--max-size=100mb",
             "--ignore",
-            TESTS,
+            &own.join(","),
         ]))
         .arg("--output")
         .arg(&place);

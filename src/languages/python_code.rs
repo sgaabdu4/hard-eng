@@ -1,11 +1,13 @@
 //! Which lines of a Python file need a test: not a comment, not the settings of a tool, not a step of a database migration.
 
+use super::python::{OwnTests, own_tests};
 use super::{is_generated, text_of};
 use crate::git::{self, TreeHasher};
 use crate::work::{CheckError, Loaded};
 use ast_grep_core::AstGrep;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
+use globset::Glob;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -54,15 +56,71 @@ pub(crate) fn is_test_file(path: &str) -> bool {
     })
 }
 
-/// A script with the name of a test, such as `scripts/test_email.py`, that the settings of pytest leave out, or a `tests.py` with no test. pytest never starts it, and starting it can do anything.
-pub(super) fn is_script(root: &Path, folder: &str, places: &[String], path: &str) -> bool {
+/// Whether a pattern of `python_files` fits, as pytest reads it.
+fn fits(pattern: &str, path: &str) -> bool {
+    let (pattern, path) = if pattern.contains('/') {
+        (format!("**/{pattern}"), path)
+    } else {
+        (pattern.to_owned(), name_of(path))
+    };
+    Glob::new(&pattern).is_ok_and(|glob| glob.compile_matcher().is_match(path))
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+fn is_inside(folder: &str, places: &[String], path: &str) -> bool {
     let rest = Path::new(path).strip_prefix(folder);
-    let is_inside = |rest: &Path| {
+    let is_in = |rest: &Path| {
         let mut places = places.iter();
         places.any(|one| rest.starts_with(one.trim_start_matches("./")) || one.contains('*'))
     };
+    rest.is_ok_and(is_in)
+}
+
+/// A name alone makes no test: code can have it too. With no folders for tests, a pattern for each file, such as `*.py`, counts only where the path says test.
+fn is_own_test(root: &Path, own: &OwnTests, path: &str) -> bool {
+    if !path.ends_with(".py") || ["conftest.py", "__init__.py"].contains(&name_of(path)) {
+        return false;
+    }
+    let is_for_all = |one: &String| fits(one, "a.py") && fits(one, "z.py");
+    let says_test = || {
+        let mut words = path.split(|one: char| !one.is_ascii_alphanumeric());
+        words.any(|word| word == "test" || word == "tests")
+    };
+    let is_there = |one: &String| {
+        if own.places.is_empty() {
+            !is_for_all(one) || says_test()
+        } else {
+            is_inside(&own.folder, &own.places, path)
+        }
+    };
+    let mut names = own.names.iter();
+    names.any(|one| fits(one, path) && is_there(one)) && has_test(root, path)
+}
+
+/// A test file by the usual names or by those that the project gives.
+pub(super) fn is_named_test(root: &Path, path: &str) -> bool {
+    is_test_file(path) || is_own_test(root, &own_tests(root, folder_of(path)), path)
+}
+
+/// The test files among these, with the settings of each folder read once.
+pub(super) fn named_tests(root: &Path, paths: &[String]) -> Vec<String> {
+    let mut all = BTreeMap::new();
+    let is_test = |path: &&String| {
+        let folder = folder_of(path);
+        let own = all.entry(folder.to_owned());
+        is_test_file(path)
+            || is_own_test(root, own.or_insert_with(|| own_tests(root, folder)), path)
+    };
+    paths.iter().filter(is_test).cloned().collect()
+}
+
+/// A script with the name of a test, such as `scripts/test_email.py`, that the settings of pytest leave out, or a `tests.py` with no test. pytest never starts it, and starting it can do anything.
+pub(super) fn is_script(root: &Path, folder: &str, places: &[String], path: &str) -> bool {
     let can_be_script =
-        name_of(path) == "tests.py" || !places.is_empty() && !rest.is_ok_and(is_inside);
+        name_of(path) == "tests.py" || !places.is_empty() && !is_inside(folder, places, path);
     can_be_script && !has_test(root, path)
 }
 
@@ -101,7 +159,7 @@ pub(super) fn is_settings(root: &Path, path: &str) -> bool {
 /// A test must reach the lines of this file.
 pub(super) fn is_code(root: &Path, path: &str) -> bool {
     path.ends_with(".py")
-        && !is_test_file(path)
+        && !is_named_test(root, path)
         && !is_settings(root, path)
         && !is_generated(root, path)
 }
