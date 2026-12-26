@@ -944,7 +944,7 @@ fn change(repo: &mut ws::Repo, kind: &str) -> Fine {
             Ok(())
         }
         "notes" => Ok(fs::write(
-            repo.root.join("packages/shared/README.md"),
+            repo.root.join("packages/shared/notes.txt"),
             "Notes\n",
         )?),
         "settings" => repo.append("packages/shared/tsconfig.json", "\n"),
