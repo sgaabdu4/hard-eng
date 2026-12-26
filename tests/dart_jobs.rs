@@ -2399,3 +2399,129 @@ fn a_dart_test_that_puts_the_path_together_is_started_by_the_first_folder_or_by_
     assert_eq!(read_by(&env, "web/src/other.ts")?, "built_test.dart");
     Ok(())
 }
+
+/// The text of the one file with this name below a folder.
+fn scratch_file(folder: &Path, name: &str) -> Result<String, Box<dyn Error>> {
+    let mut open = vec![folder.to_path_buf()];
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                open.push(path);
+            } else if path.ends_with(name) {
+                return Ok(fs::read_to_string(path)?);
+            }
+        }
+    }
+    Err(format!("no {name}").into())
+}
+
+const ORDERS: &str = "import 'store.dart';
+
+Future<String?> ownerOf(Store store, String id) async {
+  return (await store.get('orders', id))?.owner;
+}
+";
+const ORDERS_TWICE: &str = "import 'store.dart';
+
+Future<String?> ownerOf(Store store, String id) async {
+  if (await store.get('orders', id) == null) return null;
+  return nameOf(store, id);
+}
+
+Future<String?> nameOf(Store store, String id) async =>
+    (await store.get('orders', id))?.owner;
+";
+/// It answers as the counter would: the code that asks twice does so in a request, and the other code does not.
+const COUNTING: &str = r#"if [ "$2" = test ] && [ -n "$HARD_ENG_COUNT" ]; then
+  cat lib/orders.dart test/orders_test.dart >> "$HOME/ran"
+  cat lib/hard_eng_counter.dart > /dev/null || exit 1
+  grep -q nameOf lib/orders.dart && cat "$HOME/calls" > "$HARD_ENG_COUNT/log/1.jsonl"
+fi
+"#;
+const CALLS: &str = r#"{"n":1,"e":1,"t":"test/orders_test.dart:5","s":1,"a":["=\"orders\"","=\"o1\""]}
+{"k":1,"v":[]}
+{"n":2,"e":1,"t":"test/orders_test.dart:5","s":0,"a":["=\"orders\"","=\"o1\""],"w":"test/orders_test.dart","f":["lib/orders.dart:9","lib/orders.dart:5"],"g":["lib/orders.dart:4"]}
+{"k":2,"v":[]}
+"#;
+
+/// A change that asks twice, with a stand-in for the counter.
+fn counted(name: &str, counting: &str) -> Result<Project, Box<dyn Error>> {
+    let edits = [("lib/orders.dart", ORDERS_TWICE)];
+    let project = Project::new(
+        name,
+        &[
+            ("pubspec.yaml", "name: own\n"),
+            (
+                "lib/store.dart",
+                "class Order {\n  Order(this.owner);\n  final String owner;\n}\n\nabstract class Store {\n  Future<Order?> get(String table, String id);\n}\n",
+            ),
+            (
+                "lib/remote.dart",
+                "import 'package:dart_appwrite/dart_appwrite.dart';\nimport 'store.dart';\n\nclass RemoteStore implements Store {\n  @override\n  Future<Order?> get(String table, String id) async => null;\n}\n",
+            ),
+            ("lib/orders.dart", ORDERS),
+            (
+                "test/orders_test.dart",
+                "import 'package:own/orders.dart';\nimport 'package:test/test.dart';\n\nvoid main() {\n  test('an order has an owner', () async {\n    await ownerOf(store, 'o1');\n  });\n  test('one line', () async => await ownerOf(store, 'o2'));\n}\n",
+            ),
+        ],
+        &edits,
+    )?;
+    dart_sdk::dart(
+        &project.root.with_file_name("sdk/bin/dart"),
+        &[counting, SDK].concat(),
+    )?;
+    // The counter is no code of the project, though Dart covers it too.
+    let lcov = "SF:lib/orders.dart\nDA:4,1\nDA:5,1\nDA:9,1\nend_of_record\nSF:lib/hard_eng_counter.dart\nDA:1,0\nend_of_record\n";
+    project.tests("tree", "test/orders_test.dart", true, lcov)?;
+    fs::write(project.home().join("calls"), CALLS)?;
+    Ok(project)
+}
+
+#[test]
+fn a_dart_test_that_reads_the_code_is_believed_only_in_the_project() -> Fine {
+    const READS: &str = r#"[ -z "$HARD_ENG_COUNT" ] ||
+  echo '["test/orders_test.dart","lib/orders.dart"]' > "$HARD_ENG_COUNT/read/1.jsonl"
+"#;
+    let project = counted("db-calls-reads", &[COUNTING, READS].concat())?;
+    project.tests("project", "test/orders_test.dart", false, "")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("Expected: 2"), "{said}");
+    let starts = fs::read_to_string(project.home().join("starts"))?;
+    assert!(starts.starts_with("test tree\ntest project\n"), "{starts}");
+    Ok(())
+}
+
+#[test]
+fn dart_code_is_counted_in_a_copy_and_the_project_stays_as_it_is() -> Fine {
+    let project = counted("db-calls-dart", COUNTING)?;
+    let home = project.home();
+    let said = project.run("verify", 1)?;
+    let line = "lib/orders.dart:9 database-asked-twice: `get(\"orders\", ...)` was already asked in ownerOf (line 4). Pass that on, or name this one fresh... to read again";
+    assert!(said.contains(line), "{said}");
+    let ran = fs::read_to_string(home.join("ran"))?;
+    let starts = fs::read_to_string(home.join("starts"))?;
+    assert_eq!(
+        starts, "test tree\ntest tree\n",
+        "the change, then the base"
+    );
+    let records = project.root.with_file_name("records");
+    let coverage = scratch_file(&records, "dart-test.lcov.info")?;
+    assert!(!coverage.contains("hard_eng"), "{coverage}");
+    for part in [
+        "import 'package:own/hard_eng_counter.dart'; import 'store.dart';",
+        "await (~(heCall(0,'get',2,{0:('','orders'),1:('',id)}),heOn(0,store).get('orders', id)))",
+        "void main() {setUp(heStart('test/orders_test.dart'));",
+        "heStep('test/orders_test.dart:6');await ownerOf",
+        "() async => heIs('test/orders_test.dart:8') ? (await ownerOf(store, 'o2')) : throw 0);",
+    ] {
+        assert!(ran.contains(part), "no {part:?} in {ran}");
+    }
+    assert_eq!(
+        fs::read_to_string(project.root.join("lib/orders.dart"))?,
+        ORDERS_TWICE
+    );
+    assert!(!project.root.join("lib/hard_eng_counter.dart").exists());
+    Ok(())
+}
