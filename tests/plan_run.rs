@@ -1802,6 +1802,30 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
     Ok(())
 }
 
+/// #1916
+#[test]
+fn a_plan_with_many_rows_is_told_to_give_away_what_works_alone_and_stays_in_form() -> Tested {
+    let project = Project::new("plan-many-rows")?;
+    let rows = |count: usize| -> Vec<String> {
+        (0..count)
+            .map(|at| test_row(&format!("result-{at}"), "test", TEST, NAME))
+            .collect()
+    };
+    project.write(&[(CRITERIA, &criteria(&rows(9)))])?;
+    let told = project.plan("plan")?;
+    told.says(
+        0,
+        &[
+            "in form (9 rows",
+            "large plan: 9 rows",
+            "a request and a criteria file of its own",
+        ],
+    );
+    project.write(&[(CRITERIA, &criteria(&rows(8)))])?;
+    project.plan("plan")?.lacks(&["large plan"]);
+    Ok(())
+}
+
 #[test]
 fn a_plan_in_form_names_the_limits_for_code_before_the_work() -> Tested {
     let project = Project::new("plan-limits")?;

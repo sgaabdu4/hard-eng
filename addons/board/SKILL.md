@@ -12,6 +12,7 @@ The script is `scripts/trello.py` in this folder. Setup is a tracked `trello.jso
 
 ## Read
 
+- First `.agents/trello-coordinator.md` of the project, when it is there: its own lines. They add to these rules and lift none.
 - Each run: [one run](references/run.md), [report lists](references/lists.md) and [hosts](references/hosts.md).
 - Before a post: [posts](references/posts.md), and [facts and due dates](references/facts.md).
 - Before you start or follow a worker: [workers](references/workers.md).
