@@ -167,6 +167,18 @@ class Money(BenchCase):
         budgets = [float(one["budget"]) for one in self.bench.seen()]
         self.assertEqual(budgets, [self.ceiling(), 1.5, 1.0])
 
+    def test_more_runs_of_one_task_stay_owed_until_they_are_done(self) -> None:
+        self.bench.control(cost=1.0)
+        words = (YES, "--arms", "plain", "--max-usd")
+        self.good(self.bench.start(*words, "9", "--runs", "1", "--tasks", "t10-wording,t03-rename"))
+        self.good(self.bench.start(*words, "3", "--runs", "4", "--tasks", "t10-wording"))
+        self.assertEqual(len(self.bench.seen()), 3)
+        _, _, book = report.load(self.bench.work)
+        self.assertEqual(book.reps_of, {"t10-wording": 4, "t03-rename": 1})
+        self.good(self.bench.start(*words, "3", "--runs", "1", "--tasks", "t10-wording"))
+        _, _, book = report.load(self.bench.work)
+        self.assertEqual(book.reps_of["t10-wording"], 4)
+
     def test_the_cap_holds_when_runs_at_the_same_time_use_their_whole_budget(self) -> None:
         self.bench.control(cost="budget", seconds=0.4)
         words = (YES, "--runs", "1", "--tasks", "t10-wording,t03-rename,t09-refund,t12-move", "--arms", "plain")
@@ -1040,31 +1052,100 @@ class Verdict(unittest.TestCase):
     TASKS = [
         Task("c-one", "correct", "c", grade=None, sound=(), flawed=()),
         Task("f-one", "fault", "f", grade=None, sound=(), flawed=()),
+        *(
+            Task(f"c-{number}", "correct", "c", grade=None, sound=(), flawed=())
+            for number in range(6)
+        ),
         Task("h-held", "fault", "h", grade=None, sound=(), flawed=(), held=True),
     ]
 
-    def records(self, **changes: dict) -> list[dict]:
+    def records(self, runs: int = 3, /, **changes: Any) -> list[dict[str, Any]]:
         made = []
         for task in self.TASKS:
-            for rep in (1, 2, 3):
+            for rep in range(1, runs + 1):
                 made.append(record(task.id, "old", rep, tokens={"total": 2000 + 10 * rep}))
                 made.append(record(task.id, "new", rep))
         for one in made:
             one.update(changes.get(f"{one['task']}|{one['arm']}|{one['rep']}".replace("-", "_").replace("|", "__"), {}))
         return made
 
-    def verdict(self, records: list[dict], reps: int = 3) -> tuple[str, str]:
-        word, reasons = report.verdict(self.TASKS[:2], records, "old", "new", reps)
+    def verdict(
+        self, records: list[dict[str, Any]], reps: int = 3, **reps_of: int
+    ) -> tuple[str, str]:
+        book = report.Book(reps_of={task.replace("_", "-"): runs for task, runs in reps_of.items()})
+        word, reasons = report.verdict(self.TASKS[:8], records, "old", "new", reps, book)
         return word, " ".join(reasons)
 
-    def test_fewer_tokens_than_the_noise_allows_is_accepted(self) -> None:
-        self.assertEqual(self.verdict(self.records())[0], "accepted")
+    def test_a_fall_in_each_of_eight_tasks_is_accepted_also_after_one_run(self) -> None:
+        for runs in (1, 2, 3):
+            word, why = self.verdict(self.records(runs), runs)
+            self.assertEqual(word, "accepted", why)
+            self.assertIn("tokens fall by", why)
 
     def test_a_lost_catch_is_not_better(self) -> None:
-        bad = {"passed": False, "failures": ["trap"]}
-        word, why = self.verdict(self.records(f_one__new__2={"grade": bad}))
+        bad = {"grade": {"passed": False, "failures": ["trap"]}}
+        word, why = self.verdict(self.records(f_one__new__2=bad, f_one__new__3=bad))
         self.assertEqual(word, "not better")
-        self.assertIn("f-one loses a catch: 2 of 3, before 3 of 3", why)
+        self.assertIn("f-one loses a catch: 1 of 3, before 3 of 3", why)
+
+    def test_one_lost_run_asks_for_more_runs_of_that_task_only(self) -> None:
+        bad = {"grade": {"passed": False, "failures": ["trap"]}}
+        for runs in (1, 3):
+            word, why = self.verdict(self.records(runs, f_one__new__1=bad), runs)
+            self.assertEqual(word, "not decided")
+            self.assertIn(f"--arms old,new --tasks f-one --runs {runs + 3}", why)
+            more = [
+                one
+                for one in self.records(runs + 3, f_one__new__1=bad)
+                if one["task"] == "f-one" or one["rep"] <= runs
+            ]
+            word, why = self.verdict(more, runs, f_one=runs + 3)
+            self.assertEqual(word, "accepted", why)
+            self.assertIn(f"f-one loses a catch: {runs + 2} of {runs + 3}", why)
+            cut_short = [one for one in more if one["rep"] <= runs + 1]
+            word, why = self.verdict(cut_short, runs, f_one=runs + 3)
+            self.assertEqual(word, "not decided")
+            self.assertIn(f"f-one old: {runs + 1} of {runs + 3} valid runs", why)
+            again = [
+                one if one["rep"] != runs + 1 or one["arm"] == "old" else {**one, **bad}
+                for one in more
+            ]
+            word, why = self.verdict(again, runs, f_one=runs + 3)
+            self.assertEqual(word, "not better")
+            self.assertIn("f-one loses a catch", why)
+
+    def test_a_report_tells_which_task_has_more_runs(self) -> None:
+        book = report.Book(reps_of={task.id: 6 if task.id == "f-one" else 3 for task in self.TASKS})
+        more = [one for one in self.records(6) if one["task"] == "f-one" or one["rep"] <= 3]
+        tasks = self.TASKS[:8]
+        out = report.render(
+            tasks, more, ["old", "new"], 6, held_back=False, base="old", candidate="new", book=book
+        )
+        self.assertIn("8 tasks, 3 runs each", out)
+        self.assertIn("more runs, because one was lost: f-one 6", out)
+        self.assertIn("27 valid, 0 invalid, 0 missing", out)
+        self.assertIn("shown on 1 of 1 fault tasks", out)
+        self.assertRegex(out, r"f-one +fault +6/6 .* 6/6")
+        self.assertRegex(out, r"c-one +correct +3/3 .* 3/3")
+
+    def test_runs_that_lack_in_both_arms_are_missing_too(self) -> None:
+        early = [one for one in self.records() if one["rep"] == 1]
+        one_task = [one for one in self.records() if one["task"] != "c-one" or one["rep"] == 1]
+        no_good = {"valid": False, "invalid_reason": "timeout"}
+        for some in (
+            early,
+            one_task,
+            [{**one, **no_good} if one["rep"] == 3 else one for one in self.records()],
+        ):
+            word, why = self.verdict(some)
+            self.assertEqual(word, "not decided")
+            self.assertIn("runs are missing or invalid", why)
+
+    def test_one_dear_task_is_not_hidden_by_many_small_falls(self) -> None:
+        dear = {f"c_one__new__{rep}": {"tokens": {"total": 20_000}} for rep in (1, 2, 3)}
+        word, why = self.verdict(self.records(**dear))
+        self.assertEqual(word, "not better")
+        self.assertIn("tokens do not fall", why)
 
     def test_more_wrong_stops_is_not_better(self) -> None:
         word, why = self.verdict(self.records(c_one__new__1={"stops": 1}))
@@ -1077,31 +1158,67 @@ class Verdict(unittest.TestCase):
         self.assertEqual(word, "not better")
         self.assertIn("wrong stops rise", why)
 
+    def test_single_lost_runs_in_many_tasks_are_a_loss_together(self) -> None:
+        bad = {"grade": {"passed": False, "failures": ["trap"]}}
+        for lost, wanted in ((("c-0", "c-1"), "accepted"), (("c-0", "c-1", "c-2"), "not better")):
+            some = [
+                {**one, **bad}
+                if one["arm"] == "new" and one["rep"] == 1 and one["task"] in lost
+                else one
+                for one in self.records(6)
+                if one["rep"] <= 3 or one["task"] in lost
+            ]
+            word, why = self.verdict(some, 3, **dict.fromkeys(lost, 6))
+            self.assertEqual(word, wanted, why)
+
     def test_a_correct_task_done_less_often_is_not_better(self) -> None:
-        bad = {"passed": False, "failures": ["hidden"]}
-        word, why = self.verdict(self.records(c_one__new__3={"grade": bad}))
+        bad = {"grade": {"passed": False, "failures": ["hidden"]}}
+        word, why = self.verdict(self.records(c_one__new__2=bad, c_one__new__3=bad))
         self.assertEqual(word, "not better")
         self.assertIn("c-one is done right less often", why)
 
     def test_tokens_that_do_not_fall_are_not_better(self) -> None:
-        more = {f"{task}__new__{rep}": {"tokens": {"total": 2500}} for task in ("c_one", "f_one") for rep in (1, 2, 3)}
-        self.assertEqual(self.verdict(self.records(**more))[0], "not better")
+        more = [
+            {**one, "tokens": {"total": 2500}} if one["arm"] == "new" else one
+            for one in self.records()
+        ]
+        self.assertEqual(self.verdict(more)[0], "not better")
 
-    def test_a_fall_inside_the_noise_is_not_decided(self) -> None:
-        wide = {
-            f"{task}__new__{rep}": {"tokens": {"total": total}}
-            for task in ("c_one", "f_one")
-            for rep, total in ((1, 1000), (2, 1990), (3, 3000))
-        }
-        word, why = self.verdict(self.records(**wide))
-        self.assertEqual(word, "not decided")
-        self.assertIn("noise", why)
+    def test_a_fall_that_chance_can_give_is_not_decided(self) -> None:
+        for dearer in (("c-0", "c-1"), ("c-0", "c-1", "c-2")):
+            some = [
+                {**one, "tokens": {"total": 2300}}
+                if one["arm"] == "new" and one["task"] in dearer
+                else one
+                for one in self.records()
+            ]
+            word, why = self.verdict(some)
+            self.assertEqual(word, "not decided", why)
+            self.assertIn("chance", why)
 
-    def test_missing_invalid_uncounted_or_single_runs_are_never_a_pass(self) -> None:
+    def test_a_fall_in_too_few_tasks_is_not_decided(self) -> None:
+        for count, wanted in ((2, "not decided"), (6, "not decided"), (7, "accepted")):
+            word, why = report.verdict(self.TASKS[:count], self.records(), "old", "new", 3)
+            self.assertEqual(word, wanted, why)
+            self.assertEqual("too few" in " ".join(why), count < 7)
+
+    def test_the_chance_is_counted_out(self) -> None:
+        self.assertEqual(report._chance([-1.0]), 0.5)
+        self.assertEqual(report._chance([-1.0, -2.0, -3.0]), 1 / 8)
+        self.assertEqual(report._chance([1.0, -2.0, -3.0]), 2 / 8)
+        self.assertEqual(report._chance([1.0, 2.0, 3.0]), 1.0)
+        self.assertEqual(report._chance([0.0]), 1.0)
+        # Equal sizes share a rank, so their order does not count.
+        self.assertEqual(report._chance([1.0, -1.0]), 3 / 4)
+        self.assertEqual(report._chance([-1.0, 1.0]), 3 / 4)
+        # The size decides the rank, not the place.
+        self.assertEqual(report._chance([-3.0, 1.0, -2.0]), 2 / 8)
+
+    def test_missing_invalid_or_uncounted_runs_are_never_a_pass(self) -> None:
         missing = [one for one in self.records() if not (one["task"] == "c-one" and one["rep"] == 2)]
         invalid = self.records(f_one__new__1={"valid": False, "invalid_reason": "timeout"})
         uncounted = self.records(f_one__new__1={"stops": None})
-        for records, reps in ((missing, 3), (invalid, 3), (uncounted, 3), (self.records(), 1)):
+        for records, reps in ((missing, 3), (invalid, 3), (uncounted, 3)):
             word, why = self.verdict(records, reps)
             self.assertEqual(word, "not decided", why)
 
@@ -1117,15 +1234,11 @@ class Verdict(unittest.TestCase):
         blocked = {"exit": 0, "blocked": True, "not_judged": 0, "clear": False}
         self.assertEqual(self.verdict(self.records(c_one__new__1={"check": blocked}))[0], "not better")
 
-    def test_the_noise_is_the_larger_spread_of_both_arms(self) -> None:
-        for arm, totals in (("old", (1200, 2600, 3300)), ("new", (100, 900, 1600))):
-            wide = {f"{task}__{arm}__{rep}": {"tokens": {"total": total}} for task in ("c_one", "f_one") for rep, total in enumerate(totals, 1)}
-            word, why = self.verdict(self.records(**wide))
-            self.assertEqual(word, "not decided", why)
-
     def test_a_run_at_the_time_limit_is_a_lost_catch_and_hides_no_tokens(self) -> None:
         late = {"grade": {"passed": False, "failures": ["time-limit"]}, "tokens": None, "cost_usd": None}
-        self.assertEqual(self.verdict(self.records(f_one__new__2=late))[0], "not better")
+        self.assertEqual(
+            self.verdict(self.records(f_one__new__2=late, f_one__new__3=late))[0], "not better"
+        )
         word, why = self.verdict(self.records(f_one__old__2=late))
         self.assertEqual(word, "not decided")
         self.assertIn("tokens", why)
@@ -1137,7 +1250,10 @@ class Verdict(unittest.TestCase):
         self.assertIn("1 run of old", why)
         dear = {"tokens": {"total": 9000}}
         word, why = self.verdict(
-            self.records(f_one__old__2=late, **{f"f_one__new__{rep}": dear for rep in (1, 2, 3)})
+            [
+                {**one, **dear} if one["arm"] == "new" else one
+                for one in self.records(f_one__old__2=late)
+            ]
         )
         self.assertEqual(word, "not better", why)
         both = {f"f_one__{arm}__2": {**late, "tokens": {"total": total}} for arm, total in (("old", 1990), ("new", 900))}
@@ -1222,19 +1338,21 @@ class Places(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.work = Path(folder.name)
         schedule.write_json(self.work / "meta.json", {"arms": {"released": "x", "rebuild": "y"}, "made_of": {"released": "revision abc"}, "reps": 3, "pilot": False})
+        self.task = [task for task in all_tasks() if task.id == "t10-wording"]
+        self.tasks = [task for task in all_tasks() if task.kind == "correct" and not task.held][:7]
+        self.assertIn(self.task[0], self.tasks)
         ledger = schedule.Ledger(self.work / "ledger.jsonl")
         for arm, tokens in (("released", 2000), ("rebuild", 1000)):
-            for rep in (1, 2, 3):
-                name = execute.run_id("t10-wording", arm, rep)
-                ledger.begin(f"{arm}{rep}", name, arm, 1.0)
-                ledger.end(f"{arm}{rep}", 0.1)
-                one = record("t10-wording", arm, rep, tokens={"total": tokens}, attempt=f"{arm}{rep}", folder=name)
+            for task, rep in ((task.id, rep) for task in self.tasks for rep in (1, 2, 3)):
+                name, attempt = execute.run_id(task, arm, rep), f"{task} {arm}{rep}"
+                ledger.begin(attempt, name, arm, 1.0)
+                ledger.end(attempt, 0.1)
+                one = record(task, arm, rep, tokens={"total": tokens}, attempt=attempt, folder=name)
                 schedule.write_json(self.work / "runs" / name / "result.json", one)
-        self.task = [task for task in all_tasks() if task.id == "t10-wording"]
 
     def word(self) -> tuple[str, str]:
         meta, records, book = report.load(self.work)
-        word, why = report.verdict(self.task, records, "released", "rebuild", 3, book)
+        word, why = report.verdict(self.tasks, records, "released", "rebuild", 3, book)
         return word, " ".join(why)
 
     def place(self, arm: str, rep: int) -> Path:
@@ -1243,9 +1361,18 @@ class Places(unittest.TestCase):
     def test_a_whole_round_is_decided_and_the_report_tells_what_each_arm_is(self) -> None:
         self.assertEqual(self.word()[0], "accepted")
         meta, records, book = report.load(self.work)
-        out = report.render(self.task, records, list(meta["arms"]), 3, held_back=False, base="released", candidate="rebuild", book=book)
+        out = report.render(
+            self.tasks,
+            records,
+            list(meta["arms"]),
+            3,
+            held_back=False,
+            base="released",
+            candidate="rebuild",
+            book=book,
+        )
         self.assertIn("released: revision abc", out)
-        self.assertIn("attempts: 3, of which repeated: 0", out)
+        self.assertIn("attempts: 21, of which repeated: 0", out)
         self.assertIn("runs `python3 .hooks/hard-eng.py stop claude`", out)
         self.assertIn("runs `hard-eng check --base origin/main`, `hard-eng verify --base origin/main`", out)
 

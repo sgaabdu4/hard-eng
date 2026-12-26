@@ -14,6 +14,7 @@ import uuid
 from collections.abc import Iterator
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+from typing import Any
 
 import base
 import estimate
@@ -21,6 +22,7 @@ import execute
 import sandbox
 from arms import ARMS, Install
 from grading import Project
+from tasks import Task
 
 INVALID_IN_A_ROW = 3
 # A run gets at most this many times what a run may cost, so that one that hangs does not hold the whole cap.
@@ -279,23 +281,43 @@ def measured(bun: Path) -> str:
     return digest.hexdigest()
 
 
-def _meta(work: Path, agent: dict, version: str, arms: dict[str, dict], bun: Path, reps: int, pilot: bool) -> None:
+def _meta(
+    work: Path,
+    agent: dict[str, Any],
+    version: str,
+    arms: dict[str, dict[str, Any]],
+    bun: Path,
+    tasks: list[Task],
+    reps: int,
+    pilot: bool,
+) -> None:
     meta = read_json(work / "meta.json")
     shape = {name: agent.get(name) for name in ("model", "argv", "env", "pass_env", "timeout_seconds")}
     if meta and (meta["agent"] != shape or meta["agent_version"] != version):
         raise Refused("the agent command, its model or its version changed; use a new work folder")
-    tasks = measured(bun)
-    if meta and meta["measured"] != tasks:
+    made_with = measured(bun)
+    if meta and meta["measured"] != made_with:
         raise Refused("the runner, the tasks, the fixture or Bun changed since this work folder was made; use a new work folder")
+    planned = meta.get("reps_of", {})
     write_json(
         work / "meta.json",
         {
             "agent": shape,
             "agent_version": version,
-            "measured": tasks,
-            "arms": {**meta.get("arms", {}), **{name: one["identity"] for name, one in arms.items()}},
-            "made_of": {**meta.get("made_of", {}), **{name: one["made_of"] for name, one in arms.items()}},
+            "measured": made_with,
+            "arms": {
+                **meta.get("arms", {}),
+                **{name: one["identity"] for name, one in arms.items()},
+            },
+            "made_of": {
+                **meta.get("made_of", {}),
+                **{name: one["made_of"] for name, one in arms.items()},
+            },
             "reps": max(reps, meta.get("reps", 0)),
+            "reps_of": {
+                **planned,
+                **{task.id: max(reps, planned.get(task.id, 0)) for task in tasks},
+            },
             "pilot": pilot and meta.get("pilot", True),
         },
     )
@@ -306,7 +328,7 @@ def start(work: Path, *, agent: dict, arms: list[str], tasks: list, reps: int, p
     with alone(work):
         version = agent_version(agent)
         made = build_bases(work, arms, bun, program, source)
-        _meta(work, agent, version, made, bun, reps, pilot)
+        _meta(work, agent, version, made, bun, tasks, reps, pilot)
         shared = {name: one["shared"] for name, one in made.items()}
         return _run_all(work, agent, version, arms, tasks, reps, cap, jobs, bun, redo_invalid, shared)
 
