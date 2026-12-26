@@ -59,7 +59,8 @@ fn pass(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
     for part in files.chunks(AT_ONCE) {
         let mut command = work::tool_command(&bun.path()?, copies.path());
         command.args(check::format_args("--write", part));
-        let output = command.output().map_err(work::bun_error)?;
+        let output = crate::booking::output(&mut command, std::process::Stdio::null())
+            .map_err(work::bun_error)?;
         if !output.status.success() {
             let said = check::escaped_output(&[output.stdout, output.stderr].concat());
             heard.extend(said.lines().map(str::to_owned));
