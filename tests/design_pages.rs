@@ -463,6 +463,33 @@ fn an_error_boundary_around_all_pages_is_no_frame_of_a_page() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_header_in_the_layout_of_all_pages_is_their_frame_when_no_library_is_there() -> Fine {
+    let needs = "{\"name\": \"web\", \"dependencies\": {\"next\": \"16.0.0\"}}";
+    let layout = |inside: &str| {
+        format!(
+            "export default function Layout({{ children }}) {{\n  return (\n    <html lang=\"en\">\n      <body>{inside}</body>\n    </html>\n  );\n}}\n"
+        )
+    };
+    let (framed, bare) = (
+        layout("<header>Shop</header>{children}"),
+        layout("{children}"),
+    );
+    for (name, root, count) in [("framed", &framed, 0), ("bare", &bare, 1)] {
+        let files = [
+            ("web/package.json", needs),
+            ("web/app/layout.tsx", root.as_str()),
+            ("web/app/page.tsx", DRAWN),
+            ("web/app/about/page.tsx", DRAWN),
+        ];
+        let repo = based(&format!("design-layout-{name}"), &json!({}), &files)?;
+        put(&repo, "web/app/terms/page.tsx", DRAWN)?;
+        let ran = check(&repo)?;
+        assert_eq!(ran.found().len(), count, "{name} {}", ran.said);
+    }
+    Ok(())
+}
+
 /// #1201
 #[test]
 fn a_start_page_that_is_blank_until_its_script_runs_is_new_and_an_old_one_is_not() -> Fine {
@@ -473,12 +500,21 @@ fn a_start_page_that_is_blank_until_its_script_runs_is_new_and_an_old_one_is_not
     };
     let needs = "{\"name\": \"web\", \"dependencies\": {\"react-dom\": \"19.0.0\"}}";
     let blank = start("");
-    let files = [("web/package.json", needs), ("old/index.html", &*blank)];
+    let files = [
+        ("web/package.json", needs),
+        ("old/index.html", &*blank),
+        ("gone/index.html", &*blank),
+    ];
     let repo = based("design-blank", &json!({}), &files)?;
     put(
         &repo,
         "old/index.html",
         &blank.replace("app\"", "app wide\""),
+    )?;
+    fs::create_dir_all(repo.root.join("moved"))?;
+    fs::rename(
+        repo.root.join("gone/index.html"),
+        repo.root.join("moved/index.html"),
     )?;
     for (body, is_new) in [
         ("", true),

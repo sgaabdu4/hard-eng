@@ -243,6 +243,50 @@ fn a_last_word_that_many_parts_share_is_no_like_job_without_like_code() -> Fine 
 }
 
 #[test]
+fn a_part_of_a_kind_that_draws_the_same_parts_stays_close() -> Fine {
+    let sure = "export function ConfirmDialog({ title, onYes }) {\n  const sure = useSure(onYes);\n  return (\n    <Modal title={title}>\n      <ModalBody>This cannot be undone</ModalBody>\n      <ModalFooter><Action onPress={sure}>Yes</Action></ModalFooter>\n    </Modal>\n  );\n}\n";
+    let bullets = "export const BulletList = ({ items }) => <ul className=\"dots\">{items.map((item) => <li key={item}>{item}</li>)}</ul>;\n";
+    let other = |name: &str| format!("export const {name} = () => <video src=\"/{name}\" />;\n");
+    let names = ["PhotoDialog", "FilmDialog", "PhotoList", "FilmList"];
+    let others = names.map(|name| (format!("{UI}/{}.tsx", name.to_lowercase()), other(name)));
+    let (confirm, bullet) = (format!("{UI}/confirm.tsx"), format!("{UI}/bullet.tsx"));
+    let mut files = base_files();
+    files.extend([(&*confirm, sure), (&*bullet, bullets)]);
+    files.extend(
+        others
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str())),
+    );
+    let repo = based("design-kind-same", &library(), &files)?;
+    for (name, near, text) in [
+        (
+            "NoticeDialog",
+            "ConfirmDialog",
+            "export function NoticeDialog(props) {\n  return <Modal title=\"Saved\"><ModalBody>{props.children}<p>We sent it to them.</p></ModalBody><ModalFooter><Action tone=\"quiet\">Close it</Action></ModalFooter></Modal>;\n}\n",
+        ),
+        (
+            "TickList",
+            "BulletList",
+            "export function TickList(props: Props) {\n  const all = props.items.filter(Boolean);\n  return <ul>{all.map((one, at) => <li key={at}><span>{one.done}</span><b>{one.name}</b></li>)}</ul>;\n}\n",
+        ),
+    ] {
+        put(
+            &repo,
+            HOME,
+            &format!("export const Home = () => <{name} />;\n"),
+        )?;
+        put(&repo, &format!("{UI}/fresh.tsx"), text)?;
+        let ran = check(&repo)?;
+        assert!(
+            ran.told().contains(&format!("Close are: {near}")),
+            "{near} {}",
+            ran.said
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_new_part_is_used_by_a_screen_also_through_another_part() -> Fine {
     let repo = based("design-used", &library(), &base_files())?;
     put(&repo, &format!("{UI}/tile.tsx"), &part("Tile"))?;

@@ -395,6 +395,7 @@ fn closest([library, now]: [&Library; 2], lang: Lang, name: &str, text: &str) ->
     let words = job_words(name);
     let own = pieces(text, name);
     let is_of_a_table = is_piece_of_a_table(text, name);
+    let drawn = drawn_names(text, name);
     let ends_alike =
         |other: &str| words.last().is_some() && job_words(other).last() == words.last();
     let kin = library.parts.keys();
@@ -415,7 +416,12 @@ fn closest([library, now]: [&Library; 2], lang: Lang, name: &str, text: &str) ->
             is_like && (is_of_a_table || !is_piece_of_a_table(library.text(&entry.file), other));
         let alike = likeness(&own, library.pieces_of(other, entry));
         let is_general = its.len() == 1;
-        let is_like = is_like && (!is_a_kind || shared > 1 || is_general || alike >= KIN_TEXT);
+        let is_like = is_like
+            && (!is_a_kind
+                || shared > 1
+                || is_general
+                || alike >= KIN_TEXT
+                || draws_alike(&drawn, &drawn_names(library.text(&entry.file), other)));
         let shared = match is_like {
             _ if other == name => usize::MAX,
             true => shared,
@@ -461,6 +467,38 @@ fn own_code(code: &str, name: &str) -> String {
         }
     }
     if own.is_empty() { code.to_owned() } else { own }
+}
+
+/// Elements that say nothing about the job of a part.
+const PLAIN_ELEMENTS: &str = "a b br div em h1 h2 h3 h4 h5 h6 i p section small span strong";
+
+/// The names of the elements and parts that a part draws, without the plain ones.
+fn drawn_names(text: &str, name: &str) -> BTreeSet<String> {
+    let code = own_code(&crate::design_proof::code_of(text), name);
+    let is_part = |sign: char| sign.is_alphanumeric() || matches!(sign, '_' | '.');
+    let mut found = BTreeSet::new();
+    let mut before = ' ';
+    // The text before the first sign opens nothing.
+    for (at, piece) in code.split('<').enumerate() {
+        let end = piece.find(|sign| !is_part(sign)).unwrap_or(piece.len());
+        let tag = piece.get(..end).unwrap_or_default();
+        // A letter before the sign makes it a type, such as `useState<Step>`.
+        if at > 0
+            && !before.is_alphanumeric()
+            && !tag.is_empty()
+            && !PLAIN_ELEMENTS.split(' ').any(|plain| plain == tag)
+        {
+            found.insert(tag.to_owned());
+        }
+        before = piece.chars().last().unwrap_or(' ');
+    }
+    found
+}
+
+/// Whether two parts draw mostly the same things, at least two of them.
+fn draws_alike(one: &BTreeSet<String>, two: &BTreeSet<String>) -> bool {
+    let shared = one.intersection(two).count();
+    shared > 1 && shared * 2 >= one.union(two).count()
 }
 
 /// Whether a part draws a row, a cell or a section of an HTML table without the table around it.
