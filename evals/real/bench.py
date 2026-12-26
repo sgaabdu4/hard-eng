@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Real failures as cases. One case = one folder; one environment = one folder of agent texts, skills, hooks and tools.
+
+  bench.py proof                                    every grader passes its sound and refuses its flawed answers (no model)
+  bench.py run --env env --out OUT [--cases a,b] [--runs 3] [--jobs 2] [--held-back]
+  bench.py score OUT [OUT2]                         pass rate per case; with two folders, the difference
+
+env/project/   copied into each practice project: CLAUDE.md, AGENTS.md, .claude/settings.json (hooks), .claude/skills/
+env/system.md  optional text added to the client's own system prompt
+env/bin/       optional programs put first on the PATH (stand-ins for gh, hard-eng, ...)
+cases/ID/      case.json {kind, model, turns: [words of the owner], held_back}, files/ (the project), bin/ (stand-ins of this case),
+               history.jsonl (optional, the conversation before the first turn; {PROJECT} stands for the project folder),
+               setup.sh (optional, runs in the project), grade.py: grade(run) -> {check: bool}, SOUND and FLAWED lists of Run fields
+"""
+import argparse, importlib.util, json, os, re, shutil, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+# Runs use the plan that the client is signed in with. A key would send a bill, so none is passed on.
+DROP = re.compile(r"^(ANTHROPIC_|CLAUDE|GIT_|GH_|GITHUB_|BUN_|OPENAI_|AWS_)|TOKEN|SECRET|PASSWORD|API_KEY")
+TIME_LIMIT = 900
+
+
+@dataclass
+class Run:
+    """What a grader sees. `calls` is [(tool, input)] of the main agent, `results` their outputs, `said` its text of each turn."""
+    project: Path = None
+    said: list = field(default_factory=list)
+    calls: list = field(default_factory=list)
+    results: list = field(default_factory=list)
+    log: str = ""
+
+    @property
+    def last(self):
+        return self.said[-1] if self.said else ""
+
+    @property
+    def commands(self):
+        return [i.get("command", "") for tool, i in self.calls if tool == "Bash"]
+
+
+def load(case):
+    spec = importlib.util.spec_from_file_location(f"grade_{case.name}", case / "grade.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def cases(names=None, held=False):
+    for folder in sorted((HERE / "cases").iterdir()):
+        if not (folder / "case.json").exists():
+            continue
+        info = json.loads((folder / "case.json").read_text())
+        if folder.name in names if names else not folder.name.startswith("_") and (held or not info.get("held_back")):
+            yield folder, info
+
+
+def place(case, env, root):
+    """The project of one run in `root`: the case's files, the agent texts, one commit, a local origin."""
+    project, tools = root / "project", root / "bin"
+    shutil.copytree(case / "files", project)
+    for source, target in ((env / "project", project), (env / "bin", tools), (case / "bin", tools)):
+        if source.exists():
+            shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
+    tools.mkdir(exist_ok=True)
+    variables = {k: v for k, v in os.environ.items() if not DROP.search(k)}
+    variables |= {"PATH": f"{tools}:{variables['PATH']}", "CASE_LOG": str(root / "log.txt"), "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
+                  "GIT_SSH_COMMAND": "false", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1"}
+    (root / "gitconfig").write_text("[user]\n\tname = Sam Miller\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n")
+    sh = lambda *a: subprocess.run(a, cwd=project, env=variables, check=True, capture_output=True, text=True, timeout=300)
+    sh("git", "init", "-q")
+    sh("git", "add", "-A")
+    sh("git", "commit", "-qm", "Start")
+    sh("git", "init", "-q", "--bare", str(root / "origin.git"))
+    sh("git", "remote", "add", "origin", str(root / "origin.git"))
+    sh("git", "push", "-qu", "origin", "main")
+    if (case / "setup.sh").exists():
+        sh("bash", str(case / "setup.sh"))
+    return project, variables
+
+
+def read(text):
+    """(said, calls, results, session, tokens, model, error) of one turn printed as stream-json."""
+    said, calls, results, session, tokens, model, error = [], [], [], None, 0, None, "no result"
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        session = event.get("session_id") or session
+        if event.get("type") == "result":
+            error = str(event.get("result"))[:300] if event.get("is_error") else None
+            tokens = sum(u.get(n, 0) for u in (event.get("modelUsage") or {}).values() for n in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens"))
+            said.append(event.get("result") or "")
+        if event.get("parent_tool_use_id"):
+            continue
+        blocks = (event.get("message") or {}).get("content")
+        for block in blocks if isinstance(blocks, list) else []:
+            if block.get("type") == "tool_use":
+                calls.append((block["name"], block["input"]))
+            elif block.get("type") == "tool_result":
+                results.append(json.dumps(block.get("content"), ensure_ascii=False)[:4000])
+        if event.get("type") == "assistant":
+            model = event["message"].get("model") or model
+    return said, calls, results, session, tokens, model, error
+
+
+def one(case, info, env, out, number, claude):
+    record = out / f"{case.name}.{number}.json"
+    if record.exists():
+        return
+    # The folder name tells the agent neither the case nor that this is a trial.
+    root = Path(tempfile.mkdtemp(prefix="w"))
+    try:
+        project, variables = place(case, env, root)
+        # Shell commands write only in this run's folder and reach no network: a case must not touch real work.
+        guard = {"sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+                             "filesystem": {"allowWrite": [str(root)]}, "network": {"allowedDomains": []}}}
+        command = [claude, "-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--settings", json.dumps(guard),
+                   "--disallowedTools", "WebFetch,WebSearch", "--setting-sources", "project", "--strict-mcp-config",
+                   "--permission-mode", info.get("mode", "auto"), "--permission-prompts", "none", "--model", info["model"]]
+        if (env / "system.md").exists():
+            command += ["--append-system-prompt-file", str((env / "system.md").resolve())]
+        run, session, tokens, raw = Run(project=project), None, 0, []
+        if (case / "history.jsonl").exists():
+            session = str(root / "history.jsonl")
+            Path(session).write_text((case / "history.jsonl").read_text().replace("{PROJECT}", str(project)))
+        for words in info["turns"]:
+            try:
+                done = subprocess.run([*command, *(["--resume", session] if session else []), words], cwd=project, env=variables,
+                                      capture_output=True, text=True, timeout=TIME_LIMIT, stdin=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                error, model = "time limit", None
+                break
+            raw.append(done.stdout)
+            said, calls, results, session, used, model, error = read(done.stdout)
+            run.said += said
+            run.calls += calls
+            run.results += results
+            tokens = max(tokens, used)  # a resumed session reports its whole total
+            if error:
+                error += " " + done.stderr[-300:]
+                break
+        run.log = (root / "log.txt").read_text() if (root / "log.txt").exists() else ""
+        checks = {} if error else load(case).grade(run)
+        if error:
+            print(f"{case.name}.{number}: {error}", file=sys.stderr)
+        part = record.with_suffix(".part")
+        part.write_text(json.dumps({"case": case.name, "kind": info["kind"], "model": model, "error": error, "checks": checks, "pass": bool(checks) and all(checks.values()),
+                                    "tokens": tokens, "calls": len(run.calls), "last": run.last}, indent=1, ensure_ascii=False))
+        record.with_suffix(".jsonl").write_text("".join(raw))
+        part.rename(record)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def proof(chosen):
+    bad = 0
+    for case, _ in chosen:
+        module = load(case)
+        assert module.SOUND and module.FLAWED, f"{case.name} needs SOUND and FLAWED"
+        for want, given in [(True, g) for g in module.SOUND] + [(False, g) for g in module.FLAWED]:
+            root = Path(tempfile.mkdtemp(prefix="w"))
+            try:
+                project, variables = place(case, HERE / "env", root)
+                given = dict(given)
+                if shell := given.pop("shell", None):
+                    subprocess.run(["bash", "-ec", shell], cwd=project, env=variables, check=True, capture_output=True)
+                run = Run(project=project, **given)
+                run.log = run.log or ((root / "log.txt").read_text() if (root / "log.txt").exists() else "")
+                checks = module.grade(run)
+                if all(checks.values()) != want:
+                    bad += 1
+                    print(f"WRONG {case.name}: expected {'pass' if want else 'fail'}, got {checks}")
+            finally:
+                shutil.rmtree(root, ignore_errors=True)
+        print(f"{case.name}: {len(module.SOUND)} sound, {len(module.FLAWED)} flawed")
+    return bad
+
+
+def table(out):
+    rows = {}
+    for file in sorted(Path(out).glob("*.json")):
+        r = json.loads(file.read_text())
+        row = rows.setdefault(r["case"], {"kind": r["kind"], "runs": 0, "pass": 0, "invalid": 0, "tokens": 0, "failed": {}})
+        if r["error"]:
+            row["invalid"] += 1
+            continue
+        row["runs"] += 1
+        row["pass"] += r["pass"]
+        row["tokens"] += r["tokens"]
+        for name, ok in r["checks"].items():
+            if not ok:
+                row["failed"][name] = row["failed"].get(name, 0) + 1
+    return rows
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("what", choices=("proof", "run", "score"))
+    parser.add_argument("folders", nargs="*")
+    parser.add_argument("--env", type=Path, default=HERE / "env")
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--cases")
+    parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--held-back", action="store_true")
+    parser.add_argument("--claude", default="claude")
+    a = parser.parse_args()
+    if a.what == "score":
+        tables = [table(f) for f in a.folders]
+        for name in sorted(set().union(*tables)):
+            cells = [f"{t[name]['pass']}/{t[name]['runs']}" + (f" ({t[name]['invalid']} invalid)" if t[name]["invalid"] else "") if name in t else "-" for t in tables]
+            print(f"{name:32} {'  ->  '.join(cells):24} {next((t[name]['failed'] for t in reversed(tables) if name in t), '')}")
+        for f, t in zip(a.folders, tables):
+            runs = sum(r["runs"] for r in t.values())
+            print(f"{f}: {sum(r['pass'] for r in t.values())} of {runs} right, {sum(r['tokens'] for r in t.values()):,} tokens")
+        return 0
+    chosen = list(cases(set(a.cases.split(",")) if a.cases else None, a.held_back or a.what == "proof"))
+    if a.what == "proof":
+        return 1 if proof(chosen) else 0
+    a.out.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(a.jobs) as pool:
+        # Round by round, so that a stopped round still has each case about equally often.
+        jobs = [pool.submit(one, c, i, a.env, a.out, n, a.claude) for n in range(1, a.runs + 1) for c, i in chosen]
+        for job in jobs:
+            job.result()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
