@@ -1003,7 +1003,8 @@ fn attempt(
     } else {
         lines.extend(notes);
         lines.extend(unjudged);
-        let retry = if refusal.is_none() {
+        // The hook starts the check again by itself.
+        let retry = if refusal.is_none() && !options.tools.is_turn_end {
             ", then run hard-eng check again"
         } else {
             ""

@@ -180,7 +180,7 @@ fn the_second_failure_of_a_cause_asks_for_the_shared_assumption_and_the_third_sa
             .output()?;
         let findings = |all: &str| all.rsplit_once('\n').map(|(lines, _)| lines.to_owned());
         assert_eq!(
-            findings(text(&check.stderr).trim_end()),
+            findings(text(&check.stderr).replacen(BY_HAND, "", 1).trim_end()),
             findings(&first),
             "as today"
         );
