@@ -78,6 +78,7 @@
 5 routes
 5 self_start
 5 web_guide
+5 recordings_traces
 4 dart_dead_code
 4 dart_jobs
 4 design_styles
@@ -103,7 +104,6 @@
 2 plan_python
 2 private_names
 2 recordings
-2 recordings_traces
 2 same_list
 2 screen_owed
 2 secrets

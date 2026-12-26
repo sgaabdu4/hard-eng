@@ -4,7 +4,7 @@ mod ws;
 
 use hard_eng::record::Outcome;
 use recorded::{Fine, add, check, job, line_of, mend, outcome, put, settings, upload, workflow};
-use ws::ready;
+use ws::{Repo, git, ready};
 
 const ROOT: &str = "npx playwright test";
 const PAGE: &str = "cd page && npx playwright test";
@@ -201,5 +201,49 @@ fn the_test_results_or_the_html_report_alone_keep_the_traces() -> Fine {
     said.names(&at("bare"), &["path: page/playwright-report}"])?;
     said.names(&at("neither"), &["path: page/playwright-report}"])?;
     said.names(&at("maybe"), &["path: maybe/test-results}"])?;
+    Ok(())
+}
+
+/// What stands in the folder is the base from now on.
+fn landed(repo: &mut Repo) -> Fine {
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "before"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(())
+}
+
+#[test]
+fn a_script_that_proves_nothing_any_more_is_named() -> Fine {
+    let mut repo = ready("idle-script")?;
+    let manifest = |build: &str| {
+        format!(
+            "{{\n  \"name\": \"page\",\n  \"scripts\": {{\n    \"build\": \"{build}\"\n  }}\n}}\n"
+        )
+    };
+    put(&repo, "page/package.json", &manifest("next build"))?;
+    landed(&mut repo)?;
+    for (build, wanted) in [
+        ("true", Some("starts none now")),
+        (
+            "next build || true",
+            Some("ends well when its program fails"),
+        ),
+        ("vite build", None),
+    ] {
+        put(&repo, "page/package.json", &manifest(build))?;
+        let said = check(&repo)?;
+        let mut lines = said.0.lines();
+        let found = lines.find(|line| line.contains("script-does-nothing"));
+        match wanted {
+            Some(wanted) => {
+                let line = found.ok_or_else(|| format!("no finding\n{}", said.0))?;
+                assert!(
+                    line.starts_with("page/package.json:4 ") && line.contains(wanted),
+                    "{line}"
+                );
+            }
+            None => assert_eq!(found, None, "{}", said.0),
+        }
+    }
     Ok(())
 }

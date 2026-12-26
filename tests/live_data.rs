@@ -215,6 +215,9 @@ fn production_values_do_not_go_into_a_file_that_programs_read_by_themselves() ->
         "grep URL .env.production >> .env.development",
         "sed 's/a/b/' .env.production | tee .env.local",
         "bash -c 'cp .env.production .env.local'",
+        "ls; cat .env.production | grep URL | sort > .env.local",
+        "cat < .env.production > .env.local",
+        "dd if=.env.production of=.env.local",
     ];
     judge(
         &root,
@@ -232,6 +235,12 @@ fn production_values_do_not_go_into_a_file_that_programs_read_by_themselves() ->
         "echo 'values of .env.production' > .env.local",
         "cp environments/production.json /tmp/a.json",
         "diff .env.production .env.local",
+        // The production file is only looked at.
+        "ls -la .env.production; cat .env.example > .env.local",
+        "ls -la .env.production && cat > .env.local <<EOF\nA=b\nEOF",
+        "test -f .env.production; sed 's/a/b/' .env.example > .env.local",
+        "git diff -- .env.production; cat .env.example | tee .env",
+        "git add .env.production && git commit -m x; cat .env.example > .env.local",
     ];
     judge(&root, &passing, None)
 }

@@ -302,20 +302,26 @@ impl Live {
     pub(super) fn keep(&mut self, reading: &Reading) {
         self.kept.look(&reading.kept);
         self.kept.is_mode |= reading.kept.iter().any(is_mode);
-        let is_tee = |call: &&Call| {
-            let first = call.words.first();
-            first.is_some_and(|word| super::program(&word.text) == "tee")
+        let first = |call: &Call| {
+            let word = call.words.first().map_or("", |word| &*word.text);
+            super::program(word).to_owned()
         };
-        let tees = reading.calls.iter().filter(is_tee);
-        for write in reading.writes.iter().chain(tees) {
-            let is_before = |call: &&Call| {
-                let first = call.words.first().map_or("", |word| &word.text);
-                call.at < write.at && !["echo", "printf"].contains(&super::program(first))
+        let tees = reading.calls.iter().filter(|call| first(call) == "tee");
+        let redirects = reading.writes.iter().map(|write| {
+            let before = reading.calls.iter().filter(|call| call.at < write.at);
+            (write, before.max_by_key(|call| call.at))
+        });
+        for (write, own) in redirects.chain(tees.map(|call| (call, None))) {
+            let at = own.map_or(write.at, |own| own.at);
+            let is_joined = |call: &&Call| {
+                let mut pipes = reading.pipes.iter();
+                pipes.any(|(before, part)| part.contains(&at) && before.contains(&call.at))
             };
-            let words = reading.calls.iter().filter(is_before);
-            let words = words.flat_map(|call| call.words.iter().skip(1));
-            let words: Vec<Word> = words.chain(write.words.iter().skip(1)).cloned().collect();
-            self.copy(&words);
+            let sources = reading.calls.iter().filter(is_joined).chain(own);
+            let sources = sources.filter(|call| !["echo", "printf"].contains(&&*first(call)));
+            let words = sources.flat_map(|call| call.words.iter().skip(1).chain(&call.files));
+            let words = words.chain(&write.files).chain(write.words.iter().skip(1));
+            self.copy(&words.cloned().collect::<Vec<Word>>());
         }
     }
 
@@ -412,6 +418,18 @@ impl Live {
             }
             _ if RUNNERS.iter().any(|(runner, ..)| *runner == name) => self.run(call, name, rest),
             "cp" | "install" | "ln" | "mv" | "rsync" => self.copy(rest),
+            "dd" => {
+                let of = |start: &str| {
+                    let mut files = rest.iter().filter_map(|word| word.text.strip_prefix(start));
+                    files.next().map(Word::plain)
+                };
+                self.copy(
+                    &[of("if="), of("of=")]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>(),
+                );
+            }
             _ if is_changer(name) => self.change(name, rest),
             _ if is_own_file(path) => self.file(path),
             _ => {}
