@@ -4526,14 +4526,14 @@ fn base_workflow() -> Value {
                             "BROWSER": "https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip",
                             "BROWSER_SHA256": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
                         },
-                        "run": "curl --fail --silent --show-error --retry 3 --output \"$RUNNER_TEMP/browser.zip\" \"$BROWSER\"\necho \"$BROWSER_SHA256  $RUNNER_TEMP/browser.zip\" | sha256sum -c\nunzip -q \"$RUNNER_TEMP/browser.zip\" -d \"$RUNNER_TEMP\"\n# Ubuntu lets only a named program start the sandbox of a browser.\nprintf 'abi <abi/4.0>,\\nprofile page-tests %s flags=(unconfined) {\\n  userns,\\n}\\n' \\\n  \"$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell\" | sudo apparmor_parser --replace\n# The whole browser gives each site a process of its own. The small one does so only when it is told.\nprintf '#!/bin/sh\\nexec %s --site-per-process \"$@\"\\n' \\\n  \"$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell\" > \"$RUNNER_TEMP/page-browser\"\nchmod 755 \"$RUNNER_TEMP/page-browser\"\n"
+                        "run": "curl --fail --silent --show-error --retry 3 --output \"$RUNNER_TEMP/browser.zip\" \"$BROWSER\"\necho \"$BROWSER_SHA256  $RUNNER_TEMP/browser.zip\" | sha256sum -c\nunzip -q \"$RUNNER_TEMP/browser.zip\" -d \"$RUNNER_TEMP\"\n# Ubuntu lets only a named program start the sandbox of a browser.\nprintf 'abi <abi/4.0>,\\nprofile page-tests %s flags=(unconfined) {\\n  userns,\\n}\\n' \\\n  \"$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell\" | sudo apparmor_parser --replace\n"
                     },
                     {
                         "name": "Tests of this part",
                         "env": {
                             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
                             "RULE_CHANGES": "${{ runner.temp }}/rule-changes",
-                            "HARD_ENG_TEST_BROWSER": "${{ runner.temp }}/page-browser"
+                            "HARD_ENG_TEST_BROWSER": "${{ runner.temp }}/chrome-headless-shell-linux64/chrome-headless-shell"
                         },
                         "run": "./gate.sh tests ${{ matrix.part }}/16 \"$RUNNER_TEMP/programs\""
                     },

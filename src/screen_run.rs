@@ -79,6 +79,8 @@ const QUIET_TIME: Duration = Duration::from_millis(500);
 /// The same for a page that has set a timer, which can save more.
 const TIMER_TIME: Duration = Duration::from_millis(2500);
 const POLL_TIME: Duration = Duration::from_millis(100);
+/// The whole Chrome gives each site a process of its own. The small one does so only when it is told, and else a frame of another site counts as part of the page.
+const SITES_APART: &str = "--site-per-process";
 const SETTINGS_FILE: &str = "settings.json";
 const START_FILE: &str = "start.js";
 const HOLD_FILE: &str = "hold.js";
@@ -713,6 +715,7 @@ impl<'a> Browser<'a> {
         command
             .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
             .env("AGENT_BROWSER_NO_WEBMCP", "1")
+            .env("AGENT_BROWSER_ARGS", SITES_APART)
             .env(
                 "AGENT_BROWSER_CONFIG",
                 self.folder.path().join(SETTINGS_FILE),
