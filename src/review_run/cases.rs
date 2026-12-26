@@ -82,6 +82,21 @@ pub(super) fn run(
             ),
         );
     }
+    let new_titles = life.cases.iter().filter_map(|case| match &case.shown_by {
+        ShownBy::Test {
+            title,
+            has_failed: false,
+            ..
+        } => Some(title.as_str()),
+        _ => None,
+    });
+    let names: BTreeSet<&str> = new_titles.collect();
+    let history = if names.is_empty() {
+        None
+    } else {
+        let read = History::read(&change.root, &change.start, &change.head, &names);
+        Some(read.map_err(|error| Refusal(error.0))?)
+    };
     let mut faults = Vec::new();
     let mut asks = Vec::new();
     for case in &life.cases {
@@ -97,13 +112,12 @@ pub(super) fn run(
         if *has_failed && passed.as_ref() == Some(&change.head) {
             continue;
         }
-        let names = BTreeSet::from([title.as_str()]);
         let commit = if *has_failed {
             Some(change.head.clone())
         } else {
-            let history = History::read(&change.root, &change.start, &change.head, &names)
-                .map_err(|error| Refusal(error.0))?;
-            history.first_with(title, file)
+            history
+                .as_ref()
+                .and_then(|history| history.first_with(title, file))
         };
         match commit {
             Some(commit) => asks.push((
