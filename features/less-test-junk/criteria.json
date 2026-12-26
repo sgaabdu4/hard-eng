@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "The whole check needs less time, because tests that another test already proves are gone and the browser tests open fewer pages for the same proof.",
+  "scope": "Only files below tests/. No line of the program changes. For each test that goes, a fault was planted in the code it looked at, and a test that stays failed.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "header-text-still-refused", "text": "A header text of a plan that is no text is still refused, now proved by the test of the file fields.",
+      "proof": { "kind": "test", "file": "tests/criteria.rs", "test": "each_fault_of_a_file_field_is_named_beside_a_good_row" } },
+    { "id": "timed-out-check-both-ways", "text": "One test proves both halves: a check that ran out of time does not start again for the same files, and starts again for changed files.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_check_that_was_out_of_time_is_started_again_only_for_changed_files" } },
+    { "id": "short-histories", "text": "The start commit of a regression test is still judged for each short history, also with no parent and with two parents.",
+      "proof": { "kind": "test", "file": "tests/regression.rs", "test": "every_short_history_gets_the_result_that_its_builder_knows" } },
+    { "id": "fewer-page-openings", "text": "Several browsers side by side still give the same answer as one, with fewer page openings.",
+      "proof": { "kind": "test", "file": "tests/screen_browser.rs", "test": "more_browsers_take_plain_pages_at_once_with_the_same_answer" } }
+  ]
+}
