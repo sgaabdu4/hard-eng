@@ -26,10 +26,10 @@ pub(crate) struct Change {
     pub new: Vec<u8>,
 }
 
-/// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
 /// The merge button of the host, a phone and a push go around each hook of this machine.
 const HOST_RULES: &str = "hard-eng setup: not checked here: if GitHub itself takes a request only with its checks passed. Next step: run `hard-eng branch-rules --repo <owner>/<name>`, which names each gap with the command that closes it.";
 
+/// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     if git::is_project_file(&root, "pubspec.yaml") && !root.join("package.json").exists() {

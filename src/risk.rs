@@ -145,11 +145,9 @@ fn scored(
     let unloaded = BTreeMap::new();
     for (file, mut functions) in files {
         functions.sort_by_key(|one| (one.line, std::cmp::Reverse(one.end()), one.col));
-        let mut hits = cover.get(file).unwrap_or(&unloaded).clone();
-        for rows in root.map_or_else(Vec::new, |root| loaded_parameters(root, file)) {
-            hits.retain(|line, _| !rows.contains(line));
-        }
-        for (function, lines) in functions.iter().zip(own_lines(&functions, &hits)) {
+        let hits = cover.get(file).unwrap_or(&unloaded);
+        let loaded = root.map_or_else(Vec::new, |root| loaded_parameters(root, file));
+        for (function, lines) in functions.iter().zip(own_lines(&functions, hits, &loaded)) {
             if let Some((rule, figures)) = fault(function.cyclomatic, &lines)
                 && keep(file, function.line, function.end())
             {
@@ -193,7 +191,12 @@ struct Lines {
 }
 
 /// A line in two functions belongs to the inner one, except when all of the inner one is on it.
-fn own_lines(functions: &[&Function], hits: &BTreeMap<u32, u64>) -> Vec<Lines> {
+/// The `loaded` parameters of a function count only when it has no other line to judge it by.
+fn own_lines(
+    functions: &[&Function],
+    hits: &BTreeMap<u32, u64>,
+    loaded: &[RangeInclusive<u32>],
+) -> Vec<Lines> {
     let mut owners: BTreeMap<u32, usize> = BTreeMap::new();
     for (index, function) in functions.iter().enumerate() {
         if function.line_count > 1 {
@@ -202,13 +205,27 @@ fn own_lines(functions: &[&Function], hits: &BTreeMap<u32, u64>) -> Vec<Lines> {
         }
     }
     let mut own = vec![Lines::default(); functions.len()];
+    let mut parameters = vec![Vec::new(); functions.len()];
     for (line, index) in owners {
         if let (Some(lines), Some(hit)) = (own.get_mut(index), hits.get(&line)) {
-            if functions.get(index).is_some_and(|one| one.line == line) {
+            let start = functions.get(index).map_or(line, |one| one.line);
+            // A function inside such a parameter starts in it, and only a call runs its lines.
+            let is_loaded =
+                |rows: &RangeInclusive<u32>| start < *rows.start() && rows.contains(&line);
+            if start == line {
                 lines.first = Some(*hit);
+            } else if loaded.iter().any(is_loaded) {
+                if let Some(held) = parameters.get_mut(index) {
+                    held.push(*hit);
+                }
             } else {
                 lines.others.push(*hit);
             }
+        }
+    }
+    for (lines, parameters) in own.iter_mut().zip(parameters) {
+        if lines.others.is_empty() {
+            lines.others = parameters;
         }
     }
     for (function, lines) in functions.iter().zip(&mut own) {
