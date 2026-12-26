@@ -4,6 +4,7 @@ mod ws;
 
 use std::error::Error;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
@@ -191,7 +192,7 @@ type During = (Repo, Option<i32>, String, i32);
 /// Runs setup while a person writes a file, and says how setup ended and how often the person wrote.
 fn worked_during(name: &str) -> Result<During, Box<dyn Error>> {
     let mut repo = old_project(name)?;
-    fs::write(repo.root.join("notes.txt"), "old\n")?;
+    fs::write(repo.root.join("notes.txt"), "mine 99999999\n")?;
     commit(&mut repo)?;
     let (root, records) = (repo.root.clone(), repo.records.clone());
     let is_over = Arc::new(AtomicBool::new(false));
@@ -204,7 +205,11 @@ fn worked_during(name: &str) -> Result<During, Box<dyn Error>> {
         // The text never stands still, so the first and the last look at the files always differ.
         let mut edit = 0;
         loop {
-            fs::write(root.join("notes.txt"), format!("mine {edit}\n"))?;
+            // Written over in place with one length, because Git refuses a file that is cut short while it reads.
+            let mut notes = fs::OpenOptions::new()
+                .write(true)
+                .open(root.join("notes.txt"))?;
+            notes.write_all(format!("mine {edit:08}\n").as_bytes())?;
             edit += 1;
             if over.load(Ordering::Relaxed) {
                 return Ok::<i32, std::io::Error>(edit);
