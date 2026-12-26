@@ -231,6 +231,10 @@ fn a_package_that_is_only_picked_is_not_judged_and_a_changed_one_is() -> Fine {
     passes(&repo)?;
     fs::remove_dir_all(&repo.records)?;
     touch(&repo, "packages/consumer/src/summary.test.ts")?;
+    passes(&repo)?;
+    fs::remove_dir_all(&repo.records)?;
+    // Only a run of all tests can judge the floor, and any test can read this file.
+    write(&repo.root, "packages/consumer/data.json", "{}\n")?;
     let line = refused(&repo)?.join("\n");
     assert!(
         line.starts_with("packages/consumer/package.json:1 cover-floor: "),

@@ -1,4 +1,5 @@
 use crate::bunfig;
+use crate::documents;
 use crate::foreign;
 use crate::git::{self, Change, Passed};
 use crate::graph::{self, Cause, Pick};
@@ -262,7 +263,9 @@ impl Loaded {
         let is_judged = |package: &&str| self.untyped.iter().all(|one| one.package != **package);
         self.has_package
             && !self.changes.is_empty()
-            && (picked.is_empty() || self.is_emptied() || picked.iter().any(is_judged))
+            && (picked.is_empty() && !self.pick.removed().is_empty()
+                || self.is_emptied()
+                || picked.iter().any(is_judged))
     }
 
     /// A test start in the root or in a package folder reads no other `bunfig.toml`.
@@ -877,8 +880,9 @@ fn pick_packages(
     let files = git::write_base_manifests(root, base, folder.path())?;
     let at_base = graph::packages(folder.path());
     let by_path = graph::by_path(root, &[packages, &at_base], listed);
+    let paths = documents::as_read(root, paths, [packages, &at_base], listed);
     Ok((
-        graph::pick_with(folder.path(), root, &[], paths, forced, by_path),
+        graph::pick_with(folder.path(), root, &[], &paths, forced, by_path),
         at_base,
         files,
     ))

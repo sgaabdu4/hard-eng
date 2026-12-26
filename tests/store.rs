@@ -21,7 +21,7 @@ const MONEY: &str = "packages/shared/src/money.ts";
 const LIST: &str = "packages/shared/src/list.ts";
 const IGNORED: &str = "packages/shared/ignored.txt";
 const READER: &str = "packages/shared/src/reads.test.ts";
-const READS: &str = "import { expect, test } from \"bun:test\";\nimport { readFileSync } from \"node:fs\";\n\ntest(\"reads an ignored file\", () => {\n  const text = readFileSync(new URL(\"../ignored.txt\", import.meta.url), \"utf8\");\n  expect(text.trim()).toBe(\"one\");\n});\n";
+const READS: &str = "import { expect, test } from \"bun:test\";\nimport \"./money\";\nimport { readFileSync } from \"node:fs\";\n\ntest(\"reads an ignored file\", () => {\n  const text = readFileSync(new URL(\"../ignored.txt\", import.meta.url), \"utf8\");\n  expect(text.trim()).toBe(\"one\");\n});\n";
 
 fn change(repo: &Repo) -> Fine {
     repo.append(MONEY, "\nexport const touched = 1;\n")
@@ -1254,7 +1254,7 @@ fn a_changed_env_file_of_the_start_folder_is_a_miss() -> Fine {
     write(
         &repo.root,
         READER,
-        "import { expect, test } from \"bun:test\";\n\ntest(\"reads the env file\", () => {\n  expect(process.env.STORE_PROBE).toBe(\"one\");\n});\n",
+        "import { expect, test } from \"bun:test\";\nimport \"./money\";\n\ntest(\"reads the env file\", () => {\n  expect(process.env.STORE_PROBE).toBe(\"one\");\n});\n",
     )?;
     let repo = commit(repo, &[".gitignore", READER], "env reader")?;
     change(&repo)?;
@@ -1273,7 +1273,7 @@ fn an_edit_during_the_run_stores_nothing_and_gives_no_pass() -> Fine {
     write(
         &repo.root,
         "packages/shared/src/touch.test.ts",
-        "import { expect, test } from \"bun:test\";\nimport { writeFileSync } from \"node:fs\";\n\ntest(\"writes an ignored settings file\", () => {\n  writeFileSync(new URL(\"../.env.local\", import.meta.url), String(Math.random()));\n  expect(1).toBe(1);\n});\n",
+        "import { expect, test } from \"bun:test\";\nimport \"./money\";\nimport { writeFileSync } from \"node:fs\";\n\ntest(\"writes an ignored settings file\", () => {\n  writeFileSync(new URL(\"../.env.local\", import.meta.url), String(Math.random()));\n  expect(1).toBe(1);\n});\n",
     )?;
     let repo = commit(
         repo,
@@ -1446,7 +1446,7 @@ fn an_output_that_holds_the_checkout_path_is_not_stored() -> Fine {
     write(
         &repo.root,
         "packages/shared/src/where.test.ts",
-        "import { expect, test } from \"bun:test\";\n\ntest(`runs in ${import.meta.dir}`, () => {\n  expect(1).toBe(1);\n});\n",
+        "import { expect, test } from \"bun:test\";\nimport \"./money\";\n\ntest(`runs in ${import.meta.dir}`, () => {\n  expect(1).toBe(1);\n});\n",
     )?;
     let repo = commit(repo, &["packages/shared/src/where.test.ts"], "where")?;
     change(&repo)?;

@@ -475,10 +475,12 @@ fn a_test_file_with_no_test_in_it_is_named_as_not_run() -> Result<(), Box<dyn Er
 fn a_widened_pick_runs_the_tests_of_every_package() -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-widened")?;
     fs::write(
-        repo.root.join("NOTES.md"),
+        repo.root.join("notes.txt"),
         "a root file that no package owns\n",
     )?;
     let out = repo.run("verify")?;
+    let why = "all 8 test files run, because any test can depend on notes.txt";
+    assert!(text(&out.stdout).contains(why), "{}", text(&out.stdout));
     assert!(
         out.status.success(),
         "{}{}",
@@ -490,6 +492,132 @@ fn a_widened_pick_runs_the_tests_of_every_package() -> Result<(), Box<dyn Error>
     let ran = junit_ran_files(evidence_of(record)?)?;
     assert_eq!(ran.len(), 8, "{ran:?}");
     assert!(ran.contains("packages/app-two/src/counter.test.ts"));
+    Ok(())
+}
+
+/// The test files that a change of these files starts.
+fn started(
+    name: &str,
+    held: &[(&str, &str)],
+    edits: &[(&str, &str)],
+) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    for (file, body) in held {
+        put(&repo.root, file, body)?;
+    }
+    if !held.is_empty() {
+        git(&repo.root, &["add", "-A"])?;
+        repo.base = commit(&repo, "held")?;
+    }
+    for (file, body) in edits {
+        let old = fs::read_to_string(repo.root.join(file)).unwrap_or_default();
+        put(&repo.root, file, &format!("{old}{body}"))?;
+    }
+    let out = repo.run("verify")?;
+    let said = both(&out);
+    assert!(out.status.success(), "{name}: {said}");
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    let evidence = evidence_of(record)?;
+    if evidence.extension().is_some_and(|kind| kind == "txt") {
+        return Ok(BTreeSet::new());
+    }
+    Ok(junit_ran_files(evidence)?)
+}
+
+const MONEY: &str = "packages/shared/src/money.ts";
+const COMMENT: (&str, &str) = (MONEY, "\n// One more word.\n");
+const READING: &str = "import { expect, test } from \"bun:test\";\nimport { readFileSync, readdirSync } from \"node:fs\";\nimport { join } from \"node:path\";\n";
+
+fn reading(line: &str) -> String {
+    format!(
+        "{READING}test(\"reads\", () => {{\n  expect(join(\"a\", \"b\")).toBe(\"a/b\");\n  expect(readFileSync).toBeDefined();\n  expect(readdirSync).toBeDefined();\n  {line}\n}});\n"
+    )
+}
+
+#[test]
+fn a_change_of_code_runs_only_the_tests_that_can_reach_it() -> Result<(), Box<dyn Error>> {
+    let near = [
+        "packages/app-one/src/invoice.test.ts",
+        "packages/consumer/src/summary.test.ts",
+        "packages/shared/src/money.test.ts",
+    ];
+    let near: BTreeSet<String> = near.map(str::to_owned).into();
+    assert_eq!(started("verify-reach", &[], &[COMMENT])?, near);
+    let far = "packages/app-one/src/far.test.ts";
+    let lines = [
+        (
+            "name",
+            "expect(readFileSync(join(import.meta.dir, \"../../shared/src/money.ts\"), \"utf8\")).toContain(\"Cents\");",
+        ),
+        (
+            "parts",
+            "const one = \"money\";\n  expect(readFileSync(join(import.meta.dir, \"..\", \"..\", \"shared\", \"src\", `${one}.ts`), \"utf8\")).toContain(\"Cents\");",
+        ),
+        (
+            "folder",
+            "expect(readdirSync(join(import.meta.dir, \"../../shared/src\")).length).toBeGreaterThan(1);",
+        ),
+        (
+            "start",
+            "expect(Bun.spawnSync([process.execPath, \"--version\"]).exitCode).toBe(0);",
+        ),
+        (
+            "load",
+            "expect(import([\"./inv\", \"oice\"].join(\"\"))).toBeDefined();",
+        ),
+    ];
+    for (name, line) in lines {
+        let ran = started(
+            &format!("verify-reach-{name}"),
+            &[(far, &reading(line))],
+            &[COMMENT],
+        )?;
+        let mut all = near.clone();
+        all.insert(far.to_owned());
+        assert_eq!(ran, all, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_run_on_github_starts_every_test_of_the_package() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-reach-ci")?;
+    repo.append(COMMENT.0, COMMENT.1)?;
+    let sha = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let out = repo.run_with_env("verify", &ci_env(&sha))?;
+    assert!(out.status.success(), "{}", both(&out));
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(junit_ran_files(evidence_of(record)?)?, expected()?.tests);
+    Ok(())
+}
+
+#[test]
+fn a_document_runs_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Error>> {
+    let notes = [("NOTES.md", "One more line.\n")];
+    assert_eq!(started("verify-notes", &[], &notes)?, BTreeSet::new());
+    let own = [("packages/shared/NOTES.md", "One more line.\n")];
+    assert_eq!(started("verify-notes-own", &[], &own)?, BTreeSet::new());
+    let far = "packages/app-two/src/far.test.ts";
+    let lines = [
+        (
+            "name",
+            "expect(readFileSync(join(import.meta.dir, \"../../../NOTES.md\"), \"utf8\")).toContain(\"line\");",
+        ),
+        (
+            "folder",
+            "expect(readdirSync(join(import.meta.dir, \"..\", \"..\", \"..\"))).toContain([\"NOTES\", \"md\"].join(\".\"));",
+        ),
+    ];
+    for (name, line) in lines {
+        let ran = started(
+            &format!("verify-notes-{name}"),
+            &[(far, &reading(line))],
+            &notes,
+        )?;
+        assert_eq!(ran, BTreeSet::from([far.to_owned()]), "{name}");
+    }
     Ok(())
 }
 
