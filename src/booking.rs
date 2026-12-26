@@ -115,7 +115,7 @@ const FIRST_TEST: Cost = Cost {
     worker: 1024 * 1024,
 };
 
-/// The most that one worker of the measured test suites held was 3.05 GiB (README.md, "Memory booking"). A first run starts no more workers than the memory holds of that size, so a wrong guess does not end in a kill.
+/// The most that one worker of the measured test suites held was 3.05 GiB. A first run starts no more workers than the memory holds of that size, so a wrong guess does not end in a kill.
 const LARGEST_TEST_WORKER: u64 = 13 * 1024 * 1024 / 4;
 
 /// What a first test run leaves free, so that four small jobs can start beside its guess.

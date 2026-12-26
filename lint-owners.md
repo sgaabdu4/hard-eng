@@ -1,6 +1,6 @@
 # Lint rules with no owner yet
 
-This list records the comparison made with Oxlint 1.98.0 before the switch to Bun. The active rules are in `src/lint-settings.json`. The README lists the measured differences.
+This list records the comparison made with Oxlint 1.98.0 before the switch to Bun. The active rules are in `src/lint-settings.json`.
 
 ## Rules of today's Hard Eng set with no Oxlint owner (58)
 

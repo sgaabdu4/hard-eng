@@ -197,7 +197,7 @@ enum Unread {
     NotJudged(&'static str),
 }
 
-/// Only a language whose valid files the grammar read in full blocks, see the table in limits.md.
+/// Only a language whose valid files the grammar read in full blocks.
 fn unread_in(path: &str, text: &str) -> Unread {
     match ending(path) {
         "dart" => Unread::Blocks,

@@ -125,7 +125,7 @@ fn a_hash_has_the_word_and_the_length_of_its_lock() {
         base.replace("A==", "B=="),
         base.replace('a', "*"),
     ];
-    // The other tests hold short ones, so the length is not judged here. See limits.md.
+    // The other tests hold short ones, so the length is not judged here.
     let none_bun = [
         String::new(),
         "sha".into(),
