@@ -351,6 +351,7 @@ echo "$*" >>"$CALLS"
 case "$1 $2" in
     "tools path") echo "$TOOLS/bun/1/bun" ;;
     "tools install") mkdir -p "$TOOLS/bun/1"; printf '#!/bin/sh\necho "bun $*" >>"$CALLS"\n' >"$TOOLS/bun/1/bun"; chmod +x "$TOOLS/bun/1/bun" ;;
+    "stage --last-passed") if [ "${PASSED-none}" = silent ]; then exit 1; fi; echo "${PASSED-none}" ;;
     "stage "*) echo "${SAID:-parts: check run, verify run}"; exit "${STAGE:-0}" ;;
     "check "* | "verify "*) mkdir -p "$5/one"; echo {} >"$5/one/a.json"; echo x >"$5/one/a.log"; exit "${CODE:-0}" ;;
 esac
@@ -392,7 +393,7 @@ impl Project {
             code: out.status.code(),
             calls: calls
                 .lines()
-                .filter(|line| !line.starts_with("tools path"))
+                .filter(|line| !line.starts_with("tools path") && !line.contains("--last-passed"))
                 .map(|line| line.split(" --records").next().unwrap_or(line).to_owned())
                 .collect(),
             said: said(&out),
@@ -498,54 +499,66 @@ fn the_first_push_of_a_branch_is_told_as_not_judged_and_never_as_passed() -> Tes
 #[test]
 fn a_start_by_hand_judges_what_came_after_the_last_commit_that_passed() -> Tested {
     let project = Project::with_job("job-by-hand", "")?;
-    project.git(&["add", "-A"])?;
-    project.commit()?;
-    let passed = project.git(&["rev-parse", "HEAD"])?.trim().to_owned();
-    project.write("one.txt", "one\n")?;
-    project.commit()?;
-    let head = project.git(&["rev-parse", "HEAD"])?.trim().to_owned();
-    let other = project.git(&["commit-tree", "-m", "other", "HEAD^{tree}"])?;
-    let api = project.root.with_file_name("api");
-    let place = "projects/7/jobs/artifacts/develop/raw/hard-eng-records";
-    fs::create_dir_all(api.join(place))?;
-    let address = format!("file://{}", api.to_str().ok_or("the path is no text")?);
     for source in ["web", "schedule", "api", "trigger"] {
         for name in ["check", "verify"] {
-            let run = |said: Option<&str>| -> Result<Ran, Box<dyn Error>> {
-                let file = api.join(place).join("commit");
-                match said {
-                    Some(said) => fs::write(&file, said)?,
-                    None if file.exists() => fs::remove_file(&file)?,
-                    None => {}
-                }
-                project.job(
-                    name,
-                    &[
-                        ("CI_PIPELINE_SOURCE", source),
-                        ("CI_COMMIT_BEFORE_SHA", &"0".repeat(40)),
-                        ("CI_COMMIT_SHA", &head),
-                        ("CI_COMMIT_REF_NAME", "develop"),
-                        ("CI_API_V4_URL", &address),
-                        ("CI_PROJECT_ID", "7"),
-                        ("CI_JOB_TOKEN", "token"),
-                    ],
-                )
+            let run = |passed: &str| {
+                let source = ("CI_PIPELINE_SOURCE", source);
+                let before = ("CI_COMMIT_BEFORE_SHA", &*"0".repeat(40));
+                project.job(name, &[source, before, ("PASSED", passed)])
             };
-            let ran = run(Some(&format!("{passed}\n")))?;
+            let ran = run("older")?;
+            assert_eq!(ran.code, Some(0), "{}", ran.said);
+            let command = format!("{name} --base older");
+            assert!(ran.calls.contains(&command), "{:?}", ran.calls);
+            let ran = run("pushed")?;
+            assert_eq!(ran.code, Some(0), "{}", ran.said);
+            assert_eq!(ran.calls, [""; 0]);
+            for passed in ["none", "red older", "silent"] {
+                let ran = run(passed)?;
+                assert_eq!(ran.code, Some(1), "{passed}: {}", ran.said);
+                assert!(ran.said.contains("nothing was judged"), "{}", ran.said);
+                assert_eq!(ran.calls, [""; 0], "{passed}");
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Else a small green push would hide the failed one below it.
+#[test]
+fn a_push_after_a_failed_one_judges_both() -> Tested {
+    let project = Project::with_job("job-after-red", "")?;
+    project.commit()?;
+    let mut commits = Vec::new();
+    for text in ["one", "two"] {
+        project.write("one.txt", text)?;
+        project.commit()?;
+        commits.push(project.git(&["rev-parse", "HEAD"])?.trim().to_owned());
+    }
+    let [passed, failed] = commits.as_slice() else {
+        return Err("not two commits".into());
+    };
+    let other = project.git(&["commit-tree", "-m", "other", "HEAD^{tree}"])?;
+    let covered = ("SAID", "parts: check covered, verify covered");
+    for name in ["check", "verify"] {
+        let run = |last: &str| {
+            let source = ("CI_PIPELINE_SOURCE", "push");
+            let before = ("CI_COMMIT_BEFORE_SHA", failed.as_str());
+            project.job(name, &[source, before, covered, ("PASSED", last)])
+        };
+        for last in [passed.clone(), format!("red {passed}")] {
+            let ran = run(&last)?;
             assert_eq!(ran.code, Some(0), "{}", ran.said);
             let command = format!("{name} --base {passed}");
             assert!(ran.calls.contains(&command), "{:?}", ran.calls);
-            assert_eq!(project.read("hard-eng-records/commit")?.trim(), head);
-            let ran = run(Some(&head))?;
-            assert_eq!(ran.code, Some(0), "{}", ran.said);
-            assert_eq!(ran.calls, [""; 0]);
-            assert_eq!(project.read("hard-eng-records/commit")?.trim(), head);
-            for said in [None, Some(""), Some("--help"), Some(other.as_str())] {
-                let ran = run(said)?;
-                assert_eq!(ran.code, Some(1), "{said:?}: {}", ran.said);
-                assert!(ran.said.contains("nothing was judged"), "{}", ran.said);
-                assert_eq!(ran.calls, [""; 0], "{said:?}");
-            }
+            assert!(!ran.calls.iter().any(|call| call.starts_with("stage")));
+        }
+        // With no older commit the job takes the one before the push, and the merge request can prove it.
+        for last in [failed.as_str(), "none", "silent", other.trim()] {
+            let ran = run(last)?;
+            assert_eq!(ran.code, Some(0), "{last}: {}", ran.said);
+            let asked = format!("stage --root . --base {failed} --base-branch develop");
+            assert_eq!(ran.calls.last(), Some(&asked), "{last}");
         }
     }
     Ok(())

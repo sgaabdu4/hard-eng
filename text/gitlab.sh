@@ -58,23 +58,6 @@ end() {
     exit "$code"
 }
 
-# A later start by hand reads which commit of the branch passed last.
-passed() {
-    mkdir -p hard-eng-records
-    echo "$CI_COMMIT_SHA" >hard-eng-records/commit
-}
-
-# The commit that the last pipeline of this branch with no failed job judged. Its job left the name.
-last_passed() {
-    local said
-    # It follows no redirect, which would take the token to another host.
-    said=$(curl -fsS --retry 3 --header "JOB-TOKEN: $CI_JOB_TOKEN" \
-        "$CI_API_V4_URL/projects/$CI_PROJECT_ID/jobs/artifacts/${CI_COMMIT_REF_NAME//\//%2F}/raw/hard-eng-records/commit?job=$COMMAND") || return
-    [[ $said =~ ^[0-9a-f]{40,64}$ ]] || return
-    git merge-base --is-ancestor "$said" HEAD || return
-    echo "$said"
-}
-
 need git curl @NEEDS@
 # Each branch can write a cache, so it holds only tools that are checked before they start.
 if [ -e "$cached" ] || [ -L "$cached" ]; then
@@ -92,33 +75,38 @@ if [ "$CI_PIPELINE_SOURCE" = merge_request_event ]; then
     base=$CI_MERGE_REQUEST_DIFF_BASE_SHA
     tools
     prepare
-elif [ "$CI_PIPELINE_SOURCE" != push ]; then
-    if ! base=$(last_passed); then
-        echo "hard-eng: GitLab names no commit of this branch that passed before, so there is nothing to compare a start by hand with, and nothing was judged. Next step: open the pipeline of the last push and retry the job that you need." >&2
-        exit 1
-    fi
-    if [ "$base" = "$CI_COMMIT_SHA" ]; then
+else
+    # It ends with an error where GitLab gives no answer, and says why.
+    passed=$(.he/hard-eng stage --last-passed "$COMMAND") || passed=none
+    if [ "$passed" = "$CI_COMMIT_SHA" ]; then
         echo "hard-eng: \`$COMMAND\` passed for this commit before, so it leaves nothing to judge."
-        passed
         exit 0
     fi
-    tools
-    prepare
-else
     base=$CI_COMMIT_BEFORE_SHA
+    if [ "$CI_PIPELINE_SOURCE" != push ]; then
+        if [[ $passed == none || $passed == red* ]]; then
+            echo "hard-eng: no commit of this branch is known that passed \`$COMMAND\`, so there is nothing to compare a start by hand with, and nothing was judged. Next step: open the pipeline of the last push and retry the job that you need." >&2
+            exit 1
+        fi
+        base=$passed
     # GitLab names zeros before the first push of a branch.
-    if [ -z "${base//0/}" ]; then
+    elif [ -z "${base//0/}" ]; then
         echo "hard-eng: this is the first push of the branch, so there is no commit to compare it with, and nothing was judged. Next step: open a merge request, or push again; both are judged. .he/hard-eng whole judges each file." >&2
         exit 1
+    elif passed=${passed#red } && [ "$passed" != none ] && [ "$passed" != "$base" ] && git merge-base --is-ancestor "$passed" "$base"; then
+        echo "hard-eng: \`$COMMAND\` has not passed for the commit before this push, so it judges what came after $passed."
+        base=$passed
     fi
     .he/hard-eng tools install bun
     prepare
-    # Without an answer the job runs.
-    said=$(.he/hard-eng stage --root . --base "$base" --base-branch "$CI_COMMIT_BRANCH" | tee /dev/stderr) || said=
+    # What an earlier push left unjudged is in no merge request of this one. Without an answer the job runs.
+    said=
+    if [ "$base" = "$CI_COMMIT_BEFORE_SHA" ]; then
+        said=$(.he/hard-eng stage --root . --base "$base" --base-branch "$CI_COMMIT_BRANCH" | tee /dev/stderr) || said=
+    fi
     case ", ${said##*parts: }," in
         *", $COMMAND covered,"* | *", $COMMAND nothing,"*)
             echo "hard-eng: this push leaves \`$COMMAND\` nothing to judge: it is proved already, or no file is in its reach."
-            passed
             exit 0
             ;;
     esac
@@ -131,4 +119,3 @@ if [ "$COMMAND" = check ]; then .he/hard-eng packages refresh --base "$base"; fi
 mkdir -p hard-eng-records "$work/records"
 kept=$PWD/hard-eng-records
 (cd "$work/records" && find . -type f \( -name '*.json' -o -name lcov.info \) -exec cp --parents {} "$kept" \;)
-if [ "$CI_PIPELINE_SOURCE" != merge_request_event ]; then passed; fi

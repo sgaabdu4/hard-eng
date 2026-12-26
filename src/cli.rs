@@ -178,6 +178,7 @@ fn command(args: &[String]) -> ExitCode {
         ["apple", rest @ ..] => crate::apple::command(rest, || {
             pinned_bun()?.path().map_err(|error| error.to_string())
         }),
+        ["stage", crate::stage_passed::FLAG, rest @ ..] => crate::stage_passed::command(rest),
         ["stage", rest @ ..] => crate::stage_run::command(
             rest,
             connect,

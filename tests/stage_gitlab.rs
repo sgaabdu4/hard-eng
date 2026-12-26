@@ -5,6 +5,7 @@ mod sealed;
 use fake_host::{Fake, Reply, serve};
 use hard_eng::check::Keys;
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use hard_eng::stage_passed::answer;
 use hard_eng::stage_run::{Event, Fault, Listed, Owners, Place, Push, event, report};
 use hard_eng::stage_source::GitlabJobs;
 use serde_json::{Value, json};
@@ -433,5 +434,105 @@ fn the_token_of_the_job_never_reaches_the_host_that_holds_the_archives() -> Test
         !seen.is_empty() && seen.iter().all(|seen| !seen.request.contains(TOKEN)),
         "{seen:?}"
     );
+    Ok(())
+}
+
+/// Which commit passed `check` last, from the pipelines of the branch, the newest first.
+fn last_passed(repo: &Repo, pipelines: Value) -> Result<Result<String, String>, Box<dyn Error>> {
+    let fake = serve(move |seen, _| {
+        let Some(rest) = seen.target.strip_prefix(API) else {
+            return Reply::missing();
+        };
+        let all = pipelines.as_array().cloned().unwrap_or_default();
+        if let Some(more) = rest.strip_prefix("/pipelines?ref=develop&per_page=100") {
+            let is_green = |one: &&Value| more.is_empty() || one["green"] == json!(true);
+            let page: Vec<&Value> = all.iter().filter(is_green).take(100).collect();
+            return Reply::json(&json!(page));
+        }
+        let asked = all
+            .iter()
+            .find(|one| rest.starts_with(&format!("/pipelines/{}/jobs?", one["id"])));
+        asked.map_or_else(Reply::missing, |one| Reply::json(&json!([one["job"]])))
+    })?;
+    let mut vars = vars(&repo.before, &repo.pushed);
+    vars.insert("CI_SERVER_URL", fake.address());
+    vars.insert("CI_JOB_TOKEN", TOKEN.to_owned());
+    let said = answer("check", &repo.root, &|name| vars.get(name).cloned());
+    for seen in fake.targets() {
+        assert_eq!(seen.header("JOB-TOKEN").as_deref(), Some(TOKEN));
+    }
+    Ok(said)
+}
+
+#[test]
+fn the_last_commit_that_passed_is_one_of_the_branch_and_of_no_tag() -> Tested {
+    let repo = repo("last-passed")?;
+    let pipeline = |id: u64, sha: &str| {
+        json!({
+            "id": id, "sha": sha,
+            "job": {
+                "name": "check", "status": "success", "ref": "develop", "tag": false,
+                "commit": {"id": sha}
+            }
+        })
+    };
+    let good = pipeline(1, &repo.before);
+    let said = |newest: Value| last_passed(&repo, json!([newest, good]));
+    let newest = pipeline(2, &repo.pushed);
+    assert_eq!(said(newest.clone())?, Ok(repo.pushed.clone()));
+    for (key, value) in [
+        ("status", json!("failed")),
+        ("status", json!("running")),
+        ("name", json!("verify")),
+        ("tag", json!(true)),
+        ("tag", Value::Null),
+        ("ref", json!("task")),
+        ("commit", json!({"id": repo.head})),
+    ] {
+        let mut newest = newest.clone();
+        newest["job"][key] = value;
+        assert_eq!(said(newest)?, Ok(repo.before.clone()), "{key}");
+    }
+    let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;
+    let other = git(&repo.root, &["commit-tree", "-m", "other", &tree])?;
+    assert_eq!(said(pipeline(2, &other))?, Ok(repo.before.clone()));
+    assert_eq!(said(pipeline(2, "--help"))?, Ok(repo.before.clone()));
+    assert_eq!(last_passed(&repo, json!([]))?, Ok("none".to_owned()));
+    let denied = last_passed(&repo, json!([{"id": 3}]))?;
+    assert!(denied.is_err_and(|why| !why.contains(TOKEN)));
+    Ok(())
+}
+
+/// A schedule on a red branch makes many pipelines. A cut search is no branch where nothing ever passed.
+#[test]
+fn a_long_red_branch_still_names_a_commit() -> Tested {
+    let repo = repo("long-red")?;
+    let pipeline = |id: u64, sha: &str, status: &str, tag: bool| {
+        json!({
+            "id": id, "sha": sha, "green": status == "success",
+            "job": {
+                "name": "check", "status": status, "ref": "develop", "tag": tag,
+                "commit": {"id": sha}
+            }
+        })
+    };
+    let red = |count: u64, tag: bool| -> Vec<Value> {
+        let ids = (2..count + 2).rev();
+        ids.map(|id| pipeline(id, &repo.pushed, "failed", tag))
+            .collect()
+    };
+    let good = pipeline(1, &repo.before, "success", false);
+    let said = |mut newer: Vec<Value>, last: &Value| {
+        newer.push(last.clone());
+        last_passed(&repo, json!(newer))
+    };
+    for count in [30, 99, 100, 150] {
+        assert_eq!(said(red(count, false), &good)?, Ok(repo.before.clone()));
+    }
+    let bad = pipeline(1, &repo.before, "failed", false);
+    let cut = format!("red {}", repo.pushed);
+    assert_eq!(said(red(100, false), &bad)?, Ok(cut));
+    assert_eq!(said(red(98, false), &bad)?, Ok("none".to_owned()));
+    assert!(said(red(100, true), &bad)?.is_err());
     Ok(())
 }

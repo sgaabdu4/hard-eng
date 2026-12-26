@@ -219,6 +219,7 @@ pub mod small_change;
 mod stack;
 pub mod stage;
 pub mod stage_host;
+pub mod stage_passed;
 pub mod stage_run;
 pub mod stage_source;
 mod start;
