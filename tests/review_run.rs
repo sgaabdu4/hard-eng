@@ -3166,6 +3166,40 @@ fn parts_count_together_when_a_later_one_removes_a_file_of_an_earlier_one() -> T
 }
 
 #[test]
+fn parts_come_to_an_end_when_a_later_one_renames_a_file_that_was_repaired() -> Tested {
+    let lab = Lab::new("review-size-renamed")?;
+    write(&lab.root, "src/draft.ts", &code("draft", 150))?;
+    lab.commit("src/one.ts", &code("one", 200))?;
+    lab.git(&["mv", "src/draft.ts", "src/final.ts"])?;
+    lab.commit("src/two.ts", &code("two", 350))?;
+    let mended = code("draft", 150).replacen("draft", "mended", 1);
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 2);
+    for (part, file) in found.iter().zip(["src/draft.ts", "src/final.ts"]) {
+        lab.reply_on_part(part, &must_fix(file))?.is(1, "repair");
+        write(&part.folder, file, &mended)?;
+        let folder = hard_eng::git::path_text(&part.folder)?;
+        lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    write(&lab.root, "src/final.ts", &mended)?;
+    lab.git(&["commit", "-q", "-a", "-m", "take the repairs in"])?;
+    for _ in 0..3 {
+        let said = lab.review(&[])?;
+        if said.code == Some(0) {
+            said.is(0, "clean");
+            return Ok(());
+        }
+        for part in &parts(&said)? {
+            if lab.on_part(part, &[])?.out.contains("in this form") {
+                lab.reply_on_part(part, NONE)?.is(0, "clean");
+            }
+        }
+    }
+    Err("each review of a part is clean, and the whole is not".into())
+}
+
+#[test]
 fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested {
     let lab = large("review-parts-open")?;
     let found = parts(&lab.review(&[])?)?;

@@ -125,6 +125,10 @@ pub(super) fn refuse_large(
             continue;
         }
         match reader_of(&records, &part) {
+            // Its own review would answer that it is read already, so a list with it would never end.
+            None if stored::stored(top, &part.from, &part.to)
+                .map_err(Refusal)?
+                .is_settled() => {}
             None => left.push(part),
             Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
             Some((branch, _)) if git::resolve(top, &format!("refs/heads/{branch}")).is_ok() => {
