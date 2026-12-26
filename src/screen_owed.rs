@@ -31,13 +31,19 @@ const UNREAD: &str = "nuxt gatsby expo expo-router react-native @remix-run/react
     vue-router wouter preact-router svelte-spa-router svelte-routing @solidjs/router \
     @solidjs/start @angular/core @builder.io/qwik-city @docusaurus/core vitepress vuepress \
     @11ty/eleventy ember-source";
+/// Those of them whose app is loaded by the `index.html`, when nothing else of the list is there.
+const CLIENT_ROUTERS: &str = "react-router react-router-dom @tanstack/react-router vue-router wouter preact-router \
+    svelte-spa-router svelte-routing @solidjs/router";
+/// Build tools that start from the scripts of the `index.html`.
+const FROM_INDEX: &str = "vite parcel";
 /// Tools that import a part of the app where a page uses its name, so no import tells it.
 const IMPORTERS: &str = "unplugin-auto-import unplugin-vue-components unplugin-svelte-components \
-    vite-plugin-components sveltekit-autoimport astro-auto-import";
+    vite-plugin-components sveltekit-autoimport astro-auto-import \
+    @generouted/react-router generouted";
 const BUILT_IN: &str = "assert async_hooks buffer child_process crypto dns events fs http https module net os \
     path process querystring readline stream timers tls url util worker_threads zlib";
-const CONFIGS: &str =
-    "next.config. astro.config. svelte.config. vite.config. postcss.config. tailwind.config.";
+const CONFIGS: &str = "next.config. astro.config. svelte.config. vite.config. postcss.config. tailwind.config. \
+    uno.config. babel.config. webpack.config. rsbuild.config.";
 const APP_WIDE: &str = "bun.lock bun.lockb package-lock.json npm-shrinkwrap.json yarn.lock pnpm-lock.yaml \
     pnpm-workspace.yaml bunfig.toml .npmrc .browserslistrc .babelrc .postcssrc";
 
@@ -245,11 +251,14 @@ fn folders_up(app: &str) -> impl Iterator<Item = &str> {
     Path::new(app).ancestors().filter_map(Path::to_str)
 }
 
-fn framework(root: &Path, app: &str, files: &Paths) -> Result<Framework, String> {
-    let manifest = folders_up(app)
+fn own_manifest(app: &str, files: &Paths) -> Option<String> {
+    folders_up(app)
         .map(|dir| join(dir, "package.json"))
-        .find(|path| files.contains(path));
-    let Some(path) = manifest else {
+        .find(|path| files.contains(path))
+}
+
+fn framework(root: &Path, app: &str, files: &Paths) -> Result<Framework, String> {
+    let Some(path) = own_manifest(app, files) else {
         return Ok(Framework::Html);
     };
     let manifest = json(git::read_project_file(root, &path))
@@ -515,21 +524,33 @@ fn pages(framework: Framework, app: &str, files: &Paths) -> Pages {
 enum Start {
     /// The `index.html` loads all of it.
     Index,
-    /// Nothing tells where it starts, so each file in its folder can be a part of it.
+    /// Nothing tells where it starts, so each file in its folder can be a part of it, but for tests and notes.
     Folder,
 }
 
 /// Where such an app starts. `None`: its folder holds the whole repository, so each file can be a part.
-fn start(root: &Path, app: &str, files: &Paths, reason: &str) -> Option<Start> {
-    UNREAD.split(' ').find(|name| reason == unread(name))?;
+fn start(root: &Path, app: &str, files: &Paths) -> Option<Start> {
+    let manifest = own_manifest(app, files)?;
+    let named = dependencies(&json(git::read_project_file(root, &manifest))?);
+    let is_there = |list: &str| named.iter().any(|name| has(list, name));
+    if !is_there(UNREAD) {
+        return None;
+    }
+    let is_client = named
+        .iter()
+        .all(|name| !has(UNREAD, name) || has(CLIENT_ROUTERS, name));
     let index = join(app, "index.html");
-    if files.contains(&index) && moved(root, app, files, Framework::Html).is_none() {
-        let read = Tree::new(root, app, Framework::Html, files).read(&index);
-        let is_script = |file: &String| {
+    if is_client
+        && is_there(FROM_INDEX)
+        && files.contains(&index)
+        && moved(root, app, files, Framework::Html).is_none()
+    {
+        let tree = Tree::new(root, app, Framework::Html, files);
+        let is_start = |file: &String| {
             let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
-            has(SCRIPTS, ending)
+            has(SCRIPTS, ending) && !Path::new(file).starts_with(&tree.public)
         };
-        if read.found.iter().any(is_script) {
+        if tree.read(&index).found.iter().any(is_start) {
             return Some(Start::Index);
         }
     }
@@ -542,10 +563,8 @@ impl Start {
         let mut found = pages(Framework::Html, app, files);
         if matches!(self, Self::Folder) {
             let is_part = |file: &&String| {
-                Path::new(file).starts_with(app)
-                    && names::loadable(file)
-                    && !file.ends_with(".md")
-                    && !NATIVE_ENDINGS.split(' ').any(|end| file.ends_with(end))
+                let name = file.rsplit('/').next().unwrap_or(file);
+                Path::new(file).starts_with(app) && can_serve("", file) && setting(name).is_none()
             };
             let parts = files.iter().filter(is_part).cloned().collect();
             found.entries = BTreeMap::from([("/".to_owned(), parts)]);
@@ -848,6 +867,10 @@ impl<'a> Tree<'a> {
         let spec = spec.split('?').next()?;
         read.reads_content |= spec == "astro:content";
         let virtual_module = ["astro:", "$app", "$env", "$service-worker"];
+        // Routes that a plugin makes from the files of a folder.
+        if matches!(spec, "vue-router/auto" | "vue-router/auto-routes") {
+            return None;
+        }
         let is_virtual = virtual_module.iter().any(|start| spec.starts_with(start));
         if is_virtual || spec.ends_with("/$types") {
             return Some(());
@@ -1444,7 +1467,7 @@ pub(crate) fn owed_since(
     let (framework, unnamed) = match framework(&root, app, &files) {
         Ok(framework) => (framework, None),
         Err(reason) => {
-            let start = start(&root, app, &files, &reason).filter(|_| !is_apart);
+            let start = start(&root, app, &files).filter(|_| !is_apart);
             let Some(start) = start else {
                 owed.all = (!is_apart).then_some(reason);
                 owed.drawn = in_app.cloned();
@@ -1550,6 +1573,13 @@ pub(crate) fn owed_since(
     let mut serving = Paths::new();
     for (at, files, pages) in &states {
         let mut tree = Tree::new(at, app, framework, files);
+        let own;
+        let pages = if matches!(unnamed, Some((Start::Folder, _))) {
+            own = tree.without_tests(pages);
+            &own
+        } else {
+            pages
+        };
         let wide = tree.used(&pages.wide);
         owed.drawn = owed.drawn.or_else(|| tree.hit(&wide, &drawing, &[]));
         if let Some(file) = tree.hit(&wide, &changed, &[]) {
