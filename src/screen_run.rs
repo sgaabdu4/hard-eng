@@ -7,6 +7,7 @@ use crate::screen::{
     Screens, Seen, by_fault, is_address, judge, split_address, width_list,
 };
 use crate::screen_browser::NoBrowser;
+use crate::screen_drag;
 use crate::screen_flow::{self, Driven, HOLD_SCRIPT};
 use crate::screen_frame::{self, LEFT_OUT, Lost};
 use crate::screen_layout;
@@ -43,7 +44,7 @@ pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address
   --views: adds two views to each route, one while its data does not come and one after it failed
   --old: names each old fault too; with --from HEAD and a --route it lists all faults that a page has now
   the digests: keep the captures of each app for the next run; --steps-keep-data: no step changes data of the app, so keep the captures of the states too and run their steps again to judge them in time
-  after a --route: --state <name> with its steps: --click <element> | --hover <element> | --press <key> | --fill <element> <text>
+  after a --route: --state <name> with its steps: --click <element> | --hover <element> | --drag <element> <onto element> | --press <key> | --fill <element> <text>
   --see <element> after a --route: what each screen of it must show; as a step: wait until the page shows it
   --sign-in <name> <path> with its steps: signs in at that page before each page of --as <name>, and ends with a --see that only the signed-in view has; --as before each --route is for all of them, after one for that one, and --as none for no sign-in
   --fill-secret <element> <NAME>: fills the value of the environment variable NAME
@@ -277,6 +278,15 @@ impl Plan {
                         states.step(Step::Fill((*element).into(), (*text).into()));
                     }
                     _ => bad.push(BadWord::NoValue("--fill")),
+                }
+                continue;
+            }
+            if *word == "--drag" {
+                match (rest.next(), rest.next()) {
+                    (Some(from), Some(to)) => {
+                        states.step(Step::Drag((*from).into(), (*to).into()));
+                    }
+                    _ => bad.push(BadWord::NoValue("--drag")),
                 }
                 continue;
             }
@@ -1329,6 +1339,10 @@ impl Browser<'_> {
     }
 
     fn perform(&self, step: &Step) -> Result<(), Why> {
+        if let Step::Drag(from, to) = step {
+            screen_drag::drag(|words, input| self.call(words, input), from, to)?;
+            return Ok(());
+        }
         match step.script() {
             Some(script) => is_filled(&self.eval(&script)?).map_err(Why::Unread),
             None => self.act(&step.words()),

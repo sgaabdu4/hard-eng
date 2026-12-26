@@ -274,6 +274,8 @@ mod screen_axe;
 mod screen_boxes;
 #[path = "../screen_browser.rs"]
 mod screen_browser;
+#[path = "../screen_drags.rs"]
+mod screen_drags;
 #[path = "../screen_flow.rs"]
 mod screen_flow;
 #[path = "../screen_frame.rs"]

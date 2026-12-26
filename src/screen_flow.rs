@@ -1,5 +1,6 @@
 //! The page in time: its data requests are held, the loading view is read, they are released or failed, and the view is
 //! read again. A state is also read step by step.
+use crate::screen_drag::drag;
 use crate::screen_layout::Rule;
 use crate::screen_page::{Found, LAST_TRY_SCRIPT, Unread, data, names_script};
 use crate::screen_state::Step;
@@ -174,7 +175,14 @@ fn take<D: Driven>(page: &D, steps: &[Step]) -> Result<Take, D::Stop> {
             _ => None,
         };
         ask(page, "before", target)?;
-        page.take_step(step)?;
+        if let Step::Drag(from, to) = step {
+            let jump = drag(|words, input| page.call(words, input), from, to)?;
+            if jump > 0 {
+                take.found.push(Found::screen(Rule::DragJump, jump));
+            }
+        } else {
+            page.take_step(step)?;
+        }
         data::<serde_json::Value>(&page.call(&["wait", "100"], "")?)?;
         read(page, "during", None)?;
         settle(page, "open")?;

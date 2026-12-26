@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "`hard-eng screen` can try a drag, so a page that jumps under the pointer or a drop that does nothing is caught (#1202).",
+  "scope": "One new step, `--drag <element> <onto element>`, and one measure: how far the page or its list jumps while the pointer is far from an edge. No measure of the picture under the pointer.",
+  "undo": "Revert the commit.",
+  "criteria": [
+    {
+      "id": "jump",
+      "text": "A page that jumps when the drag starts is a finding, and a list that stays is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_drags.rs",
+        "test": "a_page_that_jumps_when_a_drag_starts_is_new"
+      }
+    },
+    {
+      "id": "dead-drop",
+      "text": "A drop that changes nothing is told and does not pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_drags.rs",
+        "test": "a_drop_that_does_nothing_is_no_state"
+      }
+    },
+    {
+      "id": "native",
+      "text": "A list sorted by the browser's own drag and drop works as a step.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_drags.rs",
+        "test": "a_drop_of_the_browser_itself_is_a_state"
+      }
+    }
+  ]
+}
