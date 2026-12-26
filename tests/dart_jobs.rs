@@ -639,6 +639,23 @@ fn a_changed_file_with_tests_that_dart_never_starts_is_named() -> Fine {
 }
 
 #[test]
+fn a_file_that_only_groups_the_test_files_holds_no_lost_test() -> Fine {
+    let gathers = "import 'package:test/test.dart';\nimport 'a_test.dart' as a;\n\nvoid main() {\n  group('a', a.main);\n}\n";
+    let edits = &[("test/all_tests.dart", gathers)];
+    let project = Project::new("dart-jobs-gathers", APP, edits)?;
+    project.tests("project", "test/a_test.dart", true, "")?;
+    project.run("verify", 0)?;
+    let own = gathers.replace("a.main);", "a.main);\n  test('own', () {});");
+    write(&project.root, "test/all_tests.dart", &own)?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("test/all_tests.dart this file holds tests that never run"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn hard_eng_format_writes_dart_files_too() -> Fine {
     let project = Project::new("dart-jobs-format", APP, &[("lib/a.dart", "int a = 1 ;\n")])?;
     let said = project.run("format", 0)?;
