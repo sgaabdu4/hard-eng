@@ -302,6 +302,10 @@ fn layouts(tree: &Tree<'_>, app: App, page: &str) -> Vec<String> {
     }
 }
 
+/// The last words of parts that stand inside a page.
+const PIECES: &str =
+    "Badge Button Card Dialog Drawer Icon Link Menu Modal Popover Row Sheet Tile Toast Tooltip";
+
 pub(crate) struct Template {
     pub name: String,
     pub file: String,
@@ -337,7 +341,11 @@ pub(crate) fn templates(folders: &[String], files: &[(String, Option<String>)]) 
         let carriers = carriers(file, text.as_deref().unwrap_or_default());
         for part in read.parts.into_iter().filter(|part| part.is_declared) {
             let name = part.name;
-            if carriers.contains(&name) {
+            // A card or a dialog that lies in the folder of the templates is no frame of a page.
+            let is_piece = PIECES
+                .split(' ')
+                .any(|piece| name.strip_suffix(piece).is_some());
+            if carriers.contains(&name) || is_piece {
                 continue;
             }
             let ends = |words: &[&str]| words.iter().any(|word| name.ends_with(word));

@@ -337,6 +337,9 @@ const PLAIN_WORDS: &str = "a an and app base block box component container conte
 const MOST_CLOSE: usize = 3;
 /// Two texts that share this part of their pieces do nearly the same.
 const CLOSE_TEXT: f64 = 0.4;
+/// So many present parts with one last word, such as `Row`, make that word a kind of part and no job. Then the code has to be a little alike too.
+const MANY_OF_A_KIND: usize = 3;
+const KIN_TEXT: f64 = 0.2;
 
 fn job_words(name: &str) -> Vec<String> {
     let mut words = words_of(name);
@@ -392,6 +395,11 @@ fn closest([library, now]: [&Library; 2], lang: Lang, name: &str, text: &str) ->
     let words = job_words(name);
     let own = pieces(text, name);
     let is_of_a_table = is_piece_of_a_table(text, name);
+    let ends_alike =
+        |other: &str| words.last().is_some() && job_words(other).last() == words.last();
+    let kin = library.parts.keys();
+    let kin = kin.filter(|(of, other)| *of == lang && other != name && ends_alike(other));
+    let is_a_kind = kin.count() >= MANY_OF_A_KIND;
     let mut found: Vec<(usize, bool, usize, &str, &Entry)> = Vec::new();
     for (key, entry) in &library.parts {
         let (of, other) = key;
@@ -405,12 +413,15 @@ fn closest([library, now]: [&Library; 2], lang: Lang, name: &str, text: &str) ->
         // Only a table can hold its rows, so its row is no like job for a row of a list.
         let is_like =
             is_like && (is_of_a_table || !is_piece_of_a_table(library.text(&entry.file), other));
+        let alike = likeness(&own, library.pieces_of(other, entry));
+        let is_general = its.len() == 1;
+        let is_like = is_like && (!is_a_kind || shared > 1 || is_general || alike >= KIN_TEXT);
         let shared = match is_like {
             _ if other == name => usize::MAX,
             true => shared,
             false => 0,
         };
-        let is_alike = likeness(&own, library.pieces_of(other, entry)) >= CLOSE_TEXT;
+        let is_alike = alike >= CLOSE_TEXT;
         if shared > 0 || is_alike {
             found.push((shared, is_alike, its.len(), other, entry));
         }
