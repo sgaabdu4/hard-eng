@@ -909,7 +909,12 @@ fn copy_changes(
                 ));
             }
         };
-        let object = object.map(|(of, bytes)| (path, of, bytes, lines.clone(), Arc::default()));
+        // The changed lines are those of the file on the disk, so all of the stored form counts as new.
+        let object = object.map(|(of, bytes)| {
+            let all = (1..).zip(bytes.split(|byte| *byte == b'\n'));
+            let lines = all.map(|(line, _)| line).collect();
+            (path, of, bytes, Some(lines), Arc::default())
+        });
         let own = (path, None, content, lines, Arc::default());
         Ok::<_, String>(std::iter::once(own).chain(object))
     };

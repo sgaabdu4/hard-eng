@@ -21,6 +21,15 @@
         "file": "tests/push.rs",
         "test": "a_secret_that_only_the_commit_holds_behind_a_filter_is_refused"
       }
+    },
+    {
+      "id": "stored-form-is-read-whole",
+      "text": "A secret in the stored form is refused also on a line that did not change in the file on the disk.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_secret_below_the_changed_lines_of_the_file_on_the_disk_is_refused_behind_a_filter"
+      }
     }
   ]
 }

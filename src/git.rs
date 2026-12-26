@@ -3958,8 +3958,9 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
 /// The objects of a tree, to tell whether bytes are the ones of a file in it.
 pub(crate) struct Held<'a> {
     root: &'a Path,
+    tree: &'a str,
     ids: BTreeMap<Vec<u8>, String>,
-    /// The files that are other than in the index, read one time.
+    /// The files that are other than in the tree by what the index knows of them, read one time.
     edited: std::cell::OnceCell<BTreeSet<String>>,
 }
 
@@ -3971,7 +3972,7 @@ pub(crate) enum Match {
 }
 
 impl<'a> Held<'a> {
-    pub(crate) fn of(root: &'a Path, tree: &str) -> Result<Held<'a>, GitError> {
+    pub(crate) fn of(root: &'a Path, tree: &'a str) -> Result<Held<'a>, GitError> {
         let out = git(root, &["ls-tree", "-r", "-z", tree], None)?;
         let mut ids = BTreeMap::new();
         for row in out.split(|byte| *byte == 0).filter(|row| !row.is_empty()) {
@@ -3982,7 +3983,12 @@ impl<'a> Held<'a> {
             }
         }
         let edited = std::cell::OnceCell::new();
-        Ok(Held { root, ids, edited })
+        Ok(Held {
+            root,
+            tree,
+            ids,
+            edited,
+        })
     }
 
     /// A file that the tree lacks counts as the same. A filter or `core.autocrlf` can stand between
@@ -4019,7 +4025,7 @@ impl<'a> Held<'a> {
         let edited = match self.edited.get() {
             Some(edited) => edited,
             None => {
-                let entries = compared_entries(self.root, &[])?.into_iter();
+                let entries = compared_entries(self.root, &[self.tree])?.into_iter();
                 let paths = entries.map(|(entry, _)| entry.path).collect();
                 self.edited.get_or_init(|| paths)
             }
