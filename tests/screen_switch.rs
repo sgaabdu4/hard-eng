@@ -41,6 +41,12 @@ fn a_header_switch_that_moves_sideways_when_pressed_is_new() -> Fine {
         FEW,
         "second.textContent = 'Autumn is on';",
     );
+    // Another language has longer words, and the page says that it changed.
+    let tongue = switched(
+        ROW,
+        FEW,
+        "document.documentElement.lang = 'de'; mark.textContent = 'Garten im späten Herbst';",
+    );
     // A strip of choices scrolls the chosen one into view.
     let strip = switched(
         "[role=group] { width: 120px; overflow-x: auto; justify-self: end } #second { margin-left: 60px }",
@@ -57,6 +63,7 @@ fn a_header_switch_that_moves_sideways_when_pressed_is_new() -> Fine {
             ("/row", row()),
             ("/grid", grid),
             ("/grows", grows),
+            ("/tongue", tongue),
             ("/strip", strip),
             ("/side", side),
         ],
@@ -118,11 +125,26 @@ fn a_header_that_changes_its_height_when_its_switch_is_pressed_is_new() -> Fine 
         FEW,
         "mark.innerHTML = '<details open><summary>Garden</summary><p>All beds</p><p>All tools</p></details>';",
     );
+    // A menu made of a box to tick, with no script and no mark that it opens something.
+    let menu = page(&format!(
+        "<style>header p {{ display: none }} #second:checked ~ p {{ display: block }}</style><header><label for=second style='display:inline-block;padding:12px'>Menu</label><input type=checkbox id=second style='width:44px;height:44px'><p>All beds</p><p>All tools</p></header><main>{FEW}</main>"
+    ));
     let words = "changes its height by";
     assert_pressed(
         "640",
-        vec![("/lower", lower), ("/kept", kept), ("/opens", opens)],
+        vec![
+            ("/lower", lower),
+            ("/kept", kept),
+            ("/opens", opens),
+            ("/menu", menu.clone()),
+        ],
         &[("/lower", words)],
+    )?;
+    // The second press closes the menu.
+    assert_lines(
+        vec![("/menu", menu)],
+        &[("/menu", &["--click", "#second", "--click", "#second"])],
+        &[],
     )?;
     assert_pressed(
         "1280",

@@ -784,7 +784,7 @@
     judgeWidth,
     least,
     screen,
-    POPUPS,
+    CONTROLS,
   });
   /** What a new view keeps in its place: the width of the page, each header and menu, and the top of a new page. */
   const judgeViewChange = (from, target) => {
