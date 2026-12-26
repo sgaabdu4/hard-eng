@@ -1,12 +1,6 @@
 //! The list of the commands, for `hard-eng help`.
 use crate::cli::usages;
 
-const SETTINGS: &str = concat!(
-    "https://github.com/sgaabdu4/hard-eng/blob/hard-eng-",
-    env!("CARGO_PKG_VERSION"),
-    "/README.md#settings"
-);
-
 /// Each group with its commands, and what each one does.
 const GROUPS: [(&str, &[(&str, &str)]); 5] = [
     (
@@ -149,7 +143,7 @@ pub(crate) fn list() -> String {
         );
     }
     lines.push("\nThe words of one command: hard-eng help <command>".to_owned());
-    lines.push(format!("The settings of hard-eng.json:\n{SETTINGS}"));
+    lines.push("The settings of hard-eng.json: hard-eng read settings".to_owned());
     lines.join("\n")
 }
 

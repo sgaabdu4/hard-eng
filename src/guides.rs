@@ -44,6 +44,31 @@ guides! {
     "helpers", 740, "before you start another agent";
 }
 
+/// A text for the one who sets up a project. The block for agents does not name it, because no change needs it.
+#[derive(Debug, Clone, Copy)]
+pub struct Page {
+    pub name: &'static str,
+    pub about: &'static str,
+    pub text: &'static str,
+}
+
+macro_rules! pages {
+    ($($name:literal, $about:literal;)*) => {
+        pub const PAGES: &[Page] = &[$(Page {
+            name: $name,
+            about: $about,
+            text: include_str!(concat!("../text/pages/", $name, ".md")),
+        }),*];
+    };
+}
+
+pages! {
+    "start", "puts Hard Eng into a project";
+    "move", "from the older version, with `.hooks/hard-eng.py`, to this one";
+    "update", "to a new version";
+    "settings", "each setting of hard-eng.json";
+}
+
 fn list() -> String {
     let mut out = String::from("Read a guide with `hard-eng read <guide>`:\n");
     for guide in GUIDES {
@@ -51,6 +76,10 @@ fn list() -> String {
     }
     out.push_str("- web <words>: finds the guide of the web platform, before you build a part of a web page.\n");
     out.push_str("- makers <words>: Supabase, Appwrite.\n");
+    out.push_str("To set up a project:\n");
+    for page in PAGES {
+        writeln!(out, "- {}: {}.", page.name, page.about).ok();
+    }
     out
 }
 
@@ -259,6 +288,10 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             told(search(&MAKERS, words))
         }
         [name] if name.contains('/') => told(web_guide::text(name)),
+        [name] if let Some(page) = PAGES.iter().find(|page| page.name == *name) => {
+            print!("{}", page.text);
+            ExitCode::SUCCESS
+        }
         [name] if !name.starts_with('-') => {
             let Some(guide) = GUIDES.iter().find(|guide| guide.name == *name) else {
                 eprint!(
