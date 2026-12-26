@@ -4441,7 +4441,9 @@ fn a_setting_of_git_does_not_change_the_paths_that_hold_a_text()
     let top = folder.path();
     fs::create_dir_all(top.join("app"))?;
     fs::write(top.join("app/a.ts"), "a word\n")?;
-    let made = Command::new("git").args(["init", "-q"]).arg(top).status()?;
+    let made = crate::work::tool_command(Path::new("git"), top)
+        .args(["init", "-q"])
+        .status()?;
     assert!(made.success());
     git(top, &["config", "grep.fullName", "true"], None)?;
     assert_eq!(paths_with(&top.join("app"), "a word")?, ["a.ts"]);
