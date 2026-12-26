@@ -322,6 +322,49 @@ fn is_of_the_client(row: &Value) -> bool {
         || !origin.is_null() && origin["kind"] != "human"
 }
 
+/// The message of a row, when the client does not mark it as its own.
+fn message(row: &Value) -> Option<&Value> {
+    if row["isSidechain"] == true || is_of_the_client(row) {
+        return None;
+    }
+    let queued = &row["attachment"];
+    match row["type"].as_str()? {
+        "user" => Some(&row["message"]["content"]),
+        "attachment" => (queued["type"] == "queued_command"
+            && queued["commandMode"] == "prompt"
+            && !is_of_the_client(queued))
+        .then(|| &queued["prompt"]),
+        _ => None,
+    }
+}
+
+/// The words of a message, and whether they follow a slash command. None for words of the client.
+fn words(content: &Value) -> Option<(String, bool)> {
+    let parts = content.as_array().into_iter().flatten();
+    let parts = parts.filter_map(|part| part["text"].as_str());
+    let parts: Vec<&str> = content.as_str().into_iter().chain(parts).collect();
+    let command = parts.first().and_then(|first| command_words(first));
+    let text = match command {
+        Some(words) => words.to_owned(),
+        None => {
+            let own = parts.into_iter().filter(|part| !is_client(part));
+            own.collect::<Vec<_>>().join(" ")
+        }
+    };
+    let text = without_reminders(&text).trim().to_owned();
+    (!text.is_empty() && !is_client(&text)).then_some((text, command.is_some()))
+}
+
+/// What the person typed in a row that holds no answer of a tool.
+pub(crate) fn typed(row: &Value) -> Option<String> {
+    said(message(row)?)
+}
+
+/// The words of the person in a message.
+pub(crate) fn said(content: &Value) -> Option<String> {
+    words(content).map(|(text, _)| text)
+}
+
 /// What the person typed and answered, by the session record of Claude Code.
 #[derive(Default)]
 struct Record {
@@ -354,29 +397,14 @@ impl Record {
         if row["isSidechain"] == true {
             return;
         }
-        let content = &row["message"]["content"];
-        match row["type"].as_str() {
-            Some("user") => {
-                let parts = content.as_array().into_iter().flatten();
-                let mut results = parts
-                    .filter(|part| part["type"] == "tool_result")
-                    .peekable();
-                if results.peek().is_some() {
-                    results.for_each(|result| self.answered(row, result));
-                } else if !is_of_the_client(row) {
-                    self.person(content);
-                }
-            }
-            Some("attachment") if !is_of_the_client(row) => {
-                let queued = &row["attachment"];
-                if queued["type"] == "queued_command"
-                    && queued["commandMode"] == "prompt"
-                    && !is_of_the_client(queued)
-                {
-                    self.person(&queued["prompt"]);
-                }
-            }
-            _ => {}
+        let parts = row["message"]["content"].as_array().into_iter().flatten();
+        let mut results = parts
+            .filter(|part| part["type"] == "tool_result")
+            .peekable();
+        if row["type"] == "user" && results.peek().is_some() {
+            results.for_each(|result| self.answered(row, result));
+        } else if let Some(content) = message(row) {
+            self.person(content);
         }
     }
 
@@ -409,28 +437,18 @@ impl Record {
 
     /// One message: its text, or its blocks of text.
     fn person(&mut self, content: &Value) {
-        let parts = content.as_array().into_iter().flatten();
-        let parts = parts.filter_map(|part| part["text"].as_str());
-        let parts: Vec<&str> = content.as_str().into_iter().chain(parts).collect();
-        let command = parts.first().and_then(|first| command_words(first));
-        let text = match command {
-            Some(words) => words.to_owned(),
-            None => {
-                let own = parts.into_iter().filter(|part| !is_client(part));
-                own.collect::<Vec<_>>().join(" ")
-            }
+        let Some((text, is_command)) = words(content) else {
+            return;
         };
-        let text = without_reminders(&text);
-        let text = text.trim();
         let is_prompt = |prompt: &String| {
-            prompt == text || command.is_some() && prompt.starts_with('/') && prompt.ends_with(text)
+            *prompt == text || is_command && prompt.starts_with('/') && prompt.ends_with(&text)
         };
-        if text.is_empty() || is_client(text) || self.prompts.iter().any(is_prompt) {
+        if self.prompts.iter().any(is_prompt) {
             return;
         }
         let asked = self.last.take();
-        self.agreed |= asked.is_some_and(|(_, question)| asks(&question)) && is_yes(text);
-        self.said.push(folded(text));
+        self.agreed |= asked.is_some_and(|(_, question)| asks(&question)) && is_yes(&text);
+        self.said.push(folded(&text));
     }
 
     fn answered(&mut self, row: &Value, result: &Value) {

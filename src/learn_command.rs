@@ -5,6 +5,7 @@ use crate::cli::usage_of;
 use crate::hook::repeat;
 use crate::learn::{Answer, Escaped};
 use crate::learn_store::Book;
+use crate::look_back_store;
 use crate::{blocked_write, check, git, jobs, rules};
 use std::borrow::Cow;
 use std::path::{Component, Path};
@@ -127,6 +128,16 @@ fn book(root: &Path) -> Result<Option<Book>, String> {
 }
 
 fn tell(root: &Path) -> Result<(String, u8), String> {
+    let (mut text, code) = of_the_branch(root)?;
+    let repeated = look_back_store::told(root);
+    if !repeated.is_empty() {
+        text.push_str("What repeated in the threads of this project in the last 30 days:\n");
+        text.extend(repeated.into_iter().map(|line| line + "\n"));
+    }
+    Ok((text, code))
+}
+
+fn of_the_branch(root: &Path) -> Result<(String, u8), String> {
     let Some(book) = book(root)? else {
         let text = "Nothing is stored for a detached HEAD, so there is no Learn record.\n";
         return Ok((text.to_owned(), 0));
