@@ -541,3 +541,21 @@ fn an_estimate_with_no_base_gives_no_answer() {
         );
     }
 }
+
+#[test]
+fn a_rule_that_judges_only_new_lines_owes_nothing_and_still_allows_no_more_than_its_first_count() {
+    let rule = "own-rules ui-screen-styling";
+    for counted in [0, 5, 10] {
+        let at = |now| {
+            let seen = estimate(&inputs(
+                BASE,
+                Kind::Ordinary,
+                &[(rule, 20, counted)],
+                &[(rule, now)],
+            ));
+            seen.rows[rule]
+        };
+        assert_eq!(at(20).map(|row| (row.allowed, row.must_go)), Ok((20, 0)));
+        assert_eq!(at(21), Err(Fault::AboveFirst { first: 20, now: 21 }));
+    }
+}

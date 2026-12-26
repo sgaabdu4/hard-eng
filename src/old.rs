@@ -1007,7 +1007,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         .filter(|(old, new)| new.counted > old.counted)
         .map(|(old, _)| old.rule.clone())
         .collect();
-    let is_counted = raised.is_some();
+    let is_counted = raised.is_some() || is_same && !cohorts.iter().any(Cohort::owes);
     let is_one_more = raised.as_ref() == Some(&cohorts);
     let cohorts = raised.unwrap_or(cohorts);
     let count = format!("hard-eng old count{}{flag}", asked.base_flag());

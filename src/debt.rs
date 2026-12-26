@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 const STEPS: u64 = 10;
+/// Rules that judge only the lines of a change: a page can hold hundreds of old findings of these.
+const OWE_NOTHING: [&str; 1] = ["own-rules ui-screen-styling"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -46,6 +48,20 @@ pub struct Cohort {
     pub rule: String,
     pub first: u64,
     pub counted: u64,
+}
+
+impl Cohort {
+    pub fn owes(&self) -> bool {
+        !OWE_NOTHING.contains(&self.rule.as_str())
+    }
+
+    pub fn allowed_after(&self, counted: u64) -> Result<u64, Fault> {
+        if self.owes() {
+            allowed(self.first, counted)
+        } else {
+            Ok(self.first)
+        }
+    }
 }
 
 /// `counts` holds only findings that may be old, counted on the merge result where the caller has one.
@@ -132,7 +148,7 @@ fn numbers(cohort: &Cohort, now: Option<u64>) -> Row {
     if now > first {
         return Err(Fault::AboveFirst { first, now });
     }
-    let allowed = allowed(first, cohort.counted.saturating_add(1))?;
+    let allowed = cohort.allowed_after(cohort.counted.saturating_add(1))?;
     Ok(Numbers {
         first,
         counted: cohort.counted,

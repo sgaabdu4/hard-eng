@@ -626,7 +626,7 @@ A part that the program cannot read or follow gives a line `own-rules:` that nam
 
 ## Old findings
 
-`hard-eng old` tells how many of the findings that a project had at its start the next request must clear. The rule: after each request that owes, a tenth of the first count of each rule must be gone, rounded so that a small count falls due late. After ten such requests nothing is allowed, and the text names that last step, so a request that only clears old findings can land first. `hard-eng check` asks for it too.
+`hard-eng old` tells how many of the findings that a project had at its start the next request must clear. The rule: after each request that owes, a tenth of the first count of each rule must be gone, rounded so that a small count falls due late. After ten such requests nothing is allowed, and the text names that last step, so a request that only clears old findings can land first. `hard-eng check` asks for it too. The old findings of `ui-screen-styling` owe nothing: a page can hold hundreds of them, so that rule judges only new and changed lines, and a project with no other old finding has nothing to count.
 
 The steps of a project:
 
