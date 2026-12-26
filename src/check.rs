@@ -2222,12 +2222,41 @@ const LIBRARIES: &str = "bundled:///libs/";
 const OUTSIDE: &str =
     "is outside the project or in .git, but the type job reads it. Move the file into the project.";
 const LIST_ONLY: &str = "--listFilesOnly";
+const NOT_JUDGED: &str = "the types of this package are not judged yet";
+const DECLARES: &str =
+    "it declares types for other files, so the types of this package are not judged yet";
 
 fn project_args(root: &Path, file: &str, own_report: &str) -> Vec<OsString> {
     let mut args = os(TYPE_ARGS);
     args.push(root.join(file).into_os_string());
     args.extend(tsc::job_flags(own_report).into_iter().map(OsString::from));
     args
+}
+
+/// The flags that end the problems of the settings, so that the compiler already says what it will say
+/// after their repair. None: one of them has no such flag.
+fn as_repaired(problems: &[String]) -> Option<Vec<OsString>> {
+    let flags = problems.iter().map(|problem| {
+        let (name, value) = tsc::repair(problem)?;
+        Some([format!("--{name}").into(), value.to_string().into()])
+    });
+    let flags: Option<Vec<[OsString; 2]>> = flags.collect();
+    flags.map(|flags| flags.into_iter().flatten().collect())
+}
+
+/// Whether the types of other files can hang on this one.
+fn declares_for_others(root: &Path, file: &str) -> bool {
+    let is_declaration = [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|ending| file.ends_with(ending));
+    let text = git::project_text(root, file).unwrap_or_default();
+    is_declaration || text.contains("declare global") || text.contains("declare module")
+}
+
+fn verdict_of(context: &Context<'_>, code: Option<i32>, text: &str) -> Result<Outcome, CheckError> {
+    let alone = context.dir.join(format!("js-types.{}.txt", unique()));
+    fs::write(&alone, text).map_err(io)?;
+    Ok(report::read(&Format::BunCheck, code, &alone))
 }
 
 /// What the compiler keeps between two runs, so that a run reads again only what a change reaches. The compiler compares the content of each file. No store, as on the build machine, means that each run starts from nothing.
@@ -2457,12 +2486,11 @@ fn without_old_types(
         |root, file| base_types(context, lease, (root, top), file),
     )?;
     for run in found {
-        if old.is_some() && report::type_errors(&run.text).is_empty() {
-            let alone = context.dir.join(format!("js-types.{}.txt", unique()));
-            fs::write(&alone, &run.text).map_err(io)?;
-            if report::read(&Format::BunCheck, Some(0), &alone) == Outcome::Pass {
-                run.code = Some(0);
-            }
+        if old.is_some()
+            && report::type_errors(&run.text).is_empty()
+            && verdict_of(context, Some(0), &run.text)? == Outcome::Pass
+        {
+            run.code = Some(0);
         }
     }
     Ok(old)
@@ -2499,9 +2527,7 @@ fn base_types(
     let output = start(None)?;
     let mut text = git::strict_text(&output.stdout, "the compiler's output")?.to_owned();
     text.push_str(git::strict_text(&output.stderr, "the compiler's summary")?);
-    let alone = context.dir.join(format!("js-types.base.{}.txt", unique()));
-    fs::write(&alone, &text).map_err(io)?;
-    let verdict = report::read(&Format::BunCheck, output.status.code(), &alone);
+    let verdict = verdict_of(context, output.status.code(), &text)?;
     Ok((!matches!(verdict, Outcome::Invalid(_))).then_some(text))
 }
 
@@ -2561,19 +2587,30 @@ fn types_job(
             refusals.push(refusal(project, NO_SETTINGS.into()));
             continue;
         }
-        let mut projects = package_projects(context, package, &mut refusals, &mut outputs)?;
+        let (before, first) = (refusals.len(), compiled.len());
+        let projects = package_projects(context, package, &mut refusals, &mut outputs)?;
+        let mut repaired = Vec::new();
         for (file, shown) in &projects.found {
             let problems = tsc::judge(shown, true);
-            projects.refused |= !problems.is_empty();
+            repaired.push(as_repaired(&problems));
             refusals.extend(problems.into_iter().map(|why| refusal(file.clone(), why)));
         }
-        if projects.refused {
+        let repaired: Option<Vec<Vec<OsString>>> = repaired.into_iter().collect();
+        let Some(repaired) = repaired.filter(|_| !projects.refused) else {
+            for place in refusals.iter_mut().skip(before) {
+                place.message = Some(NOT_JUDGED.to_owned());
+            }
             continue;
-        }
+        };
         let mut listed = String::new();
         let mut cannot_list = false;
-        for (file, shown) in &projects.found {
-            let mut args = project_args(&context.root, file, shown);
+        for ((file, shown), flags) in projects.found.iter().zip(&repaired) {
+            let project_args = || {
+                let mut args = project_args(&context.root, file, shown);
+                args.extend(flags.iter().cloned());
+                args
+            };
+            let mut args = project_args();
             args.push(LIST.into());
             let kept = KeptTypes::of(context, file, shown)?;
             args.extend(kept.iter().flat_map(KeptTypes::flags));
@@ -2581,14 +2618,12 @@ fn types_job(
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
             let (files, mut rest) = tsc::split_listing(&output);
             rest.push_str(git::strict_text(&run.stderr, "the compiler's summary")?);
-            let alone = context.dir.join(format!("js-types.{}.txt", unique()));
-            fs::write(&alone, &rest).map_err(io)?;
-            let verdict = report::read(&Format::BunCheck, run.code, &alone);
+            let verdict = verdict_of(context, run.code, &rest)?;
             // A run without a full report leaves no state behind.
             states.extend(kept.filter(|_| !matches!(verdict, Outcome::Invalid(_))));
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
-                let mut args = project_args(&context.root, file, shown);
+                let mut args = project_args();
                 args.push(OsString::from(LIST_ONLY));
                 let listing = exec(context, lease, &args)?;
                 if listing.code != Some(0) {
@@ -2630,23 +2665,22 @@ fn types_job(
             .iter()
             .filter(|file| by_tool::is_made_types(&context.root, file));
         let made = ByTool::of(&context.root, &context.base, made.cloned().collect())?.written;
-        refusals.extend(
-            left.into_iter()
-                .filter(|file| !made.contains(file))
-                .map(|file| refusal(file, UNLISTED.into())),
-        );
+        for file in left.into_iter().filter(|file| !made.contains(file)) {
+            let mut place = refusal(file, UNLISTED.into());
+            // An error of now can end when the compiler reads this file.
+            if declares_for_others(&context.root, &place.file) {
+                place.message = Some(DECLARES.to_owned());
+                compiled.truncate(first);
+            }
+            refusals.push(place);
+        }
     }
 
+    let old = without_old_types(context, lease, &top, &mut compiled)?;
     if !refusals.is_empty() {
         let mut more = 0;
-        // `check` keeps to the settings first. A run over the whole project tells each finding.
-        let told = if context.base == git::EMPTY_TREE {
-            compiled.as_slice()
-        } else {
-            &[]
-        };
-        for run in told {
-            match &run.verdict {
+        for run in &compiled {
+            match verdict_of(context, run.code, &run.text)? {
                 Outcome::Pass => {}
                 Outcome::Invalid(why) => refusals.push(refusal(
                     run.file.clone(),
@@ -2655,8 +2689,8 @@ fn types_job(
                 Outcome::Findings { count, locations } => {
                     more += count.saturating_sub(locations.len());
                     for place in locations {
-                        if !refusals.contains(place) {
-                            refusals.push(place.clone());
+                        if !refusals.contains(&place) {
+                            refusals.push(place);
                         }
                     }
                     outputs.push(run.text.clone());
@@ -2667,6 +2701,7 @@ fn types_job(
             .iter()
             .map(|place| format!("{} {}\n", place.file, place.rule.as_deref().unwrap_or("")))
             .chain(outputs.iter().map(|full| format!("\n{full}")))
+            .chain(old)
             .collect();
         fs::write(&evidence, text).map_err(io)?;
         return Ok(Job {
@@ -2681,7 +2716,6 @@ fn types_job(
         });
     }
 
-    let old = without_old_types(context, lease, &top, &mut compiled)?;
     let mut combined = Vec::new();
     let mut code = Some(0);
     for run in &compiled {

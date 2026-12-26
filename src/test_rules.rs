@@ -121,10 +121,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
         starts,
         ..
     } = *inputs;
-    let reports: Vec<(String, PathBuf)> = starts
-        .iter()
-        .map(|start| (start.folder.clone(), start.lcov.clone()))
-        .collect();
+    let reports = reports_of(starts);
     let record_key = inputs
         .test_key
         .map(|test| key(loaded, test, &reports))
@@ -200,6 +197,55 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
         hit: false,
         note,
     })
+}
+
+/// What the tests run as it stands, when one of them fails. No finding, because its repair can run more.
+pub(crate) fn as_it_stands(inputs: &Inputs<'_>) -> Result<Option<String>, CheckError> {
+    let loaded = inputs.loaded;
+    // A test file with no case did not load, so nobody knows what it loads.
+    let is_loaded = |found: removed_tests::Reported| found.values().all(|cases| !cases.is_empty());
+    if inputs.is_part || !reported(inputs).is_ok_and(is_loaded) {
+        return Ok(None);
+    }
+    let production = production_files(loaded, &changed_packages(loaded, inputs.tests))?;
+    let wanted = production.values().flatten().cloned().collect();
+    let Ok(cover) = covered::listed_lines(&loaded.root, &reports_of(inputs.starts), &wanted) else {
+        return Ok(None);
+    };
+    let below = floors(loaded, &production, &cover)?;
+    let below: Vec<String> = below
+        .into_iter()
+        .map(|place| format!("{}: {}", place.file, place.message.unwrap_or_default()))
+        .collect();
+    let job = jobs::TEST_RULES;
+    Ok((!below.is_empty()).then(|| {
+        format!(
+            "{job}: cover-floor would fail as it stands, and it is judged once the tests pass. {}",
+            below.join("; ")
+        )
+    }))
+}
+
+fn reports_of(starts: &[Start]) -> Vec<(String, PathBuf)> {
+    let report = |start: &Start| (start.folder.clone(), start.lcov.clone());
+    starts.iter().map(report).collect()
+}
+
+/// The packages whose tests run too few of their lines.
+fn floors(
+    loaded: &Loaded,
+    production: &BTreeMap<&str, Vec<String>>,
+    cover: &Cover,
+) -> Result<Vec<Location>, CheckError> {
+    let mut findings = Vec::new();
+    for (package, files) in production {
+        if below_floor(loaded, package, files, cover)?.is_some() {
+            // Who uses each script of a test folder takes time to find, so it is asked only here.
+            let files = browser_helpers::without_test_scripts(loaded, files);
+            findings.extend(below_floor(loaded, package, &files, cover)?);
+        }
+    }
+    Ok(findings)
 }
 
 const LEFT: &str = "faults_not_planted_for_removed_tests";
@@ -285,14 +331,10 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         Ok(cover) => cover,
         Err(why) => return Ok(Judgement::NotProven(why)),
     };
-    let mut findings = Vec::new();
-    for (package, files) in &production {
-        if !inputs.is_part && below_floor(loaded, package, files, &cover)?.is_some() {
-            // Who uses each script of a test folder takes time to find, so it is asked only here.
-            let files = browser_helpers::without_test_scripts(loaded, files);
-            findings.extend(below_floor(loaded, package, &files, &cover)?);
-        }
-    }
+    let mut findings = match inputs.is_part {
+        true => Vec::new(),
+        false => floors(loaded, &production, &cover)?,
+    };
     let judged = with_changed_functions(loaded, &touched);
     if !judged.is_empty() {
         let program = match supply::installed(TOOL) {
