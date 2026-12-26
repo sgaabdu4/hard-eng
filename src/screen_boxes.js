@@ -475,5 +475,59 @@
     );
     add(worst.picture, "lateMedia", far);
   };
-  return [nestedScroll, lostEnd, lostText, noCue, touching, smallText, wrappedLabel, lateMedia];
+
+  const NEAR = 4;
+  /** A tinted block on the line of a card, where what stands above or below it keeps its distance. */
+  const flushBlock = () => {
+    for (const element of shown) {
+      const card = above(element);
+      const rect = box(element);
+      const inner = innerBox(card);
+      if (!ink.some((item) => item.kind === "text" && holds(element, item.element))) continue;
+      const sides = ["left", "right"].filter((side) => drawsSide(card, side));
+      const gap = (one, side) => (side === "left" ? one.left - inner.left : inner.right - one.right);
+      const isDrawnAt = (side) => fills(element) || drawsSide(element, side);
+      const flush = sides.filter((side) => isDrawnAt(side) && gap(rect, side) > -0.5 && gap(rect, side) < NEAR);
+      // From edge to edge is a band, a header or a chosen row.
+      const reached = ["left", "right"].filter((side) => gap(rect, side) < NEAR);
+      if (flush.length !== 1 || reached.length !== 1) continue;
+      const [side] = flush;
+      const others = [...card.children].filter((other) => other !== element && isSeen(other) && !isPlaced(other, card));
+      const isStacked = (other) => box(other).bottom <= rect.top + 1 || box(other).top >= rect.bottom - 1;
+      const keeps = (other) => {
+        const inside = ink.filter((item) => holds(other, item.element)).map((item) => gap(item.rect, side));
+        return inside.length > 0 && Math.min(...inside) >= 8;
+      };
+      if (others.length > 0 && others.every(isStacked) && others.every(keeps)) add(element, "flushBlock", NEAR - Math.max(0, gap(rect, side)));
+    }
+  };
+
+  /** A box that shall stand still over the page, inside a parent that makes it move with the page. */
+  const fixedLost = () => {
+    const holder = (element) => {
+      for (let at = above(element); at && at !== document.documentElement; at = above(at)) {
+        const own = style(at);
+        const isHolder =
+          ["transform", "translate", "scale", "rotate", "perspective", "filter", "backdropFilter"].some((name) => own[name] !== "none") ||
+          /transform|perspective|filter|translate|scale|rotate/.test(own.willChange) ||
+          /paint|layout|strict|content/.test(own.contain);
+        if (isHolder) return at;
+      }
+      return null;
+    };
+    const isHeld = (element) => {
+      for (let at = element; at; at = above(at)) if (style(at).position === "fixed") return true;
+      return false;
+    };
+    const root = document.documentElement;
+    for (const element of shown) {
+      if (style(element).position !== "fixed") continue;
+      const parent = holder(element);
+      if (!parent || isHeld(parent)) continue;
+      const rect = box(parent);
+      const isWindow = Math.abs(rect.top) < 1 && Math.abs(rect.height - innerHeight) < 1 && root.scrollHeight <= innerHeight + 1;
+      if (!isWindow) add(element, "fixedLost", 1);
+    }
+  };
+  return [nestedScroll, lostEnd, lostText, noCue, touching, smallText, wrappedLabel, lateMedia, flushBlock, fixedLost];
 };

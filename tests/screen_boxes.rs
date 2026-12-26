@@ -1,4 +1,4 @@
-//! The measures of scroll boxes, rows, blocks, small text, broken button words and late pictures: for each one planted pages that fail and near-miss pages that pass.
+//! The measures of scroll boxes, rows, blocks, small text, broken button words, late pictures, blocks on the line of their card and lost fixed bars: for each one planted pages that fail and near-miss pages that pass.
 mod screen_app;
 
 use hard_eng::screen_run::{Outcome, Plan, run};
@@ -529,6 +529,70 @@ fn a_picture_with_no_size_that_pushes_the_text_is_new() -> Fine {
             ("/last", last),
             ("/aside", aside),
             ("/inline", &inline),
+        ],
+    )
+}
+
+fn card(block: &str) -> String {
+    format!(
+        "<div style='margin:16px;width:400px;border:1px solid #777'><p style='padding:16px'>Order 7</p><div style='background:#dde;padding:12px 16px;{block}'>Paid on Monday</div><p style='padding:16px'>Sent on Tuesday</p></div>"
+    )
+}
+
+#[test]
+fn a_coloured_block_on_the_line_of_its_card_is_new() -> Fine {
+    let left = card("margin-right:16px");
+    let right = card("margin-left:16px");
+    let inset = card("margin:0 16px");
+    let band = card("");
+    let ruled = card("background:none;border-bottom:1px solid #777;margin-right:16px");
+    let ribbon = card("position:absolute;width:100px").replacen(
+        "width:400px",
+        "position:relative;width:400px",
+        1,
+    );
+    let panes = "<div style='margin:16px;display:flex;width:400px;height:200px;border:1px solid #777'><aside style='width:120px;padding:16px;background:#dde'>Menu</aside><section style='padding:16px'>Order 7</section></div>";
+    let bar = "<div style='margin:16px;width:400px;border:1px solid #777'><p style='padding:16px'>Order 7</p><div style='width:160px;height:16px;background:#246'></div><p style='padding:16px'>40 %</p></div>";
+    let callout = card("").replacen("border:1px solid #777", "border-left:4px solid #777", 1);
+    judge(
+        "is a coloured block on the line of its card",
+        &[("/left", &left), ("/right", &right)],
+        &[
+            ("/inset", &inset),
+            ("/band", &band),
+            ("/ribbon", &ribbon),
+            ("/ruled", &ruled),
+            ("/panes", panes),
+            ("/bar", bar),
+            ("/callout", &callout),
+        ],
+    )
+}
+
+fn barred(outer: &str, bar: &str) -> String {
+    format!(
+        "<div style='{outer}'><div style='position:fixed;left:0;top:0;width:100%;height:56px;padding:16px;background:#fff;{bar}'>Orders</div><div style='padding-top:56px'>{}</div></div>",
+        lines(40)
+    )
+}
+
+#[test]
+fn a_fixed_bar_that_its_parent_carries_away_is_new() -> Fine {
+    let words = "is fixed to a parent that is transformed or filtered";
+    let moved = barred("transform:translateZ(0)", "");
+    let filter = barred("filter:brightness(1)", "");
+    let plain = barred("", "");
+    let own = barred("", "transform:translateZ(0)");
+    let layer = "<p style='padding:16px'>Orders</p><div style='position:fixed;left:16px;bottom:16px;width:300px;height:120px;transform:translateZ(0);background:#fff;border:1px solid #777'><div style='position:fixed;left:16px;top:16px'>Saved</div></div>";
+    let whole = "<div style='height:100vh;transform:translateZ(0)'><div style='position:fixed;left:0;top:0;width:100%;height:56px;padding:16px'>Orders</div></div>";
+    judge(
+        words,
+        &[("/moved", &moved), ("/filter", &filter)],
+        &[
+            ("/plain", &plain),
+            ("/own", &own),
+            ("/layer", layer),
+            ("/whole", whole),
         ],
     )
 }
