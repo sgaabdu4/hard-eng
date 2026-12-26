@@ -5,6 +5,7 @@ use crate::booking;
 use crate::dart_added::{self, Narrowed};
 use crate::dart_cover;
 use crate::dart_test::{self, LCOV, LOG, Lines, REPORT, Runner, Start, together};
+use crate::db_calls;
 use crate::git::{Added, Change};
 use crate::graph;
 use crate::jobs;
@@ -24,6 +25,8 @@ const HEAD: usize = 3;
 
 pub(crate) struct Ran<'a> {
     pub(crate) scope: &'a Scope,
+    pub(crate) loaded: &'a work::Loaded,
+    pub(crate) bun: &'a work::Tool,
     pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
     pub(crate) tree: &'a str,
@@ -270,6 +273,7 @@ impl Ran<'_> {
         let alone = unit.is_alone.then_some("alone");
         // Another run of the same state writes the same evidence at the same time.
         let own = work::TempFolder::create("hard-eng-dart-test")?;
+        let counting = db_calls::counting(self.loaded)?;
         let run = || {
             let units = std::iter::once(folder).chain(alone);
             let units = units.chain(is_joined.then_some("together"));
@@ -286,7 +290,12 @@ impl Ran<'_> {
                     coverage: next.way == Way::Measured,
                     together: is_joined,
                 };
-                dart_test::run(&start, |command| lease.output(command))
+                counting.run_dart((self.loaded, self.bun), folder, &start, &|start, place| {
+                    dart_test::run(start, |mut command| {
+                        db_calls::counts_in(&mut command, place);
+                        lease.output(command)
+                    })
+                })
             })
         };
         let mut ran = run()?;
