@@ -27,7 +27,8 @@ const OTHERS: [&str; 8] = [
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 22] = [
+const SOURCES: [(&str, &str); 23] = [
+    ("cut_off.rs", include_str!("cut_off.rs")),
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_boxes.js", BOXES_SCRIPT),
@@ -210,7 +211,7 @@ mod tests {
     #[test]
     fn each_source_of_a_screen_check_is_in_the_key_of_a_stored_capture() -> std::io::Result<()> {
         let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-        let mut files = BTreeSet::from(["forms.rs".to_owned()]);
+        let mut files = BTreeSet::from(["cut_off.rs", "forms.rs"].map(str::to_owned));
         for entry in std::fs::read_dir(folder)? {
             let name = entry?.file_name().into_string().unwrap_or_default();
             let is_screen = name == "screen.rs" || name.starts_with("screen_");

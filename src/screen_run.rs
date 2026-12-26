@@ -1,6 +1,7 @@
 pub(crate) mod pictures;
 
 use crate::booking::{self, Hashing};
+use crate::cut_off;
 use crate::forms::is_digest;
 use crate::safari;
 use crate::screen::{
@@ -790,7 +791,15 @@ impl<'a> Browser<'a> {
     /// The tool reads settings from the folder where it starts, so it starts beside its own file.
     fn call(&self, words: &[&str], input: &str) -> Result<String, Why> {
         let folder = self.tool.parent().ok_or(Why::NoStart)?;
-        let mut command = tool_command(self.tool, folder);
+        // A sandbox cannot let one named host through, so there only the proxy stops the others.
+        let (mut command, more) = if self.open.is_empty() {
+            (
+                cut_off::command(self.tool, folder),
+                cut_off::browser_words(),
+            )
+        } else {
+            (tool_command(self.tool, folder), "")
+        };
         let mut scripts = self.folder.path().join(START_FILE).into_os_string();
         if self.holds.get() {
             scripts.push(",");
@@ -803,7 +812,10 @@ impl<'a> Browser<'a> {
             .env("AGENT_BROWSER_NO_VERSION_CHECK", "1")
             .env("AGENT_BROWSER_PROXY", NOWHERE)
             .env("AGENT_BROWSER_PROXY_BYPASS", format!("{OWN}{}", self.open))
-            .env("AGENT_BROWSER_ARGS", format!("{SITES_APART},{NO_PACKETS}"))
+            .env(
+                "AGENT_BROWSER_ARGS",
+                format!("{SITES_APART},{NO_PACKETS}{more}"),
+            )
             .env(
                 "AGENT_BROWSER_CONFIG",
                 self.folder.path().join(SETTINGS_FILE),
@@ -2810,6 +2822,13 @@ pub(crate) fn measured(
     heading: Option<&str>,
     project: &screen_frame::Project,
 ) -> ExitCode {
+    if let Err(error) = cut_off::ready() {
+        eprintln!("hard-eng: {}\n{NOT_JUDGED}", error.0);
+        return ExitCode::FAILURE;
+    }
+    if let Some(line) = cut_off::line(&plan.open_hosts()) {
+        println!("{line}");
+    }
     // The browser starts from the folder of the tool, so its path must not depend on the present folder.
     plan.browser = plan
         .browser
