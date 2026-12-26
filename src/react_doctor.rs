@@ -187,10 +187,8 @@ pub(crate) fn near(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -
                 .any(|folder| above(file).any(|one| one == *folder))
     };
     let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (from, to) in graph::script_edges(root, &files).imports {
-        if changed.contains(to.as_str()) {
-            importers.entry(to).or_default().insert(from);
-        }
+    for (from, to) in graph::script_imports_of(root, &files, &changed) {
+        importers.entry(to).or_default().insert(from);
     }
     let few = importers
         .into_values()
@@ -314,14 +312,14 @@ pub(crate) fn copy_settings(
 }
 
 /// The findings that the changed files can have, each package in its own runs. `left` gets what is too large
-/// for the search for copied markup.
+/// for the search for copied markup, and `compiled` keeps the compiled tool for the next run.
 pub(crate) fn marked(
-    (bun, program): (&Path, &Path),
+    (bun, program, compiled): (&Path, &Path, Option<&Path>),
     root: &Path,
     (changes, near): (&[Change], &BTreeSet<String>),
     files: &BTreeSet<String>,
     (generated, left): (&BTreeSet<String>, &mut Vec<String>),
-    mut output: impl FnMut(Command) -> std::io::Result<Output>,
+    output: impl Fn(Command) -> std::io::Result<Output> + Sync,
 ) -> Result<Result<Marked, String>, CheckError> {
     let packages = packages(root, files.iter());
     let mut touched: BTreeMap<&String, Vec<&str>> = BTreeMap::new();
@@ -358,6 +356,7 @@ pub(crate) fn marked(
         let has_new_packages = changed
             .iter()
             .any(|file| file.rsplit('/').next() == Some(MANIFEST));
+        let mut due = Vec::new();
         for scan in [Scan::Lint, Scan::Security] {
             if scan == Scan::Lint && linted.is_empty() {
                 continue;
@@ -405,7 +404,35 @@ pub(crate) fn marked(
                 .env("HOME", own.path())
                 .env("TMPDIR", own.path())
                 .env("REACT_DOCTOR_PARALLEL", "1");
-            let done = output(command).map_err(io)?;
+            // Both hold the compiled form of the tool's own files, named by their content.
+            if let Some(folder) = compiled {
+                command
+                    .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", folder.join("bun"))
+                    .env("HARD_ENG_KEPT_MODULES", folder.join("node"));
+            }
+            due.push((scan, report, command, own));
+        }
+        // Each scan has one thread and folders of its own, so both run at once.
+        let run = |(scan, report, command, own)| {
+            let done = output(command);
+            (scan, report, done, own)
+        };
+        let ended: Vec<_> = std::thread::scope(|scope| {
+            let started: Vec<_> = due
+                .into_iter()
+                .map(|one| {
+                    scope.spawn({
+                        let run = &run;
+                        move || run(one)
+                    })
+                })
+                .collect();
+            started.into_iter().map(|one| one.join()).collect()
+        });
+        for one in ended {
+            let stopped = |_| CheckError(format!("a scan of {TOOL} stopped"));
+            let (scan, report, done, _own) = one.map_err(stopped)?;
+            let done = done.map_err(io)?;
             let found = match read(&report, &done, (scan, &linted)) {
                 Ok((found, large)) => {
                     let shown = |why: String| format!("{} ({why})", graph::shown(package));

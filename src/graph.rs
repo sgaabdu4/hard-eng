@@ -11,7 +11,8 @@ pub(crate) use closure::{closure, is_script};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{
     Edges, Resolver, dart_uris, impact, imports_file, literal, local, named_by, named_edges,
-    passes_names_on, relative, script_edges, script_grammar, script_spec, visit, walk,
+    passes_names_on, relative, script_edges, script_grammar, script_imports_of, script_spec, visit,
+    walk,
 };
 use installed::Lock;
 pub(crate) use played::{names, names_playwright, played};

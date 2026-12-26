@@ -1,15 +1,18 @@
 //! The job `react` through the real `check`, with the pinned React Doctor.
 
 mod command;
+#[cfg(target_os = "linux")]
+mod counted;
 mod dart_project;
 mod dart_sdk;
 mod scratch;
 mod support;
 
 use dart_project::{Files, Project, git, said};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -29,7 +32,7 @@ const GOOD: &str = "export const Name = ({ name }: { name: string }) => <p>{name
 const KEY: &str = "react-doctor/no-array-index-as-key";
 
 /// The pinned React Doctor, as `hard-eng tools install react-doctor` put it into the data folder.
-fn doctor() -> Result<std::path::PathBuf, Box<dyn Error>> {
+fn doctor() -> Result<PathBuf, Box<dyn Error>> {
     let version = hard_eng::react_doctor::VERSION;
     let folder = command::bun_dir()?.with_file_name("react-doctor");
     let program = folder
@@ -140,6 +143,66 @@ fn the_same_state_starts_no_tool_again() -> Fine {
     project.edit(&[("src/b.tsx", GOOD)])?;
     assert!(started(&project.check()?));
     Ok(())
+}
+
+#[test]
+fn a_kept_compiled_tool_does_not_grow_and_a_damaged_one_hides_no_finding() -> Fine {
+    let base = [MANIFEST, ("src/a.tsx", GOOD)];
+    let project = project("react-compiled", &base, &[("src/b.tsx", GOOD)])?;
+    let versions = project
+        .root
+        .with_file_name("xdg/hard-eng/compiled-tools/react-doctor");
+    let kept = versions.join(hard_eng::react_doctor::VERSION);
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    let mut first = files_under(&kept)?;
+    assert!(
+        !first.is_empty(),
+        "nothing is kept in {}",
+        hard_eng::git::path_text(&kept)?
+    );
+    // The tool ends before it has written all of it, so a few runs fill the folder.
+    let mut is_full = false;
+    for turn in 0..8 {
+        project.edit(&[("src/b.tsx", &format!("{GOOD}// {turn}\n"))])?;
+        assert!(started(&project.check()?));
+        let now = files_under(&kept)?;
+        is_full = now == first;
+        first = now;
+        if is_full {
+            break;
+        }
+    }
+    assert!(is_full, "each run adds files to the {} there", first.len());
+    for (number, file) in first.iter().enumerate() {
+        let bytes = fs::read(file)?;
+        let half = bytes.get(..bytes.len() / 2).unwrap_or_default();
+        let damaged = if number % 2 == 0 { half } else { b"no code" };
+        fs::write(file, damaged)?;
+    }
+    project.edit(&[("src/b.tsx", KEYED)])?;
+    let all = project.check()?;
+    assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
+
+    let before = versions.join("0.0.1");
+    fs::rename(&kept, &before)?;
+    project.edit(&[("src/b.tsx", &format!("{GOOD}// last\n"))])?;
+    assert!(started(&project.check()?));
+    assert!(kept.exists() && !before.exists());
+    Ok(())
+}
+
+fn files_under(folder: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn Error>> {
+    let mut found = BTreeSet::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.append(&mut files_under(&path)?);
+        } else {
+            found.insert(path);
+        }
+    }
+    Ok(found)
 }
 
 #[test]
@@ -494,5 +557,55 @@ fn the_start_of_react_doctor_is_held_by_the_lock() -> Fine {
             assert!(Path::new(&part.into).starts_with("node_modules"));
         }
     }
+    Ok(())
+}
+
+/// The scripts and tests that the change does not touch: the program must not parse them all.
+#[cfg(target_os = "linux")]
+fn grow(project: &mut Project) -> Fine {
+    for number in 0..500 {
+        let line = |at: usize| {
+            format!(
+                "export const v{number}x{at} = (a: number) => [a, {{ b: a * {number} }}, [{at}, a - {at}]];\n"
+            )
+        };
+        let body: String = (0..120).map(line).collect();
+        let (file, start) = if number % 2 == 0 {
+            (format!("src/part{number}.ts"), "")
+        } else {
+            let start = "import { expect, test } from \"bun:test\";\n";
+            (format!("src/part{number}.test.ts"), start)
+        };
+        project.edit(&[(&file, &format!("{start}{body}"))])?;
+    }
+    project.edit(&[("src/a.tsx", GOOD)])?;
+    project.commit()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_own_work_of_a_check_follows_the_change_and_not_the_size_of_the_project() -> Fine {
+    use counted::{BUSY, Cost, Counted, slower};
+    let mut project = project("react-own-work", &[MANIFEST, ("src/a.tsx", GOOD)], &[])?;
+    let watch = Counted::new(project.root.with_file_name("watch"))?;
+    let check = |project: &Project, turn: u8, first: &str| -> Result<Cost, Box<dyn Error>> {
+        project.edit(&[("src/a.tsx", &format!("{KEYED}// {turn}\n"))])?;
+        let mut command = watch.after(&project.program()?, &format!("exec 2>&1\n{first}"))?;
+        command.args(["check", "--base", &project.base]);
+        command.current_dir(&project.root);
+        let cost = watch.run(command, "")?;
+        let named = places(&cost.out);
+        assert_eq!(named, [format!("src/a.tsx:4 {KEY}")], "{}", cost.out);
+        Ok(cost)
+    };
+    check(&project, 0, "")?;
+    let small = check(&project, 1, "")?;
+    let most = (small.git.len(), small.ticks + 100);
+    grow(&mut project)?;
+    let say = |cost: &Cost| slower("a check", &cost.git, cost.ticks, most);
+    let large = check(&project, 2, "")?;
+    assert_eq!((say(&large), large.code), (None, small.code));
+    let said = say(&check(&project, 3, &BUSY.repeat(9))?).unwrap_or_default();
+    assert!(said.contains("processor time"), "{said}");
     Ok(())
 }

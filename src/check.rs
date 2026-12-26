@@ -28,7 +28,7 @@ use crate::tsc;
 use crate::verify::owns;
 use crate::whole::some;
 use crate::work::{
-    self, INSTALL_STEPS, Job, Stamp, describe, identity, io, os, unique, write_record,
+    self, INSTALL_STEPS, Job, Stamp, TempFolder, describe, identity, io, os, unique, write_record,
 };
 pub use crate::work::{CheckError, Summary};
 use crate::written::{self, Look};
@@ -179,7 +179,7 @@ pub(crate) fn types_alone(options: &Options) -> Result<Option<Outcome>, CheckErr
         &context.root,
         jobs::TYPES,
         context.pick.packages(),
-        |lease| types_job(&context, &mut BTreeSet::new(), lease),
+        |lease| types_job(&context, (&mut BTreeSet::new(), &mut Vec::new()), lease),
     )?;
     if hasher.hash()? != context.tree {
         return Err(CheckError(
@@ -481,6 +481,7 @@ fn attempt(
     // A stored result, the search for switch-offs and the own rules start no program that writes, so one tree after the last of them covers all.
     let mut is_tree_checked = true;
     let mut compiled = BTreeSet::new();
+    let mut states = Vec::new();
     let changed = |name: &str, ledger: &work::RunLedger| Summary {
         passed: false,
         lines: vec![
@@ -567,6 +568,28 @@ fn attempt(
         })
     };
     let beside: Vec<dead_code::Beside> = dead_keys.iter().map(besides).collect();
+    let mut secrets_key = (!is_first)
+        .then(|| own_key(&context, jobs::SECRETS))
+        .flatten();
+    let has_secrets_report = store
+        .zip(secrets_key.as_deref())
+        .is_some_and(|(store, key)| {
+            matches!(
+                store.lookup(&secrets_report(key, &commits)),
+                Lookup::Report(_)
+            )
+        });
+    let early = if has_secrets_report || !expected.iter().any(|item| item.job == jobs::SECRETS) {
+        crate::supply::Early::none()
+    } else {
+        crate::supply::Early::start(
+            context.root.clone(),
+            context.base.clone(),
+            added.clone(),
+            (context.changes.clone(), commits.clone()),
+            options.tools.is_turn_end,
+        )
+    };
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -630,7 +653,7 @@ fn attempt(
                 |lease| match name {
                     jobs::FORMAT => format_job(&context, lease),
                     jobs::LINT => lint_job(&context, lease),
-                    _ => types_job(&context, &mut compiled, lease),
+                    _ => types_job(&context, (&mut compiled, &mut states), lease),
                 },
             )
             .inspect_err(|_| {
@@ -712,9 +735,6 @@ fn attempt(
         lines.extend(describe(&job));
         finished.push((job, false, None));
     }
-    let mut secrets_key = (!is_first)
-        .then(|| own_key(&context, jobs::SECRETS))
-        .flatten();
     // On the first run the key of the secrets waits for the reading that runs beside the jobs.
     let keep = |report: &[u8]| {
         let key = if is_first && context.fault().is_none() {
@@ -755,7 +775,7 @@ fn attempt(
         named_root: &options.root,
         is_turn_end: options.tools.is_turn_end,
     };
-    let answers = crate::supply::run(&supply, &context.reformatted, &keep);
+    let answers = crate::supply::run(&supply, &context.reformatted, &keep, &early);
     let others = others.ended();
     if is_first {
         // A file moved while the jobs ran, so nobody knows which bytes they saw.
@@ -895,6 +915,9 @@ fn attempt(
     if let (Some(store), None) = (keeping, refusal) {
         for (key, report) in &kept {
             let _ = store.save_report(key, report);
+        }
+        for state in &states {
+            state.keep(store);
         }
     }
     for (mut job, hit, entry) in finished {
@@ -2294,6 +2317,62 @@ fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsSt
     args
 }
 
+/// What the compiler keeps between two runs, so that a run reads again only what a change reaches. The compiler compares the content of each file. No store, as on the build machine, means that each run starts from nothing.
+struct KeptTypes {
+    key: String,
+    folder: TempFolder,
+}
+
+impl KeptTypes {
+    /// The compiler adds this ending to the name that it gets.
+    const ENDING: &'static str = "bun-check.tsbuildinfo";
+
+    /// Another version of the compiler, another setting, manifest or lock file means another state.
+    fn of(context: &Context<'_>, file: &str, shown: &str) -> Result<Option<Self>, CheckError> {
+        let Some(store) = context.store else {
+            return Ok(None);
+        };
+        let place = git::shown(&context.root.join(file));
+        let flags = tsc::job_flags(shown).join(" ");
+        let texts = [place, context.pin.clone(), flags, shown.to_owned()];
+        let is_setting = |file: &&String| {
+            let name = file.rsplit('/').next().unwrap_or(file);
+            name.contains("lock") && !tsc::is_source(name)
+                || name == "package.json"
+                || name.contains("tsconfig")
+        };
+        let settings: Vec<String> = context.listed.iter().filter(is_setting).cloned().collect();
+        let kept = Self {
+            key: identity(&context.root, "kept-types", &texts, &settings),
+            folder: TempFolder::create("hard-eng-types")?,
+        };
+        if let Lookup::Report(state) = store.lookup(&kept.key) {
+            fs::write(kept.state(), state).map_err(io)?;
+        }
+        Ok(Some(kept))
+    }
+
+    fn name(&self) -> PathBuf {
+        self.folder.path().join("types")
+    }
+
+    fn state(&self) -> PathBuf {
+        self.name().with_extension(Self::ENDING)
+    }
+
+    fn flags(&self) -> [OsString; 3] {
+        let place = self.name().into_os_string();
+        ["--incremental".into(), "--tsBuildInfoFile".into(), place]
+    }
+
+    /// The state goes into the store as a whole, so a run that is cut off leaves the one from before.
+    fn keep(&self, store: &Store) {
+        if let Ok(state) = fs::read(self.state()) {
+            let _ = store.replace_report(&self.key, &state);
+        }
+    }
+}
+
 fn settings_of(context: &Context<'_>, file: &str) -> Result<String, Said> {
     tsc::settings(&context.root, file).map_err(|why| Said {
         first: Some(why.clone()),
@@ -2429,7 +2508,7 @@ fn refusal(file: String, why: String) -> Location {
 
 fn types_job(
     context: &Context<'_>,
-    inputs: &mut BTreeSet<String>,
+    (inputs, states): (&mut BTreeSet<String>, &mut Vec<KeptTypes>),
     lease: &Booking<'_>,
 ) -> Result<Job, CheckError> {
     const NAME: &str = jobs::TYPES;
@@ -2507,6 +2586,8 @@ fn types_job(
         for (file, shown) in &projects.found {
             let mut args = project_args(context, file, shown);
             args.push(LIST.into());
+            let kept = KeptTypes::of(context, file, shown)?;
+            args.extend(kept.iter().flat_map(KeptTypes::flags));
             let run = exec(context, lease, &args)?;
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
             let (files, mut rest) = tsc::split_listing(&output);
@@ -2514,6 +2595,8 @@ fn types_job(
             let alone = context.dir.join(format!("js-types.{}.txt", unique()));
             fs::write(&alone, &rest).map_err(io)?;
             let verdict = report::read(&Format::BunCheck, run.code, &alone);
+            // A run without a full report leaves no state behind.
+            states.extend(kept.filter(|_| !matches!(verdict, Outcome::Invalid(_))));
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
                 let mut args = project_args(context, file, shown);

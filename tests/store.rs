@@ -590,6 +590,63 @@ fn entries(repo: &Repo) -> Vec<String> {
     names
 }
 
+/// The states that the compiler keeps, in the folders of the store.
+fn kept_types(repo: &Repo) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in entries(repo) {
+        let place = repo.store().join(entry).join("report");
+        if fs::read(&place).is_ok_and(|bytes| bytes.starts_with(b"bun check")) {
+            found.push(place);
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn a_kept_state_of_the_compiler_hides_no_type_error_and_a_doubtful_one_counts_as_none() -> Fine {
+    const INDEX: &str = "packages/shared/src/index.ts";
+    const SETTINGS: &str = "packages/app-one/tsconfig.json";
+    let repo = ready("kept-types")?;
+    let types = || -> Result<Outcome, Box<dyn Error>> {
+        fs::remove_dir_all(&repo.records).ok();
+        repo.told("check")?;
+        Ok(record_of(&repo, "js-types")?.result)
+    };
+    change(&repo)?;
+    assert_eq!(types()?, Outcome::Success);
+    let kept = kept_types(&repo)?;
+    assert!(!kept.is_empty(), "no state was kept");
+
+    let index = fs::read_to_string(repo.root.join(INDEX))?;
+    let hidden = index.replace("slugify, titleCase", "slugify as toSlug, titleCase");
+    assert_ne!(index, hidden);
+    for round in 0..2 {
+        fs::write(repo.root.join(INDEX), &hidden)?;
+        assert_eq!(types()?, Outcome::Failure, "round {round}");
+        fs::write(repo.root.join(INDEX), format!("{index}// {round}\n"))?;
+        assert_eq!(types()?, Outcome::Success, "round {round}");
+    }
+
+    let settings = fs::read_to_string(repo.root.join(SETTINGS))?;
+    let stricter = settings.replace(
+        "\"include\"",
+        "\"compilerOptions\": { \"types\": [\"no-such-types\"] }, \"include\"",
+    );
+    assert_ne!(settings, stricter);
+    fs::write(repo.root.join(SETTINGS), stricter)?;
+    assert_eq!(types()?, Outcome::Failure, "a changed setting");
+    fs::write(repo.root.join(SETTINGS), settings)?;
+
+    for state in kept_types(&repo)? {
+        let bytes = fs::read(&state)?;
+        fs::set_permissions(&state, fs::Permissions::from_mode(0o600))?;
+        fs::write(&state, bytes.get(..bytes.len() / 2).unwrap_or_default())?;
+    }
+    fs::write(repo.root.join(INDEX), hidden)?;
+    assert_eq!(types()?, Outcome::Failure, "a state that was cut off");
+    Ok(())
+}
+
 fn second_worktree(first: &Repo, name: &str) -> Result<Repo, Box<dyn Error>> {
     let top = scratch(name)?;
     let root = top.join("ws");

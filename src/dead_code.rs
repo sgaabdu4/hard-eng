@@ -244,8 +244,10 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                 ),
                 Language::React => {
                     let mut left = Vec::new();
+                    let store = run.store.as_ref();
+                    let compiled = store.map(|store| store.compiled(tool, react_doctor::VERSION));
                     let marked = react_doctor::marked(
-                        (&bun, &program),
+                        (&bun, &program, compiled.as_deref()),
                         root,
                         (&run.changes, &near),
                         files,
