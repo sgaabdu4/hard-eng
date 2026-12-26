@@ -1251,6 +1251,46 @@ fn an_iphone_app_that_allows_plain_http_is_a_finding_and_a_local_network_is_none
 }
 
 #[test]
+fn a_flutter_app_with_its_fast_renderer_turned_off_is_a_finding() -> Tested {
+    let repo = project("lang-impeller", &[])?;
+    let android = "<meta-data\n  android:name=\"io.flutter.embedding.android.EnableImpeller\"\n  android:value=\"false\" />\n";
+    let manifest = "android/app/src/main/AndroidManifest.xml";
+    let list = "<key>FLTEnableImpeller</key>\n<false/>\n";
+    let linux = "fl_dart_project_set_enable_impeller(FL_DART_PROJECT(one), FALSE);\n";
+    let windows = "one.set_impeller_switch(flutter::ImpellerSwitch::Disabled);\n";
+    let comment = |text: &str| format!("<!-- {text} -->\n");
+    for (path, off, line, on) in [
+        (manifest, android, 2, android.replace("false", "true")),
+        (manifest, android, 2, comment(android)),
+        (
+            "ios/Runner/Info.plist",
+            list,
+            1,
+            list.replace("false", "true"),
+        ),
+        ("ios/Runner/Info.plist", list, 1, comment(list)),
+        (
+            "linux/runner/app.cc",
+            linux,
+            1,
+            linux.replace("FALSE", "TRUE"),
+        ),
+        ("linux/runner/app.cc", linux, 1, format!("// {linux}")),
+        (
+            "windows/runner/main.cpp",
+            windows,
+            1,
+            windows.replace("Disabled", "Enabled"),
+        ),
+    ] {
+        let wanted = vec![format!("{line} flutter-impeller-off")];
+        assert_eq!(risky(&repo, path, off)?, wanted, "{path}");
+        assert_eq!(risky(&repo, path, &on)?, Vec::<String>::new(), "{on}");
+    }
+    Ok(())
+}
+
+#[test]
 fn app_code_with_no_word_of_a_security_rule_owes_no_scan() -> Tested {
     let repo = project("lang-risky-quiet", &[])?;
     let quiet = [
