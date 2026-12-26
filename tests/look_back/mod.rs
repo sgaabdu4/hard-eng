@@ -549,6 +549,10 @@ fn friendly_words_and_a_bare_answer_are_not_against_the_work() -> Tested {
         "No problem, thanks!",
         "Not bad, ship it",
         "Why not use a cache?",
+        "Don\u{2019}t worry, looks great",
+        "No rush, take your time",
+        "No, that's all, thanks!",
+        "Not yet, wait for the design",
         "No.",
     ] {
         thread.says(words)?;
@@ -678,7 +682,7 @@ fn a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it()
     assert!(reason.starts_with(SAYS), "{reason}");
     assert!(
         reason.contains(
-            "- in 3 threads, the last time: \"gh pr view\" failed with \"unknown field\"\n"
+            "- in 3 threads, in this one: \"gh pr view\" failed with \"unknown field\"\n"
         ),
         "{reason}"
     );
@@ -709,5 +713,100 @@ fn a_repeat_in_one_thread_is_not_said_and_much_steering_is() -> Tested {
     thread.call("git push", "done", 0)?;
     let said = thread.ends()?.out;
     assert!(said.contains(SAYS) && said.contains("Still red."), "{said}");
+    Ok(())
+}
+
+#[test]
+fn only_a_push_that_sends_something_hands_work_over() -> Tested {
+    let world = world("no-push")?;
+    slipped(&world, &["one", "two"])?;
+    let mut thread = world.thread("three");
+    thread.starts()?;
+    thread.fails(SLIP.0, SLIP.1)?;
+    let refused = " ! [rejected] x -> x (fetch first)\nerror: failed to push some refs";
+    for (command, answer) in [
+        ("git stash push", ""),
+        ("git push --dry-run", ""),
+        ("git push -n origin x", ""),
+        ("git commit -m push", ""),
+        ("git push --help", ""),
+        ("git push origin --delete old", ""),
+        ("git push origin x 2>&1 | tail -3", refused),
+    ] {
+        thread.call(command, answer, 0)?;
+        assert_eq!(thread.ends()?.out, "", "{command}");
+    }
+    thread.call("git push origin x 2>&1 | tail -3", "x -> x", 0)?;
+    assert!(thread.ends()?.out.contains(SAYS));
+    Ok(())
+}
+
+#[test]
+fn a_thread_hears_its_own_words_and_none_of_another() -> Tested {
+    let world = world("own-words")?;
+    for name in ["one", "two"] {
+        let mut thread = world.thread(name);
+        thread.fails(&format!("curl -H SECRET-{name} https://x"), FAULT)?;
+        thread.ends()?;
+    }
+    let mut thread = world.thread("three");
+    thread.starts()?;
+    thread.fails("curl -s https://y", FAULT)?;
+    thread.call("git push", "done", 0)?;
+    let said = thread.ends()?.out;
+    assert!(
+        said.contains("in 3 threads, in this one") && !said.contains("SECRET"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_red_run_behind_another_command_is_no_slip() -> Tested {
+    let world = world("chains")?;
+    let chains = [
+        "git add -A && cargo test",
+        "npm ci && npm test",
+        "source .venv/bin/activate && pytest",
+        "set -o pipefail; cargo test 2>&1 | tail",
+        "git fetch -q && hard-eng check --base x",
+        "bash -c \"hard-eng check\"",
+        "npx hard-eng check",
+        "cargo nextest run",
+        "npx eslint .",
+        "make",
+    ];
+    for name in ["one", "two", "three"] {
+        let mut thread = world.thread(name);
+        for command in chains {
+            thread.fails(command, &format!("error: {command} {name}"))?;
+        }
+        thread.ends()?;
+    }
+    assert_eq!(world.told()?, NONE);
+    Ok(())
+}
+
+#[test]
+fn nothing_is_said_while_a_merge_is_open() -> Tested {
+    let world = world("merge-open")?;
+    slipped(&world, &["one", "two"])?;
+    let mut thread = world.thread("three");
+    thread.starts()?;
+    thread.fails(SLIP.0, SLIP.1)?;
+    thread.call("git push", "done", 0)?;
+    git(&world.root, &["checkout", "-q", "-b", "other"])?;
+    write(&world.root, "a.txt", "other\n")?;
+    git(&world.root, &["add", "-A"])?;
+    git(&world.root, &["commit", "-q", "-m", "other"])?;
+    git(&world.root, &["checkout", "-q", "work"])?;
+    write(&world.root, "a.txt", "work\n")?;
+    git(&world.root, &["add", "-A"])?;
+    git(&world.root, &["commit", "-q", "-m", "work"])?;
+    assert!(git(&world.root, &["merge", "-q", "other"]).is_err());
+    assert!(thread.ends()?.out.contains("in the middle of a merge"));
+    assert_eq!(thread.ends()?.out, "");
+    git(&world.root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    assert!(thread.ends()?.out.contains(SAYS));
     Ok(())
 }

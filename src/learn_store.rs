@@ -70,23 +70,7 @@ impl Book {
 
     /// The lock ends with the file. None when another writer held it for the whole wait.
     pub(crate) fn lock(&self, wait: Duration) -> Option<File> {
-        fs::create_dir_all(self.file.parent()?).ok()?;
-        let path = self.file.with_extension("lock");
-        // To open a FIFO for writing waits for a reader, and no limit ends that wait.
-        if fs::metadata(&path).is_ok_and(|found| !found.is_file()) {
-            return None;
-        }
-        let file = File::create(path).ok()?;
-        let until = Instant::now() + wait;
-        loop {
-            match file.try_lock() {
-                Ok(()) => return Some(file),
-                Err(TryLockError::WouldBlock) if Instant::now() < until => {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                Err(_) => return None,
-            }
-        }
+        lock(&self.file, wait)
     }
 
     pub(crate) fn save(&self, mut record: Record) -> Result<(), String> {
@@ -103,6 +87,27 @@ impl Book {
                     git::shown(&self.file)
                 )
             })
+    }
+}
+
+/// The lock of a file ends with the one that is given back.
+pub(crate) fn lock(file: &Path, wait: Duration) -> Option<File> {
+    fs::create_dir_all(file.parent()?).ok()?;
+    let path = file.with_extension("lock");
+    // To open a FIFO for writing waits for a reader, and no limit ends that wait.
+    if fs::metadata(&path).is_ok_and(|found| !found.is_file()) {
+        return None;
+    }
+    let held = File::create(path).ok()?;
+    let until = Instant::now() + wait;
+    loop {
+        match held.try_lock() {
+            Ok(()) => return Some(held),
+            Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => return None,
+        }
     }
 }
 

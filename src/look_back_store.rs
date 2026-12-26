@@ -2,6 +2,7 @@
 
 use crate::approval::now;
 use crate::git;
+use crate::learn_store;
 use crate::look_back::{self, Seen};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -81,10 +82,11 @@ fn read(seen: &mut Seen, mut rows: File) -> Option<()> {
     Some(())
 }
 
-/// Each repeat is told one time in a project, and stored as told before it is said.
+/// Each repeat is told one time in a project, and stored as told before it is said. While another session does that, this one waits for its next turn end.
 fn untold(seen: &mut Seen, folder: &Path) -> Option<Vec<String>> {
-    seen.is_delivered = false;
     let file = folder.join(format!("{}.told", seen.project));
+    let _lock = learn_store::lock(&file, Duration::ZERO)?;
+    seen.is_delivered = false;
     let mut told = fs::read_to_string(&file).unwrap_or_default();
     let mut all = of_project(folder, &seen.project);
     all.retain(|other| other.record != seen.record);
