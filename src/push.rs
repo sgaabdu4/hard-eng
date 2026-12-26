@@ -537,11 +537,27 @@ impl Push<'_> {
             return Ok(None);
         }
         let part = shell_word(Path::new(&format!("{}-part-1", branch.name)));
-        Ok(Some(branch.refused(&format!(
+        let mut refused = branch.refused(&format!(
             "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request. Next step: split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
             commits.len(),
             short(last)
-        ))))
+        ));
+        refused.lines.extend(self.saved_alone(branch, commit)?);
+        Ok(Some(refused))
+    }
+
+    /// How work that is not ready gets to the remote all the same. The address of a remote can hold a password, so
+    /// only a name is told.
+    fn saved_alone(&self, branch: &Branch<'_>, commit: &str) -> Result<Option<String>, CheckError> {
+        if !git::has_remote(&self.full, self.remote)? {
+            return Ok(None);
+        }
+        let to = format!("{}:refs/heads/proto/{}", short(commit), branch.name);
+        Ok(Some(format!(
+            "Only to save unfinished work: `git push {} {}` scans for secrets and checks nothing else. No request from a proto branch is merged, and everyone who can read the repository sees it.",
+            shell_word(Path::new(self.remote)),
+            shell_word(Path::new(&to))
+        )))
     }
 
     /// With no stored result, only the program that runs judges the commit, so it may not be an
@@ -768,6 +784,7 @@ impl Push<'_> {
             "Next step: {fix}run {}, {AGAIN}",
             commands.join(" and ")
         ));
+        refused.lines.extend(self.saved_alone(branch, commit)?);
         Ok(refused)
     }
 }
