@@ -1,8 +1,10 @@
 //! Which files draw a screen, which of them hold the shared parts, and what the rules for them ask of other files.
 
+use crate::added_places::is_test;
 use crate::design_library::under;
 use crate::design_parts::{self as parts, ending};
 use crate::git;
+use crate::graph;
 use crate::project::{Project, Screens};
 use crate::report::Location;
 use crate::rules::{Context, Engine};
@@ -43,11 +45,12 @@ const SCREENS: [&str; 7] = [
 ];
 const SETTINGS: [&str; 2] = ["tailwind.config.*", "*/tailwind.config.*"];
 const COLOURS: &str = "ui-typed-values";
-const LOADING: &str = "ui-loading-states";
+pub(crate) const LOADING: &str = "ui-loading-states";
 const STYLING: &str = "ui-screen-styling";
 const UNKNOWN: &str = "ui-unknown-colour";
 /// Words in the name of a part that shows that something loads. A skeleton needs no leave.
 const WAITING: [&str; 3] = ["Spin", "Load", "Progress"];
+const SKELETONS: [&str; 2] = ["Skeleton", "Shimmer"];
 /// The first words of the point of the design that says what a screen shows while it waits.
 const WAITING_POINT: [&str; 2] = ["Loading", "Waiting"];
 /// Words that turn a sentence about a part into a ban.
@@ -248,6 +251,28 @@ impl Beyond {
         Ok(kept)
     }
 
+    /// The skeleton parts that the shared folders of the project give to other files, each with its file.
+    pub(crate) fn skeletons(&self) -> Result<Vec<(String, String)>, CheckError> {
+        let files = git::files_now_holding(&self.root, &SKELETONS, &["*.tsx", "*.jsx"])?;
+        let mut known = Vec::new();
+        for file in files {
+            if is_test(&file) || file.contains(".stories.") || !is_usual_library(&file) {
+                continue;
+            }
+            let text = self.read(&file);
+            for (name, body) in declarations(&text) {
+                if name.starts_with(|c: char| c.is_ascii_uppercase())
+                    && SKELETONS.iter().any(|word| name.contains(word))
+                    && (body.contains("/>") || body.contains("</"))
+                    && is_given(&text, &name)
+                {
+                    known.push((name, file.clone()));
+                }
+            }
+        }
+        Ok(known)
+    }
+
     fn read(&self, file: &str) -> String {
         fs::read_to_string(self.root.join(file)).unwrap_or_default()
     }
@@ -365,6 +390,51 @@ fn declarations(text: &str) -> Vec<(String, &str)> {
         .zip(ends)
         .filter_map(|((name, from), end)| Some((name, text.get(from..end)?)))
         .collect()
+}
+
+/// Whether the file exports this name of its own.
+fn is_given(text: &str, name: &str) -> bool {
+    let holds = |said: &str| said.split(|c| !is_name(c)).any(|word| word == name);
+    let mut given = text
+        .split("export")
+        .skip(1)
+        .map(|rest| match rest.trim_start() {
+            list if list.starts_with('{') => list.split('}').next().unwrap_or_default(),
+            one => one
+                .split(['(', '=', ';', '\n', ':'])
+                .next()
+                .unwrap_or_default(),
+        });
+    given.any(holds)
+}
+
+/// The skeleton part for a file: one of its own package, else one of a package without screens.
+pub(crate) fn skeleton_for<'s>(
+    skeletons: &'s [(String, String)],
+    listed: &BTreeSet<String>,
+    file: &str,
+) -> Option<&'s (String, String)> {
+    let package = |file: &str| {
+        let mut above = graph::folder_of(file);
+        while !above.is_empty() && !listed.contains(&graph::join(above, "package.json")) {
+            above = graph::folder_of(above);
+        }
+        above.to_owned()
+    };
+    let own = package(file);
+    let has_screens = |home: &str| {
+        let is_screen = |file: &&String| file.split('/').any(|part| SCREENS.contains(&part));
+        listed
+            .iter()
+            .filter(is_screen)
+            .any(|file| package(file) == home)
+    };
+    let shortest = |found: Vec<&'s (String, String)>| found.into_iter().min_by_key(|it| it.0.len());
+    let (near, far): (Vec<_>, Vec<_>) = skeletons.iter().partition(|it| package(&it.1) == own);
+    shortest(near).or_else(|| {
+        let shared = far.into_iter().filter(|it| !has_screens(&package(&it.1)));
+        shortest(shared.collect())
+    })
 }
 
 pub(crate) fn body_of<'t>(text: &'t str, name: &str) -> Option<&'t str> {

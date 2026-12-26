@@ -19,7 +19,7 @@ use crate::schema_step;
 use crate::self_start;
 use crate::server_lists;
 use crate::style::{self, Design};
-use crate::ui_places::{Beyond, Places};
+use crate::ui_places::{self, Beyond, LOADING, Places};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -558,6 +558,28 @@ impl Judged {
         self.said.entry(place).or_default().insert(said);
     }
 
+    fn name_own_skeletons(
+        &mut self,
+        beyond: &Beyond,
+        listed: &BTreeSet<String>,
+    ) -> Result<(), CheckError> {
+        let is_waiting = |(.., rule): &&(String, u32, String)| rule == LOADING;
+        let places: Vec<_> = self.findings.iter().filter(is_waiting).cloned().collect();
+        if places.is_empty() {
+            return Ok(());
+        }
+        let skeletons = beyond.skeletons()?;
+        for (file, line, rule) in places {
+            if let Some((name, home)) = ui_places::skeleton_for(&skeletons, listed, &file)
+                && let Some(words) = crate::rule_words::of(LOADING)
+            {
+                let said = format!("{words}. This project has {name} in {home}");
+                self.report(&file, line, &rule, said);
+            }
+        }
+        Ok(())
+    }
+
     /// A removal of stored data that passes, each one with a note of its own.
     pub(crate) fn let_through(&mut self, said: String) {
         self.let_through.push(said);
@@ -1003,6 +1025,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
         |file, line| fresh.has(file, line),
     )?);
+    judged.name_own_skeletons(&screens.beyond, run.listed)?;
     let body = judged.body(texts.len() + documents);
     Ok((written(&run, &body)?, judged.notes()))
 }
