@@ -236,6 +236,10 @@ fn dependencies(manifest: &Value) -> Vec<String> {
         .collect()
 }
 
+fn unread(name: &str) -> String {
+    format!("the program does not read the pages of {name}")
+}
+
 /// The folder of the app and each one around it, up to the top.
 fn folders_up(app: &str) -> impl Iterator<Item = &str> {
     Path::new(app).ancestors().filter_map(Path::to_str)
@@ -252,7 +256,6 @@ fn framework(root: &Path, app: &str, files: &Paths) -> Result<Framework, String>
         .ok_or_else(|| format!("{path} cannot be read"))?;
     let named = dependencies(&manifest);
     let has = |name: &str| named.iter().any(|one| one == name);
-    let unread = |name: &str| format!("the program does not read the pages of {name}");
     // It adds pages that no file of the framework names.
     if has("@astrojs/starlight") {
         return Err(unread("@astrojs/starlight"));
@@ -505,6 +508,50 @@ fn pages(framework: Framework, app: &str, files: &Paths) -> Pages {
         entry.insert(file);
     }
     found
+}
+
+/// From where the files of an app are found whose pages are not read.
+#[derive(Clone, Copy)]
+enum Start {
+    /// The `index.html` loads all of it.
+    Index,
+    /// Nothing tells where it starts, so each file in its folder can be a part of it.
+    Folder,
+}
+
+/// Where such an app starts. `None`: its folder holds the whole repository, so each file can be a part.
+fn start(root: &Path, app: &str, files: &Paths, reason: &str) -> Option<Start> {
+    UNREAD.split(' ').find(|name| reason == unread(name))?;
+    let index = join(app, "index.html");
+    if files.contains(&index) && moved(root, app, files, Framework::Html).is_none() {
+        let read = Tree::new(root, app, Framework::Html, files).read(&index);
+        let is_script = |file: &String| {
+            let ending = file.rsplit_once('.').map_or("", |(_, ending)| ending);
+            has(SCRIPTS, ending)
+        };
+        if read.found.iter().any(is_script) {
+            return Some(Start::Index);
+        }
+    }
+    (!app.is_empty()).then_some(Start::Folder)
+}
+
+impl Start {
+    /// The files of the app, under one address when its pages have no names.
+    fn pages(self, app: &str, files: &Paths) -> Pages {
+        let mut found = pages(Framework::Html, app, files);
+        if matches!(self, Self::Folder) {
+            let is_part = |file: &&String| {
+                Path::new(file).starts_with(app)
+                    && names::loadable(file)
+                    && !file.ends_with(".md")
+                    && !NATIVE_ENDINGS.split(' ').any(|end| file.ends_with(end))
+            };
+            let parts = files.iter().filter(is_part).cloned().collect();
+            found.entries = BTreeMap::from([("/".to_owned(), parts)]);
+        }
+        found
+    }
 }
 
 /// A rest parameter of Astro and `SvelteKit` also takes no part, unlike one of Next.
@@ -1394,15 +1441,23 @@ pub(crate) fn owed_since(
     });
     let is_restarted = starts_before != starts;
     let is_apart = is_apart && !is_restarted;
-    let framework = match framework(&root, app, &files) {
-        Ok(framework) => framework,
+    let (framework, unnamed) = match framework(&root, app, &files) {
+        Ok(framework) => (framework, None),
         Err(reason) => {
-            owed.all = (!is_apart).then_some(reason);
-            owed.drawn = in_app.cloned();
-            return Ok(owed);
+            let start = start(&root, app, &files, &reason).filter(|_| !is_apart);
+            let Some(start) = start else {
+                owed.all = (!is_apart).then_some(reason);
+                owed.drawn = in_app.cloned();
+                return Ok(owed);
+            };
+            (Framework::Html, Some((start, reason)))
         }
     };
-    let mut head = pages(framework, app, &files);
+    let pages_of = |files: &Paths| match &unnamed {
+        Some((start, _)) => start.pages(app, files),
+        None => pages(framework, app, files),
+    };
+    let mut head = pages_of(&files);
     if head.entries.is_empty() {
         let is_native_app = files.contains(&join(app, "pubspec.yaml"));
         owed.all = (!is_apart && !is_native_app)
@@ -1411,7 +1466,7 @@ pub(crate) fn owed_since(
     }
     owed.every = head.entries.keys().cloned().collect();
     let old_files: Paths = git::files_at(&root, &from, ".")?.into_iter().collect();
-    let mut before = pages(framework, app, &old_files);
+    let mut before = pages_of(&old_files);
     let is_old = |route: &&String| before.entries.contains_key(*route);
     owed.old = owed.every.iter().filter(is_old).cloned().collect();
 
@@ -1523,6 +1578,16 @@ pub(crate) fn owed_since(
     if let Some((file, word)) = unused.intersection(&serving).next().zip(unfollowed) {
         wide_cause.get_or_insert_with(|| {
             format!("{file}: no page uses it, and what {word:?} starts cannot be followed")
+        });
+    }
+
+    if let Some((_, reason)) = unnamed {
+        let is_owed = wide_cause.is_some() || !because.is_empty();
+        return Ok(Owed {
+            all: is_owed.then_some(reason),
+            drawn: in_app.cloned().filter(|_| is_owed),
+            not_judged: owed.not_judged,
+            ..Owed::default()
         });
     }
 
