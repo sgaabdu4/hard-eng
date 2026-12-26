@@ -5,9 +5,9 @@
 105 screen_boxes
 105 screen_layout
 100 screen_run
-99 own_rules
 98 screen_steps
 93 screen_flow
+85 own_rules
 78 screen_browser
 73 eval_runner
 65 screen_waits
