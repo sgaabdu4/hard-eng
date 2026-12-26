@@ -527,6 +527,48 @@ fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Option<Vec<Str
     Ok(Some(split_nul(&told)?.into_iter().map(plain).collect()))
 }
 
+/// The digest of the ignore file of this clone, which Git reads next to those of the tree.
+pub(crate) fn local_ignores(root: &Path) -> String {
+    // The folder is known from the check of the repository, so no other Git starts.
+    let bytes = common_dir(root)
+        .map(|common| std::fs::read(common.join("info/exclude")).unwrap_or_default());
+    match bytes {
+        Ok(bytes) => crate::tools::sha256_hex(&bytes),
+        Err(error) => error.0,
+    }
+}
+
+/// The files that a commit of the history of HEAD removed. A clone without its history knows fewer.
+pub(crate) fn removed_ever(root: &Path) -> Result<BTreeSet<String>, GitError> {
+    let args = [
+        "log",
+        "--diff-filter=D",
+        "--no-renames",
+        "--name-only",
+        "--format=",
+        "-z",
+        "HEAD",
+    ];
+    let told = git(root, &args, None)?;
+    // A path that is no UTF-8 is one that no document can name.
+    let paths = told.split(|byte| *byte == 0);
+    let paths = paths.filter_map(|path| std::str::from_utf8(path).ok());
+    Ok(paths
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The folder of each submodule.
+pub(crate) fn submodules(root: &Path) -> Result<Vec<String>, GitError> {
+    let staged = git(root, &["ls-files", "-s", "-z"], None)?;
+    let of_module = |record: &String| {
+        let (meta, path) = record.split_once('\t')?;
+        meta.starts_with(GITLINK).then(|| path.to_owned())
+    };
+    Ok(split_nul(&staged)?.iter().filter_map(of_module).collect())
+}
+
 /// Every file under `root` that Git ignores, outside the folders of installed packages. A name that is not UTF-8 is left out.
 pub(crate) fn ignored_files(root: &Path) -> Result<Vec<String>, GitError> {
     let args = [
@@ -1858,9 +1900,30 @@ pub(crate) fn modified_texts(
     base: &str,
     wanted: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, String>, GitError> {
+    texts_before(root, base, wanted, 'M')
+}
+
+/// The text at `base` of each file in `wanted` that the working tree lost.
+pub(crate) fn deleted_texts(
+    root: &Path,
+    base: &str,
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>, GitError> {
+    texts_before(root, base, wanted, 'D')
+}
+
+fn texts_before(
+    root: &Path,
+    base: &str,
+    wanted: &BTreeSet<&str>,
+    status: char,
+) -> Result<BTreeMap<String, String>, GitError> {
     let mut entries = raw_entries(root, base)?;
+    let is_opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;
     entries.retain(|entry| {
-        entry.status == 'M' && !has_no_lines(entry) && wanted.contains(entry.path.as_str())
+        entry.status == status
+            && !is_opaque(&entry.src_mode)
+            && wanted.contains(entry.path.as_str())
     });
     let ids: Vec<&str> = entries.iter().map(|entry| entry.src_sha.as_str()).collect();
     let olds = blobs(root, &ids)?;
@@ -4022,6 +4085,28 @@ pub(crate) fn files_holding<'a>(
             })
         })
         .collect()
+}
+
+/// Which of the words stand whole in a file of `rev` outside `but`.
+pub(crate) fn words_standing<'a>(
+    root: &Path,
+    rev: &str,
+    words: impl Iterator<Item = &'a str>,
+    but: &str,
+) -> Result<BTreeSet<String>, GitError> {
+    let mut args = vec!["grep", "-h", "-o", "-w", "-I", "-F", "--no-color"];
+    for word in words {
+        args.extend(["-e", word]);
+    }
+    args.extend([rev, "--", ".", but]);
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let told = succeeded(&args, output)?;
+    let lines = told.split(|byte| *byte == b'\n');
+    let names = lines.filter_map(|line| std::str::from_utf8(line).ok());
+    Ok(names.map(str::to_owned).collect())
 }
 
 /// The JSON files of the working tree under `root` that hold `word`, also new ones that Git does not ignore.
