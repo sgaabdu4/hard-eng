@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "outcome": "A document or a skill that names something that is not there stops the change that made it so, and texts that agents load stay short.",
+  "scope": "The core documents, the skills that a project wrote itself, and names of new Markdown files. The rules compare names and sizes, not meaning.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "dead-link",
+      "text": "A link to no file or heading blocks.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_link_of_a_core_document_to_no_file_or_heading_blocks"
+      }
+    },
+    {
+      "id": "removed-target",
+      "text": "A change that removes the target blocks on the unchanged document that names it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_change_that_breaks_a_link_of_an_unchanged_document_blocks_and_an_old_break_does_not"
+      }
+    },
+    {
+      "id": "removed-long-ago",
+      "text": "A changed document that names a file which an older commit removed is told.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_changed_document_that_names_a_file_which_an_older_commit_removed_is_told"
+      }
+    },
+    {
+      "id": "removed-code",
+      "text": "A change that takes a name of code out of the project blocks on the document that still gives it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_document_that_names_code_which_the_change_took_away_blocks"
+      }
+    },
+    {
+      "id": "missing-command",
+      "text": "A script or make target that no manifest holds blocks.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_command_that_no_manifest_near_the_document_holds_blocks"
+      }
+    },
+    {
+      "id": "page-nobody-names",
+      "text": "An added page that no file names blocks.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "an_added_markdown_file_that_nothing_names_blocks"
+      }
+    },
+    {
+      "id": "skill-loads",
+      "text": "A skill that a host cannot load blocks.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_skill_that_a_host_cannot_load_blocks_at_its_line"
+      }
+    },
+    {
+      "id": "short-texts",
+      "text": "A text over the limit blocks, and an old one may not grow.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_text_that_an_agent_cannot_read_whole_blocks_at_the_cut_and_an_old_one_may_not_grow"
+      }
+    },
+    {
+      "id": "no-switch-off",
+      "text": "A header of a tool that the change adds switches nothing off.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_header_of_a_tool_that_the_change_adds_switches_no_rule_for_documents_off"
+      }
+    }
+  ]
+}

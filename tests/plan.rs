@@ -258,7 +258,7 @@ fn a_change_that_reaches_no_app_gives_no_unit() -> Result<(), Box<dyn Error>> {
 #[test]
 fn a_document_that_no_file_reads_expects_no_job_of_a_package() -> Result<(), Box<dyn Error>> {
     let repo = ready("plan-document")?;
-    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    fs::write(repo.root.join("SUPPORT.md"), "words, not code\n")?;
     let wanted: BTreeSet<String> = ["switch-offs-added", "secrets"].map(String::from).into();
     assert_eq!(names(&listed(&repo)?), wanted);
     assert!(repo.run("check")?.status.success());
@@ -1264,7 +1264,7 @@ fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Erro
         "{\"name\": \"root\", \"private\": true, \"workspaces\": [\"none/*\"]}\n",
     )?;
     locks::commit_matching_lock(&mut repo)?;
-    fs::write(repo.root.join("NOTES.md"), "words\n")?;
+    fs::write(repo.root.join("NOTES.txt"), "words\n")?;
     let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
     assert_eq!(out.status.code(), Some(1));
     assert!(out.stdout.is_empty());
