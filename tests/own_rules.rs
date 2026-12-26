@@ -84,13 +84,13 @@ const PLANTED: [Planted; 5] = [
     },
     Planted {
         path: "tools/match.py",
-        bad: "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n",
+        bad: "import re\n\ndef valid(texts):\n    return [re.match(\"a+\", text) for text in texts]\n",
         good: "import re\n\nWORD = re.compile(\"a+\")\n\ndef valid(text):\n    return WORD.match(text)\n",
         finding: "tools/match.py:4 hot-path-regex-in-function (own-rules)",
     },
     Planted {
         path: "app/lib/match.dart",
-        bad: "bool valid(String text) {\n  return RegExp('a+').hasMatch(text);\n}\n",
+        bad: "bool valid(List<String> texts) {\n  return texts.any((text) => RegExp('a+').hasMatch(text));\n}\n",
         good: "final word = RegExp('a+');\nbool valid(String text) {\n  return word.hasMatch(text);\n}\n",
         finding: "app/lib/match.dart:2 hot-path-regex-in-function (own-rules)",
     },
@@ -175,12 +175,12 @@ fn a_rule_that_is_mostly_wrong_in_a_language_is_off_there_and_its_other_forms_st
     put(
         &repo,
         "packages/shared/src/match.ts",
-        "export const digits = (text: string) => /[0-9]/.test(text);\nexport const word = (text: string) => new RegExp(\"a+\").test(text);\nexport const both = async (one: () => Promise<number>, two: () => Promise<number>) => {\n  const a = await one();\n  const b = await two();\n  return a + b;\n};\n",
+        "export const digits = (text: string) => /[0-9]/.test(text);\nexport const word = (texts: string[]) => texts.some((text) => new RegExp(\"a+\").test(text));\nexport const both = async (one: () => Promise<number>, two: () => Promise<number>) => {\n  const a = await one();\n  const b = await two();\n  return a + b;\n};\n",
     )?;
     put(
         &repo,
         "packages/shared/src/split.mjs",
-        "export const split = (text) => new\n  RegExp(\"b+\").test(text);\n",
+        "export const split = (texts) => texts.map((text) => new\n  RegExp(\"b+\").test(text));\n",
     )?;
     put(
         &repo,
@@ -199,6 +199,105 @@ fn a_rule_that_is_mostly_wrong_in_a_language_is_off_there_and_its_other_forms_st
         at(file, 4, "hot-path-sequential-awaits"),
     ];
     assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_pattern_is_named_where_a_loop_builds_it_again_and_free_where_one_call_does() -> Fine {
+    let repo = ready("own-pattern-loops")?;
+    let web = "export const one = (text) => new RegExp(\"a+\").test(text);
+export const rows = (texts) => texts.filter((text) => new RegExp(\"a+\").test(text));
+export function walk(texts) {
+  for (const part of new RegExp(\"a+\").exec(texts[0])) {
+    if (new RegExp(\"b+\").test(part)) return part;
+  }
+  while (new RegExp(\"c+\").test(texts[0])) texts.shift();
+  return new RegExp(\"d+\").test(texts[0]);
+}
+";
+    let dart = "bool one(String text) => RegExp('a+').hasMatch(text);
+void walk(String text) {
+  for (final part in RegExp('a+').allMatches(text)) {
+    print(part[0]!.replaceAll(RegExp('b+'), ''));
+  }
+}
+";
+    let python = "import re
+
+
+def one(text):
+    return re.match(\"a+\", text)
+
+
+def walk(text):
+    for part in re.findall(\"a+\", text):
+        print(re.sub(\"b+\", \"\", part))
+    names = [part for part in re.findall(\"c+\", text)]
+    return [re.sub(\"d+\", \"\", name) for name in names]
+";
+    let rust = "use regex::Regex;
+pub fn one(text: &str) -> bool {
+    Regex::new(\"a+\").is_ok_and(|it| it.is_match(text))
+}
+";
+    for (path, body) in [
+        ("packages/shared/src/loops.mjs", web),
+        ("app/lib/loops.dart", dart),
+        ("tools/loops.py", python),
+        ("native/src/loops.rs", rust),
+    ] {
+        put(&repo, path, body)?;
+    }
+    let wanted = [
+        regex_at("app/lib/loops.dart", 4),
+        regex_at("native/src/loops.rs", 3),
+        regex_at("packages/shared/src/loops.mjs", 2),
+        regex_at("packages/shared/src/loops.mjs", 5),
+        regex_at("packages/shared/src/loops.mjs", 7),
+        regex_at("tools/loops.py", 10),
+        regex_at("tools/loops.py", 12),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_text_for_screen_readers_and_a_page_that_waits_with_its_content_are_free() -> Fine {
+    let repo = ready("own-screens")?;
+    let body = "export const View = ({ rows, saved }) => (
+  <main>
+    <p className=\"sr-only\" role=\"status\">{saved}</p>
+    <p className=\"sr-only p-4\">{saved}</p>
+    <p className=\"sr-only\" style={{ width: 1 }}>{saved}</p>
+    <Card className=\"sr-only\" innerClassName=\"p-4\">{saved}</Card>
+    <Suspense fallback={<Rows rows={rows} filters={emptyFilters} />}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={null}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={<Dot size={rows} />}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={<Dot count={2} />}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={<PageLoader rows={rows} />}><Browser rows={rows} /></Suspense>
+    <Suspense fallback={<Rows rows={rows} />}>{isLoading ? <Dot /> : <Browser />}</Suspense>
+    <React.Suspense
+      fallback={<Rows rows={rows}>all</Rows>}
+    >
+      <Browser rows={rows} />
+    </React.Suspense>
+  </main>
+);
+";
+    let path = "ui/screens/View.jsx";
+    put(&repo, path, body)?;
+    let mut wanted: Vec<String> = [8, 9, 10, 11, 12]
+        .map(|line| at(path, line, "ui-loading-states"))
+        .into();
+    wanted.extend([4, 5, 6].map(|line| at(path, line, "ui-screen-styling")));
+    wanted.sort();
+    let ran = check(&repo)?;
+    let mut found: Vec<String> = ran
+        .own()
+        .into_iter()
+        .filter(|one| one.contains("ui-loading-states") || one.contains("ui-screen-styling"))
+        .collect();
+    found.sort_unstable();
+    assert_eq!(found, wanted, "{}", ran.said);
+    Ok(())
 }
 
 #[test]
@@ -564,6 +663,26 @@ fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is
             &[1],
         ),
         (
+            "expect(show({ text: \"a\", createdAt: new Date().toISOString() })).toBe(\"a\");\n",
+            &[1],
+        ),
+        (
+            "show({ text: \"a\", createdAt: new Date().toISOString(), updatedAt: new Date() });\n",
+            &[],
+        ),
+        (
+            "show({ text: \"a\", createdAt: new Date(Date.now() - 5) });\n",
+            &[1],
+        ),
+        (
+            "const note = show({ createdAt: new Date() });\nexpect(note.createdAt).toBeDefined();\n",
+            &[1],
+        ),
+        (
+            "const note = show({ createdAt: new Date() });\nexpect(note).toEqual({ createdAt: saved });\n",
+            &[1],
+        ),
+        (
             "let began = Date.now();\nbegan = saved;\nexpect(Date.now() - began).toBe(0);\n",
             &[1, 3],
         ),
@@ -606,6 +725,14 @@ fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is
             &[1],
         ),
         ("expect(DateTime.now().year, 2026);\n", &[1]),
+        (
+            "show(Note(text: 'a', createdAt: DateTime.now().toIso8601String()));\n",
+            &[],
+        ),
+        (
+            "show(Note(text: 'a', createdAt: DateTime.now().subtract(day)));\n",
+            &[1],
+        ),
     ];
     let mut wanted = Vec::new();
     let mut add = |path: String, head: &str, body: &str, lines: &[usize]| {
@@ -746,7 +873,8 @@ fn a_dart_loop_that_asks_and_then_pauses_has_no_finding() -> Fine {
     assert_own(&repo, &wanted, false)
 }
 
-const VALID: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
+const VALID: &str =
+    "import re\n\ndef valid(texts):\n    return [re.match(\"a+\", text) for text in texts]\n";
 
 fn at(path: &str, line: usize, rule: &str) -> String {
     format!("{path}:{line} {rule} (own-rules)")
@@ -791,7 +919,7 @@ fn an_old_finding_stays_old_after_edits_around_it_and_a_second_copy_blocks() -> 
 
     repo.append(
         "tools/match.py",
-        "\ndef again(text):\n    return re.match(\"a+\", text)\n",
+        "\ndef again(text):\n    return [re.match(\"a+\", part) for part in text]\n",
     )?;
     assert_own(&repo, &[old_line(1), regex_at("tools/match.py", 13)], false)
 }
@@ -801,7 +929,7 @@ fn an_edit_inside_a_finding_keeps_it_old_and_an_edit_that_makes_one_blocks() -> 
     let mut repo = ready("own-inside")?;
     let split = |pattern: &str, subject: &str| {
         format!(
-            "import re\n\ndef valid(pattern, text):\n    return re.match(\n        {pattern},\n        {subject},\n    )\n"
+            "import re\n\ndef valid(pattern, text):\n    return [re.match(\n        {pattern},\n        {subject},\n    ) for _ in text]\n"
         )
     };
     put(&repo, "tools/old.py", split("\"a+\"", "text"))?;
@@ -832,7 +960,7 @@ fn a_renamed_file_keeps_its_old_findings_and_only_its_new_line_blocks() -> Fine 
 
     repo.append(
         "tools/loose.py",
-        "\ndef other(text):\n    return re.match(\"c+\", text)\n",
+        "\ndef other(text):\n    return [re.match(\"c+\", part) for part in text]\n",
     )?;
     assert_own(&repo, &[old_line(2), regex_at("tools/loose.py", 7)], false)
 }
@@ -1351,7 +1479,7 @@ fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
 #[test]
 fn base_files_take_one_git_process_and_a_second_check_of_the_same_state_takes_none() -> Fine {
     // Typed and formatted, so that no other job has a finding to compare with the base.
-    let clean = "import re\n\n\ndef valid(text: str) -> re.Match[str] | None:\n    return re.match(\"a+\", text)\n\n\nvalid(\"\")\n";
+    let clean = "import re\n\n\ndef valid(text: str) -> bool:\n    return any(re.match(\"a+\", it) for it in text)\n\n\nvalid(\"\")\n";
     let mut counts = BTreeMap::new();
     for (files, end) in [(1, "txt"), (1, "py"), (30, "txt"), (30, "py")] {
         let mut repo = ready(&format!("own-git-runs-{files}-{end}"))?;
@@ -1537,7 +1665,7 @@ fn a_moved_file_with_a_part_that_its_base_also_could_not_read_does_not_block() -
 #[test]
 fn each_equal_line_is_reported_when_one_more_is_in_the_file_than_in_its_base() -> Fine {
     let mut repo = ready("own-copies")?;
-    let call = "    return re.match(\"a+\", text)\n";
+    let call = "    return [re.match(\"a+\", part) for part in text]\n";
     let body = |names: &[&str]| {
         let calls = names
             .iter()
@@ -1795,23 +1923,24 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
                 (Some(_), Some(path)) => format!("each/{}-{number}/{path}", rule.name),
                 _ => place(&engine, rule, bad, number)?,
             };
-            let is_literal = |line: &u32| {
-                let text = bad.source.lines().nth((*line as usize).saturating_sub(1));
-                text.is_some_and(|text| !text.contains("RegExp"))
-            };
+            // The job names a pattern only where a loop builds it again, but in Rust and Swift at each place.
             let is_free = rule.head.id == "hot-path-regex-in-function"
-                && [".js", ".ts"].iter().any(|end| path.ends_with(end));
+                && [".js", ".ts", ".dart", ".py"]
+                    .iter()
+                    .any(|end| path.ends_with(end));
             let lines: BTreeSet<u32> = bad.lines.iter().copied().collect();
-            let lines: BTreeSet<u32> = lines
-                .into_iter()
-                .filter(|line| !(is_free && is_literal(line)))
-                .collect();
+            let lines: BTreeSet<u32> = lines.into_iter().filter(|_| !is_free).collect();
             if lines.is_empty() {
                 continue;
             }
             places.insert((path, rule.head.id.clone()), lines);
         }
-        assert!(!places.is_empty(), "{} has no bad example", rule.name);
+        let is_loop_rule = rule.head.id == "hot-path-regex-in-function";
+        assert!(
+            !places.is_empty() || is_loop_rule,
+            "{} has no bad example",
+            rule.name
+        );
         if rule.head.scope.as_deref() == Some("library") {
             let folders = places.keys().filter_map(|(path, _)| path.split('/').nth(1));
             library.extend(folders.map(|folder| format!("each/{folder}")));
@@ -1832,6 +1961,9 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
     let mut silent = Vec::new();
     let mut unread = BTreeSet::new();
     for (name, places) in wanted {
+        if places.is_empty() {
+            continue;
+        }
         let lost = places
             .iter()
             .filter(|(place, lines)| found.get(place) != Some(lines))
