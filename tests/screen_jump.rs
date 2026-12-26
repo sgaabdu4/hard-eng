@@ -170,9 +170,14 @@ fn what_moves_nothing_else_or_was_never_seen_is_no_jump() -> Fine {
     let strip = page(
         "<style>#strip { display: flex; overflow: hidden } #strip > p { flex: 0 0 100%; margin: 0 }</style><main><h1>Oak</h1><div id=strip><p id=first>In the spring</p><p>In the autumn</p></div></main><style>#strip { width: 260px }</style><script>setTimeout(() => { first.style.marginLeft = '-100%' }, 300)</script>",
     );
+    // The mark below the chosen tab lies on the line and moves nothing.
+    let mark = page(
+        "<main><h1>Oak</h1><div style='position:relative;height:60px'><p>Trees</p><i id=mark style='position:absolute;left:0;bottom:0;width:80px;height:20px;background:#263'></i></div></main><script>setTimeout(() => { mark.style.left = '200px' }, 300)</script>",
+    );
     let outcome = opened(
         &page("<p>old</p>"),
         vec![
+            ("/mark", mark),
             ("/slides", garden(120, "turned", slides)),
             ("/hidden", garden(120, "", hidden)),
             ("/skeleton", skeleton),
@@ -181,5 +186,18 @@ fn what_moves_nothing_else_or_was_never_seen_is_no_jump() -> Fine {
     )?;
     let lines = outcome.new_lines();
     assert!(!lines.iter().any(|line| line.contains(JUMPS)), "{lines:?}");
+    Ok(())
+}
+
+#[test]
+fn an_old_late_control_hides_no_new_jump() -> Fine {
+    let late = "<script type=module>fetch('/rows.json').then((reply) => reply.json()).then(() => { const more = document.createElement('button'); more.textContent = 'Remove'; more.style.cssText = 'height:44px;width:80px'; more.type = 'button'; line.prepend(more) }, () => { line.textContent = 'The plots could not load.' })</script>";
+    let line = "<div id=line style='display:flex'><button type=button style='height:44px;width:80px'>Save</button></div>";
+    let base = garden(300, "turned", &format!("{line}{late}"));
+    let turn = format!("<script>setTimeout(() => {TURN}, 400)</script>");
+    let head = garden(300, "", &format!("{line}{late}{turn}"));
+    let lines = opened(&base, vec![("/", head)])?.new_lines();
+    let own = |line: &&String| line.contains("img-") && line.contains("jumps by 948 px");
+    assert_eq!(lines.iter().filter(own).count(), 1, "{lines:?}");
     Ok(())
 }

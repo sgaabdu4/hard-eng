@@ -152,6 +152,17 @@ impl Finding {
         )
     }
 
+    /// A part that came or changed after the first view and so can move others.
+    fn is_push(&self) -> bool {
+        matches!(
+            self.fault,
+            Fault::Layout {
+                rule: Rule::LateControl | Rule::ChangedHeading,
+                ..
+            }
+        )
+    }
+
     /// Told to the person and never blocks.
     fn is_told(&self) -> bool {
         matches!(self.fault, Fault::Layout { rule, .. } if rule.is_told())
@@ -771,6 +782,13 @@ pub fn judge(screens: &Screens) -> Judged {
             }
         }
     }
+    // A new control that comes late, or a heading that gets other words, is told as the cause of what it moved.
+    let place = |seen: &Seen| (seen.route.clone(), seen.state.clone(), seen.width);
+    let causes = judged.new.iter().filter(|one| one.seen.finding.is_push());
+    let causes: BTreeSet<_> = causes.map(|one| place(&one.seen)).collect();
+    judged
+        .new
+        .retain(|one| !one.seen.finding.is_jump() || !causes.contains(&place(&one.seen)));
     judged.new.sort_unstable();
     judged.old.sort_unstable();
     judged.told.sort_unstable();
