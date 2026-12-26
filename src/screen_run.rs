@@ -1295,6 +1295,8 @@ impl Browser<'_> {
         if !see_proof()? {
             return fault(NoSignIn::NoProof);
         }
+        // What the page asks for after its last step can bring what it saves.
+        self.quiet(ANSWER_TIME)?;
         let start = Instant::now();
         let mut last = (before.digest.clone(), start);
         let end = loop {
@@ -1304,10 +1306,11 @@ impl Browser<'_> {
             }
             let is_saved = now.digest != before.digest;
             let is_late = start.elapsed() > SIGN_IN_TIME;
-            let rest = if now.has_timer {
-                TIMER_TIME
-            } else {
+            let rest = if now.timer.is_zero() {
                 QUIET_TIME
+            } else {
+                // A loaded machine runs a timer late.
+                TIMER_TIME.max(now.timer + 2 * QUIET_TIME)
             };
             if is_saved && now.is_quiet && (is_late || last.1.elapsed() > rest) {
                 break now.origin;
