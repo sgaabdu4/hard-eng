@@ -1,10 +1,11 @@
 #!/bin/sh
 # Stands in for the pinned Fallow: it reads each source file that Git lists and finds nothing.
+PATH=$PATH:/usr/local/bin:/usr/bin:/bin
 facts=
 kind=judge
 while [ $# -gt 0 ]; do
     case "$1" in
-    list) kind=list ;;
+    --files) kind=list ;;
     --json-file) facts=$2 ;;
     esac
     shift
@@ -16,5 +17,5 @@ if [ "$kind" = list ]; then
     exit
 fi
 count=$(printf '%s\n' "$files" | grep -c .)
-printf '{"kind":"combined","version":"3.59.1","check":{"total_issues":0},"dupes":{"stats":{"clone_instances":0},"clone_groups":[]},"health":{"summary":{"files_analyzed":%s},"findings":[]},"workspace_diagnostics":[]}' "$count" > "$facts"
-printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"fallow","version":"3.59.1"}},"results":[]}]}'
+printf '{"kind":"combined","version":"4.0.1","dead_code":{"total_findings":0},"architecture":{"total_findings":0},"duplication":{"stats":{"clone_instances":0},"findings":[]},"health":{"summary":{"files_analyzed":%s},"findings":[]},"workspace_diagnostics":[]}' "$count" > "$facts"
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"fallow","version":"4.0.1"}},"results":[]}]}'
