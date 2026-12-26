@@ -25,6 +25,7 @@ const PART_RULE: &str = "design-part";
 const TEXT_RULE: &str = "design-rules";
 const FOLDER_RULE: &str = "design-folder";
 const PAGE_RULE: &str = "page-template";
+const BLANK_RULE: &str = "blank-start";
 const NAMED: usize = 8;
 
 /// The screen folders at the base and at the head.
@@ -133,7 +134,9 @@ pub(crate) fn config(
     if is_named {
         return Ok(Some(config));
     }
-    let is_due = |change: &Change| change.path == FILE || is_screen(&change.path);
+    let is_due = |change: &Change| {
+        change.path == FILE || is_screen(&change.path) || pages::is_start(&change.path)
+    };
     if !changes.iter().any(is_due) {
         return Ok(None);
     }
@@ -535,6 +538,29 @@ impl Judged {
         Ok(())
     }
 
+    /// The start pages of apps that draw nothing until their script runs.
+    fn starts(&mut self, run: &Run<'_>, tree: &Tree<'_>) -> Result<(), CheckError> {
+        for change in run.changes.iter().filter(|one| pages::is_start(&one.path)) {
+            let path = &change.path;
+            let Some(text) = (tree.read)(path) else {
+                continue;
+            };
+            let is_old = || {
+                let old = read_at(run.root, run.base, path);
+                old.is_some_and(|text| pages::is_blank(&text))
+            };
+            if pages::is_blank(&text) && !pages::is_drawn_by_the_build(tree, path) && !is_old() {
+                self.findings.push(Location {
+                    file: path.clone(),
+                    line: None,
+                    rule: Some(BLANK_RULE.to_owned()),
+                    message: Some("the screen stays blank until the script of the app has loaded and run. Put the frame that each page shows, such as the header and the place of the menu, as plain HTML into the element that the app fills, or let the build write each page".to_owned()),
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn pages(
         &mut self,
         run: &Run<'_>,
@@ -662,6 +688,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     judged.parts(run, &folders, &head, &tree)?;
     judged.look(run)?;
     judged.styles(run, &tree)?;
+    judged.starts(run, &tree)?;
     judged.own(run, &library, &head, &tree)?;
     judged.pages(run, &library, tree)?;
     written(run, judged)
