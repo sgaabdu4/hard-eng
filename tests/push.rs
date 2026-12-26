@@ -2232,6 +2232,20 @@ fn the_base_branch_is_judged_by_its_own_tip_and_the_default_branch_as_before() -
     Ok(())
 }
 
+/// Compared with a default branch from before the move, each change is a part of the first version.
+#[test]
+fn a_missing_plan_is_told_although_the_default_branch_has_no_pin_yet() -> Fine {
+    let project = working_on_develop("push-develop-no-plan", ON_DEVELOP)?;
+    git(&project.root, &["switch", "-q", "develop"])?;
+    project.commit(".he/hard-eng.lock", "{}\n")?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    git(&project.root, &["switch", "-q", "-C", "feature"])?;
+    project.commit("src/more.py", "print(1)\n")?;
+    let named = "no plan yet: the change is big, because it adds, deletes or renames src/more.py";
+    has(&project.push("feature")?, false, &[named]);
+    Ok(())
+}
+
 /// Before the first release the default branch does not hold the field yet.
 #[test]
 fn a_work_branch_that_names_itself_is_the_base_while_the_default_branch_names_none() -> Fine {
