@@ -843,7 +843,10 @@ impl WayBack {
             .collect();
         if old.is_in_tree() {
             let taken = old.files.iter().chain(old.edits.keys()).map(String::as_str);
-            let written = super::FILES.into_iter().chain(pin::FILES);
+            let written = super::FILES
+                .into_iter()
+                .chain(pin::FILES)
+                .chain([super::gitlab::TOP]);
             let names: BTreeSet<&str> = taken.chain(written).chain([project::FILE]).collect();
             paths.extend(names.into_iter().map(|name| root.join(name)));
         }

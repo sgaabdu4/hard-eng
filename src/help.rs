@@ -55,9 +55,9 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ),
             (
                 "branch-rules",
-                "what the rules of the branch on GitHub lack",
+                "what the rules of the branch lack on GitHub or GitLab",
             ),
-            ("pipeline", "judges or writes the pipeline of GitLab"),
+            ("pipeline", "judges the pipeline of GitLab"),
         ],
     ),
     (

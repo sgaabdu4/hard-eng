@@ -2,10 +2,14 @@
 //! each check off, so a change of them is compared with what `install` writes.
 
 use crate::git::{self, Change};
+use crate::install::gitlab;
 use crate::install::pin::{self, FILES, LOCK, PROGRAM};
 use crate::jobs::WORKFLOW;
 use crate::work::CheckError;
 use std::path::Path;
+
+/// What install writes from other files of the project, and the file that has to take it in.
+const HOSTED: [&str; 4] = [WORKFLOW, gitlab::PIPELINE, gitlab::SCRIPT, gitlab::TOP];
 
 pub(crate) const RULE: &str = "pinned-program-files";
 
@@ -37,12 +41,13 @@ pub(crate) fn strange(
     }
     let mut found = pin::strange(root);
     if is_behind
-        && found.iter().all(|(name, _)| name != WORKFLOW)
-        && let Some(why) = pin::unwritable(root)
+        && let Some((name, why)) = pin::unwritable(root)
+        && found.iter().all(|(told, _)| told != name)
     {
-        found.push((WORKFLOW.to_owned(), why));
+        found.push((name.to_owned(), why));
     }
-    found.retain(|(name, _)| is_changed(LOCK) || is_changed(name) || is_behind && name == WORKFLOW);
+    let is_written = |name: &str| HOSTED.contains(&name);
+    found.retain(|(name, _)| is_changed(LOCK) || is_changed(name) || is_behind && is_written(name));
     let is_told = found.iter().any(|(name, _)| name == PROGRAM);
     if !is_told
         && is_changed(PROGRAM)

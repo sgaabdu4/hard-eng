@@ -1,4 +1,5 @@
 use crate::decision::Found;
+use crate::install::gitlab::PIPELINE;
 use crate::record::{Evidence, Kind, Outcome, Writer};
 use std::collections::BTreeMap;
 
@@ -34,6 +35,8 @@ pub struct Witness {
     pub workflow: String,
     pub run_id: String,
     pub job: String,
+    /// The number that the host gives the job.
+    pub job_id: Option<u64>,
     pub tree: String,
     pub inputs_read: bool,
     pub head_holds_base: bool,
@@ -169,15 +172,25 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
         matches!(&record.kind, Kind::CheckJob { job: named } if *named == job.name),
         Reason::OtherJob,
     )?;
-    let Writer::CiRun {
-        workflow,
-        run_id,
-        attempt,
-    } = &record.writer
-    else {
-        return Err(Reason::ForgedWriter);
+    let (workflow, run_id, attempt) = match &record.writer {
+        Writer::CiRun {
+            workflow,
+            run_id,
+            attempt,
+        } => (workflow.as_str(), run_id, attempt),
+        // A pipeline has one attempt, and a job that runs again gets another number.
+        Writer::GitlabJob {
+            project,
+            pipeline,
+            job,
+        } if project.eq_ignore_ascii_case(&now.repo)
+            && witness.job_id.is_some_and(|id| *job == id.to_string()) =>
+        {
+            (PIPELINE, pipeline, &1)
+        }
+        _ => return Err(Reason::ForgedWriter),
     };
-    check(*workflow == now.workflow, Reason::ForgedWriter)?;
+    check(workflow == now.workflow, Reason::ForgedWriter)?;
     check(*run_id == witness.run_id, Reason::OtherRun)?;
     check(*attempt > 0, Reason::ZeroAttempt)?;
     check(*attempt >= witness.newest_attempt, Reason::OlderAttempt)?;

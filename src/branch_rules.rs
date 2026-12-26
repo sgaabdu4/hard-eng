@@ -1,4 +1,7 @@
+mod gitlab;
+
 use crate::cli;
+use crate::gitlab::{Address, address, is_project_path};
 use crate::host::{Host, Next, PAGE, is_repo_name};
 use crate::host_write::url_path;
 use crate::jobs;
@@ -20,6 +23,7 @@ const PLAN: &str = "upgrade to github pro or make this repository public";
 struct Config {
     repo: String,
     base: Option<String>,
+    gitlab: Option<Address>,
 }
 
 enum Unread {
@@ -737,13 +741,14 @@ fn is_branch(name: &str) -> bool {
 }
 
 fn parse(words: &[&str]) -> Option<Config> {
-    let (mut repo, mut base) = (None, None);
+    let (mut repo, mut base, mut on) = (None, None, None);
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
         let value = *rest.next()?;
         let slot = match *flag {
             "--repo" => &mut repo,
             "--base" => &mut base,
+            "--gitlab" => &mut on,
             _ => return None,
         };
         if slot.replace(value).is_some() {
@@ -753,9 +758,19 @@ fn parse(words: &[&str]) -> Option<Config> {
     if base.is_some_and(|base| !is_branch(base)) {
         return None;
     }
+    let gitlab = match on {
+        Some(url) => Some(address(url).ok()?),
+        None => None,
+    };
+    let is_repo = if gitlab.is_some() {
+        is_project_path
+    } else {
+        is_repo_name
+    };
     Some(Config {
-        repo: repo.filter(|name| is_repo_name(name))?.to_owned(),
+        repo: repo.filter(|name| is_repo(name))?.to_owned(),
         base: base.map(str::to_owned),
+        gitlab,
     })
 }
 
@@ -764,12 +779,14 @@ pub fn command(words: &[&str]) -> ExitCode {
         eprintln!("usage: hard-eng {}", cli::usage_of("branch-rules"));
         return ExitCode::from(2);
     };
-    let told = cli::access(RIGHTS).and_then(|access| {
-        run(
-            &config,
-            &Host::new(access.api, access.loopback, access.token),
-        )
-    });
+    let told = match config.gitlab {
+        Some(address) => cli::gitlab_host(address, "read_api")
+            .and_then(|host| gitlab::run(&config.repo, config.base.as_deref(), &host)),
+        None => cli::access(RIGHTS).and_then(|access| {
+            let host = Host::new(access.api, access.loopback, access.token);
+            run(&config, &host)
+        }),
+    };
     match told {
         Ok(report) => {
             for line in report.lines {

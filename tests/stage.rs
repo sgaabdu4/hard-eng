@@ -41,6 +41,7 @@ fn trusted(job: &JobSpec, run_id: &str, base: &str) -> Prior {
             workflow: WORKFLOW.into(),
             run_id: run_id.into(),
             job: job.name.clone(),
+            job_id: None,
             tree: TREE.into(),
             inputs_read: true,
             head_holds_base: true,

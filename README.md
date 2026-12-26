@@ -4,7 +4,7 @@
 
 <p align="center">It checks every change by itself, tells the agent what to repair,<br>and merges only when every check has passed.</p>
 
-<p align="center">Works with Claude Code, Codex and Antigravity. For projects on GitHub.</p>
+<p align="center">Works with Claude Code, Codex and Antigravity. For projects on GitHub or GitLab.</p>
 
 ```mermaid
 flowchart LR
@@ -226,7 +226,7 @@ flowchart LR
 
 ## Start
 
-You need Git, `curl` and a project on GitHub. Give this to your agent, or run it in the top folder of the project:
+You need Git, `curl` and a project on GitHub or GitLab. Give this to your agent, or run it in the top folder of the project:
 
 ```sh
 from=https://github.com/sgaabdu4/hard-eng/releases/latest/download

@@ -83,6 +83,7 @@
 4 design_styles
 4 environments
 4 forms
+4 gitlab_install
 4 guard
 4 merge_gitlab
 4 one_package
@@ -107,6 +108,7 @@
 2 screen_owed
 2 secrets
 2 short_output
+2 stage_gitlab
 1 browser_helpers
 1 dart_lint
 1 deploy_branches
@@ -153,7 +155,6 @@
 0 packages
 0 pin_arrive
 0 pipeline
-0 pipeline_write
 0 plan_dart
 0 planted
 0 proved

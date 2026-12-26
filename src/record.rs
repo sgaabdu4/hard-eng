@@ -211,6 +211,9 @@ fn plain_count(bytes: &[u8]) -> Option<usize> {
 /// The folder for the records of `hard-eng whole` in the records of `check`.
 pub(crate) const WHOLE: &str = "whole";
 
+/// The folder that the jobs of GitLab keep.
+const KEPT: &str = "hard-eng-records/";
+
 pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Unread::NotZip)?;
     let count = plain_count(bytes).ok_or(Unread::NotPlain)?;
@@ -253,7 +256,9 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
         if name.rsplit('/').nth(2) == Some(WHOLE) {
             continue;
         }
-        if let Some((tree, start)) = report_of(&name).filter(|_| file) {
+        // GitLab keeps the folder of the job in its archive, and GitHub does not.
+        let inner = name.strip_prefix(KEPT).unwrap_or(&name);
+        if let Some((tree, start)) = report_of(inner).filter(|_| file) {
             let mut bytes = Vec::new();
             entry.read_to_end(&mut bytes).map_err(|_| Unread::Broken)?;
             found.reports.push(Report {

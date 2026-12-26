@@ -826,6 +826,10 @@ fn a_coverage_report_is_read_by_its_exact_name_and_any_other_entry_is_only_count
             format!("{long}/js-test.coverage/lcov.info"),
             report(&long, 0, b"other"),
         ),
+        (
+            format!("hard-eng-records/{tree}/js-test.2.coverage/lcov.info"),
+            report(&tree, 2, b"of GitLab"),
+        ),
     ];
     let counted = [
         named("js-test.0.coverage/lcov.info"),

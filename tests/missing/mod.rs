@@ -161,7 +161,7 @@ fn a_test_that_a_command_can_run_is_not_named() -> Fine {
             ".github/workflows/main.yml",
             "run: .he/hard-eng verify --base main\n",
         ),
-        (".gitlab-ci.yml", include_str!("../../text/gitlab-ci.yml")),
+        (".he/gitlab.sh", include_str!("../../text/gitlab.sh")),
         (
             "package.json",
             "{\"scripts\": {\"test\": \"sh .he/hard-eng verify --base main\"}}\n",

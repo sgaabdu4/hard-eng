@@ -15,7 +15,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 - It checks each change: format, lint, types, unused and copied code, secrets, known holes in packages, and risky code.
 - It runs the tests that a change can break, and names new lines that no test reaches.
-- It runs when the agent ends its turn, when you push, and on GitHub for each pull request. An agent hears at once what to repair.
+- It runs when the agent ends its turn, when you push, and on GitHub or GitLab for each pull request. An agent hears at once what to repair.
 - It opens the changed pages of a web app in a browser and looks for faults, when the project names that app in its settings.
 - It stops commands of an agent that go around the checks.
 - It counts the findings that a project already has, so that only new ones stop you. The old ones go away step by step.
@@ -24,7 +24,7 @@ It judges JavaScript, TypeScript, React, Python, Dart, Flutter, shell scripts, s
 
 ## Install
 
-You need Git, `curl` and a project on GitHub. In the top folder of the project, on a new branch:
+You need Git, `curl` and a project on GitHub or GitLab. In the top folder of the project, on a new branch:
 
 ```sh
 from=https://github.com/sgaabdu4/hard-eng/releases/latest/download
@@ -44,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 - It does not build an Xcode project that belongs to no Flutter app.
 - It opens web pages only. It does not look at the screens of a phone app.
 - It does not check the licences of your packages. The older version could. A move names the commands that you can keep for that.
-- GitLab: the parts for it are there, but nobody has tried them on a real GitLab yet. They also do less than those for GitHub.
+- GitLab: `install` writes the jobs, and `decide`, `merge` and `branch-rules` work there with `--gitlab <address>`. Still for GitHub alone: `delivered`, `request closes`, `batch` and the check of an iPhone app.
 
 ## Files
 

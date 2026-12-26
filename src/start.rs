@@ -80,11 +80,6 @@ pub(crate) fn as_it_is(text: &str) -> std::io::Result<()> {
     out.flush()
 }
 
-/// Shows a file that the person takes over, below a refusal.
-pub(crate) fn file_shown(text: &str) {
-    std::eprint!("{text}");
-}
-
 /// Puts `program` for the name in each command of the text. At the start of a line the name is the heading of what
 /// the program tells (`hard-eng check: pass`), and a name in a path or a longer word is another thing.
 pub(crate) fn named(text: &str, program: &str) -> String {
