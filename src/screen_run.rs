@@ -37,8 +37,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use url::{Host, Url};
 
-pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... [--width <pixels>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex> [--steps-keep-data]]
+pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... [--width <pixels>]... [--open <host>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex> [--steps-keep-data]]
   with no --width: 390, 768 and 1280, and the page is also resized to 320, 1920 and 2560
+  --open <host>: a host that the pages may call, such as api.example.com or *.example.com; each other call that leaves this machine is blocked
   --views: adds two views to each route, one while its data does not come and one after it failed
   --old: names each old fault too; with --from HEAD and a --route it lists all faults that a page has now
   the digests: keep the captures of each app for the next run; --steps-keep-data: no step changes data of the app, so keep the captures of the states too and run their steps again to judge them in time
@@ -114,6 +115,7 @@ pub enum BadWord {
     Width(usize),
     State(BadState),
     Secret,
+    Open(usize),
 }
 
 impl fmt::Display for BadWord {
@@ -147,6 +149,11 @@ impl fmt::Display for BadWord {
                 at + 1,
                 WIDTHS.start(),
                 WIDTHS.end()
+            ),
+            BadWord::Open(at) => write!(
+                out,
+                "--open number {} must be the name of one host with no scheme and no path, such as api.example.com, or *.example.com for each host below it",
+                at + 1
             ),
             BadWord::Secret => {
                 out.write_str("--fill-secret must name an environment variable that has a value")
@@ -232,6 +239,8 @@ pub struct Plan {
     pictures: Option<PathBuf>,
     /// The old page that the program added by itself, to know the old faults of shared parts.
     beside: Option<String>,
+    /// The hosts that a page may call beside this machine.
+    open: BTreeSet<String>,
 }
 
 impl Plan {
@@ -240,6 +249,7 @@ impl Plan {
         let (mut base, mut head, mut browser) = (Vec::new(), Vec::new(), Vec::new());
         let (mut routes, mut widths) = (Vec::new(), Vec::new());
         let (mut base_digest, mut head_digest) = (Vec::new(), Vec::new());
+        let mut open = Vec::new();
         let mut states = Reader::default();
         let mut keep_flags = 0;
         let mut lists_old = false;
@@ -326,6 +336,7 @@ impl Plan {
                 "--route" => ("--route", &mut routes),
                 "--width" => ("--width", &mut widths),
                 "--browser" => ("--browser", &mut browser),
+                "--open" => ("--open", &mut open),
                 "--base-digest" => ("--base-digest", &mut base_digest),
                 "--head-digest" => ("--head-digest", &mut head_digest),
                 _ => {
@@ -352,6 +363,7 @@ impl Plan {
             ("--head", &head, true, true),
             ("--route", &routes, false, true),
             ("--width", &widths, false, false),
+            ("--open", &open, false, false),
             ("--browser", &browser, true, is_kept),
             ("--base-digest", &base_digest, true, is_kept),
             ("--head-digest", &head_digest, true, is_kept),
@@ -387,6 +399,11 @@ impl Plan {
         for (at, route) in routes.iter().enumerate() {
             if !is_address(route) {
                 bad.push(BadWord::Route(at));
+            }
+        }
+        for (at, host) in open.iter().enumerate() {
+            if !is_open_host(host) {
+                bad.push(BadWord::Open(at));
             }
         }
         let mut read = BTreeSet::new();
@@ -425,6 +442,7 @@ impl Plan {
                 has_views,
                 pictures,
                 beside: None,
+                open: open.into_iter().map(String::from).collect(),
             }),
             _ => {
                 bad.sort_unstable();
@@ -492,6 +510,41 @@ fn local_address(text: &str) -> Option<(String, u16)> {
     Some((
         url.origin().ascii_serialization(),
         url.port_or_known_default()?,
+    ))
+}
+
+/// The name of one host, or of all hosts below a name of two parts or more.
+fn is_open_host(text: &str) -> bool {
+    let name = text.strip_prefix("*.").unwrap_or(text);
+    let is_part = |part: &str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    name.contains('.') && name.split('.').all(is_part)
+}
+
+/// Nothing listens there. The browser asks this proxy for each address outside this machine, so no such call leaves it.
+const NOWHERE: &str = "http://127.0.0.1:9";
+/// The addresses of this machine, which need no proxy. The first word takes away the list of the browser itself, which also lets the addresses of the nearest network out, and there the settings of a cloud machine can stand.
+const OWN: &str = "<-loopback>,localhost,*.localhost,127.0.0.0/8,[::1],";
+/// A page can send the packets of a video call, which no proxy carries.
+const NO_PACKETS: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+const MOST_HOSTS: usize = 10;
+
+/// The one line that names the hosts whose calls were blocked.
+fn blocked_line(hosts: &BTreeSet<String>) -> Option<String> {
+    if hosts.is_empty() {
+        return None;
+    }
+    let named: Vec<&str> = hosts.iter().take(MOST_HOSTS).map(String::as_str).collect();
+    let more = match hosts.len() - named.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    Some(format!(
+        "screen: not judged: what the pages show with an answer of {}{more}, because the browser blocks each call that leaves this machine; so a part that is empty or shows an error can come from that. To let the pages call one of them, add --open <host>",
+        named.join(", ")
     ))
 }
 
@@ -652,6 +705,10 @@ struct Browser<'a> {
     is_partial: Cell<bool>,
     /// What the first opening of the screen showed, for each later one.
     first: RefCell<Option<Visit>>,
+    /// The hosts that a page may call, for the browser.
+    open: String,
+    /// The hosts whose calls were blocked since the start of this capture, also of a page that was not measured.
+    blocked: RefCell<BTreeSet<String>>,
 }
 
 /// What a later opening of a page must show again, so that no other page is read in its place.
@@ -686,28 +743,24 @@ struct AllSent {
 
 impl<'a> Browser<'a> {
     /// The browser with the number `at`, from 0, of those that one app has at once.
-    fn new(
-        app: App,
-        at: usize,
-        tool: &'a Path,
-        program: Option<&'a Path>,
-        keeps_data: bool,
-    ) -> Result<Self, CheckError> {
+    fn new(app: App, at: usize, tool: &'a Path, plan: &'a Plan) -> Result<Self, CheckError> {
         let folder = connection_folder()?;
         fs::write(folder.path().join(SETTINGS_FILE), "{}").map_err(io)?;
         fs::write(folder.path().join(START_FILE), start_script(None, "")).map_err(io)?;
         Ok(Self {
             tool,
-            program,
+            program: plan.browser.as_deref(),
             session: format!("he-{}-{at}", app.word()),
             folder,
             holds: Cell::new(false),
             app,
-            keeps_data,
+            keeps_data: plan.is_data_kept,
             signed_elsewhere: Cell::new(false),
             unchecked: RefCell::new(BTreeSet::new()),
             is_partial: Cell::new(false),
             first: RefCell::new(None),
+            open: plan.open.iter().cloned().collect::<Vec<_>>().join(","),
+            blocked: RefCell::new(BTreeSet::new()),
         })
     }
 
@@ -723,7 +776,9 @@ impl<'a> Browser<'a> {
         command
             .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
             .env("AGENT_BROWSER_NO_WEBMCP", "1")
-            .env("AGENT_BROWSER_ARGS", SITES_APART)
+            .env("AGENT_BROWSER_PROXY", NOWHERE)
+            .env("AGENT_BROWSER_PROXY_BYPASS", format!("{OWN}{}", self.open))
+            .env("AGENT_BROWSER_ARGS", format!("{SITES_APART},{NO_PACKETS}"))
             .env(
                 "AGENT_BROWSER_CONFIG",
                 self.folder.path().join(SETTINGS_FILE),
@@ -782,6 +837,14 @@ impl<'a> Browser<'a> {
             Ok(Err(_)) => Err(Why::NoAnswer),
             Err(why) => Err(why),
         }
+    }
+
+    /// Notes the hosts whose calls were blocked on the open page.
+    fn note_blocked(&self) {
+        let told = self.call(&["network", "requests"], "");
+        let hosts = told.ok().and_then(|told| screen_page::blocked(&told).ok());
+        let hosts = hosts.unwrap_or_default().into_values();
+        self.blocked.borrow_mut().extend(hosts);
     }
 
     fn act(&self, words: &[&str]) -> Result<(), Why> {
@@ -1076,6 +1139,7 @@ impl<'a> Browser<'a> {
         };
         let mut capture = capture(asked, audit, &answers)
             .map_err(|all| all.into_iter().map(Why::Unread).collect::<Vec<_>>())?;
+        capture.blocked.append(&mut self.blocked.borrow_mut());
         // A view stands for the page while its data is away, so only what it shows is judged.
         if asked.state.is_some_and(screen_page::is_view) {
             return Ok(Capture {
@@ -1330,6 +1394,7 @@ impl Browser<'_> {
         };
         self.signed_elsewhere.set(end != origin);
         self.quiet(ANSWER_TIME)?;
+        self.note_blocked();
         for words in [
             &["console", "--clear"][..],
             &["errors", "--clear"],
@@ -1468,6 +1533,8 @@ pub struct Outcome {
     pub uncompared: Vec<String>,
     /// What the passes in time did not judge in either app.
     unchecked: BTreeSet<String>,
+    /// The hosts whose calls the browser did not let out of this machine.
+    pub blocked: BTreeSet<String>,
 }
 
 impl Outcome {
@@ -1636,10 +1703,12 @@ struct Taken {
     unchecked: BTreeSet<String>,
     measured: usize,
     stored: usize,
+    blocked: BTreeSet<String>,
 }
 
 impl Taken {
-    fn keep(&mut self, capture: Capture) {
+    fn keep(&mut self, mut capture: Capture) {
+        self.blocked.append(&mut capture.blocked);
         let facts = capture.facts;
         for (place, way) in capture.ways {
             let key = way_key(&facts.route, facts.state.as_deref(), facts.width, &place);
@@ -1698,6 +1767,11 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         base.forget(route);
         head.forget(route);
     }
+    let blocked = &base.blocked | &head.blocked;
+    // It is said now, because a page that was not measured can lack the answer of such a host.
+    if let Some(line) = blocked_line(&blocked) {
+        println!("{line}");
+    }
     let is_old = |one: &NotMeasured| {
         let same = |old: &NotMeasured| {
             (&old.route, &old.state, old.width, &old.why)
@@ -1752,6 +1826,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         lost: screen_frame::lost(&base.shared, &head.shared),
         uncompared: screen_frame::uncompared(&base.shared, &head.shared),
         unchecked: &base.unchecked | &head.unchecked,
+        blocked,
     })
 }
 
@@ -1978,7 +2053,7 @@ fn take_app(
                 app,
                 origin,
                 plan,
-                browser: Browser::new(app, at, tool, plan.browser.as_deref(), plan.is_data_kept)?,
+                browser: Browser::new(app, at, tool, plan)?,
                 kept: kept.map(|kept| kept.of(app)),
                 measured: 0,
                 stored: 0,
@@ -2047,6 +2122,8 @@ fn take_app(
         .iter()
         .flat_map(|taker| taker.browser.unchecked.take())
         .collect();
+    let left = takers.iter().flat_map(|taker| taker.browser.blocked.take());
+    taken.blocked.extend(left);
     taken.measured = takers.iter().map(|taker| taker.measured).sum();
     taken.stored = takers.iter().map(|taker| taker.stored).sum();
     Ok(taken)
@@ -2143,6 +2220,14 @@ fn is_same_view(one: &Take, other: &Take) -> bool {
 }
 
 impl Taker<'_> {
+    /// A screen that is given up still names the hosts that its page called in vain.
+    fn with_blocked(&self, take: Take) -> Take {
+        if take.is_err() {
+            self.browser.note_blocked();
+        }
+        take
+    }
+
     /// Only a capture that is the same two times is stored, and a state only when its steps change no data.
     fn take(&mut self, shown: &Shown<'_>) -> Take {
         if is_given_up() {
@@ -2167,14 +2252,14 @@ impl Taker<'_> {
             let is_lost =
                 matches!(&first, Err(all) if all[..] == [Why::Unread(Unread::AnswerLost)]);
             if !is_lost || !may_repeat {
-                return first;
+                return self.with_blocked(first);
             }
             let name = screen_text(shown.route, shown.state.map(|(name, _)| name), shown.width);
             println!(
                 "{} {name}: the answer of the browser tool was lost, so this screen is taken again",
                 self.app.word()
             );
-            self.browser.measure(self.origin, shown, is_proved)
+            self.with_blocked(self.browser.measure(self.origin, shown, is_proved))
         };
         let filled = [
             shown.state.map_or(&[][..], |(_, steps)| steps),
@@ -2242,6 +2327,8 @@ fn split_way(way: &str) -> (&str, Option<[&str; 4]>) {
 /// The capture with no trace of the times of its steps, at each of the places of `times`.
 fn without_times(capture: &Capture, times: &[&Finding]) -> Capture {
     let mut left = capture.clone();
+    // A page can end before its last call goes out.
+    left.blocked.clear();
     left.facts.findings.retain(|one| !is_time(one));
     for way in left.ways.values_mut() {
         *way = split_way(way).0.to_owned();
@@ -2290,6 +2377,7 @@ fn agreed(app: App, first: &Capture, second: &Capture) -> Option<Capture> {
         );
     }
     let mut agreed = first.clone();
+    agreed.blocked.extend(second.blocked.iter().cloned());
     agreed
         .facts
         .findings
@@ -2583,6 +2671,7 @@ impl Installed {
                 tool: tools::pin(&self.lock, TOOL, self.platform)?.content_sha256,
                 browser: tools::content_hash_with(folder, Some(store))?,
                 program: name.clone(),
+                open: plan.open.iter().cloned().collect::<Vec<_>>().join(" "),
             })
         };
         Some(read())

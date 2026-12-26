@@ -79,7 +79,7 @@ To go back, revert the merge of this request and put the old check into the bran
 - `prepare`: runs on the hosted machine after the packages are installed. `prepare_variables` are repository variables of the host that it gets, never secrets.
 - `flutter` or `dart`: the one SDK version of the hosted machine.
 - `delivery`: a command that prints `{"status": "passed", "revision": "<full ID of the live commit>"}`, for `hard-eng delivered`.
-- `screens.apps`: `"none": "<why>"` in place of `words` for an app with no screen check.
+- `screens.apps`: `"none": "<why>"` in place of `words` for an app with no screen check. While its pages are measured, the browser calls only this machine; `"--open", "api.example.com"` in `words` lets the pages call that host too. The server of the app itself is not held back, so give it test settings.
 
 ## A new version
 

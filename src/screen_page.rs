@@ -918,6 +918,8 @@ pub struct Capture {
     /// The box and the look of each element, by its way.
     pub shapes: Shapes,
     pub may_ask_again: bool,
+    /// The hosts of the calls that the browser did not let out of this machine.
+    pub blocked: BTreeSet<String>,
 }
 
 pub(crate) fn place_key(part: &str, element: &str) -> String {
@@ -960,6 +962,7 @@ pub fn capture(
 ) -> Result<Capture, Vec<Unread>> {
     let page = page(answers.page);
     let told = messages(asked.origin, answers);
+    let blocked = blocked(answers.requests).unwrap_or_default();
     let requests = requests(asked, answers.requests);
     let (page, mut errors, requests) = match (page, told, requests) {
         (Ok(page), Ok(errors), Ok(requests)) => (page, errors, requests),
@@ -969,9 +972,13 @@ pub fn capture(
             return Err(all.into_iter().collect());
         }
     };
-    errors.extend(page.objects.iter().map(|text| error(text, asked.origin)));
+    let objects = page.objects.iter();
+    let objects = objects.filter(|text| !is_of_blocked(text, !blocked.is_empty()));
+    errors.extend(objects.map(|text| error(text, asked.origin)));
     let (requests, told) = requests;
-    let refused = refused(asked.origin, &page.refused, &told).map_err(|why| vec![why])?;
+    let own = page.refused.iter();
+    let own = own.filter(|one| !blocked.contains_key(&one.address));
+    let refused = refused(asked.origin, own, &told).map_err(|why| vec![why])?;
     errors.extend(requests.into_iter().chain(refused));
     let mut unread = BTreeSet::from_iter(visit_faults(asked, &page));
     let look = page.look;
@@ -1076,6 +1083,7 @@ pub fn capture(
         ways,
         shapes: page.elements,
         may_ask_again: page.may_ask_again,
+        blocked: blocked.into_values().collect(),
     })
 }
 
@@ -1128,12 +1136,14 @@ fn without_end_slash(path: &str) -> &str {
 fn messages(origin: &str, answers: &Answers<'_>) -> Result<BTreeSet<Fault>, Unread> {
     let console: ConsoleData = data(answers.console)?;
     let errors: ErrorsData = data(answers.errors)?;
+    let has_blocked = !blocked(answers.requests)?.is_empty();
     Ok(console
         .messages
         .into_iter()
         .filter(|message| message.kind == "error")
         .map(|message| message.text)
         .chain(errors.errors.into_iter().map(|error| error.text))
+        .filter(|text| !is_of_blocked(text, has_blocked))
         .map(|text| error(&text, origin))
         .collect())
 }
@@ -1142,6 +1152,43 @@ fn error(text: &str, origin: &str) -> Fault {
     Fault::ConsoleError {
         digest: sha256_hex(steady(text, origin).as_bytes()),
     }
+}
+
+/// What the browser says of a call that goes to `NOWHERE`. No other call ends with it, because the pages get no other proxy.
+const BLOCKED: &str = "net::ERR_PROXY_CONNECTION_FAILED";
+
+/// The address of each call that the browser did not let out of this machine, with its host.
+pub(crate) fn blocked(requests: &str) -> Result<BTreeMap<String, String>, Unread> {
+    let told: RequestsData = data(requests)?;
+    let own = told.requests.into_iter();
+    let own = own.filter(|one| {
+        one.error
+            .as_deref()
+            .is_some_and(|why| why.starts_with(BLOCKED))
+    });
+    Ok(own
+        .filter_map(|one| {
+            let host = url::Url::parse(&one.url).ok()?.host_str()?.to_owned();
+            Some((one.url, host))
+        })
+        .collect())
+}
+
+/// Whether an error only says that a blocked call failed. The words of `fetch` name no address, so they count only on a page with such a call, and only as the whole sentence of the browser at the end of the first line.
+fn is_of_blocked(text: &str, has_blocked: bool) -> bool {
+    const FAILED: [&str; 2] = ["Failed to fetch", "Network Error"];
+    let line = text.lines().next().unwrap_or_default().trim_end();
+    // A browser can name the host after the sentence.
+    let line = line
+        .strip_suffix(')')
+        .and_then(|line| line.rsplit_once(" ("))
+        .filter(|(_, host)| !host.contains(' '))
+        .map_or(line, |(line, _)| line);
+    let is_sentence = |words: &&str| {
+        line.strip_suffix(*words)
+            .is_some_and(|before| before.is_empty() || before.ends_with(": "))
+    };
+    text.contains(BLOCKED) || has_blocked && FAILED.iter().any(is_sentence)
 }
 
 /// True when the page asked for data with a script, so it has a time before the data.
@@ -1178,10 +1225,9 @@ fn requests(
         let is_page = matches!(kind, RequestKind::Script | RequestKind::Stylesheet)
             && request.mime_type.as_deref() == Some("text/html");
         let is_lost = status == 0
-            && request
-                .error
-                .as_deref()
-                .is_some_and(|why| !why.starts_with("net::ERR_ABORTED"));
+            && request.error.as_deref().is_some_and(|why| {
+                !why.starts_with("net::ERR_ABORTED") && !why.starts_with(BLOCKED)
+            });
         let is_own = matches!(kind, RequestKind::Page)
             && is_error_page(asked.path, status)
             && without_end_slash(&short_address(&request.url, origin))
@@ -1231,9 +1277,9 @@ fn short_address(address: &str, origin: &str) -> String {
 }
 
 /// A file counts once, and not when its request failed already. Each text of the page itself counts.
-fn refused(
+fn refused<'a>(
     origin: &str,
-    all: &[RefusedData],
+    all: impl Iterator<Item = &'a RefusedData>,
     told: &BTreeMap<String, String>,
 ) -> Result<BTreeSet<Fault>, Unread> {
     let mut texts: BTreeMap<RequestKind, usize> = BTreeMap::new();
