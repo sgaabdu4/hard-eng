@@ -43,7 +43,7 @@ pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address
   --open <host>: a host that the pages may call, such as api.example.com or *.example.com; each other call that leaves this machine is blocked
   --views: adds two views to each route, one while its data does not come and one after it failed
   --old: names each old fault too; with --from HEAD and a --route it lists all faults that a page has now
-  the digests: keep the captures of each app for the next run; --steps-keep-data: no step changes data of the app, so keep the captures of the states too and run their steps again to judge them in time
+  the digests: keep the captures of each app for the next run; --steps-keep-data: no step changes data of the app, so keep the captures of the states too and run their steps again to judge them in time, which also tells whether a --drag makes the page jump
   after a --route: --state <name> with its steps: --click <element> | --hover <element> | --drag <element> <onto element> | --press <key> | --fill <element> <text>
   --see <element> after a --route: what each screen of it must show; as a step: wait until the page shows it
   --sign-in <name> <path> with its steps: signs in at that page before each page of --as <name>, and ends with a --see that only the signed-in view has; --as before each --route is for all of them, after one for that one, and --as none for no sign-in
