@@ -53,9 +53,12 @@
       both(now.top - was.top, now.top + now.height - was.top - was.height),
     ];
     const isSame = (one, other) => one && one.every((far, at) => Math.abs(far - other[at]) <= 1);
-    /** Words that flow with their line, and what goes with the scroll, have no place of their own. */
+    const PICTURES = "img, video, canvas, svg";
+    /** Words that flow with their line, what goes with the scroll, and an empty mark that lies on others have no place of their own. */
     const hasPlace = (element) => {
       const { display, position } = getComputedStyle(element);
+      const isEmpty = !element.textContent.trim() && !element.matches(PICTURES) && !element.querySelector(PICTURES);
+      if (isEmpty && ["absolute", "fixed"].includes(position)) return false;
       return position !== "sticky" && (display !== "inline" || element.matches("img, video, canvas"));
     };
     /** The slides of a carousel move sideways inside a box that is too small for them, in and out of its view. */
@@ -474,7 +477,8 @@
       name,
       (event) => {
         if (!event.isTrusted) return;
-        kept.isTouched = true;
+        // A browser with no window tells by itself of a pointer that stands on the page.
+        if (name !== "pointermove") kept.isTouched = true;
         renew();
       },
       { capture: true },
@@ -489,7 +493,9 @@
     [...timers].some(([id, job]) => !later.has(id) && job.age <= HORIZON);
   const pause = (time) => new Promise((done) => real.call(window, done, time));
   /** Ends when no chain still runs, and tells whether one is held. */
-  kept.ready = async () => {
+  /** Before a step, `isStep` ends the look for jumps: what a person moves is none. */
+  kept.ready = async (isStep = false) => {
+    if (isStep) kept.isTouched = true;
     for (let left = 1000; left > 0 && isPending(); left -= 1) await pause(10);
     return later.size > 0 || kept.late() ? "held" : "ready";
   };
