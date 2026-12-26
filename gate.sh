@@ -17,7 +17,8 @@ keep=
 # These hold the program to a time. The parts of GitHub start a program that builds fast, so a part of its own runs these with an optimized one.
 timed='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size
 check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
-guard::many_values_do_not_slow_the_guard'
+guard::many_values_do_not_slow_the_guard
+settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # The parts use a small build of the browser. That part looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
 screen_browser::a_planted_fault_of_each_kind_is_a_new_finding'

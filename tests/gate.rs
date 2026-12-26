@@ -180,10 +180,11 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
     Ok(())
 }
 
-const TIMED: [&str; 3] = [
+const TIMED: [&str; 4] = [
     "check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size",
     "check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number",
     "guard::many_values_do_not_slow_the_guard",
+    "settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files",
 ];
 
 #[test]
@@ -200,7 +201,9 @@ fn a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part() -> T
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let mut told = names_of(&ran);
     told.sort();
-    assert_eq!(told, [&TIMED[..], &again].concat());
+    let mut named = [&TIMED[..], &again].concat();
+    named.sort_unstable();
+    assert_eq!(told, named);
     for (count, wanted) in [
         (1, tests.clone()),
         (2, [&["one::works"][..], &again].concat()),
