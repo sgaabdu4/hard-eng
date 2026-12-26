@@ -344,24 +344,21 @@ pub(crate) fn is_whole(rule: &str) -> bool {
     window(rule.split(' ').next().unwrap_or(rule)) == 0
 }
 
-/// The text of the copy that the scanner read, from its columns, which count characters from 1.
+/// The text of the copy that the scanner read, from its columns.
 fn span(place: &Place, copies: &Path) -> Option<Vec<u8>> {
     let region = &place.physical_location.region;
     let first = usize::try_from(region.start_line).ok()?.checked_sub(1)?;
     let more = usize::try_from(region.end_line.checked_sub(region.start_line)?).ok()?;
-    let from = usize::try_from(region.start_column).ok()?.checked_sub(1)?;
-    let to = usize::try_from(region.end_column).ok()?.checked_sub(1)?;
     let copy = fs::read(copies.join(place.uri())).ok()?;
     let lines: Vec<&[u8]> = copy.split(|byte| *byte == b'\n').collect();
     let lines = lines.get(first..=first.checked_add(more)?)?;
     let text = String::from_utf8(lines.join(&b'\n')).ok()?;
     let last = text.rfind('\n').map_or(0, |end| end + 1);
-    let at = |line: usize, column: usize| {
-        let rest = text.get(line..)?;
-        let mut ends = rest.char_indices().map(|(at, _)| at).chain([rest.len()]);
-        Some(line + ends.nth(column)?)
+    let at = |line: usize, column: u32| {
+        let rest = text.get(line..)?.split('\n').next()?;
+        Some(line + address::offset(rest, column)?)
     };
-    let found = text.get(at(0, from)?..at(last, to)?)?;
+    let found = text.get(at(0, region.start_column)?..at(last, region.end_column)?)?;
     Some(found.as_bytes().to_vec())
 }
 
