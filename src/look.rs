@@ -26,6 +26,8 @@ const MOST_LOOKS: usize = 3;
 struct Args {
     root: PathBuf,
     base: String,
+    /// Pictures that the person said yes to.
+    approved: Vec<PathBuf>,
     act: Act,
 }
 
@@ -132,6 +134,7 @@ struct Change {
     head: String,
     tree: String,
     branch: String,
+    approved: Vec<PathBuf>,
     again: String,
 }
 
@@ -149,6 +152,15 @@ impl Change {
                 args.base
             ))
         })?;
+        let approved = args.approved.iter().map(|file| {
+            let is_there = file.is_file();
+            let missing = || fault(format!("--approved {} is no file", git::shown(file)));
+            is_there
+                .then(|| file.canonicalize())
+                .ok_or_else(missing)?
+                .map_err(io)
+        });
+        let approved = approved.collect::<Result<_, _>>()?;
         let again = format!(
             "hard-eng look --base {}{}",
             shell_word(Path::new(&args.base)),
@@ -158,6 +170,11 @@ impl Change {
                 format!(" --root {}", shell_word(&args.root))
             }
         );
+        let named = args
+            .approved
+            .iter()
+            .map(|file| format!(" --approved {}", shell_word(file)));
+        let again = again + &named.collect::<String>();
         Ok(Self {
             tree: git::tree_of(&root, &head)?,
             root,
@@ -166,6 +183,7 @@ impl Change {
             start,
             head,
             branch,
+            approved,
             again,
         })
     }
@@ -272,8 +290,13 @@ fn no_look_here(tree: &str) -> String {
 fn parse(words: &[&str]) -> Option<Args> {
     let (mut root, mut base) = (None, None);
     let (mut reply, mut decline, mut reason) = (None, None, None);
+    let mut approved = Vec::new();
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
+        if *flag == "--approved" {
+            approved.push(crate::cli::value_of(&mut rest)?.into());
+            continue;
+        }
         let slot = match *flag {
             "--root" => &mut root,
             "--base" => &mut base,
@@ -302,6 +325,7 @@ fn parse(words: &[&str]) -> Option<Args> {
     Some(Args {
         root: root.unwrap_or_else(|| ".".into()).into(),
         base: base?,
+        approved,
         act,
     })
 }

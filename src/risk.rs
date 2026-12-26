@@ -1,13 +1,17 @@
+use crate::code;
 use crate::fallow::{self, Diagnostic, VERSION};
 use crate::foreign;
+use crate::git;
 use crate::report::{Location, Outcome};
 use crate::work::{CheckError, TempFolder, io};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::RangeInclusive;
 use std::path::Path;
 use std::process::{Command, Output};
+use tree_sitter::Node;
 
 /// A function with this score or more needs more tests or fewer branches. Its score is
 /// `complexity² × untested³ + complexity`, where `untested` is the part of its lines that no test runs.
@@ -141,8 +145,11 @@ fn scored(
     let unloaded = BTreeMap::new();
     for (file, mut functions) in files {
         functions.sort_by_key(|one| (one.line, std::cmp::Reverse(one.end()), one.col));
-        let hits = cover.get(file).unwrap_or(&unloaded);
-        for (function, lines) in functions.iter().zip(own_lines(&functions, hits)) {
+        let mut hits = cover.get(file).unwrap_or(&unloaded).clone();
+        for rows in root.map_or_else(Vec::new, |root| loaded_parameters(root, file)) {
+            hits.retain(|line, _| !rows.contains(line));
+        }
+        for (function, lines) in functions.iter().zip(own_lines(&functions, &hits)) {
             if let Some((rule, figures)) = fault(function.cyclomatic, &lines)
                 && keep(file, function.line, function.end())
             {
@@ -152,6 +159,29 @@ fn scored(
         }
     }
     Ok(places)
+}
+
+/// The lines of each parameter with a decorator or a property of its class, below the first line of
+/// its function. They run when the file is loaded, so they prove no call.
+fn loaded_parameters(root: &Path, file: &str) -> Vec<RangeInclusive<u32>> {
+    let text = git::read_project_file(root, file).and_then(|text| String::from_utf8(text).ok());
+    let Some(tree) = text.and_then(|text| code::tree(file, &text)) else {
+        return Vec::new();
+    };
+    let is_loaded = |node: &Node<'_>| {
+        let parts = code::children(*node);
+        let is_part =
+            |part: &Node<'_>| matches!(part.kind(), "decorator" | "accessibility_modifier");
+        node.kind().ends_with("_parameter") && parts.iter().any(is_part)
+    };
+    let rows = |node: Node<'_>| {
+        let first = node.start_position().row;
+        let is_below = node.parent()?.start_position().row < first;
+        let line = |row: usize| u32::try_from(row + 1).ok();
+        is_below.then_some(line(first)?..=line(node.end_position().row)?)
+    };
+    let all = code::below(tree.root_node()).into_iter();
+    all.filter(is_loaded).filter_map(rows).collect()
 }
 
 /// The hits of the lines of one function. The first line also runs when the file is loaded, so it
