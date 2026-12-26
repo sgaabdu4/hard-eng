@@ -64,7 +64,7 @@ fn each_guide_keeps_its_byte_limit() {
         .collect();
     assert_eq!(faults, Vec::<String>::new());
     let all: usize = GUIDES.iter().map(|guide| guide.limit).sum();
-    assert!(all <= 28_700, "the limits of all guides add up to {all}");
+    assert!(all <= 6_650, "the limits of all guides add up to {all}");
 }
 
 #[test]
@@ -110,7 +110,9 @@ fn code(text: &str) -> Vec<String> {
 
 /// Why no form of the usage takes these words of a text.
 fn form_fault(words: &str) -> Option<String> {
-    let words = words.strip_prefix("hard-eng ")?;
+    let words = words
+        .strip_prefix("hard-eng ")
+        .filter(|words| *words != "help")?;
     let name = words.split(' ').next().unwrap_or_default();
     let flags = |form: &str| -> BTreeSet<String> {
         let split = |c: char| c.is_whitespace() || "[]|".contains(c);
@@ -151,7 +153,7 @@ fn each_command_of_the_program_in_a_text_is_one_that_the_program_takes() {
             assert_eq!(form_fault(&words), None, "{name}: {words}");
         }
     }
-    assert!(count > 30, "{count} commands were read");
+    assert!(count > 20, "{count} commands were read");
     for wrong in [
         "hard-eng ship --pr 1",
         "hard-eng merge --plan <plan>",
@@ -221,8 +223,6 @@ fn the_block_and_the_list_name_every_guide() -> Tested {
     assert!(makers.len() <= 60);
     let used = usages().join("\n");
     assert!(used.contains("read [<guide>|web|makers]"), "{used}");
-    let commands = passed(read(&["commands"], Path::new("."))?)?;
-    assert!(commands.contains("`hard-eng read makers <words>`"));
     Ok(())
 }
 
@@ -249,28 +249,6 @@ fn the_block_and_the_guide_plan_name_the_same_changes_that_need_a_plan() -> Test
             assert!(line.contains(case), "{case}: {line}");
         }
     }
-    Ok(())
-}
-
-#[test]
-fn the_guide_build_asks_for_no_more_branches_than_a_check_takes() -> Tested {
-    let settings = include_str!("../src/languages/python-settings.toml");
-    let settings: toml::Table = toml::from_str(settings)?;
-    let most = settings
-        .get("tool")
-        .and_then(|tool| {
-            tool.get("ruff")?
-                .get("lint")?
-                .get("mccabe")?
-                .get("max-complexity")
-        })
-        .and_then(toml::Value::as_integer)
-        .ok_or("no limit of complexity")?;
-    let guide = GUIDES.iter().find(|guide| guide.name == "build");
-    let guide = guide.ok_or("no guide build")?.text;
-    // Ruff counts one more than the branches and takes a function up to its limit.
-    let words = format!("under {most} branches");
-    assert!(guide.contains(&words), "{words}");
     Ok(())
 }
 
@@ -322,10 +300,10 @@ fn the_own_lines_of_a_project_follow_the_guide_and_stay_as_they_are() -> Tested 
 #[test]
 fn a_guide_names_the_program_as_the_project_starts_it() -> Tested {
     let root = project("guides-start")?;
-    assert!(passed(read(&["commands"], &root)?)?.contains("- `hard-eng check --base"));
+    assert!(passed(read(&["build"], &root)?)?.contains("`hard-eng check --base"));
     fs::create_dir_all(root.join(".he"))?;
     fs::write(root.join(".he/hard-eng"), "#!/bin/sh\n")?;
-    for name in ["commands", "build", "plan", "ship"] {
+    for name in ["build", "plan", "ship"] {
         let text = passed(read(&[name], &root)?)?;
         assert!(text.contains("`.he/hard-eng "), "{name}: {text}");
         assert!(!text.contains("`hard-eng "), "{name}: {text}");

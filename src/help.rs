@@ -79,7 +79,10 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
                 "delivered",
                 "says if the base branch passed after the merge",
             ),
-            ("tidy", "removes finished worktrees"),
+            (
+                "tidy",
+                "removes finished worktrees, branches and containers",
+            ),
         ],
     ),
     (
