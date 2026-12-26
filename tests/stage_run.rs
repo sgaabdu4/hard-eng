@@ -4292,7 +4292,11 @@ fn base_workflow() -> Value {
             "group": "ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}",
             "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"
         },
-        "env": {"CARGO_INCREMENTAL": 0, "CARGO_TARGET_DIR": "/home/runner/target"},
+        "env": {
+            "CARGO_INCREMENTAL": 0,
+            "CARGO_TARGET_DIR": "/home/runner/target",
+            "CARGO_PROFILE_DEV_OPT_LEVEL": 0
+        },
         "jobs": {
             "proved": {
                 "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
@@ -4406,6 +4410,49 @@ fn base_workflow() -> Value {
                     }
                 ]
             },
+            "optimized": {
+                "needs": "proved",
+                "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 15,
+                "env": {
+                    "CARGO_PROFILE_DEV_OPT_LEVEL": 1
+                },
+                "steps": [
+                    {
+                        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "with": {
+                            "persist-credentials": false
+                        }
+                    },
+                    {
+                        "name": "Install the pinned toolchain",
+                        "run": "rustup toolchain install"
+                    },
+                    {
+                        "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+                        "with": {
+                            "path": "~/.cargo/registry\n/home/runner/target\n",
+                            "key": "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}"
+                        }
+                    },
+                    {
+                        "name": "Build the program",
+                        "run": "cargo build --locked"
+                    },
+                    {
+                        "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+                        "with": {
+                            "name": "optimized",
+                            "path": "/home/runner/target/debug/hard-eng",
+                            "if-no-files-found": "error",
+                            "overwrite": true,
+                            "compression-level": 1,
+                            "retention-days": 1
+                        }
+                    }
+                ]
+            },
             "tests": {
                 "needs": [
                     "proved",
@@ -4417,7 +4464,24 @@ fn base_workflow() -> Value {
                 "strategy": {
                     "fail-fast": false,
                     "matrix": {
-                        "part": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+                        "part": [
+                            1,
+                            2,
+                            3,
+                            4,
+                            5,
+                            6,
+                            7,
+                            8,
+                            9,
+                            10,
+                            11,
+                            12,
+                            13,
+                            14,
+                            15,
+                            16
+                        ]
                     }
                 },
                 "steps": [
@@ -4454,11 +4518,19 @@ fn base_workflow() -> Value {
                         "run": "python3 -m venv --without-pip .venv\npython3 -m pip --python .venv install --quiet --require-hashes --only-binary :all: --no-compile -r requirements.txt\n"
                     },
                     {
+                        "name": "Fetch the browser of the page tests",
+                        "env": {
+                            "BROWSER": "https://storage.googleapis.com/chrome-for-testing-public/161.0.8219.4/linux64/chrome-headless-shell-linux64.zip",
+                            "BROWSER_SHA256": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
+                        },
+                        "run": "curl --fail --silent --show-error --retry 3 --output \"$RUNNER_TEMP/browser.zip\" \"$BROWSER\"\necho \"$BROWSER_SHA256  $RUNNER_TEMP/browser.zip\" | sha256sum -c\nunzip -q \"$RUNNER_TEMP/browser.zip\" -d \"$RUNNER_TEMP\"\n# Ubuntu lets only a named program start the sandbox of a browser.\nprintf 'abi <abi/4.0>,\\nprofile page-tests %s flags=(unconfined) {\\n  userns,\\n}\\n' \\\n  \"$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell\" | sudo apparmor_parser --replace\n# The whole browser gives each site a process of its own. The small one does so only when it is told.\nprintf '#!/bin/sh\\nexec %s --site-per-process \"$@\"\\n' \\\n  \"$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell\" > \"$RUNNER_TEMP/page-browser\"\nchmod 755 \"$RUNNER_TEMP/page-browser\"\n"
+                    },
+                    {
                         "name": "Tests of this part",
                         "env": {
                             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
                             "RULE_CHANGES": "${{ runner.temp }}/rule-changes",
-                            "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
+                            "HARD_ENG_TEST_BROWSER": "${{ runner.temp }}/page-browser"
                         },
                         "run": "./gate.sh tests ${{ matrix.part }}/16 \"$RUNNER_TEMP/programs\""
                     },
@@ -4474,8 +4546,67 @@ fn base_workflow() -> Value {
                     }
                 ]
             },
+            "timed": {
+                "needs": [
+                    "proved",
+                    "build",
+                    "optimized"
+                ],
+                "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.result == 'success' && needs.optimized.result == 'success' }}",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 10,
+                "steps": [
+                    {
+                        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "with": {
+                            "fetch-depth": 0,
+                            "persist-credentials": false
+                        }
+                    },
+                    {
+                        "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+                        "with": {
+                            "name": "programs",
+                            "path": "${{ runner.temp }}/programs"
+                        }
+                    },
+                    {
+                        "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+                        "with": {
+                            "name": "optimized",
+                            "path": "${{ runner.temp }}/programs"
+                        }
+                    },
+                    {
+                        "name": "Put the program where the tests start it",
+                        "run": "chmod 755 \"$RUNNER_TEMP/programs/\"*\nmkdir -p \"$CARGO_TARGET_DIR/debug\" \"$CARGO_TARGET_DIR/tmp\"\nmv \"$RUNNER_TEMP/programs/hard-eng\" \"$CARGO_TARGET_DIR/debug/hard-eng\"\n"
+                    },
+                    {
+                        "name": "Install the tools that the tests start",
+                        "run": "for tool in bun agent-browser dart-decimate fallow flutter_skill_lints react-doctor ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules click coverage deno deptry iniconfig jscpd packaging pluggy pygments pytest requirements-parser vulture; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
+                    },
+                    {
+                        "name": "Install the fixture's locked packages",
+                        "working-directory": "tests/fixtures/ts-workspace",
+                        "run": "\"$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools path bun)\" install --frozen-lockfile --ignore-scripts"
+                    },
+                    {
+                        "name": "Install the packages of the Python fixture",
+                        "working-directory": "tests/fixtures/python",
+                        "run": "python3 -m venv --without-pip .venv\npython3 -m pip --python .venv install --quiet --require-hashes --only-binary :all: --no-compile -r requirements.txt\n"
+                    },
+                    {
+                        "name": "Tests that hold the program to a time, and the page faults in the whole browser",
+                        "env": {
+                            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
+                            "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
+                        },
+                        "run": "./gate.sh timed \"$RUNNER_TEMP/programs\""
+                    }
+                ]
+            },
             "gate": {
-                "needs": ["proved", "stage", "lint", "build", "tests", "check", "verify"],
+                "needs": ["proved", "stage", "lint", "build", "tests", "timed", "check", "verify"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4489,6 +4620,7 @@ fn base_workflow() -> Value {
                             "LINT": "${{ needs.lint.result }}",
                             "BUILD": "${{ needs.build.result }}",
                             "TESTS": "${{ needs.tests.result }}",
+                            "TIMED": "${{ needs.timed.result }}",
                             "CHECK": "${{ needs.check.result }}",
                             "VERIFY": "${{ needs.verify.result }}",
                             "STAGE": "${{ needs.stage.result }}",
@@ -4497,7 +4629,7 @@ fn base_workflow() -> Value {
                             "PROVED": "${{ needs.proved.outputs.proved }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
                     },
                     {
                         "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
