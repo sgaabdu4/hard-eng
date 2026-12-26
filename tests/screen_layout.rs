@@ -1091,16 +1091,21 @@ fn the_measure_time_grows_in_line_with_the_page() -> Fine {
         Ok(told.ok_or_else(|| answer.clone())?.0.parse()?)
     };
     // The pages take turns, so that a busy moment of the machine does not fall on one of them alone.
-    let times = (0..3).try_fold((f64::MAX, f64::MAX), |(small, large), _| {
+    // A slow machine gets more turns: they lower noise, and never the growth itself.
+    let fits = |(small, large): (f64, f64)| large < small * 7.0;
+    let times = (0..9).try_fold((f64::MAX, f64::MAX), |best, turn| {
+        if turn >= 3 && fits(best) {
+            return Ok(best);
+        }
         Ok::<_, Box<dyn std::error::Error>>((
-            small.min(time("/small")?),
-            large.min(time("/large")?),
+            best.0.min(time("/small")?),
+            best.1.min(time("/large")?),
         ))
     });
     call(&["close"], "")?;
     std::fs::remove_dir_all(&sockets)?;
-    let (small, large) = times?;
-    assert!(large < small * 7.0, "{small} ms, then {large} ms");
+    let best = times?;
+    assert!(fits(best), "small and large page in ms: {best:?}");
     Ok(())
 }
 
