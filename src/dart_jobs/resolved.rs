@@ -44,7 +44,7 @@ fn refusal(sdk: &Sdk, dir: &Path) -> Result<Option<String>, CheckError> {
             command.env(name, value);
         }
     }
-    let done = command.output().map_err(io)?;
+    let done = crate::booking::output(&mut command, std::process::Stdio::null()).map_err(io)?;
     if done.status.success() {
         return Ok(None);
     }

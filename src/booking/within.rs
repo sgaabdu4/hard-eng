@@ -1,4 +1,4 @@
-//! A start of Git has the limits of a job.
+//! A start of a program that is no job has the limits of a job.
 use super::gather::{self, First};
 use super::processes::{self, Watch};
 use crate::limits::{self, Limit, Limits, Meter, Reached};
@@ -11,6 +11,7 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -34,20 +35,22 @@ pub(crate) fn hurried<T>(limit: Duration, work: impl FnOnce() -> T) -> T {
 /// The meter of one start, with the words of the command that a person knows.
 pub(super) fn meter(command: &Command) -> Meter {
     let mut words = command.get_args().filter_map(OsStr::to_str);
-    let mut name = "git";
+    let program = Path::new(command.get_program()).file_name();
+    let program = program.and_then(OsStr::to_str).unwrap_or("a program");
+    let mut name = program.to_owned();
     while let Some(word) = words.next() {
         if word == "-c" {
             words.next();
         } else if !word.starts_with('-') {
-            name = word;
+            name = format!("{program} {word}");
             break;
         }
     }
     let limits = HURRIED.get().unwrap_or_else(limits::limits);
-    Meter::new(&format!("git {name}"), limits)
+    Meter::new(&name, limits)
 }
 
-/// What a person reads when a limit stopped a start of Git.
+/// What a person reads when a limit stopped such a start.
 pub(crate) fn stopped_by_limit(error: &io::Error) -> Option<String> {
     let reached = error.get_ref()?.downcast_ref::<Reached>()?;
     let such_as = match reached.limit {

@@ -1,6 +1,8 @@
+use crate::booking;
 use crate::git;
 use crate::work::tool_command;
 use std::path::Path;
+use std::process::Stdio;
 
 /// What Git prints for a question about the clone, with no setting from outside it.
 pub(crate) fn told(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -8,7 +10,8 @@ pub(crate) fn told(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let top = git::repository(root).map_err(|error| error.0)?;
     let mut safe = std::ffi::OsString::from("safe.directory=");
     safe.push(&top);
-    let out = tool_command(Path::new("git"), root)
+    let mut command = tool_command(Path::new("git"), root);
+    command
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
@@ -17,9 +20,11 @@ pub(crate) fn told(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-c")
         .arg(safe)
-        .args(args)
-        .output()
-        .map_err(|error| format!("git cannot start: {}", error.kind()))?;
+        .args(args);
+    let out = booking::output(&mut command, Stdio::null()).map_err(|error| {
+        let stopped = booking::stopped_by_limit(&error);
+        stopped.unwrap_or_else(|| format!("git cannot start: {}", error.kind()))
+    })?;
     if !out.status.success() {
         let name = args.first().copied().unwrap_or_default();
         return Err(format!("git {name} failed"));
