@@ -1824,8 +1824,6 @@ fn start_bun(
     number: usize,
 ) -> Result<(Start, Vec<u8>), CheckError> {
     let (junit, coverage) = output_paths(dir, number);
-    remove_stale(fs::remove_file(&junit))?;
-    remove_stale(fs::remove_dir_all(&coverage))?;
     let folder = plan.folder.as_str();
     let cwd = if folder.is_empty() {
         loaded.root.clone()
@@ -1834,17 +1832,23 @@ fn start_bun(
     };
     let own = dir.join(format!("js-test.{number}.bunfig.json"));
     let settings = work::test_settings_file(loaded, folder, own)?;
-    let mut command = work::tool_command(&options.tools.bun.fresh_path()?, &cwd);
-    command
-        .envs(work::TEST_ENV)
-        .args(BUN_FLAGS)
-        .args(settings.map(|file| flag("--config=", &file)))
-        .arg(format!("--parallel={}", lease.workers))
-        .arg(flag("--reporter-outfile=", &junit))
-        .arg(flag("--coverage-dir=", &coverage))
-        .args(&plan.left_to_playwright)
-        .args(work::path_args(&plan.paths));
-    let output = lease.output(command).map_err(work::bun_error)?;
+    let bun = options.tools.bun.fresh_path()?;
+    let start = |workers| {
+        remove_stale(fs::remove_file(&junit))?;
+        remove_stale(fs::remove_dir_all(&coverage))?;
+        let mut command = work::tool_command(&bun, &cwd);
+        command
+            .envs(work::TEST_ENV)
+            .args(BUN_FLAGS)
+            .args(settings.iter().map(|file| flag("--config=", file)))
+            .arg(format!("--parallel={workers}"))
+            .arg(flag("--reporter-outfile=", &junit))
+            .arg(flag("--coverage-dir=", &coverage))
+            .args(&plan.left_to_playwright)
+            .args(work::path_args(&plan.paths));
+        Ok(command)
+    };
+    let output = lease.output_of_tests(start)?.map_err(work::bun_error)?;
     let mut log = format!("start in {}\n", graph::shown(folder)).into_bytes();
     log.extend(output.stdout);
     log.extend_from_slice(&output.stderr);
