@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -1218,5 +1219,30 @@ class Places(unittest.TestCase):
         self.assertIn("and 1 with no known cost", text)
 
 
+def names_of(suite: unittest.TestSuite) -> list[str]:
+    return [name for one in suite for name in (names_of(one) if isinstance(one, unittest.TestSuite) else [one.id()])]
+
+
+def side_by_side(groups: int) -> int:
+    """Each group is a process of its own, because the tests change the environment and the signals of theirs."""
+    names = [name.removeprefix("__main__.") for name in names_of(unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"]))]
+    command = [sys.executable, "-I", "-B", str(Path(__file__).resolve())]
+    started = [
+        subprocess.Popen([*command, *names[number::groups]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        for number in range(groups)
+    ]
+    said = [one.communicate()[0] for one in started]
+    ran = sum(int(number) for text in said for number in re.findall(r"^Ran (\d+) tests? in ", text, re.MULTILINE))
+    failed = [text for one, text in zip(started, said, strict=True) if one.returncode]
+    print(*failed, sep="\n")
+    print(f"Ran {ran} of {len(names)} tests")
+    if failed or ran != len(names) or not names:
+        return 1
+    print("OK")
+    return 0
+
+
 if __name__ == "__main__":
-    unittest.main(verbosity=1)
+    if sys.argv[1:]:
+        unittest.main(verbosity=1)
+    sys.exit(side_by_side(8))
