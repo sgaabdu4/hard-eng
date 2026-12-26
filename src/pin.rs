@@ -541,9 +541,9 @@ fn settings_of_now(root: &Path, place: &Path) -> Result<bool, CheckError> {
     Ok(true)
 }
 
-fn has_only_other_settings(place: &Path) -> Result<bool, CheckError> {
+fn differs_only_in(place: &Path, files: &BTreeSet<String>) -> Result<bool, CheckError> {
     let changed = git::changes(place, "HEAD")?;
-    Ok(changed.iter().all(|change| change.path == SETTINGS))
+    Ok(changed.iter().all(|change| files.contains(&change.path)))
 }
 
 /// The findings of the base commit by this program, from its own checkout. The inner error holds
@@ -562,14 +562,16 @@ pub(crate) fn of_commit(
     println!("hard-eng pin: puts the base commit {commit} into a folder of its own");
     let bun = options.tools.bun.fresh_path()?;
     let no_unit: [&str; 0] = [];
-    let prepared = booking::run(root, jobs::TEST, no_unit, |lease| {
+    let (prepared, mut written) = booking::run(root, jobs::TEST, no_unit, |lease| {
         lease.partial();
         let prepared = Prepared::new(root, commit, &bun, |install| lease.output(install))?;
-        resolve(prepared.root(), commit, |get| lease.output(get))?;
-        Ok::<_, CheckError>(prepared)
+        let locks = resolve(prepared.root(), commit, |get| lease.output(get))?;
+        Ok::<_, CheckError>((prepared, locks))
     })?;
     let place = prepared.root();
-    let takes_settings = settings_of_now(root, place)?;
+    if settings_of_now(root, place)? {
+        written.insert(SETTINGS.to_owned());
+    }
     let has_generated = lend(root, place, commit)?;
     println!("hard-eng pin: runs hard-eng whole there. In a large project this takes some minutes");
     let summary = whole::run(&Options {
@@ -582,7 +584,8 @@ pub(crate) fn of_commit(
         },
     })?;
     let judged = TreeHasher::new(place).hash()?;
-    if takes_settings && has_only_other_settings(place)? {
+    let has_changed = judged != tree && !differs_only_in(place, &written)?;
+    if !has_changed {
         // The findings of the base commit are kept under its own tree, where `check` looks.
         if let Some(set) = old::known(root, &judged)? {
             set.save(root, &tree)?;
@@ -591,7 +594,6 @@ pub(crate) fn of_commit(
     if let Some(set) = old::known(root, &tree)? {
         return Ok(Ok(set));
     }
-    let has_changed = judged != tree && !takes_settings;
     let is_why =
         |line: &String| line.starts_with("stopped: ") || line.starts_with("old findings: ");
     let mut lines: Vec<String> = summary.lines.into_iter().filter(is_why).collect();
@@ -632,18 +634,24 @@ fn lend(root: &Path, place: &Path, commit: &str) -> Result<bool, CheckError> {
 }
 
 /// The jobs of Dart read the packages that `pub get` names, each package its own list. It starts no
-/// code of a package. A package of a workspace takes the list of the workspace above it.
+/// code of a package. A package of a workspace takes the list of the workspace above it. The answer names the lock
+/// files that `pub get` may have written: a package can have none, or one that does not fit.
 fn resolve(
     root: &Path,
     commit: &str,
     mut start: impl FnMut(Command) -> std::io::Result<Output>,
-) -> Result<(), CheckError> {
+) -> Result<BTreeSet<String>, CheckError> {
     let is_member = |folder: &String| {
         let spec = git::read_project_file(&root.join(folder), "pubspec.yaml");
         spec.is_some_and(|spec| crate::version_only::is_member(&spec))
     };
     let (members, own): (Vec<String>, Vec<String>) =
         dart_jobs::packages(root)?.into_iter().partition(is_member);
+    let lock_of = |folder: &String| match folder.as_str() {
+        "" => "pubspec.lock".to_owned(),
+        _ => format!("{folder}/pubspec.lock"),
+    };
+    let locks = own.iter().map(lock_of).collect();
     let own = own.iter().map(|folder| (folder, false));
     for (folder, is_member) in own.chain(members.iter().map(|folder| (folder, true))) {
         let place = root.join(folder);
@@ -653,15 +661,31 @@ fn resolve(
         }
         let sdk = analyzer::dart_sdk(root, None)?;
         let program = sdk.flutter().unwrap_or_else(|| sdk.dart());
+        let has_lock = git::is_project_file(&place, "pubspec.lock");
         let mut get = tool_command(&program, &place);
         get.args(["pub", "get"]);
-        if git::is_project_file(&place, "pubspec.lock") {
+        if has_lock {
             get.arg("--enforce-lockfile");
         }
-        if !start(get).map_err(io)?.status.success() {
+        let done = start(get).map_err(io)?;
+        let mut is_resolved = done.status.success();
+        if !is_resolved && has_lock && does_not_fit(&done) {
+            // The base commit is landed, so no request can repair its lock file. The `example` folder is a package
+            // of its own here, with its own lock file.
+            let mut get = tool_command(&program, &place);
+            get.args(["pub", "get", "--no-example"]);
+            is_resolved = start(get).map_err(io)?.status.success();
+            if is_resolved {
+                println!(
+                    "hard-eng pin: the pubspec.lock of the base commit in the folder {} does not fit its pubspec.yaml, so that commit is judged with the packages that pubspec.yaml allows today",
+                    shown(folder)
+                );
+            }
+        }
+        if !is_resolved {
             return Err(CheckError(format!(
                 "the Dart packages of the commit {commit} cannot be resolved in the folder {}. Next step: check out that commit in another folder with git worktree add, and run {} pub get there to see the reason",
-                if folder.is_empty() { "." } else { folder },
+                shown(folder),
                 if sdk.flutter().is_some() {
                     "flutter"
                 } else {
@@ -670,7 +694,19 @@ fn resolve(
             )));
         }
     }
-    Ok(())
+    Ok(locks)
+}
+
+fn shown(folder: &str) -> &str {
+    if folder.is_empty() { "." } else { folder }
+}
+
+/// What pub says when a lock file does not hold what `pubspec.yaml` asks for. A package with other bytes than the lock
+/// names, or a server that does not answer, has other words.
+fn does_not_fit(done: &Output) -> bool {
+    let words = b"Unable to satisfy `pubspec.yaml` using `pubspec.lock`.";
+    let mut said = done.stderr.windows(words.len());
+    said.any(|part| part == words)
 }
 
 fn row(one: &Judged) -> String {

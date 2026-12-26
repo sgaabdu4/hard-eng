@@ -8,7 +8,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Frames of other sites:** a page with such a frame, for example a payment form, is measured with the small browser too.
 - **One list in one place:** a fixed list of four or more words that stands in a second file of the same package is named. Copied Python code is named only when the lines do real work.
 - **Dart and Flutter:** a test file with a wrong name is named, two runs at once keep their own reports, and code that only the phone side of an app starts is no longer called unused. A `retry` that belongs to a class inside a test no longer counts as a retry of that test.
-- **Moving to a new version:** a request that moves the program can repair what the new version cannot judge on the old state.
+- **Moving to a new version:** a request that moves the program can repair what the new version cannot judge on the old state. A Dart lock file that does not fit on the old state no longer stops such a request.
 - **Old findings:** each part of a line counts, so a formatter that splits a line adds no finding. The first counts of your project can rise with this version: run `hard-eng pin --base <commit> --write` once in the request that moves it.
 - **Python on your own build machine:** the check on GitHub gets `uv` from Hard Eng with a checksum, so the machine needs no `pipx`.
 - **End of a turn:** after a stop the agent gives its whole answer again, not only the repair.
