@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static HAS_WAITED: AtomicBool = AtomicBool::new(false);
 
@@ -349,6 +349,11 @@ pub struct Booking<'a> {
     peak: Arc<AtomicU64>,
 }
 
+/// The wait after a reading of the memory that took `spent`, so that the readings take a fiftieth of one processor at most.
+fn pause_after(spent: Duration) -> Duration {
+    (spent * 50).clamp(Duration::from_millis(2), Duration::from_millis(100))
+}
+
 /// One line when signal 9 ended a tool, which Linux sends when memory runs out.
 fn killed(job: &str, workers: u64, peak: u64, ended: &Output) -> Option<String> {
     if ended.status.signal() != Some(9) {
@@ -573,13 +578,14 @@ impl Booking<'_> {
                 let mut held = booked;
                 let mut peak = Cost::default();
                 loop {
+                    let began = Instant::now();
                     let (shared, tools) = linux::sample(&running(&started));
                     Self::correct(scheduler, &id, shared.saturating_add(tools), &mut held)?;
                     most.fetch_max(tools, Ordering::Relaxed);
                     peak.shared = peak.shared.max(shared);
                     peak.worker = peak.worker.max(tools.div_ceil(workers));
                     if !matches!(
-                        stop.recv_timeout(Duration::from_millis(2)),
+                        stop.recv_timeout(pause_after(began.elapsed())),
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout)
                     ) {
                         return Ok(peak);

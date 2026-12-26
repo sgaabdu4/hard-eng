@@ -17,6 +17,13 @@ fn costs_fit_the_container_or_run_alone_or_are_refused() {
     assert_eq!(decide(facts, cost(13), 0), Decision::Refuse);
 }
 #[test]
+fn a_dear_reading_of_the_memory_waits_longer_and_a_cheap_one_misses_no_short_peak() {
+    let pause = |micros| pause_after(Duration::from_micros(micros));
+    assert_eq!(pause(5), Duration::from_millis(2));
+    assert_eq!(pause(120), Duration::from_millis(6));
+    assert_eq!(pause(30_000), Duration::from_millis(100));
+}
+#[test]
 fn arrivals_and_departures_match_an_enumerated_schedule() {
     let mut seed = 716923_u64;
     let mut draw = |bound| {
