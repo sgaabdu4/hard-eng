@@ -88,6 +88,38 @@ fn a_fault_that_is_in_the_project_already_is_told_and_counted() -> Fine {
     Ok(())
 }
 
+const ONE_LINE: &str = "export const Card = ({ on }: { on: boolean }) => <p className={on ? \"p-4 flex\" : \"p-2 flex\"}>a</p>;\n";
+const SPLIT: &str = "export const Card = ({ on }: { on: boolean }) => (\n  <p\n    className={\n      on\n        ? \"p-4 flex\"\n        : \"p-2 flex\"\n    }\n  >\n    a\n  </p>\n);\n";
+
+#[test]
+fn a_line_that_is_split_or_joined_changes_no_count() -> Fine {
+    let mut counts = Vec::new();
+    for (name, card) in [("whole-joined", ONE_LINE), ("whole-split", SPLIT)] {
+        let repo = ready(name)?;
+        fs::write(repo.root.join("packages/app-one/src/Card.tsx"), card)?;
+        commit(&repo)?;
+        let told = whole(&repo)?;
+        let lines: Vec<String> = told
+            .said
+            .lines()
+            .filter_map(|line| line.strip_prefix("packages/app-one/src/Card.tsx:"))
+            .filter(|line| line.contains("ui-screen-styling"))
+            .map(str::to_owned)
+            .collect();
+        counts.push((
+            told.report["counts"]["own-rules ui-screen-styling"].clone(),
+            lines,
+        ));
+    }
+    let joined = vec!["1 own-rules ui-screen-styling (2 parts of the line)".to_owned()];
+    let split = vec![
+        "5 own-rules ui-screen-styling".to_owned(),
+        "6 own-rules ui-screen-styling".to_owned(),
+    ];
+    assert_eq!(counts, [(2.into(), joined), (2.into(), split)]);
+    Ok(())
+}
+
 #[test]
 fn a_wrong_flag_gives_the_form_of_this_command() -> Fine {
     let out = ws::program()?.args(["whole", "--all"]).output()?;

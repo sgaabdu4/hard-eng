@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "outcome": "Old findings do not grow when a format tool splits a line, and do not shrink when somebody joins lines.",
+  "scope": "`hard-eng whole` counts each part of a line that a rule of the program finds, and says how many. `check` still names a line once. A project whose first counts come from an earlier version can get higher counts: `hard-eng pin --base <commit> --write` takes them over with the new version.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    {
+      "id": "same-count-in-both-forms",
+      "text": "The same page counts the same with two styles on one line and on two lines.",
+      "proof": { "kind": "test", "file": "tests/whole.rs", "test": "a_line_that_is_split_or_joined_changes_no_count" }
+    }
+  ]
+}
