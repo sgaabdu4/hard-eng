@@ -166,6 +166,9 @@ impl Session {
     }
 }
 
+/// Only the check by hand asks for another run by hand.
+const BY_HAND: &str = ", then run hard-eng check again";
+
 /// The end of each block, so that the last message keeps the answer and its questions.
 const WHOLE_ANSWER: &str = "\nThe person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
@@ -229,7 +232,8 @@ fn a_turn_end_passes_in_silence_and_a_failed_check_blocks_with_its_lines() -> Te
             .output()?;
         assert_eq!(check.status.code(), Some(1));
         assert!(reason.contains("list.ts format"), "{reason}");
-        let said = text(&check.stderr);
+        assert!(!reason.contains(BY_HAND), "{reason}");
+        let said = text(&check.stderr).replacen(BY_HAND, "", 1);
         assert!(said.trim_end().ends_with(&reason), "{reason}\n---\n{said}");
         assert_eq!(session.kept(), 1);
 
