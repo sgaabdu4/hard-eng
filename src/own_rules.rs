@@ -961,7 +961,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .retain(|(path, _)| !partial.contains_key(path));
     judged.old += starts.old.len();
     for found in &starts.new {
-        judged.block(&found.file, found.line, self_start::RULE);
+        judged.block(&found.file, found.line, found.rule.name());
     }
     judged.self_starts = starts;
     judged.old += servers.old;
