@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "A small change in a website no longer has to repair a tenth of all old styling in its pages.",
+  "scope": "Only the old findings of `ui-screen-styling`. The rule still stops each new or changed line, and every other rule keeps its tenth.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "old-styling-owes-nothing", "text": "A request in a project with old styling passes without clearing or counting it, and one more line of styling stops.",
+      "proof": { "kind": "test", "file": "tests/old/check.rs", "test": "old_styling_in_a_screen_owes_nothing_and_a_new_line_of_it_stops" } },
+    { "id": "no-more-than-at-the-start", "text": "The number of old findings of this rule can not grow above the first count.",
+      "proof": { "kind": "test", "file": "tests/debt.rs", "test": "a_rule_that_judges_only_new_lines_owes_nothing_and_still_allows_no_more_than_its_first_count" } }
+  ]
+}
