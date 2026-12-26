@@ -1516,6 +1516,16 @@ pub(crate) fn is_tracked(root: &Path, path: &Path) -> Result<bool, GitError> {
     Ok(!told.is_empty())
 }
 
+/// The files that Git tracks. A name that is not UTF-8 is left out.
+pub(crate) fn tracked(root: &Path) -> Result<BTreeSet<String>, GitError> {
+    let listed = git(root, &["ls-files", "-z"], None)?;
+    let names = listed.split(|byte| *byte == 0);
+    Ok(names
+        .filter(|name| !name.is_empty())
+        .filter_map(|name| utf8(name).ok().map(str::to_owned))
+        .collect())
+}
+
 /// The mode of a file in the index, such as `100644`.
 pub(crate) fn index_mode(root: &Path, path: &str) -> Result<Option<String>, GitError> {
     let spec = format!(":(literal){path}");

@@ -23,6 +23,17 @@ const APPS: [(App, &str, &str); 3] = [
     (App::Astro, "astro", "astro.config."),
 ];
 
+/// If a file with this name starts an app whose pages are judged.
+pub(crate) fn starts_app(name: &str) -> bool {
+    APPS.iter().any(|(_, _, config)| name.starts_with(config))
+}
+
+/// If the text of a `package.json` names one of these apps, or another one with screens.
+pub(crate) fn names_app(text: &str) -> bool {
+    let quoted = |name: &str| text.contains(&format!("\"{name}\""));
+    quoted("react-dom") || quoted("vue") || APPS.iter().any(|(_, needs, _)| quoted(needs))
+}
+
 /// The app that holds a file, with its folder.
 fn app_of<'p>(tree: &Tree<'_>, path: &'p str) -> Option<(App, &'p str)> {
     folders_of(path).into_iter().find_map(|folder| {
@@ -246,6 +257,12 @@ pub(crate) fn templates(folders: &[String], files: &[(String, Option<String>)]) 
         let Some(read) = text.as_deref().and_then(|text| parts::read(file, text)) else {
             continue;
         };
+        // The document around all pages is no frame of a page. An Astro template holds both.
+        if parts::ending(file) != "astro"
+            && text.as_deref().is_some_and(|text| text.contains("<html"))
+        {
+            continue;
+        }
         // The folders from the library folder down to the file.
         let from = folders.iter().find_map(|folder| {
             let inner = file.strip_prefix(folder.as_str())?.strip_prefix('/')?;
