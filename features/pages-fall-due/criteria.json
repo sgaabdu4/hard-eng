@@ -57,6 +57,15 @@
         "file": "tests/design_pages.rs",
         "test": "an_app_with_no_shared_parts_gets_a_next_step_that_does_not_block"
       }
+    },
+    {
+      "id": "blank-start",
+      "text": "A new start page that is blank until its script runs is refused, and an old one is counted.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_pages.rs",
+        "test": "a_start_page_that_is_blank_until_its_script_runs_is_new_and_an_old_one_is_not"
+      }
     }
   ]
 }
