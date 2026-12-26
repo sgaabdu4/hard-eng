@@ -99,12 +99,15 @@ impl Store {
             .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
     }
 
-    /// The compiled form of a tool's own scripts, beside the results. Another version starts with an empty folder and removes the one from before.
+    /// The compiled form of a tool's own scripts, beside the results. The folder of another version goes, also when a
+    /// late write of an earlier run has made this one again.
     pub(crate) fn compiled(&self, tool: &str, version: &str) -> PathBuf {
         let versions = self.dir.with_file_name("compiled-tools").join(tool);
         let folder = versions.join(version);
-        if !folder.exists() {
-            let _ = fs::remove_dir_all(versions);
+        for other in fs::read_dir(versions).into_iter().flatten().flatten() {
+            if other.file_name() != version {
+                let _ = fs::remove_dir_all(other.path());
+            }
         }
         folder
     }

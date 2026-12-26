@@ -185,10 +185,19 @@ fn a_kept_compiled_tool_does_not_grow_and_a_damaged_one_hides_no_finding() -> Fi
     assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
 
     let before = versions.join("0.0.1");
-    fs::rename(&kept, &before)?;
-    project.edit(&[("src/b.tsx", &format!("{GOOD}// last\n"))])?;
-    assert!(started(&project.check()?));
-    assert!(kept.exists() && !before.exists());
+    for is_late in [false, true] {
+        fs::create_dir_all(&kept)?;
+        fs::rename(&kept, &before)?;
+        if is_late {
+            fs::create_dir_all(&kept)?;
+        }
+        project.edit(&[("src/b.tsx", &format!("{GOOD}// late {is_late}\n"))])?;
+        assert!(started(&project.check()?));
+        assert!(
+            !before.exists(),
+            "the older version stays, late write: {is_late}"
+        );
+    }
     Ok(())
 }
 
