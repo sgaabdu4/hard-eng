@@ -1,8 +1,10 @@
 //! A drag on a page, tried in a real browser.
 mod browser_file;
 mod screen_app;
+mod screen_pages;
 mod screen_time;
 
+use screen_pages::compared_at;
 use screen_time::*;
 
 /// A list of nine rows. `lift` runs when a row is taken, and `drop` when it is let go over another one.
