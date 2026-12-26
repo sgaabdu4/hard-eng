@@ -20,7 +20,7 @@ mkdir -p <project>/.claude/skills
 ln -s ../../.agents/skills/trello-coordinator <project>/.claude/skills/trello-coordinator
 ```
 
-Then add `trello.json` (see [commands](references/commands.md#trellojson)), commit both and push them to the base branch. `check` refuses to run while the copy in the main checkout is older than the copy on the base branch. To update, copy the files again and commit them. Start a run with "Run the trello-coordinator skill."
+Then add `trello.json` (see [commands](references/commands.md#trellojson)), commit both and push them to the base branch. `check` refuses to run while the copy in the main checkout is older than the copy on the base branch. To update, copy the files again and commit them. That replaces them, so put the lines of your project into `.agents/trello-coordinator.md`: each run reads that file first, and no update touches it. Start a run with "Run the trello-coordinator skill."
 
 ## Tests
 

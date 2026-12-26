@@ -60,6 +60,14 @@ class Text(Case):
         planted.write_text("See [gone](gone.md#part) and [a page](https://example.invalid/x.md).")
         self.assertEqual(broken_links(planted), ["gone.md"])
 
+    def test_the_own_lines_of_a_project_have_a_file_that_no_update_replaces(self):
+        """#1385: an update copies the whole folder, so a line in it is lost."""
+        own = ".agents/trello-coordinator.md"
+        self.assertIn(own, sections(SKILL.read_text())["Read"])
+        update = (ADD_ON / "README.md").read_text().split("To update, ")[1].split("## ")[0]
+        self.assertIn(own, update)
+        self.assertFalse(own.startswith(".agents/skills/trello-coordinator/"))
+
     def test_the_commands_reference_names_every_command_and_flag(self):
         documented = {}
         for cell in first_cells(sections(reference("commands"))["Commands"]):
