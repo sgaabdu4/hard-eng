@@ -1,15 +1,14 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.5
+## New in 0.1.6
 
-- **Long Python test files are fast again:** 0.1.4 needed half a minute for a test file with 5,000 calls. Its answers were right.
-- **Files that Git keeps in another form,** as each picture of Git LFS: a changed one no longer stops the secret check. 0.1.4 said each time that the file changed while it was read.
-- **Look back:** after a push the program can say which slip came back in several threads, so that it becomes a check. `hard-eng learn` lists what repeated in the last 30 days. No model reads along, and the counts hold no word of a thread.
-- **Flutter rules:** only the files that a change can touch are judged. The rules of `riverpod_lint` run again.
-- **Pages:** a switch in the header that moves the page is named. A page check with steps opens fewer pages, so it ends sooner.
-- **Clearer texts:** a refused push names the way to save unfinished work, and a `check` that a variable of Git stopped says that the end of the turn still checks.
+- **Projects on GitLab:** `install` writes the pipeline, a merge does not run the checks a second time, and `hard-eng branch-rules --gitlab` reads the rules of the branch. A change that takes the pipeline out, or lets it leave out a job, is a finding.
+- **One round instead of three:** `check` names wrong settings, left out files and type errors together. A push names each answer that the merge still needs, also when it is refused for another reason.
+- **Colours that do not exist:** a Tailwind class with a colour that the theme does not define draws nothing, and is named now.
+- **Fewer looks at pages:** a change of test files, test settings or notes alone asks for no look.
+- **Tests:** `verify` says when too few lines run although a test fails, so you repair the test first.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.5/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.6/text/pages/update.md).
 
 ## What it does
 
@@ -48,7 +47,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.5-linux-x64.gz` and `hard-eng-0.1.5-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.6-linux-x64.gz` and `hard-eng-0.1.6-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
