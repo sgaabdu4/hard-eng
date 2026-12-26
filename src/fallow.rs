@@ -1,4 +1,5 @@
 pub(crate) mod aged;
+mod listed;
 mod needed;
 pub(crate) mod started;
 
@@ -863,6 +864,7 @@ pub(crate) fn marked(
         .collect();
     drop_read_members(root, &read, &mut places)?;
     needed::drop_needed(root, &mut places);
+    listed::drop_listed_by_deno(root, &mut places);
     places.extend(hiding(root, &read, &unread)?);
     Ok(Ok((places, unbuilt)))
 }

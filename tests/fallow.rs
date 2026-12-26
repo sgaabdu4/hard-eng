@@ -522,3 +522,67 @@ fn a_function_at_a_limit_passes_and_one_over_it_is_named() -> Fine {
     assert_eq!(over.len(), 2, "{over:?}");
     Ok(())
 }
+
+#[test]
+fn a_package_that_the_settings_of_deno_name_is_listed_for_the_code_of_deno_alone() -> Fine {
+    let uses = |names: &[&str]| {
+        let lines = names.iter().enumerate();
+        let imports: String = lines
+            .clone()
+            .map(|(n, name)| format!("import p{n} from \"{name}\";\n"))
+            .collect();
+        let used: String = lines
+            .map(|(n, _)| format!("console.log(p{n});\n"))
+            .collect();
+        imports + &used
+    };
+    let one = uses(&["zod", "deep/part", "npm:direct@1.0.0", "nowhere"]);
+    let own = uses(&["pointed", "zod"]);
+    let part = uses(&["shared-lib", "part-lib"]);
+    let mapped = uses(&["scoped-only", "zod"]);
+    let web = uses(&["zod"]);
+    let project = Project::new(&[
+        (
+            "supabase/functions/deno.json",
+            r#"{ "imports": { "zod": "npm:zod@4.0.0", "deep/": "npm:/deep@1.0.0/" } }"#,
+        ),
+        ("supabase/functions/one/index.ts", &one),
+        (
+            "supabase/functions/own/deno.jsonc",
+            "{ // the map stands beside it\n \"importMap\": \"./map.json\" }",
+        ),
+        (
+            "supabase/functions/own/map.json",
+            r#"{ "imports": { "pointed": "npm:pointed@1.0.0" } }"#,
+        ),
+        ("supabase/functions/own/index.ts", &own),
+        (
+            "jobs/deno.json",
+            r#"{ "workspace": ["./part"], "imports": { "shared-lib": "npm:shared-lib@1.0.0" } }"#,
+        ),
+        (
+            "jobs/part/deno.json",
+            r#"{ "imports": { "part-lib": "npm:part-lib@1.0.0" } }"#,
+        ),
+        ("jobs/part/main.ts", &part),
+        (
+            "other/supabase/functions/import_map.json",
+            r#"{ "scopes": { "./two/": { "scoped-only": "npm:scoped-only@1.0.0" } } }"#,
+        ),
+        ("other/supabase/functions/two/index.ts", &mapped),
+        ("packages/shared/src/web.ts", &web),
+    ])?;
+    let rule = "fallow/unlisted-dependency";
+    let named = project.named()?;
+    let unlisted: Vec<_> = named.into_iter().filter(|place| place.2 == rule).collect();
+    assert_eq!(
+        unlisted,
+        [
+            place("other/supabase/functions/two/index.ts", Some(2), rule),
+            place("packages/shared/src/web.ts", Some(1), rule),
+            place("supabase/functions/one/index.ts", Some(4), rule),
+            place("supabase/functions/own/index.ts", Some(2), rule),
+        ]
+    );
+    Ok(())
+}
