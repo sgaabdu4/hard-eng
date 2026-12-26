@@ -222,6 +222,7 @@ void walk(String text) {
   }
 }
 final all = List.generate(3, (at) => RegExp('c+').hasMatch('$at'));
+final typed = all.map<bool>((one) => RegExp('d+').hasMatch('$one'));
 ";
     let python = "import re
 
@@ -238,6 +239,8 @@ def walk(text):
     pairs += map(int, re.findall(\"f+\", text))
     pairs += [part.strip() for part in re.findall(\"g+\", text)]
     pairs += names.apply(lambda one: re.sub(\"h+\", \"\", one))
+    pairs += sorted(names, key=lambda one: re.sub(\"i+\", \"\", one))
+    pairs += map((lambda one: re.sub(\"j+\", \"\", one)), names)
     return [re.sub(\"d+\", \"\", name) for name in names]
 ";
     let rust = "use regex::Regex;
@@ -256,6 +259,7 @@ pub fn one(text: &str) -> bool {
     let wanted = [
         regex_at("app/lib/loops.dart", 4),
         regex_at("app/lib/loops.dart", 7),
+        regex_at("app/lib/loops.dart", 8),
         regex_at("native/src/loops.rs", 3),
         regex_at("packages/shared/src/loops.mjs", 2),
         regex_at("packages/shared/src/loops.mjs", 5),
@@ -265,6 +269,8 @@ pub fn one(text: &str) -> bool {
         regex_at("tools/loops.py", 12),
         regex_at("tools/loops.py", 15),
         regex_at("tools/loops.py", 16),
+        regex_at("tools/loops.py", 17),
+        regex_at("tools/loops.py", 18),
     ];
     assert_own(&repo, &wanted, false)
 }
@@ -689,6 +695,14 @@ fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is
             &[1],
         ),
         (
+            "expect(save).toHaveBeenCalledWith({ id: 1, createdAt: new Date() });\n",
+            &[1],
+        ),
+        (
+            "let row;\nrow = { id: 1, createdAt: new Date() };\nexpect(got).toEqual(row);\n",
+            &[2],
+        ),
+        (
             "expect({ text: \"a\", createdAt: new Date().toISOString() }).toEqual(got);\n",
             &[1],
         ),
@@ -774,6 +788,10 @@ fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is
         (
             "show(Note(text: 'a', createdAt: DateTime.now().toIso8601String()));\n",
             &[],
+        ),
+        (
+            "expect(got, [Note(text: 'a', createdAt: DateTime.now())]);\n",
+            &[1],
         ),
         (
             "show(Note(text: 'a', createdAt: DateTime.now().subtract(day)));\n",
