@@ -534,10 +534,7 @@ impl Push<'_> {
                 return Ok(None);
             }
         }
-        Ok(Some(format!(
-            "no plan yet: the change is big, because {why}. A merge needs a criteria file. Next step: {}",
-            plan_owed::NEXT
-        )))
+        Ok(Some(plan_owed::not_yet(&why)))
     }
 
     fn too_long(

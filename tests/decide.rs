@@ -3547,6 +3547,38 @@ fn the_check_of_a_request_on_the_host_refuses_a_big_change_with_no_plan()
     Ok(())
 }
 
+/// The host refuses it only after a push, so the check of a person tells it while the change is still open.
+#[test]
+fn a_check_by_hand_tells_a_big_change_with_no_plan_before_its_commit() -> Result<(), Box<dyn Error>>
+{
+    let repo = ready("decide-plan-by-hand")?;
+    let told = || -> Result<Vec<String>, Box<dyn Error>> {
+        let out = program()?
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(&repo.records)
+            .current_dir(&repo.root)
+            .output()?;
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        Ok(said.lines().map(str::to_owned).collect())
+    };
+    let is_plan = |line: &&String| line.starts_with("no plan yet: the change is big, because ");
+    write_all(&repo, &[("notes.toml", &"a = 1\n".repeat(30))])?;
+    let head = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let lines = told()?;
+    let line = lines.iter().find(is_plan).ok_or("nothing told")?;
+    assert!(line.contains("notes.toml"), "{line}");
+    assert!(
+        !lines.last().is_some_and(|line| is_plan(&line)),
+        "{lines:?}"
+    );
+    assert_eq!(git(&repo.root, &["rev-parse", "HEAD"])?, head);
+    let plan = json!({ "schema_version": 1, "outcome": "a", "criteria": [] });
+    write_all(&repo, &[("features/a/criteria.json", &plan.to_string())])?;
+    assert!(!told()?.iter().any(|line| is_plan(&line)));
+    Ok(())
+}
+
 #[test]
 fn a_run_of_the_host_proves_the_regression_rows_of_a_request_itself() -> Result<(), Box<dyn Error>>
 {

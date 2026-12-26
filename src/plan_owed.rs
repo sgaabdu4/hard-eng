@@ -24,30 +24,48 @@ pub(crate) fn told(why: &str, next: &str) -> String {
     )
 }
 
+/// The words for a change that can still get its plan.
+pub(crate) fn not_yet(why: &str) -> String {
+    format!(
+        "no plan yet: the change is big, because {why}. A merge needs a criteria file. Next step: {NEXT}"
+    )
+}
+
 /// Adds the refusal to a run of the host for a request that is not merged, also when it already failed. The merge
-/// button of the host asks only its own runs, so `decide` alone does not stop it.
+/// button of the host asks only its own runs, so `decide` alone does not stop it. A run by hand only tells it.
 pub(crate) fn with_refusal(
     mut summary: Summary,
     root: &Path,
     base: &str,
 ) -> Result<Summary, CheckError> {
-    if origin::judges_request(&origin::current()?)
-        && let Some(line) = refused_on_host(root, base)?
+    let writer = origin::current()?;
+    if origin::judges_request(&writer) {
+        let head = git::resolve(root, "HEAD")?;
+        if let Some(why) = missing_since(root, base, &head)? {
+            summary.passed = false;
+            let line = format!("plan-missing: {}", told(&why, NEXT));
+            summary.lines.insert(0, line);
+        }
+    } else if !origin::in_ci(&writer, std::env::var_os("CI"))
+        && let Ok(head) = git::resolve(root, "HEAD")
     {
-        summary.passed = false;
-        summary.lines.insert(0, line);
+        let files = git::TreeHasher::new(root).hash()?;
+        let open = git::unnamed_commit(root, &files, Some(&head))?;
+        if let Some(why) = missing_since(root, base, &open)? {
+            // The last line says how the run ended.
+            let end = summary.lines.len().saturating_sub(1);
+            summary.lines.insert(end, not_yet(&why));
+        }
     }
     Ok(summary)
 }
 
-fn refused_on_host(root: &Path, base: &str) -> Result<Option<String>, CheckError> {
-    let head = git::resolve(root, "HEAD")?;
-    let Ok(start) = git::merge_base(root, base, &head) else {
+fn missing_since(root: &Path, base: &str, head: &str) -> Result<Option<String>, CheckError> {
+    let Ok(start) = git::merge_base(root, base, head) else {
         return Ok(None);
     };
-    let edits = git::edits_between(root, &start, &head)?;
-    let why = missing(root, (&start, &head), edits)?;
-    Ok(why.map(|why| format!("plan-missing: {}", told(&why, NEXT))))
+    let edits = git::edits_between(root, &start, head)?;
+    missing(root, (&start, head), edits)
 }
 
 /// What makes the change from `start` to `head` need a plan that it does not have, or none.
