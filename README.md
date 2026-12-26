@@ -8,7 +8,7 @@
 
 ```mermaid
 flowchart LR
-  Y(["You say<br>what you want"]) --> A["An agent<br>writes the code"] --> H{{"<b>Hard Eng</b><br>checks it"}}
+  Y(["You say<br>what you want"]) --> A["An agent<br>writes<br>the code"] --> H{{"<b>Hard Eng</b><br>checks it"}}
   H -- "wrong: what, where,<br>and the next step" --> A
   H -- "every check passed" --> M(["Merged"]) ~~~ room["room for buttons"]
   classDef room fill:none,stroke:none,color:transparent
@@ -192,12 +192,12 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 ```mermaid
 flowchart LR
   subgraph L["Your machine"]
-    K["Agent client"] -- "hooks" --> E["<b>hard-eng</b><br>one Rust program"]
-    E --> T["Its own tools,<br>fixed by checksum"]
-    E <--> S[("Proofs, by the<br>content of the files")]
+    K["Agent client"] -- "hooks" --> E["<b>hard-eng</b><br>one Rust<br>program"]
+    E --> T["Its own<br>tools, fixed<br>by checksum"]
+    E <--> S[("Proofs, by<br>the content<br>of the files")]
   end
   subgraph H["GitHub"]
-    W["check and verify<br>again"] --> Q[("Proofs of<br>GitHub's own run")]
+    W["check and<br>verify again"] --> Q[("Proofs of<br>GitHub's<br>own run")]
   end
   L -- push --> W
   Q --> D{{"decide,<br>then merge"}} ~~~ room["buttons"]

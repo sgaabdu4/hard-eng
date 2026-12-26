@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Small faults that a reading of the whole source found are gone, each with a test.",
-  "scope": "The named places only. No check is added or taken away.",
+  "scope": "The named places only. One check of the text of a request is added, none is taken away.",
   "undo": "Revert the commit of this request.",
   "criteria": [
     { "id": "no-flag-as-value", "text": "A flag is never taken as the value of the flag before it.",
@@ -19,6 +19,8 @@
     { "id": "linked-lock", "text": "A link to a lock file of the project is judged as that lock, and any other link stays refused.",
       "proof": { "kind": "test", "file": "tests/supply_languages/mod.rs", "test": "a_link_to_a_lock_of_the_project_is_judged_as_that_lock_and_any_other_link_is_refused" } },
     { "id": "python-row-on-host", "text": "A run on the host proves a regression row of a Python test with the packages of the project.",
-      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_run_of_the_host_proves_a_python_regression_row_with_the_packages_of_the_project" } }
+      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_run_of_the_host_proves_a_python_regression_row_with_the_packages_of_the_project" } },
+    { "id": "whole-flowchart-text", "text": "A request whose flowchart GitHub can show with cut text is refused.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_flowchart_whose_labels_github_can_cut_off_is_a_fault_until_its_lines_are_short" } }
   ]
 }
