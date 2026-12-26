@@ -430,6 +430,11 @@ fn run_job_command<T>(
             if allow_records {
                 eprintln!("{NOT_CHECKED}");
             }
+            if command == "check" && message.contains(crate::git::BY_VARIABLE) {
+                eprintln!(
+                    "The sandbox of an agent can set such a variable. Where the hooks are installed, the check at the end of a turn starts by itself outside of it, so the work does not stay unchecked."
+                );
+            }
             ExitCode::FAILURE
         }
     }

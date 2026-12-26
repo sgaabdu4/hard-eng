@@ -90,13 +90,16 @@ const OF_THE_PERSON: [&str; 8] = [
     "url",
 ];
 
+/// What each refusal of such a variable says.
+pub(crate) const BY_VARIABLE: &str = "a setting in a variable of Git can change its answers";
+
 fn refuse_command_scope() -> Result<(), GitError> {
     let given: BTreeMap<OsString, OsString> = std::env::vars_os()
         .filter(|(name, _)| name.as_encoded_bytes().starts_with(b"GIT_CONFIG_"))
         .collect();
     command_scope_fault(&given).map_or(Ok(()), |fault| {
         Err(GitError(format!(
-            "{fault}, and a setting in a variable of Git can change its answers, so the program takes only the name of the person and the sign-in from there. Next step: unset it, and put the setting into a settings file (git config --global <name> <value>). To trust a folder: git config --global --add safe.directory <folder>."
+            "{fault}, and {BY_VARIABLE}, so the program takes only the name of the person and the sign-in from there. Next step: unset it, and put the setting into a settings file (git config --global <name> <value>). To trust a folder: git config --global --add safe.directory <folder>."
         )))
     })
 }

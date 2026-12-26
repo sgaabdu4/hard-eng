@@ -807,6 +807,30 @@ fn verify_stops_on_a_changed_input() -> Fine {
 }
 
 #[test]
+fn a_check_that_a_sandbox_stops_names_the_one_at_the_end_of_the_turn() -> Fine {
+    let repo = ws::repo("owed-sandbox", false)?;
+    let told = "the check at the end of a turn starts by itself";
+    for (host, key, is_told) in [
+        ("check", "safe.directory", true),
+        ("verify", "safe.directory", false),
+        ("check", "user.name", false),
+    ] {
+        let out = ws::program()?
+            .args([host, "--base", "absent"])
+            .current_dir(&repo.root)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", key)
+            .env("GIT_CONFIG_VALUE_0", "x")
+            .output()?;
+        let text = ws::text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{text}");
+        assert!(text.contains("Nothing was checked, "), "{text}");
+        assert_eq!(text.contains(told), is_told, "{host} {key}: {text}");
+    }
+    Ok(())
+}
+
+#[test]
 fn usage_and_preparation_errors_end_without_a_pass() -> Fine {
     let repo = ws::repo("owed-error", false)?;
     for host in ["check", "verify"] {
