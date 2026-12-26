@@ -15,6 +15,7 @@ use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 struct Active {
@@ -166,14 +167,90 @@ impl Hashing {
         active().pending.is_some()
     }
 
-    pub(crate) fn output(mut command: Command) -> io::Result<Output> {
+    pub(crate) fn output(command: Command) -> io::Result<Output> {
+        Self::output_in(command, &Mutex::default())
+    }
+
+    fn output_in(mut command: Command, turn: &Mutex<Turn>) -> io::Result<Output> {
         command
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let meter = super::within::meter(&command);
-        Tool::spawn(command)?.wait_within(&meter)
+        let mut now = turn.lock().unwrap_or_else(|e| e.into_inner());
+        if now.is_stopped {
+            return Err(interrupted());
+        }
+        let tool = Tool::spawn(command)?;
+        now.group = Some(tool.group);
+        drop(now);
+        tool.wait_within(&meter)
+    }
+}
+
+/// Programs that run one after the other while this process does other work. A stop signal waits until they have ended.
+pub(crate) struct Beside {
+    thread: Option<JoinHandle<io::Result<Vec<Output>>>>,
+    running: Arc<Mutex<Turn>>,
+    _until_ended: Hashing,
+}
+
+/// The program whose turn it is. No other one starts after a stop.
+#[derive(Default)]
+struct Turn {
+    group: Option<i32>,
+    is_stopped: bool,
+}
+
+impl Beside {
+    pub(crate) fn start(commands: Vec<Command>) -> io::Result<Self> {
+        let _until_ended = Hashing::begin()?;
+        let running = Arc::<Mutex<Turn>>::default();
+        let turns = Arc::clone(&running);
+        // On Linux a program ends with the thread that started it, so one thread starts and awaits them.
+        let each = move || {
+            commands
+                .into_iter()
+                .map(|command| Hashing::output_in(command, &turns))
+                .collect()
+        };
+        Ok(Self {
+            thread: Some(std::thread::Builder::new().spawn(each)?),
+            running,
+            _until_ended,
+        })
+    }
+
+    pub(crate) fn wait(mut self) -> io::Result<Vec<Output>> {
+        match self.thread.take().map(JoinHandle::join) {
+            Some(Ok(outputs)) => outputs,
+            _ => Err(io::Error::other("the wait for a program failed")),
+        }
+    }
+}
+
+/// Nobody reads the rest any more, so the program gets the signal and the time to clean up of a stopped run.
+impl Drop for Beside {
+    fn drop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        let mut turn = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        turn.is_stopped = true;
+        if let Some(group) = turn.group {
+            stop_group(group);
+        }
+        drop(turn);
+        let _ = thread.join();
+    }
+}
+
+fn stop_group(group: i32) {
+    if let Some(end @ None) = active().groups.get_mut(&group) {
+        let _ = killpg(Pid::from_raw(group), Signal::SIGTERM);
+        *end = Some(Instant::now() + GRACE);
+        let _ = std::thread::Builder::new().spawn(end_overdue);
     }
 }
 

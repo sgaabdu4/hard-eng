@@ -1377,6 +1377,58 @@ fn verify_of_a_package_compares_its_pages_too() -> Tested {
     Ok(())
 }
 
+/// A test that ends only after `server.ts` has started, and then does `after`.
+fn waits_for_the_app(project: &Project, after: &str) -> Result<String, Box<dyn Error>> {
+    Ok(format!(
+        r#"import {{ expect, test }} from "bun:test";
+import {{ existsSync, writeFileSync }} from "node:fs";
+test("the app runs beside this test", async () => {{
+  const end = Date.now() + 60_000;
+  while (!existsSync({mark:?}) && Date.now() < end) await Bun.sleep(20);
+  expect(existsSync({mark:?})).toBe(true);
+  {after}
+}}, 90_000);
+"#,
+        mark = hard_eng::git::path_text(&project.mark())?
+    ))
+}
+
+#[test]
+fn the_pages_are_compared_while_the_tests_run() -> Tested {
+    let project = Project::plain("sa-by")?;
+    fs::create_dir(project.root.join("node_modules"))?;
+    let base = project.commit(&[(".gitignore", "node_modules\n"), ("hard-eng.json", ENTRY)])?;
+    let test = waits_for_the_app(&project, "")?;
+    project.commit(&[
+        ("beside.test.ts", &test),
+        ("style.css", ".box { width: 102px }\n"),
+    ])?;
+    // No test loads the start file, which is no part of this question.
+    let done = project.verify(&base, "a")?;
+    done.says(1, &[], &["2 passed here, 1 failed: test-rules"]);
+    Ok(())
+}
+
+/// The answer of the pages would count for nothing, so nobody waits for it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_run_that_is_refused_stops_the_apps_and_leaves_nothing() -> Tested {
+    let project = Project::plain("sa-ref")?;
+    fs::create_dir(project.root.join("node_modules"))?;
+    let base = project.commit(&[(".gitignore", "node_modules\n"), ("hard-eng.json", ENTRY)])?;
+    let test = waits_for_the_app(&project, "writeFileSync(\"README.md\", \"other\\n\");")?;
+    project.commit(&[
+        ("beside.test.ts", &test),
+        ("style.css", ".box { width: 900px }\n"),
+    ])?;
+    let refused = project.verify(&base, "a")?;
+    refused.says(1, &[], &["README.md"]);
+    assert!(!refused.err.contains("too wide"), "{}", refused.err);
+    let mark = hard_eng::git::path_text(&project.mark())?.to_owned();
+    assert_eq!(running_with(&mark)?, Vec::<PathBuf>::new());
+    Ok(())
+}
+
 /// The start file makes each page, and the project can lie below the top of the repository.
 #[test]
 fn a_changed_start_file_and_a_change_outside_the_project_folder_are_measured() -> Tested {

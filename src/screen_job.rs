@@ -1,6 +1,6 @@
 //! The job `screens`: a page that a change can alter does not pass before both apps were compared in a browser.
 
-use crate::booking::Hashing;
+use crate::booking::Beside;
 use crate::check::escaped_output;
 use crate::git::TreeHasher;
 use crate::jobs;
@@ -46,6 +46,21 @@ impl Entry {
     fn starts(&self) -> [Vec<&str>; 2] {
         [self.before.as_ref().unwrap_or(&self.now), &self.now].map(ScreenApp::starts)
     }
+}
+
+/// What is known before the tests, and the `screen` runs that work beside them.
+pub(crate) enum Begun {
+    /// Nothing starts, because an app has no entry.
+    Unnamed,
+    Stored(Vec<u8>),
+    /// Both apps start from commits, so an edited working tree waits for its commit.
+    NotCommitted,
+    Running {
+        head: String,
+        /// Where the store keeps a pass.
+        under: Option<String>,
+        runs: Beside,
+    },
 }
 
 /// What the job adds to the answer of `verify`.
@@ -222,10 +237,24 @@ impl<'a> Look<'a> {
         }))
     }
 
-    /// Runs the check when it is due, writes its record and tells the ledger. A refused result counts for nothing, so then no browser starts.
+    /// Starts the apps and their browsers. They use commits in folders of their own, so the tests can run at the same time.
+    pub(crate) fn begin(&self, due: &Due) -> Result<Begun, CheckError> {
+        due.begin(self.loaded, self.tree, self.store.as_ref())
+    }
+
+    /// The check that is due and has begun.
+    pub(crate) fn begun(&self) -> Result<Option<(Due, Begun)>, CheckError> {
+        let Some(due) = self.due()? else {
+            return Ok(None);
+        };
+        let begun = self.begin(&due)?;
+        Ok(Some((due, begun)))
+    }
+
+    /// Waits for the check when it is due, writes its record and tells the ledger. A refused result counts for nothing, so then the runs stop.
     pub(crate) fn settle(
         &self,
-        due: Option<Due>,
+        due: Option<(Due, Begun)>,
         stamp: &Stamp<'_>,
         ledger: &mut RunLedger,
         is_refused: bool,
@@ -244,10 +273,10 @@ impl<'a> Look<'a> {
                 let _ = store.save_report(&key, &bytes);
             }
         }
-        let Some(due) = due else {
+        let Some((due, begun)) = due else {
             return Ok(told);
         };
-        let Some((job, is_stored)) = due.run(loaded, stamp, self.store.as_ref())? else {
+        let Some((job, is_stored)) = due.end(begun, stamp, self.store.as_ref())? else {
             let base = git::shell_word(Path::new(&loaded.asked_base));
             let step = format!("hard-eng verify --base {base} after a commit of every change");
             ledger.owes(jobs::SCREENS, Why::NotCommitted, step);
@@ -448,10 +477,40 @@ impl Due {
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 
-    /// The result, and whether it comes from the store. None: both apps start from commits, so an edited working tree waits for its commit.
-    fn run(
+    fn begin(
         &self,
         loaded: &Loaded,
+        tree: &str,
+        store: Option<&Store>,
+    ) -> Result<Begun, CheckError> {
+        // The run after the entry is there starts all apps, so none starts now.
+        if !self.unnamed.is_empty() {
+            return Ok(Begun::Unnamed);
+        }
+        let under = self.stored_under(&loaded.root);
+        if let Some((store, under)) = store.zip(under.as_ref())
+            && let Lookup::Report(bytes) = store.lookup(under)
+        {
+            return Ok(Begun::Stored(bytes));
+        }
+        let head = git::resolve(&loaded.root, "HEAD")?;
+        if git::tree_of(&loaded.root, &head)? != tree {
+            return Ok(Begun::NotCommitted);
+        }
+        let program = std::env::current_exe().map_err(io)?;
+        let commands = self
+            .entries
+            .iter()
+            .map(|Entry { now, before }| started(&program, loaded, now, before.as_ref()))
+            .collect();
+        let runs = Beside::start(commands).map_err(io)?;
+        Ok(Begun::Running { head, under, runs })
+    }
+
+    /// The result, and whether it comes from the store. None: the change waits for its commit.
+    fn end(
+        &self,
+        begun: Begun,
         stamp: &Stamp<'_>,
         store: Option<&Store>,
     ) -> Result<Option<(Job, bool)>, CheckError> {
@@ -463,48 +522,40 @@ impl Due {
             evidence: evidence.clone(),
             inputs: self.key.clone(),
         };
-        // The run after the entry is there starts all apps, so none starts now.
-        if !self.unnamed.is_empty() {
-            let places: Vec<Location> = self
-                .unnamed
-                .iter()
-                .map(|(path, what)| Location {
-                    file: path.clone(),
-                    line: None,
-                    rule: None,
-                    message: Some(what.clone()),
-                })
-                .collect();
-            let lines = self.unnamed.iter();
-            let lines: String = lines
-                .map(|(path, what)| format!("{path} {what}\n"))
-                .collect();
-            fs::write(&evidence, lines).map_err(io)?;
-            let found = Outcome::Findings {
-                count: places.len(),
-                locations: places,
-            };
-            return Ok(Some((job(found), false)));
-        }
-        let kept = store.zip(self.stored_under(&loaded.root));
-        if let Some((store, under)) = &kept
-            && let Lookup::Report(bytes) = store.lookup(under)
-        {
-            fs::write(&evidence, &bytes).map_err(io)?;
-            return Ok(Some((job(Outcome::Pass), true)));
-        }
-        let head = git::resolve(&loaded.root, "HEAD")?;
-        if git::tree_of(&loaded.root, &head)? != stamp.tree {
-            return Ok(None);
-        }
+        let (head, under, runs) = match begun {
+            Begun::Unnamed => {
+                let places: Vec<Location> = self
+                    .unnamed
+                    .iter()
+                    .map(|(path, what)| Location {
+                        file: path.clone(),
+                        line: None,
+                        rule: None,
+                        message: Some(what.clone()),
+                    })
+                    .collect();
+                let lines = self.unnamed.iter();
+                let lines: String = lines
+                    .map(|(path, what)| format!("{path} {what}\n"))
+                    .collect();
+                fs::write(&evidence, lines).map_err(io)?;
+                let found = Outcome::Findings {
+                    count: places.len(),
+                    locations: places,
+                };
+                return Ok(Some((job(found), false)));
+            }
+            Begun::Stored(bytes) => {
+                fs::write(&evidence, &bytes).map_err(io)?;
+                return Ok(Some((job(Outcome::Pass), true)));
+            }
+            Begun::NotCommitted => return Ok(None),
+            Begun::Running { head, under, runs } => (head, under, runs),
+        };
         let of_head = format!("the head commit {head} ");
-        // A stop signal waits until both apps and the browsers of `screen` have ended.
-        let _until_ended = Hashing::begin().map_err(io)?;
-        let program = std::env::current_exe().map_err(io)?;
+        let outputs = runs.wait().map_err(io)?;
         let (mut text, mut places, mut stops) = (String::new(), Vec::new(), Vec::new());
-        for Entry { now: entry, before } in &self.entries {
-            let command = started(&program, loaded, entry, before.as_ref());
-            let out = Hashing::output(command).map_err(io)?;
+        for (Entry { now: entry, .. }, out) in self.entries.iter().zip(&outputs) {
             let said = [&out.stdout, &out.stderr].map(|part| escaped_output(part));
             let [told, wrong] = &said;
             text.push_str(&format!("app {}\n{told}{wrong}", entry.app));
@@ -551,7 +602,9 @@ impl Due {
         };
         // A yes counts on its branch and until a later no, and neither is in the key.
         let has_yes = text.lines().any(|line| line.starts_with(LEFT_OUT));
-        if let (Some((store, under)), Outcome::Pass, false) = (&kept, &outcome, has_yes) {
+        if let (Some((store, under)), Outcome::Pass, false) =
+            (store.zip(under.as_ref()), &outcome, has_yes)
+        {
             store.save_report(under, text.as_bytes())?;
         }
         Ok(Some((job(outcome), false)))
