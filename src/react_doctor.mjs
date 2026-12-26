@@ -5,7 +5,8 @@ const [bun, , cli, ...args] = process.argv;
 const report = args[args.indexOf("--json-out") + 1];
 process.argv = [bun, cli, ...args];
 // Named only now, because this file stands in another folder in each run and would be kept each time.
-if (process.env.HARD_ENG_KEPT_MODULES) process.env.NODE_COMPILE_CACHE = process.env.HARD_ENG_KEPT_MODULES;
+if (process.env.HARD_ENG_KEPT_MODULES)
+  process.env.NODE_COMPILE_CACHE = process.env.HARD_ENG_KEPT_MODULES;
 const isWritten = () => {
   try {
     return existsSync(report) && Boolean(JSON.parse(readFileSync(report, "utf8")));
