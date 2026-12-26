@@ -1409,6 +1409,33 @@ fn the_pages_are_compared_while_the_tests_run() -> Tested {
     Ok(())
 }
 
+/// Such an app can read a database that the tests empty and fill.
+#[test]
+fn an_app_that_is_not_closed_starts_after_the_tests() -> Tested {
+    let project = Project::plain("sa-open")?;
+    fs::create_dir(project.root.join("node_modules"))?;
+    let entry = ENTRY.replace(r#", "--closed""#, "");
+    let base = project.commit(&[(".gitignore", "node_modules\n"), ("hard-eng.json", &entry)])?;
+    let test = format!(
+        r#"import {{ expect, test }} from "bun:test";
+import {{ existsSync }} from "node:fs";
+test("no app runs yet", async () => {{
+  await Bun.sleep(3000);
+  expect(existsSync({:?})).toBe(false);
+}});
+"#,
+        hard_eng::git::path_text(&project.mark())?
+    );
+    project.commit(&[
+        ("beside.test.ts", &test),
+        ("style.css", ".box { width: 102px }\n"),
+    ])?;
+    let done = project.verify(&base, "a")?;
+    done.says(1, &[], &["2 passed here, 1 failed: test-rules"]);
+    assert!(project.started()?, "the pages were not compared");
+    Ok(())
+}
+
 /// The answer of the pages would count for nothing, so nobody waits for it.
 #[cfg(target_os = "linux")]
 #[test]
