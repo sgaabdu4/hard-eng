@@ -1382,7 +1382,10 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     fs::remove_file(project.root.join("package.json"))?;
     for (name, text) in [
         ("pubspec.yaml", "name: all\nworkspace:\n  - packages/ui\n"),
-        ("packages/ui/pubspec.yaml", FLUTTER_APP),
+        (
+            "packages/ui/pubspec.yaml",
+            &format!("{FLUTTER_APP}resolution: workspace\n"),
+        ),
         (".fvmrc", "{\"flutter\": \"3.47.9\"}\n"),
     ] {
         write(&project.root, name, text)?;
@@ -1410,7 +1413,10 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
         write(&project.root, name, text)?;
     }
     project.installed()?;
-    assert_eq!(run_of(&project, GET)?, "(cd -- . && flutter pub get)\n");
+    assert_eq!(
+        run_of(&project, GET)?,
+        "(cd -- . && flutter pub get)\n(cd -- test/ui && flutter pub get)\n"
+    );
     // A path from the root of the machine names no folder of the project.
     let outside = "name: all\ndependencies:\n  ui:\n    path: /test/ui\n";
     write(&project.root, "pubspec.yaml", outside)?;
@@ -1423,7 +1429,10 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     )?;
     write(&project.root, "test/ui/pubspec.yaml", "name: ui\n")?;
     project.installed()?;
-    assert_eq!(run_of(&project, GET)?, "(cd -- . && dart pub get)\n");
+    assert_eq!(
+        run_of(&project, GET)?,
+        "(cd -- . && dart pub get)\n(cd -- test/ui && dart pub get)\n"
+    );
     write(
         &project.root,
         "pubspec.lock",
@@ -1432,7 +1441,37 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     project.installed()?;
     assert_eq!(
         run_of(&project, GET)?,
-        "(cd -- . && flutter pub get --enforce-lockfile)\n"
+        "(cd -- . && flutter pub get --enforce-lockfile)\n(cd -- test/ui && dart pub get)\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dart_package_below_an_app_gets_its_own_packages() -> Tested {
+    let project = Project::new("pin-below")?;
+    fs::remove_file(project.root.join("package.json"))?;
+    for (name, text) in [
+        (
+            "pubspec.yaml",
+            "name: app\nenvironment:\n  flutter: 3.47.9\n",
+        ),
+        ("example/pubspec.yaml", "name: shown\n"),
+        ("functions/one/pubspec.yaml", "name: one\n"),
+        ("functions/one/pubspec.lock", "packages: {}\n"),
+        ("functions/one/shared/pubspec.yaml", "name: shared\n"),
+        (
+            "packages/part/pubspec.yaml",
+            "name: part\nresolution: workspace\n",
+        ),
+        ("templates/new/pubspec.yaml", "name: {{name}}: x\n"),
+        ("test/fixtures/data/pubspec.yaml", "name: data\n"),
+    ] {
+        write(&project.root, name, text)?;
+    }
+    project.installed()?;
+    assert_eq!(
+        run_of(&project, GET)?,
+        "(cd -- . && flutter pub get)\n(cd -- functions/one && dart pub get --enforce-lockfile)\n(cd -- functions/one/shared && dart pub get)\n"
     );
     Ok(())
 }
