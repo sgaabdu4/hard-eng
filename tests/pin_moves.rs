@@ -747,6 +747,96 @@ fn each_dart_package_gets_its_own_packages_on_the_base_commit() -> Fine {
     Ok(())
 }
 
+/// A `dart` whose `pub get` ends as the words in the lock file say.
+const STRICT_PUB: &str = r#"#!/bin/sh
+[ $1 = pub ] || { echo '{"version":1,"diagnostics":[]}'; exit; }
+echo "${PWD##*/} $*" >>"$LOG"
+case "$*" in
+  *--enforce-lockfile*)
+    if grep -q moved pubspec.lock; then echo 'The bytes of foo are other ones than pubspec.lock names.' >&2; exit 65; fi
+    if grep -q unreachable pubspec.lock; then echo 'Got socket error trying to find package foo.' >&2; exit 69; fi
+    if grep -q old pubspec.lock; then
+      printf 'Unable to satisfy `pubspec.yaml` using `pubspec.lock`.\n\nTo update `pubspec.lock` run `dart pub get` without\n`--enforce-lockfile`.\n' >&2
+      exit 65
+    fi;;
+  *) grep -q unknown pubspec.yaml && { echo 'Because top depends on unknown, version solving failed.' >&2; exit 1; }
+    echo 'packages: {}' >pubspec.lock;;
+esac
+mkdir -p .dart_tool
+echo '{}' >.dart_tool/package_config.json
+"#;
+
+fn world_with_a_lock(
+    name: &str,
+    spec: &str,
+    held: &str,
+) -> Result<(World, PathBuf), Box<dyn Error>> {
+    let files = [
+        ("pubspec.yaml", spec),
+        ("pubspec.lock", held),
+        ("packages/foo/pubspec.yaml", "name: foo\n"),
+        (".gitignore", ".dart_tool/\n"),
+    ];
+    let mut world = World::new(name, &files)?;
+    let sdk = world.root.with_file_name("sdk");
+    let log = world.root.with_file_name("log");
+    fs::create_dir_all(sdk.join("bin"))?;
+    fs::write(sdk.join("version"), "3.14.2")?;
+    let dart = sdk.join("bin/dart");
+    fs::write(
+        &dart,
+        STRICT_PUB.replace("$LOG", hard_eng::git::path_text(&log)?),
+    )?;
+    fs::set_permissions(&dart, fs::Permissions::from_mode(0o755))?;
+    let path = hard_eng::git::path_text(&sdk.join("bin"))?.to_owned();
+    world.env = vec![("PATH".into(), format!("{path}:/usr/bin:/bin"))];
+    world.put(LOCK, &newer()?)?;
+    Ok((world, log))
+}
+
+#[test]
+fn a_lock_file_that_does_not_fit_on_the_base_commit_stops_no_request() -> Fine {
+    let (world, log) = world_with_a_lock("pin-old-lock", "name: top\n", "old\n")?;
+    let said = world.pin(&[])?;
+    said.shows(&["hard-eng pin: the pubspec.lock of the base commit in the folder . does not fit its pubspec.yaml, so that commit is judged with the packages that pubspec.yaml allows today"]);
+    assert!(!said.text.contains("cannot be resolved"), "{}", said.text);
+    assert!(
+        !said.text.contains("the files of the commit changed"),
+        "{}",
+        said.text
+    );
+    assert_eq!(
+        fs::read_to_string(log)?,
+        "tree pub get --enforce-lockfile\ntree pub get --no-example\nfoo pub get\n"
+    );
+    // The folder of the person gets no packages and no other lock file. The second package has none, also on the base.
+    assert!(!world.root.join("packages/foo/pubspec.lock").exists());
+    assert_eq!(
+        fs::read_to_string(world.root.join("pubspec.lock"))?,
+        "old\n"
+    );
+    assert!(!world.root.join(".dart_tool").exists());
+    Ok(())
+}
+
+#[test]
+fn another_fault_of_the_packages_of_the_base_commit_still_stops() -> Fine {
+    for (name, spec, held, starts) in [
+        ("pin-moved", "name: top\n", "moved\n", 1),
+        ("pin-unreachable", "name: top\n", "unreachable\n", 1),
+        ("pin-unknown", "name: top # unknown\n", "old\n", 2),
+    ] {
+        let (world, log) = world_with_a_lock(name, spec, held)?;
+        let said = world.pin(&[])?;
+        said.ends(2);
+        let why = "cannot be resolved in the folder .";
+        assert!(said.text.contains(why), "{name}: {}", said.text);
+        assert!(!said.text.contains("does not fit"), "{}", said.text);
+        assert_eq!(fs::read_to_string(log)?.lines().count(), starts, "{name}");
+    }
+    Ok(())
+}
+
 /// A new checkout has neither what a code generator writes nor the Python packages, and Git holds none of them.
 #[test]
 fn the_base_commit_is_judged_with_the_generated_files_and_the_python_packages_of_now() -> Fine {
