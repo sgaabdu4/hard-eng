@@ -295,6 +295,7 @@ impl Subject<'_> {
             jobs::DART_COVERED,
             jobs::PY_TEST,
             jobs::PY_COVERED,
+            jobs::DATABASE_CALLS,
         ]
         .into_iter()
         .filter(|job| owed.contains(&format!("{job} (")) && is_passed(job) != Some(true))

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "A change that asks a database the same question twice in one request, or asks for the rows of a list one by one, is stopped by `verify` with the two places and the way out.",
+  "scope": "JavaScript, TypeScript and Dart code without Flutter that has tests and talks to a database through a type of its own. The new job `database-calls` counts the calls while the tests that reach the change run. Waste that the code before the change also shows is left alone. When the tests do not pass with the counting, `verify` says that nothing was judged.",
+  "undo": "Revert the commits of this branch. No stored result has a new form.",
+  "criteria": [
+    { "id": "waste-is-stopped", "text": "A repeated question and a loop of single calls are both named, each with its two places.",
+      "proof": { "kind": "test", "file": "tests/db_calls.rs", "test": "a_change_that_asks_the_same_twice_or_row_by_row_is_stopped" } },
+    { "id": "good-code-passes", "text": "Old waste, a read after a write and a read that is named as a fresh one are not stopped.",
+      "proof": { "kind": "test", "file": "tests/db_calls.rs", "test": "a_new_answer_an_old_waste_and_a_fresh_read_on_purpose_are_no_waste" } },
+    { "id": "no-guess", "text": "A run whose tests fail judges nothing and says so.",
+      "proof": { "kind": "test", "file": "tests/db_calls.rs", "test": "a_run_with_a_failed_test_judges_nothing_and_says_so" } },
+    { "id": "dart-in-a-copy", "text": "Dart code is counted in a copy, and no file of the project changes.",
+      "proof": { "kind": "test", "file": "tests/dart_jobs.rs", "test": "dart_code_is_counted_in_a_copy_and_the_project_stays_as_it_is" } }
+  ]
+}
