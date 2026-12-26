@@ -416,6 +416,24 @@ fn the_document_around_all_pages_is_no_frame_of_a_page() -> Fine {
 }
 
 #[test]
+fn a_card_in_the_folder_of_the_templates_is_no_frame_of_a_page() -> Fine {
+    let card =
+        "export function SurfaceCard({ children }) {\n  return <section>{children}</section>;\n}\n";
+    let mut files = base_files();
+    files.push(("packages/shared/src/ui/templates/surface-card.tsx", card));
+    let repo = based("design-card", &folders(), &files)?;
+    let sale = page("sale");
+    let own = FRAMED
+        .replace("PageFrame", "SurfaceCard")
+        .replace("page-frame", "surface-card");
+    put(&repo, &sale, &own)?;
+    let ran = check(&repo)?;
+    let wanted = [format!("{sale} page-template")];
+    assert_eq!(ran.found(), wanted, "{}", ran.said);
+    Ok(())
+}
+
+#[test]
 fn an_error_boundary_around_all_pages_is_no_frame_of_a_page() -> Fine {
     let boundary = "import { ErrorStep } from \"./error-step\";\nexport class PageGuard extends Component {\n  render() {\n    return this.state.bad ? <ErrorStep /> : this.props.children;\n  }\n}\n";
     let error = "export function ErrorStep() {\n  return <main>It broke</main>;\n}\n";
