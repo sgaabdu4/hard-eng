@@ -553,6 +553,7 @@ fn a_coloured_block_on_the_line_of_its_card_is_new() -> Fine {
     );
     let panes = "<div style='margin:16px;display:flex;width:400px;height:200px;border:1px solid #777'><aside style='width:120px;padding:16px;background:#dde'>Menu</aside><section style='padding:16px'>Order 7</section></div>";
     let bar = "<div style='margin:16px;width:400px;border:1px solid #777'><p style='padding:16px'>Order 7</p><div style='width:160px;height:16px;background:#246'></div><p style='padding:16px'>40 %</p></div>";
+    let tag = card("width:max-content;border-radius:0 0 8px 0");
     let callout = card("").replacen("border:1px solid #777", "border-left:4px solid #777", 1);
     judge(
         "is a coloured block on the line of its card",
@@ -561,6 +562,7 @@ fn a_coloured_block_on_the_line_of_its_card_is_new() -> Fine {
             ("/inset", &inset),
             ("/band", &band),
             ("/ribbon", &ribbon),
+            ("/tag", &tag),
             ("/ruled", &ruled),
             ("/panes", panes),
             ("/bar", bar),
@@ -584,6 +586,10 @@ fn a_fixed_bar_that_its_parent_carries_away_is_new() -> Fine {
     let plain = barred("", "");
     let own = barred("", "transform:translateZ(0)");
     let layer = "<p style='padding:16px'>Orders</p><div style='position:fixed;left:16px;bottom:16px;width:300px;height:120px;transform:translateZ(0);background:#fff;border:1px solid #777'><div style='position:fixed;left:16px;top:16px'>Saved</div></div>";
+    let menu = format!(
+        "<header style='position:sticky;top:0;height:64px;padding:16px;background:#fff;backdrop-filter:blur(8px)'>Shop<nav style='position:fixed;left:0;right:0;top:64px;height:56px;padding:16px;background:#fff'>Orders</nav></header><div style='padding-top:80px'>{}</div>",
+        lines(40)
+    );
     let whole = "<div style='height:100vh;transform:translateZ(0)'><div style='position:fixed;left:0;top:0;width:100%;height:56px;padding:16px'>Orders</div></div>";
     judge(
         words,
@@ -592,6 +598,7 @@ fn a_fixed_bar_that_its_parent_carries_away_is_new() -> Fine {
             ("/plain", &plain),
             ("/own", &own),
             ("/layer", layer),
+            ("/menu", &menu),
             ("/whole", whole),
         ],
     )
