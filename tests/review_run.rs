@@ -3227,6 +3227,86 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
 }
 
 #[test]
+fn an_open_point_of_a_part_is_named_when_later_commits_cut_the_parts_in_another_way() -> Tested {
+    for (name, file, is_gone) in [
+        ("repaired", "src/small.ts", false),
+        ("grown", "src/small2.ts", false),
+        ("gone", "src/small.ts", true),
+    ] {
+        let lab = large(&format!("review-parts-later-{name}"))?;
+        for part in &parts(&lab.review(&[])?)? {
+            lab.reply_on_part(part, NONE)?.is(0, "clean");
+        }
+        lab.commit("src/small.ts", "wrong\n")?;
+        let found = parts(&lab.review(&[])?)?;
+        let [part] = &found[..] else {
+            return Err("not one part".into());
+        };
+        lab.reply_on_part(part, &must_fix("src/small.ts"))?
+            .is(1, "repair");
+        let folder = hard_eng::git::path_text(&part.folder)?;
+        if is_gone {
+            lab.git(&["-C", folder, "switch", "-q", "--detach"])?;
+            lab.git(&["branch", "-q", "-D", "work-part-3"])?;
+        }
+        lab.commit(file, "right\n")?;
+        let open = "The review of the branch work-part-3 has an open must-fix point.";
+        let said = lab.review(&[])?;
+        said.refuses(open);
+        for later in &parts(&said)? {
+            lab.reply_on_part(later, NONE)?.is(0, "clean");
+        }
+        let said = lab.review(&[])?;
+        said.refuses(open);
+        assert!(parts(&said)?.is_empty(), "{said:?}");
+        assert!(said.err.contains(&format!("review --base {}`", part.base)));
+        if is_gone {
+            let (_, make) = said
+                .err
+                .split_once("again with `git branch ")
+                .ok_or("no command")?;
+            let (words, _) = make.split_once('`').ok_or("no end")?;
+            lab.git(&[&["branch"], &words.split(' ').collect::<Vec<_>>()[..]].concat())?;
+            lab.git(&["-C", folder, "switch", "-q", "work-part-3"])?;
+        }
+        if name == "grown" {
+            write(&part.folder, "src/small.ts", "right\n")?;
+            lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+            lab.git(&["cherry-pick", "work-part-3"])?;
+        } else {
+            lab.git(&["-C", folder, "cherry-pick", "work"])?;
+        }
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+        for later in &parts(&lab.review(&[])?).unwrap_or_default() {
+            lab.reply_on_part(later, NONE)?.is(0, "clean");
+        }
+        lab.review(&[])?.is(0, "clean");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_branch_with_an_open_point_of_its_own_gets_a_brief_when_all_parts_are_read() -> Tested {
+    let lab = Lab::new("review-parts-own-open")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    for file in ["one", "two", "three"] {
+        lab.commit(&format!("src/{file}/a.ts"), &code(file, 250))?;
+    }
+    for _ in 0..4 {
+        let said = lab.review(&[])?;
+        if said.code == Some(0) {
+            assert!(said.out.contains("in this form"), "{said:?}");
+            lab.follow_with(&said, NONE)?.is(0, "clean");
+            return Ok(());
+        }
+        for part in &parts(&said)? {
+            lab.reply_on_part(part, NONE)?.is(0, "clean");
+        }
+    }
+    Err("the review of the branch does not end".into())
+}
+
+#[test]
 fn the_rounds_of_a_part_do_not_go_on_under_the_name_of_its_branch() -> Tested {
     let lab = large("review-parts-names")?;
     let found = parts(&lab.review(&[])?)?;
