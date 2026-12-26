@@ -4272,7 +4272,8 @@ fn base_workflow() -> Value {
             "id": "cache",
             "with": {
                 "path": CACHED,
-                "key": format!("{kind}-${{{{ runner.os }}}}-${{{{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}}}")
+                "key": format!("{kind}-${{{{ runner.os }}}}-${{{{ hashFiles('rust-toolchain.toml') }}}}-${{{{ hashFiles('Cargo.lock', 'Cargo.toml') }}}}"),
+                "restore-keys": format!("{kind}-${{{{ runner.os }}}}-${{{{ hashFiles('rust-toolchain.toml') }}}}-")
             }
         })
     };
@@ -4325,7 +4326,7 @@ fn base_workflow() -> Value {
                         "continue-on-error": true,
                         "env": {
                             "BEFORE": "${{ github.event.before }}",
-                            "CACHES": "lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }} tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}",
+                            "CACHES": "lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }} tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}",
                             "GH_TOKEN": "${{ github.token }}"
                         },
                         "run": "./proved.sh >> \"$GITHUB_OUTPUT\""
@@ -4384,7 +4385,8 @@ fn base_workflow() -> Value {
                         "id": "cache",
                         "with": {
                             "path": "~/.cargo/registry\n/home/runner/target\n",
-                            "key": "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}"
+                            "key": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}",
+                            "restore-keys": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-"
                         }
                     },
                     {
@@ -4433,7 +4435,8 @@ fn base_workflow() -> Value {
                         "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
                         "with": {
                             "path": "~/.cargo/registry\n/home/runner/target\n",
-                            "key": "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}"
+                            "key": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}",
+                            "restore-keys": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-"
                         }
                     },
                     {
@@ -5134,7 +5137,8 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_
                     "timeout-minutes": 1,
                     "with": {
                         "path": CACHED,
-                        "key": "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}"
+                        "key": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}",
+                        "restore-keys": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-"
                     }
                 },
                 {

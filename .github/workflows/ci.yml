@@ -49,7 +49,7 @@ jobs:
         continue-on-error: true
         env:
           BEFORE: ${{ github.event.before }}
-          CACHES: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }} tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          CACHES: lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }} tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
           GH_TOKEN: ${{ github.token }}
         run: ./proved.sh >> "$GITHUB_OUTPUT"
 
@@ -71,7 +71,8 @@ jobs:
           path: |
             ~/.cargo/registry
             /home/runner/target
-          key: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Format, lints and switch-offs
         run: ./gate.sh lint
       - name: Tests inside the program
@@ -113,7 +114,8 @@ jobs:
           path: |
             ~/.cargo/registry
             /home/runner/target
-          key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build the programs that the test parts start
         run: |
           ./gate.sh build "$RUNNER_TEMP/programs"
@@ -149,7 +151,8 @@ jobs:
           path: |
             ~/.cargo/registry
             /home/runner/target
-          key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build the program
         run: cargo build --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -338,7 +341,8 @@ jobs:
           path: |
             ~/.cargo/registry
             /home/runner/target
-          key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Install the pinned tools
         timeout-minutes: 4
         run: cargo run --locked -- tools install bun
@@ -409,7 +413,8 @@ jobs:
           path: |
             ~/.cargo/registry
             /home/runner/target
-          key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          key: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.local/share/hard-eng/secret-rules
