@@ -190,6 +190,34 @@ fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     }
 }
 
+/// The lines that do something. Files can start in the same way, and two functions can take the same parameters, with nothing that one place could own.
+pub(super) fn working_lines(text: &str) -> BTreeSet<u32> {
+    fn add(node: &Node<'_>, lines: &mut BTreeSet<u32>) {
+        let kind = node.kind();
+        let is_text =
+            kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
+        if is_text || kind == "comment" || kind == "decorator" || kind.contains("import") {
+            return;
+        }
+        if ["function_definition", "class_definition"].contains(&kind.as_ref()) {
+            if let Some(body) = node.field("body") {
+                add(&body, lines);
+            }
+            return;
+        }
+        if node.is_leaf() {
+            let line = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
+            lines.extend(line(node.start_pos().line())..=line(node.end_pos().line()));
+        }
+        for child in node.children() {
+            add(&child, lines);
+        }
+    }
+    let mut lines = BTreeSet::new();
+    add(&AstGrep::new(text, SupportLang::Python).root(), &mut lines);
+    lines
+}
+
 fn arms(top: &Node<'_>, lines: &BTreeMap<u32, u32>) -> BTreeMap<u32, Arm> {
     let first = |one: &Node<'_>| u32::try_from(one.start_pos().line() + 1).unwrap_or(u32::MAX);
     let last = |one: &Node<'_>| u32::try_from(one.end_pos().line() + 1).unwrap_or(u32::MAX);

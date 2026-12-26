@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 const COPIES: &str = "jscpd";
+/// Two tests can say the same, as in the other languages.
+const TESTS: &str =
+    "**/test/**,**/tests/**,**/tests.py,**/conftest.py,**/test_*.py,**/*_test.py,**/*.test.py";
+/// Fewer equal lines that do something are no copy.
+const LEAST: usize = 5;
 const UNUSED: &str = "vulture";
 /// `py-lint` names it.
 const LINTED: &str = "unused-import";
@@ -388,6 +393,8 @@ fn copies(
             "--no-gitignore",
             "--max-lines=1000000",
             "--max-size=100mb",
+            "--ignore",
+            TESTS,
         ]))
         .arg("--output")
         .arg(&place);
@@ -409,11 +416,22 @@ fn copies(
             )));
         }
     };
-    let found = read.duplicates.into_iter().map(|one| Copy {
-        sides: [one.first_file, one.second_file],
-        lines: one.lines,
-    });
-    Ok(Ok(found.collect()))
+    let mut working = BTreeMap::new();
+    let mut found = Vec::new();
+    for one in read.duplicates {
+        let side = &one.first_file;
+        if !working.contains_key(&side.name) {
+            let text = fs::read_to_string(project.root().join(&side.name)).map_err(io)?;
+            working.insert(side.name.clone(), python_code::working_lines(&text));
+        }
+        if working[&side.name].range(side.start..=side.end).count() >= LEAST {
+            found.push(Copy {
+                sides: [one.first_file, one.second_file],
+                lines: one.lines,
+            });
+        }
+    }
+    Ok(Ok(found))
 }
 
 fn imports(
