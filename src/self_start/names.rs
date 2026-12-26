@@ -39,6 +39,8 @@ struct Import {
     file: String,
     /// Its name there. `None`: the name stands for the whole file.
     name: Option<String>,
+    /// The name stands for the one object that the file gives, whose keys can have other names there.
+    is_object: bool,
 }
 
 /// The names of one file.
@@ -46,6 +48,8 @@ pub(super) struct Names<'a> {
     path: &'a str,
     /// The files whose names this one hands on as its own.
     handed: Vec<String>,
+    /// The keys of its objects that do not stand for the name of the same letters.
+    keys: BTreeSet<String>,
     /// Its text holds the address of a row.
     pub(super) holds_address: bool,
     bound: BTreeMap<String, Vec<Binding<'a>>>,
@@ -60,6 +64,8 @@ fn scope_of(node: &Node<'_>) -> Option<Range<usize>> {
         .map(|above| above.range())
 }
 
+/// In place of a file: what the machine gives, such as the variables of the environment.
+const SETTINGS: &str = ":settings";
 const ENDINGS: [&str; 9] = [
     ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".py",
 ];
@@ -74,6 +80,7 @@ impl<'a> Names<'a> {
         Names {
             path,
             handed: Vec::new(),
+            keys: BTreeSet::new(),
             holds_address: false,
             bound: BTreeMap::new(),
             at: None,
@@ -98,6 +105,9 @@ impl<'a> Names<'a> {
 
     /// The file that the text of an import in this file means. Empty for a package, whose code is not read.
     fn target(&self, text: &str) -> String {
+        if matches!(text, "process" | "node:process") {
+            return SETTINGS.to_owned();
+        }
         if text.starts_with('.') {
             let path = walked(folder_of(self.path), text).unwrap_or_default();
             return format!("/{}", without_ending(&path));
@@ -113,6 +123,7 @@ impl<'a> Names<'a> {
         let name = text.trim_start_matches('.');
         let path = name.replace('.', "/");
         match text.len() - name.len() {
+            0 if text == "os" => SETTINGS.to_owned(),
             0 => path,
             dots => self.target(&format!("./{}{path}", "../".repeat(dots - 1))),
         }
@@ -122,6 +133,10 @@ impl<'a> Names<'a> {
         let import = Import {
             file: file.to_owned(),
             name: there.map(|it| it.text().into_owned()),
+            is_object: self.at.as_ref().is_some_and(|at| {
+                let is_all = |it: Node<'_>| it.kind() == "namespace_import";
+                !at.kind().starts_with("import") || at.dfs().all(|it| !is_all(it))
+            }),
         };
         self.push(name.text(), None, None, Some(import));
     }
@@ -236,6 +251,11 @@ impl<'n, 'a> Seen<'n, 'a> {
             (None, _) => name.to_owned(),
         };
         let found = self.file(&import.file, &there, left);
+        let is_other = |rest: &&str| {
+            let mut files = self.all.iter().filter(|names| names.is_file(&import.file));
+            import.is_object && files.any(|names| names.keys.contains(*rest))
+        };
+        let rest = rest.filter(|rest| !is_other(rest));
         match rest.filter(|_| found.is_empty() && import.name.is_none()) {
             Some(rest) => self.file(&import.file, rest, left),
             None => found,
@@ -306,7 +326,11 @@ impl<'n, 'a> Seen<'n, 'a> {
         let at = node.range().start;
         let owner = name.split('.').next().unwrap_or(&name);
         let owners = self.own.inner(owner, at);
-        owners.iter().any(|one| one.import.is_some()) && self.bindings(&name, at).is_empty()
+        let is_import = |one: &&Binding<'_>| {
+            let import = one.import.as_ref();
+            import.is_some_and(|it| it.file != SETTINGS)
+        };
+        owners.iter().any(is_import) && self.bindings(&name, at).is_empty()
     }
 
     pub(super) fn is_same_file(&self, other: &Seen<'_, '_>) -> bool {
@@ -454,6 +478,14 @@ fn bound<'a>(node: &Node<'a>, names: &mut Names<'a>) {
     let last = all.last().filter(|_| all.len() > 1);
     match node.kind().as_ref() {
         "variable_declarator" => declared(node, names),
+        "pair" => {
+            if let (Some(key), Some(value)) = (node.field("key"), node.field("value")) {
+                let name = literal(&key).unwrap_or_else(|| key.text().into_owned());
+                if value.text() != name {
+                    names.keys.insert(name);
+                }
+            }
+        }
         "import_statement" | "import_from_statement" => imported(node, names),
         // `export { LOG } from './ids.js'` and `export * from './ids.js'`
         "export_statement" => {

@@ -120,6 +120,29 @@ fn address(text: &str) -> Option<Ids> {
     None
 }
 
+/// Whether an address that is known in part goes to another service for sure.
+fn is_elsewhere(text: &str) -> bool {
+    let Some((_, rest)) = text.split_once("://") else {
+        return false;
+    };
+    let shown = rest.split(GAP).next().unwrap_or(rest);
+    let (host, path) = shown.split_once('/').unwrap_or((shown, ""));
+    if host.is_empty() || host.contains("appwrite") {
+        return false;
+    }
+    // The server of the project can have a host name of its own.
+    match path.strip_prefix("v1") {
+        Some(path) => {
+            let path = path.trim_start_matches('/');
+            !path.is_empty()
+                && !["tablesdb", "databases"]
+                    .iter()
+                    .any(|it| path.starts_with(it))
+        }
+        None => true,
+    }
+}
+
 pub(super) fn holds_address(text: &str) -> bool {
     let has = |all: [&str; 2]| all.iter().any(|one| text.contains(one));
     has(["/tablesdb/", "/databases/"]) && has(["/tables/", "/collections/"])
@@ -293,11 +316,12 @@ pub(super) fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> 
         is_lost: Cell::new(false),
         left: Cell::new(MOST),
     };
-    let address = address(&builder.text(&place(&arguments)?, *names, STEPS));
+    let text = builder.text(&place(&arguments)?, *names, STEPS);
+    let address = address(&text);
     // Without the address of a row in the code, the request most likely goes to another service.
     let is_guess = address.is_none();
     let can_be_row = builder.is_lost.get() && names.all.iter().any(|one| one.holds_address);
-    if is_guess && !can_be_row {
+    if is_guess && (!can_be_row || is_elsewhere(&text)) {
         return None;
     }
     Some(Write {
