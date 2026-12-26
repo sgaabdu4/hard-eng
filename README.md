@@ -607,6 +607,8 @@ The job `own-rules` also reads settings and CI files of the project. It starts n
 
 `plain-http-address` means that a settings file of an environment names a hosted address with `http://`. These files are `.env`, `.env.<name>`, `.env.example`, `*.env` and the files below a folder `environments`. The environment `local` is left out. So are addresses of this machine, of private and link-local ranges, names with no dot, names that end in `.local`, `.svc`, `.test`, `.localhost`, `.internal`, `.example` or `.invalid`, the example domains, and the addresses that name a document format.
 
+`same-list` means that a change writes a fixed list of 4 or more words, such as the states of an order, into a second file of one package. It reads the constants and types of TypeScript, JavaScript, Dart and Python: a list, a set, a union of texts, a `Literal`. Test files, files written by a tool and `__all__` are left out. A list that stood twice before, also one that grows in both places, is old. Two packages, or two languages, can hold the same list. A constant with one number or one text is not compared, because most equal ones are equal by chance.
+
 A part that the program cannot read or follow gives a line `own-rules:` that names it.
 
 ## A check of a whole project

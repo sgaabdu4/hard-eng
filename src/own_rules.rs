@@ -918,6 +918,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
         |file, line| fresh.has(file, line),
     ));
+    judged.add(crate::same_list::judge(
+        run.root,
+        run.base,
+        run.changes,
+        |file, line| fresh.has(file, line),
+    )?);
     let body = judged.body(texts.len());
     Ok((written(&run, &body)?, judged.notes()))
 }
