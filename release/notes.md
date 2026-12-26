@@ -17,7 +17,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Test helpers:** a test helper that is a link keeps the file that it leads to.
 - **Python projects:** packages lent to the check of an earlier commit are never written to through a link in `.gitignore`.
 
-**Do you have 0.1.0?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.1/README.md#a-new-version-of-the-program).
+**Do you have 0.1.0?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.1/README.md#a-new-version).
 
 ## What it does
 
@@ -53,8 +53,6 @@ The script compares the program with its checksum before it starts it. The [READ
 - It opens web pages only. It does not look at the screens of a phone app.
 - It does not check the licences of your packages. The older version could. A move names the commands that you can keep for that.
 - GitLab: the parts for it are there, but nobody has tried them on a real GitLab yet. They also do less than those for GitHub.
-
-All known limits are in [limits.md](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.1/limits.md).
 
 ## Files
 
