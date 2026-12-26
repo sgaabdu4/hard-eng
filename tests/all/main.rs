@@ -218,6 +218,8 @@ mod question_card;
 mod reached;
 #[path = "../react.rs"]
 mod react;
+#[path = "../readme.rs"]
+mod readme;
 #[path = "../record.rs"]
 mod record;
 #[path = "../recordings.rs"]
