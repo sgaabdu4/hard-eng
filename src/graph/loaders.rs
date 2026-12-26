@@ -3,25 +3,28 @@ use tree_sitter::Node;
 
 /// Whether this place of `require` or `createRequire` can load a file that no literal name shows.
 pub(super) fn hands_on_a_loader(source: &str, node: Node<'_>) -> bool {
-    let Some(parent) = node.parent() else {
-        return false;
-    };
     let text = source.get(node.byte_range());
     let name = match node.kind() {
         "identifier"
         | "property_identifier"
         | "shorthand_property_identifier"
         | "shorthand_property_identifier_pattern" => text,
-        "string" if matches!(parent.kind(), "subscript_expression" | "pair_pattern") => {
-            text.and_then(literal)
-        }
+        "string" => text.and_then(literal),
         _ => None,
     };
-    match name {
-        Some("createRequire") => !only_declares(node, parent),
-        Some("require") => !only_declares(node, parent) && !loads_nothing(source, node, parent),
-        _ => false,
+    let Some(name @ ("createRequire" | "require")) = name else {
+        return false;
+    };
+    // The way to the parent starts at the top of the file, so only a node with such a name asks for it.
+    let Some(parent) = node.parent() else {
+        return false;
+    };
+    if node.kind() == "string" && !matches!(parent.kind(), "subscript_expression" | "pair_pattern")
+    {
+        return false;
     }
+    !only_declares(node, parent)
+        && (name == "createRequire" || !loads_nothing(source, node, parent))
 }
 
 /// A call, which `script_spec` reads, and the uses that hand nothing on.
