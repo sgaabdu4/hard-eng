@@ -17,6 +17,7 @@ use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::schema_step;
 use crate::self_start;
 use crate::server_lists;
+use crate::style::{self, Design};
 use crate::ui_places::{Beyond, Places};
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
@@ -43,6 +44,7 @@ pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
     let is_known = DEPLOYS.contains(&rule)
         || environments::RULES.contains(&rule)
         || query_columns::RULES.contains(&rule)
+        || style::RULES.contains(&rule)
         || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
     is_known.then_some(NO_FILE)
 }
@@ -96,6 +98,9 @@ pub(crate) fn read_of(
             }
             if query_columns::RULES.contains(&rule.as_str()) {
                 return has(&query_columns::is_read);
+            }
+            if style::RULES.contains(&rule.as_str()) {
+                return has(&style::reads);
             }
             if environments::RULES.contains(&rule.as_str()) {
                 return has(&environments::is_read);
@@ -184,7 +189,7 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
     let Project { root, changes, .. } = *project;
     // A lost file of the pin is a finding too.
     ruled(root, changes).next().is_some()
-        || changes.iter().any(|change| pin_files::is_one(&change.path))
+        || pin_files::reads(root, changes)
         || changes
             .iter()
             .any(|change| !change.deleted && file_length::is_sized(root, &change.path))
@@ -576,6 +581,15 @@ impl Judged {
         files.insert(file.to_owned());
     }
 
+    /// A page whose style is not read, named like any other part that is not read.
+    fn crowded(&mut self, file: &str, line: u32) {
+        let why = style::CROWDED;
+        let place = json!({ "file": file, "first": line, "last": line, "why": why });
+        self.unread.push(place);
+        self.files
+            .push(format!("{file} not fully read (line {line}, {why})"));
+    }
+
     fn weigh(
         &mut self,
         groups: BTreeMap<Group, BTreeSet<u32>>,
@@ -791,11 +805,43 @@ fn read(
     Ok([texts, bases])
 }
 
+/// The colours and fonts of the project, read only when a file of the change can use them.
+fn design(run: &Run<'_>, texts: &Sources, judged: &mut Judged) -> Result<Design, CheckError> {
+    let place = run.root.join(style::DESIGN);
+    if !texts.keys().any(|path| style::reads(path)) {
+        return Ok(Design::default());
+    }
+    if !git::is_project_file(run.root, style::DESIGN) {
+        if fs::symlink_metadata(&place).is_ok() {
+            judged.skip(style::DESIGN, style::NO_FILE);
+        }
+        return Ok(Design::default());
+    }
+    let bytes = fs::read(&place).map_err(io)?;
+    let known = std::str::from_utf8(&bytes).ok().and_then(Design::of);
+    let Some(design) = known else {
+        judged.skip(style::DESIGN, style::MALFORMED);
+        return Ok(Design::default());
+    };
+    if design.has_unread_colour() {
+        judged.skip(style::DESIGN, style::NO_COLOUR);
+    }
+    if design.has_unread_font() {
+        judged.skip(style::DESIGN, style::NO_FONT);
+    }
+    Ok(design)
+}
+
+fn styled(texts: &Sources, design: &Design) -> impl Iterator<Item = Location> {
+    let found = move |(path, text): (&String, &String)| style::findings(path, text, design).0;
+    texts.iter().flat_map(found)
+}
+
 /// A line that only the format changed is not fresh, and the formatted base holds old findings.
 fn reformat(
     run: &Run<'_>,
     engine: &Engine,
-    screens: &Screens,
+    (screens, design): (&Screens, &Design),
     blamed: &BTreeSet<&str>,
     fresh: &mut Fresh,
 ) -> Result<BTreeMap<Group, BTreeSet<u32>>, CheckError> {
@@ -812,7 +858,9 @@ fn reformat(
         fresh.0.insert(file.clone(), lines);
         tidy.insert(file, sides.tidy.clone());
     }
-    Ok(grouped(scan(engine, screens, &tidy)?.found, &tidy))
+    let mut found = scan(engine, screens, &tidy)?.found;
+    found.extend(styled(&tidy, design));
+    Ok(grouped(found, &tidy))
 }
 
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
@@ -833,6 +881,14 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     schema_step::judge(run.root, run.base, run.changes, &mut judged)?;
     let Scanned { mut found, partial } = scan(&engine, &screens, &texts)?;
     crate::recordings::drop_open_uploads(run.root, run.tree, &mut found)?;
+    let design = design(&run, &texts, &mut judged)?;
+    for (path, text) in &texts {
+        let (places, crowded) = style::findings(path, text, &design);
+        found.extend(places);
+        if let Some(line) = crowded {
+            judged.crowded(path, line);
+        }
+    }
     let mut fresh = Fresh::of(run.added);
     let named: BTreeSet<&str> = found
         .iter()
@@ -872,7 +928,8 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         .collect();
     asked.extend(partial.keys().map(|file| from(file)));
     bases.retain(|path, text| asked.contains(path) && !outgrows(path, text));
-    let before = scan(&engine, &screens, &bases)?;
+    let mut before = scan(&engine, &screens, &bases)?;
+    before.found.extend(styled(&bases, &design));
     let held = grouped(before.found, &bases);
     let count = |held: &BTreeMap<Group, BTreeSet<u32>>, file: &str, rule: &str, text: &str| {
         let group = (from(file), rule.to_owned(), text.to_owned());
@@ -883,7 +940,13 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         count(&held, file, rule, text)
     });
     let blamed = trial.findings.iter().map(|(file, ..)| file.as_str());
-    let tidy_held = reformat(&run, &engine, &screens, &blamed.collect(), &mut fresh)?;
+    let tidy_held = reformat(
+        &run,
+        &engine,
+        (&screens, &design),
+        &blamed.collect(),
+        &mut fresh,
+    )?;
     judged.weigh(groups, &fresh, |file, rule, text| {
         count(&held, file, rule, text).max(count(&tidy_held, file, rule, text))
     });

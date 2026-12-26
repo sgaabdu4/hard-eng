@@ -1,5 +1,5 @@
 use crate::git::{self, GitError};
-use crate::tool_output;
+use crate::{rules, tool_output};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -9,6 +9,19 @@ pub(crate) struct ByTool {
     pub(crate) written: BTreeSet<String>,
     /// The base holds these files as work of a person, so a header or a name that the change gives them switches nothing off.
     pub(crate) claimed: BTreeSet<String>,
+}
+
+/// Declarations that a tool wrote are of the program that names them: their types are global, so in
+/// another one they hide its own.
+pub(crate) fn is_made_types(root: &Path, file: &str) -> bool {
+    let is_types = [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|ending| file.ends_with(ending));
+    let text = is_types
+        .then(|| git::read_project_file(root, file))
+        .flatten();
+    let text = text.and_then(|text| String::from_utf8(text).ok());
+    text.is_some_and(|text| rules::is_generated(file, &text))
 }
 
 impl ByTool {

@@ -1,0 +1,17 @@
+id: sentry-dsn-in-source
+language: dart
+rule:
+  kind: string_literal
+  regex: 'https?://[0-9a-f]{32}(?::[0-9a-f]{32})?@[\w.-]+(?::\d+)?/(?:[\w-]+/)*\d+'
+---
+bad:
+  - source: |-
+      const dsn = 'https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/2';
+      const dsn = 'https://0123456789abcdef0123456789abcdef@o1.ingest.sentry.io/2';
+    lines: [1, 2]
+good:
+  - |-
+    const dsn = 'https://o1.ingest.sentry.io/2';
+near:
+  - |-
+    const dsn = 'https://user@example.com/2';

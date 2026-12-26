@@ -3,7 +3,7 @@ language: Dart
 oncePerLine: true
 rule:
   kind: string_literal
-  regex: '(?i)\bjsonb\b|->>|#>>'
+  regex: '(?i)\bjsonb\b|->>|#>>|\bjsonb_path_(?:exists|match|query(?:_array|_first)?)\s*\(\s*[A-Za-z_][\w.]*\s*,'
 ---
 bad:
   - source: |-

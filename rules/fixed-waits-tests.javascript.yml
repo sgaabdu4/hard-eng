@@ -16,6 +16,29 @@ rule:
               has:
                 kind: arguments
                 has: {kind: number}
+            - any:
+                - pattern: Bun.sleep($MS)
+                - pattern: Bun.sleepSync($MS)
+              has:
+                kind: arguments
+                has: {kind: number}
+            - any:
+                - pattern: sleep($NAMED)
+                - pattern: Bun.sleep($NAMED)
+                - pattern: Bun.sleepSync($NAMED)
+              has:
+                kind: arguments
+                has: {kind: identifier}
+              not:
+                inside:
+                  stopBy: end
+                  any:
+                    - kind: while_statement
+                    - kind: do_statement
+                    - kind: for_statement
+                    - &poll
+                      kind: call_expression
+                      has: {field: function, regex: '(?:\.toPass|^expect\.poll|\bwaitFor|\bwaitUntil)$'}
             - pattern: setTimeout($MS)
               inside: {kind: await_expression}
             - any:
@@ -37,6 +60,9 @@ rule:
             - kind: do_statement
             - kind: for_statement
               regex: '\b(?:break|return)\b'
+            - *poll
+constants:
+  NAMED: {between: [0, 1000000000000]}
 when:
   WAIT: uiTest
 ---

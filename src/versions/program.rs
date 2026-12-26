@@ -124,7 +124,7 @@ fn late(copy: &Copy, version: &str, now: u64) -> Option<String> {
     });
     let (_, newest, since) = late.max_by(|one, other| one.0.cmp(&other.0))?;
     Some(format!(
-        " This project is on Hard Eng {}, and {} is out since {}. Next step: get `hard-eng.lock` of that release, and run `hard-eng pin move <that file> --into <new folder>`, which makes a commit for a request of its own.",
+        " This project is on Hard Eng {}, and {} is out since {}. Moving it is a request of its own, which the person or the main session decides: a helper, or a session that did not start the work, only reports this. Next step: tell the person. When the move is decided, get `hard-eng.lock` of that release, and run `hard-eng pin move <that file> --into <new folder>`, which makes a commit for that request.",
         one_line(version),
         one_line(newest),
         date(since / DAY)

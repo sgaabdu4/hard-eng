@@ -3,6 +3,7 @@ use crate::covered::project_path;
 use crate::{git, tsc};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -43,9 +44,14 @@ fn folder_of(file: &str) -> &str {
 
 /// The nearest package folder that holds the path.
 fn holder<'a>(dirs: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
+    let longest = dirs.iter().map(|dir| dir.len()).max().unwrap_or_default();
     let mut folder = path;
     loop {
-        if let Some(found) = dirs.get(folder) {
+        // A long text with many slashes would else be hashed once for each of them.
+        if let Some(found) = (folder.len() <= longest)
+            .then(|| dirs.get(folder))
+            .flatten()
+        {
             return Some(found);
         }
         if folder.is_empty() {
@@ -396,17 +402,30 @@ pub(crate) fn by_path(
         let ending = file.rsplit_once('.').map(|(_, ending)| ending);
         ending.is_some_and(|ending| NAMING.contains(&ending))
     };
+    let has_no_ending = |file: &str| !file.rsplit('/').next().unwrap_or(file).contains('.');
     let is_read = |file: &&String| {
         tsc::is_source(file)
             || tsc::is_settings(file)
             || file.ends_with("package.json")
+            || file.ends_with("bunfig.toml")
             || is_naming(file)
+            || has_no_ending(file)
     };
     let mut own: HashMap<String, Given> = HashMap::new();
     // A file that no package owns stands for itself, so a path through it still leads on.
     let mut edges: BTreeMap<Node, BTreeSet<Node>> = BTreeMap::new();
     for file in files.iter().filter(is_read) {
-        let Some(mut text) = settings.text(file) else {
+        // Of a file with no ending only a link is read: it leads to its target as an import does.
+        let text = if has_no_ending(file) {
+            None
+        } else {
+            settings.text(file)
+        };
+        let text = text.or_else(|| {
+            let target = fs::read_link(root.join(file)).ok()?;
+            Some(format!("\"{}\"", target.to_str()?))
+        });
+        let Some(mut text) = text else {
             continue;
         };
         let package = place(file);
@@ -488,7 +507,11 @@ enum Node {
 
 #[cfg(test)]
 mod tests {
-    use super::{parted, quoted, stem};
+    use super::{by_path, parted, quoted, stem};
+    use crate::work::{CheckError, TempFolder, io};
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::os::unix::fs::symlink;
 
     #[test]
     fn a_path_with_and_without_its_ending_is_one() {
@@ -504,5 +527,35 @@ mod tests {
         let path = found.map(|(end, _)| parted(text, end));
         assert_eq!(path.as_deref(), Some("../../two/src"));
         assert_eq!(parted("\"..\")", 3), "..");
+    }
+
+    #[test]
+    fn a_link_and_a_test_setup_file_lead_into_the_other_package() -> Result<(), CheckError> {
+        let place = TempFolder::create("hard-eng-by-path")?;
+        let root = place.path();
+        let packages: BTreeSet<String> = ["file", "folder", "setup", "other", "none"]
+            .map(|one| format!("p/{one}"))
+            .into();
+        for package in &packages {
+            fs::create_dir_all(root.join(package)).map_err(io)?;
+        }
+        fs::write(root.join("p/other/half.ts"), "").map_err(io)?;
+        symlink("../other/half.ts", root.join("p/file/half.ts")).map_err(io)?;
+        symlink("../other", root.join("p/folder/shared")).map_err(io)?;
+        symlink("../README.md", root.join("p/none/README")).map_err(io)?;
+        let preload = "[test]\npreload = [\"../other/half.ts\"]\n";
+        fs::write(root.join("p/setup/bunfig.toml"), preload).map_err(io)?;
+        let files = [
+            "p/file/half.ts",
+            "p/folder/shared",
+            "p/none/README",
+            "p/other/half.ts",
+            "p/setup/bunfig.toml",
+        ];
+        let (found, _) = by_path(root, &[&packages], &files.map(str::to_owned).into());
+        let from: Vec<&str> = found.iter().map(|(from, _)| from.as_str()).collect();
+        assert_eq!(from, ["p/file", "p/folder", "p/setup"], "{found:?}");
+        assert!(found.iter().all(|(_, to)| to == "p/other"), "{found:?}");
+        Ok(())
     }
 }

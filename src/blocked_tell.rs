@@ -103,7 +103,7 @@ pub(crate) fn cause_words(cause: &Cause) -> String {
     }
 }
 
-fn why(kind: Kind) -> &'static str {
+pub(crate) fn why(kind: Kind) -> &'static str {
     match kind {
         Kind::Quota => "has no quota left",
         Kind::SignIn => "is not signed in",

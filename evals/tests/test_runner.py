@@ -20,6 +20,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -1159,6 +1160,32 @@ class Verdict(unittest.TestCase):
         alone = report.render(open_only, records, ["old", "new"], 1, held_back=False, base="old", candidate="new")
         self.assertNotIn("held-back", alone)
         self.assertIn("1 run each", alone)
+
+    def test_a_fault_that_both_arms_avoid_is_named_as_no_effect_shown(self) -> None:
+        def shown(records: list[dict[str, Any]]) -> str:
+            return report.render(
+                self.TASKS[:2],
+                records,
+                ["old", "new"],
+                3,
+                held_back=False,
+                base="old",
+                candidate="new",
+            )
+
+        self.assertIn(
+            "No effect of new shown on 1 of 1 fault tasks, because old avoids the fault in each run too: f-one",
+            shown(self.records()),
+        )
+        for changed in (
+            {"f_one__old__2": {"grade": {"passed": False, "failures": ["x"]}}},
+            {"f_one__new__2": {"grade": {"passed": False, "failures": ["x"]}}},
+        ):
+            self.assertNotIn("No effect", shown(self.records(**changed)))
+        self.assertNotIn(
+            "No effect",
+            shown([one for one in self.records() if (one["task"], one["rep"]) != ("f-one", 3)]),
+        )
 
 
 class Places(unittest.TestCase):

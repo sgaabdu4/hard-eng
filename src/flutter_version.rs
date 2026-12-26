@@ -42,12 +42,8 @@ impl Stated {
     pub(crate) fn read(root: &Path) -> Result<Option<Self>, CheckError> {
         let top = git::repository(root)?;
         for dir in root.ancestors().take_while(|dir| dir.starts_with(&top)) {
-            for (name, version) in [
-                (".fvmrc", json_version as Reader),
-                (".fvm/fvm_config.json", json_version),
-                (".tool-versions", tool_version),
-                ("pubspec.yaml", manifest_version),
-            ] {
+            let manifest = ("pubspec.yaml", manifest_version as Reader);
+            for (name, version) in MANAGERS.into_iter().chain([manifest]) {
                 let path = dir.join(name);
                 let Some(text) = text(&path)? else {
                     continue;
@@ -68,6 +64,21 @@ impl Stated {
 }
 
 type Reader = fn(&str) -> Result<Option<String>, String>;
+
+/// The files of the version managers fvm, asdf and mise.
+const MANAGERS: [(&str, Reader); 3] = [
+    (".fvmrc", json_version),
+    (".fvm/fvm_config.json", json_version),
+    (".tool-versions", tool_version),
+];
+
+/// What each of these files names as the version of Flutter, as written. `Stated::read` refuses a broken one.
+pub(crate) fn managers_name(text: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
+    let named = MANAGERS
+        .into_iter()
+        .filter_map(|(name, version)| Some((name, version(&text(name)?).ok()??)));
+    named.collect()
+}
 
 fn place(path: &Path, top: &Path) -> String {
     git::shown(path.strip_prefix(top).unwrap_or(path))

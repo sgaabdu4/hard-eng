@@ -12,7 +12,10 @@ use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
 use crate::tools::sha256_hex;
 use crate::work::{CheckError, Summary, io};
-use crate::{cli, forms, hook, owed, plain, plan_owed, project, secrets, signed, stored_proof};
+use crate::{
+    cli, forms, hook, owed, pin, plain, plan_owed, project, secrets, signed, stored_proof,
+    version_only,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -373,7 +376,7 @@ struct Push<'a> {
     work: Option<Work>,
 }
 
-fn is_proto(branch: &str) -> bool {
+pub(crate) fn is_proto(branch: &str) -> bool {
     matches!(branch.split_once('/'), Some(("proto", _)))
 }
 
@@ -458,7 +461,7 @@ impl Push<'_> {
         }
         if branch.is_proto() {
             let words = "a proto branch, so only the secret scan of its added lines ran";
-            return self.scanned(branch, &base, &commit, words);
+            return self.scanned_alone(branch, &base, &commit, words);
         }
         if !base.is_empty_remote
             && let Some(refusal) = self.too_long(branch, &base, &commit)?
@@ -467,13 +470,20 @@ impl Push<'_> {
         }
         let edits = git::edits_between(&self.full, &base.id, &commit)?;
         if edits.is_empty() {
-            return self.scanned(branch, &base, &commit, "no file changed since the base");
+            return self.scanned_alone(branch, &base, &commit, "no file changed since the base");
         }
         if is_documents(&edits, &parts(&self.full, &commit, &edits)?) {
             let words = "only documents changed, so nothing is verified beyond the secret scan of the added lines";
-            return self.scanned(branch, &base, &commit, words);
+            return self.scanned_alone(branch, &base, &commit, words);
         }
         let mut told = self.stored(branch, &base, &commit)?;
+        // Told beside each answer. It stops nothing.
+        told.lines.extend(version_only::pushed_native_locks(
+            self.root,
+            &self.full,
+            (&base.id, &commit),
+            edits.iter().map(|edit| edit.path.as_str()),
+        ));
         // Another branch has no say: compared with one from before the move, all of this is a first version.
         match plan_owed::missing(&self.full, (&base.id, &commit), edits) {
             Ok(Some(why)) => told.lines.push(format!(
@@ -539,6 +549,45 @@ impl Push<'_> {
         ))))
     }
 
+    /// With no stored result, only the program that runs judges the commit, so it may not be an
+    /// older one than the commit pins.
+    fn scanned_alone(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+        words: &str,
+    ) -> Result<Summary, CheckError> {
+        let Some(pinned) = pin::later_than_this(&self.full, commit)? else {
+            return self.scanned(branch, base, commit, words);
+        };
+        Ok(branch.refused(&format!(
+            "{} pins {pinned}, and the program that runs here is not that one, so it is not judged here. Next step: {}",
+            short(commit),
+            self.step_to(branch, commit)?
+        )))
+    }
+
+    /// How a push of this commit is judged with its own files.
+    fn step_to(&self, branch: &Branch<'_>, commit: &str) -> Result<String, CheckError> {
+        if git::resolve(&self.full, "HEAD")? == commit {
+            let own = self.root.join(".he");
+            let own = shell_word(own.strip_prefix(".").unwrap_or(&own));
+            return Ok(format!("run `git stash push -- {own}`, {AGAIN}"));
+        }
+        if let Some((folder, _)) = git::branches_checked_out(&self.full, commit)?.first() {
+            return Ok(format!(
+                "run the same push in {}, which has this commit checked out.",
+                shell_word(folder)
+            ));
+        }
+        let back = match branch.update.local.strip_prefix("refs/heads/") {
+            Some(name) => format!("git switch {}", shell_word(Path::new(name))),
+            None => format!("git switch --detach {}", short(commit)),
+        };
+        Ok(format!("run `{back}`, {AGAIN}"))
+    }
+
     /// Judges by the secret scan alone, on the added lines of each pushed commit.
     fn scanned(
         &self,
@@ -593,7 +642,7 @@ impl Push<'_> {
                 )));
             }
         };
-        let (outcome, _, texts) = scanner.scan(&self.full, folder, (&pushed.added, &[]))?;
+        let (outcome, _, texts) = scanner.scan(&self.full, (folder, None), (&pushed.added, &[]))?;
         Ok(match outcome {
             Outcome::Pass => branch.passed(words),
             Outcome::Invalid(why) => branch.refused(&format!(
@@ -653,13 +702,10 @@ impl Push<'_> {
         commit: &str,
     ) -> Result<Summary, CheckError> {
         if git::resolve(&self.full, "HEAD")? != commit {
-            let back = match branch.update.local.strip_prefix("refs/heads/") {
-                Some(name) => format!("git switch {}", shell_word(Path::new(name))),
-                None => format!("git switch --detach {}", short(commit)),
-            };
             return Ok(branch.refused(&format!(
-                "{} is not the checked-out commit, so no stored result can be judged for it. Next step: run `{back}`, {AGAIN}",
-                short(commit)
+                "{} is not the checked-out commit, so no stored result can be judged for it. Next step: {}",
+                short(commit),
+                self.step_to(branch, commit)?
             )));
         }
         let tree = TreeHasher::new(&self.full).hash()?;

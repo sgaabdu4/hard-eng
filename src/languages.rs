@@ -100,6 +100,10 @@ impl Started {
         })))
     }
 
+    pub(crate) fn is_over(&self) -> bool {
+        self.0.as_ref().is_none_or(thread::JoinHandle::is_finished)
+    }
+
     pub(crate) fn ended(mut self) -> Result<Ended, CheckError> {
         let stopped = || CheckError("the jobs for other languages stopped".into());
         let thread = self.0.take().ok_or_else(stopped)?;

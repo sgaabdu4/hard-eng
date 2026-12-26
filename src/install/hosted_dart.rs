@@ -4,7 +4,7 @@ use super::pin::step;
 use super::{InstallError, failed};
 use crate::covered::project_path;
 use crate::dart_jobs::{self, SECTIONS, is_below, read_manifest};
-use crate::flutter_version::Stated;
+use crate::flutter_version::{self, Stated};
 use crate::git::{self, shell_word};
 use crate::graph;
 use crate::project::{self, Project, is_release};
@@ -114,7 +114,7 @@ pub(super) fn steps(
     if gets.is_empty() {
         return Ok(Ok(Steps::default()));
     }
-    let (name, text, version) = match chosen(root, project, has_flutter) {
+    let (name, text, version) = match chosen(root, &files, project, has_flutter) {
         Ok(chosen) => chosen,
         Err(why) => return Ok(Err(why)),
     };
@@ -136,6 +136,7 @@ pub(super) fn steps(
 /// The SDK, the script that installs it and the one version that the project names.
 fn chosen(
     root: &Path,
+    files: &BTreeSet<String>,
     project: Option<&Project>,
     has_flutter: bool,
 ) -> Result<(&'static str, &'static str, String), String> {
@@ -156,10 +157,13 @@ fn chosen(
         }
         return Ok(("Dart", DART, version));
     }
-    let Some(version) = flutter.or_else(|| stated_exactly(root)) else {
-        return Err(format!(
-            "no exact version of the SDK is named for its Dart packages. Next step: {name_it}"
-        ));
+    let version = match flutter.map_or_else(|| stated_exactly(root, files), Ok) {
+        Ok(version) => version,
+        Err(other) => {
+            return Err(format!(
+                "no exact version of the SDK is named for its Dart packages{other}. Next step: {name_it}"
+            ));
+        }
     };
     // The Dart jobs take no Flutter of another version than the one that the project states elsewhere.
     match Stated::read(root).map_err(|error| error.0)? {
@@ -171,21 +175,34 @@ fn chosen(
     }
 }
 
-/// An exact version of Flutter in `.fvmrc`, else in the manifest of the top folder.
-fn stated_exactly(root: &Path) -> Option<String> {
-    let fvm = git::read_project_file(root, ".fvmrc")
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|value| value.get("flutter")?.as_str().map(str::to_owned));
-    let manifest = git::read_project_file(root, "pubspec.yaml")
+/// An exact stable version of Flutter in a file of a version manager, else in the manifest of the top
+/// folder. Else what the first such file names, to tell it.
+fn stated_exactly(root: &Path, files: &BTreeSet<String>) -> Result<String, String> {
+    let bytes = |name: &str| git::read_project_file(root, name);
+    // No clone gets a file that Git ignores, such as the `.fvm` folder of fvm.
+    let named = flutter_version::managers_name(|name| {
+        let held = files.contains(name).then(|| bytes(name)).flatten();
+        held.and_then(|held| String::from_utf8(held).ok())
+    });
+    let manifest = bytes("pubspec.yaml")
         .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok())
         .and_then(|spec| {
             let stated = spec.get("environment")?.get("flutter")?;
             stated.as_str().map(str::to_owned)
         });
-    [fvm, manifest]
-        .into_iter()
-        .flatten()
-        .find(|version| is_release(version))
+    let stable = |entry: &String| {
+        let channel = entry.strip_suffix("@stable");
+        let channel = channel.or_else(|| entry.strip_suffix("-stable"));
+        channel.unwrap_or(entry).to_owned()
+    };
+    let entries = named.iter().map(|(_, entry)| stable(entry)).chain(manifest);
+    let exact = entries.into_iter().find(|version| is_release(version));
+    exact.ok_or_else(|| {
+        let first = named.first();
+        first.map_or_else(String::new, |(file, entry)| {
+            format!(" ({file} names {entry})")
+        })
+    })
 }
 
 /// Whether `pub get` in this folder needs the Flutter SDK: by its lock file, or by a manifest of its own,

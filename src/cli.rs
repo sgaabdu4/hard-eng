@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | scripts --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | look --base <commit> [--root <dir>] [--approved <picture> ...] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] [--replace-old] | parts <job>";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | scripts --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] [--early] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | look --base <commit> [--root <dir>] [--approved <picture> ...] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] [--replace-old] | parts <job>";
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` and `live` are for live data, a refusal names `eval`,
@@ -90,22 +90,21 @@ fn command(args: &[String]) -> ExitCode {
                 let own = options(&asked.root, &asked.base, records, bun_tools(&asked.tools));
                 let mut ledger = work::RunLedger::default();
                 let writer = crate::origin::current()?;
-                let summary = check::run_checks(&own, writer, std::env::var_os("CI"), &mut ledger)
-                    .or_else(|error| ledger.stopped(&own, error))?;
-                let told =
-                    |summary| crate::plan_owed::with_refusal(summary, &asked.root, &asked.base);
-                if !ledger.asks_old {
-                    return told(summary);
+                let mut summary =
+                    check::run_checks(&own, writer, std::env::var_os("CI"), &mut ledger)
+                        .or_else(|error| ledger.stopped(&own, error))?;
+                if ledger.asks_old {
+                    summary = crate::old::checked(&own, summary, |root| {
+                        let tools = verify::Tools {
+                            store: None,
+                            ..bun_tools(&asked.tools)
+                        };
+                        let records = asked.records.join(crate::record::WHOLE);
+                        options(root, crate::git::EMPTY_TREE, records, tools)
+                    })?;
                 }
-                let summary = crate::old::checked(&own, summary, |root| {
-                    let tools = verify::Tools {
-                        store: None,
-                        ..bun_tools(&asked.tools)
-                    };
-                    let records = asked.records.join(crate::record::WHOLE);
-                    options(root, crate::git::EMPTY_TREE, records, tools)
-                })?;
-                told(summary)
+                let summary = crate::plan_owed::with_refusal(summary, &asked.root, &asked.base)?;
+                crate::beside::told("check", &own.root, &own.base, summary)
             }))
         }
         ["verify", rest @ ..] => crate::clean_store::after(run_job_command(
@@ -113,7 +112,10 @@ fn command(args: &[String]) -> ExitCode {
             rest,
             true,
             bun_tools,
-            verify::run,
+            |options| {
+                let summary = verify::run(options)?;
+                crate::beside::told("verify", &options.root, &options.base, summary)
+            },
         )),
         ["faults", rest @ ..] => {
             run_job_command("faults", rest, false, bun_tools, crate::planted_run::report)
@@ -124,13 +126,13 @@ fn command(args: &[String]) -> ExitCode {
         ["whole", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
             run_job_command("whole", &words, true, Rc::clone, |asked| {
-                apart(asked, "whole", crate::whole::run)
+                apart(asked, "whole", true, crate::whole::run)
             })
         }
         ["setup", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
             run_job_command("setup", &words, true, Rc::clone, |asked| {
-                apart(asked, "setup", crate::setup::run)
+                apart(asked, "setup", false, crate::setup::run)
             })
         }
         ["push", rest @ ..] => crate::push::command(rest),
@@ -504,6 +506,7 @@ fn tools_for(installed: &Rc<Installed>, is_turn_end: bool) -> verify::Tools {
 fn apart(
     asked: &work::Options<Rc<Installed>>,
     folder: &str,
+    reuses: bool,
     run: fn(&check::Options) -> Result<work::Summary, work::CheckError>,
 ) -> Result<work::Summary, work::CheckError> {
     run(&work::Options {
@@ -511,7 +514,7 @@ fn apart(
         base: asked.base.clone(),
         records: asked.records.join(folder),
         tools: verify::Tools {
-            store: None,
+            store: bun_tools(&asked.tools).store.filter(|_| reuses),
             ..bun_tools(&asked.tools)
         },
     })
