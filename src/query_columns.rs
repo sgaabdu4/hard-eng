@@ -404,7 +404,7 @@ impl Backend {
                 Ok(paths)
             }
             Self::Supabase => {
-                let mut paths = git::paths_with(root, supabase::TYPES)?;
+                let mut paths = git::paths_with(root, &[supabase::TYPES])?;
                 paths.retain(|path| tsc::is_source(path) && !has_modules_folder(path));
                 Ok(paths)
             }
