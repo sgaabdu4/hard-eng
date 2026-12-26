@@ -171,6 +171,38 @@ fn a_container_that_removes_itself_is_not_removed_a_second_time() -> Tested {
     Ok(())
 }
 
+/// #1921
+#[test]
+fn a_compose_project_whose_folder_is_gone_is_named_and_stays() -> Tested {
+    let (world, trees) = world("tidy-rest-lost", &[], &["there"])?;
+    let there = trees.first().ok_or("no worktree")?;
+    let lost = world.top.join("deleted by hand");
+    world.containers(&[
+        ("c1", "sha256:one", "wt-lost", &lost, &["wt-lost_data"]),
+        ("c2", "sha256:one", "wt-main", &world.main, &[]),
+        ("c3", "sha256:one", "wt-half", &lost, &[]),
+        ("c4", "sha256:one", "wt-half", &world.main, &[]),
+    ])?;
+    let out = world.tidy()?;
+    out.gone(there)?;
+    let told = "the containers of the compose project wt-lost stay";
+    assert!(out.all.contains(told), "{}", out.all);
+    let step = "`docker compose --project-name wt-lost down` removes them and keeps their volumes";
+    assert!(out.all.contains(step), "{}", out.all);
+    assert!(
+        !out.all.contains("wt-main") && !out.all.contains("wt-half"),
+        "{}",
+        out.all
+    );
+    assert!(
+        !world
+            .calls()
+            .iter()
+            .any(|call| call.contains("c1") && !call.starts_with("inspect"))
+    );
+    Ok(())
+}
+
 #[test]
 fn a_worktree_that_changes_while_its_containers_go_is_told_its_volumes() -> Tested {
     let (world, trees) = world("tidy-rest-late", &[], &["done"])?;
