@@ -881,6 +881,9 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
     })
 }
 
+/// Without it the last message tells of the repair only, and the answer with its questions is lost.
+const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question.";
+
 fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
     let blocks = Slot::block(&event.session);
     let is_continued = event.is_continued;
@@ -944,7 +947,8 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
             "hard-eng check still fails{same}: {first}"
         )));
     }
-    Some(Reply::Block(repeat::reason(&progress, &failure)))
+    let reason = repeat::reason(&progress, &failure);
+    Some(Reply::Block(format!("{reason}\n{WHOLE_ANSWER}")))
 }
 
 #[cfg(test)]
