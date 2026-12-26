@@ -243,7 +243,7 @@ fn the_base_is_the_one_that_the_project_names_and_never_a_guess() -> Fine {
     let branch = world.git(&world.dir.join("new"), &["branch", "--show-current"])?;
     assert_eq!(branch, format!("hotfix/{NEW}"));
     let title = world.git(&world.dir.join("new"), &["log", "-1", "--format=%s"])?;
-    assert_eq!(title, "Move Hard Eng to 1.3.0");
+    assert_eq!(title, "chore: move Hard Eng to 1.3.0");
     fs::remove_dir_all(world.dir.join("origin.git"))?;
     let (code, said) = world.moved(&["--base", "main"])?;
     assert_eq!(code, Some(1), "{said}");
