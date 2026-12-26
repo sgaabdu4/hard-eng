@@ -3,10 +3,10 @@ name: build
 on:
   workflow_dispatch:
   push:
-    branches: ["rebuild/from-scratch"]
+    branches: ["main", "rebuild/from-scratch"]
     tags: ["hard-eng-*"]
   pull_request:
-    branches: ["rebuild/**"]
+    branches: ["main", "rebuild/**"]
     paths: ["release/**", ".github/workflows/build.yml", "src/booking.rs", "src/booking/**", "src/limits.rs", "tests/release.rs"]
 
 permissions:

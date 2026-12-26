@@ -4234,7 +4234,7 @@ const CACHED: &str = "~/.cargo/registry\n/home/runner/target\n";
 const BUN_INSTALL: &str = "\"$(cargo run --locked --quiet --manifest-path \"$GITHUB_WORKSPACE/Cargo.toml\" -- tools path bun)\" install --frozen-lockfile --ignore-scripts";
 const PACKAGES: &str =
     "\"$(\"$RUNNER_TEMP/hard-eng\" tools path bun)\" install --frozen-lockfile --ignore-scripts";
-const STAGE_LINE: &str = "\"$RUNNER_TEMP/hard-eng\" stage --root . --base \"$BEFORE\" --base-branch rebuild/from-scratch --keep \"$RUNNER_TEMP/stage-replies\"";
+const STAGE_LINE: &str = "\"$RUNNER_TEMP/hard-eng\" stage --root . --base \"$BEFORE\" --base-branch \"$GITHUB_REF_NAME\" --keep \"$RUNNER_TEMP/stage-replies\"";
 
 fn workflow() -> Result<Value, Box<dyn Error>> {
     Ok(yaml_serde::from_str(include_str!(
@@ -4281,8 +4281,8 @@ fn base_workflow() -> Value {
     let mut file = json!({
         "name": "ci",
         "on": {
-            "push": {"branches": ["rebuild/from-scratch"]},
-            "pull_request": {"branches": ["rebuild/**"]},
+            "push": {"branches": ["main", "rebuild/from-scratch"]},
+            "pull_request": {"branches": ["main", "rebuild/**"]},
             "workflow_dispatch": {"inputs": {"BASE_SHA": {
                 "description": "Comparison commit before the selected revision",
                 "required": true,
@@ -4301,7 +4301,7 @@ fn base_workflow() -> Value {
         },
         "jobs": {
             "proved": {
-                "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
+                "if": "github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebuild/from-scratch')",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 3,
                 "outputs": {
@@ -5060,12 +5060,12 @@ fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said
 -> Result<(), Box<dyn Error>> {
     let file = workflow()?;
     let jobs = &file["jobs"];
-    let base = "refs/heads/rebuild/from-scratch";
+    let bases = ["refs/heads/main", "refs/heads/rebuild/from-scratch"];
     for (part, other) in [("check", "verify"), ("verify", "check")] {
         let mut left_out = Vec::new();
         let mut rows = 0;
         for event in ["pull_request", "push", "workflow_dispatch", "schedule"] {
-            for branch in [base, "refs/heads/other", "refs/pull/7/merge"] {
+            for branch in [bases[0], bases[1], "refs/heads/other", "refs/pull/7/merge"] {
                 for result in ["success", "failure", "cancelled", "skipped", ""] {
                     for own in [
                         "covered",
@@ -5102,17 +5102,18 @@ fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said
                 }
             }
         }
-        assert_eq!(rows, 840);
-        assert_eq!(
-            left_out,
-            [
-                ["push", base, "success", "covered", "covered"],
-                ["push", base, "success", "covered", "run"],
-                ["push", base, "success", "nothing", "covered"],
-                ["push", base, "success", "nothing", "run"],
-            ],
-            "{part}"
-        );
+        assert_eq!(rows, 1120);
+        let words = [
+            ["covered", "covered"],
+            ["covered", "run"],
+            ["nothing", "covered"],
+            ["nothing", "run"],
+        ];
+        let wanted: Vec<_> = bases
+            .iter()
+            .flat_map(|base| words.map(|[own, others]| ["push", base, "success", own, others]))
+            .collect();
+        assert_eq!(left_out, wanted, "{part}");
     }
     Ok(())
 }
@@ -5200,7 +5201,7 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_
     assert_eq!(
         workflow()?["jobs"]["stage"],
         json!({
-            "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
+            "if": "github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/rebuild/from-scratch')",
             "runs-on": "ubuntu-24.04",
             "timeout-minutes": 12,
             "outputs": {
@@ -5279,7 +5280,8 @@ fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn 
         .iter()
         .filter_map(|step| step["run"].as_str())
         .find(|line| line.contains("hard-eng\" stage "))
-        .ok_or("no stage line")?;
+        .ok_or("no stage line")?
+        .replace("$GITHUB_REF_NAME", "main");
     let words: Vec<&str> = line.split(' ').map(|word| word.trim_matches('"')).collect();
     let start = words
         .iter()
