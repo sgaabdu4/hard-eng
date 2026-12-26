@@ -1,0 +1,49 @@
+:root {
+  --paper: #eef2f6;
+  --card: #ffffff;
+  --ink: #1b2a3a;
+  --soft: #4f6072;
+  --line: #cdd6df;
+  --blue: #1d5fa8;
+  --red: #a8261d;
+  --small: 14px;
+  --text: 16px;
+  --title: 20px;
+  --page: 28px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --corner: 8px;
+  --frame: 760px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--paper); color: var(--ink); font: var(--text)/1.5 system-ui, sans-serif; }
+button { font: inherit; }
+
+.top { background: var(--card); border-bottom: 1px solid var(--line); }
+.top nav { max-width: var(--frame); margin: 0 auto; padding: var(--s2) var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); }
+.top a { display: flex; align-items: center; min-width: 44px; min-height: 44px; color: var(--soft); text-decoration: none; }
+.top a[aria-current] { color: var(--blue); font-weight: 600; }
+
+main { max-width: var(--frame); margin: 0 auto; padding: var(--s5) var(--s4) var(--s6); }
+h1 { font-size: var(--page); line-height: 1.25; margin-bottom: var(--s4); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--corner); padding: var(--s4); }
+.form { display: grid; gap: var(--s4) var(--s5); }
+.field { display: flex; flex-direction: column; gap: var(--s1); min-width: 0; }
+.field label { font-weight: 600; }
+.field input, .field select { width: 100%; min-height: 44px; padding: var(--s2) var(--s3); border: 1px solid var(--soft); border-radius: var(--corner); background: var(--card); color: var(--ink); font: inherit; }
+.field [aria-invalid] { border-color: var(--red); }
+.field .error { color: var(--red); font-size: var(--small); overflow-wrap: anywhere; }
+
+.button { min-height: 44px; padding: var(--s2) var(--s4); border: 0; border-radius: var(--corner); background: var(--blue); color: var(--card); font-weight: 600; cursor: pointer; }
+.button:focus-visible, .field :focus-visible, .top a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+@media (min-width: 720px) {
+  .form { grid-template-columns: 1fr 1fr; align-items: start; }
+  .form .button { grid-column: 1 / -1; justify-self: start; }
+}

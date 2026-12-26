@@ -1,0 +1,55 @@
+:root {
+  --paper: #f6f0f3;
+  --card: #ffffff;
+  --ink: #33222b;
+  --soft: #6b5561;
+  --line: #dfd0d8;
+  --plum: #7a2e55;
+  --mark: #f1e2ea;
+  --small: 14px;
+  --text: 16px;
+  --title: 20px;
+  --page: 28px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --corner: 12px;
+  --frame: 1160px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--paper); color: var(--ink); font: var(--text)/1.5 system-ui, sans-serif; }
+button { font: inherit; }
+
+.top { background: var(--card); border-bottom: 1px solid var(--line); }
+.top nav { max-width: var(--frame); margin: 0 auto; padding: var(--s2) var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); }
+.top a { display: flex; align-items: center; min-width: 44px; min-height: 44px; color: var(--soft); text-decoration: none; }
+.top a[aria-current] { color: var(--plum); font-weight: 600; }
+
+main { max-width: var(--frame); margin: 0 auto; padding: var(--s5) var(--s4) var(--s6); }
+h1 { font-size: var(--page); line-height: 1.25; margin-bottom: var(--s4); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--corner); padding: var(--s4); }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); margin-bottom: var(--s2); }
+.card-head h2 { font-size: var(--title); line-height: 1.3; }
+.card-head span { color: var(--soft); }
+
+.rows { list-style: none; }
+.rows li { border-top: 1px solid var(--line); }
+.rows a { display: grid; gap: var(--s1); padding: var(--s3) var(--s2); color: var(--ink); text-decoration: none; overflow-wrap: anywhere; }
+.rows span { color: var(--soft); font-size: var(--small); }
+
+.facts { display: grid; gap: var(--s3); overflow-wrap: anywhere; }
+.facts dt { color: var(--soft); font-size: var(--small); }
+
+.actions { display: flex; flex-wrap: wrap; gap: var(--s3); margin-top: var(--s5); }
+.button { min-height: 44px; padding: var(--s2) var(--s4); border: 1px solid var(--plum); border-radius: var(--corner); background: var(--plum); color: var(--card); font-weight: 600; cursor: pointer; }
+.button.plain { background: var(--card); color: var(--plum); }
+.button:focus-visible, a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.back { display: inline-flex; align-items: center; min-height: 44px; color: var(--plum); }
+
+.bone { height: var(--s4); margin: var(--s4) 0; border-radius: var(--corner); background: var(--line); }
+.note { padding: var(--s4) 0; border-top: 1px solid var(--line); }

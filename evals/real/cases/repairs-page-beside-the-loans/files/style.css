@@ -1,0 +1,57 @@
+:root {
+  --paper: #f4f1ea;
+  --card: #ffffff;
+  --ink: #23302b;
+  --soft: #55635c;
+  --line: #d9d4c7;
+  --green: #1f6b4a;
+  --red: #a3341f;
+  --small: 14px;
+  --text: 16px;
+  --title: 20px;
+  --page: 28px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --corner: 10px;
+  --frame: 1080px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { background: var(--paper); color: var(--ink); font: var(--text)/1.5 system-ui, sans-serif; }
+button { font: inherit; }
+
+.top { background: var(--card); border-bottom: 1px solid var(--line); }
+.top nav { max-width: var(--frame); margin: 0 auto; padding: var(--s2) var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); }
+.top a { display: flex; align-items: center; min-width: 44px; min-height: 44px; color: var(--soft); text-decoration: none; }
+.top a[aria-current] { color: var(--green); font-weight: 600; }
+
+main { max-width: var(--frame); margin: 0 auto; padding: var(--s5) var(--s4) var(--s6); }
+h1 { font-size: var(--page); line-height: 1.25; margin-bottom: var(--s4); }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--corner); padding: var(--s4); }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s4); margin-bottom: var(--s2); }
+.card-head h2 { font-size: var(--title); line-height: 1.3; }
+.card-head span { color: var(--soft); }
+
+.rows { list-style: none; }
+.row { display: grid; gap: var(--s1) var(--s5); padding: var(--s4) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.row strong { font-weight: 600; }
+.row .soft { color: var(--soft); font-size: var(--small); }
+.row .late { color: var(--red); font-size: var(--small); }
+.row form { margin-top: var(--s2); }
+
+.button { min-height: 44px; padding: var(--s2) var(--s4); border: 0; border-radius: var(--corner); background: var(--green); color: var(--card); font-weight: 600; cursor: pointer; }
+.button:focus-visible, .top a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+.bone { height: var(--s4); margin: var(--s4) 0; border-radius: var(--corner); background: var(--line); }
+.note { padding: var(--s4) 0; border-top: 1px solid var(--line); }
+.note .button { margin-top: var(--s3); }
+
+@media (min-width: 720px) {
+  .row { grid-template-columns: 2fr 2fr 1fr auto; align-items: center; }
+  .row form { margin-top: 0; }
+}

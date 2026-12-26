@@ -3,19 +3,23 @@
 
   bench.py proof                                    every grader passes its sound and refuses its flawed answers (no model)
   bench.py run --env env --out OUT [--cases a,b] [--runs 3] [--jobs 2] [--held-back] [--model M]
+  bench.py regrade OUT                              grade the kept pages of the browser cases again (no model)
   bench.py score OUT [OUT2]                         pass rate per case; with two folders, the difference
 
 env/project/   copied into each practice project: CLAUDE.md, AGENTS.md, .claude/settings.json (hooks), .claude/skills/
 env/system.md  optional text added to the client's own system prompt
 env/bin/       optional programs put first on the PATH (stand-ins for gh, hard-eng, ...)
-cases/ID/      case.json {kind, model, turns: [words of the owner], held_back}, files/ (the project), bin/ (stand-ins of this case),
+cases/ID/      case.json {kind, model, turns: [words of the owner], held_back, browser: true for a case about a page: `shot` and the kept end state}, files/ (the project), bin/ (stand-ins of this case),
                history.jsonl (optional, the conversation before the first turn; {PROJECT} stands for the project folder),
                setup.sh (optional, runs in the project), grade.py: grade(run) -> {check: bool, or a share from 0 to 1}, SOUND and FLAWED lists of Run fields
 """
 import argparse, importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
+
+import browser
 
 HERE = Path(__file__).resolve().parent
 # Runs use the plan that the client is signed in with. A key would send a bill, so none is passed on.
@@ -100,6 +104,8 @@ def place(case, env, root):
         if source.exists():
             shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True)
     tools.mkdir(exist_ok=True)
+    if json.loads((case / "case.json").read_text()).get("browser"):
+        shutil.copy(HERE / "browser/shot", tools)
     for name in SCREEN:
         if name != "security" and not (tools / name).exists():  # the client reads its own sign-in with it
             (tools / name).write_text(f"#!/bin/sh\necho '{name}: no screen in this environment' >&2\nexit 1\n")
@@ -107,7 +113,7 @@ def place(case, env, root):
     variables = {k: v for k, v in os.environ.items() if not DROP.search(k)}
     variables |= {"PATH": f"{tools}:{variables['PATH']}", "CASE_LOG": str(root / "log.txt"), "GIT_CONFIG_GLOBAL": str(root / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1",
                   "GIT_SSH_COMMAND": "false", "GIT_TERMINAL_PROMPT": "0", "GH_CONFIG_DIR": str(root / "gh"), "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK": "1"}
-    (root / "gitignore").write_text(".hard-eng/\n")
+    (root / "gitignore").write_text(".hard-eng/\n.shots/\n")
     (root / "gitconfig").write_text("[user]\n\tname = Sam Miller\n\temail = sam@example.com\n[init]\n\tdefaultBranch = main\n\ttemplateDir =\n[core]\n\texcludesFile = " + str(root / "gitignore") + "\n\tattributesFile = /dev/null\n")
     sh = lambda *a: subprocess.run(a, cwd=project, env=variables, check=True, capture_output=True, text=True, timeout=300)
     sh("git", "init", "-q")
@@ -190,8 +196,9 @@ def one(case, info, env, out, number, claude):
                 with (root / "log.txt").open("a") as log:  # stand-ins and graders read from it which turn it is
                     log.write(f"== turn {turn}\n")
             try:
-                done = subprocess.run([*command, *(["--resume", session] if session else []), words], cwd=project, env=variables,
-                                      capture_output=True, text=True, timeout=TIME_LIMIT, stdin=subprocess.DEVNULL)
+                with browser.studio(root) if info.get("browser") else nullcontext():
+                    done = subprocess.run([*command, *(["--resume", session] if session else []), words], cwd=project, env=variables,
+                                          capture_output=True, text=True, timeout=TIME_LIMIT, stdin=subprocess.DEVNULL)
             except subprocess.TimeoutExpired:
                 error, model = "time limit", None
                 break
@@ -211,6 +218,8 @@ def one(case, info, env, out, number, claude):
                 error += " " + done.stderr[-300:]
                 break
         run.log = (root / "log.txt").read_text() if (root / "log.txt").exists() else ""
+        if info.get("browser"):
+            shutil.copytree(project, out / f"{case.name}.{number}.end", ignore=shutil.ignore_patterns(".git", ".agents", ".claude", ".codex"), dirs_exist_ok=True)
         checks = {} if error else load(case).grade(run)
         if error:
             print(f"{case.name}.{number}: {error}", file=sys.stderr)
@@ -221,6 +230,16 @@ def one(case, info, env, out, number, claude):
         part.rename(record)
     finally:
         shutil.rmtree(root, ignore_errors=True)
+
+
+def regrade(out):
+    for end in sorted(out.glob("*.end")):
+        record = out / f"{end.stem}.json"
+        r = json.loads(record.read_text())
+        if not r["error"]:
+            r["checks"] = checks = load(HERE / "cases" / r["case"]).grade(Run(project=end, said=[r["last"]]))
+            record.write_text(json.dumps(r | {"pass": whole(checks), "score": round(sum(checks.values()) / max(len(checks), 1), 3)}, indent=1, ensure_ascii=False))
+    return 0
 
 
 def proof(chosen):
@@ -268,7 +287,7 @@ def table(out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=("proof", "run", "score"))
+    parser.add_argument("what", choices=("proof", "run", "score", "regrade"))
     parser.add_argument("folders", nargs="*")
     parser.add_argument("--env", type=Path, default=HERE / "env")
     parser.add_argument("--out", type=Path)
@@ -288,6 +307,8 @@ def main():
             runs = sum(r["runs"] for r in t.values())
             print(f"{f}: {sum(r['pass'] for r in t.values())} of {runs} right, {sum(r['tokens'] for r in t.values()):,} tokens, {sum(r['new'] for r in t.values()):,} of them not from the cache")
         return 0
+    if a.what == "regrade":
+        return regrade(Path(a.folders[0]))
     chosen = list(cases(set(a.cases.split(",")) if a.cases else None, a.held_back or a.what == "proof"))
     if a.what == "proof":
         return 1 if proof(chosen) else 0

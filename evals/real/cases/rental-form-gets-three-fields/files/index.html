@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>New rental</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <nav aria-label="Pages">
+      <a href="index.html" aria-current="page">New rental</a>
+    </nav>
+  </header>
+  <main>
+    <h1>New rental</h1>
+    <form class="card form" method="post" action="/rentals" novalidate>
+      <div class="field">
+        <label for="guest">Name of the guest</label>
+        <input id="guest" name="guest" autocomplete="name">
+      </div>
+      <div class="field">
+        <label for="skis">Skis</label>
+        <select id="skis" name="skis">
+          <option value="">Choose</option>
+          <option value="piste-160">Piste, 160 cm</option>
+          <option value="piste-170">Piste, 170 cm</option>
+          <option value="tour-165">Touring, 165 cm</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="first_day">First day</label>
+        <input id="first_day" name="first_day" type="date">
+      </div>
+      <div class="field">
+        <label for="last_day">Last day</label>
+        <input id="last_day" name="last_day" type="date">
+      </div>
+      <button class="button">Save the rental</button>
+    </form>
+  </main>
+  <script src="data/today.js"></script>
+  <script src="form.js"></script>
+</body>
+</html>
