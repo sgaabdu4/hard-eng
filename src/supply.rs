@@ -138,6 +138,16 @@ impl Place {
         other_locks::format(path).map(|_| Place::Other(path.to_owned()))
     }
 
+    /// A link to another lock of the project holds the packages of that one, so that one is judged.
+    fn at(root: &Path, path: &str) -> Option<Place> {
+        match Place::of(path)? {
+            Place::Other(link) => {
+                Some(linked_lock(root, &link).map_or(Place::Other(link), Place::Other))
+            }
+            bun @ Place::Bun(_) => Some(bun),
+        }
+    }
+
     fn list(&self) -> List {
         match self {
             Place::Bun(_) => List::Npm,
@@ -171,6 +181,19 @@ impl Place {
     }
 }
 
+fn linked_lock(root: &Path, link: &str) -> Option<String> {
+    let place = root.join(link);
+    if !fs::symlink_metadata(&place).ok()?.is_symlink() {
+        return None;
+    }
+    let target = fs::canonicalize(place).ok()?;
+    let target = target.strip_prefix(fs::canonicalize(root).ok()?).ok()?;
+    let target = target.to_str()?;
+    let is_judged = other_locks::format(target) == other_locks::format(link)
+        && git::is_project_file(root, target);
+    is_judged.then(|| target.to_owned())
+}
+
 fn scanned_text(lock: &Lock) -> String {
     let packages = lock.published.iter();
     let packages = packages.map(|one| (one.name.as_str(), one.version.as_str()));
@@ -181,7 +204,7 @@ fn scanned_text(lock: &Lock) -> String {
 fn changed_places(root: &Path, changes: &[Change]) -> BTreeSet<Place> {
     let bun = lock_folders(root, changes).into_iter().map(Place::Bun);
     let others = changes.iter().filter(|change| !change.deleted);
-    let others = others.filter_map(|change| match Place::of(&change.path) {
+    let others = others.filter_map(|change| match Place::at(root, &change.path) {
         Some(Place::Other(path)) => Some(Place::Other(path)),
         _ => None,
     });
@@ -195,7 +218,9 @@ fn all_places(root: &Path, files: &[String]) -> BTreeSet<Place> {
     let is_real = |path: &&String| !other_locks::is_made_up(path) && !is_foreign(root, path);
     let real = files.iter().filter(is_real);
     let own = root.join(LOCK).is_file().then(|| Place::Bun(String::new()));
-    real.filter_map(|path| Place::of(path)).chain(own).collect()
+    real.filter_map(|path| Place::at(root, path))
+        .chain(own)
+        .collect()
 }
 
 /// The lists that the check of this project can use.
