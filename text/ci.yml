@@ -31,13 +31,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.local/share/hard-eng/programs
-            ~/.local/share/hard-eng/tools
-            ~/.local/share/hard-eng/secret-rules
-          key: hard-eng@BROWSER_KEY@-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
+      # Bun is all that this job needs, and it comes faster than the store of all tools.
       - name: Install the pinned Bun
         run: .he/hard-eng tools install bun
 @PACKAGES@      - name: Say which part is covered
@@ -74,6 +68,7 @@ jobs:
             ~/.local/share/hard-eng/tools
             ~/.local/share/hard-eng/secret-rules
           key: hard-eng@BROWSER_KEY@-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
+          lookup-only: true # A store that is there is only named, not loaded.
       - name: Install the pinned tools
         if: steps.tools.outputs.cache-hit != 'true'
         run: .he/hard-eng tools install
@@ -105,6 +100,7 @@ jobs:
         id: day
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.job == 'check' # verify reads no fault list.
         with:
           path: ~/.local/share/hard-eng/advisories
           key: advisories-${{ runner.os }}-${{ steps.day.outputs.day }}
