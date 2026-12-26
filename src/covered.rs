@@ -229,7 +229,7 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
             BTreeSet::new(),
         ),
         (
-            "Playwright runs these files, and no job starts it",
+            "these files are browser tests, and no report shows them",
             BTreeSet::new(),
         ),
     ];

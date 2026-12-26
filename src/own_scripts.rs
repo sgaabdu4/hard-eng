@@ -5,6 +5,7 @@ use crate::verify::Tools;
 use crate::work::{self, CheckError, Options, Summary, TEST_ENV};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 use std::path::Path;
 use std::process::Command;
 
@@ -109,6 +110,37 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
 
 const SELF: &str = "scripts";
 
+/// These programs start scripts of a package by their names.
+const RUNNERS: [&str; 13] = [
+    "bun",
+    "bunx",
+    "concurrently",
+    "npm",
+    "npm-run-all",
+    "npx",
+    "pnpm",
+    "run-p",
+    "run-s",
+    "start-server-and-test",
+    "turbo",
+    "nx",
+    "yarn",
+];
+/// With one of these words a runner starts the scripts of another package.
+const ELSEWHERE: [&str; 11] = [
+    "-C",
+    "-F",
+    "-r",
+    "-w",
+    "--cwd",
+    "--dir",
+    "--filter",
+    "--prefix",
+    "--recursive",
+    "--workspace",
+    "--workspaces",
+];
+
 /// One line for each package with scripts that start Playwright and that nothing here starts, also not in several steps.
 fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
     let mut texts = BTreeMap::new();
@@ -116,28 +148,36 @@ fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
         let manifest = manifest(root, dir).unwrap_or_default();
         for (name, text) in manifest["scripts"].as_object().into_iter().flatten() {
             if let Some(text) = text.as_str() {
-                texts.insert((dir, name.clone()), programs(text));
+                texts.insert((dir.as_str(), name.as_str().to_owned()), programs(text));
             }
         }
     }
-    let mut called: BTreeSet<&String> = BTreeSet::new();
-    let mut todo: Vec<&Vec<Vec<String>>> = texts
-        .iter()
-        .filter(|((_, name), _)| SCRIPTS.contains(&name.as_str()))
-        .map(|(_, programs)| programs)
+    let mut started: BTreeSet<&(&str, String)> = BTreeSet::new();
+    let mut todo: Vec<&(&str, String)> = texts
+        .keys()
+        .filter(|(_, name)| SCRIPTS.contains(&name.as_str()))
         .collect();
-    while let Some(programs) = todo.pop() {
-        let words: BTreeSet<&String> = programs.iter().flatten().collect();
-        for ((_, name), programs) in &texts {
-            if words.contains(name) && called.insert(name) {
-                todo.push(programs);
-            }
+    while let Some(key) = todo.pop() {
+        if !started.insert(key) {
+            continue;
         }
+        let (dir, name) = key;
+        let programs = texts.get(key).map_or(&[][..], Vec::as_slice);
+        todo.extend(texts.keys().filter(|(other, script)| {
+            // A package manager starts these two by itself.
+            let is_beside = ["pre", "post"]
+                .iter()
+                .any(|word| script.strip_prefix(word) == Some(name));
+            other == dir && is_beside
+                || programs
+                    .iter()
+                    .any(|words| names(words, script, other == dir))
+        }));
     }
-    let mut left: BTreeMap<&String, Vec<&str>> = BTreeMap::new();
-    for ((dir, name), programs) in &texts {
-        if !SCRIPTS.contains(&name.as_str()) && !called.contains(name) && plays(programs) {
-            left.entry(dir).or_default().push(name);
+    let mut left: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (key, programs) in &texts {
+        if !started.contains(key) && plays(programs) {
+            left.entry(key.0).or_default().push(&key.1);
         }
     }
     left.into_iter()
@@ -152,6 +192,33 @@ fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
         .collect()
 }
 
+/// Whether the words of a program start this script, of the same package or of another one.
+fn names(words: &[String], script: &str, is_same: bool) -> bool {
+    let last = |word: &String| word.rsplit('/').next().unwrap_or(word).to_owned();
+    let runner = words
+        .iter()
+        .map(last)
+        .find(|word| RUNNERS.contains(&word.as_str()));
+    let Some(runner) = runner else { return false };
+    let is_elsewhere = matches!(&*runner, "turbo" | "nx")
+        || words.iter().any(|word| {
+            let option = word.split('=').next().unwrap_or(word);
+            ELSEWHERE.contains(&option)
+        })
+        || words
+            .iter()
+            .any(|word| word == "workspace" || word == "workspaces");
+    (is_same || is_elsewhere)
+        && words.iter().any(|word| {
+            let word = word.strip_prefix("npm:").unwrap_or(word);
+            word == script
+                || word
+                    .strip_suffix('*')
+                    .filter(|start| !start.is_empty())
+                    .is_some_and(|start| script.starts_with(start))
+        })
+}
+
 /// The programs that a script starts. One that only prints its words starts nothing.
 fn programs(script: &str) -> Vec<Vec<String>> {
     let mut all = crate::guard::programs(script);
@@ -164,17 +231,29 @@ fn programs(script: &str) -> Vec<Vec<String>> {
 
 /// Whether one of them is the test run of Playwright, by its own name or by the file of its package.
 fn plays(programs: &[Vec<String>]) -> bool {
-    let is_playwright = |word: &str| {
+    let is_playwright = |word: &String| {
         let last = word.rsplit('/').next().unwrap_or(word);
         last.split('@').next() == Some("playwright")
+            || word.starts_with("@playwright/test")
             || word.ends_with("playwright/cli.js")
             || word.ends_with("playwright/test/cli.js")
     };
+    // The first word that is no option and no value of one tells what Playwright does.
+    let does_test = |rest: &[String]| {
+        let before = iter::once("").chain(rest.iter().map(String::as_str));
+        let mut told = rest.iter().zip(before).filter(|(word, before)| {
+            *word == "test" || !word.starts_with('-') && !before.starts_with('-')
+        });
+        told.next().is_some_and(|(word, _)| word == "test")
+    };
     programs.iter().any(|words| {
-        let mut pairs = words.iter().zip(words.iter().skip(1));
-        words.iter().any(|word| word.contains("playwright test "))
-            || words.iter().any(|word| word.ends_with("playwright test"))
-            || pairs.any(|(program, next)| is_playwright(program) && next == "test")
+        let mut starts = words.iter().enumerate();
+        words
+            .iter()
+            .any(|word| word.contains("playwright test ") || word.ends_with("playwright test"))
+            || starts.any(|(at, word)| {
+                is_playwright(word) && does_test(words.get(at + 1..).unwrap_or_default())
+            })
     })
 }
 

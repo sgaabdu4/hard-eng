@@ -1,6 +1,8 @@
 //! What each name of the code holds, read from where it is used: the inner function first, then the file, then the other files.
 
 use super::code::{Node, bare, literal, parts};
+use crate::covered::walked;
+use crate::graph::folder_of;
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 use std::ops::Range;
@@ -29,9 +31,18 @@ struct Binding<'a> {
     from: Option<Node<'a>>,
 }
 
+/// Where a name comes from that another file gives.
+struct Import {
+    /// The path of that file after a `/`, or its name alone when only that is known. Both without its ending.
+    file: String,
+    /// Its name there. `None`: the name stands for the whole file.
+    name: Option<String>,
+}
+
 /// The names of one file.
-#[derive(Default)]
 pub(super) struct Names<'a> {
+    path: &'a str,
+    imports: BTreeMap<String, Import>,
     bound: BTreeMap<String, Vec<Binding<'a>>>,
     at: Option<Node<'a>>,
 }
@@ -44,7 +55,59 @@ fn scope_of(node: &Node<'_>) -> Option<Range<usize>> {
         .map(|above| above.range())
 }
 
+const ENDINGS: [&str; 9] = [
+    ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".py",
+];
+
+fn without_ending(path: &str) -> &str {
+    let mut names = ENDINGS.iter().filter_map(|end| path.strip_suffix(end));
+    names.next().unwrap_or(path)
+}
+
+/// The last part of a path, without an ending.
+fn stem(path: &str) -> &str {
+    without_ending(path.rsplit('/').next().unwrap_or(path))
+}
+
 impl<'a> Names<'a> {
+    pub(super) fn new(path: &'a str) -> Names<'a> {
+        Names {
+            path,
+            imports: BTreeMap::new(),
+            bound: BTreeMap::new(),
+            at: None,
+        }
+    }
+
+    /// Whether an import of `file` can mean this file.
+    fn is_file(&self, file: &str) -> bool {
+        let own = without_ending(self.path);
+        let is_same = |path: &str| match file.strip_prefix('/') {
+            Some(file) => path == file,
+            None => stem(path) == file,
+        };
+        let folder = own
+            .strip_suffix("/index")
+            .or_else(|| own.strip_suffix("/__init__"));
+        is_same(own) || folder.is_some_and(is_same)
+    }
+
+    /// The file that the text of an import in this file means.
+    fn target(&self, text: &str) -> String {
+        match walked(folder_of(self.path), text).filter(|_| text.starts_with('.')) {
+            Some(path) => format!("/{}", without_ending(&path)),
+            None => stem(text).to_owned(),
+        }
+    }
+
+    fn import(&mut self, name: &Node<'a>, file: &str, there: Option<&Node<'a>>) {
+        let import = Import {
+            file: file.to_owned(),
+            name: there.map(|it| it.text().into_owned()),
+        };
+        self.imports.insert(name.text().into_owned(), import);
+    }
+
     fn bind(&mut self, name: impl Into<String>, value: Option<String>, from: Option<Node<'a>>) {
         let scope = self.at.as_ref().and_then(scope_of);
         let binding = Binding { scope, value, from };
@@ -114,14 +177,53 @@ impl<'n, 'a> Seen<'n, 'a> {
         if !own.is_empty() {
             return own;
         }
-        let others = self.all.iter().filter_map(|names| names.bound.get(name));
-        others.flatten().filter(|one| one.scope.is_none()).collect()
+        let (owner, rest) = match name.split_once('.') {
+            Some((owner, rest)) => (owner, Some(rest)),
+            None => (name, None),
+        };
+        let import = self.own.imports.get(owner);
+        let there = match (import.and_then(|it| it.name.as_deref()), rest) {
+            (Some(there), Some(rest)) => format!("{there}.{rest}"),
+            (Some(there), None) => there.to_owned(),
+            (None, _) => name.to_owned(),
+        };
+        let found = |file: Option<&str>| -> Vec<&'n Binding<'a>> {
+            self.all
+                .iter()
+                .filter(|names| file.is_none_or(|file| names.is_file(file)))
+                .filter_map(|names| names.bound.get(&there))
+                .flatten()
+                .filter(|one| one.scope.is_none())
+                .collect()
+        };
+        let Some(import) = import else {
+            return found(None);
+        };
+        // A file outside the folder of the function is not read, so a name from there has no value.
+        if !self.all.iter().any(|names| names.is_file(&import.file)) {
+            return Vec::new();
+        }
+        let named = found(Some(&import.file));
+        // Such a file can hand on what a third one holds.
+        if named.is_empty() { found(None) } else { named }
     }
 
     fn get(&self, name: &str, at: usize) -> Option<String> {
         let found = self.bindings(name, at);
         let values: BTreeSet<Option<&String>> =
             found.iter().map(|one| one.value.as_ref()).collect();
+        values.first().filter(|_| values.len() == 1)?.cloned()
+    }
+
+    /// The value of a name in the file that `owner` stands for.
+    fn of_file(&self, owner: &str, name: &str) -> Option<String> {
+        let import = self.own.imports.get(owner)?;
+        let files = self.all.iter().filter(|names| names.is_file(&import.file));
+        let found = files.filter_map(|names| names.bound.get(name)).flatten();
+        let values: BTreeSet<Option<&String>> = found
+            .filter(|one| one.scope.is_none())
+            .map(|one| one.value.as_ref())
+            .collect();
         values.first().filter(|_| values.len() == 1)?.cloned()
     }
 
@@ -144,7 +246,7 @@ impl<'n, 'a> Seen<'n, 'a> {
                 // A name that the file does not bind can be another file, imported as a whole.
                 let is_module = || self.own.inner(owner, at).is_empty();
                 self.get(&name, at)
-                    .or_else(|| is_module().then(|| self.get(rest, at)).flatten())
+                    .or_else(|| is_module().then(|| self.of_file(owner, rest)).flatten())
             }
             _ => literal(&node),
         }
@@ -173,6 +275,71 @@ fn owner(node: &Node<'_>, kinds: &[&str]) -> Option<String> {
     Some(name.text().into_owned())
 }
 
+/// The names that `const ... = require(...)` takes from a file.
+fn required<'a>(taken: &Node<'a>, file: &str, names: &mut Names<'a>) {
+    if taken.kind() == "identifier" {
+        names.import(taken, file, None);
+    }
+    for part in taken.dfs() {
+        match part.kind().as_ref() {
+            "shorthand_property_identifier_pattern" => names.import(&part, file, Some(&part)),
+            "pair_pattern" => {
+                if let (Some(there), Some(name)) = (part.field("key"), part.field("value")) {
+                    names.import(&name, file, Some(&there));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The names that an import of JavaScript or Python takes from a file.
+fn imported<'a>(node: &Node<'a>, names: &mut Names<'a>) {
+    let source = node.field("source").and_then(|it| literal(&it));
+    let module = node.field("module_name");
+    let last = |it: &Node<'_>| it.text().rsplit('.').next().map(str::to_owned);
+    let from = source.map(|it| names.target(&it));
+    let from = from.or_else(|| module.as_ref().and_then(last));
+    let file = from.as_deref();
+    for part in node.dfs() {
+        let is_name = module.as_ref().is_none_or(|it| it.range() != part.range());
+        match (part.kind().as_ref(), file) {
+            ("import_specifier", Some(file)) => {
+                if let Some(there) = part.field("name") {
+                    let name = part.field("alias").unwrap_or(there.clone());
+                    names.import(&name, file, Some(&there));
+                }
+            }
+            ("namespace_import" | "import_clause", Some(file)) => {
+                let name = parts(&part).into_iter().next();
+                if let Some(name) = name.filter(|it| it.kind() == "identifier") {
+                    names.import(&name, file, None);
+                }
+            }
+            // `import ids as other`, and in `from ids import LOG as TABLE` a name of that file.
+            ("aliased_import", _) => {
+                if let (Some(there), Some(name)) = (part.field("name"), part.field("alias")) {
+                    match file {
+                        Some(file) => names.import(&name, file, Some(&there)),
+                        None => names.import(&name, &last(&there).unwrap_or_default(), None),
+                    }
+                }
+            }
+            ("dotted_name", _) if is_name => {
+                let is_aliased = part
+                    .parent()
+                    .is_some_and(|it| it.kind() == "aliased_import");
+                match file {
+                    _ if is_aliased => {}
+                    Some(file) => names.import(&part, file, Some(&part)),
+                    None => names.import(&part, &last(&part).unwrap_or_default(), None),
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// A JavaScript `const`, also the fields of an object that it holds.
 fn declared<'a>(node: &Node<'a>, names: &mut Names<'a>) {
     let (Some(name), held) = (node.field("name"), node.field("value")) else {
@@ -182,8 +349,13 @@ fn declared<'a>(node: &Node<'a>, names: &mut Names<'a>) {
     if let Some(call) = held.as_ref().filter(|one| one.kind() == "call_expression") {
         let callee = call.field("function").map(|it| it.text().into_owned());
         match callee.as_deref() {
-            // What another file gives is bound there.
-            Some("require" | "import") => return,
+            Some("require" | "import") => {
+                let given = call.field("arguments").map(|it| parts(&it));
+                let file = given.and_then(|all| all.first().and_then(literal));
+                let file = names.target(&file.unwrap_or_default());
+                required(&name, &file, names);
+                return;
+            }
             Some("Object.freeze") => {
                 let arguments = call.field("arguments").map(|it| parts(&it));
                 held = arguments.and_then(|all| all.into_iter().next()).map(bare);
@@ -212,6 +384,7 @@ fn bound<'a>(node: &Node<'a>, names: &mut Names<'a>) {
     let last = all.last().filter(|_| all.len() > 1);
     match node.kind().as_ref() {
         "variable_declarator" => declared(node, names),
+        "import_statement" | "import_from_statement" => imported(node, names),
         "public_field_definition" | "field_definition" => {
             let is_static = node.children().any(|word| word.kind() == "static");
             let class = owner(node, &["class_declaration", "class"]);

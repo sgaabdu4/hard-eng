@@ -868,7 +868,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(&path, line, file_length::RULE);
     }
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
-    let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
+    let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts)?;
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;
     let documents = documents(&run, &mut judged)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;

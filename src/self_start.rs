@@ -43,7 +43,6 @@ pub(crate) fn cut(all: &mut Vec<String>, about: &str) {
 pub(crate) enum Rule {
     SelfStartingFunction,
     FunctionsInACircle,
-    WriteTargetNotShown,
     EventsNotNamed,
 }
 
@@ -52,7 +51,6 @@ impl Rule {
         match self {
             Rule::SelfStartingFunction => "self-starting-function",
             Rule::FunctionsInACircle => "functions-in-a-circle",
-            Rule::WriteTargetNotShown => "write-target-not-shown",
             Rule::EventsNotNamed => "events-not-named",
         }
     }
@@ -233,11 +231,7 @@ fn merged(listed: Vec<Function>) -> Vec<Function> {
 }
 
 /// The writes with the tables that the project names in place of those that the code hides.
-fn told(
-    writes: Vec<code::Write>,
-    function: &Function,
-    events: &[(String, events::Event)],
-) -> Vec<code::Write> {
+fn told(writes: Vec<code::Write>, function: &Function) -> Vec<code::Write> {
     let places: Vec<_> = function
         .writes
         .iter()
@@ -245,8 +239,9 @@ fn told(
         .collect();
     let mut all = Vec::new();
     for write in writes {
-        let is_hidden = events.iter().any(|(_, event)| {
-            event.fit(write.kind, write.action, write.ids.as_ref()) == events::Fit::NotKnown
+        let is_hidden = write.ids.as_ref().is_none_or(|ids| {
+            ids.split_last()
+                .is_none_or(|(_, place)| place.contains(&None))
         });
         let fits = |ids: &Ids| {
             let shown = write.ids.iter().flatten();
@@ -269,7 +264,6 @@ fn told(
             kind: write.kind,
             action: write.action,
             ids: Some(ids),
-            is_own: write.is_own,
         }));
     }
     all
@@ -308,28 +302,19 @@ fn writes(folder: &str, state: &State<'_>) -> Result<(Vec<code::Write>, Vec<Stri
 /// Adds what the events and the writes of one function say.
 fn judge(part: &Part, weighed: &mut Weighed) {
     for write in &part.writes {
-        let mut unknown = None;
-        let fit = part.events.iter().find(|(name, event)| {
-            let fit = event.fit(write.kind, write.action, write.ids.as_ref());
-            if fit == events::Fit::NotKnown {
-                unknown.get_or_insert(name);
-            }
-            fit == events::Fit::Yes
-        });
-        let (rule, event) = match (fit, unknown) {
-            (Some((event, _)), _) => (Rule::SelfStartingFunction, event),
-            // It can be a method of another library or one of the code itself, whose own write is judged.
-            (None, Some(_)) if write.ids.is_none() || write.is_own => {
-                let call = (write.file.clone(), part.id.clone(), write.method.clone());
-                weighed.unsure.insert(call);
-                continue;
-            }
-            (None, Some(event)) => (Rule::WriteTargetNotShown, event),
-            (None, None) => continue,
+        let fit = |wanted| {
+            part.events.iter().find(|(_, event)| {
+                event.fit(write.kind, write.action, write.ids.as_ref()) == wanted
+            })
         };
-        weighed
-            .new
-            .push(Found::of(write, rule, part, event.clone()));
+        if let Some((event, _)) = fit(events::Fit::Yes) {
+            let found = Found::of(write, Rule::SelfStartingFunction, part, event.clone());
+            weighed.new.push(found);
+        } else if fit(events::Fit::NotKnown).is_some() {
+            // It can be a call of another service or a method of the code itself, so it stops nothing.
+            let call = (write.file.clone(), part.id.clone(), write.method.clone());
+            weighed.unsure.insert(call);
+        }
     }
 }
 
@@ -367,9 +352,6 @@ impl Found {
             Rule::FunctionsInACircle => {
                 format!("{file}: function `{function}` writes with `{method}` and starts {event}")
             }
-            Rule::WriteTargetNotShown => format!(
-                "{file}: function `{function}` runs on `{event}`, and the code does not show what it writes with `{method}`"
-            ),
             Rule::EventsNotNamed => format!(
                 "{file}: the code reads the event that started it, and nothing in the project names the events of this function"
             ),
@@ -389,7 +371,7 @@ impl Before {
         base: &str,
         changes: &[Change],
         texts: &BTreeMap<String, Texts>,
-    ) -> Before {
+    ) -> Result<Before, CheckError> {
         let mut configs = BTreeSet::new();
         for change in changes {
             let path = change.path.as_str();
@@ -411,6 +393,11 @@ impl Before {
             .and_then(|both| both.before.as_deref());
         if names_events(head.as_deref()) || names_events(base_text) {
             configs.insert(project::FILE.to_owned());
+            // What it says goes to the functions of the settings, wherever these stand.
+            if changes.iter().any(|change| change.path == project::FILE) {
+                let all = git::tree_files(root, "")?;
+                configs.extend(all.into_iter().filter(|path| is_config(path)));
+            }
         }
         let paths = changes.iter().map(|change| change.path.as_str());
         let changed = paths
@@ -422,12 +409,12 @@ impl Before {
                 (path.to_owned(), text)
             })
             .collect();
-        Before {
+        Ok(Before {
             root: root.to_path_buf(),
             base: base.to_owned(),
             configs,
             changed,
-        }
+        })
     }
 
     fn head(&self, path: &str) -> Option<String> {
@@ -463,7 +450,9 @@ impl Before {
     }
 
     fn is_touched(&self, function: &Function) -> bool {
-        self.changed.contains_key(&function.config)
+        let is_changed = |config: &str| self.changed.contains_key(config);
+        is_changed(&function.config)
+            || is_changed(project::FILE) && self.configs.contains(project::FILE)
             || self
                 .changed
                 .keys()
@@ -508,7 +497,7 @@ impl Before {
                 let partial = partial.into_iter().map(|path| (path, why.to_owned()));
                 found.unread.extend(partial);
             }
-            let writes = told(writes, function, &events);
+            let writes = told(writes, function);
             let part = Part {
                 id: function.id.clone(),
                 server: function.server(),
@@ -565,8 +554,8 @@ impl Before {
         for one in std::mem::take(&mut now.new) {
             // A file that moved keeps its old places, and all of its lines count as added.
             let old = was.new.iter().position(|old| {
-                (one.rule, &one.folder, &one.method, &one.target)
-                    == (old.rule, &old.folder, &old.method, &old.target)
+                (one.rule, &one.method, &one.target) == (old.rule, &old.method, &old.target)
+                    && (one.folder == old.folder || one.function == old.function)
                     && if one.file == old.file {
                         !fresh.has(&one.file, one.line)
                     } else {
@@ -603,7 +592,8 @@ impl Weighed {
         });
         let unsure = self.unsure.iter().map(|(file, function, method)| {
             format!(
-                "{file}: not judged whether function `{function}` starts itself with `{method}`, because the call does not show what it writes"
+                "{file}: not judged whether function `{function}` starts itself with `{method}`, because the code does not show which table it writes. Name the table in `functions` of {}",
+                project::FILE
             )
         });
         let forms = self.forms.iter().map(|(config, function, event)| {

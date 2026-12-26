@@ -289,10 +289,6 @@ const RULES: &[(&str, &str)] = &[
         "unknown-changes",
         "Git cannot show the changed lines of this file. Save it as UTF-8 text, or remove it",
     ),
-    (
-        "write-target-not-shown",
-        "no table is shown, so the function could start itself. Use constant ids, or name the table in `functions` of hard-eng.json: `hard-eng read settings`",
-    ),
 ];
 
 /// A rule whose name is a sentence says all of this itself, so it has no words here.

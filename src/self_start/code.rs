@@ -5,7 +5,7 @@ use super::names::{Names, Seen};
 use super::web;
 use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
 use ast_grep_language::SupportLang as Language;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub(super) type Node<'a> = ast_grep_core::Node<'a, StrDoc<Language>>;
 
@@ -17,8 +17,6 @@ pub(super) struct Write {
     pub(super) action: Action,
     /// `None` for a call that does not show its target.
     pub(super) ids: Option<Ids>,
-    /// The code itself has a method of this name, so the call can be one of that.
-    pub(super) is_own: bool,
 }
 
 pub(super) fn language(path: &str) -> Option<Language> {
@@ -206,7 +204,6 @@ fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> Option<Writ
         kind,
         action,
         ids: target(arguments, (kind, &sdk), names)?,
-        is_own: false,
     })
 }
 
@@ -217,15 +214,13 @@ pub(super) fn read(files: &BTreeMap<String, String>) -> (Vec<Write>, Vec<String>
         .filter_map(|(path, text)| Some((path, AstGrep::new(text, language(path)?))))
         .collect();
     let mut names = Vec::new();
-    let mut own = BTreeSet::new();
     let mut unread = Vec::new();
     for (path, tree) in &trees {
         let mut is_partial = false;
-        let mut found = Names::default();
+        let mut found = Names::new(path);
         for node in tree.root().dfs() {
             is_partial |= node.is_error() || node.is_missing();
             found.add(&node);
-            own.extend(defined(&node));
         }
         names.push(found);
         if is_partial {
@@ -244,31 +239,8 @@ pub(super) fn read(files: &BTreeMap<String, String>) -> (Vec<Write>, Vec<String>
             .filter(|node| matches!(node.kind().as_ref(), "call_expression" | "call"));
         for call in calls {
             let write = written(path, &call, &seen).or_else(|| web::written(path, &call, &seen));
-            writes.extend(write.map(|write| {
-                let is_inside = || {
-                    call.ancestors()
-                        .any(|above| defined(&above).as_ref() == Some(&write.method))
-                };
-                let is_own = own.contains(&write.method) && !is_inside();
-                Write { is_own, ..write }
-            }));
+            writes.extend(write);
         }
     }
     (writes, unread)
-}
-
-/// The name of a method or function that the node defines.
-fn defined(node: &Node<'_>) -> Option<String> {
-    let signed = match node.kind().as_ref() {
-        "method_definition" | "function_declaration" | "function_definition" => node.clone(),
-        "method_declaration" => node
-            .children()
-            .find(|part| part.kind() == "method_signature")?,
-        _ => return None,
-    };
-    let inner = parts(&signed)
-        .into_iter()
-        .find(|part| part.kind() == "function_signature");
-    let name = inner.unwrap_or(signed).field("name")?;
-    Some(name.text().into_owned())
 }

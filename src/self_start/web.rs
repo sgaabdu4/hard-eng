@@ -5,6 +5,10 @@ use super::events::{Action, Ids, Kind};
 use super::names::Seen;
 use std::cell::Cell;
 
+/// These write a line for people to read, also when a method stands in it.
+const LOGS: [&str; 8] = [
+    "debug", "error", "info", "log", "print", "trace", "warn", "warning",
+];
 /// How many names stand between a request and the text of its address.
 const STEPS: usize = 4;
 /// How many expressions one address may be made of.
@@ -62,6 +66,9 @@ fn method(call: &Node<'_>, arguments: &Node<'_>) -> Option<(String, Action)> {
     if let Some(action) = verb(&camel(&name.text())) {
         return (!is_store(&callee)).then(|| (name.text().into_owned(), action));
     }
+    if LOGS.contains(&&*name.text()) {
+        return None;
+    }
     arguments
         .dfs()
         .filter(|node| {
@@ -100,13 +107,14 @@ fn address(text: &str) -> Option<Ids> {
             }
             let database = ["/tablesdb/", "/databases/"]
                 .iter()
-                .find_map(|mark| before.rsplit_once(mark))
-                .and_then(|(_, part)| id(part));
+                .find_map(|mark| before.rsplit_once(mark));
+            // Other services have tables and collections too, but no database stands before them.
+            let (_, database) = database?;
             let row = rest.strip_prefix('/').and_then(|rest| {
                 let end = rest.find(['/', '?']).unwrap_or(rest.len());
                 id(rest.get(..end)?)
             });
-            return Some(vec![database, id(table), row]);
+            return Some(vec![id(database), id(table), row]);
         }
     }
     None
@@ -229,11 +237,15 @@ fn returned<'a>(node: Node<'a>) -> Node<'a> {
     inner.unwrap_or(body)
 }
 
-/// The argument that holds the address: the one named `url`, or the first that is no method.
+/// The argument that holds the address: the one named `url`, also in an object that stands first, or the first that is no method.
 fn place<'a>(arguments: &Node<'a>) -> Option<Node<'a>> {
     let mut first = None;
     for argument in parts(arguments) {
-        let entries = if argument.kind() == "object" {
+        let is_object = argument.kind() == "object";
+        if is_object && first.is_some() {
+            continue;
+        }
+        let entries = if is_object {
             parts(&argument)
         } else {
             vec![argument.clone()]
@@ -277,6 +289,5 @@ pub(super) fn written<'a>(file: &str, call: &Node<'a>, names: &Seen<'_, 'a>) -> 
         kind: Kind::Database,
         action,
         ids: Some(address),
-        is_own: false,
     })
 }

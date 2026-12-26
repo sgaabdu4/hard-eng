@@ -70,7 +70,8 @@ impl BackendFunction {
             );
             is_known && words.iter().all(|word| !word.is_empty() && *word != "*")
         };
-        !is_outside(&self.folder)
+        let folder = self.folder.strip_prefix("./").unwrap_or(&self.folder);
+        !is_outside(folder.strip_suffix('/').unwrap_or(folder))
             && !(self.events.is_empty() && self.writes.is_empty())
             && self.writes.iter().all(is_place)
     }
