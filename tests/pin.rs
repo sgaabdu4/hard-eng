@@ -736,7 +736,7 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     project.git(&["add", "-A"])?;
     project.install()?;
     let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
-    let python = "          pipx install uv==0.11.32\n          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
+    let python = "          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
     assert_eq!(flow.matches(python).count(), 2, "{flow}");
     let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          PATH=\"$(dirname \"$(.he/hard-eng tools path bun)\"):$PATH\"\n          ";
     for command in ["bun run generate", "cd a && ls"] {
@@ -748,6 +748,54 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
         let out = project.command(PROGRAM).arg("install").output()?;
         assert!(said(&out).contains("prepare holds"), "{}", said(&out));
     }
+    Ok(())
+}
+
+#[test]
+fn the_written_step_for_python_packages_needs_no_program_of_the_machine_and_leaves_uv_to_the_next_steps()
+-> Tested {
+    let project = Project::new("pin-uv")?;
+    write(&project.root, "requirements.txt", "attrs==25.4.0\n")?;
+    write(&project.root, "one.py", "ONE = 1\n")?;
+    project.git(&["add", "-A"])?;
+    project.install()?;
+    let flow: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let steps = flow["jobs"]["check"]["steps"]
+        .as_array()
+        .ok_or("no steps")?;
+    let named = |step: &&Value| step["name"] == "Install the Python packages of the project";
+    let lines = steps
+        .iter()
+        .find(named)
+        .and_then(|step| step["run"].as_str());
+    let lines = lines.ok_or("no step")?;
+    let programs = project.dir.join("machine");
+    executable(&programs.join("uv"), b"#!/bin/sh\necho old\n")?;
+    let kept = project.dir.join("kept");
+    let place = kept.to_str().ok_or("no UTF-8")?;
+    let next = project.dir.join("next");
+    executable(&kept.join("uv"), b"#!/bin/sh\necho \"uv $*\"\n")?;
+    let launcher = |install: &str| {
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in\n'tools install uv') {install} ;;\n'tools path uv') echo '{place}/uv' ;;\n*) exit 9 ;;\nesac\n"
+        );
+        executable(&project.root.join(LAUNCHER), text.as_bytes())
+    };
+    let run = || {
+        let mut shell = Command::new("/bin/bash");
+        shell.args(["--noprofile", "--norc", "-eo", "pipefail", "-c", lines]);
+        shell.current_dir(&project.root).env("GITHUB_PATH", &next);
+        shell.env("PATH", &programs).output()
+    };
+    launcher("echo installed")?;
+    let out = run()?;
+    let done = "installed\nuv venv\nuv pip install -r requirements.txt\n";
+    assert_eq!((out.status.code(), said(&out).as_str()), (Some(0), done));
+    let told = fs::read_to_string(&next)?;
+    assert_eq!(told, format!("{place}\n"));
+    launcher("exit 3")?;
+    let out = run()?;
+    assert_eq!((out.status.code(), said(&out).as_str()), (Some(3), ""));
     Ok(())
 }
 
