@@ -1,3 +1,4 @@
+mod docs;
 mod scratch;
 mod ui_rules;
 mod ws;
@@ -1191,7 +1192,7 @@ fn the_job_list_check_and_the_line_of_verify_agree_for_each_pair_of_changed_file
     let kinds = [
         ("packages/shared/src/more.ts", "export const more = 1;\n"),
         ("tools/more.py", "MORE = 1\n"),
-        ("docs/more.md", "More\n"),
+        ("docs/more.txt", "More\n"),
         (".shellcheckrc", "# more\n"),
     ];
     for mix in (1_usize..1 << kinds.len()).filter(|mix| mix.count_ones() < 3) {

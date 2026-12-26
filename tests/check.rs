@@ -717,7 +717,7 @@ fn a_command_resolves_only_the_tools_it_starts() -> Result<(), Box<dyn Error>> {
     )?;
     assert!(out.status.success(), "{}", text(&out.stderr));
 
-    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    fs::write(repo.root.join("SUPPORT.md"), "words, not code\n")?;
     let data = data::data_with("check-lazy-data", &["bun"])?;
     let out = repo.run_with_env(
         "check",

@@ -1208,7 +1208,6 @@ fn every_rule_in_the_folder_runs_its_examples() -> Result<(), String> {
         .map(|e| e.map(|e| e.file_name()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
-    names.retain(|name| name != "README.md" && name != "CANDIDATES.md" && name != "LIMITS.md");
     names.sort();
     assert_eq!(
         names,

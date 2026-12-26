@@ -1,6 +1,7 @@
 use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
+use crate::docs::{self, Project};
 use crate::environments;
 use crate::file_length;
 use crate::foreign;
@@ -144,6 +145,8 @@ pub(crate) struct Run<'a> {
     pub(crate) base: &'a str,
     pub(crate) tree: &'a str,
     pub(crate) changes: &'a [Change],
+    pub(crate) listed: &'a BTreeSet<String>,
+    pub(crate) base_files: &'a [String],
     pub(crate) added: &'a Added,
     pub(crate) reformatted: &'a Reformatted<'a>,
     pub(crate) texts: BTreeMap<String, Texts>,
@@ -171,7 +174,13 @@ fn languages<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a
 }
 
 /// A deleted schema file counts too, because its removal is a finding.
-pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
+/// Whether the job uses the texts of the changed file.
+pub(crate) fn keeps(root: &Path, path: &str) -> bool {
+    is_ruled(root, path) || docs::keeps(path)
+}
+
+pub(crate) fn reads(project: &Project<'_>) -> bool {
+    let Project { root, changes, .. } = *project;
     // A lost file of the pin is a finding too.
     ruled(root, changes).next().is_some()
         || changes.iter().any(|change| pin_files::is_one(&change.path))
@@ -183,6 +192,7 @@ pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
         || query_columns::reads(changes)
+        || project.needs_documents()
 }
 
 fn ending(path: &str) -> &str {
@@ -197,7 +207,7 @@ enum Unread {
     NotJudged(&'static str),
 }
 
-/// Only a language whose valid files the grammar read in full blocks, see the table in limits.md.
+/// Only a language whose valid files the grammar read in full blocks.
 fn unread_in(path: &str, text: &str) -> Unread {
     match ending(path) {
         "dart" => Unread::Blocks,
@@ -337,8 +347,8 @@ fn is_in_poll(line: &str, above: &[&str]) -> bool {
 }
 
 type Sources = BTreeMap<String, String>;
-/// The file, the rule and the trimmed text of the line.
-type Group = (String, String, String);
+/// The file, the rule and the trimmed text of the line, or what a document names.
+pub(crate) type Group = (String, String, String);
 
 #[derive(Default)]
 struct Scanned {
@@ -812,6 +822,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
     let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;
+    let documents = documents(&run, &mut judged)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     schema_step::judge(run.root, run.base, run.changes, &mut judged)?;
     let Scanned { mut found, partial } = scan(&engine, &screens, &texts)?;
@@ -918,8 +929,61 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
         |file, line| fresh.has(file, line),
     ));
-    let body = judged.body(texts.len());
+    judged.add(crate::same_list::judge(
+        run.root,
+        run.base,
+        run.changes,
+        |file, line| fresh.has(file, line),
+    )?);
+    let body = judged.body(texts.len() + documents);
     Ok((written(&run, &body)?, judged.notes()))
+}
+
+/// Judges the documents of the project and gives their count.
+fn documents(run: &Run<'_>, judged: &mut Judged) -> Result<usize, CheckError> {
+    let project = Project {
+        root: run.root,
+        changes: run.changes,
+        listed: run.listed,
+        base_files: run.base_files,
+    };
+    let lost = docs::lost_names(project, run.base, run.tree, &run.texts)?;
+    if lost.is_empty() && !project.needs_documents() {
+        return Ok(0);
+    }
+    let found = docs::findings(project, run.base, run.tree, &run.texts, &lost)?;
+    for path in &found.generated {
+        judged.skip(path, GENERATED);
+    }
+    for path in &found.unread {
+        judged.block(path, 1, "unread-file");
+    }
+    let mut fresh = Fresh::of(run.added);
+    let moved = found.fresh.into_iter();
+    fresh
+        .0
+        .extend(moved.map(|(path, lines)| (path, Some(lines))));
+    let mut named: BTreeMap<(String, u32, String), Vec<String>> = BTreeMap::new();
+    for ((file, rule, what), lines) in &found.now {
+        for line in lines.iter().filter(|_| !what.is_empty()) {
+            let place = (file.clone(), *line, rule.clone());
+            named.entry(place).or_default().push(format!("`{what}`"));
+        }
+    }
+    let mut trial = Judged::default();
+    trial.weigh(found.now, &fresh, |file, rule, what| {
+        let group = (file.to_owned(), rule.to_owned(), what.to_owned());
+        found.before.get(&group).map_or(0, BTreeSet::len)
+    });
+    judged.old += trial.old;
+    for place in trial.findings {
+        let (file, line, rule) = &place;
+        match named.get(&place) {
+            Some(whats) => judged.report(file, *line, rule, whats.join(", ")),
+            None => judged.block(file, *line, rule),
+        }
+    }
+    Ok(found.scanned)
 }
 
 fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {

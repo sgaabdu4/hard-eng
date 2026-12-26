@@ -1072,7 +1072,7 @@ fn a_project_where_nothing_can_start_the_backend_is_still_found() -> Tested {
             "documents",
             "bunx playwright test",
             &[
-                ("docs/e2e.md", "Run `supabase start` first.\n"),
+                ("docs/README.md", "Run `supabase start` first.\n"),
                 ("docs/run.sh", "supabase start\n"),
                 ("NOTES.txt", "supabase start\n"),
                 ("bun.lock", "{\"note\":\"supabase start\"}\n"),

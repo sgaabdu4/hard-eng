@@ -218,6 +218,8 @@ mod question_card;
 mod reached;
 #[path = "../react.rs"]
 mod react;
+#[path = "../readme.rs"]
+mod readme;
 #[path = "../record.rs"]
 mod record;
 #[path = "../recordings.rs"]
@@ -258,6 +260,8 @@ mod rule_types;
 mod rule_variants;
 #[path = "../rules.rs"]
 mod rules;
+#[path = "../same_list.rs"]
+mod same_list;
 #[path = "../schema_step.rs"]
 mod schema_step;
 #[path = "../screen.rs"]

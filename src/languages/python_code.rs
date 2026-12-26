@@ -190,6 +190,46 @@ fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     }
 }
 
+/// A `try` or `if` with an import and at most 3 other lines, such as `try: import yaml` with `yaml = None` below `except ImportError`.
+fn guards_imports(node: &Node<'_>) -> bool {
+    let long = |one: &Node<'_>| one.end_pos().line() - one.start_pos().line() + 1;
+    let imports: usize = node
+        .dfs()
+        .filter(|one| ["import_statement", "import_from_statement"].contains(&one.kind().as_ref()))
+        .map(|one| long(&one))
+        .sum();
+    imports > 0 && long(node) <= imports + 3
+}
+
+/// The lines that do something. Files can start in the same way, and two functions can take the same parameters, with nothing that one place could own.
+pub(super) fn working_lines(text: &str) -> BTreeSet<u32> {
+    let tree = AstGrep::new(text, SupportLang::Python);
+    let mut lines = BTreeSet::new();
+    let mut open = vec![tree.root()];
+    while let Some(node) = open.pop() {
+        let kind = node.kind();
+        let is_text =
+            kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
+        let guard = ["try_statement", "if_statement"].contains(&kind.as_ref());
+        if is_text || kind == "comment" || kind.contains("import") {
+            continue;
+        }
+        if guard && guards_imports(&node) {
+            continue;
+        }
+        if ["function_definition", "class_definition"].contains(&kind.as_ref()) {
+            open.extend(node.field("body"));
+            continue;
+        }
+        if node.is_leaf() {
+            let line = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
+            lines.extend(line(node.start_pos().line())..=line(node.end_pos().line()));
+        }
+        open.extend(node.children());
+    }
+    lines
+}
+
 fn arms(top: &Node<'_>, lines: &BTreeMap<u32, u32>) -> BTreeMap<u32, Arm> {
     let first = |one: &Node<'_>| u32::try_from(one.start_pos().line() + 1).unwrap_or(u32::MAX);
     let last = |one: &Node<'_>| u32::try_from(one.end_pos().line() + 1).unwrap_or(u32::MAX);

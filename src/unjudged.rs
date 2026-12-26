@@ -1,6 +1,6 @@
 //! What no type job and no test job judges. A check that passes names it, so that no part of a change passes in silence.
 
-use crate::foreign::{self, is_foreign};
+use crate::foreign::is_foreign;
 use crate::git::{self, Change, GitError};
 use crate::graph::{self, Pick};
 use crate::languages;
@@ -313,7 +313,7 @@ pub(crate) fn lines(
             .filter(|path| !has_modules_folder(path) && is_one(path) && !is_foreign(root, path))
             .collect()
     };
-    let mut lines = foreign::lines(root, changes);
+    let mut lines = Vec::new();
     for (name, endings) in LANGUAGES {
         let is_one = |path: &str| {
             let ending = ending(path).to_ascii_lowercase();

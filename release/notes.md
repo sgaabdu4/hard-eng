@@ -48,8 +48,6 @@ The script compares the program with its checksum before it starts it. The [READ
 - It does not check the licences of your packages. The older version could. A move names the commands that you can keep for that.
 - GitLab: the parts for it are there, but nobody has tried them on a real GitLab yet. They also do less than those for GitHub.
 
-All known limits are in [limits.md](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/limits.md).
-
 ## Files
 
 - `hard-eng-0.1.2-linux-x64.gz` and `hard-eng-0.1.2-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor

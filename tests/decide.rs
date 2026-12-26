@@ -999,7 +999,7 @@ fn a_run_path_with_a_ref_suffix_is_not_the_supported_workflow_path() -> Result<(
 fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result<(), Box<dyn Error>>
 {
     let case = case_from(ready("decide-real")?, "", |repo| {
-        fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+        fs::write(repo.root.join("SUPPORT.md"), "words, not code\n")?;
         Ok(())
     })?;
     let workflow_ref = format!("{REPO}/{WORKFLOW}@refs/pull/7/merge");
@@ -2109,7 +2109,7 @@ fn a_regression_row_is_refused_until_its_run_is_stored() -> Result<(), Box<dyn E
     let told = case.follow(line)?;
     assert!(told.contains("verified 1 rows"), "{told}");
     judged(&case)?.allows("Proof: 1 criteria file of this change is verified.");
-    fs::write(case.repo.root.join("NOTES.md"), "late\n")?;
+    fs::write(case.repo.root.join("SUPPORT.md"), "late\n")?;
     let case = case.with_commit(&["-m", "late"])?;
     case.review("[]")?;
     judged(&case)?.line("proof-missing: ")?;
@@ -2198,7 +2198,7 @@ fn a_change_of_another_kind_or_size_is_not_small() -> Result<(), Box<dyn Error>>
         ("link", |repo, money| {
             Ok(std::os::unix::fs::symlink(
                 money,
-                repo.root.join("NOTES.md"),
+                repo.root.join("SUPPORT.md"),
             )?)
         }),
         ("site", |repo, _| {
@@ -2546,7 +2546,7 @@ fn a_run_during_which_the_head_moved_proves_nothing() -> Result<(), Box<dyn Erro
     );
     let case = regression_that("decide-proof-moved", "-", &moves)?;
     let first = case.head.clone();
-    fs::write(case.repo.root.join("NOTES.md"), "late\n")?;
+    fs::write(case.repo.root.join("SUPPORT.md"), "late\n")?;
     let case = case.with_commit(&["-m", "late"])?;
     case.review("[]")?;
     git(&case.repo.root, &["tag", "late", &case.head])?;

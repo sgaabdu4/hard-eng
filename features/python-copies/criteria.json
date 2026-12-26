@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "outcome": "The check for copied Python code names real copies and no longer stops two files that only start in the same way.",
+  "scope": "The finding copied-code of py-whole. The other findings of the job stay as they were.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "no-copy",
+      "text": "An equal start with imports, an equal list of parameters and two equal tests are no copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "an_equal_start_an_equal_list_of_parameters_and_an_equal_test_are_no_copies"
+      }
+    },
+    {
+      "id": "real-copy",
+      "text": "A new copy of code that does something still stops, and an old one does not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "a_copy_of_code_is_stopped_and_an_old_copy_is_not"
+      }
+    },
+    {
+      "id": "decorators",
+      "text": "Equal decorators over two functions are a copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "equal_decorators_over_two_functions_are_a_copy"
+      }
+    },
+    {
+      "id": "beside-import",
+      "text": "Equal work beside an import inside try or if is a copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "equal_work_beside_an_import_is_a_copy"
+      }
+    }
+  ]
+}
