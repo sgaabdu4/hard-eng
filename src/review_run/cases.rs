@@ -125,9 +125,13 @@ pub(super) fn run(
     }
     if !asks.is_empty() {
         let root = fs::canonicalize(&change.root).map_err(|error| Refusal(error.to_string()))?;
-        let bun = bun().map_err(Refusal)?;
         let wanted: Vec<Ask> = asks.iter().map(|(.., ask)| ask.clone()).collect();
-        let answers = regression_run::run(&root, &change.head, &bun, &wanted)
+        let bun = if wanted.iter().any(Ask::needs_bun) {
+            Some(bun().map_err(Refusal)?)
+        } else {
+            None
+        };
+        let answers = regression_run::run(&root, &change.head, bun.as_ref(), &wanted)
             .map_err(|error| Refusal(error.0))?;
         for ((point, is_known, ask), answer) in asks.into_iter().zip(answers) {
             let holds = match &answer.state {
