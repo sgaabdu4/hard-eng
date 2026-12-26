@@ -312,9 +312,9 @@ pub(crate) fn copy_settings(
 }
 
 /// The findings that the changed files can have, each package in its own runs. `left` gets what is too large
-/// for the search for copied markup.
+/// for the search for copied markup, and `compiled` keeps the compiled tool for the next run.
 pub(crate) fn marked(
-    (bun, program): (&Path, &Path),
+    (bun, program, compiled): (&Path, &Path, Option<&Path>),
     root: &Path,
     (changes, near): (&[Change], &BTreeSet<String>),
     files: &BTreeSet<String>,
@@ -404,6 +404,12 @@ pub(crate) fn marked(
                 .env("HOME", own.path())
                 .env("TMPDIR", own.path())
                 .env("REACT_DOCTOR_PARALLEL", "1");
+            // Both hold the compiled form of the tool's own files, named by their content.
+            if let Some(folder) = compiled {
+                command
+                    .env("BUN_RUNTIME_TRANSPILER_CACHE_PATH", folder.join("bun"))
+                    .env("HARD_ENG_KEPT_MODULES", folder.join("node"));
+            }
             due.push((scan, report, command, own));
         }
         // Each scan has one thread and folders of its own, so both run at once.
