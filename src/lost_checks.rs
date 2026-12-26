@@ -2,9 +2,11 @@
 //! one elsewhere, a new one in the same file or in a helper, or code that is gone.
 
 use crate::code::{self, ancestors, field};
+use crate::dart_uses::{Made, Use, Uses};
 use crate::design_parts;
 use crate::fallow::plain;
 use crate::git::{self, Change, GitError};
+use crate::gone_parts::{Gone, Parts, holds};
 use crate::tool_output::is_generated;
 use crate::{added_places, foreign, work};
 use serde_json::Value;
@@ -66,6 +68,8 @@ struct Check {
     is_looped: bool,
     /// How many values it compares.
     weight: usize,
+    /// What the value that it asks about uses, in Dart.
+    about: Vec<Use>,
 }
 
 struct Unit {
@@ -77,6 +81,8 @@ struct Unit {
     /// Whether a loop makes more than one test of it.
     is_table: bool,
     checks: Vec<Check>,
+    /// Only in Dart.
+    uses: Uses,
 }
 
 #[derive(Default)]
@@ -86,23 +92,36 @@ struct Read {
     loose: Vec<Check>,
     /// Each `throw` behind an `if`: a check that also tells the types what is there.
     throws: usize,
+    /// What the code around the tests makes, in Dart.
+    around: Made,
 }
 
 /// A changed test file. A side with no file is empty.
-pub(crate) struct Texts {
-    pub(crate) file: String,
-    pub(crate) old: String,
-    pub(crate) new: String,
+struct Texts {
+    file: String,
+    old: String,
+    new: String,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Lost {
-    pub(crate) file: String,
-    pub(crate) line: u32,
-    pub(crate) said: String,
+struct Lost {
+    file: String,
+    line: u32,
+    said: String,
 }
 
 const RULE: &str = "lost-check";
+
+struct Found {
+    lost: Vec<Lost>,
+    /// The removed tests that went with their part, each with its file.
+    let_go: Vec<String>,
+}
+
+pub(crate) struct Told {
+    pub(crate) findings: Vec<Value>,
+    pub(crate) let_go: Vec<String>,
+}
 
 /// The findings of a change, as the job that reads the added lines tells them.
 pub(crate) fn findings(
@@ -110,11 +129,14 @@ pub(crate) fn findings(
     base: &str,
     changes: &[Change],
     listed: &BTreeSet<String>,
-) -> Result<Vec<Value>, GitError> {
+) -> Result<Told, GitError> {
     let is_test = |file: &str| is_test(file) && is_ours(root, file);
     let tests: Vec<&str> = paths(changes).filter(|file| is_test(file)).collect();
     if tests.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Told {
+            findings: Vec::new(),
+            let_go: Vec::new(),
+        });
     }
     let now = |file: &str| git::project_text(root, file).unwrap_or_default();
     let olds = old_texts(root, base, &tests)?;
@@ -131,21 +153,26 @@ pub(crate) fn findings(
         })
         .collect();
     if texts.iter().all(|text| text.old.is_empty()) {
-        return Ok(Vec::new());
+        return Ok(Told {
+            findings: Vec::new(),
+            let_go: Vec::new(),
+        });
     }
     // Read only when a check is gone, because all code of the product is asked.
     let was = OnceCell::new();
     let is = OnceCell::new();
     let failed = OnceCell::new();
-    let is_gone = |word: &str| {
-        let was = was.get_or_init(|| {
+    let was = || {
+        was.get_or_init(|| {
             let code: Vec<&str> = paths(changes).filter(|file| is_product(file)).collect();
             old_texts(root, base, &code).unwrap_or_else(|error| {
                 drop(failed.set(error));
                 BTreeMap::new()
             })
-        });
-        was.values().any(|text| holds(text, word)) && {
+        })
+    };
+    let is_gone = |word: &str| {
+        was().values().any(|text| holds(text, word)) && {
             let is = is.get_or_init(|| {
                 let code = listed.iter().filter(|file| is_product(file));
                 code.map(|file| now(file)).collect::<Vec<String>>()
@@ -153,11 +180,31 @@ pub(crate) fn findings(
             !is.iter().any(|text| holds(text, word))
         }
     };
-    let found = lost(&texts, &is_gone);
+    let gone = OnceCell::new();
+    let is_free = |check: &Check, unit: &Unit, around: &Made| {
+        let gone = gone.get_or_init(|| {
+            let is_dart = |file: &&str| file.ends_with(".dart");
+            let is_part = |file: &&str| is_dart(file) && is_product(file);
+            let changed: BTreeSet<&str> = paths(changes).filter(is_part).collect();
+            let old = was().iter().filter(|(file, _)| is_dart(&file.as_str()));
+            let all = || listed.iter().map(String::as_str);
+            let other = all().filter(is_part).filter(|file| !changed.contains(file));
+            let tests = all().filter(|file| is_dart(file) && is_test(file));
+            Gone::new(Parts {
+                was: old.map(|(_, text)| text.clone()).collect(),
+                now: changed.iter().map(|file| now(file)).collect(),
+                still: other.map(now).collect(),
+                tests: tests.map(now).collect(),
+            })
+        });
+        gone.is_test_of_it(&unit.uses, around)
+            && !gone.asks_what_stays(&check.about, &unit.uses, around)
+    };
+    let Found { lost, let_go } = lost(&texts, &is_gone, &is_free);
     if let Some(error) = failed.into_inner() {
         return Err(error);
     }
-    let told = found.into_iter().map(|lost| {
+    let told = lost.into_iter().map(|lost| {
         serde_json::json!({
             "file": lost.file,
             "line": lost.line,
@@ -165,7 +212,10 @@ pub(crate) fn findings(
             "message": lost.said,
         })
     });
-    Ok(told.collect())
+    Ok(Told {
+        findings: told.collect(),
+        let_go,
+    })
 }
 
 fn paths(changes: &[Change]) -> impl Iterator<Item = &str> {
@@ -211,23 +261,15 @@ fn is_product(file: &str) -> bool {
     (is_text || added_places::is_code(file)) && !added_places::is_test(file)
 }
 
-/// Whether the text has the word, not as a part of a longer one.
-fn holds(text: &str, word: &str) -> bool {
-    let is_part =
-        |sign: Option<char>| sign.is_some_and(|sign| sign.is_alphanumeric() || sign == '_');
-    text.match_indices(word).any(|(at, _)| {
-        let (before, after) = (text.get(..at), text.get(at + word.len()..));
-        !is_part(before.and_then(|text| text.chars().next_back()))
-            && !is_part(after.and_then(|text| text.chars().next()))
-    })
-}
-
 /// A file and a test in it.
 type At = (usize, usize);
+type IsFree<'a> = dyn Fn(&Check, &Unit, &Made) -> bool + 'a;
 type IsPair<'a> = dyn Fn(&At, &At) -> bool + 'a;
 
 /// `is_gone`: whether a word stood in the changed code of the product and stands nowhere in it now.
-pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost> {
+/// `is_free`: whether a check of a removed Dart test went with the part that it was about.
+fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool, is_free: &IsFree<'_>) -> Found {
+    let mut let_go = Vec::new();
     let mut names = Vec::new();
     let (mut olds, mut news) = (Vec::new(), Vec::new());
     for text in texts {
@@ -277,7 +319,18 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
                 continue;
             }
             let mut gone: Vec<&Check> = unit.checks.iter().collect();
-            gone.retain(|check| !words(&check.text).any(is_gone) && !spare.has_equal(check));
+            gone.retain(|check| {
+                !words(&check.text).any(is_gone)
+                    && !spare.has_equal(check)
+                    && !is_free(check, unit, &read.around)
+            });
+            if unit
+                .checks
+                .iter()
+                .any(|check| is_free(check, unit, &read.around))
+            {
+                let_go.push(format!("{}: {}", names[file], unit.name));
+            }
             if cover(&mut spare.rows[file], &mut spare.helpers, gone.len()) < gone.len() {
                 found.push(Lost {
                     file: names[file].to_owned(),
@@ -291,7 +344,10 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
             }
         }
     }
-    found
+    Found {
+        lost: found,
+        let_go,
+    }
 }
 
 fn strong(checks: &[Check]) -> usize {
@@ -474,6 +530,7 @@ fn read(file: &str, text: &str) -> Option<Read> {
     let said = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
     let mut found = Read::default();
     let mut units: BTreeMap<usize, Unit> = BTreeMap::new();
+    let is_dart = file.ends_with(".dart");
     for node in design_parts::nodes(tree.root_node())
         .into_iter()
         .filter(Node::is_named)
@@ -486,6 +543,11 @@ fn read(file: &str, text: &str) -> Option<Read> {
                 line,
                 is_table: ancestors(node).any(|one| is_loop(one, &said)),
                 checks: Vec::new(),
+                uses: if is_dart {
+                    Uses::of(node, text, &|_| false)
+                } else {
+                    Uses::default()
+                },
             });
         }
         let is_behind_if =
@@ -500,10 +562,19 @@ fn read(file: &str, text: &str) -> Option<Read> {
                 .by_ref()
                 .last()
                 .and_then(|one| units.get_mut(&one.id()));
-            let check = check(node, &said);
+            let mut check = check(node, &said);
+            if is_dart {
+                let asked = code::arguments(node).into_iter().take(1);
+                let uses = asked.map(|one| Uses::of(one, text, &|_| false));
+                check.about = uses.flat_map(|uses| uses.body).collect();
+            }
             own.map_or(&mut found.loose, |unit| &mut unit.checks)
                 .push(check);
         }
+    }
+    if is_dart {
+        let is_test = |node: Node<'_>| units.contains_key(&node.id());
+        found.around = Uses::of(tree.root_node(), text, &is_test).made;
     }
     found.units = units.into_values().collect();
     found.units.sort_by_key(|unit| unit.line);
@@ -668,6 +739,7 @@ fn check<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> Check {
         text: text.to_owned(),
         subject: arguments.first().map_or(text, |one| said(*one)).to_owned(),
         is_weak,
+        about: Vec::new(),
         is_looped: around.any(|one| is_loop(one, said)),
         weight: weight(whole),
     }
@@ -717,7 +789,11 @@ mod tests {
     }
 
     fn count(texts: &[Texts]) -> usize {
-        lost(texts, &|word| word == "gone").len()
+        lost(texts, &|word| word == "gone", &|_, unit, around| {
+            unit.uses.names(around).contains("Gone")
+        })
+        .lost
+        .len()
     }
 
     const SCRIPT: &str = "a.test.ts";
@@ -926,6 +1002,31 @@ mod tests {
         for (file, old, new) in cases {
             assert_eq!(count(&[text(file, &old, &new)]), 0, "{old}{new}");
         }
+    }
+
+    #[test]
+    fn a_dart_test_goes_with_the_type_that_it_builds() {
+        let empty = "void main() {}\n";
+        for built in ["Gone(a)", "const Gone(a)", "Gone.wide(a)", "[Gone<int>(a)]"] {
+            let old = dart(&format!("show({built}); expect(size, 4);"));
+            assert_eq!(count(&[text(DART, &old, empty)]), 0, "{built}");
+        }
+        for named in ["Stays(a)", "/* Gone(a) */ b", "'Gone(a)'", "NotGone(a)"] {
+            let old = dart(&format!("show({named}); expect(size, 4);"));
+            assert_eq!(count(&[text(DART, &old, empty)]), 1, "{named}");
+        }
+        for before in [
+            "setUp(() { a = Gone(1); });",
+            "setUpAll(() { a = Gone(1); });",
+            "final a = Gone(1);",
+        ] {
+            let old =
+                dart("show(a); expect(size, 4);").replace("{ test", &format!("{{ {before} test"));
+            assert_eq!(count(&[text(DART, &old, empty)]), 0, "{before}");
+        }
+        let old = dart("show(Gone(a)); expect(size, 4); expect(b, 1);");
+        let new = dart("show(Stays(a)); expect(size, 4);");
+        assert_eq!(count(&[text(DART, &old, &new)]), 1);
     }
 
     #[test]
