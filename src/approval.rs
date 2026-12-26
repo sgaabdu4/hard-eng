@@ -2,6 +2,7 @@ mod question;
 mod reader;
 mod shelf;
 
+use crate::guard;
 pub(crate) use question::shows_nothing;
 use question::{Kind, Question};
 use reader::Verdict;
@@ -9,6 +10,7 @@ pub(crate) use reader::{agrees, is_notice, plain, prompts};
 use serde_json::Value;
 pub(crate) use shelf::now;
 use shelf::{Asked, Reply, Session, Shelf, State};
+use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -124,6 +126,39 @@ pub(crate) fn date(at: u64) -> String {
     let day = rest - (153 * part + 2) / 5 + 1;
     let (hour, minute, second) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
+/// The data folder that holds the store of the answers.
+pub(crate) fn data() -> Result<String, String> {
+    let store = shelf::data()?;
+    let above = store.parent().unwrap_or(&store);
+    let above = above.to_str();
+    above
+        .map(str::to_owned)
+        .ok_or_else(|| "the data folder is no text".to_owned())
+}
+
+/// Whether a file stands in the store of the answers, also when nothing is there yet.
+pub(crate) fn holds(file: &Path) -> bool {
+    let Ok(store) = shelf::data() else {
+        return false;
+    };
+    let plain = guard::plain(file);
+    let store = real(&store);
+    [file, &*plain]
+        .iter()
+        .any(|path| real(path).starts_with(&store))
+}
+
+/// The path with each link in the part of it that is there followed.
+fn real(path: &Path) -> PathBuf {
+    let mut above = path.ancestors();
+    let found = above.find_map(|above| Some((above, fs::canonicalize(above).ok()?)));
+    let Some((above, real)) = found else {
+        return path.to_owned();
+    };
+    path.strip_prefix(above)
+        .map_or_else(|_| path.to_owned(), |rest| real.join(rest))
 }
 
 pub(crate) const USAGE: &str = "usage: hard-eng ask < <record> | ask --id <id> | ask --standing | ask --standing-off | answers [--find <words>] | answers --id <id> | answers --act <act> --scope <scope>";

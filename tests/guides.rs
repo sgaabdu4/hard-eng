@@ -174,6 +174,7 @@ fn refused_order(text: &str) -> Option<String> {
         has: &|_, _| false,
         unmerged: &|_, _| None,
         untried: &|_, _| None,
+        data: &String::new,
     };
     code(text)
         .into_iter()

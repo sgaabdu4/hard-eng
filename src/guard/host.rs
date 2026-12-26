@@ -268,6 +268,12 @@ fn start_refusal(
         has(key, &PLACE_KEYS) && names_production(&value.join(" "))
             || is_on(value) && names_production(&key.join(" "))
     });
+    // The place stands in a file that is not read.
+    let is_unread = given.iter().any(|text| {
+        text.split_once("=@")
+            .is_some_and(|(key, _)| has(&words(key), &PLACE_KEYS))
+    });
+    let is_production = is_production || is_unread;
     let is_elsewhere = is_other(&words(workflow))
         || fields.iter().any(|(key, value)| {
             is_other(value) || is_on(value) && key.iter().any(|word| word == "dry")
@@ -431,10 +437,35 @@ fn api(
         .map(|part| part.to_ascii_lowercase())
         .collect();
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
-    if matches!(
+    let is_graphql = matches!(
         parts[..],
         ["graphql"] | ["api", "graphql"] | ["api", _, "graphql"]
-    ) {
+    );
+    let is_review = matches!(
+        parts[..],
+        [.., "pulls", _, "reviews"] | [.., "pulls", _, "reviews", _, "events"]
+    );
+    let unread = |word: &&&Word| {
+        let text = word.text.trim_start();
+        let is_file = text.starts_with("query=@") && text != "query=@-";
+        is_file || text != "-" && !text.starts_with(['{', '[']) && !text.contains('=')
+    };
+    if (is_graphql || is_review)
+        && let Some(file) = fields.iter().find(unread)
+    {
+        return Some(Refusal::Named(format!(
+            "The guard cannot read what `{}` sends to the host. Write that file with a command of its own, then give it by its path.",
+            shown(&file.text)
+        )));
+    }
+    let is_open = |word: &&Word| {
+        let value = word.text.strip_prefix("event=");
+        value.is_some_and(|value| value.contains(RUN_TIME) || value.starts_with('@'))
+    };
+    if is_review && fields.iter().copied().any(|word| is_open(&word)) {
+        return Some(Refusal::Hidden("the event of this review"));
+    }
+    if is_graphql {
         let given = input.iter().filter(|_| from_input);
         let texts: Vec<&Word> = fields.into_iter().chain(given).collect();
         return graphql(program, &texts);

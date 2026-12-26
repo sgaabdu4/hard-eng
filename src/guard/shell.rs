@@ -1015,6 +1015,8 @@ impl Reader<'_> {
                     let word = self.word(part);
                     if targets > 1 {
                         call.words.extend(self.words(part));
+                    } else if has(">&") && word.text.chars().all(|c| matches!(c, '0'..='9' | '-')) {
+                        // `2>&1` joins two outputs and writes no file.
                     } else if is_output {
                         self.reading.writes.push(Call {
                             words: vec![Word::plain("tee"), word],

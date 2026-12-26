@@ -1,3 +1,4 @@
+use super::options::{Argument, Form, is_off, scan};
 use super::shell::{self, CLOCK, Call, Loop, RUN_TIME, Reading, Rounds, Word, is_clock};
 use super::values;
 use super::{Refusal, SHELLS, fed, program, shell_texts, unwrap};
@@ -43,6 +44,9 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                     if limit.is_some_and(|most| most < LONG) {
                         continue;
                     }
+                    if let Some(what) = watch(&made) {
+                        return Some(long(&format!("`{what}`"), "30 seconds or more", ""));
+                    }
                     // What `timeout` ends holds the turn no longer than that, in each round around it.
                     let most = limit.map_or(most, |limit| most.min(times(limit) * limit));
                     made.piped.clone_from(&piped);
@@ -86,6 +90,52 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
         }
     }
     None
+}
+
+/// A command of the host's tool that ends only when the run does.
+fn watch(call: &Call) -> Option<&'static str> {
+    const WATCHES: [(&str, &[&str], &[&str]); 4] = [
+        ("gh pr checks --watch", &["pr", "checks"], &["--watch"]),
+        ("gh run watch", &["run", "watch"], &[]),
+        (
+            "glab ci status --live",
+            &["ci", "status"],
+            &["--live", "-l"],
+        ),
+        (
+            "glab pipeline status --live",
+            &["pipeline", "status"],
+            &["--live", "-l"],
+        ),
+    ];
+    let (first, words) = call.words.split_first()?;
+    let name = program(&first.text);
+    let form = Form {
+        values: "Rbi",
+        long: &["repo", "interval", "branch"],
+        ..Form::default()
+    };
+    let (arguments, _) = scan(words, form, false);
+    let operands: Vec<&str> = arguments
+        .iter()
+        .filter_map(|argument| match argument {
+            Argument::Operand(word) => Some(&*word.text),
+            _ => None,
+        })
+        .collect();
+    let has = |asked: &[&str]| {
+        arguments.iter().any(|argument| match argument {
+            Argument::Flag(name) => asked.contains(&&**name),
+            Argument::Value(name, value) => asked.contains(&&**name) && !is_off(&value.text),
+            _ => false,
+        })
+    };
+    let (what, _, _) = WATCHES.iter().find(|(what, acts, flags)| {
+        what.split(' ').next() == Some(name)
+            && operands.starts_with(acts)
+            && (flags.is_empty() || has(flags))
+    })?;
+    (!has(&["--help", "-h"])).then_some(*what)
 }
 
 fn long_program(rounds: f64, total: f64, most: f64) -> Option<Refusal> {

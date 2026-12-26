@@ -120,6 +120,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 has: &|folder, name| live_data::is_live(&event.cwd.join(folder), name, &bases),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
                 untried: &|bases, script| live_run::untried(&event.cwd, bases, script),
+                data: &|| approval::data().unwrap_or_default(),
             };
             guard::refusal_in(command, &place, Some(&event.cwd))
                 .or_else(|| {
@@ -159,6 +160,9 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         Kind::HelperCard => {
             project(&event).ok()?;
             Some(Reply::Deny(question_card::HELPER.into()))
+        }
+        Kind::Edit(file) => {
+            approval::holds(&event.cwd.join(file)).then(|| Reply::Deny(guard::FORGED.to_owned()))
         }
         Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
         Kind::Called {

@@ -302,10 +302,7 @@ pub(super) fn judge(
     }
     let sets_a_variable = |tail: &&[&str]| match tail {
         ["environments", place, "variables"] | ["environments", place, "variables", _] => {
-            let mut parts = place.split(|c: char| !c.is_ascii_alphanumeric());
-            !names_production(place)
-                && !place.contains(RUN_TIME)
-                && !parts.any(|part| ["live", "prd"].contains(&part))
+            !names_production(place) && !place.contains(RUN_TIME)
         }
         _ => false,
     };
@@ -360,7 +357,8 @@ pub(super) fn deployment(fields: Option<Vec<(String, String)>>) -> (String, Stri
             .find(|(name, _)| name == asked)
             .map(|(_, value)| value.clone())
     };
-    let is_plain = |place: &String| !place.is_empty() && !place.contains(RUN_TIME);
+    let is_plain =
+        |place: &String| !place.is_empty() && !place.starts_with('@') && !place.contains(RUN_TIME);
     let place = value("environment").filter(is_plain);
     let place = place.filter(|_| value("production_environment").is_none_or(|set| is_off(&set)));
     (

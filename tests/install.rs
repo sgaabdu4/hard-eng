@@ -1727,7 +1727,7 @@ fn for_client(name: &str, text: &str) -> String {
     }
     text.replace(
         "\"matcher\": \"Bash\",\n",
-        "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact\",\n",
+        "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact|Write|Edit|NotebookEdit\",\n",
     )
 }
 
@@ -1811,19 +1811,24 @@ fn install_keeps_a_text_of_the_project_for_its_commits() -> Tested {
 }
 
 #[test]
-fn an_installed_matcher_with_no_page_tool_is_updated() -> Tested {
+fn an_installed_matcher_that_lacks_a_tool_is_updated() -> Tested {
     let root = scratch::scratch("install-hooks-pages")?;
     installed(&root)?;
     let name = ".claude/settings.json";
     let now = read(&root, name)?;
-    let earlier = now.replace("|AskUserQuestion|Artifact\"", "|AskUserQuestion\"");
-    assert_ne!(earlier, now);
-    support::write(&root, name, &earlier)?;
-    assert_eq!(
-        installed(&root)?,
-        "hard-eng install: wrote .claude/settings.json\nCommit the files that it wrote, so that each clone and each worktree has them.\n"
-    );
-    assert_eq!(read(&root, name)?, now);
+    for without in [
+        "|Artifact|Write|Edit|NotebookEdit",
+        "|Write|Edit|NotebookEdit",
+    ] {
+        let earlier = now.replace(&format!("{without}\""), "\"");
+        assert_ne!(earlier, now);
+        support::write(&root, name, &earlier)?;
+        assert_eq!(
+            installed(&root)?,
+            "hard-eng install: wrote .claude/settings.json\nCommit the files that it wrote, so that each clone and each worktree has them.\n"
+        );
+        assert_eq!(read(&root, name)?, now);
+    }
     Ok(())
 }
 

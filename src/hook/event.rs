@@ -29,6 +29,8 @@ pub(super) enum Kind {
     Card(Value),
     /// A helper shows it.
     HelperCard,
+    /// A tool of the client writes this file.
+    Edit(PathBuf),
     /// The agent publishes a page with this input.
     Page {
         input: Value,
@@ -159,6 +161,9 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
 /// The tools that run a shell command. Claude Code before 2.1.314 does not name a monitor as `Bash`.
 const SHELLS: [&str; 3] = ["Bash", "Monitor", "PowerShell"];
 
+/// The tools of Claude Code that write one file.
+const EDITORS: [&str; 3] = ["Write", "Edit", "NotebookEdit"];
+
 fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
     let heard = |words| Kind::Heard {
         words,
@@ -187,6 +192,16 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
             None => Kind::Card(input.tool_input),
             Some(_) => Kind::HelperCard,
         },
+        "PreToolUse" if EDITORS.contains(&input.tool_name.as_str()) => {
+            let paths = ["file_path", "notebook_path"];
+            let mut paths = paths
+                .iter()
+                .filter_map(|name| input.tool_input[name].as_str());
+            match paths.next() {
+                Some(path) => Kind::Edit(PathBuf::from(path)),
+                None => return Ok(None),
+            }
+        }
         "PreToolUse" if input.tool_name == "Artifact" => Kind::Page {
             input: input.tool_input,
             transcript: input.transcript_path,
