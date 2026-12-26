@@ -209,15 +209,11 @@ jobs:
           # Ubuntu lets only a named program start the sandbox of a browser.
           printf 'abi <abi/4.0>,\nprofile page-tests %s flags=(unconfined) {\n  userns,\n}\n' \
             "$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" | sudo apparmor_parser --replace
-          # The whole browser gives each site a process of its own. The small one does so only when it is told.
-          printf '#!/bin/sh\nexec %s --site-per-process "$@"\n' \
-            "$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" > "$RUNNER_TEMP/page-browser"
-          chmod 755 "$RUNNER_TEMP/page-browser"
       - name: Tests of this part
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
           RULE_CHANGES: ${{ runner.temp }}/rule-changes
-          HARD_ENG_TEST_BROWSER: ${{ runner.temp }}/page-browser
+          HARD_ENG_TEST_BROWSER: ${{ runner.temp }}/chrome-headless-shell-linux64/chrome-headless-shell
         run: ./gate.sh tests ${{ matrix.part }}/16 "$RUNNER_TEMP/programs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
