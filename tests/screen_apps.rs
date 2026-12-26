@@ -1981,6 +1981,46 @@ fn the_pictures_show_a_changed_part_inside_a_scroll_area_and_name_it_by_its_word
 }
 
 #[test]
+fn a_screen_whose_pictures_are_the_same_as_at_the_base_gets_no_look() -> Tested {
+    let project = Project::plain("sa-lke")?;
+    let put = |scale: &str, word: &str| {
+        let part = format!("<h1 style='transform:scale({scale})'>Orders</h1>");
+        project.commit(&[
+            ("a.html", &page("", &part)),
+            (
+                "b.html",
+                &page("", &format!("<h1>People</h1><p>{word}</p>")),
+            ),
+        ])
+    };
+    project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let base = put("1", "All of your people")?;
+    put("1.000001", "All of your people")?;
+    let brief = project.look(&base, &[])?;
+    brief.says(0, &["hard-eng look: clean"], &[]);
+    // The lower end of a tall part stands in no picture of the size of the window.
+    let tall = |colour: &str| {
+        let part = format!(
+            "<h1>Orders</h1><div style='height:2400px;border-bottom:20px solid {colour}'>Beds</div>"
+        );
+        let area = format!(
+            "<h1>People</h1><div style='height:300px;overflow:auto'><div style='height:900px;border-bottom:20px solid {colour}'>Beds</div></div>"
+        );
+        project.commit(&[("a.html", &page("", &part)), ("b.html", &page("", &area))])
+    };
+    let green = tall("green")?;
+    tall("red")?;
+    let brief = project.look(&green, &[])?;
+    brief.says(0, &["2 screens of HEAD", "/a.html", "/b.html"], &[]);
+    put("1", "All of your people")?;
+    put("1.000001", "Some of your people")?;
+    let brief = project.look(&base, &[])?;
+    brief.says(0, &["1 screen of HEAD", "/b.html"], &[]);
+    assert!(!brief.out.contains("/a.html"), "{}", brief.out);
+    Ok(())
+}
+
+#[test]
 fn two_pages_share_a_look_only_when_the_same_change_shows_on_both() -> Tested {
     let project = Project::plain("sa-lks")?;
     let put = |top: &str, a: &str, b: &str| {
