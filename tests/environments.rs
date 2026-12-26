@@ -39,7 +39,13 @@ fn judged(project: &Project) -> Result<(Vec<String>, String), Box<dyn Error>> {
 }
 
 /// Writes one file on the good base, and compares what the job says about it.
-fn says(project: &Project, path: &str, text: &str, wanted: &[&str], words: &[&str]) -> Tested {
+fn told(
+    project: &Project,
+    path: &str,
+    text: &str,
+    wanted: &[&str],
+    words: &[&str],
+) -> Result<String, Box<dyn Error>> {
     project.clean()?;
     project.write(path, text)?;
     let (found, notes) = judged(project)?;
@@ -47,7 +53,11 @@ fn says(project: &Project, path: &str, text: &str, wanted: &[&str], words: &[&st
     for word in words {
         assert!(notes.contains(word), "{path} {text}\n{word}\n{notes}");
     }
-    Ok(())
+    Ok(notes)
+}
+
+fn says(project: &Project, path: &str, text: &str, wanted: &[&str], words: &[&str]) -> Tested {
+    told(project, path, text, wanted, words).map(drop)
 }
 
 #[test]
@@ -57,7 +67,7 @@ fn a_setting_that_was_forgotten_for_live_stops_the_change() -> Tested {
         r#""zoom": 3"#,
         r#""zoom": 3, "tiles": {"kind": "hidden-word-1", "size": 9}"#,
     );
-    says(
+    let notes = told(
         &project,
         STAGING,
         &more,
@@ -69,7 +79,7 @@ fn a_setting_that_was_forgotten_for_live_stops_the_change() -> Tested {
             "own-rules: environments/production.json: lacks a setting that another environment has: map.tiles.kind, map.tiles.size",
         ],
     )?;
-    assert!(!judged(&project)?.1.contains("hidden-word-1"));
+    assert!(!notes.contains("hidden-word-1"));
     says(&project, STAGING, &format!("{STAGING_TEXT}\n"), &[], &[])?;
     let odd = STAGING_TEXT.replace(r#""zoom": 3"#, r#""zoom": "3""#);
     says(
@@ -231,14 +241,14 @@ fn production_shares_no_place_with_another_environment() -> Tested {
         "https://app.example.com",
         "https://STAGING.example.com:443/",
     );
-    says(
+    let notes = told(
         &project,
         LIVE,
         &url,
         &[shared],
         &["production.json: has one value with environments/staging.json: apiUrl"],
     )?;
-    assert!(!judged(&project)?.1.contains("staging.example.com"));
+    assert!(!notes.contains("staging.example.com"));
     for (live, staging, local, is_shared) in [
         (
             r#""a": "https://x.supabase.co""#,

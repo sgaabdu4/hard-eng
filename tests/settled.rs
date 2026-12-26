@@ -674,7 +674,7 @@ fn run_refused(row: &Refused) -> Fine {
         Some(told) => told,
         None => row.makes.apply(&repo, row.file)?,
     };
-    for host in ["check", "verify", "check", "alone"] {
+    for host in ["check", "verify", "alone"] {
         let command = if host == "alone" {
             fs::remove_dir_all(&repo.records)?;
             "verify"

@@ -53,13 +53,16 @@ pub fn kept_data() -> Result<Vec<String>, Box<dyn std::error::Error>> {
 }
 
 /// The base shows one plain line on each route. `steps` belong to the route before them.
+/// `/inner` is only the content of a frame, so it is no route of its own.
 pub fn compared_at(
     width: &str,
     pages: Vec<(&'static str, String)>,
     steps: &[(&'static str, &[&str])],
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
     let routes = pages.iter().map(|one| one.0);
-    let routes: Vec<&'static str> = routes.filter(|route| !route.ends_with(".js")).collect();
+    let routes: Vec<&'static str> = routes
+        .filter(|route| !route.ends_with(".js") && *route != "/inner")
+        .collect();
     let base = routes
         .iter()
         .map(|route| (*route, page("<p style='padding:16px'>old</p>")));
@@ -106,7 +109,9 @@ pub fn assert_lines_at(
     planted: &[(&str, &str)],
 ) -> Fine {
     let routes = pages.iter().map(|one| one.0);
-    let routes: Vec<&str> = routes.filter(|route| !route.ends_with(".js")).collect();
+    let routes: Vec<&str> = routes
+        .filter(|route| !route.ends_with(".js") && *route != "/inner")
+        .collect();
     let lines = compared_at(width, pages, steps)?.new_lines();
     for route in routes {
         let own = of(&lines, route);

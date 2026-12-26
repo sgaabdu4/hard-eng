@@ -52,16 +52,38 @@ pub(super) fn shop_of(
     Ok(repo)
 }
 
+/// Ends of names, one for each row of a table, so that no two rows have the same name.
+pub(super) fn tags() -> impl Iterator<Item = String> {
+    ('a'..='z').flat_map(|first| ('a'..='z').map(move |second| format!("{first}{second}")))
+}
+
+/// The findings are exactly these, each of `blocked` with its parts, and the removals of
+/// exactly the things in `passed` pass with a note.
+pub(super) fn judged(repo: &Repo, blocked: &[(String, String)], passed: &[&str]) -> Fine {
+    let places: Vec<&str> = blocked.iter().map(|(place, _)| place.as_str()).collect();
+    let ran = assert_found(repo, &places)?;
+    for (place, part) in blocked {
+        let start = format!("{place}: ");
+        let lines = ran.said.lines();
+        let found = lines.filter(|line| line.starts_with(&start) && line.contains(part));
+        assert_eq!(found.count(), 1, "{part} in {}", ran.said);
+    }
+    let notes: Vec<&str> = let_through_notes(&ran);
+    assert_eq!(notes.len(), passed.len(), "{}", ran.said);
+    for thing in passed {
+        let named = notes.iter().filter(|note| note.contains(thing));
+        assert_eq!(named.count(), 1, "{thing} in {}", ran.said);
+    }
+    for said in notes {
+        assert!(said.contains("no use of it was found"), "{said}");
+        assert!(said.contains("gone after the push"), "{said}");
+    }
+    Ok(())
+}
+
 /// The removal passes and one note names it.
 pub(super) fn let_through(repo: &Repo, thing: &str) -> Fine {
-    let ran = assert_found(repo, &[])?;
-    let notes: Vec<&str> = let_through_notes(&ran);
-    assert_eq!(notes.len(), 1, "{}", ran.said);
-    let said = notes.first().copied().unwrap_or_default();
-    assert!(said.contains(thing), "{said}");
-    assert!(said.contains("no use of it was found"), "{said}");
-    assert!(said.contains("gone after the push"), "{said}");
-    Ok(())
+    judged(repo, &[], &[thing])
 }
 
 fn let_through_notes(ran: &Ran) -> Vec<&str> {
@@ -151,35 +173,43 @@ fn migrations_prose_lock_files_and_ignored_files_are_no_use() -> Fine {
 
 #[test]
 fn code_of_each_kind_is_a_use() -> Fine {
-    let repo = shop("uses-kinds", &[])?;
-    put(&repo, CONFIG, &without(USER_NAME))?;
-    for (path, text) in [
-        ("db/seed.sql", "INSERT INTO p (USER_NAME) VALUES ('a');\n"),
-        ("prisma/schema.prisma", "  userName String\n"),
-        ("src/types.ts", "export type Row = { UserName: string };\n"),
-        ("tests/a_test.go", "func getUserNameById() {}\n"),
-        ("config/fields.json", "{\"show\":[\"user-name\"]}\n"),
+    let uses = [
+        ("db/seed.sql", "INSERT INTO p (USER_NAME@) VALUES ('a');\n"),
+        ("prisma/schema.prisma", "  userName@ String\n"),
+        ("src/types.ts", "export type Row = { UserName@: string };\n"),
+        ("tests/a_test.go", "func getUserName@ById() {}\n"),
+        ("config/fields.json", "{\"show\":[\"user-name@\"]}\n"),
         (
             "supabase/functions/a/index.sql",
-            "select username from p;\n",
+            "select username@ from p;\n",
         ),
-        ("db/migrations/backfill.ts", "row.userName;\n"),
-        ("web/page.mdx", "{row.userName}\n"),
-    ] {
-        put(&repo, path, text)?;
-        blocked(&repo, COLUMN_GONE, &[&format!("{path}:1"), "(1 place)"])?;
-        fs::remove_file(repo.root.join(path))?;
+        ("db/migrations/backfill.ts", "row.userName@;\n"),
+        ("web/page.mdx", "{row.userName@}\n"),
+    ];
+    let columns: String = tags()
+        .take(uses.len())
+        .map(|tag| format!("      {{ \"key\": \"user_name{tag}\", \"type\": \"string\" }},\n"))
+        .collect();
+    let config = SHOP.replace(USER_NAME, &format!("{USER_NAME}{columns}"));
+    let repo = shop_of("uses-kinds", &config, &[])?;
+    put(&repo, CONFIG, &without(USER_NAME))?;
+    let mut blocked = Vec::new();
+    for ((path, text), tag) in uses.iter().zip(tags()) {
+        put(&repo, path, &text.replace('@', &tag))?;
+        blocked.push((COLUMN_GONE.to_owned(), format!("{path}:1 (1 place)")));
     }
-    for text in [
+    for (text, tag) in [
         "user names = 1\n",
         "row.user; row.name\n",
         "superusername\n",
         "user.name\n",
-    ] {
-        put(&repo, APP, text)?;
-        let_through(&repo, "user_name")?;
+    ]
+    .iter()
+    .zip(tags())
+    {
+        put(&repo, &format!("app/{tag}.py"), text)?;
     }
-    Ok(())
+    judged(&repo, &blocked, &["the column main.people.user_name "])
 }
 
 #[test]

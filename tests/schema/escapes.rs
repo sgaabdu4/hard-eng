@@ -1,62 +1,87 @@
 //! A name behind an escape or a percent code is a use.
 
 use super::super::ws::ready;
-use super::uses::{blocked, let_through};
+use super::uses::{judged, tags};
 use super::{Fine, commit, put};
-
-const APP: &str = "app/users.ts";
+use std::fs;
 
 #[test]
 fn a_name_right_after_or_before_an_escape_is_a_use() -> Fine {
+    let uses = [
+        r#""select id,\n@\nfrom zz""#,
+        r#""id\t@\n""#,
+        r#""a\r\n@""#,
+        r#""\b@\b""#,
+        r#""\\n@""#,
+        r#""\u002c@""#,
+        r#""\x2c@""#,
+        r#""\U0000002c@""#,
+        r#""\054@""#,
+        r#""\2c@""#,
+        r#""\cJ@""#,
+        "'/zz?select=id%2C@'",
+        "'/zz?select=id%252C@'",
+        "'/zz?select=id%u002C@'",
+        "'%s@'",
+        "'%d@'",
+        "'%ld@'",
+        "'%-10s@'",
+        "'%(prefix)s@'",
+        "'%[1]s@'",
+        "'%1$s@'",
+        "'%.2f@'",
+        r"@\n",
+        "@%2C",
+        "@%s",
+        r"@\u002c",
+    ];
+    // With no escape in front, the longer word is another word.
+    let others = ["nn@ tn@ u002c@ x2c@", "s@ 2c@ % n@"];
+    let columns: Vec<String> = tags()
+        .take(uses.len() + others.len())
+        .map(|tag| format!("nick{tag}"))
+        .collect();
     let mut repo = ready("escapes")?;
+    let made: String = columns.iter().map(|it| format!(", {it} text")).collect();
     put(
         &repo,
         "migrations/1.sql",
-        "CREATE TABLE zz (id int, nick text);\n",
+        &format!("CREATE TABLE zz (id int{made});\n"),
     )?;
     commit(&mut repo)?;
-    put(
-        &repo,
-        "migrations/2.sql",
-        "ALTER TABLE zz DROP COLUMN nick;\n",
-    )?;
-    let place = "migrations/2.sql:1 schema-removes-data";
+    let next = "migrations/2.sql";
+    let drops = |columns: &[String]| -> String {
+        let each = columns.iter();
+        each.map(|it| format!("ALTER TABLE zz DROP COLUMN {it};\n"))
+            .collect()
+    };
 
-    for text in [
-        r#""select id,\nnick\nfrom zz""#,
-        r#""id\tnick\n""#,
-        r#""a\r\nnick""#,
-        r#""\bnick\b""#,
-        r#""\\nnick""#,
-        r#""\u002cnick""#,
-        r#""\x2cnick""#,
-        r#""\U0000002cnick""#,
-        r#""\054nick""#,
-        r#""\2cnick""#,
-        r#""\cJnick""#,
-        "'/zz?select=id%2Cnick'",
-        "'/zz?select=id%252Cnick'",
-        "'/zz?select=id%u002Cnick'",
-        "'%snick'",
-        "'%dnick'",
-        "'%ldnick'",
-        "'%-10snick'",
-        "'%(prefix)snick'",
-        "'%[1]snick'",
-        "'%1$snick'",
-        "'%.2fnick'",
-        r"nick\n",
-        "nick%2C",
-        "nick%s",
-        r"nick\u002c",
-    ] {
-        put(&repo, APP, text)?;
-        blocked(&repo, place, &["app/users.ts:1", "(1 place)"])?;
+    let (named, unnamed) = columns.split_at(uses.len().min(columns.len()));
+    put(&repo, next, &drops(named))?;
+    let mut blocked = Vec::new();
+    let mut files = Vec::new();
+    for (at, (text, column)) in uses.iter().zip(named).enumerate() {
+        let path = format!("app/{column}.ts");
+        put(&repo, &path, &text.replace('@', column))?;
+        let place = format!("{next}:{} schema-removes-data", at + 1);
+        blocked.push((place, format!("{path}:1 (1 place)")));
+        files.push(path);
     }
-    // With no escape in front, the longer word is another word.
-    for text in ["nnick tnick u002cnick x2cnick", "snick 2cnick % nnick"] {
-        put(&repo, APP, text)?;
-        let_through(&repo, "the column zz.nick")?;
+    judged(&repo, &blocked, &[])?;
+
+    for path in files {
+        fs::remove_file(repo.root.join(path))?;
     }
-    Ok(())
+    put(&repo, next, &drops(unnamed))?;
+    let mut passed = Vec::new();
+    for (text, column) in others.iter().zip(unnamed) {
+        put(
+            &repo,
+            &format!("app/{column}.ts"),
+            &text.replace('@', column),
+        )?;
+        passed.push(format!("the column zz.{column} "));
+    }
+    let passed: Vec<&str> = passed.iter().map(String::as_str).collect();
+    judged(&repo, &[], &passed)
 }

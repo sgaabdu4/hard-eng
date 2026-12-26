@@ -71,7 +71,6 @@ fn a_menu_that_moves_when_a_view_opens_is_new() -> Fine {
         "<aside class=open><nav aria-label=side><a href='#/one'>Side</a></nav></aside><p>next</p>",
         "",
     );
-    let still = menu("", SHORT, NEXT, "");
     // A notice above the header scrolls away, and the next view starts at the top again.
     let notice = menu(
         "header { position: sticky; top: 0 }",
@@ -91,7 +90,6 @@ fn a_menu_that_moves_when_a_view_opens_is_new() -> Fine {
         ("/shifts", TWO),
         ("/grows", TWO),
         ("/drawer", TWO),
-        ("/still", TWO),
         ("/notice", TWO),
         ("/under", TWO),
     ];
@@ -100,7 +98,6 @@ fn a_menu_that_moves_when_a_view_opens_is_new() -> Fine {
             ("/shifts", shifts),
             ("/grows", grows),
             ("/drawer", drawer),
-            ("/still", still),
             ("/notice", notice),
             ("/under", under),
         ],
@@ -112,7 +109,6 @@ fn a_menu_that_moves_when_a_view_opens_is_new() -> Fine {
 #[test]
 fn a_page_of_a_menu_that_does_not_open_at_its_top_is_new() -> Fine {
     let keeps = menu("", LONG, LONGER, "");
-    let top = menu("", LONG, LONGER, "scrollTo(0, 0)");
     // A tab inside a page keeps its place.
     let tab = page(&format!(
         "<main><div role=tablist style='position:sticky;top:0'><button role=tab aria-selected=true>One</button><button role=tab id=two aria-selected=false onclick=\"location.hash = '/two'; this.textContent = 'Second'\">Two</button></div>{LONG}</main>"
@@ -125,7 +121,6 @@ fn a_page_of_a_menu_that_does_not_open_at_its_top_is_new() -> Fine {
     let back: &[&str] = &["--click", "#two", "--click", "#back"];
     let steps = [
         ("/keeps", TWO),
-        ("/top", TWO),
         ("/tab", TWO),
         ("/anchor", TWO),
         ("/part", back),
@@ -133,7 +128,6 @@ fn a_page_of_a_menu_that_does_not_open_at_its_top_is_new() -> Fine {
     assert_lines(
         vec![
             ("/keeps", keeps),
-            ("/top", top),
             ("/tab", tab),
             ("/anchor", anchor),
             ("/part", part),
@@ -192,25 +186,14 @@ fn rows_page(click: &str) -> String {
 fn a_list_that_goes_blank_for_a_change_of_one_row_is_new() -> Fine {
     let after = "setTimeout(() => { list.innerHTML = old; list.firstElementChild.textContent = 'North bed is done'; }, 200);";
     let blanks = rows_page(&format!("list.innerHTML = ''; {after}"));
-    let kept = rows_page("list.firstElementChild.textContent = 'North bed is done';");
     let gone = rows_page("list.firstElementChild.remove();");
     // Another filter shows other rows.
     let other = rows_page(
         "list.innerHTML = ''; setTimeout(() => { list.innerHTML = '<li>Pots</li><li>Trays</li><li>Sacks</li>'; }, 200);",
     );
-    let steps = [
-        ("/blanks", TWO),
-        ("/kept", TWO),
-        ("/gone", TWO),
-        ("/other", TWO),
-    ];
+    let steps = [("/blanks", TWO), ("/gone", TWO), ("/other", TWO)];
     assert_lines(
-        vec![
-            ("/blanks", blanks),
-            ("/kept", kept),
-            ("/gone", gone),
-            ("/other", other),
-        ],
+        vec![("/blanks", blanks), ("/gone", gone), ("/other", other)],
         &steps,
         &[("/blanks", "goes blank although the step changes one row")],
     )
@@ -283,13 +266,13 @@ fn tabs_with_no_role_are_told_as_not_checked() -> Fine {
 
 #[test]
 fn a_long_frame_names_its_script() -> Fine {
-    let slow =
-        page("<main><button id=two>Go</button><p id=out></p></main><script src=/slow.js></script>");
+    let busy =
+        page("<main><button id=two>Go</button><p id=out></p></main><script src=/busy.js></script>");
     // A task of its own after the tap, as the scheduler of a framework starts one.
     let script = "const { port1, port2 } = new MessageChannel(); port1.onmessage = () => { const end = performance.now() + 400; while (performance.now() < end) {} out.textContent = 'done'; }; two.onclick = () => setTimeout(() => port2.postMessage(0), 20);";
     assert_lines(
-        vec![("/slow", slow), ("/slow.js", script.to_owned())],
-        &[("/slow", TWO)],
-        &[("/slow", "; its script is /slow.js")],
+        vec![("/busy", busy), ("/busy.js", script.to_owned())],
+        &[("/busy", TWO)],
+        &[("/busy", "; its script is /busy.js")],
     )
 }

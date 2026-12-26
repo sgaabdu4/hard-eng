@@ -60,6 +60,11 @@ fn found(project: &Project) -> Result<Vec<String>, Box<dyn Error>> {
         .collect())
 }
 
+fn sorted(mut findings: Vec<String>) -> Vec<String> {
+    findings.sort();
+    findings
+}
+
 fn project(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
     let config = [(CONFIG, TABLES)];
     Project::new(name, &[&config, files].concat())
@@ -68,16 +73,16 @@ fn project(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>
 #[test]
 fn a_query_of_a_column_that_no_table_holds_is_refused() -> Tested {
     let project = project("query-unknown", &[])?;
-    let (ts, dart) = ("src/orders.ts", "lib/orders.dart");
-    for (file, text, name) in [
+    let (ts, dart) = ("src/orders@.ts", "lib/orders@.dart");
+    let rows = [
         (ts, "Query.equal('state', ['open']);", "state"),
         (ts, "sdk.Query.orderDesc(\"createdOn\");", "createdOn"),
         (ts, "Query.select(['$id', 'status', 'total']);", "total"),
         (ts, "Query.select([FIRST, 'total']);", "total"),
         (ts, "Query\n    .equal(\n 'state',\n [1]);", "state"),
-        ("web/a.js", "Query.search('state', 'a');", "state"),
+        ("web/a@.js", "Query.search('state', 'a');", "state"),
         (
-            "web/a.jsx",
+            "web/a@.jsx",
             "const a = <b>{f(Query.isNull('state'))}</b>;",
             "state",
         ),
@@ -99,12 +104,14 @@ fn a_query_of_a_column_that_no_table_holds_is_refused() -> Tested {
             "final a = Query.equal('state', 1);\nfinal b = ((;\n",
             "state",
         ),
-    ] {
-        project.clean()?;
-        project.write(file, &format!("{text}\n"))?;
-        let wanted = format!("{file}:1 query-unknown-column {name}");
-        assert_eq!(found(&project)?, [wanted], "{text}");
+    ];
+    let mut wanted = Vec::new();
+    for (at, (file, text, name)) in rows.iter().enumerate() {
+        let file = file.replace('@', &at.to_string());
+        project.write(&file, &format!("{text}\n"))?;
+        wanted.push(format!("{file}:1 query-unknown-column {name}"));
     }
+    assert_eq!(sorted(found(&project)?), sorted(wanted));
     Ok(())
 }
 
@@ -244,8 +251,7 @@ fn typed(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> 
 #[test]
 fn a_query_of_a_table_or_column_that_the_generated_types_lack_is_refused() -> Tested {
     let project = typed("query-typed-unknown", &[])?;
-    let file = "src/orders.ts";
-    for (text, line, rule, name) in [
+    let rows = [
         ("supabase.from('order').select('id');", 1, "table", "order"),
         ("this.db.from('state');", 1, "table", "state"),
         (
@@ -317,20 +323,21 @@ fn a_query_of_a_table_or_column_that_the_generated_types_lack_is_refused() -> Te
             "column",
             "state",
         ),
-    ] {
-        project.clean()?;
-        project.write(file, &format!("{text}\n"))?;
-        let wanted = format!("{file}:{line} query-unknown-{rule} {name}");
-        assert_eq!(found(&project)?, [wanted], "{text}");
+    ];
+    let mut wanted = Vec::new();
+    for (at, (text, line, rule, name)) in rows.iter().enumerate() {
+        let file = format!("src/orders{at}.ts");
+        project.write(&file, &format!("{text}\n"))?;
+        wanted.push(format!("{file}:{line} query-unknown-{rule} {name}"));
     }
+    assert_eq!(sorted(found(&project)?), sorted(wanted));
     Ok(())
 }
 
 #[test]
 fn a_query_that_the_generated_types_hold_or_that_cannot_be_read_passes() -> Tested {
     let project = typed("query-typed-known", &[])?;
-    let file = "src/orders.ts";
-    for text in [
+    let rows = [
         "db.from('orders').select('id, label:status, people(name), buyer:people!inner(age)').eq('status', 1).order('id');",
         "db.from('orders').select('*, count()').eq('people.name', 'x');",
         "db.from('open_orders').select('id');",
@@ -352,16 +359,16 @@ fn a_query_that_the_generated_types_hold_or_that_cannot_be_read_passes() -> Test
         "const code = \"db.from('order')\"; // db.from('order')",
         "const { data } = await db.from('orders').select('id')\nconst on = list.contains('active')\nconst b = rows.filter('open')",
         "const names = (await db.from('orders').select('id')).data.filter('open');",
-    ] {
-        project.clean()?;
-        project.write(file, &format!("{text}\n"))?;
-        assert!(found(&project)?.is_empty(), "{text}");
+    ];
+    for (at, text) in rows.iter().enumerate() {
+        project.write(&format!("src/orders{at}.ts"), &format!("{text}\n"))?;
     }
+    assert_eq!(found(&project)?, Vec::<String>::new());
     project.clean()?;
     project.write("src/orders.test.ts", "db.from('order');\n")?;
     assert!(found(&project)?.is_empty(), "a test");
     fs::remove_file(project.root.join(TYPES_FILE))?;
-    project.write(file, "db.from('order');\n")?;
+    project.write("src/orders.ts", "db.from('order');\n")?;
     assert!(found(&project)?.is_empty(), "no table is known");
     Ok(())
 }

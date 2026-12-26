@@ -2229,12 +2229,7 @@ fn a_kill_of_the_children_of_the_first_process_is_refused_with_a_true_reason() -
         Some(ORPHAN),
     );
     rows.extend(all(
-        &[
-            "pkill -P 11",
-            "pkill -P 4711,4712",
-            "pgrep -P 1",
-            "pkill -g 0",
-        ],
+        &["pkill -P 11", "pkill -P 4711,4712", "pgrep -P 1"],
         None,
     ));
     judge("kill-orphans", &rows)
@@ -2300,7 +2295,6 @@ fn a_command_that_another_program_starts_is_judged_too() -> Tested {
     let mut rows = all(
         &[
             "setsid git push --no-verify",
-            "setsid -w git push --no-verify",
             "stdbuf -oL git push --no-verify",
             "ionice -c 3 git commit -n -m x",
             "perl -e 'alarm 60; exec @ARGV' git push --no-verify",

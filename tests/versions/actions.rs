@@ -222,7 +222,7 @@ fn a_told_verdict_opens_no_connection_and_a_refresh_does() -> Fine {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     listener.set_nonblocking(true)?;
     let address = format!("http://{}", listener.local_addr()?);
-    let run = |words: &[&str]| -> Result<Output, Box<dyn Error>> {
+    let run = |words: &[&str]| -> Result<(Output, bool), Box<dyn Error>> {
         let mut command = ground.command(words, READ)?;
         for name in [
             "HTTPS_PROXY",
@@ -242,20 +242,22 @@ fn a_told_verdict_opens_no_connection_and_a_refresh_does() -> Fine {
             .stderr(std::process::Stdio::piped())
             .spawn()?;
         // The listener answers nobody, so a connection would hold the run.
-        std::thread::sleep(Duration::from_millis(600));
+        let begun = std::time::Instant::now();
+        let mut seen = false;
+        while child.try_wait()?.is_none() && !seen && begun.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+            seen = listener.accept().is_ok();
+        }
+        seen = seen || listener.accept().is_ok();
         if child.try_wait()?.is_none() {
             child.kill()?;
         }
-        Ok(child.wait_with_output()?)
+        Ok((child.wait_with_output()?, seen))
     };
-    let out = run(&[])?;
+    let (out, seen) = run(&[])?;
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
-    assert!(listener.accept().is_err(), "{}", said(&out));
-    run(&["refresh"])?;
-    assert!(
-        listener.accept().is_ok(),
-        "the listener would have seen one"
-    );
+    assert!(!seen, "{}", said(&out));
+    assert!(run(&["refresh"])?.1, "the listener would have seen one");
     Ok(())
 }
 

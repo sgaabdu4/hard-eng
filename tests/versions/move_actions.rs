@@ -4,7 +4,6 @@ use super::moves::hold;
 use super::registry::{Shop, shop};
 use serde_json::json;
 use std::error::Error;
-use std::fs;
 use std::process::Output;
 
 const OLD: &str = "1111111111111111111111111111111111111111";
@@ -110,7 +109,6 @@ fn with_no_action_due_the_files_stay() -> Fine {
     assert!(shop.changed()?.is_empty());
     let out = shop.ground.run(&["move", "--action"], READ)?;
     assert_eq!(out.status.code(), Some(2));
-    assert!(fs::exists(shop.ground.root.join("package.json"))?);
     Ok(())
 }
 

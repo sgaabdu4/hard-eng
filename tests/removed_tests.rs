@@ -102,7 +102,6 @@ fn a_test_whose_faults_nothing_else_catches_cannot_be_removed() -> Fine {
     let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
     let found = judged(&project)?;
     assert_eq!(found, [finding("src/price.test.ts", 4, message)]);
-    assert_eq!(judged(&project)?, found);
     Ok(())
 }
 

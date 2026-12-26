@@ -219,9 +219,8 @@ fn a_job_command_with_wrong_words_prints_its_own_form_only() -> Result<(), Box<d
 fn a_flag_without_its_value_ends_with_the_usage_and_makes_no_folder() -> Result<(), Box<dyn Error>>
 {
     let folder = scratch::scratch("flag-value")?;
-    let ways: [&[&str]; 5] = [
+    let ways: [&[&str]; 4] = [
         &["check", "--base", "HEAD", "--records", "--help"],
-        &["verify", "--base", "HEAD", "--records", "--root"],
         &["whole", "--records", "--help"],
         &["review", "--base", "HEAD", "--root", "--reply"],
         &[

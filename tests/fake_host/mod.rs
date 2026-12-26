@@ -119,6 +119,8 @@ impl Fake {
 impl Drop for Fake {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
+        // Ends the wait of the accept.
+        let _ = TcpStream::connect(("127.0.0.1", self.port));
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -127,7 +129,6 @@ impl Drop for Fake {
 
 pub fn serve(handler: impl Fn(&Seen, u16) -> Reply + Send + 'static) -> std::io::Result<Fake> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
-    listener.set_nonblocking(true)?;
     let port = listener.local_addr()?.port();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let stop = Arc::new(AtomicBool::new(false));
@@ -135,9 +136,12 @@ pub fn serve(handler: impl Fn(&Seen, u16) -> Reply + Send + 'static) -> std::io:
         let seen = Arc::clone(&seen);
         let stop = Arc::clone(&stop);
         std::thread::spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((stream, _)) => answer(stream, &handler, port, &seen),
+            for stream in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                match stream {
+                    Ok(stream) => answer(stream, &handler, port, &seen),
                     Err(_) => std::thread::sleep(Duration::from_millis(5)),
                 }
             }
@@ -172,7 +176,6 @@ fn answer(
     port: u16,
     seen: &Arc<Mutex<Vec<Seen>>>,
 ) {
-    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let mut request = Vec::new();
     let mut chunk = [0u8; 1024];

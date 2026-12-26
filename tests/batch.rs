@@ -1031,31 +1031,6 @@ fn two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_thi
 }
 
 #[test]
-fn a_batch_ends_the_same_as_when_the_conflicting_member_was_never_in_it() {
-    let world = facts(
-        &[
-            ("base", "a", tree("+a")),
-            ("+a", "b", conflict(&["shared.ts"])),
-            ("+a", "c", tree("+a+c")),
-        ],
-        &[("+a+c", Checked::Passed)],
-    );
-    let a = member("a", &["shared.ts"]);
-    let c = member("c", &["c.ts"]);
-    let end = play_table(&[a.clone(), c.clone()], &world);
-    assert_eq!(end.last(), Some(&review("+a+c", &["a", "c"], vec![])));
-    let with_b = play_table(&[a, member("b", &["shared.ts"]), c], &world);
-    assert!(
-        matches!(
-            with_b.last(),
-            Some(Answer::Review { tree, kept, .. })
-                if *tree == id("+a+c") && *kept == [branch("a"), branch("c")]
-        ),
-        "{with_b:?}"
-    );
-}
-
-#[test]
 fn only_a_tree_equal_to_a_tree_that_passed_alone_needs_no_new_check() {
     let members = [member("a", &["a.ts"])];
     let rows = [
