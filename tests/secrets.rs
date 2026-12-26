@@ -1,3 +1,4 @@
+mod program_file;
 mod scratch;
 
 use flate2::Compression;
@@ -7,6 +8,7 @@ use hard_eng::report::{Location, Outcome};
 use hard_eng::rule_cache;
 use hard_eng::secrets::{File, TIME_LIMIT, compile_rules, rules_folder, rules_hash, scan};
 use hard_eng::tools::sha256_hex;
+use program_file::program_file;
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::error::Error;
@@ -2253,8 +2255,7 @@ fn rules_are_compiled_and_used_also_below_a_folder_that_a_group_may_write()
     ] {
         let root = fs::canonicalize(scratch(&format!("secrets-rule-folder-{mode:o}"))?)?;
         let scanner = root.join("scanner");
-        fs::write(&scanner, STRICT_SCANNER)?;
-        set(&scanner, 0o755)?;
+        program_file(&scanner, STRICT_SCANNER)?;
         set(&root, 0o700)?;
         let (data, temp) = (root.join("share/hard-eng"), root.join("temp"));
         // The folder of this checkout can be open to a group too.
@@ -2315,8 +2316,7 @@ fn a_scan_in_an_open_folder_keeps_the_rules_that_it_compiled() -> Result<(), Box
 fn rules_that_no_folder_can_hold_name_the_way_out() -> Result<(), Box<dyn Error>> {
     let root = scratch("secrets-no-rule-folder")?;
     let scanner = root.join("scanner");
-    fs::write(&scanner, STRICT_SCANNER.replace("echo rules >", "true"))?;
-    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755))?;
+    program_file(&scanner, &STRICT_SCANNER.replace("echo rules >", "true"))?;
     let Err(why) = compile_rules(&scanner, &root) else {
         return Err("no rules, and no error".into());
     };

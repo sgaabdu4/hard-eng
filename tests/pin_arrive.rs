@@ -1,9 +1,9 @@
+mod program_file;
 mod scratch;
 
 use hard_eng::tools::sha256_hex;
 use std::error::Error;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,11 +16,7 @@ const NEW: &str = "hard-eng-1.3.0-into-main";
 
 fn program(path: &Path, text: &str) -> Fine {
     fs::create_dir_all(path.parent().ok_or("no folder")?)?;
-    fs::write(path, text)?;
-    Ok(fs::set_permissions(
-        path,
-        fs::Permissions::from_mode(0o755),
-    )?)
+    program_file::program_file(path, text)
 }
 
 /// The lock file of a release whose program is `text`, on each platform.

@@ -1,6 +1,7 @@
 mod dart_sdk;
 mod faults;
 mod locks;
+mod program_file;
 mod scratch;
 mod ws;
 use ast_grep_core::{AstGrep, tree_sitter::StrDoc};
@@ -726,9 +727,7 @@ fn verify_rejects_an_old_tree_base_key_or_unreadable_check_record() -> Fine {
 }
 
 fn executable(path: &Path, body: &str) -> Fine {
-    fs::write(path, format!("#!/bin/sh\n{body}\n"))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
-    Ok(())
+    program_file::program_file(path, &format!("#!/bin/sh\n{body}\n"))
 }
 
 fn git_probe(repo: &ws::Repo, action: &str) -> Result<String, Box<dyn Error>> {
