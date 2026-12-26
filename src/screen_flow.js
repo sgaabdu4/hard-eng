@@ -9,19 +9,30 @@
   const MOVES = ["transform", "translate", "scale", "rotate"];
   const above = (element) => element.parentElement ?? element.getRootNode().host ?? null;
   const clean = (text) => text.replace(/\s+/g, " ").trim();
-  const all = () => [...(document.body ? [document.body, ...document.body.querySelectorAll("*")] : [])];
+  const all = () => [
+    ...(document.body ? [document.body, ...document.body.querySelectorAll("*")] : []),
+  ];
   /** Each element below, also in shadow trees. */
   const deep = (root) => {
-    const found = [...(root.shadowRoot?.querySelectorAll("*") ?? []), ...root.querySelectorAll("*")];
-    for (const element of found) if (element.shadowRoot) found.push(...element.shadowRoot.querySelectorAll("*"));
+    const found = [
+      ...(root.shadowRoot?.querySelectorAll("*") ?? []),
+      ...root.querySelectorAll("*"),
+    ];
+    for (const element of found)
+      if (element.shadowRoot) found.push(...element.shadowRoot.querySelectorAll("*"));
     return found;
   };
   const box = (element) => element.getBoundingClientRect();
   const isShown = (element) => {
     const rect = box(element);
-    return element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && rect.width > 0 && rect.height > 0;
+    return (
+      element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+      rect.width > 0 &&
+      rect.height > 0
+    );
   };
-  const isClear = (colour) => colour === "transparent" || /(^rgba\([^)]*,\s*0|\/\s*0%?)\)$/.test(colour);
+  const isClear = (colour) =>
+    colour === "transparent" || /(^rgba\([^)]*,\s*0|\/\s*0%?)\)$/.test(colour);
   const behind = (element) => {
     for (let at = above(element); at; at = above(at)) {
       const colour = getComputedStyle(at).backgroundColor;
@@ -30,18 +41,25 @@
     return "rgb(255, 255, 255)";
   };
   const isFilled = (element, style) =>
-    style.backgroundImage !== "none" || (!isClear(style.backgroundColor) && style.backgroundColor !== behind(element));
+    style.backgroundImage !== "none" ||
+    (!isClear(style.backgroundColor) && style.backgroundColor !== behind(element));
   const hasBorder = (style) =>
     ["Top", "Right", "Bottom", "Left"].some(
-      (side) => parseFloat(style[`border${side}Width`]) >= 1 && !isClear(style[`border${side}Color`]),
+      (side) =>
+        parseFloat(style[`border${side}Width`]) >= 1 && !isClear(style[`border${side}Color`]),
     );
 
   /** True when a person can read a word at this place: not cut off by a box above it, and on the page. */
   const isOnScreen = (rect, element) => {
     const x = rect.left + rect.width / 2;
     const y = rect.top + rect.height / 2;
-    if (rect.width < 0.5 || rect.height < 0.5 || x < 0 || x > innerWidth || y + scrollY < 0) return false;
-    for (let at = element; at && at !== document.body && at !== document.documentElement; at = above(at)) {
+    if (rect.width < 0.5 || rect.height < 0.5 || x < 0 || x > innerWidth || y + scrollY < 0)
+      return false;
+    for (
+      let at = element;
+      at && at !== document.body && at !== document.documentElement;
+      at = above(at)
+    ) {
       const style = getComputedStyle(at);
       if (style.clipPath !== "none") return false;
       if (style.overflowX === "visible" || style.display === "inline") continue;
@@ -69,16 +87,21 @@
         const range = document.createRange();
         range.setStart(node, match.index);
         range.setEnd(node, match.index + match[0].length);
-        if ([...range.getClientRects()].some((rect) => isOnScreen(rect, node.parentElement))) found.push(match[0]);
+        if ([...range.getClientRects()].some((rect) => isOnScreen(rect, node.parentElement)))
+          found.push(match[0]);
       }
     }
     return found;
   };
-  const ownText = (element) => [...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim() !== "");
+  const ownText = (element) =>
+    [...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim() !== "");
   const paintsPseudo = (element) =>
     ["::before", "::after"].some((pseudo) => {
       const style = getComputedStyle(element, pseudo);
-      return !["none", "normal"].includes(style.content) && (isFilled(element, style) || hasBorder(style) || /[^"'\s]/.test(style.content));
+      return (
+        !["none", "normal"].includes(style.content) &&
+        (isFilled(element, style) || hasBorder(style) || /[^"'\s]/.test(style.content))
+      );
     });
   const paints = (element) => {
     if (!isShown(element)) return false;
@@ -96,7 +119,10 @@
       !deep(root).some((element) => box(element).top < limit && paints(element))
     );
   };
-  const paintsOwn = (element) => ownText(element) || getComputedStyle(element).backgroundImage !== "none" || paintsPseudo(element);
+  const paintsOwn = (element) =>
+    ownText(element) ||
+    getComputedStyle(element).backgroundImage !== "none" ||
+    paintsPseudo(element);
 
   /** A skeleton that a library draws: plain shapes, larger than an icon, with no text. */
   const isDrawnSkeleton = (element) =>
@@ -134,7 +160,9 @@
     count("drawn", elements.filter(isDrawnSkeleton).length);
     const bones = elements.filter(isEmptyBone).length;
     count("bones", bones >= 2 ? bones : 0);
-    for (const [word] of words(document.body).join(" ").matchAll(/\bloading\b|please wait|…|\.\.\./gi)) {
+    for (const [word] of words(document.body)
+      .join(" ")
+      .matchAll(/\bloading\b|please wait|…|\.\.\./gi)) {
       count(word.toLowerCase(), 1);
     }
     return signs;
@@ -159,7 +187,8 @@
 
   const found = [];
   const add = (place, rule, amount, way) => {
-    if (place) found.push({ part: place.part, element: place.element, way: way ?? "body", rule, amount });
+    if (place)
+      found.push({ part: place.part, element: place.element, way: way ?? "body", rule, amount });
   };
   const way = (element) => {
     const steps = [];
@@ -174,26 +203,50 @@
   const screen = (rule, amount) => add({ part: "page", element: "screen" }, rule, amount);
   const answer = (more) => {
     const flow = window.hardEngFlow;
-    const told = { found, signs: {}, view: "", waiting: flow?.waiting() ?? 0, failures: flow?.failures() ?? 0 };
+    const told = {
+      found,
+      signs: {},
+      view: "",
+      waiting: flow?.waiting() ?? 0,
+      failures: flow?.failures() ?? 0,
+    };
     return JSON.stringify({ ...told, ...more });
   };
 
-  const controlsInSight = () => all().filter((element) => element.matches(CONTROLS) && isShown(element) && box(element).top < innerHeight);
+  const controlsInSight = () =>
+    all().filter(
+      (element) => element.matches(CONTROLS) && isShown(element) && box(element).top < innerHeight,
+    );
 
   const frameName = (element) => {
     const text = clean(element.textContent);
-    return text && JSON.stringify([element.localName, element.getAttribute("aria-label"), element.getAttribute("role"), text]);
+    return (
+      text &&
+      JSON.stringify([
+        element.localName,
+        element.getAttribute("aria-label"),
+        element.getAttribute("role"),
+        text,
+      ])
+    );
   };
   /** A header, menu or main content that the start threw away and drew again. */
   const judgeRebuilt = () => {
     for (const old of window.hardEngFlow.framed()) {
       const name = !old.isConnected && frameName(old);
-      const now = name && [...document.querySelectorAll(old.localName)].find((other) => isShown(other) && frameName(other) === name);
+      const now =
+        name &&
+        [...document.querySelectorAll(old.localName)].find(
+          (other) => isShown(other) && frameName(other) === name,
+        );
       if (now) blame(now, "rebuiltAtStart", 1);
     }
   };
   const MAIN = "main, [role=main]";
-  const isBare = (element) => ["div", "span"].includes(element.localName) && !element.hasAttribute("class") && !element.hasAttribute("style");
+  const isBare = (element) =>
+    ["div", "span"].includes(element.localName) &&
+    !element.hasAttribute("class") &&
+    !element.hasAttribute("style");
   const WAITING = /\bloading\b|please wait|…|\.\.\./i;
   /** The words of the sent main content as they show before any script runs. */
   const sentWords = async (html) => {
@@ -217,7 +270,11 @@
   /** The words of each part that is folded away and that a person can open. */
   const foldedWords = () =>
     [...mainOf().querySelectorAll("[role=tabpanel], details, [id]")]
-      .filter((part) => part.matches("[role=tabpanel], details") || document.querySelector(`[aria-controls~="${CSS.escape(part.id)}"]`))
+      .filter(
+        (part) =>
+          part.matches("[role=tabpanel], details") ||
+          document.querySelector(`[aria-controls~="${CSS.escape(part.id)}"]`),
+      )
       .flatMap((part) => {
         const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
         const texts = [];
@@ -238,7 +295,8 @@
     const words = text.split(" ").filter(Boolean);
     const now = new Set(clean([mainOf().innerText, ...foldedWords()].join(" ")).split(" "));
     const gone = words.filter((word) => !now.has(word));
-    if (words.length >= 4 && !WAITING.test(text) && gone.length * 2 > words.length) screen("stepBack", 1);
+    if (words.length >= 4 && !WAITING.test(text) && gone.length * 2 > words.length)
+      screen("stepBack", 1);
   };
 
   const state = window[Symbol.for("hard-eng")];
@@ -257,8 +315,10 @@
     for (const element of all()) {
       if (!element.matches("[aria-busy=true]") || !isShown(element)) continue;
       const rect = box(element);
-      const isEmpty = !paintsOwn(element) && !isFilled(element, getComputedStyle(element)) && isBlank(element);
-      if (rect.width >= 40 && rect.height >= 40 && isEmpty) blame(element, "blankBusy", Math.round(rect.height));
+      const isEmpty =
+        !paintsOwn(element) && !isFilled(element, getComputedStyle(element)) && isBlank(element);
+      if (rect.width >= 40 && rect.height >= 40 && isEmpty)
+        blame(element, "blankBusy", Math.round(rect.height));
     }
     if (isBlank(mainOf())) screen("blankLoading", 1);
     const told = { signs: loadingSigns(), view: view() };
@@ -272,8 +332,15 @@
   const isRepeated = (control) => {
     for (let at = above(control); at && at !== document.body; at = above(at)) {
       const isLike = (other) =>
-        other !== at && other.localName === at.localName && other.className === at.className && other.querySelector(CONTROLS);
-      if (at.matches("li, tr, article, [role=row], [role=listitem]") || [...above(at).children].some(isLike)) return true;
+        other !== at &&
+        other.localName === at.localName &&
+        other.className === at.className &&
+        other.querySelector(CONTROLS);
+      if (
+        at.matches("li, tr, article, [role=row], [role=listitem]") ||
+        [...above(at).children].some(isLike)
+      )
+        return true;
     }
     return false;
   };
@@ -283,18 +350,28 @@
     const rect = box(element);
     return [rect.x + scrollX, rect.y + scrollY];
   };
-  const apart = (one, other) => Math.round(Math.max(Math.abs(one[0] - other[0]), Math.abs(one[1] - other[1])));
+  const apart = (one, other) =>
+    Math.round(Math.max(Math.abs(one[0] - other[0]), Math.abs(one[1] - other[1])));
   /** The control, with each box that came only to hold it. */
   const newBranch = (control) => {
     let at = control;
-    while (above(at) && !kept.all.has(above(at)) && above(at).textContent.trim() === control.textContent.trim()) at = above(at);
+    while (
+      above(at) &&
+      !kept.all.has(above(at)) &&
+      above(at).textContent.trim() === control.textContent.trim()
+    )
+      at = above(at);
     return at;
   };
   /** What stood there while the data loaded and is pushed or covered because the control came. */
   const judgeLate = (control) => {
     const branch = newBranch(control);
     const stood = kept.painted.filter(
-      ([element]) => element.isConnected && isShown(element) && !element.contains(branch) && !branch.contains(element),
+      ([element]) =>
+        element.isConnected &&
+        isShown(element) &&
+        !element.contains(branch) &&
+        !branch.contains(element),
     );
     const now = stood.map(([element]) => spot(element));
     const was = branch.style.getPropertyValue("display");
@@ -306,14 +383,16 @@
     stood.forEach(([element, old], at) => {
       const before = [old.x + kept.scroll[0], old.y + kept.scroll[1]];
       const far = apart(now[at], before);
-      if (far > STILL && apart(without[at], before) <= STILL && far > (moved?.far ?? 0)) moved = { element, far };
+      if (far > STILL && apart(without[at], before) <= STILL && far > (moved?.far ?? 0))
+        moved = { element, far };
     });
     if (moved) return blame(moved.element, "lateControl", moved.far);
     for (const [element] of stood) {
       if (!element.matches(CONTROLS) && !ownText(element)) continue;
       const rect = box(element);
       const top = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
-      if (top && (top === control || control.contains(top))) return blame(element, "lateControl", 1);
+      if (top && (top === control || control.contains(top)))
+        return blame(element, "lateControl", 1);
     }
   };
   const after = () => {
@@ -329,23 +408,39 @@
       }
     }
     for (const one of state.jumps()) {
-      if (names.has(one.element)) add(names.get(one.element), "openJump", one.far, state.wayOfJump(one));
+      if (names.has(one.element))
+        add(names.get(one.element), "openJump", one.far, state.wayOfJump(one));
     }
     return answer({ signs: loadingSigns(), view: view() });
   };
 
   const viewKey = () =>
-    JSON.stringify([location.href, [...document.querySelectorAll("[role=tab][aria-selected=true]")].map((tab) => clean(tab.textContent))]);
+    JSON.stringify([
+      location.href,
+      [...document.querySelectorAll("[role=tab][aria-selected=true]")].map((tab) =>
+        clean(tab.textContent),
+      ),
+    ]);
   const regions = () => {
     const panels = [...document.querySelectorAll("[role=tabpanel]")].filter(isShown);
     return panels.length ? panels : [mainOf()];
   };
-  const barName = (bar) => JSON.stringify([bar.localName, bar.getAttribute("aria-label"), bar.getAttribute("role"), words(bar)]);
+  const barName = (bar) =>
+    JSON.stringify([
+      bar.localName,
+      bar.getAttribute("aria-label"),
+      bar.getAttribute("role"),
+      words(bar),
+    ]);
   const shownRegions = () => regions().map((region) => ({ region, count: words(region).length }));
   const movement = (element) =>
-    element.getAnimations({ subtree: true }).some((one) =>
-      one.effect.getKeyframes().some((frame) => ["opacity", ...MOVES].some((name) => name in frame)),
-    );
+    element
+      .getAnimations({ subtree: true })
+      .some((one) =>
+        one.effect
+          .getKeyframes()
+          .some((frame) => ["opacity", ...MOVES].some((name) => name in frame)),
+      );
   const look = (element) => {
     const style = getComputedStyle(element);
     return `${style.opacity} ${style.transform} ${style.translate} ${style.scale} ${JSON.stringify(box(element))}`;
@@ -353,7 +448,8 @@
   /** The popup, the box around it, and each box further out that the step added to hold it. */
   const arrived = (popup, stood) => {
     const all = [popup, above(popup)];
-    for (let at = above(all[1]); at && at !== document.body && !stood.has(at); at = above(at)) all.push(at);
+    for (let at = above(all[1]); at && at !== document.body && !stood.has(at); at = above(at))
+      all.push(at);
     return all;
   };
   /** Reads each new popup. It also runs on the change that shows one, where its motion has not yet ended. */
@@ -362,7 +458,12 @@
       if (state.open.has(popup) || !isShown(popup) || popup.matches("[role=alert]")) continue;
       const layers = arrived(popup, state.stood);
       const seen = state.popups.get(popup);
-      if (!seen) state.popups.set(popup, { first: layers.map(look).join(), moves: layers.some(movement), frames: 0 });
+      if (!seen)
+        state.popups.set(popup, {
+          first: layers.map(look).join(),
+          moves: layers.some(movement),
+          frames: 0,
+        });
       else if (seen.frames < 6) {
         seen.frames += 1;
         seen.moves ||= layers.map(look).join() !== seen.first || movement(popup);
@@ -388,34 +489,51 @@
     [...document.querySelectorAll("nav a[href], header a[href]")].filter(
       (link) => isShown(link) && !link.closest("main, [role=main], [role=tablist], [role=tab]"),
     );
-  const isInSight = (rect) => rect.right > 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight;
+  const isInSight = (rect) =>
+    rect.right > 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight;
   const isPinned = (element) => {
-    for (let at = element; at; at = above(at)) if (["fixed", "sticky"].includes(getComputedStyle(at).position)) return true;
+    for (let at = element; at; at = above(at))
+      if (["fixed", "sticky"].includes(getComputedStyle(at).position)) return true;
     return false;
   };
   /** A bar under the content goes where the content ends. */
   const isUnder = (bar) =>
-    !isPinned(bar) && (bar.closest("footer, [role=contentinfo]") !== null || box(bar).top >= box(mainOf()).bottom - 1);
+    !isPinned(bar) &&
+    (bar.closest("footer, [role=contentinfo]") !== null ||
+      box(bar).top >= box(mainOf()).bottom - 1);
   const bars = () => [...document.querySelectorAll("header, nav")];
   /** Each header and menu outside the content that is on screen, where it stands, and where it stood before the scroll. */
   const tops = (rested) =>
     bars()
-      .filter((bar) => isShown(bar) && !bar.closest("main, [role=main]") && isInSight(box(bar)) && !isUnder(bar))
+      .filter(
+        (bar) =>
+          isShown(bar) && !bar.closest("main, [role=main]") && isInSight(box(bar)) && !isUnder(bar),
+      )
       .map((bar) => {
         const [was, scroll, name] = [box(bar), [scrollX, scrollY], barName(bar)];
-        return { bar, name, place: names.get(bar), path: way(bar), was, scroll, rest: rested.get(bar) ?? was };
+        return {
+          bar,
+          name,
+          place: names.get(bar),
+          path: way(bar),
+          was,
+          scroll,
+          rest: rested.get(bar) ?? was,
+        };
       });
   const pageAt = () => location.pathname + (location.hash.startsWith("#/") ? location.hash : "");
   /** Whether the page has a scroll bar that takes room, or null when no scroll bar can change its width. */
   const scrollBar = () => {
     const root = getComputedStyle(document.documentElement);
-    const overflow = root.overflowY === "visible" ? getComputedStyle(document.body).overflowY : root.overflowY;
+    const overflow =
+      root.overflowY === "visible" ? getComputedStyle(document.body).overflowY : root.overflowY;
     if (["hidden", "clip", "scroll"].includes(overflow)) return null;
     if (root.scrollbarGutter.includes("stable") || root.scrollbarWidth === "none") return null;
     return document.documentElement.scrollHeight > innerHeight;
   };
   const frames = async (count) => {
-    for (let frame = 0; frame < count; frame += 1) await new Promise((next) => requestAnimationFrame(next));
+    for (let frame = 0; frame < count; frame += 1)
+      await new Promise((next) => requestAnimationFrame(next));
   };
   /** A person taps a menu that stays on screen from far down a page too. */
   const scrollAway = async (link) => {
@@ -443,11 +561,18 @@
   const named = (selector) => {
     if (!selector) return null;
     if (selector.startsWith("xpath=")) {
-      return document.evaluate(selector.slice(6), document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue;
+      return document.evaluate(
+        selector.slice(6),
+        document,
+        null,
+        XPathResult.FIRST_ORDERED_NODE_TYPE,
+        null,
+      ).singleNodeValue;
     }
     if (selector.startsWith("text=")) {
       const text = clean(selector.slice(5));
-      const hasText = (element) => [...element.childNodes].some((node) => node.nodeType === 3 && clean(node.data) === text);
+      const hasText = (element) =>
+        [...element.childNodes].some((node) => node.nodeType === 3 && clean(node.data) === text);
       return all().find((element) => isShown(element) && hasText(element)) ?? null;
     }
     try {
@@ -460,7 +585,11 @@
   const listedAbove = (element) => {
     const own = box(element);
     return [...document.querySelectorAll(LISTS)]
-      .filter((list) => list.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING && !list.contains(element))
+      .filter(
+        (list) =>
+          list.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING &&
+          !list.contains(element),
+      )
       .map(box)
       .filter((list) => list.left < own.right && list.right > own.left)
       .reduce((sum, list) => sum + list.height, 0);
@@ -469,25 +598,46 @@
   const rowsOf = () =>
     [...document.querySelectorAll(LISTS)]
       .filter((list) => mainOf().contains(list) && isShown(list) && !list.closest("nav, header"))
-      .map((list) => ({ place: names.get(list), path: way(list), rows: [...list.children].filter(isShown).map(inner).filter(Boolean) }))
+      .map((list) => ({
+        place: names.get(list),
+        path: way(list),
+        rows: [...list.children].filter(isShown).map(inner).filter(Boolean),
+      }))
       .filter((list) => list.rows.length >= 3);
   const marks = (element) =>
-    new Set([...element.classList, ...["aria-pressed", "aria-current", "aria-selected", "data-state"].map((name) => `${name}=${element.getAttribute(name)}`)]);
+    new Set([
+      ...element.classList,
+      ...["aria-pressed", "aria-current", "aria-selected", "data-state"].map(
+        (name) => `${name}=${element.getAttribute(name)}`,
+      ),
+    ]);
   /** A button among like buttons that may show one view at a time. */
   const toggleAt = (target) => {
     const button = target?.closest("button, [role=button]");
     if (!button || button.matches("[role=tab]") || button.closest("[role=tablist]")) return null;
-    const group = [...button.parentElement.children].filter((one) => one.matches("button, [role=button]"));
+    const group = [...button.parentElement.children].filter((one) =>
+      one.matches("button, [role=button]"),
+    );
     if (group.length < 2) return null;
-    return { button, group: group.map((one) => [one, marks(one)]), url: location.href, text: inner(mainOf()), around: inner(button.parentElement) };
+    return {
+      button,
+      group: group.map((one) => [one, marks(one)]),
+      url: location.href,
+      text: inner(mainOf()),
+      around: inner(button.parentElement),
+    };
   };
   /** True when a mark went from one button of the group to the pressed one, and the content changed with it. */
   const isTabPress = ({ button, group, url, text, around }) => {
-    if (!button.isConnected || location.href !== url || document.querySelector("[role=tabpanel]")) return false;
+    if (!button.isConnected || location.href !== url || document.querySelector("[role=tabpanel]"))
+      return false;
     const had = group.find(([one]) => one === button)[1];
     const got = [...marks(button)].filter((mark) => !had.has(mark));
     const isMoved = got.some((mark) =>
-      group.some(([other, was]) => other !== button && other.isConnected && was.has(mark) && !marks(other).has(mark)),
+      group.some(
+        ([other, was]) =>
+          other !== button && other.isConnected && was.has(mark) && !marks(other).has(mark),
+      ),
     );
     const rest = (all, own) => all.replace(own, "");
     return isMoved && rest(inner(mainOf()), inner(button.parentElement)) !== rest(text, around);
@@ -502,12 +652,21 @@
   const notePale = (state) => {
     for (const one of document.getAnimations()) {
       const { target, pseudoElement } = one.effect ?? {};
-      if (!target || pseudoElement || target.closest(`${POPUPS}, [role=alert], [role=status]`)) continue;
+      if (!target || pseudoElement || target.closest(`${POPUPS}, [role=alert], [role=status]`))
+        continue;
       const main = mainOf();
-      if (!(main.contains(target) || target.contains(main)) || seenArea(target) < 0.3 * seenArea(main)) continue;
+      if (
+        !(main.contains(target) || target.contains(main)) ||
+        seenArea(target) < 0.3 * seenArea(main)
+      )
+        continue;
       const { delay, duration, iterations } = one.effect.getComputedTiming();
       const pale = Math.round(delay + 0.7 * duration);
-      if (iterations === 1 && pale > 200 && parseFloat(one.effect.getKeyframes()[0]?.opacity) <= 0.3) {
+      if (
+        iterations === 1 &&
+        pale > 200 &&
+        parseFloat(one.effect.getKeyframes()[0]?.opacity) <= 0.3
+      ) {
         state.entrance = { element: target, pale };
       }
     }
@@ -524,14 +683,24 @@
     kept.views ??= new Map();
     const key = viewKey();
     if (!kept.views.has(key)) kept.views.set(key, shownRegions());
-    kept.bars = [...document.querySelectorAll(BARS)].filter(isShown).map((bar) => [bar, barName(bar), names.get(bar), way(bar)]);
+    kept.bars = [...document.querySelectorAll(BARS)]
+      .filter(isShown)
+      .map((bar) => [bar, barName(bar), names.get(bar), way(bar)]);
     const target = named(asked.target);
     const link = menuLinks().find((one) => one.contains(target));
     const rested = new Map(bars().map((bar) => [bar, box(bar)]));
     if (!(link && (await scrollAway(link)))) target?.scrollIntoView({ block: "center" });
     kept.from = { key: viewKey(), page: pageAt(), link, tops: tops(rested), bar: scrollBar() };
     kept.target = target
-      ? { element: target, top: box(target).top, above: listedAbove(target), scroll: scrollY, place: names.get(target), way: way(target), open: openAbove(target) }
+      ? {
+          element: target,
+          top: box(target).top,
+          above: listedAbove(target),
+          scroll: scrollY,
+          place: names.get(target),
+          way: way(target),
+          open: openAbove(target),
+        }
       : null;
     kept.toggle = toggleAt(target);
     kept.mark = { time: performance.now() };
@@ -560,21 +729,37 @@
   /** The times of the step, read before the measures of this program name the page again. */
   const timed = async () => {
     if (!kept.watch) return answer({});
-    for (let frame = 0; frame < 8; frame += 1) await new Promise((next) => requestAnimationFrame(next));
+    for (let frame = 0; frame < 8; frame += 1)
+      await new Promise((next) => requestAnimationFrame(next));
     const end = performance.now();
     await new Promise((next) => setTimeout(next, 50));
     const flow = window.hardEngFlow;
     const isInStep = (one) => one.startTime >= kept.mark.time && one.startTime < end;
-    const tap = Math.max(0, ...flow.taps.filter((one) => isInStep(one) && one.interactionId > 0).map((one) => one.duration));
-    const longest = flow.frames.filter(isInStep).sort((one, other) => other.blockingDuration - one.blockingDuration)[0];
-    const source = [...(longest?.scripts ?? [])].sort((one, other) => other.duration - one.duration)[0]?.sourceURL;
+    const tap = Math.max(
+      0,
+      ...flow.taps
+        .filter((one) => isInStep(one) && one.interactionId > 0)
+        .map((one) => one.duration),
+    );
+    const longest = flow.frames
+      .filter(isInStep)
+      .sort((one, other) => other.blockingDuration - one.blockingDuration)[0];
+    const source = [...(longest?.scripts ?? [])].sort(
+      (one, other) => other.duration - one.duration,
+    )[0]?.sourceURL;
     const url = source ? new URL(source, location.href) : null;
     const script = url?.origin === location.origin ? url.pathname : "";
-    kept.times = { tap: Math.round(tap), frame: Math.round(longest?.blockingDuration ?? 0), script };
+    kept.times = {
+      tap: Math.round(tap),
+      frame: Math.round(longest?.blockingDuration ?? 0),
+      script,
+    };
     return answer({});
   };
   const isMovingNow = (element) =>
-    document.getAnimations().some((one) => one.playState === "running" && one.effect?.target?.contains(element));
+    document
+      .getAnimations()
+      .some((one) => one.playState === "running" && one.effect?.target?.contains(element));
   /** A link to a part of a page opens the page at that part. */
   const showsPart = ({ hash }) => {
     if (hash.length < 2 || hash.startsWith("#/")) return false;
@@ -586,8 +771,11 @@
     if (viewKey() === from.key) return;
     const moved = [];
     for (const { bar, name, place, path, was, scroll, rest } of from.tops) {
-      const now = bar.isConnected ? bar : [...document.querySelectorAll("header, nav")].find((other) => barName(other) === name);
-      if (!now || !isShown(now) || isMovingNow(now) || moved.some((one) => one.contains(now))) continue;
+      const now = bar.isConnected
+        ? bar
+        : [...document.querySelectorAll("header, nav")].find((other) => barName(other) === name);
+      if (!now || !isShown(now) || isMovingNow(now) || moved.some((one) => one.contains(now)))
+        continue;
       const rect = box(now);
       if (Math.abs(rect.width - was.width) > 1 || Math.abs(rect.height - was.height) > 1) continue;
       const off = (...shifts) => Math.min(...shifts.map(Math.abs));
@@ -601,7 +789,8 @@
       }
     }
     const bar = scrollBar();
-    if (innerWidth >= 1024 && from.bar !== null && bar !== null && bar !== from.bar) screen("widthJump", 1);
+    if (innerWidth >= 1024 && from.bar !== null && bar !== null && bar !== from.bar)
+      screen("widthJump", 1);
     const isNewPage = from.link && pageAt() !== from.page && !kept.views.has(viewKey());
     if (isNewPage && target && scrollY > 4 && !showsPart(from.link)) {
       add(target.place, "notAtTop", 1, target.way);
@@ -612,11 +801,14 @@
     element.closest("[role=tablist]") !== null ||
     (element.closest("header, nav") !== null && element.closest("main, [role=main]") === null);
   /** A button that opens a part above itself moves down by that part. */
-  const isOpen = (item) => item.isConnected && (item.open || item.getAttribute("aria-expanded") === "true");
+  const isOpen = (item) =>
+    item.isConnected && (item.open || item.getAttribute("aria-expanded") === "true");
   /** The open items of an accordion above the pressed one. One that closes by itself moves the ones below it. */
   const openAbove = (target) =>
     [...document.querySelectorAll("details[open], [aria-expanded=true]")].filter(
-      (item) => !item.contains(target) && item.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING,
+      (item) =>
+        !item.contains(target) &&
+        item.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING,
     );
   const showsAbove = (button) => {
     const part = document.getElementById(button.getAttribute("aria-controls") ?? "");
@@ -631,7 +823,12 @@
     if (kept.watch.wasBlank && !isBlank(mainOf())) screen("blankFrame", 1);
     for (const [bar, name, place, path] of kept.bars) {
       if (bar.isConnected) continue;
-      if ([...document.querySelectorAll(BARS)].some((other) => isShown(other) && barName(other) === name)) add(place, "remount", 1, path);
+      if (
+        [...document.querySelectorAll(BARS)].some(
+          (other) => isShown(other) && barName(other) === name,
+        )
+      )
+        add(place, "remount", 1, path);
     }
     for (const [popup, seen] of kept.watch.popups) {
       if (popup.isConnected && !seen.moves) blame(popup, "noMotion", 1);
@@ -643,28 +840,42 @@
         const whole = first[at]?.count ?? 0;
         const low = kept.during.counts[at] ?? 0;
         if (whole >= 4 && low * 2 < whole && count * 5 >= whole * 4) blame(region, "shownAgain", 1);
-        else if (whole >= 4 && first[at].region !== region && !first[at].region.isConnected && region.matches("[role=tabpanel]")) {
+        else if (
+          whole >= 4 &&
+          first[at].region !== region &&
+          !first[at].region.isConnected &&
+          region.matches("[role=tabpanel]")
+        ) {
           blame(region, "remount", 1);
         }
       });
     }
     judgeViewChange(kept.from, kept.target);
     const entrance = kept.watch.entrance;
-    if (entrance && viewKey() !== kept.from.key && kept.views.has(viewKey())) blame(entrance.element, "entranceAgain", entrance.pale);
+    if (entrance && viewKey() !== kept.from.key && kept.views.has(viewKey()))
+      blame(entrance.element, "entranceAgain", entrance.pale);
     if (viewKey() === kept.from.key) {
       const text = inner(mainOf());
       for (const { place, path, rows, isGone } of kept.watch.lists) {
-        if (isGone && rows.filter((row) => text.includes(row)).length >= rows.length - 1) add(place, "listBlanked", 1, path);
+        if (isGone && rows.filter((row) => text.includes(row)).length >= rows.length - 1)
+          add(place, "listBlanked", 1, path);
       }
     }
-    if (kept.toggle && isTabPress(kept.toggle)) add(kept.target.place, "tabsNoRole", 1, kept.target.way);
+    if (kept.toggle && isTabPress(kept.toggle))
+      add(kept.target.place, "tabsNoRole", 1, kept.target.way);
     if (kept.watch.deaf) screen("tapLost", kept.watch.deaf);
     // A button under a list moves as the list grows or shrinks. A header or tab that moves when pressed is a fault.
     const target = kept.target;
-    if (target && isHeader(target.element) && target.element.isConnected && scrollY === target.scroll) {
+    if (
+      target &&
+      isHeader(target.element) &&
+      target.element.isConnected &&
+      scrollY === target.scroll
+    ) {
       const moved = Math.round(Math.abs(box(target.element).top - target.top));
       const isListMoved = Math.abs(listedAbove(target.element) - target.above) >= moved - 4;
-      if (moved > 4 && !isListMoved && !showsAbove(target.element) && target.open.every(isOpen)) add(target.place, "pressedShift", moved, target.way);
+      if (moved > 4 && !isListMoved && !showsAbove(target.element) && target.open.every(isOpen))
+        add(target.place, "pressedShift", moved, target.way);
     }
     return answer(kept.times);
   };
@@ -674,7 +885,11 @@
     const rules = new Map();
     const read = (list) => {
       for (const rule of list) {
-        if (rule instanceof CSSKeyframesRule) rules.set(rule.name, [...rule.cssRules].flatMap((frame) => [...frame.style]));
+        if (rule instanceof CSSKeyframesRule)
+          rules.set(
+            rule.name,
+            [...rule.cssRules].flatMap((frame) => [...frame.style]),
+          );
         else if (rule.cssRules) read(rule.cssRules);
       }
     };
@@ -704,9 +919,18 @@
     return answer({});
   };
 
-  const moments = { held, after, failed: () => answer({ signs: loadingSigns(), view: view() }), before, during, timed, done, reduced };
+  const moments = {
+    held,
+    after,
+    failed: () => answer({ signs: loadingSigns(), view: view() }),
+    before,
+    during,
+    timed,
+    done,
+    reduced,
+  };
   const told = await moments[asked.moment]();
   const flow = window.hardEngFlow;
   if (flow) flow.seen = Object.assign(flow.seen, kept);
   return told;
-})(ASKED)
+})(ASKED);

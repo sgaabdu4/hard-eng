@@ -30,7 +30,12 @@
       .replace(/_[rR]_[0-9a-zA-Z]*_|[:\u00ab]r[0-9a-z]+[:\u00bb]/g, "react-id");
   const words = (text) => (text ?? "").replace(/\s+/g, " ").trim();
   const ownText = (element) =>
-    words([...element.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join(" "));
+    words(
+      [...element.childNodes]
+        .filter((node) => node.nodeType === 3)
+        .map((node) => node.data)
+        .join(" "),
+    );
   const firstText = (element) => {
     for (const inside of element.querySelectorAll("*")) {
       if (ownText(inside)) return ownText(inside);
@@ -38,10 +43,21 @@
     return "";
   };
   const shape = (element) =>
-    [...element.querySelectorAll("*")].map((inside) => `${inside.localName} ${inside.getAttribute("d") ?? ""}`).join();
+    [...element.querySelectorAll("*")]
+      .map((inside) => `${inside.localName} ${inside.getAttribute("d") ?? ""}`)
+      .join();
   const traits = (element) => {
-    const named = ["id", "role", "name", "aria-label", "alt", "title", "placeholder", "href", "src"]
-      .map((name) => steady(element.getAttribute(name) ?? ""));
+    const named = [
+      "id",
+      "role",
+      "name",
+      "aria-label",
+      "alt",
+      "title",
+      "placeholder",
+      "href",
+      "src",
+    ].map((name) => steady(element.getAttribute(name) ?? ""));
     const all = [...named, ownText(element)];
     if (all.some(Boolean)) return all;
     return [firstText(element) || shape(element) || (element.getAttribute("class") ?? "")];
@@ -118,7 +134,8 @@
     return ["body", ...steps].join(" > ");
   };
   /** The way to a part that jumped, with its first and its last place: from the left and from the top. */
-  const wayOfJump = ({ element, was, now }) => `${way(element)} (${[was.left, was.top, now.left, now.top].map(Math.round).join(" ")})`;
+  const wayOfJump = ({ element, was, now }) =>
+    `${way(element)} (${[was.left, was.top, now.left, now.top].map(Math.round).join(" ")})`;
   const places = new Map();
   const labelCounts = new Map();
   const members = new Map();
@@ -158,14 +175,24 @@
       .sort();
     const styles = [null, "::before", "::after"].map((pseudo) => styleOf(element, pseudo));
     const size = [box.width, box.height];
-    return [element.localName, attributes, ownText(element), element.value, element.checked, size, styles];
+    return [
+      element.localName,
+      attributes,
+      ownText(element),
+      element.value,
+      element.checked,
+      size,
+      styles,
+    ];
   };
   // A resized page is read only for its faults, so it needs no digest of a look.
   const isResized = targets === null;
   const digestOf = async (elements) => {
     if (isResized) return "";
     const order = new Map(elements.map((element, at) => [element, at]));
-    const text = steady(JSON.stringify(elements.map((element) => [order.get(above(element)), ownLook(element)])));
+    const text = steady(
+      JSON.stringify(elements.map((element) => [order.get(above(element)), ownLook(element)])),
+    );
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
     return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   };
@@ -220,28 +247,55 @@
     const holders = [];
     for (let at = element; at; at = above(at)) holders.push(at);
     // An open list that holds the focus hides the page behind it only from a screen reader, and no key leads there.
-    const list = document.activeElement?.closest("[role=menu], [role=listbox], [role=dialog], [role=alertdialog]");
-    if (list && holders.some((one) => one.matches("[aria-hidden=true]") && !one.contains(list))) return true;
-    return holders.some((one) => one.matches("[inert]")) || (modal !== undefined && !holders.includes(modal) && !element.contains(modal));
+    const list = document.activeElement?.closest(
+      "[role=menu], [role=listbox], [role=dialog], [role=alertdialog]",
+    );
+    if (list && holders.some((one) => one.matches("[aria-hidden=true]") && !one.contains(list)))
+      return true;
+    return (
+      holders.some((one) => one.matches("[inert]")) ||
+      (modal !== undefined && !holders.includes(modal) && !element.contains(modal))
+    );
   };
   const place = (target) => {
     const [first, ...inner] = target;
     const outer = find(first);
-    if (!outer || inner.length === 0) return outer && { ...outer, isBehind: isBehind(first), contrast: layout.contrast(reach(first, document)) };
-    return { ...outer, isBehind: isBehind(first), element: `${outer.element}-in-${digest(JSON.stringify(inner))}`, isForeign: isForeign(target), contrast: -1 };
+    if (!outer || inner.length === 0)
+      return (
+        outer && {
+          ...outer,
+          isBehind: isBehind(first),
+          contrast: layout.contrast(reach(first, document)),
+        }
+      );
+    return {
+      ...outer,
+      isBehind: isBehind(first),
+      element: `${outer.element}-in-${digest(JSON.stringify(inner))}`,
+      isForeign: isForeign(target),
+      contrast: -1,
+    };
   };
 
   const pageWidth = document.documentElement.clientWidth;
-  const isShown = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const isShown = (element) =>
+    element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
   const CONTROLS = "a[href], button, input, select, textarea";
   const PAGE_EDGE = { left: -scrollX, right: pageWidth - scrollX, isPage: true };
   /** The box that cuts the element off, or null when a person can scroll to all of it. */
   const edgeOf = (element) => {
     let position = getComputedStyle(element).position;
-    for (let at = above(element); at && at !== document.body && at !== document.documentElement; at = above(at)) {
+    for (
+      let at = above(element);
+      at && at !== document.body && at !== document.documentElement;
+      at = above(at)
+    ) {
       const style = getComputedStyle(at);
-      const isHolder = [style.transform, style.filter, style.perspective].some((value) => value !== "none");
-      const isPassed = position === "fixed" || (position === "absolute" && style.position === "static");
+      const isHolder = [style.transform, style.filter, style.perspective].some(
+        (value) => value !== "none",
+      );
+      const isPassed =
+        position === "fixed" || (position === "absolute" && style.position === "static");
       if (isPassed && !isHolder) continue;
       position = style.position;
       if (style.overflowX === "visible" || style.display === "inline") continue;
@@ -264,7 +318,8 @@
     if (!edge || box.width === 0 || box.height === 0 || box.right <= edge.left) return 0;
     const pixels = Math.round(Math.max(box.right - edge.right, edge.left - box.left));
     if (edge.isPage) return pixels;
-    const isCutOff = pixels > 1 && (element.matches(CONTROLS) || ownText(element) !== "") && !isLeftOut(element);
+    const isCutOff =
+      pixels > 1 && (element.matches(CONTROLS) || ownText(element) !== "") && !isLeftOut(element);
     return isCutOff ? pixels : 0;
   };
   const chain = function* (element) {
@@ -275,7 +330,11 @@
     document
       .getAnimations()
       .filter((one) => one.effect?.getComputedTiming().iterations === Infinity)
-      .filter((one) => one.effect.getKeyframes().some((frame) => ["transform", "translate"].some((name) => name in frame)))
+      .filter((one) =>
+        one.effect
+          .getKeyframes()
+          .some((frame) => ["transform", "translate"].some((name) => name in frame)),
+      )
       .map((one) => one.effect.target),
   );
   const isHidden = (element) => {
@@ -284,7 +343,11 @@
   };
   /** A link to a place of this page that stands aside until it has the focus. */
   const comesWithFocus = (element) => {
-    if (!element.matches('a[href^="#"]') || !["absolute", "fixed"].includes(getComputedStyle(element).position)) return false;
+    if (
+      !element.matches('a[href^="#"]') ||
+      !["absolute", "fixed"].includes(getComputedStyle(element).position)
+    )
+      return false;
     element.focus({ preventScroll: true });
     const box = element.getBoundingClientRect();
     element.blur();
@@ -295,16 +358,30 @@
     const box = element.getBoundingClientRect();
     if (box.left < pageWidth && box.right > 0) return false;
     const around = [...chain(element)].map((at) => getComputedStyle(at));
-    return around.some((one) => one.position === "fixed") && around.some((one) => one.transform !== "none" || one.translate !== "none");
+    return (
+      around.some((one) => one.position === "fixed") &&
+      around.some((one) => one.transform !== "none" || one.translate !== "none")
+    );
   };
   /** One of the equal slides of a carousel, which a script moves by the style of their track. */
   const isSlide = (element) =>
     [...chain(element)].some((slide) => {
       const track = slide.parentElement;
-      if (!track || !(track.style.transform || track.style.translate) || getComputedStyle(slide).flexShrink !== "0") return false;
+      if (
+        !track ||
+        !(track.style.transform || track.style.translate) ||
+        getComputedStyle(slide).flexShrink !== "0"
+      )
+        return false;
       const width = slide.getBoundingClientRect().width;
-      const alike = [...track.children].filter((one) => Math.abs(one.getBoundingClientRect().width - width) <= 1);
-      return alike.length > 1 && getComputedStyle(track).display === "flex" && width <= (track.parentElement ?? track).clientWidth;
+      const alike = [...track.children].filter(
+        (one) => Math.abs(one.getBoundingClientRect().width - width) <= 1,
+      );
+      return (
+        alike.length > 1 &&
+        getComputedStyle(track).display === "flex" &&
+        width <= (track.parentElement ?? track).clientWidth
+      );
     });
   /** A layer that lies on the same text and shows a part of it, such as stars that are half filled. */
   const isCopy = (element) => {
@@ -312,11 +389,22 @@
     const [first] = textRects(element);
     return [...(element.parentElement?.children ?? [])].some((other) => {
       const [its] = textRects(other);
-      return other !== element && ownText(other) === ownText(element) && first && its && Math.abs(its.left - first.left) <= 1 && Math.abs(its.top - first.top) <= 1;
+      return (
+        other !== element &&
+        ownText(other) === ownText(element) &&
+        first &&
+        its &&
+        Math.abs(its.left - first.left) <= 1 &&
+        Math.abs(its.top - first.top) <= 1
+      );
     });
   };
   const isMeant = (element) =>
-    [...chain(element)].some((at) => moving.has(at) || isHidden(at)) || isParked(element) || isSlide(element) || isCopy(element) || comesWithFocus(element);
+    [...chain(element)].some((at) => moving.has(at) || isHidden(at)) ||
+    isParked(element) ||
+    isSlide(element) ||
+    isCopy(element) ||
+    comesWithFocus(element);
 
   const textRects = (element) =>
     [...element.childNodes]
@@ -329,7 +417,9 @@
   let inked;
   const drawn = () => {
     inked ??= everyElement.filter(isShown).flatMap((element) => {
-      const own = element.matches("img, svg, input, select, textarea, button") ? [element.getBoundingClientRect()] : [];
+      const own = element.matches("img, svg, input, select, textarea, button")
+        ? [element.getBoundingClientRect()]
+        : [];
       return [...textRects(element), ...own].map((rect) => ({ element, rect }));
     });
     return inked;
@@ -349,15 +439,18 @@
     const edge = edgeOf(element);
     if (edge && past.some((rect) => rect.right > edge.right + 1)) return true;
     for (let at = above(element); at && at !== document.body; at = above(at)) {
-      if (isBordered(at) && past.some((rect) => rect.right > at.getBoundingClientRect().right)) return true;
+      if (isBordered(at) && past.some((rect) => rect.right > at.getBoundingClientRect().right))
+        return true;
     }
     return drawn().some(
       (other) =>
         other.element !== element &&
         !element.contains(other.element) &&
         past.some((rect) => {
-          const across = Math.min(rect.right, other.rect.right) - Math.max(box.right, other.rect.left);
-          const down = Math.min(rect.bottom, other.rect.bottom) - Math.max(rect.top, other.rect.top);
+          const across =
+            Math.min(rect.right, other.rect.right) - Math.max(box.right, other.rect.left);
+          const down =
+            Math.min(rect.bottom, other.rect.bottom) - Math.max(rect.top, other.rect.top);
           return across > 1 && down > 4;
         }),
     );
@@ -368,7 +461,12 @@
   const undrawn = new Map();
   const isUndrawn = (element) => {
     if (!element) return false;
-    if (!undrawn.has(element)) undrawn.set(element, (element.localName === "flt-semantics" && isClearFilter(getComputedStyle(element))) || isUndrawn(above(element)));
+    if (!undrawn.has(element))
+      undrawn.set(
+        element,
+        (element.localName === "flt-semantics" && isClearFilter(getComputedStyle(element))) ||
+          isUndrawn(above(element)),
+      );
     return undrawn.get(element);
   };
 
@@ -379,7 +477,9 @@
     const { left, right } = element.getBoundingClientRect();
     const range = document.createRange();
     range.selectNodeContents(element);
-    return [...range.getClientRects()].some((rect) => rect.width > 0 && (rect.right > right + 1 || rect.left < left - 1));
+    return [...range.getClientRects()].some(
+      (rect) => rect.width > 0 && (rect.right > right + 1 || rect.left < left - 1),
+    );
   };
   const overflow = [];
   const told = new Map();
@@ -397,13 +497,33 @@
     }
     const style = getComputedStyle(element);
     const extra = element.scrollWidth - element.clientWidth;
-    const isCut = style.overflowX === "visible" || style.overflowX === "hidden" || style.overflowX === "clip";
-    if (extra > 1 && element.clientWidth > 1 && ownText(element) && hasWideParts(element) && isCut && style.textOverflow !== "ellipsis" && !isMeant(element) && (!element.closest(HEADINGS) || isHarm(element))) {
+    const isCut =
+      style.overflowX === "visible" || style.overflowX === "hidden" || style.overflowX === "clip";
+    if (
+      extra > 1 &&
+      element.clientWidth > 1 &&
+      ownText(element) &&
+      hasWideParts(element) &&
+      isCut &&
+      style.textOverflow !== "ellipsis" &&
+      !isMeant(element) &&
+      (!element.closest(HEADINGS) || isHarm(element))
+    ) {
       overflow.push({ ...places.get(element), way: way(element), pixels: extra });
     }
   }
 
-  const layout = (LAYOUT)({ everyElement, places, way, above, isShown, isUndrawn, ownText, pageWidth, moving });
+  const layout = LAYOUT({
+    everyElement,
+    places,
+    way,
+    above,
+    isShown,
+    isUndrawn,
+    ownText,
+    pageWidth,
+    moving,
+  });
 
   const CONTENT = "img, svg, canvas, video, iframe, input, select, textarea, button";
   const isContent = (element) => {
@@ -416,14 +536,21 @@
   /** What cuts an element off by its style alone: nothing of it is painted. */
   const isErased = (style) => {
     const [, inset] = /^inset\(([^)]*)\)/.exec(style.clipPath) ?? [];
-    const sides = inset?.split(" round ")[0].split(" ").map((side) => (side.endsWith("%") ? parseFloat(side) : 0)) ?? [];
+    const sides =
+      inset
+        ?.split(" round ")[0]
+        .split(" ")
+        .map((side) => (side.endsWith("%") ? parseFloat(side) : 0)) ?? [];
     const [top = 0, right = top, bottom = top, left = right] = sides;
-    const isCutToNothing = top + bottom >= 100 || right + left >= 100 || /^circle\(0(px|%)?[ )]/.test(style.clipPath);
+    const isCutToNothing =
+      top + bottom >= 100 || right + left >= 100 || /^circle\(0(px|%)?[ )]/.test(style.clipPath);
     return isCutToNothing || isClearFilter(style);
   };
   const root = document.scrollingElement ?? document.documentElement;
   const cuts = (overflow) => overflow === "hidden" || overflow === "clip";
-  const isPageCut = [document.documentElement, document.body].some((one) => one && cuts(getComputedStyle(one).overflowX));
+  const isPageCut = [document.documentElement, document.body].some(
+    (one) => one && cuts(getComputedStyle(one).overflowX),
+  );
   const WHOLE_PAGE = {
     left: -scrollX,
     top: -scrollY,
@@ -442,10 +569,17 @@
   const isBodyABox = isBox(getComputedStyle(document.documentElement));
   /** How far a person can scroll back to what lies before the start of a box, also in one that begins at its end. */
   const wayBack = (at, style) => {
-    const isTurned = [style.flexDirection === "row-reverse" || style.direction === "rtl", style.flexDirection === "column-reverse"];
+    const isTurned = [
+      style.flexDirection === "row-reverse" || style.direction === "rtl",
+      style.flexDirection === "column-reverse",
+    ];
     return {
-      x: cuts(style.overflowX) ? 0 : at.scrollLeft + (isTurned[0] ? at.scrollWidth - at.clientWidth : 0),
-      y: cuts(style.overflowY) ? 0 : at.scrollTop + (isTurned[1] ? at.scrollHeight - at.clientHeight : 0),
+      x: cuts(style.overflowX)
+        ? 0
+        : at.scrollLeft + (isTurned[0] ? at.scrollWidth - at.clientWidth : 0),
+      y: cuts(style.overflowY)
+        ? 0
+        : at.scrollTop + (isTurned[1] ? at.scrollHeight - at.clientHeight : 0),
     };
   };
   /** Whether a person can bring some of the element into view: it is on the page, and no box around it cuts all of it off. */
@@ -460,8 +594,11 @@
         continue;
       }
       if ((at === document.body && !isBodyABox) || at === document.documentElement) continue;
-      const isHolder = [style.transform, style.filter, style.perspective].some((value) => value !== "none");
-      const isPassed = position === "fixed" || (position === "absolute" && style.position === "static");
+      const isHolder = [style.transform, style.filter, style.perspective].some(
+        (value) => value !== "none",
+      );
+      const isPassed =
+        position === "fixed" || (position === "absolute" && style.position === "static");
       if (isPassed && !isHolder) continue;
       position = style.position;
       if (!isBox(style) || style.display === "inline") continue;
@@ -470,11 +607,15 @@
       edge.right = edge.left + at.clientWidth;
       edge.bottom = edge.top + at.clientHeight;
       // A person can scroll to what lies past the end of a box that scrolls.
-      if (!cuts(style.overflowX) && box.left >= edge.right) box = { left: edge.left, right: edge.right, top: box.top, bottom: box.bottom };
-      if (!cuts(style.overflowY) && box.top >= edge.bottom) box = { left: box.left, right: box.right, top: edge.top, bottom: edge.bottom };
+      if (!cuts(style.overflowX) && box.left >= edge.right)
+        box = { left: edge.left, right: edge.right, top: box.top, bottom: box.bottom };
+      if (!cuts(style.overflowY) && box.top >= edge.bottom)
+        box = { left: box.left, right: box.right, top: edge.top, bottom: edge.bottom };
       const back = wayBack(at, style);
-      if (box.right <= edge.left && box.right + back.x > edge.left) box = { left: edge.left, right: edge.right, top: box.top, bottom: box.bottom };
-      if (box.bottom <= edge.top && box.bottom + back.y > edge.top) box = { left: box.left, right: box.right, top: edge.top, bottom: edge.bottom };
+      if (box.right <= edge.left && box.right + back.x > edge.left)
+        box = { left: edge.left, right: edge.right, top: box.top, bottom: box.bottom };
+      if (box.bottom <= edge.top && box.bottom + back.y > edge.top)
+        box = { left: box.left, right: box.right, top: edge.top, bottom: edge.bottom };
       box = within(box, edge);
     }
     const seen = within(box, position === "fixed" ? SCREEN : WHOLE_PAGE);
@@ -498,7 +639,9 @@
     }
     return false;
   };
-  for (const element of everyElement.filter((one) => isInSharedPart(one) && isContent(one) && isInView(one))) {
+  for (const element of everyElement.filter(
+    (one) => isInSharedPart(one) && isContent(one) && isInView(one),
+  )) {
     for (let at = element; at; at = at.assignedSlot ?? above(at)) {
       const kind = sharedKind(at);
       if (kind) shared.add(kind);
@@ -509,14 +652,21 @@
     const shown = everyElement.filter(isContent).filter((element) => element !== document.body);
     const covers = (element) => {
       const box = element.getBoundingClientRect();
-      return element.localName === "canvas" && box.width * box.height >= innerWidth * innerHeight * 0.8;
+      return (
+        element.localName === "canvas" && box.width * box.height >= innerWidth * innerHeight * 0.8
+      );
     };
     return shown.some(covers) && shown.every((element) => element.localName === "canvas");
   };
 
   const jumped = (state?.jumps() ?? [])
     .filter(({ element }) => places.has(element))
-    .map((one) => ({ ...places.get(one.element), way: wayOfJump(one), rule: "openJump", amount: one.far }));
+    .map((one) => ({
+      ...places.get(one.element),
+      way: wayOfJump(one),
+      rule: "openJump",
+      amount: one.far,
+    }));
 
   const visit = performance.getEntriesByType("navigation")[0];
   const lookOfPage = await digestOf(everyElement.filter(isShown));
@@ -537,6 +687,10 @@
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
     mayAskAgain: window[Symbol.for("hard-eng")]?.mayAskAgain ?? false,
-    elements: isListed ? (await Promise.all(everyElement.filter(isShown).slice(0, LISTED).map(shapeOf))).filter(([way]) => way.length <= LONGEST) : [],
+    elements: isListed
+      ? (await Promise.all(everyElement.filter(isShown).slice(0, LISTED).map(shapeOf))).filter(
+          ([way]) => way.length <= LONGEST,
+        )
+      : [],
   });
-})(TARGETS)
+})(TARGETS);
