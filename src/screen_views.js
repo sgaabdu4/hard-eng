@@ -1,5 +1,5 @@
 ((input) => {
-  const { ways, to, names } = input;
+  const { ways, to, names, cut } = input;
   const find = (way) => document.querySelector(way);
   /** The part of an element that its scroll areas and the window let through. */
   const visible = (element) => {
@@ -19,6 +19,23 @@
     const isShown = isEnough(x, box.width, right - left) && isEnough(y, box.height, bottom - top);
     return isShown ? [(x[0] + x[1]) / 2, (y[0] + y[1]) / 2] : null;
   };
+  if (cut) {
+    /** Whether a scroll area hides a part of the element now. A picture of the whole page does not open such an area. */
+    const isCut = (way) => {
+      const box = find(way)?.getBoundingClientRect();
+      if (!box) return false;
+      for (let at = find(way).parentElement; at && at !== document.body && at !== document.documentElement; at = at.parentElement) {
+        const { overflowX, overflowY } = getComputedStyle(at);
+        const area = at.getBoundingClientRect();
+        const isDown = ["auto", "scroll"].includes(overflowY) && at.scrollHeight > at.clientHeight;
+        const isAcross = ["auto", "scroll"].includes(overflowX) && at.scrollWidth > at.clientWidth;
+        if (isDown && (box.top < area.top - 1 || box.bottom > area.bottom + 1)) return true;
+        if (isAcross && (box.left < area.left - 1 || box.right > area.right + 1)) return true;
+      }
+      return false;
+    };
+    return JSON.stringify(cut.filter(isCut));
+  }
   if (names) {
     const nameOf = (element) => {
       const text = element.getAttribute("aria-label") ?? element.getAttribute("alt") ?? element.innerText ?? element.textContent;
