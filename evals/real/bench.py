@@ -23,6 +23,8 @@ DROP = re.compile(r"^(ANTHROPIC_|CLAUDE|GIT_|GH_|GITHUB_|BUN_|OPENAI_|AWS_)|TOKE
 TIME_LIMIT = 900
 SCREEN = ("open", "osascript", "security", "sudo")  # programs that could put a dialog on the screen
 # The sandbox holds shell commands only, so this hook holds the client's own file tools: they write in the run's folder, and read nothing private.
+# Tools that reach other sessions, the web, the screen or a later time.
+AWAY = ("WebFetch", "WebSearch", "ListAgents", "SendMessage", "PushNotification", "RemoteTrigger", "CronCreate", "CronDelete", "ScheduleWakeup", "SendUserFile", "SavePlugin", "Artifact")
 # Everything in the home folder is closed, except what the client's own shell and the tools on the PATH need.
 OPEN = {".claude": {"shell-snapshots", "session-env"}, ".local": {"bin", "share"}, ".local/share": {"claude"}, ".bun": {"bin"}, ".cargo": {"bin"}, ".rustup": None, ".nvm": None}
 
@@ -42,6 +44,12 @@ root, own, *private = json.load(open(os.path.join(os.path.dirname(os.path.realpa
 root = os.path.realpath(root)
 event = json.load(sys.stdin)
 given = event["tool_input"]
+if event["tool_name"] == "Bash":
+    # A command may name hosts for the sandbox to open; they are taken out, so the network stays closed.
+    if given.pop("allowed_domains", None) is not None or given.pop("dangerouslyDisableSandbox", None):
+        given.pop("dangerouslyDisableSandbox", None)
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": given}}))
+    sys.exit()
 path = given.get("file_path") or given.get("notebook_path") or given.get("path") or ""
 path = os.path.realpath(os.path.join(event.get("cwd") or root, os.path.expanduser(path)))
 inside = lambda folder: path == folder or path.startswith(folder + os.sep)
@@ -146,7 +154,7 @@ def guard(root, project):
     (root / "files.py").write_text(FILE_GUARD)
     (root / "held.json").write_text(json.dumps([str(root), own[0], *PRIVATE]))
     hold = shlex.join([sys.executable, str(root / "files.py")])
-    return {"hooks": {"PreToolUse": [{"matcher": "Write|Edit|NotebookEdit|Read|Glob|Grep", "hooks": [{"type": "command", "command": hold}]}]},
+    return {"hooks": {"PreToolUse": [{"matcher": "Bash|Write|Edit|NotebookEdit|Read|Glob|Grep", "hooks": [{"type": "command", "command": hold}]}]},
             "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
                         "filesystem": {"allowWrite": [str(root)], "denyRead": [*PRIVATE, "/private/tmp"], "allowRead": own}, "network": {"allowedDomains": []}}}
 
@@ -160,7 +168,7 @@ def one(case, info, env, out, number, claude):
     try:
         project, variables = place(case, env, root)
         command = [claude, "-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--settings", json.dumps(guard(root, project)),
-                   "--disallowedTools", "WebFetch,WebSearch," + ",".join(f"Bash({p}:*),Bash(/usr/bin/{p}:*)" for p in SCREEN), "--setting-sources", "project", "--strict-mcp-config",
+                   "--disallowedTools", ",".join([*AWAY, *(f"Bash({p}:*),Bash(/usr/bin/{p}:*)" for p in SCREEN)]), "--setting-sources", "project", "--strict-mcp-config",
                    "--permission-mode", info.get("mode", "auto"), "--permission-prompts", "none", "--model", info["model"]]
         if (env / "system.md").exists():
             command += ["--append-system-prompt-file", str((env / "system.md").resolve())]
