@@ -17,7 +17,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Updated tools:** after an update of Node or Python the tests run again and no old pass counts.
 - **Fewer false alarms:** renamed files, tables of numbers that looked like a list of packages, frames around all pages, and a Python worker that hung at its end.
 
-**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#a-new-version).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/text/pages/update.md).
 
 ## What it does
 
@@ -41,9 +41,9 @@ sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
 /tmp/hard-eng-first/hard-eng install
 ```
 
-The script compares the program with its checksum before it starts it. The [README](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#first-steps) has the steps after that.
+The script compares the program with its checksum before it starts it. [Start](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/text/pages/start.md) has the steps after that.
 
-**Do you have the older version?** Follow [Move from the old version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#move-from-the-old-version). Projects that stay on the older version keep working as before.
+**Do you have the older version?** Follow [Move from the older version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/text/pages/move.md). Projects that stay on the older version keep working as before.
 
 ## What it does not do yet
 

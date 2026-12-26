@@ -1,95 +1,242 @@
-# Hard Eng
+<p align="center"><img src="assets/readme/hard-eng-hero.webp" alt="Hard Eng: plan, build and verify in a loop, ship, and learn" width="100%"></p>
 
-Hard Eng is one program that coding agents run inside a project. It decides which checks run, runs each one time, and keeps the proof.
+<h2 align="center">AI agents write the code. Hard Eng decides if it goes in.</h2>
 
-## First steps
+<p align="center">It checks every change by itself, tells the agent what to repair,<br>and merges only when every check has passed.</p>
 
-In the top folder of a Git repository on GitHub. The machine needs `git`, `curl`, `gzip` and `sha256sum` or `shasum`. A project with an older Hard Eng starts with [Move from the old version](#move-from-the-old-version).
+<p align="center">Works with Claude Code, Codex and Antigravity. For projects on GitHub.</p>
 
-First install the project's own packages, for example with `bun install`. A script of the project such as `prepare` can set the folder of the Git hooks (`core.hooksPath`), and `install` writes the push hook into the folder that is set at that moment. When a project sets such a folder in the repository, such as `.githooks`, commit the `pre-push` in it. Else a push in each other clone runs no check.
+```mermaid
+flowchart LR
+  Y(["You say<br>what you want"]) --> A["An agent<br>writes the code"] --> H{{"<b>Hard Eng</b><br>checks it"}}
+  H -- "wrong: what, where,<br>and the next step" --> A
+  H -- "every check passed" --> M(["Merged"])
+  classDef a fill:#e7edf2,stroke:#4b6477,color:#14212b
+  classDef h fill:#0f6478,stroke:#082f3a,color:#ffffff
+  classDef m fill:#dcf1dd,stroke:#3f7d3a,color:#14330f
+  class Y,A a
+  class H h
+  class M m
+```
+
+| **35** | **0** | **2 seconds** | **300** |
+| :---: | :---: | :---: | :---: |
+| kinds of checks, from leaked passwords to slow database calls | times it stopped good work, in 36 trial runs of correct work | to check a small edit in a real web app, each time the agent stops | words are all that an agent must read at its start |
+
+[Why](#why) · [Example](#example) · [Checks](#checks) · [Stacks and tools](#stacks-and-tools) · [How a change travels](#how-a-change-travels) · [Hard problems](#hard-problems) · [Architecture](#architecture) · [Learning](#learning) · [Start](#start)
+
+---
+
+## Why
+
+I wanted agents that write, test and merge code on their own, without me in the middle.
+
+That needs a middle that is strict: on security, on speed, on database calls, on tests. I may look at the plan and at the review. I do not have to.
+
+Think of a garden. Agents make it grow. Hard Eng is the fence, and it keeps pulled weeds from coming back.
+
+## Example
+
+*An agent adds two small functions. They look fine. This comes back:*
+
+```text
+src/orders.ts:14 hot-path-await-in-loop: each pass waits for its own read.
+                 Read the list with one request, or start the reads together with a limit
+src/orders.ts:22 TS18047: 'order.note' is possibly 'null'.
+src/orders.ts:12 no test reaches this line
+Next step: fix the findings above, then run hard-eng check again.
+```
+
+(Shortened from a real run of `check` and `verify`.) In plain words: this gets slower with each order, this crashes on an order without a note, and nobody tested it. The agent reads the list, repairs all of it in one go, and only then may it push.
+
+## Checks
+
+*Eleven parts of the work, and what each one stops.*
+
+| Part | Stops, for example |
+| --- | --- |
+| **Security** | a key in the code, a vulnerable package, a request to a URL that a user typed (SSRF) |
+| **Types and lint** | a missing `null` case, a React hook in the wrong place, a comment that switches a check off |
+| **Tests** | a new line that no test reaches, a test that was removed or made weaker, a retry that hides a fault |
+| **Speed** | a query for each row of a list (N+1), calls that wait for each other for no reason, a needless render |
+| **Database** | the same query run twice in one request, a query for a column that does not exist (Supabase, Appwrite) |
+| **Schema changes** | a step that deletes data, or breaks the code that still runs |
+| **Structure** | dead code, copied code, one list kept in two files, a page that builds its own button |
+| **Screens** | text that is cut off, a page that jumps while it loads, a button that cannot be reached by keyboard |
+| **AI calls** | a prompt or a model that changed with no new test of its answers (eval) |
+| **Deploys** | a pull request that deploys to production, a setting that live does not have, a function that triggers itself endlessly |
+| **Documents** | a link, a file name or a command that leads nowhere |
+
+Screens are opened in a real browser at three widths, with their data held back, failed and released. More than 60 things are measured there, and accessibility up to WCAG 2.2 AA.
+
+<details>
+<summary><b>All 35 jobs</b>, by name</summary>
+
+| Job | Runs in | Tool | Judges |
+| --- | --- | --- | --- |
+| `js-format` | check | Bun | format of JavaScript and TypeScript |
+| `js-lint` | check | Bun | lint, with accessibility, React and Next.js rules |
+| `js-types` | check | Bun | types of TypeScript, in strict mode |
+| `react` | check | React Doctor | renders, effects, state |
+| `dead-code` | check | Fallow | unused files, exports and packages, copies |
+| `js-test` | verify | Bun | the tests that the change reaches |
+| `changed-lines-covered` | verify | Bun | new lines that no test runs |
+| `test-rules` | verify | Fallow and own code | removed tests, slow tests, complex code with thin tests |
+| `deno-types` | check | Deno | types of Deno code |
+| `deno-test` | verify | Deno | tests of Deno code |
+| `deno-lines-covered` | verify | Deno | new lines that no test runs |
+| `py-format` | check | Ruff | format of Python |
+| `py-lint` | check | Ruff | lint of Python |
+| `py-types` | check | Pyrefly | types of Python |
+| `py-whole` | check | Vulture, deptry, jscpd | dead code, packages, copies |
+| `py-test` | verify | pytest | tests of Python |
+| `py-covered` | verify | coverage | new lines that no test runs |
+| `dart-format` | check | Dart SDK | format of Dart |
+| `dart-analyze` | check | Dart SDK | types and lint of Dart |
+| `dart-lint` | check | flutter_skill_lints | rules for Flutter and Riverpod |
+| `dart-dead-code` | check | dart-decimate | unused Dart code, copies |
+| `dart-test` | verify | Dart or Flutter SDK | tests of Dart and Flutter |
+| `dart-lines-covered` | verify | Dart or Flutter SDK | new lines that no test runs |
+| `apple` | verify | Xcode, on a Mac at GitHub | build and tests of Swift code |
+| `styles` | check | Bun | syntax of stylesheets |
+| `shell` | check | ShellCheck | shell scripts |
+| `workflows` | check | actionlint, zizmor | GitHub workflows, and their security |
+| `secrets` | check | Kingfisher | keys and passwords |
+| `packages` | check | OSV-Scanner | vulnerable packages |
+| `risky-code` | check | Opengrep | injection, unsafe addresses, weak crypto |
+| `own-rules` | check | own code, ast-grep | the rules in [`rules/`](rules/), and those for schema, queries, deploys, settings and documents |
+| `switch-offs-added` | check | own code | comments and settings that switch a check off |
+| `design` | check | own code | new parts of the design library, and pages that use its templates |
+| `screens` | verify | agent-browser, Chrome | the changed pages, before and after |
+| `database-calls` | verify | own code | what each request in a test asks the database |
+
+</details>
+
+## Stacks and tools
+
+*It knows these languages, and it brings the right tools for each.*
+
+Each tool has a fixed version and a checksum, so each machine gets the same answer. Only Python, the Dart or Flutter SDK and Xcode are your own.
+
+| Stack | Format and lint | Types | Tests, coverage | Whole project |
+| --- | --- | --- | --- | --- |
+| **TypeScript, JavaScript** | Bun | Bun | Bun | Fallow |
+| **React, Next.js** | Bun | Bun | Bun | Fallow, React Doctor |
+| **Deno** | Bun | Deno | Deno | |
+| **Python** | Ruff | Pyrefly | pytest, coverage | Vulture, deptry, jscpd |
+| **Dart, Flutter** | Dart SDK, flutter_skill_lints | Dart SDK | Dart and Flutter SDK | dart-decimate |
+| **Swift** | | Xcode | Xcode | |
+| **Shell scripts** | ShellCheck | | | |
+| **GitHub workflows** | actionlint, zizmor | | | |
+| **CSS, SCSS, Less** | Bun | | | |
+
+- **Every project:** Kingfisher for secrets, OSV-Scanner for packages.
+- **Risky code:** Opengrep, for Python, TypeScript, JavaScript, Docker, Terraform and Kubernetes, with some rules for Dart and Swift.
+- **Browser tests:** Playwright, when the project has it. `hard-eng scripts` starts them.
+- **Backends:** Supabase, Appwrite, Prisma, Drizzle and plain SQL for PostgreSQL, MySQL and SQLite.
+
+## How a change travels
+
+*A row of gates. No person has to stand there, and each one can send the change back.*
+
+```mermaid
+%%{init: {"flowchart": {"rankSpacing": 22, "nodeSpacing": 18, "padding": 8}}}%%
+flowchart LR
+  B["<b>plan, build</b><br>the agent"] --> C{{"<b>check</b><br>each turn"}}
+  C --> V{{"<b>verify</b><br>the tests"}} --> R["<b>review</b><br>a second<br>agent"]
+  R --> G{{"<b>GitHub</b><br>checks<br>again"}} --> D{{"<b>decide</b><br>is all<br>proved?"}} --> M(["<b>merge</b>"])
+  C & V & D -. "faults" .-> B
+  classDef a fill:#e7edf2,stroke:#4b6477,color:#14212b
+  classDef h fill:#0f6478,stroke:#082f3a,color:#ffffff
+  classDef m fill:#dcf1dd,stroke:#3f7d3a,color:#14330f
+  class B,R a
+  class C,V,G,D h
+  class M m
+```
+
+| Gate | What runs | How long |
+| --- | --- | --- |
+| Before a shell command | the guard: no `--no-verify`, no force push to the base branch, no killing of another agent's process | 3 ms |
+| End of a turn | `check`, without the slow parts | about 2 s after an edit, 0.02 s without one |
+| Push | are the proofs of `check` and `verify` there? | 0.1 s in a small project, with stored proofs |
+| Pull request | `check` and `verify` again on GitHub | depends on your tests |
+| Merge | `decide` reads the proofs that GitHub itself wrote | seconds |
+
+A release, a deletion and a change of live data still wait for a person's yes: the guide says so, and the guard refuses the usual commands for it. `decide` leaves a change to the GitHub workflow that judges to a person.
+
+## Hard problems
+
+*What was hard to get right, how it is solved, and what comes out.*
+
+| Problem | Answer | Result |
+| --- | --- | --- |
+| Agents go in circles: repair one fault, meet the next | every fault in one answer, with file, line and next step | the agent repairs them in one go |
+| A strict check stops good work | the rules are tried on bad **and** good code, and each part on more than 70 cases from real projects | 0 wrong stops in 36 runs of correct work |
+| A strict check is slow | only what the change reaches, and nothing twice that has passed | about 2 seconds at the end of a turn |
+| An agent goes around the check | a guard reads each shell command, and `decide` takes only proofs from GitHub's own run | the agent's own `gh pr merge` is refused |
+| A green test that tests nothing | mutation testing: `hard-eng faults` plants small faults in TypeScript and JavaScript and runs the tests | each planted fault that no test finds is named by file and line |
+| Old code has thousands of findings | they are counted once, and only new ones stop a change | the count goes down with each ordinary request |
+
+**How this was measured:** [`evals/`](evals/) has 24 tasks for an agent: half are correct work, half hide a fault. Each one ran three times, and code graded the answers. 69 of 72 were right (25 December 2026).
+
+**What stands behind it:** about 200,000 lines of Rust and 4,900 tests.
+
+## Architecture
+
+*One program on your own machine. No server of ours, and no account with us.*
+
+```mermaid
+flowchart LR
+  subgraph L["Your machine"]
+    K["Agent client"] -- "hooks" --> E["<b>hard-eng</b><br>one Rust program"]
+    E --> T["Its own tools,<br>fixed by checksum"]
+    E <--> S[("Proofs, by the<br>content of the files")]
+  end
+  subgraph H["GitHub"]
+    W["check and verify<br>again"] --> Q[("Proofs of<br>GitHub's own run")]
+  end
+  L -- push --> W
+  Q --> D{{"decide,<br>then merge"}}
+  classDef a fill:#e7edf2,stroke:#4b6477,color:#14212b
+  classDef h fill:#0f6478,stroke:#082f3a,color:#ffffff
+  class K,T,S,Q a
+  class E,W,D h
+```
+
+- **Pinned.** `.he/hard-eng.lock` names the program by its SHA-256. Each clone and GitHub run the same build.
+- **Never twice.** A proof belongs to the exact content of the files, the tools and the settings. What passed is not run again for the same content. GitHub judges each pull request itself.
+- **Only what changed.** It reads the imports of the project and runs the tests that reach the change.
+- **It reads code as code.** Rules work on the syntax tree of 11 languages, not on text.
+- **Small footprint.** It writes one folder `.he/`, `hard-eng.json`, the hooks, a block in `AGENTS.md` and one GitHub workflow. All of it is plain text.
+- **Little to read.** An agent gets about 300 words of rules at its start. The rest comes when it is needed.
+
+## Learning
+
+*The same mistake should not happen twice.*
+
+1. **It counts.** When a fault comes back after an edit, the program asks the agent for the cause.
+2. **It becomes a check.** A type, a rule or a test that fails on the fault and passes on the repair.
+3. **Text comes last.** Only what code cannot decide becomes a line in a guide.
+
+## Start
+
+You need Git, `curl` and a project on GitHub. Give this to your agent, or run it in the top folder of the project:
 
 ```sh
 from=https://github.com/sgaabdu4/hard-eng/releases/latest/download
-mkdir -p .he && curl -fsSL "$from/hard-eng.lock" -o .he/hard-eng.lock && curl -fsSL "$from/fetch.sh" -o /tmp/fetch.sh
-sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng   # gets the program and compares its SHA-256
-git fetch origin && git remote set-head origin --auto             # Git then knows the default branch
-git switch -c hard-eng                                            # the default branch changes only through a pull request
-/tmp/hard-eng-first/hard-eng install                              # writes .he/, the hooks, the workflow and a block in AGENTS.md
-.he/hard-eng tools install                                        # gets the pinned tools, about a minute
-git add -A && git commit -m "Hard Eng"
-.he/hard-eng setup                                                # once: makes the project fit for the checks, and commits that
-.he/hard-eng check --base main                                    # format, lint, types, rules: no test
-.he/hard-eng verify --base main                                   # the tests that the change reaches
-git push -u origin HEAD                                           # the push hook asks for both proofs, then open a pull request
+mkdir -p .he
+curl -fsSL "$from/hard-eng.lock" -o .he/hard-eng.lock
+curl -fsSL "$from/fetch.sh" -o /tmp/fetch.sh
+sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
+/tmp/hard-eng-first/hard-eng read start
 ```
 
-`main` stands for the base branch of the project. Each command names its next step when something is missing. Then open a pull request: its checks `stage`, `check` and `verify` come from the workflow. A project with findings from before writes them down one time (`whole`, then `old start`), so that only new ones stop a change. Where this file writes `hard-eng <command>`, start it as `.he/hard-eng <command>`.
+It gets the program, compares its checksum, and shows the next steps. After that, start it as `.he/hard-eng`.
 
-## Move from the old version
+| Later | Command |
+| --- | --- |
+| Take a new version | `.he/hard-eng read update` |
+| See each setting | `.he/hard-eng read settings` |
+| See each command | `.he/hard-eng help` |
 
-A project has the old version when `.hooks/hard-eng.py` is there. With no open change:
-
-1. Do the [first steps](#first-steps) up to `install`, the project's own packages first, and give it one more word: `/tmp/hard-eng-first/hard-eng install --replace-old`. It takes the old version out, puts this one in, and lists what it took. It leaves each file and each line that is your own. When it cannot install, it puts everything back.
-2. Repair what it lists as left for you, by file and line. See that something still runs each command of yours that it names: `check` and `verify` run the tests, types and lint of each package, and not your own scripts. A script folder with tests needs a `package.json` with a name, listed in `workspaces`, or no job runs them.
-3. Give `hard-eng.json` what its last lines ask for, such as the exact Dart or Flutter version, and run `.he/hard-eng install` again, which then writes the workflow.
-4. Go on with the first steps, from `tools install` through `setup`.
-5. Repair the type findings that `setup` told you to repair first, and commit. Only then write down the findings of today: a type finding of `setup` in these counts makes the host refuse the request. From then on only new ones stop a change, but for the two things after this list. `whole` ends with exit 1 when it finds something:
-
-   ```sh
-   .he/hard-eng packages refresh
-   .he/hard-eng whole
-   .he/hard-eng old start
-   git add hard-eng.old.json && git commit -m "Old findings"
-   ```
-
-6. Run `check`, `verify` and the push of the first steps, and open the pull request. In the rules of the branch on the host, ask for the checks `stage`, `check` and `verify` in place of `hard-eng`.
-
-Two things stop the push of this request also after `old start`, so repair them in it: findings in a workflow of your own that got a new name, because Git sees a new file; and a package whose tests run less than 70% of its lines, when `setup` changed a file of it.
-
-In each other clone, run `.he/hard-eng install` once after the pull: it puts the new hook of Git in place of the old ones. A branch or worktree that still holds the old version can be pushed at all times, because the hook then starts that version.
-
-The agent rules in `.claude/rules/` and `.agents/models.json` came with the old version too and stay. Delete them when you do not use them. `PRODUCT.md` and `DESIGN.md` are your own text and stay.
-
-To go back, revert the merge of this request and put the old check into the branch rules again.
-
-## Settings
-
-`hard-eng.json` is optional, but `hard-eng units` and `hard-eng impact` need it, with `deploy_units`. When it is there, it needs `schema_version`. Each wrong entry is named with what it takes.
-
-```json
-{
-  "schema_version": 1,
-  "base_branch": "develop",
-  "environments": ["local", "staging", "production"],
-  "screens": {
-    "pages": ["apps/web/app"],
-    "library": ["packages/ui/src"],
-    "apps": [{ "app": "apps/web", "words": ["--start", "bun run start"] }]
-  },
-  "prepare": ["bun run generate"],
-  "prepare_variables": ["API_URL"],
-  "flutter": "3.47.9",
-  "xcode_settings": ["CODE_SIGNING_ALLOWED=NO"],
-  "delivery": [{ "name": "site", "command": ["bun", "run", "live-commit"], "branch": "main" }],
-  "deploy_units": [{ "name": "site", "path": "apps/web" }]
-}
-```
-
-- `environments`: each has its settings that are not secret in `environments/<name>.json`.
-- `prepare`: runs on the hosted machine after the packages are installed. `prepare_variables` are repository variables of the host that it gets, never secrets.
-- `flutter` or `dart`: the one SDK version of the hosted machine.
-- `delivery`: a command that prints `{"status": "passed", "revision": "<full ID of the live commit>"}`, for `hard-eng delivered`.
-- `screens.apps`: `"none": "<why>"` in place of `words` for an app with no screen check. While its pages are measured, the browser calls only this machine; `"--open", "api.example.com"` in `words` lets the pages call that host too. The server of the app itself is not held back, so give it test settings.
-
-## A new version
-
-```sh
-.he/hard-eng pin move <hard-eng.lock of the release> --into <new folder>   # a worktree with the new version
-.he/hard-eng pin --base origin/main                                        # there: what it finds new
-```
-
-`.he/hard-eng pin --base origin/main --write` writes down what may count as old. Repair the rest, then commit and open a pull request.
-
-## Everything else
-
-`hard-eng help` lists the commands, `hard-eng read` the guides for agents. What a check stops and lets through stands in the folder `tests/` of this repository, one name for each case. On GitLab, `hard-eng pipeline --write` writes the pipeline.
+Runs on Macs with Apple silicon and on Linux with an Intel or AMD processor.
