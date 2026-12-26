@@ -73,6 +73,14 @@ fn lines(count: usize) -> String {
         .collect()
 }
 
+/// Near misses on one page. Each has a box of its own, so that no rule finds a neighbour beside it.
+fn one_page(rows: &[&str]) -> String {
+    rows.iter()
+        .map(|row| row.replace("<main", "<div").replace("</main>", "</div>"))
+        .map(|row| format!("<div style='margin:24px 0'>{row}</div>"))
+        .collect()
+}
+
 #[test]
 fn a_scroll_box_inside_another_one_of_the_same_way_is_new() -> Fine {
     let many = lines(30);
@@ -92,11 +100,11 @@ fn a_scroll_box_inside_another_one_of_the_same_way_is_new() -> Fine {
         "<main tabindex=0 style='height:600px;overflow-y:auto'><p style='padding:16px'>one</p><section tabindex=0 style='height:300px;overflow-y:auto'>{many}</section></main>"
     );
     let fits = format!(
-        "<main tabindex=0 style='height:600px;overflow-y:auto'>{many}<section tabindex=0 style='height:300px;overflow-y:auto'>{}</section></main>",
+        "<section tabindex=0 style='height:300px;overflow-y:auto'>{}</section>",
         lines(2)
     );
     let code = format!(
-        "<main tabindex=0 style='height:600px;overflow-y:auto'>{many}<pre tabindex=0 style='margin:16px;height:100px;overflow:auto'>{}</pre></main>",
+        "<pre tabindex=0 style='margin:16px;height:100px;overflow:auto'>{}</pre>",
         "a line of code\n".repeat(20)
     );
     let around = |inside: &str| {
@@ -104,20 +112,23 @@ fn a_scroll_box_inside_another_one_of_the_same_way_is_new() -> Fine {
             "<main tabindex=0 style='height:600px;overflow-y:auto;position:relative'>{many}{inside}</main>"
         )
     };
-    let note = around(&format!(
+    let note = format!(
         "<textarea aria-label=note style='margin:16px;height:80px'>{}</textarea>",
         "a line\n".repeat(20)
-    ));
-    let editor = around(&format!(
+    );
+    let editor = format!(
         "<div tabindex=0 contenteditable=true role=textbox aria-label=text style='margin:16px;height:80px;overflow-y:auto;border:1px solid #777;padding:12px'>{many}</div>"
-    ));
-    let options = around(&format!(
+    );
+    let options = format!(
         "<ul role=listbox tabindex=0 aria-label=towns style='margin:16px;padding:0;height:200px;overflow-y:auto'>{}</ul>",
         "<li role=option style='padding:8px 16px'>a town</li>".repeat(12)
-    ));
-    let popover = around(&format!(
+    );
+    let popover = format!(
         "<div tabindex=0 style='position:absolute;top:40px;left:16px;width:300px;height:200px;overflow-y:auto;background:#fff;border:1px solid #777'>{many}</div>"
-    ));
+    );
+    let meant = around(&one_page(&[
+        &fits, &code, &note, &editor, &options, &popover,
+    ]));
     judge(
         "scrolls inside a box that scrolls the same way",
         &[("/list", &inner), ("/aside", &aside)],
@@ -125,12 +136,7 @@ fn a_scroll_box_inside_another_one_of_the_same_way_is_new() -> Fine {
             ("/board", &board),
             ("/page", &on_page),
             ("/short", &short),
-            ("/fits", &fits),
-            ("/code", &code),
-            ("/note", &note),
-            ("/editor", &editor),
-            ("/options", &options),
-            ("/popover", &popover),
+            ("/meant", &meant),
         ],
     )
 }
@@ -226,25 +232,28 @@ fn text_that_a_box_cuts_off_with_no_scroll_is_new() -> Fine {
     let crop = "<div style='width:300px;height:200px;overflow:hidden'><img src=/a.svg alt=map width=300 height=200 style='display:block'><img src=/a.svg alt=map width=300 height=200 style='display:block'></div>";
     let rolling = "<main style='padding:16px'><div style='height:48px;overflow:hidden;font-size:32px'><div style='translate:0 0'><p style='height:48px'>Fresh</p><p style='height:48px'>Warm</p><p style='height:48px'>Dark</p></div></div></main>";
     let rolled = rolling.replace("translate:0 0", "transform:translateY(0)");
+    let meant = one_page(&[
+        &clamp,
+        &fold,
+        &slid,
+        drawer,
+        &copy,
+        &ticker,
+        &clamped,
+        &controlled,
+        &chips,
+        crop,
+        rolling,
+        &rolled,
+    ]);
     judge(
         "of its text",
         &[("/pane", &pane), ("/held", &held)],
         &[
             ("/more", &more),
-            ("/clamp", &clamp),
-            ("/fold", &fold),
             ("/dialog", &dialog),
             ("/shell", &shell),
-            ("/slid", &slid),
-            ("/drawer", drawer),
-            ("/copy", &copy),
-            ("/ticker", &ticker),
-            ("/clamped", &clamped),
-            ("/controlled", &controlled),
-            ("/chips", &chips),
-            ("/crop", crop),
-            ("/rolling", rolling),
-            ("/rolled", &rolled),
+            ("/meant", &meant),
         ],
     )
 }
@@ -310,6 +319,21 @@ fn rows_that_open_something_and_look_like_plain_text_are_new() -> Fine {
     let away = format!(
         "<p style='padding:16px'>Orders</p><div style='position:absolute;top:80px;left:-700px'>{plain}</div>"
     );
+    let meant = one_page(&[
+        &signed,
+        &toggles,
+        &answers,
+        &closed,
+        &part,
+        &single,
+        &arrow,
+        &link,
+        &underlined,
+        &two,
+        &menu,
+        &news,
+        &pill,
+    ]);
     judge(
         "opens something and looks like plain text",
         &[
@@ -322,20 +346,8 @@ fn rows_that_open_something_and_look_like_plain_text_are_new() -> Fine {
             ("/bar", &bar),
         ],
         &[
-            ("/signed", &signed),
-            ("/toggles", &toggles),
-            ("/answers", &answers),
-            ("/closed", &closed),
-            ("/part", &part),
-            ("/single", &single),
-            ("/arrow", &arrow),
-            ("/link", &link),
-            ("/underlined", &underlined),
-            ("/two", &two),
-            ("/menu", &menu),
+            ("/meant", &meant),
             ("/side", &side),
-            ("/news", &news),
-            ("/pill", &pill),
             ("/drawn", &drawn),
             ("/away", &away),
         ],
@@ -377,6 +389,14 @@ fn two_drawn_blocks_with_no_gap_are_new_when_one_is_round() -> Fine {
     let hero = "<main><div style='background:#1e3a8a;color:#fff;padding:48px 16px;border-radius:0 0 32px 32px'>Fresh bread</div><div style='background:#dde;padding:48px 16px'>Our shops</div></main>";
     let steps = "<main style='padding:16px'><div style='display:flex;flex-direction:column;align-items:center;width:40px'><span style='width:32px;height:32px;border-radius:50%;background:#1e3a8a;color:#fff;text-align:center'>1</span><span style='width:4px;height:48px;background:#555'></span><span style='width:32px;height:32px;border-radius:50%;background:#1e3a8a;color:#fff;text-align:center'>2</span></div></main>";
     let label = "<main style='padding:16px;width:400px'><label for=n style='display:block;background:#dde;border-radius:8px;padding:12px'>Name</label><input id=n style='display:block;width:300px;height:44px;font-size:16px;border-radius:8px'></main>";
+    // In columns, or the page is high and narrow enough for the rule of a narrow column.
+    let meant = format!(
+        "<div style='display:grid;grid-template-columns:repeat(3,1fr)'>{}</div>",
+        one_page(&[
+            &gap, &joined, &square, &chosen, clear, &unseen, &group, &table, &days, bars, &pile,
+            &bubbles, links, corners, steps, label,
+        ])
+    );
     judge(
         "touches the drawn block above it",
         &[
@@ -386,25 +406,7 @@ fn two_drawn_blocks_with_no_gap_are_new_when_one_is_round() -> Fine {
             ("/over", &over),
             ("/inside", inside),
         ],
-        &[
-            ("/gap", &gap),
-            ("/joined", &joined),
-            ("/square", &square),
-            ("/chosen", &chosen),
-            ("/clear", clear),
-            ("/unseen", &unseen),
-            ("/group", &group),
-            ("/table", &table),
-            ("/days", &days),
-            ("/bars", bars),
-            ("/pile", &pile),
-            ("/bubbles", &bubbles),
-            ("/links", links),
-            ("/corners", corners),
-            ("/hero", hero),
-            ("/steps", steps),
-            ("/label", label),
-        ],
+        &[("/meant", &meant), ("/hero", hero)],
     )
 }
 
@@ -421,10 +423,11 @@ fn text_under_eleven_pixels_is_new() -> Fine {
     let least = card("11px", "sent on Monday");
     let hidden = card("10px", "<span style='display:none'>sent on Monday</span>");
     let dot = card("8px", "\u{2022}");
+    let meant = one_page(&[&least, &hidden, &dot]);
     judge(
         "less than the least size",
         &[("/tiny", &tiny), ("/shrunk", shrunk)],
-        &[("/least", &least), ("/hidden", &hidden), ("/dot", &dot)],
+        &[("/meant", &meant)],
     )
 }
 
@@ -454,16 +457,11 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
         "<button style='{drawn};width:300px;text-align:left'>Send it to me by post, and tell me by mail on the day it leaves the house</button>"
     ));
     let plain = bar("<a href=/x style='width:100px'>Read more about the order</a>");
+    let meant = one_page(&[&wide, &icon, &parts, &choice, &plain]);
     judge(
         "a button whose words break into 2 lines",
         &[("/narrow", &narrow), ("/link", &link)],
-        &[
-            ("/wide", &wide),
-            ("/icon", &icon),
-            ("/parts", &parts),
-            ("/choice", &choice),
-            ("/plain", &plain),
-        ],
+        &[("/meant", &meant)],
     )
 }
 
