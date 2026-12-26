@@ -39,6 +39,8 @@ from arms import ARMS, Arm  # noqa: E402
 from tasks import MODEL, Flawed, Task, all_tasks  # noqa: E402
 
 BUN = os.environ.get("HARD_ENG_EVALS_BUN") or shutil.which("bun")
+if not BUN:
+    sys.exit("bun is not installed: name it in HARD_ENG_EVALS_BUN, or put it on PATH")
 YES = "--yes-this-costs-money"
 # Ends a test that hangs. A busy machine never reaches it.
 FAR = 900

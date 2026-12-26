@@ -4932,7 +4932,7 @@ fn own_job(part: &str) -> Value {
             },
             {
                 "name": "Run the command",
-                "run": "\"$RUNNER_TEMP/hard-eng\" \"$COMMAND\" --base \"$BASE_SHA\" --records \"$RUNNER_TEMP/records\""
+                "run": "PATH=\"$(dirname \"$(\"$RUNNER_TEMP/hard-eng\" tools path bun)\"):$PATH\" \"$RUNNER_TEMP/hard-eng\" \"$COMMAND\" --base \"$BASE_SHA\" --records \"$RUNNER_TEMP/records\""
             },
             {
                 "name": "Keep the records",
