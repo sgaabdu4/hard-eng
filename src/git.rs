@@ -1519,11 +1519,21 @@ pub(crate) fn is_tracked(root: &Path, path: &Path) -> Result<bool, GitError> {
 /// The files that Git tracks. A name that is not UTF-8 is left out.
 pub(crate) fn tracked(root: &Path) -> Result<BTreeSet<String>, GitError> {
     let listed = git(root, &["ls-files", "-z"], None)?;
+    Ok(readable(&listed))
+}
+
+/// The files at a commit. A name that is not UTF-8 is left out.
+pub(crate) fn readable_at(root: &Path, rev: &str) -> Result<BTreeSet<String>, GitError> {
+    let listed = git(root, &["ls-tree", "-r", "-z", "--name-only", rev], None)?;
+    Ok(readable(&listed))
+}
+
+fn readable(listed: &[u8]) -> BTreeSet<String> {
     let names = listed.split(|byte| *byte == 0);
-    Ok(names
+    names
         .filter(|name| !name.is_empty())
         .filter_map(|name| utf8(name).ok().map(str::to_owned))
-        .collect())
+        .collect()
 }
 
 /// The mode of a file in the index, such as `100644`.
