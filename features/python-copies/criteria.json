@@ -30,6 +30,15 @@
         "file": "tests/python_whole.rs",
         "test": "equal_decorators_over_two_functions_are_a_copy"
       }
+    },
+    {
+      "id": "beside-import",
+      "text": "An equal table beside an import inside try is a copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "an_equal_table_beside_an_import_is_a_copy"
+      }
     }
   ]
 }
