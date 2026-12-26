@@ -260,6 +260,8 @@ mod rule_types;
 mod rule_variants;
 #[path = "../rules.rs"]
 mod rules;
+#[path = "../same_list.rs"]
+mod same_list;
 #[path = "../schema_step.rs"]
 mod schema_step;
 #[path = "../screen.rs"]
