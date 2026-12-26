@@ -955,6 +955,116 @@ fn a_miss_after_a_changed_environment() -> Fine {
     Ok(())
 }
 
+/// Writes a program under `name` and puts it in place with one move, as a package manager does.
+fn put_program(dir: &Path, name: &str, text: &str) -> Fine {
+    let next = dir.join("next");
+    fs::write(&next, text)?;
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o755))?;
+    Ok(fs::rename(next, dir.join(name))?)
+}
+
+#[test]
+fn a_miss_after_another_node_or_python_at_the_same_path() -> Fine {
+    let repo = ready("store-same-place")?;
+    change(&repo)?;
+    let dir = scratch("store-same-place-bin")?;
+    let path = format!("{}:{}", hard_eng::git::shown(&dir), std::env::var("PATH")?);
+    let run = |begin: &str, why: &str| -> Fine {
+        let out = repo.told_with("verify", &[("PATH", &path)])?;
+        let said = say(&out);
+        assert!(out.status.success(), "{said}");
+        assert!(note(&said).starts_with(begin), "{why}: {said}");
+        Ok(())
+    };
+    let version = |number: u32| format!("#!/bin/sh\necho v{number}\n");
+    for name in ["node", "python3"] {
+        put_program(&dir, name, &version(22))?;
+        run("miss", name)?;
+        run("hit", name)?;
+        // Both texts have one length.
+        put_program(&dir, name, &version(24))?;
+        run("miss", name)?;
+        run("hit", name)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_miss_after_a_version_manager_starts_another_node_behind_one_file() -> Fine {
+    let repo = ready("store-shim")?;
+    change(&repo)?;
+    let home = scratch("store-shim-home")?;
+    let shims = home.join(".asdf/shims");
+    fs::create_dir_all(&shims)?;
+    put_program(&shims, "node", "#!/bin/sh\nexit 0\n")?;
+    let path = format!(
+        "{}:{}",
+        hard_eng::git::shown(&shims),
+        std::env::var("PATH")?
+    );
+    let own = hard_eng::git::shown(&home);
+    let run = |begin: &str| -> Fine {
+        let out = repo.told_with("verify", &[("PATH", &path), ("HOME", &own)])?;
+        let said = say(&out);
+        assert!(out.status.success(), "{said}");
+        assert!(note(&said).starts_with(begin), "{said}");
+        Ok(())
+    };
+    fs::write(home.join(".tool-versions"), "nodejs 22.0.0\n")?;
+    run("miss")?;
+    run("hit")?;
+    fs::write(
+        home.join(".tool-versions"),
+        "nodejs 24.0.0\nmade-up-value\n",
+    )?;
+    run("miss")?;
+    run("hit")?;
+    let last = hard_eng::tools::sha256_hex(b"nodejs 24.0.0\nmade-up-value\n");
+    let mut texts = String::new();
+    for file in fs::read_dir(repo.xdg.join("hard-eng/last-inputs"))? {
+        texts += &fs::read_to_string(file?.path())?;
+    }
+    assert!(texts.contains(&last), "{texts}");
+    let bytes = format!("{:?}", b"made-up-value");
+    for content in ["made-up-value", bytes.trim_matches(['[', ']'])] {
+        assert!(!texts.contains(content), "{content}: {texts}");
+    }
+
+    // A manager that is asked for "22" starts the newest one that it holds.
+    fs::create_dir_all(home.join(".asdf/installs/nodejs/24.1.0"))?;
+    run("miss")?;
+    run("hit")?;
+    let part = home.join(".config/mise/conf.d/node.toml");
+    write(&home, ".config/mise/conf.d/node.toml", "node = 22\n")?;
+    run("miss")?;
+    // The folder keeps its time when a file in it is written in place.
+    fs::write(part, "node = 24\n")?;
+    run("miss")?;
+    run("hit")?;
+    let above = repo.root.parent().ok_or("no folder above")?;
+    fs::write(above.join(".tool-versions"), "nodejs 22.0.0\n")?;
+    run("miss")?;
+    run("hit")
+}
+
+#[test]
+fn a_run_in_ci_has_one_key_on_two_machines_with_another_node() -> Fine {
+    let repo = ready("store-ci-node")?;
+    change(&repo)?;
+    let dir = scratch("store-ci-node-bin")?;
+    let path = format!("{}:{}", hard_eng::git::shown(&dir), std::env::var("PATH")?);
+    let mut keys = Vec::new();
+    for number in [22, 24] {
+        put_program(&dir, "node", &format!("#!/bin/sh\necho v{number}\n"))?;
+        let out = repo.told_with("verify", &[("PATH", &path), ("CI", "true")])?;
+        assert!(out.status.success(), "{}", say(&out));
+        keys.push(record_of(&repo, "js-test")?.inputs);
+    }
+    keys.dedup();
+    assert_eq!(keys.len(), 1, "{keys:?}");
+    Ok(())
+}
+
 #[test]
 fn a_miss_after_a_changed_link() -> Fine {
     let repo = ready("store-link-text")?;
