@@ -59,10 +59,10 @@ const OWN_PYTHON: (&str, &str) = (
     "risky-code-python.yaml",
     include_str!("risky-code-python.yaml"),
 );
-/// The pinned packs hold no rule for Dart, for Swift or for the settings of an app of Apple.
+/// The pinned packs hold no rule for Dart, for Swift or for the settings of a phone or desktop app.
 const OWN_APPS: (&str, &str) = ("risky-code-apps.yaml", include_str!("risky-code-apps.yaml"));
 /// Each own rule for an app needs one of these words, in small letters. Most files have none, and then no scan is owed.
-const APP_WORDS: [(&str, &[&str]); 3] = [
+const APP_WORDS: [(&str, &[&str]); 6] = [
     ("dart", &["badcertificate", "runinshell"]),
     (
         "swift",
@@ -83,7 +83,17 @@ const APP_WORDS: [(&str, &[&str]); 3] = [
             "private_key",
         ],
     ),
-    ("plist", &["nsallowsarbitraryloads", "insecurehttploads"]),
+    (
+        "plist",
+        &[
+            "nsallowsarbitraryloads",
+            "insecurehttploads",
+            "enableimpeller",
+        ],
+    ),
+    ("xml", &["enableimpeller"]),
+    ("cc", &["set_enable_impeller"]),
+    ("cpp", &["set_impeller_switch"]),
 ];
 /// The pinned packs know the modules of Node only by their older names, such as `path` for `node:path`.
 const NODE: [(&str, &str); 2] = [("\"node:", "\""), ("'node:", "'")];
@@ -185,7 +195,7 @@ fn is_test(root: &Path, path: &str) -> bool {
                         imports.iter().any(|one| text.contains(one))
                     })
         }
-        "plist" => false,
+        "plist" | "xml" | "cc" | "cpp" => false,
         _ => {
             name == "conftest.py"
                 || name == "tests.py" && has_test(root, path)
