@@ -2684,6 +2684,41 @@ fn files_that_install_wrote_are_named_and_not_shown_until_one_byte_differs() -> 
     Ok(())
 }
 
+/// #1361
+#[test]
+fn the_files_of_the_pinned_program_are_no_code_of_the_project() -> Tested {
+    let lab = Lab::new("review-pin")?;
+    let digest = hard_eng::tools::sha256_hex(&fs::read(env!("CARGO_BIN_EXE_hard-eng"))?);
+    let line = |platform: &str| {
+        let archive = "0".repeat(64);
+        format!("{platform} {archive} {digest} https://example.invalid/{platform}.gz\n")
+    };
+    let builds = line("darwin-arm64") + &line("linux-x64");
+    let lock = format!("hard-eng-lock 1\n{builds}");
+    write(&lab.root, ".he/hard-eng.lock", &lock)?;
+    lab.git(&["update-ref", "refs/remotes/origin/HEAD", "main"])?;
+    lab.start(&["install"])?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "a new program"])?;
+    lab.pushed()?;
+    let brief = lab.review(&[])?;
+    for name in [".he/fetch.sh", ".he/hard-eng"] {
+        assert!(
+            brief.out.contains(&format!("\n  {name} (written by")),
+            "{brief:?}"
+        );
+        assert!(!brief.out.contains(&format!("+++ b/{name}\n")), "{name}");
+    }
+    // The person chose the lock file, and an edit of the project is one of the project.
+    assert!(brief.out.contains("+++ b/.he/hard-eng.lock"), "{brief:?}");
+    let script = fs::read_to_string(lab.root.join(".he/fetch.sh"))?;
+    lab.commit(".he/fetch.sh", &format!("{script}echo more\n"))?;
+    lab.pushed()?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains("\n+echo more\n"), "{brief:?}");
+    Ok(())
+}
+
 #[test]
 fn files_that_install_wrote_in_a_folder_outside_ascii_are_not_shown() -> Tested {
     let lab = Lab::new("review-installed-root")?;
