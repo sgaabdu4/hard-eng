@@ -419,11 +419,15 @@ fn is_for_classes(name: &str) -> bool {
 
 /// `id`, `testId`, `variant`: what stands there is the name of a thing, and no class.
 fn is_for_a_name(key: &str) -> bool {
-    let key = key.trim_matches(['"', '\'']).to_ascii_lowercase();
-    let ends = [
+    let key = key.trim_matches(['"', '\'']);
+    // The last word, so that `solid` and `invalid` are no `id`.
+    let end = key.rfind(|c: char| !c.is_ascii_lowercase());
+    let word = end.map_or(key, |at| key.get(at..).unwrap_or_default());
+    let word = word.trim_start_matches(['-', '_']).to_ascii_lowercase();
+    let names = [
         "id", "key", "kind", "name", "slug", "type", "value", "variant",
     ];
-    ends.iter().any(|end| key.ends_with(end))
+    names.contains(&word.as_str())
 }
 
 fn place_of(source: &str, fragment: Node<'_>) -> Place {
