@@ -1013,7 +1013,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     for (file, _) in judged.pinned.clone() {
         judged.block(&file, 1, pin_files::RULE);
     }
-    judged.add(crate::recordings::judge(run.root, run.tree, run.changes)?);
+    judged.add(crate::recordings::judge(
+        run.root,
+        run.base,
+        run.tree,
+        run.changes,
+    )?);
     judged.add(crate::plain_http::judge(
         run.root,
         run.changes,

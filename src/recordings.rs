@@ -5,6 +5,7 @@ mod config;
 mod expr;
 mod github;
 mod gitlab;
+mod idle;
 mod module;
 mod need;
 mod suites;
@@ -97,7 +98,12 @@ impl Ci {
 }
 
 /// `tree` is listed only for a change that holds a settings file or a CI file.
-pub(crate) fn judge(root: &Path, tree: &str, changes: &[Change]) -> Result<Found, git::GitError> {
+pub(crate) fn judge(
+    root: &Path,
+    base: &str,
+    tree: &str,
+    changes: &[Change],
+) -> Result<Found, git::GitError> {
     let changed: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
     let mut found = Found::default();
     let settings: Vec<&&str> = changed
@@ -107,6 +113,7 @@ pub(crate) fn judge(root: &Path, tree: &str, changes: &[Change]) -> Result<Found
         .collect();
     let is_pipeline = |path: &&str| path.ends_with(".yml") || path.ends_with(".yaml");
     let has_pipeline = changed.iter().any(is_pipeline);
+    found.findings = idle::findings(root, base, changes)?;
     if settings.is_empty() && !has_pipeline {
         return Ok(found);
     }
