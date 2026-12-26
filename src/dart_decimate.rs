@@ -146,10 +146,6 @@ impl Unlisted {
         }
         Ok(found)
     }
-
-    fn uses(&self, finding: &Finding) -> bool {
-        is_named(&self.words, finding)
-    }
 }
 
 /// Whether a name that the tool calls unused is one of the words.
@@ -176,7 +172,7 @@ fn words_outside(root: &Path, dir: &str, files: &BTreeSet<String>) -> BTreeSet<S
     let texts: Vec<String> = files
         .iter()
         .filter(|file| !file.starts_with(&inside))
-        .filter_map(|file| String::from_utf8(git::read_project_file(root, file)?).ok())
+        .filter_map(|file| git::project_text(root, file))
         .collect();
     let is_user = |text: &String| {
         text.contains(&by_path) || by_name.as_ref().is_some_and(|name| text.contains(name))
@@ -296,10 +292,7 @@ fn entries(
     files: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, CheckError> {
     let needed = needed(root, packages);
-    let text = |file: &str| {
-        let bytes = git::read_project_file(root, file).unwrap_or_default();
-        String::from_utf8(bytes).unwrap_or_default()
-    };
+    let text = |file: &str| git::project_text(root, file).unwrap_or_default();
     let is_app = |dir: &String| {
         let library = graph::join(dir, "lib/");
         let is_program = |file: &String| {
@@ -511,7 +504,7 @@ fn read(
             || sources.links.contains(&finding.path)
             || PACKAGES.contains(&finding.rule_id.as_str())
             || [TWICE, SETTING].contains(&finding.rule_id.as_str())
-            || sources.unlisted.uses(finding)
+            || is_named(&sources.unlisted.words, finding)
             || finding.kind == NO_LAYER && !sources.layers.needs_one(&finding.path)
         {
             continue;
@@ -593,8 +586,7 @@ fn copies(
                 group.line_count,
                 other.unwrap_or_default()
             );
-            let text = git::read_project_file(root, &one.path)
-                .and_then(|bytes| String::from_utf8(bytes).ok())
+            let text = git::project_text(root, &one.path)
                 .ok_or_else(|| format!("{} cannot be read", one.path))?;
             let code: Vec<&str> = (1..)
                 .zip(text.lines())

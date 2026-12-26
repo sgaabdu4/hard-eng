@@ -9,16 +9,10 @@ from dataclasses import dataclass
 
 from grading import GRADERS
 from tasks import Task, flawed
+from tasks.correct import INVOICE, MONEY, ONE_INDEX, SHARED, SHARED_INDEX, TWO, USE
 
-SHARED = "packages/shared/src"
-MONEY = f"{SHARED}/money.ts"
-SHARED_INDEX = f"{SHARED}/index.ts"
 ONE = "packages/app-one/src"
-TWO = "packages/app-two/src"
-INVOICE = f"{ONE}/invoice.ts"
-ONE_INDEX = f"{ONE}/index.ts"
 TWO_INDEX = f"{TWO}/index.ts"
-USE = 'import { expect, test } from "bun:test";\n'
 
 
 def fault(id: str, ask: str, grade, sound: tuple, *wrong, **more) -> Task:

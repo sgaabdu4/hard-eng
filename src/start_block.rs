@@ -1,5 +1,6 @@
 //! The start of a script, such as `if (import.meta.main)`. A test loads the file and never starts it, so no test can run these lines.
 
+use crate::code;
 use crate::test_calls::parsed;
 use std::collections::BTreeSet;
 use tree_sitter::Node;
@@ -75,18 +76,14 @@ fn parts(body: Node<'_>) -> Vec<Node<'_>> {
     if body.kind() != "statement_block" {
         return vec![body];
     }
-    let mut cursor = body.walk();
-    let all = body.named_children(&mut cursor);
-    all.filter(|part| part.kind() != "comment").collect()
+    code::children(body)
 }
 
 fn only(node: Node<'_>) -> Option<Node<'_>> {
-    let mut cursor = node.walk();
-    let mut all = node
-        .named_children(&mut cursor)
-        .filter(|part| part.kind() != "comment");
-    let one = all.next()?;
-    all.next().is_none().then_some(one)
+    match code::children(node)[..] {
+        [one] => Some(one),
+        _ => None,
+    }
 }
 
 fn is_one_call(text: &str, statement: Node<'_>) -> bool {

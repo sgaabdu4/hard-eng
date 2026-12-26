@@ -1,5 +1,5 @@
 (tools) => {
-  const { shown, ink, add, above, style, box, holds, isSeen, hasArea, isBoxed, fills, drawsSide, textRects, clippers, innerBox, isPlaced, opensMore, referred, pageWidth, CONTROLS, MEDIA, POPUPS } = tools;
+  const { shown, ink, add, above, style, box, holds, isSeen, hasArea, isBoxed, fills, drawsSide, textRects, clippers, innerBox, isParked, isPlaced, opensMore, referred, pageWidth, CONTROLS, MEDIA, POPUPS } = tools;
   const isShownBox = new Set(shown);
   const AXES = {
     y: { overflow: "overflowY", content: "scrollHeight", view: "clientHeight", start: "top", end: "bottom", size: "height" },
@@ -7,12 +7,6 @@
   };
   const canScroll = (element, axis) => ["auto", "scroll"].includes(style(element)[axis.overflow]);
   const hasRange = (element, axis) => canScroll(element, axis) && element[axis.content] > element[axis.view] + 1;
-  const isParked = (element, holder) => {
-    for (let at = element; at && at !== holder; at = above(at)) {
-      if (style(at).transform !== "none" || style(at).translate !== "none" || ["absolute", "fixed"].includes(style(at).position)) return true;
-    }
-    return false;
-  };
   /** A page behind an open layer stands still on purpose. */
   const isBehindLayer = shown.some(
     (element) =>

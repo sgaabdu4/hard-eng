@@ -1,4 +1,4 @@
-use super::{Change, Life, Loop, Point, Record, Refusal, Round, Step, decide, shelf_folder};
+use super::{Change, Life, Loop, Record, Refusal, Round, decide, shelf_folder};
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
 use crate::small_change::{is_documents, parts};
 use crate::tools::sha256_hex;
@@ -148,7 +148,7 @@ fn landed(root: &Path, start: &str, head: &str) -> Result<Option<String>, GitErr
         return Ok(None);
     };
     let outside = git::commits_outside(root, &tip, &[head])?;
-    let mut own = git::history(root, start, head)?;
+    let mut own = git::commits(root, Some(start), head)?;
     own.retain(|(id, _)| outside.contains(id));
     // A HEAD on the branch itself is no join: a clone can take the branch under review as its default.
     if own.is_empty() || own.iter().any(|(_, parents)| parents.len() != 2) {
@@ -300,11 +300,7 @@ fn open_points(life: &Life) -> Result<usize, String> {
     let files = BTreeMap::new();
     let decided = decide(&Loop { history, files })
         .map_err(|fault| format!("a stored review round cannot be judged: {fault}"))?;
-    let points = decided.points.iter().filter(|point| Point::blocks(point));
-    Ok(match decided.step {
-        Step::Clean => 0,
-        _ => points.count().max(1),
-    })
+    Ok(decided.points.iter().filter(|point| point.blocks()).count())
 }
 
 /// The record of each branch, or each file that is not one.

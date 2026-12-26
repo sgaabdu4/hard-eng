@@ -1,5 +1,5 @@
 use crate::batch::{
-    self, Answer, Aside, Base, Branch, Cause, Checked, Facts, Join, Joined, Member, Move, Possible,
+    self, Answer, Aside, Base, Branch, Cause, Causes, Checked, Facts, Join, Joined, Member, Move,
     With,
 };
 use crate::forms;
@@ -13,7 +13,6 @@ use std::path::Path;
 pub struct Ready<'a> {
     pub name: &'a str,
     pub head: &'a str,
-    pub passed_alone: bool,
 }
 
 /// The members count from 1, in the order that they are given.
@@ -189,16 +188,10 @@ impl Batch {
         loop {
             match batch::next(&self.base, &self.members, &self.facts) {
                 Answer::Join(asked) => self.join(asked)?,
-                Answer::Review {
-                    base,
-                    tree,
-                    kept,
-                    aside,
-                } => {
+                Answer::Review { tree, kept, aside } => {
                     let aside = aside.into_iter().map(|one| self.proved(&kept, one));
                     return Ok(Answer::Review {
                         aside: aside.collect::<Result<_, _>>()?,
-                        base,
                         tree,
                         kept,
                     });
@@ -216,7 +209,7 @@ impl Batch {
         let (reported, causes, with_base) = match (&one.cause, &one.with) {
             (Cause::Paths(paths), With::Member(name)) => (paths, vec![name.clone()], false),
             (Cause::Paths(paths), With::Each(causes)) => {
-                (paths, causes.members().to_vec(), causes.base())
+                (paths, causes.members.clone(), causes.base)
             }
             _ => return Ok(one),
         };
@@ -225,7 +218,7 @@ impl Batch {
             return Ok(one);
         };
         let earlier = kept.iter().filter(|kept| place(kept) < place(&one.member));
-        let earlier = earlier.map(|kept| kept.name.clone()).collect();
+        let earlier: Vec<String> = earlier.map(|kept| kept.name.clone()).collect();
         let of_base = match self.facts.joins.get(&self.on_base(&last)) {
             Some(Joined::Conflict { paths }) => paths.clone(),
             _ => vec![],
@@ -240,8 +233,14 @@ impl Batch {
         let has_share = |share: &Vec<String>| share.iter().any(|path| reported.contains(path));
         let in_a_share = |path: &String| shares.iter().any(|share| share.contains(path));
         let proved = shares.iter().all(has_share) && reported.iter().all(in_a_share);
-        if !proved && let Some(possible) = Possible::new(earlier, self.base_is_possible(&last)) {
-            one.with = With::OneOf(possible);
+        if !proved {
+            let base = self.base_is_possible(&last);
+            if base || !earlier.is_empty() {
+                one.with = With::OneOf(Causes {
+                    members: earlier,
+                    base,
+                });
+            }
         }
         Ok(one)
     }
@@ -404,6 +403,5 @@ fn read_member(
         tree,
         paths,
         own_base,
-        passed_alone: one.passed_alone,
     }))
 }

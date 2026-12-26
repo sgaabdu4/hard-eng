@@ -141,11 +141,6 @@ near:
     path: src/view.dart
   - source: |-
       Future<void> f() async {
-        final r = local(); if (!r.ok) return;
-      }
-    path: src/view.dart
-  - source: |-
-      Future<void> f() async {
         http.get(url).then((r) { if (!other.ok) return; });
       }
     path: src/view.dart

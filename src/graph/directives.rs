@@ -259,10 +259,6 @@ impl<'a> Lexer<'a> {
 mod tests {
     use super::head;
 
-    fn read(source: &str) -> Option<Vec<String>> {
-        head(source)
-    }
-
     fn some(uris: &[&str]) -> Option<Vec<String>> {
         Some(uris.iter().map(|&uri| uri.to_owned()).collect())
     }
@@ -295,7 +291,7 @@ mod tests {
             ("@A()\nclass B { final a = ''' text '''; }", &[]),
             ("importer() {}", &[]),
         ] {
-            assert_eq!(read(source), some(want), "{source}");
+            assert_eq!(head(source), some(want), "{source}");
         }
     }
 
@@ -313,7 +309,7 @@ mod tests {
             "int a = 1;\nimport 'a.dart';",
             "int a = 1;\n  export  \"a.dart\";",
         ] {
-            assert_eq!(read(source), None, "{source}");
+            assert_eq!(head(source), None, "{source}");
         }
     }
 }

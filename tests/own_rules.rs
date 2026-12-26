@@ -1439,10 +1439,7 @@ fn evidence(repo: &Repo) -> Result<Value, Box<dyn Error>> {
         .remove("own-rules")
         .ok_or("no record")?;
     let (hard_eng::record::Evidence::ToolReport { path }
-    | hard_eng::record::Evidence::StoreHit { path, .. }) = &record.evidence
-    else {
-        return Err("the evidence is not a report".into());
-    };
+    | hard_eng::record::Evidence::StoreHit { path, .. }) = &record.evidence;
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
@@ -1958,15 +1955,13 @@ struct RuleFile {
     bad: Vec<Bad>,
 }
 
+/// Each rule file that the program holds.
+const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
+
 fn rule_files() -> Result<Vec<RuleFile>, Box<dyn Error>> {
     let mut found = Vec::new();
-    for entry in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/rules"))? {
-        let path = entry?.path();
-        let name = path.file_name().and_then(|name| name.to_str());
-        let Some(name) = name.and_then(|name| name.strip_suffix(".yml")) else {
-            continue;
-        };
-        let body = fs::read_to_string(&path)?;
+    for (file, body) in FILES {
+        let name = file.strip_suffix(".yml").ok_or("no rule file")?;
         let (head, examples) = body.split_once("\n---\n").ok_or("no examples")?;
         let read = |error| format!("{name}: {error}");
         found.push(RuleFile {

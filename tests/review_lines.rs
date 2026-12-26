@@ -269,15 +269,15 @@ fn each_line_has_the_class_of_its_story(rounds: usize) -> Result<(), Box<dyn Err
                 }
             }
         }
-        assert_eq!(found.files(), &wanted, "{row}");
-        assert!(found.unknown().is_empty());
-        assert_eq!(found.rebased(), moved && rounds > 1, "{row}");
+        assert_eq!(&found.files, &wanted, "{row}");
+        assert!(found.unknown.is_empty());
+        assert_eq!(found.rebased, moved && rounds > 1, "{row}");
         let mut history = History::default();
         for _ in 1..rounds {
             history.add(Entry::Read(Reply::new(vec![])))?;
         }
         history.add(Entry::Read(must_fix_on_each_line(&cases, rounds, moved)?))?;
-        let files = found.files().clone();
+        let files = found.files.clone();
         let decision = decide(&Loop { history, files })?;
         assert_eq!(decision.origins, counts, "{row}");
     }
@@ -317,7 +317,7 @@ fn each_number_is_a_number_of_the_newest_head() -> Result<(), Box<dyn Error>> {
     let found =
         round_lines(&root, &ids[0], &[&ids[1], &ids[2]]).map_err(|faults| format!("{faults:?}"))?;
     let wanted = BTreeMap::from([("a.rs".to_string(), changed(&[1, 3, 4], &[1, 4]))]);
-    assert_eq!(found.files(), &wanted);
+    assert_eq!(&found.files, &wanted);
     Ok(())
 }
 
@@ -519,7 +519,7 @@ fn each_line_of_a_small_history_has_its_class_and_a_rebase_is_told() -> Result<(
         let heads: Vec<&str> = heads.iter().map(|head| ids[*head].as_str()).collect();
         let read =
             round_lines(&root, &ids[*base], &heads).map_err(|faults| format!("{faults:?}"))?;
-        let Some(FileState::Changed(lines)) = read.files().get("a") else {
+        let Some(FileState::Changed(lines)) = read.files.get("a") else {
             return Err(format!("{row}: {read:?}").into());
         };
         let newest = texts.last().ok_or(row)?.0;
@@ -534,7 +534,7 @@ fn each_line_of_a_small_history_has_its_class_and_a_rebase_is_told() -> Result<(
                 },
             )
             .collect();
-        found.push((row, letters, read.rebased()));
+        found.push((row, letters, read.rebased));
         wanted.push((row, classes.to_owned(), rebased));
     }
     assert_eq!(found, wanted);
@@ -709,48 +709,6 @@ fn a_cut_name_that_git_can_complete_is_no_name_of_a_commit() -> Result<(), Box<d
         not_local(Commit::Head(1))
     );
     Ok(())
-}
-
-/// The next fault in the list; a new fault does not compile here before it has its own row.
-fn sentence_and_next(fault: Fault) -> (&'static str, Option<Fault>) {
-    let head = Commit::Head(2);
-    match fault {
-        Fault::NoRepository => (
-            "git cannot read a repository in this folder",
-            Some(Fault::NoHead),
-        ),
-        Fault::NoHead => ("no read head is given", Some(Fault::BadName(Commit::Base))),
-        Fault::BadName(_) => (
-            "the base commit is not named by 40 or 64 lower-case hex digits",
-            Some(Fault::NotLocal(head)),
-        ),
-        Fault::NotLocal(_) => (
-            "the local store gives no commit for read head 2",
-            Some(Fault::NoMergeBase(head)),
-        ),
-        Fault::NoMergeBase(_) => (
-            "read head 2 and the base commit share no commit",
-            Some(Fault::SeveralMergeBases(head)),
-        ),
-        Fault::SeveralMergeBases(_) => (
-            "read head 2 and the base commit have more than one merge base",
-            Some(Fault::Unread(head)),
-        ),
-        Fault::Unread(_) => ("git cannot show the change of read head 2", None),
-    }
-}
-
-#[test]
-fn each_fault_prints_one_plain_sentence() {
-    let mut next = Some(Fault::NoRepository);
-    let mut rows = 0;
-    while let Some(fault) = next {
-        let (sentence, after) = sentence_and_next(fault);
-        assert_eq!(fault.to_string(), sentence);
-        next = after;
-        rows += 1;
-    }
-    assert_eq!(rows, 7);
 }
 
 const LINK: &str = "120000";
@@ -929,20 +887,17 @@ fn each_kind_of_file_has_its_state_and_a_file_without_lines_is_named_as_unknown(
         let [base, first, newest] = row_commits(&root, &rows, moved)?;
         let found = round_lines(&root, &base, &[&first, &newest])
             .map_err(|faults| format!("{faults:?}"))?;
-        assert_eq!(found.rebased(), moved);
+        assert_eq!(found.rebased, moved);
         let states = rows.iter().map(|row| (plain(row.name), row.state.clone()));
-        assert_eq!(found.files(), &states.collect());
+        assert_eq!(&found.files, &states.collect());
         let unknown = rows.iter().filter(|row| row.unknown);
-        assert_eq!(
-            found.unknown(),
-            &unknown.map(|row| plain(row.name)).collect()
-        );
-        assert_eq!((found.files().len(), found.unknown().len()), counts);
+        assert_eq!(found.unknown, unknown.map(|row| plain(row.name)).collect());
+        assert_eq!((found.files.len(), found.unknown.len()), counts);
         let mut history = History::default();
         for _ in 0..2 {
             history.add(Entry::Read(Reply::new(vec![])))?;
         }
-        let files = found.files().clone();
+        let files = found.files.clone();
         assert_eq!(
             decide(&Loop { history, files })?.origins,
             Origins::default()
@@ -1062,11 +1017,11 @@ fn after_a_rebase_each_line_is_a_repair_or_stands_on_the_base() -> Result<(), Bo
             .map_err(|faults| format!("{faults:?}"))
     };
     let found = read(rebased)?;
-    assert!(found.rebased());
+    assert!(found.rebased);
     assert_eq!(read(joined)?, found);
     for (name, [moved, first, newest]) in &histories {
         let row = format!("{moved:?}, {first:?}, {newest:?}");
-        let lines = match found.files().get(name) {
+        let lines = match found.files.get(name) {
             Some(FileState::Changed(lines)) if moved != newest => lines,
             Some(FileState::Left) if moved == newest && *first != "a" => continue,
             None if moved == newest && *first == "a" => continue,
@@ -1091,7 +1046,7 @@ fn a_file_that_only_the_base_changed_starts_no_read_of_its_text() -> Result<(), 
         let ids: Vec<&str> = given.split(' ').collect();
         let (base, heads) = ids.split_first().ok_or("no base")?;
         let found = round_lines(std::path::Path::new(&root), base, heads);
-        let files = found.map_err(|faults| format!("{faults:?}"))?.files().len();
+        let files = found.map_err(|faults| format!("{faults:?}"))?.files.len();
         assert_eq!(files, 3);
         return Ok(());
     }

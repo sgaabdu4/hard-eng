@@ -3,6 +3,7 @@
 use super::{NAMED, Run, Told, text_of};
 use crate::git::{self, EMPTY_TREE};
 use crate::old_lines::places::Places;
+use crate::plain::first_of;
 use crate::private::PrivateFolder;
 use crate::report::Location;
 use crate::work::{CheckError, io};
@@ -340,7 +341,6 @@ pub(super) fn leave_old(
 pub(super) fn note(old: &[Location]) -> Option<String> {
     let named: Vec<String> = old
         .iter()
-        .take(NAMED)
         .map(|one| {
             let line = one.line.map(|line| format!(":{line}")).unwrap_or_default();
             format!(
@@ -350,15 +350,11 @@ pub(super) fn note(old: &[Location]) -> Option<String> {
             )
         })
         .collect();
-    let more = match old.len().saturating_sub(NAMED) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
     (!old.is_empty()).then(|| {
         format!(
-            "{} on lines that this change does not touch, left out: {}{more}",
+            "{} on lines that this change does not touch, left out: {}",
             super::some(old.len(), "old finding"),
-            named.join(", ")
+            first_of(&named, NAMED)
         )
     })
 }

@@ -46,7 +46,7 @@ struct Call<'a> {
 impl Call<'_> {
     fn record(&self) -> Result<Vec<String>, CheckError> {
         let mut lines = Vec::new();
-        for found in git::json_files_holding(self.root, self.tool)? {
+        for found in git::files_now_holding(self.root, &[self.tool], &["*.json"])? {
             let file = git::plain_path(found.as_bytes());
             let Some(body) = git::read_project_file(self.root, &found) else {
                 continue;
@@ -57,7 +57,7 @@ impl Call<'_> {
             let Ok(text) = String::from_utf8(body) else {
                 continue;
             };
-            let reading = service::read(&text)?;
+            let reading = service::read(&text);
             for row in service::rows(&reading, &text) {
                 if matches!(row.call, ServiceCall::Tool(tool) if tool == self.tool) {
                     lines.extend(self.of_row(&file, row)?);
@@ -119,7 +119,7 @@ impl Call<'_> {
         let tool = self.tool.to_owned();
         let inputs = Inputs::Tool(tool.clone());
         let beside = BTreeMap::new();
-        place.write(self.root, &commit, inputs, beside, vec![tool], failure)
+        place.write(&commit, inputs, beside, vec![tool], failure)
     }
 }
 

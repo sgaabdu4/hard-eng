@@ -1,5 +1,7 @@
 //! What no type job and no test job judges. A check that passes names it, so that no part of a change passes in silence.
 
+use crate::dart_jobs::is_below;
+use crate::design_parts::ending;
 use crate::foreign::is_foreign;
 use crate::git::{self, Change, GitError};
 use crate::graph::{self, Pick};
@@ -78,10 +80,6 @@ fn is_missing(path: &Path) -> bool {
     fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
-fn ending(path: &str) -> &str {
-    path.rsplit_once('.').map_or("", |(_, end)| end)
-}
-
 /// Settings of an editor that ask for types in JavaScript, or that cannot tell.
 fn asks_for_types(root: &Path, file: &str) -> bool {
     if is_missing(&root.join(file)) {
@@ -113,16 +111,10 @@ fn is_settings(file: &str) -> bool {
 
 /// The settings that a tool or an editor finds for a file of the package.
 fn has_settings_for_types(root: &Path, package: &str, listed: &BTreeSet<String>) -> bool {
-    let is_inside = |file: &str| {
-        package.is_empty()
-            || file
-                .strip_prefix(package)
-                .is_some_and(|rest| rest.starts_with('/'))
-    };
     let above = Path::new(package).ancestors().filter_map(Path::to_str);
     listed
         .iter()
-        .filter(|file| is_settings(file) && is_inside(file) && !is_foreign(root, file))
+        .filter(|file| is_settings(file) && is_below(package, file) && !is_foreign(root, file))
         .cloned()
         .chain(
             above.flat_map(|dir| {
@@ -220,21 +212,20 @@ pub(crate) fn untyped(project: &Project<'_>) -> Result<Vec<Untyped>, GitError> {
     Ok(found)
 }
 
-pub(crate) fn places(kind: &str, files: &[&str]) -> Option<String> {
-    let first = files.first()?;
-    let word = if files.len() == 1 { "file" } else { "files" };
-    Some(format!("{} {kind} {word}, first {first}", files.len()))
-}
-
-pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
-    let why = "Playwright runs these files and no job starts it";
-    left(why, files, changes)
+pub(crate) fn places(
+    kind: &str,
+    files: impl IntoIterator<Item = impl std::fmt::Display, IntoIter: ExactSizeIterator>,
+) -> Option<String> {
+    let mut files = files.into_iter();
+    let count = files.len();
+    let first = files.next()?;
+    let word = if count == 1 { "file" } else { "files" };
+    Some(format!("{count} {kind} {word}, first {first}"))
 }
 
 /// The tests that no job starts, and those of them that changed.
 pub(crate) fn left(why: &str, files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
-    let all: Vec<&str> = files.iter().map(String::as_str).collect();
-    let shown = places("test", &all)?;
+    let shown = places("test", files)?;
     let paths = changes.iter().map(|change| &change.path);
     let changed: Vec<&str> = paths
         .filter(|path| files.contains(*path))
@@ -249,8 +240,7 @@ pub(crate) fn left(why: &str, files: &BTreeSet<String>, changes: &[Change]) -> O
 
 /// The changed Dart sources that no test on the Dart virtual machine can load.
 pub(crate) fn browser_only(files: &BTreeSet<String>) -> Option<String> {
-    let all: Vec<&str> = files.iter().map(String::as_str).collect();
-    let shown = places("changed", &all)?;
+    let shown = places("changed", files)?;
     Some(format!(
         "{START}tests: only a browser loads these Dart files, so no line of them needs a test, {shown}"
     ))
@@ -258,8 +248,7 @@ pub(crate) fn browser_only(files: &BTreeSet<String>) -> Option<String> {
 
 /// The changed Dart files that an `exclude` of the settings keeps from the analyzer.
 pub(crate) fn left_out(files: &BTreeSet<String>) -> Option<String> {
-    let all: Vec<&str> = files.iter().map(String::as_str).collect();
-    let shown = places("changed", &all)?;
+    let shown = places("changed", files)?;
     Some(format!(
         "{START}{}: exclude in analysis_options.yaml leaves these Dart files out, {shown}",
         crate::jobs::ANALYZE
@@ -268,8 +257,7 @@ pub(crate) fn left_out(files: &BTreeSet<String>) -> Option<String> {
 
 /// The settings files after which the analyzer asks for less than at the base.
 pub(crate) fn lost_lints(lost: &str, files: &BTreeSet<&str>) -> Option<String> {
-    let all: Vec<&str> = files.iter().copied().collect();
-    let shown = places("settings", &all)?;
+    let shown = places("settings", files)?;
     Some(format!(
         "{START}{}: the change takes lints away: {lost}, {shown}",
         crate::jobs::ANALYZE
@@ -278,8 +266,7 @@ pub(crate) fn lost_lints(lost: &str, files: &BTreeSet<&str>) -> Option<String> {
 
 /// The manifests that no Dart job can read, in folders that the change does not touch.
 pub(crate) fn broken(files: &[String]) -> Option<String> {
-    let all: Vec<&str> = files.iter().map(String::as_str).collect();
-    let shown = places("package", &all)?;
+    let shown = places("package", files)?;
     Some(format!(
         "{START}{NO_JOB}: a folder with a pubspec.yaml that cannot be read counts as no Dart package, {shown}"
     ))
@@ -369,9 +356,8 @@ pub(crate) fn lines(
         format!("{START}tests: Bun looks for tests in no folder that starts with a dot, {shown}")
     }));
     for one in untyped {
-        let files: Vec<&str> = one.files.iter().map(String::as_str).collect();
         let package = graph::shown(&one.package);
-        lines.extend(places("JavaScript", &files).map(|shown| {
+        lines.extend(places("JavaScript", &one.files).map(|shown| {
             format!("{START}types: {package} has no tsconfig.json and no TypeScript file, {shown}")
         }));
     }
@@ -383,7 +369,7 @@ mod tests {
     use super::{Project, untyped};
     use crate::git::Change;
     use crate::graph::Pick;
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeSet;
     use std::fs;
 
     const ASKS: &str = r#"{"compilerOptions":{"checkJs":true}}"#;
@@ -432,7 +418,7 @@ mod tests {
         let found = untyped(&Project {
             root,
             pick: &Pick::Some {
-                entries: BTreeMap::from([("a".to_owned(), BTreeSet::new())]),
+                entries: BTreeSet::from(["a".to_owned()]),
                 removed: BTreeSet::new(),
             },
             packages: &BTreeSet::from(["a".to_owned(), "ab".to_owned()]),

@@ -1,5 +1,6 @@
 //! A page uses the dialog and the frame that the library holds, and draws none itself.
 
+use crate::design_library::under;
 use crate::design_parts::{self as parts, Lang, ending, grammar, line, nodes, parse, script, text};
 use crate::git::{self, Change};
 use crate::report::Location;
@@ -181,12 +182,6 @@ pub(crate) fn judge(
     owned: &Owned,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<Location>, CheckError> {
-    let is_inside = |path: &str| {
-        library.iter().any(|folder| {
-            path.strip_prefix(folder.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
-    };
     let is_dart = |path: &str| ending(path) == "dart";
     let is_judged = |path: &str| {
         let is_wanted = if is_dart(path) {
@@ -195,7 +190,7 @@ pub(crate) fn judge(
             owned.web_dialog.is_some()
                 && (matches!(ending(path), "tsx" | "jsx" | "js") || MARKUP.contains(&ending(path)))
         };
-        is_wanted && !is_inside(path) && !parts::is_aside(path)
+        is_wanted && !under(library, path) && !parts::is_aside(path)
     };
     let drawn = |path: &str, source: &str| -> [Vec<Drawn>; 2] {
         if !is_dart(path) {

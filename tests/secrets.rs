@@ -6,7 +6,7 @@ use flate2::write::GzEncoder;
 use hard_eng::git::{Added, AddedLine};
 use hard_eng::report::{Location, Outcome};
 use hard_eng::rule_cache;
-use hard_eng::secrets::{File, TIME_LIMIT, compile_rules, rules_folder, rules_hash, scan};
+use hard_eng::secrets::{File, TIME_LIMIT, compile_rules, rules_folder, scan};
 use hard_eng::tools::sha256_hex;
 use program_file::program_file;
 use scratch::scratch;
@@ -831,9 +831,8 @@ fn common_passwords_on_changed_lines_are_found_by_the_programs_own_rule()
     );
     let rules = String::from_utf8(project.given("rules.yml")?)?;
     assert!(rules.contains("id: hard-eng.password\n"), "{rules}");
-    assert_eq!(rules_hash(), sha256_hex(rules.as_bytes()));
     assert_eq!(
-        rules_hash(),
+        sha256_hex(rules.as_bytes()),
         PASSWORD_RULES,
         "the recorded report is of other rules: record it again"
     );

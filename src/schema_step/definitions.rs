@@ -2,7 +2,7 @@
 //! procedures, views, triggers, policies, rules, events, generated columns, index expressions and
 //! foreign keys. The last definition of each one is code that runs, so it is a use of what it names.
 
-use super::pieces::{self, Dialect};
+use super::pieces::{self, Dialect, is_blank};
 use super::uses::{Of, Removal};
 use sqlparser::tokenizer::{Token, TokenWithSpan};
 use std::borrow::Cow;
@@ -15,7 +15,7 @@ mod names;
 pub(super) mod read;
 
 pub(super) use names::shows_mysql;
-use read::{Code, Lines, is_blank};
+use read::{Code, Lines};
 
 #[cfg(test)]
 mod tests;

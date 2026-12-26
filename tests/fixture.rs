@@ -1,8 +1,8 @@
-use hard_eng::graph::{Link, Pick, pick};
+use hard_eng::graph::{Pick, pick};
 use hard_eng::jobs;
 use hard_eng::project::Project;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,7 +54,7 @@ fn test_files(dir: &Path, root: &Path, found: &mut BTreeSet<String>) -> Result<(
 
 fn picked() -> Result<Pick, Box<dyn Error>> {
     let root = Path::new(FIXTURE);
-    Ok(pick(root, root, &[] as &[Link], &expected()?.change.edited))
+    Ok(pick(root, root, &expected()?.change.edited))
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn the_unit_of_a_removed_package_is_reached() -> Result<(), Box<dyn Error>> {
         .collect();
     let gone = project.deploy_units.first().ok_or("no unit")?;
     let pick = Pick::Some {
-        entries: BTreeMap::new(),
+        entries: BTreeSet::new(),
         removed: BTreeSet::from([gone.path.clone()]),
     };
     assert_eq!(project.units_for(&pick, &known), [gone]);

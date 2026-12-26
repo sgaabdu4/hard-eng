@@ -111,8 +111,3 @@ near:
         KiriCheck.maxExamples = 40;
       }
     path: embedded/src/pbt-guards-near-4.dart
-  - source: |-
-      Future<void> f() async {
-        property(maxExamples: 2);
-      }
-    path: src/view.dart

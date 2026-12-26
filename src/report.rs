@@ -7,37 +7,18 @@ use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonType {
-    Object,
     Array,
-    String,
     Number,
-    Bool,
-    Null,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JsonPlaces {
-    pub file: String,
-    pub line: String,
-    pub rule: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JsonSpec {
-    pub required: Vec<(String, JsonType)>,
-    pub findings: String,
-    pub places: Option<JsonPlaces>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Format {
-    Sarif,
     DartAnalyzer,
     Junit {
         folder: String,
         needed: BTreeSet<String>,
     },
-    Json(JsonSpec),
+    Json(&'static [(&'static str, JsonType)]),
     BunFmt(usize),
     BunLint(usize),
     BunCheck,
@@ -61,17 +42,35 @@ pub enum Outcome {
     Invalid(String),
 }
 
+impl Outcome {
+    pub(crate) fn of(locations: Vec<Location>) -> Self {
+        match locations.len() {
+            0 => Outcome::Pass,
+            count => Outcome::Findings { count, locations },
+        }
+    }
+}
+
 struct Parsed {
     count: usize,
     locations: Vec<Location>,
 }
 
+pub(crate) fn listed(body: &Value, key: &str, words: &str) -> Option<String> {
+    let names = body.get(key).and_then(Value::as_array);
+    let names: Vec<&str> = names
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    (!names.is_empty()).then(|| format!("{words}: {}", names.join(", ")))
+}
+
 pub fn read(format: &Format, exit_code: Option<i32>, path: &Path) -> Outcome {
     read_with(exit_code, path, |text| match format {
-        Format::Sarif => parse_sarif(text),
         Format::DartAnalyzer => parse_analyzer(text),
         Format::Junit { folder, needed } => parse_junit(&read_junit(text)?, folder, needed),
-        Format::Json(spec) => parse_json(text, spec),
+        Format::Json(required) => parse_json(text, required),
         Format::BunFmt(expected) => parse_format(text, *expected),
         Format::BunLint(expected) => parse_lint(text, *expected),
         Format::BunCheck => parse_check(text),
@@ -104,89 +103,6 @@ fn read_with(
             "the tool exited with code {code} and the report shows no finding"
         )),
     }
-}
-
-fn parse_sarif(text: &str) -> Result<Parsed, String> {
-    let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
-    if !value
-        .get("version")
-        .and_then(Value::as_str)
-        .is_some_and(|text| !text.trim().is_empty())
-    {
-        return Err("the report has no SARIF version".into());
-    }
-    let runs = value
-        .get("runs")
-        .and_then(Value::as_array)
-        .ok_or("no runs list")?;
-    if runs.is_empty() {
-        return Err("the runs list is empty".into());
-    }
-    let mut parsed = Parsed {
-        count: 0,
-        locations: Vec::new(),
-    };
-    for run in runs {
-        let named = run
-            .get("tool")
-            .and_then(|tool| tool.get("driver"))
-            .and_then(|driver| driver.get("name"))
-            .and_then(Value::as_str)
-            .is_some_and(|name| !name.trim().is_empty());
-        if !named {
-            return Err("a run does not name its tool".into());
-        }
-        let results = run
-            .get("results")
-            .and_then(Value::as_array)
-            .ok_or("a run has no results list")?;
-        if let Some(invocations) = run.get("invocations") {
-            for item in invocations.as_array().ok_or("invocations is not a list")? {
-                if item.get("executionSuccessful").and_then(Value::as_bool) != Some(true) {
-                    return Err("a run has no successful completion".into());
-                }
-            }
-        }
-        for result in results {
-            if !result.is_object() {
-                return Err("a SARIF result is not an object".into());
-            }
-            parsed.count += 1;
-            if let Some(location) = sarif_location(result) {
-                parsed.locations.push(location);
-            }
-        }
-    }
-    Ok(parsed)
-}
-
-fn sarif_location(result: &Value) -> Option<Location> {
-    let physical = result.get("locations")?.get(0)?.get("physicalLocation")?;
-    let file = physical
-        .get("artifactLocation")?
-        .get("uri")?
-        .as_str()?
-        .to_owned();
-    let line = physical
-        .get("region")
-        .and_then(|region| region.get("startLine"))
-        .and_then(Value::as_u64)
-        .and_then(|line| u32::try_from(line).ok());
-    let rule = result
-        .get("ruleId")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let message = result
-        .get("message")
-        .and_then(|message| message.get("text"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    Some(Location {
-        file,
-        line,
-        rule,
-        message,
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -336,62 +252,45 @@ fn lcov_line(rest: &str) -> Result<(u32, u64), String> {
     }
 }
 
-fn parse_json(text: &str, spec: &JsonSpec) -> Result<Parsed, String> {
+fn parse_json(text: &str, required: &[(&str, JsonType)]) -> Result<Parsed, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
     let object = value.as_object().ok_or("the top level is not an object")?;
-    for (key, wanted) in &spec.required {
+    for (key, wanted) in required {
         let found = object
-            .get(key)
+            .get(*key)
             .ok_or_else(|| format!("the key {key} is missing"))?;
         let matches = match wanted {
-            JsonType::Object => found.is_object(),
             JsonType::Array => found.is_array(),
-            JsonType::String => found.is_string(),
             JsonType::Number => found.is_number(),
-            JsonType::Bool => found.is_boolean(),
-            JsonType::Null => found.is_null(),
         };
         if !matches {
             return Err(format!("the key {key} has the wrong type"));
         }
     }
-    let key = &spec.findings;
     let items = object
-        .get(key)
+        .get("findings")
         .and_then(Value::as_array)
-        .ok_or_else(|| format!("the findings key {key} is not a list"))?;
-    let mut locations = Vec::new();
-    if let Some(places) = &spec.places {
-        for item in items {
-            locations.push(json_location(item, places)?);
-        }
-    }
+        .ok_or("the findings key findings is not a list")?;
+    let locations: Vec<Location> = items.iter().map(json_location).collect::<Result<_, _>>()?;
     Ok(Parsed {
-        count: items.len(),
+        count: locations.len(),
         locations,
     })
 }
 
-fn json_location(item: &Value, places: &JsonPlaces) -> Result<Location, String> {
-    let file = item
-        .get(&places.file)
-        .and_then(Value::as_str)
-        .ok_or_else(|| format!("a finding has no text under {}", places.file))?
-        .to_owned();
+fn json_location(item: &Value) -> Result<Location, String> {
+    let text = |key: &str| {
+        item.get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("a finding has no text under {key}"))
+    };
+    let file = text("file")?.to_owned();
     let line = item
-        .get(&places.line)
+        .get("line")
         .and_then(Value::as_u64)
         .and_then(|number| u32::try_from(number).ok())
-        .ok_or_else(|| format!("a finding has no line number under {}", places.line))?;
-    let rule = match &places.rule {
-        None => None,
-        Some(key) => Some(
-            item.get(key)
-                .and_then(Value::as_str)
-                .ok_or_else(|| format!("a finding has no text under {key}"))?
-                .to_owned(),
-        ),
-    };
+        .ok_or("a finding has no line number under line")?;
+    let rule = Some(text("rule")?.to_owned());
     let message = item
         .get("message")
         .map(|said| {

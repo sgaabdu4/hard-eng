@@ -1,12 +1,13 @@
 //! The walk over the added lines of a reviewed diff, for the questions of the review brief.
 
 use crate::git::{self, GitError};
+use crate::plain::first_lines;
 use crate::rules;
 use crate::work::has_modules_folder;
-use ast_grep_language::{Language as _, LanguageExt, SupportLang as Language};
+use ast_grep_language::{Language as _, SupportLang as Language};
 use std::ops::RangeInclusive;
 use std::path::Path;
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::Node;
 
 const TEST_FOLDERS: &str =
     "test tests __tests__ integration_test test_driver e2e fixtures __mocks__ cypress";
@@ -48,12 +49,6 @@ pub(crate) fn is_test(path: &str) -> bool {
         || name == "conftest.py"
 }
 
-pub(crate) fn parse(language: Language, text: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser.set_language(&language.get_ts_language()).ok()?;
-    parser.parse(text, None)
-}
-
 pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| !child.kind().contains("comment"))
@@ -92,15 +87,9 @@ pub(crate) fn added<const KINDS: usize>(
 }
 
 /// The question with at most `listed` places and the count of the others, or an empty text without a place.
-pub(crate) fn asked(question: &str, places: Vec<String>, listed: usize) -> String {
+pub(crate) fn asked(question: &str, places: &[String], listed: usize) -> String {
     if places.is_empty() {
         return String::new();
     }
-    let more = places.len().saturating_sub(listed);
-    let shown: String = places.into_iter().take(listed).collect();
-    let rest = match more {
-        0 => String::new(),
-        _ => format!("  and {more} more\n"),
-    };
-    format!("{question}\n{shown}{rest}\n")
+    format!("{question}\n{}\n", first_lines(places, listed))
 }

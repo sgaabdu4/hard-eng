@@ -329,7 +329,7 @@ pub(crate) fn makes_a_machine(path: &str) -> bool {
     let path = path.to_lowercase();
     let mut parts = path.rsplit('/');
     let name = parts.next().unwrap_or_default();
-    let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
+    let is_yaml = crate::work::is_yaml(name);
     let is_text = name.ends_with(".md") || name.ends_with(".txt");
     let is_named = |start: &str| name == start || name.starts_with(&format!("{start}."));
     // `Dockerfile-dev` and `Dockerfile-web.prod`, and no `dockerfile-parser` with the ending of a program.
@@ -371,7 +371,7 @@ pub(crate) fn is_of_a_container(path: &str, text: &[u8]) -> bool {
         let signs = word.iter().filter(|byte| !b" \t\r\"'".contains(byte));
         signs.eq(b"Config")
     };
-    let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
+    let is_yaml = crate::work::is_yaml(name);
     name == ".devcontainer.json"
         || name
             .strip_suffix(".sh")

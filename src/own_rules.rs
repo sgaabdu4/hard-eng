@@ -1,6 +1,7 @@
 use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
+use crate::design_parts::ending;
 use crate::docs::{self, Project};
 use crate::environments;
 use crate::file_length;
@@ -11,7 +12,7 @@ use crate::local_backend;
 use crate::pin_files;
 use crate::query_columns;
 use crate::reformatted::Reformatted;
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::report::{JsonType, Location, Outcome};
 use crate::rule_exceptions;
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::schema_step;
@@ -19,7 +20,7 @@ use crate::self_start;
 use crate::server_lists;
 use crate::style::{self, Design};
 use crate::ui_places::{Beyond, Places};
-use crate::work::{CheckError, Job, has_modules_folder, identity, io};
+use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -198,10 +199,6 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
         || crate::plain_http::reads(changes)
         || query_columns::reads(changes)
         || project.needs_documents()
-}
-
-fn ending(path: &str) -> &str {
-    path.rsplit_once('.').map_or("", |(_, end)| end)
 }
 
 /// What an added line in an unread part of the file means.
@@ -447,16 +444,13 @@ fn scan(engine: &Engine, screens: &Screens, texts: &Sources) -> Result<Scanned, 
             }
         }
     }
-    let settings: Sources = texts
-        .iter()
-        .filter(|(path, _)| rules::reading(path) == Some(Reading::Settings))
-        .map(|(path, text)| (path.clone(), text.clone()))
-        .collect();
-    for (path, text) in settings {
+    let is_settings = |path: &str| rules::reading(path) == Some(Reading::Settings);
+    for (path, text) in texts.iter().filter(|(path, _)| is_settings(path)) {
         match engine.scan_project(&Sources::from([(path.clone(), text.clone())])) {
             Ok(scan) => all.found.extend(scan.into_parts().0),
             Err(why) => {
-                all.partial.insert(path, Part::whole(&text, Some(why)));
+                all.partial
+                    .insert(path.clone(), Part::whole(text, Some(why)));
             }
         }
     }
@@ -1074,30 +1068,19 @@ pub(crate) fn restored(
 }
 
 fn placed(dir: &Path, report: &[u8], inputs: String) -> Result<Job, CheckError> {
-    let evidence = dir.join(EVIDENCE);
-    fs::write(&evidence, report).map_err(io)?;
-    let spec = Format::Json(JsonSpec {
-        required: vec![
-            ("scanned".into(), JsonType::Number),
-            ("old".into(), JsonType::Number),
-            ("unread".into(), JsonType::Array),
-            ("not_judged".into(), JsonType::Array),
-            ("notes".into(), JsonType::Array),
-            ("rules_not_read".into(), JsonType::Array),
-        ],
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    });
-    let outcome = report::read(&spec, Some(0), &evidence);
-    Ok(Job {
-        name: jobs::OWN_RULES,
-        outcome,
-        skipped: false,
+    let required = &[
+        ("scanned", JsonType::Number),
+        ("old", JsonType::Number),
+        ("unread", JsonType::Array),
+        ("not_judged", JsonType::Array),
+        ("notes", JsonType::Array),
+        ("rules_not_read", JsonType::Array),
+    ];
+    work::placed_job(
+        dir.join(EVIDENCE),
+        jobs::OWN_RULES,
+        required,
+        report,
         inputs,
-        evidence,
-    })
+    )
 }

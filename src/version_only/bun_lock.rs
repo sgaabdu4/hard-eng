@@ -1,9 +1,10 @@
 use super::hash::has_npm_word;
 use super::number::{Version, fits};
 use super::overrides::{self, Rule, Wants, is_unread, wants};
-use super::package_json::{self, SECTIONS};
+use super::package_json;
 use super::sets;
 use super::tables::{Moved, fields, versions};
+use crate::graph::DEPENDENCY_SECTIONS;
 use crate::plain::Object;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,7 +175,7 @@ fn links<'a>(
     facts: &'a Object,
     found: &mut Links<'a>,
 ) -> Result<(), String> {
-    for section in SECTIONS {
+    for section in DEPENDENCY_SECTIONS {
         let Some(table) = facts.get(section) else {
             continue;
         };
@@ -448,7 +449,7 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
             &format!("{place} "),
             was,
             is,
-            (&SECTIONS, versions),
+            (&DEPENDENCY_SECTIONS, versions),
             &mut in_ranges,
         )?;
     }

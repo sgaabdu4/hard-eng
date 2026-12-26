@@ -7,7 +7,7 @@ mod ws;
 use hard_eng::graph::{self, ONE_PACKAGE, Pick};
 use hard_eng::project::Project;
 use hard_eng::record::Outcome;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -581,14 +581,14 @@ fn the_impact_of_a_change_in_the_one_package_is_told() -> Tested {
 fn a_change_anywhere_picks_the_one_package_and_its_deploy_unit() -> Tested {
     let repo = one("one-package-pick")?;
     let changed = ["README.md".to_owned(), "functions/a/b.ts".to_owned()];
-    let picked = graph::pick(&repo.root, &repo.root, &[], &changed);
+    let picked = graph::pick(&repo.root, &repo.root, &changed);
     assert!(matches!(picked, Pick::Some { .. }), "{picked:?}");
     assert_eq!(picked.packages(), BTreeSet::from([ONE_PACKAGE]));
     let project = Project::from_json(
         "{\"schema_version\": 1, \"deploy_units\": [{\"name\": \"site\", \"path\": \".\"}, {\"name\": \"jobs\", \"path\": \"functions\"}]}",
     )?;
     let units = |changed: &str, known: &[&str]| -> Vec<&str> {
-        let entries = BTreeMap::from([(changed.to_owned(), BTreeSet::new())]);
+        let entries = BTreeSet::from([changed.to_owned()]);
         let removed = BTreeSet::new();
         let known = known.iter().map(|dir| (*dir).to_owned()).collect();
         let units = project.units_for(&Pick::Some { entries, removed }, &known);

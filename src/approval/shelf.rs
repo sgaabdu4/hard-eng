@@ -205,14 +205,13 @@ impl Shelf {
         }
     }
 
-    pub(super) fn ask(&self, question: &Question) -> Result<Asked, String> {
+    pub(super) fn ask(&self, question: &Question) -> Result<(), String> {
         let asked = Asked {
             question: question.clone(),
             at: now(),
         };
         let name = format!("{}.question", question.id());
-        write(&self.folder, &name, &serde_json::json!(asked).to_string())?;
-        Ok(asked)
+        write(&self.folder, &name, &serde_json::json!(asked).to_string())
     }
 
     pub(super) fn keep(&self, reply: &Reply) -> Result<(), String> {

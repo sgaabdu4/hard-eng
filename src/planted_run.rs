@@ -211,7 +211,7 @@ impl Bench<'_> {
     }
 
     pub(crate) fn text(&self, file: &str) -> Option<String> {
-        String::from_utf8(git::read_project_file(self.prepared.root(), file)?).ok()
+        git::project_text(self.prepared.root(), file)
     }
 
     pub(crate) fn tests(&self) -> &BTreeSet<String> {
@@ -456,8 +456,7 @@ fn changed_faults(loaded: &work::Loaded) -> Result<(Placed, Vec<String>), CheckE
         .collect();
     let mut all = Vec::new();
     for (file, lines) in lines {
-        let source = git::read_project_file(&loaded.root, file)
-            .and_then(|bytes| String::from_utf8(bytes).ok());
+        let source = git::project_text(&loaded.root, file);
         let found = source.map(|source| planted::faults(file, &source, &lines));
         match found {
             Some(Ok(faults)) => {

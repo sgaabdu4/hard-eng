@@ -244,7 +244,13 @@ impl Scheduler {
         Ok(result)
     }
 
-    fn acquire(&self, project: &str, job: &str, guesses: bool) -> Result<Booking<'_>, CheckError> {
+    fn acquire(
+        &self,
+        project: &str,
+        job: &str,
+        guesses: bool,
+        folder: &Path,
+    ) -> Result<Booking<'_>, CheckError> {
         let owner = Process::current().map_err(io)?;
         let id = format!("{}-{}", owner.pid, unique());
         let key = format!("{project}/{job}");
@@ -309,7 +315,7 @@ impl Scheduler {
                             groups: Vec::new(),
                             starts: BTreeMap::new(),
                             finished: false,
-                            folder: PathBuf::new(),
+                            folder: folder.to_str().map(PathBuf::from).unwrap_or_default(),
                         },
                     );
                     Ok(Some((workers, booked)))
@@ -368,7 +374,7 @@ fn killed(job: &str, workers: u64, peak: u64, ended: &Output) -> Option<String> 
         "{job}: signal 9 ended a tool, and hard-eng did not send it. It ran with {workers} worker(s){used}. Linux does this when memory runs out. Next step: free memory on this machine, then run the command again"
     );
     let said = [ended.stdout.as_slice(), ended.stderr.as_slice()].concat();
-    let said = crate::check::escaped_output(&said);
+    let said = crate::git::escaped(&said);
     let failed: Vec<&str> = said
         .lines()
         .filter_map(|line| line.strip_prefix("(fail) "))
@@ -417,22 +423,6 @@ impl Booking<'_> {
             tools: Arc::default(),
             peak: Arc::default(),
         }
-    }
-
-    fn works_in(&self, root: &Path) -> sys::Result<()> {
-        let Some(scheduler) = self.scheduler else {
-            return Ok(());
-        };
-        let folder = root.canonicalize()?;
-        if folder.to_str().is_none() {
-            return Ok(());
-        }
-        scheduler.update(|table| {
-            if let Some(lease) = table.leases.get_mut(&self.id) {
-                lease.folder = folder;
-            }
-            Ok(())
-        })
     }
 
     /// The limits count from here again, for a job that starts its tool for one package after the other.
@@ -687,9 +677,10 @@ fn run_with<T>(
         identity.extend_from_slice(unit.as_ref().as_bytes());
     }
     let project = format!("{project}/{}", tools::sha256_hex(&identity));
-    let booking = scheduler.acquire(&project, job, guesses)?;
-    booking.works_in(root).map_err(io)?;
-    booking.measure(start)
+    let folder = root.canonicalize().map_err(io)?;
+    scheduler
+        .acquire(&project, job, guesses, &folder)?
+        .measure(start)
 }
 
 /// The job of a live booking of a run in `folder` or below it. It only reads.

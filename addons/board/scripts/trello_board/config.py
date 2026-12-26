@@ -81,7 +81,6 @@ class Config:
     schedule: str = "timer"
     schedule_configured: bool = False
     base: str = ""
-    fact_commands: tuple[tuple[str, ...], ...] = ()
 
     def refuse_private(self, body: str, file_name: bool = False) -> None:
         if EMAIL.search(body):
@@ -385,7 +384,7 @@ def load_config(root: Path) -> Config:
         not isinstance(allowed, list) or not all(isinstance(n, str) for n in allowed)
     ):
         raise TrelloError("trello.json: allowed must be a list of usernames")
-    return Config(
+    config = Config(
         board=board_id(data),
         account=name_field(data, "account") if "account" in data else "",
         allowed=None
@@ -407,7 +406,6 @@ def load_config(root: Path) -> Config:
         schedule=schedule,
         schedule_configured=schedule_configured,
         base=name_field(data, "base") if "base" in data else "",
-        fact_commands=tuple(
-            tuple(row) for row in check_commands(data.get("factCommands", []))
-        ),
     )
+    check_commands(data.get("factCommands", []))
+    return config

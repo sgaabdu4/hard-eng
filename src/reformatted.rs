@@ -61,7 +61,7 @@ fn pass(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
         command.args(check::format_args("--write", part));
         let output = command.output().map_err(work::bun_error)?;
         if !output.status.success() {
-            let said = check::escaped_output(&[output.stdout, output.stderr].concat());
+            let said = git::escaped(&[output.stdout, output.stderr].concat());
             heard.extend(said.lines().map(str::to_owned));
             heard.push("The format tool cannot read each file, see above.".into());
         }
@@ -179,8 +179,7 @@ impl<'a> Reformatted<'a> {
         let mut bases = Texts::new();
         let mut heads = BTreeMap::new();
         for (file, base) in git::modified_texts(&self.root, &self.base, wanted)? {
-            let head = git::read_project_file(&self.root, &file);
-            let Some(head) = head.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+            let Some(head) = git::project_text(&self.root, &file) else {
                 continue;
             };
             // A line end of its own gives the file other line numbers than Git counts.

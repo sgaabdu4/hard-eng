@@ -88,7 +88,7 @@ fn found(
     if is_read(code, &said, findings.len()) {
         return Ok(Ok((findings, said)));
     }
-    let said = crate::check::escaped_output(said.as_bytes());
+    let said = crate::git::escaped(said.as_bytes());
     let lines: Vec<&str> = said.lines().filter(|line| !line.is_empty()).collect();
     let end = lines.get(lines.len().saturating_sub(4)..).unwrap_or(&[]);
     let code = code.map_or_else(|| "no code".to_owned(), |code| format!("code {code}"));

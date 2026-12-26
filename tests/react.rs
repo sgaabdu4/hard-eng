@@ -551,11 +551,10 @@ fn the_start_of_react_doctor_is_held_by_the_lock() -> Fine {
     let lock = hard_eng::tools::embedded_lock()?;
     let tool = lock.tools.get("react-doctor").ok_or("no entry")?;
     assert_eq!(tool.version, hard_eng::react_doctor::VERSION);
-    for artifact in tool.platforms.values() {
-        for part in &artifact.more {
-            assert!(part.url.starts_with("https://registry.npmjs.org/"));
-            assert!(Path::new(&part.into).starts_with("node_modules"));
-        }
+    let parts = tool.platforms.values().flat_map(|artifact| &artifact.more);
+    for part in tool.more.iter().chain(parts) {
+        assert!(part.url.starts_with("https://registry.npmjs.org/"));
+        assert!(Path::new(&part.into).starts_with("node_modules"));
     }
     Ok(())
 }

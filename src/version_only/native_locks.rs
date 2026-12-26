@@ -1,7 +1,8 @@
 //! The lock files of iOS and macOS that did not change with `pubspec.lock`. Only a Mac can write
 //! them, and only it knows if they had to change, so this is told and never refused.
-use super::{above, joined, split, yaml};
+use super::{above, joined, yaml};
 use crate::git::{self, TreeHasher, shell_word};
+use crate::stack::find::split;
 use crate::work::CheckError;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "The program, its rules and its tests hold no code that nothing uses, and less that is written twice. The answers for a project stay the same.",
+  "scope": "Source, rules, tool list, board add-on and the tests of what goes. No check, no limit and no protection goes.",
+  "undo": "Revert the commits of this request. No stored data and no setting outside Git changes.",
+  "criteria": [
+    { "id": "every-rule-stays", "text": "Each rule for each language is still in the program and passes its own examples, also where one file now serves two languages.",
+      "proof": { "kind": "test", "file": "src/rules/tests.rs", "test": "every_rule_in_the_folder_runs_its_examples" } },
+    { "id": "blocked-answers-stay", "text": "A saved blocked record still gets the same answer for each list of the present jobs and providers.",
+      "proof": { "kind": "test", "file": "tests/blocked.rs", "test": "every_answer_follows_the_present_lists" } },
+    { "id": "short-histories", "text": "The start commit of a regression test is still judged for each short history, also with no parent and with two parents.",
+      "proof": { "kind": "test", "file": "tests/regression.rs", "test": "every_short_history_gets_the_result_that_its_builder_knows" } },
+    { "id": "decline-needs-a-reason", "text": "A must-fix of a review is still settled only with a reason that a person can read.",
+      "proof": { "kind": "test", "file": "tests/review.rs", "test": "a_decline_settles_an_open_must_fix_only_with_a_readable_reason" } }
+  ]
+}

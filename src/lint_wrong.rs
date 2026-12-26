@@ -1,4 +1,6 @@
+use crate::code::children;
 use crate::code::{ancestors, is_function};
+use crate::design_parts::text;
 use crate::react_use::{self, Reader};
 use crate::test_calls::parsed;
 use serde_json::Value;
@@ -87,19 +89,9 @@ fn node_of<'t>(tree: &'t Tree, finding: &Value) -> Option<Node<'t>> {
     tree.root_node().named_descendant_for_byte_range(start, end)
 }
 
-fn text<'a>(node: Node<'_>, source: &'a str) -> &'a str {
-    source.get(node.byte_range()).unwrap_or_default()
-}
-
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    node.named_children(&mut node.walk())
-        .filter(|child| child.kind() != "comment")
-        .collect()
-}
-
 /// The text of a string with no escape in it.
 fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
-    let quoted = (node.kind() == "string").then(|| text(node, source))?;
+    let quoted = (node.kind() == "string").then(|| text(source, node))?;
     let inner = quoted.get(1..quoted.len().checked_sub(1)?)?;
     (!inner.contains('\\')).then_some(inner)
 }
@@ -121,7 +113,7 @@ fn bare(node: Node<'_>) -> Option<Node<'_>> {
 fn attribute<'a>(element: Node<'a>, name: &str, source: &str) -> Option<Node<'a>> {
     children(element).into_iter().find(|child| {
         let named = children(*child).first().copied();
-        child.kind() == "jsx_attribute" && named.is_some_and(|word| text(word, source) == name)
+        child.kind() == "jsx_attribute" && named.is_some_and(|word| text(source, word) == name)
     })
 }
 
@@ -177,7 +169,7 @@ fn default_of<'t, 's>(
     source: &'s str,
     names: &mut Names<'t, 's>,
 ) -> Option<Node<'t>> {
-    let word = text(name, source);
+    let word = text(source, name);
     let mut scope = name.parent();
     while let Some(node) = scope {
         let bound = names
@@ -250,7 +242,7 @@ fn declared<'t>(
         if !matches!(line.kind(), "lexical_declaration" | "variable_declaration") {
             continue;
         }
-        let is_fixed = text(line, source).starts_with("const");
+        let is_fixed = text(source, line).starts_with("const");
         places.extend(children(line).into_iter().filter_map(|one| {
             let value = one.child_by_field_name("value").filter(|_| is_fixed);
             Some((one.child_by_field_name("name")?, value))
@@ -268,7 +260,7 @@ fn binding<'t, 's>(
     let field = |field: &str| pattern.child_by_field_name(field);
     match pattern.kind() {
         "identifier" | "shorthand_property_identifier_pattern" => {
-            bound.push((text(pattern, source), value));
+            bound.push((text(source, pattern), value));
         }
         "object_assignment_pattern" | "assignment_pattern" => {
             if let Some(left) = field("left") {
@@ -348,7 +340,7 @@ fn gives_focus_to_items<'t, 's>(
             "jsx_opening_element" | "jsx_self_closing_element" => {
                 let tag = part
                     .child_by_field_name("name")
-                    .map(|name| text(name, source))
+                    .map(|name| text(source, name))
                     .unwrap_or_default();
                 let is_own = !tag.starts_with(char::is_lowercase) || tag.contains('.');
                 let says = |name: &str| {
@@ -420,7 +412,7 @@ fn can_be_items(braces: Node<'_>, source: &str) -> bool {
     values_of(braces).into_iter().any(|node| match node.kind() {
         "string" | "number" | "template_string" | "null" | "true" | "false" | "undefined"
         | "unary_expression" => false,
-        "identifier" => text(node, source) != "undefined",
+        "identifier" => text(source, node) != "undefined",
         _ => true,
     })
 }
@@ -431,10 +423,10 @@ fn puts_items(braces: Node<'_>, source: &str) -> bool {
         let called = node.child_by_field_name("function");
         let named = called.unwrap_or(node);
         let name = named.child_by_field_name("property").unwrap_or(named);
-        let name = text(name, source);
+        let name = text(source, name);
         name == "children" || called.is_some() && name.starts_with("render")
     };
-    text(braces, source).contains(".map(") || values_of(braces).into_iter().any(is_items)
+    text(source, braces).contains(".map(") || values_of(braces).into_iter().any(is_items)
 }
 
 /// Whether the braces are the text of one item: in an element with its own `onClick`, or in one that a function makes for each entry.
@@ -477,12 +469,12 @@ fn has_rel_with_the_target<'t, 's>(
     let (when, targets) = choice(target)?;
     let (same, rels) = choice(attribute(target.parent()?, "rel", source)?)?;
     let is_safe = |(target, rel): (Node<'_>, Node<'_>)| {
-        let stays = text(target, source) == "undefined"
+        let stays = text(source, target) == "undefined"
             || literal(target, source).is_some_and(|word| !word.eq_ignore_ascii_case("_blank"));
         let guards = |word: &str| matches!(word, "noopener" | "noreferrer");
         stays || literal(rel, source).is_some_and(|words| words.split(' ').any(guards))
     };
-    let is_same = text(when, source) == text(same, source);
+    let is_same = text(source, when) == text(source, same);
     Some(is_same && targets.into_iter().zip(rels).all(is_safe))
 }
 
@@ -492,7 +484,7 @@ fn is_only_for_a_workflow<'t, 's>(
     source: &'s str,
     _: &mut Names<'t, 's>,
 ) -> Option<bool> {
-    let mut places = text(node, source).split("${").skip(1).peekable();
+    let mut places = text(source, node).split("${").skip(1).peekable();
     places.peek()?;
     Some(places.all(|after| after.starts_with('{') && after.contains("}}")))
 }

@@ -140,10 +140,6 @@ fn command(args: &[String]) -> ExitCode {
         ["pipeline", "--root", dir] => crate::pipeline::command(Path::new(dir)),
         ["pipeline", "--write"] => crate::pipeline_write::command(Path::new(".")),
         ["pipeline", "--write", "--root", dir] => crate::pipeline_write::command(Path::new(dir)),
-        ["pipeline", ..] => {
-            eprintln!("usage: hard-eng {}", usage_of("pipeline"));
-            ExitCode::from(2)
-        }
         ["fold", rest @ ..] => crate::fold::command(rest),
         ["tidy", rest @ ..] => crate::tidy::command(rest),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
@@ -344,26 +340,41 @@ pub(crate) fn value_of<'a>(rest: &mut std::slice::Iter<'_, &'a str>) -> Option<&
         .filter(|value| !value.starts_with("--"))
 }
 
-fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
-    let mut root = None;
-    let mut base = None;
-    let mut records = None;
+pub(crate) fn flag_values<'a, const N: usize>(
+    words: &[&'a str],
+    command: &str,
+    names: [&str; N],
+    takes_any: fn(&str) -> bool,
+) -> Result<[Option<&'a str>; N], String> {
+    let mut found = [None; N];
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
-        let value = value_of(&mut rest)?;
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--records" if allow_records => &mut records,
-            _ => return None,
+        let value = if takes_any(flag) {
+            rest.next().copied()
+        } else {
+            value_of(&mut rest)
         };
-        if slot.replace(value.to_owned()).is_some() {
-            return None;
+        let value = value.ok_or_else(|| format!("{flag} has no value"))?;
+        let mut slots = names.iter().zip(&mut found);
+        let (_, slot) = slots
+            .find(|(name, _)| *name == flag)
+            .ok_or_else(|| format!("{flag} is not a flag of {command}"))?;
+        if slot.replace(value).is_some() {
+            return Err(format!("{flag} is given twice"));
         }
     }
+    Ok(found)
+}
+
+fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
+    let names = ["--root", "--base", "--records"];
+    let [root, base, records] = flag_values(words, "", names, |_| false).ok()?;
+    if records.is_some() && !allow_records {
+        return None;
+    }
     Some(JobArgs {
-        root: PathBuf::from(root.unwrap_or_else(|| ".".into())),
-        base: base?,
+        root: PathBuf::from(root.unwrap_or(".")),
+        base: base?.to_owned(),
         records: records.map(PathBuf::from),
     })
 }
@@ -447,7 +458,7 @@ fn run_plan(
 fn plan_jobs(root: &std::path::Path, base: &str) -> Result<serde_json::Value, work::CheckError> {
     let pairs: Vec<serde_json::Value> = jobs::at(root, base)?
         .iter()
-        .map(|item| serde_json::json!({ "workflow": item.workflow, "job": item.job }))
+        .map(|item| serde_json::json!({ "workflow": jobs::WORKFLOW, "job": item.job }))
         .collect();
     Ok(serde_json::json!({ "jobs": pairs }))
 }
@@ -595,24 +606,8 @@ fn parse_named(
     is_name: fn(&str) -> bool,
     name_form: &str,
 ) -> Result<decide::Config, String> {
-    let mut repo = None;
-    let mut pull = None;
-    let mut root = None;
-    let mut wait = None;
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let value = value_of(&mut rest).ok_or_else(|| format!("{flag} has no value"))?;
-        let slot = match *flag {
-            "--repo" => &mut repo,
-            "--pr" => &mut pull,
-            "--root" => &mut root,
-            "--wait" => &mut wait,
-            other => return Err(format!("{other} is not a flag of {command}")),
-        };
-        if slot.replace(value).is_some() {
-            return Err(format!("{flag} is given twice"));
-        }
-    }
+    let names = ["--repo", "--pr", "--root", "--wait"];
+    let [repo, pull, root, wait] = flag_values(words, command, names, |_| false)?;
     let number = |flag: &str, text: &str| {
         decimal(text).ok_or_else(|| {
             format!("{flag} is {text:?}, and only a whole number in plain decimal spelling is understood (no sign, no leading zero)")

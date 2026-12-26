@@ -1,15 +1,16 @@
 use crate::added_places::{children, language, lines};
+use crate::design_parts;
 use crate::evals_run;
 use crate::git::{self, GitError};
 use crate::model_values::{Values, is_function};
+use crate::plain::first_lines;
 use crate::rules;
 use ast_grep_language::{LanguageExt, SupportLang as Language};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::path::Path;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
-const LISTED: usize = 10;
 const QUESTIONS: &str = "Lines of this change shape a call to an AI model. Answer these for each place below, and report only an answer that is a defect:
 - Could plain code, or a decision model with fixed answers, decide this? Does code skip the call when it already knows the answer?
 - Is the input capped, also a history or a search result? Can a retry or a second run pay two times?
@@ -158,20 +159,15 @@ pub(crate) fn questions(root: &Path, top: &Path, from: &str, to: &str) -> Result
         return Ok(String::new());
     }
     let listed = evals_run::listed(root, to)?;
-    let more = places.len().saturating_sub(LISTED);
-    let shown = places.iter().take(LISTED).map(|place| {
+    let lines = places.iter().map(|place| {
         let eval = match listed.get(&place.path) {
             Some(feature) => format!("in the eval {feature}"),
             None => "no eval lists this file".to_owned(),
         };
         format!("  {}:{} ({}), {eval}\n", place.path, place.line, place.what)
     });
-    let shown: String = shown.collect();
-    let rest = match more {
-        0 => String::new(),
-        _ => format!("  and {more} more\n"),
-    };
-    Ok(format!("{QUESTIONS}\n{shown}{rest}\n"))
+    let lines: Vec<String> = lines.collect();
+    Ok(format!("{QUESTIONS}\n{}\n", first_lines(&lines, 10)))
 }
 
 /// The lines of each call to a model, and of each long text in a file with such a call, in the order of the text.
@@ -184,7 +180,6 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
         Language::Dart => &DART,
         _ => &WEB,
     };
-    let mut parser = Parser::new();
     let parts: Vec<&str> = PARTS
         .iter()
         .filter(|(host, path)| text.contains(host) && text.contains(path))
@@ -201,10 +196,8 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
                 text.contains(last)
             })
         });
-    if !is_possible || parser.set_language(&language.get_ts_language()).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
+    let parse = || design_parts::parse(text, &language.get_ts_language());
+    let Some(tree) = is_possible.then(parse).flatten() else {
         return Vec::new();
     };
     let source = Source { text };

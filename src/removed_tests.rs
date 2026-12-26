@@ -301,15 +301,6 @@ impl<'a> Judge<'a> {
         if let Some(Unjudged(why)) = outcome {
             return Ok(Told::only(Outcome::Invalid(format!("{RULE}: {why}"))));
         }
-        if self.findings.is_empty() {
-            return Ok(Told {
-                outcome: Outcome::Pass,
-                left: self.left,
-                broken: self.broken,
-                unloaded: self.unloaded,
-                unread: Vec::new(),
-            });
-        }
         let locations: Vec<Location> = self
             .findings
             .into_iter()
@@ -321,10 +312,7 @@ impl<'a> Judge<'a> {
             })
             .collect();
         Ok(Told {
-            outcome: Outcome::Findings {
-                count: locations.len(),
-                locations,
-            },
+            outcome: Outcome::of(locations),
             left: self.left,
             broken: self.broken,
             unloaded: self.unloaded,

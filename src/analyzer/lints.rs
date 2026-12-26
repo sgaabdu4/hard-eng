@@ -4,6 +4,7 @@ use super::OPTIONS;
 use super::packages::list;
 use crate::git::{self, Change};
 use crate::graph;
+use crate::graph::folder_of;
 use crate::unjudged;
 use crate::work::{CheckError, has_dot_folder, has_modules_folder};
 use std::cell::RefCell;
@@ -28,10 +29,6 @@ fn has_rule(settings: &Value) -> bool {
         Some(Value::Mapping(rules)) => rules.values().any(|on| on.as_bool() != Some(false)),
         _ => false,
     }
-}
-
-fn folder(file: &str) -> &str {
-    file.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
 impl Side<'_> {
@@ -87,7 +84,7 @@ impl Side<'_> {
                 .iter()
                 .filter_map(Value::as_str)
             {
-                match graph::local(Path::new(folder(&file)), uri) {
+                match graph::local(Path::new(folder_of(&file)), uri) {
                     Some(path) if !uri.starts_with("package:") => pending.push(path),
                     _ => {
                         found.insert(uri.to_owned());
@@ -128,7 +125,7 @@ pub(crate) fn lost_lints(
     let is_settings = |file: &&str| file.rsplit('/').next() == Some(OPTIONS) && !is_hidden(file);
     let mut found: BTreeMap<String, BTreeSet<&str>> = BTreeMap::new();
     for file in all.filter(is_settings).collect::<BTreeSet<_>>() {
-        let dir = folder(file);
+        let dir = folder_of(file);
         let has_dart = listed.iter().any(|file| {
             file.ends_with(".dart") && (dir.is_empty() || file.starts_with(&format!("{dir}/")))
         });

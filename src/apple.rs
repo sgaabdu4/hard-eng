@@ -9,6 +9,7 @@ mod report;
 mod run;
 
 use crate::git;
+use crate::graph::below;
 use crate::graph::join;
 use crate::install::pin;
 use crate::report::Location;
@@ -46,13 +47,6 @@ pub(crate) struct Place {
     /// The Swift files of the project that are no tests, from the project folder.
     pub(crate) sources: BTreeSet<String>,
     pub(crate) tests: BTreeSet<String>,
-}
-
-fn below<'a>(folder: &str, path: &'a str) -> Option<&'a str> {
-    if folder.is_empty() {
-        return Some(path);
-    }
-    path.strip_prefix(folder)?.strip_prefix('/')
 }
 
 fn is_swift(path: &str) -> bool {

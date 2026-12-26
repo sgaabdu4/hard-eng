@@ -12,6 +12,7 @@ mod upload;
 mod value;
 mod variables;
 
+use crate::covered::project_path;
 use crate::git::{self, Change};
 use crate::report::Location;
 use crate::work::has_modules_folder;
@@ -45,7 +46,7 @@ impl Project<'_> {
         if !self.files.contains(path) {
             return None;
         }
-        String::from_utf8(crate::git::read_project_file(self.root, path)?).ok()
+        crate::git::project_text(self.root, path)
     }
 
     fn has(&self, path: &str) -> bool {
@@ -173,24 +174,10 @@ fn joined(folder: &str, path: &str) -> Option<String> {
         Some(rest) => ("", rest.trim_start_matches('/')),
         None => (folder, path),
     };
-    if path.starts_with(['/', '~']) || path.contains(crate::guard::RUN_TIME) {
+    if path.starts_with('~') || path.contains(crate::guard::RUN_TIME) {
         return None;
     }
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            other => parts.push(other),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-fn parent(path: &str) -> &str {
-    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+    project_path(folder, path)
 }
 
 /// The line of a key in a YAML file, below the key `section` when one is given.

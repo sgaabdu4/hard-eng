@@ -2,6 +2,7 @@
 
 use super::{is_generated, text_of};
 use crate::git::{self, TreeHasher};
+use crate::work::base_name;
 use crate::work::{CheckError, Loaded};
 use ast_grep_core::AstGrep;
 use ast_grep_core::tree_sitter::StrDoc;
@@ -43,12 +44,8 @@ type Node<'r> = ast_grep_core::Node<'r, StrDoc<SupportLang>>;
 /// Each new app of Django gets a file of this name, often with no test in it.
 const DJANGO_TESTS: &str = "tests";
 
-fn name_of(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
 pub(crate) fn is_test_file(path: &str) -> bool {
-    let stem = name_of(path).strip_suffix(".py");
+    let stem = base_name(path).strip_suffix(".py");
     stem.is_some_and(|stem| {
         stem.starts_with("test_") || stem.ends_with("_test") || stem == DJANGO_TESTS
     })
@@ -62,7 +59,7 @@ pub(super) fn is_script(root: &Path, folder: &str, places: &[String], path: &str
         places.any(|one| rest.starts_with(one.trim_start_matches("./")) || one.contains('*'))
     };
     let can_be_script =
-        name_of(path) == "tests.py" || !places.is_empty() && !rest.is_ok_and(is_inside);
+        base_name(path) == "tests.py" || !places.is_empty() && !rest.is_ok_and(is_inside);
     can_be_script && !has_test(root, path)
 }
 
@@ -88,14 +85,14 @@ pub(super) fn has_test(root: &Path, path: &str) -> bool {
 /// The settings of a tool, as `eslint.config.js` in JavaScript.
 pub(super) fn is_settings(root: &Path, path: &str) -> bool {
     let mut folders = path.split('/').rev().skip(1);
-    let tool = TOOL_FILES.iter().find(|(name, _)| *name == name_of(path));
+    let tool = TOOL_FILES.iter().find(|(name, _)| *name == base_name(path));
     let names_tool = |words: &[&str]| {
         let text = text_of(root, path).unwrap_or_default();
         words.iter().any(|word| text.contains(word))
     };
     tool.is_some_and(|(_, words)| names_tool(words))
-        || TOOL_SETTINGS.contains(&name_of(path))
-        || name_of(path) == "conf.py" && folders.any(|one| DOCUMENTS.contains(&one))
+        || TOOL_SETTINGS.contains(&base_name(path))
+        || base_name(path) == "conf.py" && folders.any(|one| DOCUMENTS.contains(&one))
 }
 
 /// A test must reach the lines of this file.

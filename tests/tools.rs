@@ -105,6 +105,7 @@ fn case(
             Tool {
                 only: BTreeSet::new(),
                 by_name: false,
+                more: Vec::new(),
                 version: "1.0.0".into(),
                 platforms: BTreeMap::from([(PLATFORM.to_owned(), artifact)]),
             },
@@ -596,6 +597,28 @@ fn a_bare_program_file_installs_only_when_the_lock_says_that_it_is_one()
 }
 
 #[test]
+fn an_entry_for_any_platform_and_its_shared_packages_serve_each_platform()
+-> Result<(), Box<dyn Error>> {
+    let mut case = good_case("tools-any")?;
+    let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+    let artifact = tool.platforms.remove(PLATFORM).ok_or("no platform")?;
+    tool.platforms.insert("any".into(), artifact);
+    install(&case.lock, "tool", "darwin-arm64", &case.data, &case.fetch)?;
+    let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+    let (url, sha256) = ("http://downloads.example/a.tgz".into(), String::new());
+    let (root, into) = (String::new(), String::new());
+    tool.more.push(Part {
+        url,
+        sha256,
+        root,
+        into,
+    });
+    let error = install(&case.lock, "tool", "darwin-arm64", &case.data, &case.fetch).err();
+    assert!(matches!(error, Some(ToolsError::NotHttps(_))));
+    Ok(())
+}
+
+#[test]
 fn a_missing_platform_entry_is_refused_before_any_download() -> Result<(), Box<dyn Error>> {
     let case = good_case("tools-platform")?;
     let error = install(&case.lock, "tool", "darwin-arm64", &case.data, &case.fetch).err();
@@ -660,6 +683,7 @@ fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
         Tool {
             only: BTreeSet::new(),
             by_name: false,
+            more: Vec::new(),
             version: "2.0.0".into(),
             platforms: BTreeMap::from([(
                 PLATFORM.to_owned(),

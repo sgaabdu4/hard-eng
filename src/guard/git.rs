@@ -345,9 +345,7 @@ fn push(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
         }
     }
     let refs = operands.get(1..).unwrap_or_default();
-    if let Some(name) = every
-        && (force.is_some() || delete)
-    {
+    if let Some(name) = every {
         return Some(unnamed(&format!("`git push {name}`"), delete));
     }
     if refs.is_empty() {

@@ -11,6 +11,7 @@ use crate::private::PrivateFolder;
 use crate::report::Location;
 use crate::tsc::{self, STRICT_FLAGS};
 use crate::verify::is_test_file;
+use crate::work::base_name;
 use crate::work::{CheckError, has_modules_folder, io, path_args};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,10 +47,6 @@ const REACH: [&str; 7] = [
     "NPM_CONFIG_REGISTRY",
 ];
 const STRICT_OFF: &str = "strict-off";
-
-fn name_of(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
 
 fn is_functions(folder: &str) -> bool {
     folder == FUNCTIONS || folder.ends_with(&format!("/{FUNCTIONS}"))
@@ -97,8 +94,7 @@ fn runs_code(root: &Path, folder: &str) -> bool {
     let is_above = folder == "supabase" || folder.ends_with("/supabase");
     let is_workspace = || {
         CONFIGS.iter().any(|name| {
-            let bytes = git::read_project_file(root, &join(folder, name)).unwrap_or_default();
-            let text = String::from_utf8(bytes).unwrap_or_default();
+            let text = git::project_text(root, &join(folder, name)).unwrap_or_default();
             plain::object(&text).is_ok_and(|held| held.contains_key("workspace"))
         })
     };
@@ -110,7 +106,7 @@ fn runs_code(root: &Path, folder: &str) -> bool {
 
 /// The file holds settings of Deno, and Deno runs code there. Other programs use some of these names too.
 fn is_settings(root: &Path, path: &str) -> bool {
-    let name = name_of(path);
+    let name = base_name(path);
     let is_config = CONFIGS.contains(&name);
     if !(is_config || name == LOCK || name == IMPORTS)
         || has_modules_folder(path)
@@ -141,7 +137,7 @@ pub(super) fn is_input(root: &Path, path: &str) -> bool {
 
 /// The names that `deno test` takes, and those of other test tools, so that no such file is passed over.
 pub(super) fn is_test(path: &str) -> bool {
-    let (stem, _) = name_of(path).rsplit_once('.').unwrap_or_default();
+    let (stem, _) = base_name(path).rsplit_once('.').unwrap_or_default();
     stem == "test" || is_test_file(path)
 }
 
@@ -210,7 +206,7 @@ impl View<'_> {
         for top in above {
             if self.first(top, &CONFIGS).as_ref().is_some_and(is_workspace) {
                 let is_part = |path: &&String| {
-                    CONFIGS.contains(&name_of(path)) && Path::new(path).starts_with(top)
+                    CONFIGS.contains(&base_name(path)) && Path::new(path).starts_with(top)
                 };
                 return self.listed.iter().filter(is_part).cloned().collect();
             }
@@ -374,29 +370,12 @@ pub(super) fn command(program: &Path, folder: &Path) -> Command {
     command
 }
 
-fn unescaped(text: &str) -> String {
-    let mut bytes = Vec::new();
-    let mut rest = text.as_bytes();
-    while let Some((first, left)) = rest.split_first() {
-        let code = left.get(..2).and_then(|two| std::str::from_utf8(two).ok());
-        let code = code.and_then(|two| u8::from_str_radix(two, 16).ok());
-        if let (b'%', Some(code)) = (first, code) {
-            bytes.push(code);
-            rest = left.get(2..).unwrap_or_default();
-        } else {
-            bytes.push(*first);
-            rest = left;
-        }
-    }
-    String::from_utf8(bytes).unwrap_or_else(|_| text.to_owned())
-}
-
 /// `at file:///shop/a.ts:3:7`, as a path in the project and a line.
 fn place_of(root: &Path, line: &str) -> Option<(String, u32)> {
     let (_, address) = line.trim().split_once("file://")?;
     let mut parts = address.trim_end_matches(')').rsplitn(3, ':');
     let (_, line, path) = (parts.next()?, parts.next()?, parts.next()?);
-    let path = unescaped(path);
+    let path = git::name_of(path).unwrap_or_else(|| path.to_owned());
     let inside = Path::new(&path).strip_prefix(root).ok()?.to_str()?;
     Some((inside.to_owned(), line.parse().ok()?))
 }
@@ -430,7 +409,7 @@ pub(super) fn faults_of(root: &Path, said: &str) -> Vec<Location> {
 
 pub(super) fn text_of(output: &Output) -> String {
     let text = [output.stdout.as_slice(), b"\n", output.stderr.as_slice()].concat();
-    crate::check::escaped_output(&text)
+    crate::git::escaped(&text)
 }
 
 pub(super) fn wrong_lock(unit: &Unit, said: &str) -> Option<Location> {
@@ -475,7 +454,7 @@ fn copy(view: &View<'_>, units: &[Unit]) -> Result<(PrivateFolder, PathBuf, Told
         let Some(bytes) = (view.read)(&path) else {
             continue;
         };
-        if !CONFIGS.contains(&name_of(&path)) {
+        if !CONFIGS.contains(&base_name(&path)) {
             put(&root, &path, &bytes)?;
             continue;
         }

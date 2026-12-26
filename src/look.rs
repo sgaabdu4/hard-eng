@@ -152,11 +152,7 @@ impl Change {
         let again = format!(
             "hard-eng look --base {}{}",
             shell_word(Path::new(&args.base)),
-            if args.root == Path::new(".") {
-                String::new()
-            } else {
-                format!(" --root {}", shell_word(&args.root))
-            }
+            git::root_flag(&args.root)
         );
         Ok(Self {
             tree: git::tree_of(&root, &head)?,
@@ -209,7 +205,7 @@ impl Change {
             let out = crate::booking::Hashing::output(command).map_err(io)?;
             let list = folder.path().join(LIST);
             if !out.status.success() {
-                eprint!("{}", crate::check::escaped_output(&out.stderr));
+                eprint!("{}", crate::git::escaped(&out.stderr));
                 return Err(fault(format!(
                     "the screens of {app} are not ready for a look. Next step: repair what stands above, commit it, and then run {} again. {}",
                     self.again,
@@ -270,38 +266,21 @@ fn no_look_here(tree: &str) -> String {
 }
 
 fn parse(words: &[&str]) -> Option<Args> {
-    let (mut root, mut base) = (None, None);
-    let (mut reply, mut decline, mut reason) = (None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--reply" => &mut reply,
-            "--decline" => &mut decline,
-            "--reason" => &mut reason,
-            _ => return None,
-        };
-        let value = match *flag {
-            "--reason" => rest.next().copied()?,
-            _ => crate::cli::value_of(&mut rest)?,
-        };
-        if slot.replace(value.to_owned()).is_some() {
-            return None;
-        }
-    }
+    let names = ["--root", "--base", "--reply", "--decline", "--reason"];
+    let [root, base, reply, decline, reason] =
+        crate::cli::flag_values(words, "", names, |flag| flag == "--reason").ok()?;
     let act = match (reply, decline, reason) {
         (None, None, None) => Act::Show,
         (Some(file), None, None) => Act::Reply(file.into()),
         (None, Some(point), Some(reason)) => Act::Decline {
-            point: decimal(&point)?.try_into().ok()?,
-            reason,
+            point: decimal(point)?.try_into().ok()?,
+            reason: reason.to_owned(),
         },
         _ => return None,
     };
     Some(Args {
-        root: root.unwrap_or_else(|| ".".into()).into(),
-        base: base?,
+        root: root.unwrap_or(".").into(),
+        base: base?.to_owned(),
         act,
     })
 }

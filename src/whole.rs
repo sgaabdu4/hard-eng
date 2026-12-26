@@ -305,7 +305,8 @@ impl Seen {
     }
 }
 
-pub(crate) fn some(count: u64, one: &str) -> String {
+pub(crate) fn some(count: impl TryInto<u64>, one: &str) -> String {
+    let count = count.try_into().unwrap_or(u64::MAX);
     let end = if count == 1 { "" } else { "s" };
     format!("{count} {one}{end}")
 }

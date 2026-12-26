@@ -1,6 +1,6 @@
 use hard_eng::review::{
-    Changed, Decision, Decline, Entry, Fault, FileState, Finding, History, Kind, Loop, Origins,
-    Place, Point, Reply, Step, decide,
+    Answer, Changed, Decision, Decline, Entry, Fault, FileState, Finding, History, Kind, Loop,
+    Origins, Place, Point, Reply, Step, decide,
 };
 use hard_eng::tools::sha256_hex;
 use serde::Deserialize;
@@ -25,7 +25,6 @@ struct Draft {
 #[derive(Debug, Clone)]
 enum Event {
     Read(Vec<Draft>),
-    Carried,
     Declined(u32, String),
 }
 
@@ -54,7 +53,6 @@ impl Event {
                 let findings: Result<_, _> = drafts.iter().map(Draft::build).collect();
                 Entry::Read(Reply::new(findings?))
             }
-            Event::Carried => Entry::Carried,
             Event::Declined(point, reason) => {
                 Entry::Declined(Decline::new(number(*point), reason.clone())?)
             }
@@ -126,6 +124,10 @@ fn step(history: &[Event]) -> Result<Step, Fault> {
     judge(history).map(|decision| decision.step)
 }
 
+fn replied(text: &str) -> Result<Reply, Fault> {
+    Answer::from_json(text).map(|answer| answer.reply)
+}
+
 fn reply_text(findings: &str) -> String {
     format!(r#"{{"findings":[{findings}]}}"#)
 }
@@ -143,21 +145,13 @@ struct Stored<T> {
     _value: T,
 }
 
-fn stored<T: DeserializeOwned + std::fmt::Debug>(value: &str) -> String {
-    said(serde_json::from_str::<Stored<T>>(&format!(
-        r#"{{"value":{value}}}"#
-    )))
-}
-
 #[test]
-fn a_reply_reads_back_as_it_was_written() -> Result<(), Box<dyn Error>> {
+fn a_reply_reads_as_a_program_builds_it() -> Result<(), Box<dyn Error>> {
     let first = place("src/a.rs", 7);
     let others = [place("src/b.rs", 0)];
     let reply = Reply::new(vec![finding(Kind::MustFix, first, &others, "c").build()?]);
-    assert_eq!(reply.to_json()?, reply_text(FINDING));
-    assert_eq!(Reply::from_json(&reply.to_json()?)?, reply);
-    let empty = Reply::new(vec![]);
-    assert_eq!(Reply::from_json(&reply_text(""))?, empty);
+    assert_eq!(replied(&reply_text(FINDING))?, reply);
+    assert_eq!(replied(&reply_text(""))?, Reply::new(vec![]));
     Ok(())
 }
 
@@ -167,7 +161,7 @@ fn a_reader_gets_each_part_of_a_reply_and_a_decline() -> Result<(), Box<dyn Erro
         .replace(r#""point":null"#, r#""point":4"#)
         .replace(r#""trigger":"t""#, r#""trigger":"when""#)
         .replace(r#""remedy":"r""#, r#""remedy":"how""#);
-    let reply = Reply::from_json(&reply_text(&text))?;
+    let reply = replied(&reply_text(&text))?;
     let parts: Vec<_> = reply
         .findings()
         .iter()
@@ -197,12 +191,8 @@ fn a_reader_gets_each_part_of_a_reply_and_a_decline() -> Result<(), Box<dyn Erro
             ["c", "when", "how"]
         )]
     );
-    let decline: Decline = serde_json::from_str(r#"{"point":4,"reason":"why"}"#)?;
+    let decline = Decline::new(number(4), "why".into())?;
     assert_eq!((decline.point().get(), decline.reason()), (4, "why"));
-    assert_eq!(
-        Decline::from_json(r#"{"point":4,"reason":"why"}"#)?,
-        decline
-    );
     assert_eq!(
         serde_json::to_string(&decline)?,
         r#"{"point":4,"reason":"why"}"#
@@ -218,10 +208,7 @@ fn a_reply_may_leave_out_the_point_the_line_and_the_other_places() -> Result<(),
         .replace(r#""other_places":[{"file":"src/b.rs","line":null}],"#, "")
         .replace("must_fix", "worth_fixing");
     let wanted = finding(Kind::WorthFixing, place("src/a.rs", 0), &[], "c");
-    assert_eq!(
-        Reply::from_json(&reply_text(&short))?.findings(),
-        [wanted.build()?]
-    );
+    assert_eq!(replied(&reply_text(&short))?.findings(), [wanted.build()?]);
     Ok(())
 }
 
@@ -412,14 +399,14 @@ fn value_rows() -> Vec<(String, String, Option<String>)> {
 #[test]
 fn a_reply_with_a_form_fault_is_refused_by_the_one_shape_fault() {
     for text in [form_faults(), whole_text_faults(), list_faults()].concat() {
-        assert_eq!(Reply::from_json(&text), Err(Fault::BadShape), "{text}");
+        assert_eq!(replied(&text), Err(Fault::BadShape), "{text}");
     }
 }
 
 #[test]
 fn a_shape_fault_is_told_before_a_bad_value_that_comes_earlier() {
     let bad_path = FINDING.replacen("src/a.rs", "./a.rs", 1);
-    let read = |finding: &str| Reply::from_json(&reply_text(finding));
+    let read = |finding: &str| replied(&reply_text(finding));
     assert_eq!(read(&bad_path), Err(Fault::BadPath));
     let both = bad_path.replace(r#""trigger":"t","#, "");
     assert_eq!(read(&both), Err(Fault::BadShape));
@@ -431,7 +418,7 @@ fn each_text_and_each_path_of_a_reply_follows_its_rule() {
     assert_eq!(rows.len(), 28 * 3 + 44 * 2);
     let mut wrong = vec![];
     for (name, text, fault) in rows {
-        let said = said(Reply::from_json(&text));
+        let said = said(replied(&text));
         let wanted = fault.unwrap_or_else(|| "read as Reply".into());
         if !said.contains(&wanted) {
             wrong.push(format!("{name}: {said}"));
@@ -441,31 +428,7 @@ fn each_text_and_each_path_of_a_reply_follows_its_rule() {
 }
 
 #[test]
-fn a_reply_reads_the_same_through_each_door() {
-    let faults = [form_faults(), whole_text_faults(), list_faults()].concat();
-    let mut rows = 0;
-    for text in faults
-        .into_iter()
-        .chain(value_rows().into_iter().map(|(_, text, _)| text))
-    {
-        let first = if text == MORE {
-            "trailing characters at line 1 column 17".into()
-        } else {
-            said(Reply::from_json(&text))
-        };
-        assert_eq!(said(serde_json::from_str::<Reply>(&text)), first, "{text}");
-        assert_eq!(
-            said(serde_json::from_slice::<Reply>(text.as_bytes())),
-            first,
-            "{text}"
-        );
-        rows += 1;
-    }
-    assert_eq!(rows, 13 + 8 + 5 + 172);
-}
-
-#[test]
-fn a_decline_read_from_json_follows_the_rule_of_its_text() {
+fn a_decline_follows_the_rule_of_its_text() {
     for (name, value, good) in TEXTS {
         let json = format!(r#"{{"point":1,"reason":{}}}"#, serde_json::json!(value));
         let wanted = if good {
@@ -473,18 +436,22 @@ fn a_decline_read_from_json_follows_the_rule_of_its_text() {
         } else {
             Err(Fault::BadText("reason"))
         };
-        assert_eq!(Decline::from_json(&json).map(|_| ()), wanted, "{name}");
-        for said in [
-            said(serde_json::from_str::<Decline>(&json)),
-            stored::<Decline>(&json),
-        ] {
-            let wanted = if good {
-                "read as ".into()
-            } else {
-                text_fault("reason")
-            };
-            assert!(said.contains(&wanted), "{name}: {said}");
-        }
+        assert_eq!(
+            Decline::new(number(1), value.into()).map(|_| ()),
+            wanted,
+            "{name}"
+        );
+        let history = sealed(&[
+            stored_round(&[(1, 0)]),
+            format!(r#"{{"type":"declined","decline":{json}}}"#),
+        ]);
+        let said = said(serde_json::from_str::<History>(&history));
+        let wanted = if good {
+            "read as ".into()
+        } else {
+            text_fault("reason")
+        };
+        assert!(said.contains(&wanted), "{name}: {said}");
     }
 }
 
@@ -530,13 +497,16 @@ fn a_good_text_is_kept_as_it_was_given() -> Result<(), Box<dyn Error>> {
         let json = serde_json::json!(text);
         let decline = Decline::new(number(1), text.to_string())?;
         assert_eq!(decline.reason(), *text, "{name}");
-        let read: Decline = serde_json::from_str(&format!(r#"{{"point":1,"reason":{json}}}"#))?;
-        assert_eq!(read, decline, "{name}");
+        let history = recorded(&[read(&[must("a.rs", 3, "c")]), self::decline(1, text)])?;
+        let stored: History = serde_json::from_str(&serde_json::to_string(&history)?)?;
+        let reasons: Vec<&str> = stored.declines().iter().map(|one| one.1.reason()).collect();
+        assert_eq!(reasons, [*text], "{name}");
         let reply = FINDING
             .replace(r#""claim":"c""#, &format!(r#""claim":{json}"#))
             .replace(r#""trigger":"t""#, &format!(r#""trigger":{json}"#))
             .replace(r#""remedy":"r""#, &format!(r#""remedy":{json}"#));
-        let finding: Finding = serde_json::from_str(&reply)?;
+        let given = replied(&reply_text(&reply))?;
+        let finding = &given.findings()[0];
         let kept = [finding.claim(), finding.trigger(), finding.remedy()];
         assert_eq!(kept, [*text; 3], "{name}");
     }
@@ -568,77 +538,13 @@ fn a_file_name_holds_only_the_characters_of_the_closed_set() {
 }
 
 #[test]
-fn each_path_follows_its_rule_in_a_place_and_in_the_files_of_the_change() {
+fn each_path_follows_its_rule_in_a_place() {
     for (name, path, good) in PATHS {
         let wanted = || {
             if good { Ok(()) } else { Err(Fault::BadPath) }
         };
         let built = Place::new(path.into(), None).map(|_| ());
         assert_eq!(built, wanted(), "{name}");
-        for state in [FileState::Changed(Changed::default()), FileState::Left] {
-            let files = BTreeMap::from([("a.rs".into(), state.clone()), (path.into(), state)]);
-            let decision = decided(&[read(&[]), read(&[])], files).map(|_| ());
-            assert_eq!(decision, wanted(), "{name}");
-        }
-    }
-}
-
-#[test]
-fn a_bad_file_name_is_told_after_a_missing_round_and_before_a_later_state() {
-    let repair = Changed {
-        branch: lines(&[1]),
-        repair: lines(&[1]),
-    };
-    let files = BTreeMap::from([("./a.rs".into(), FileState::Changed(repair))]);
-    let bad = Err(Fault::BadPath);
-    assert_eq!(decided(&[], files.clone()), Err(Fault::NoRound));
-    assert_eq!(decided(&[read(&[])], files), bad);
-    let around = touched(&["a.rs", "b//b.rs", "c.rs"]);
-    assert_eq!(decided(&[read(&[])], around), bad);
-}
-
-#[test]
-fn no_file_of_the_first_round_has_repair_lines_or_left_the_change() {
-    let changed = || FileState::Changed(Changed::default());
-    let repaired = || {
-        FileState::Changed(Changed {
-            branch: lines(&[1]),
-            repair: lines(&[1]),
-        })
-    };
-    let refused = Err(Fault::LaterStateInFirstRound);
-    let clean = Ok(Step::Clean);
-    for (row, first, last, in_first) in [
-        ("both changed", changed(), changed(), clean.clone()),
-        (
-            "repair lines in the first file",
-            repaired(),
-            changed(),
-            refused.clone(),
-        ),
-        (
-            "repair lines in the last file",
-            changed(),
-            repaired(),
-            refused.clone(),
-        ),
-        (
-            "the first file left",
-            FileState::Left,
-            changed(),
-            refused.clone(),
-        ),
-        ("the last file left", changed(), FileState::Left, refused),
-    ] {
-        let files = BTreeMap::from([("a.rs".into(), first), ("b.rs".into(), last)]);
-        let step = |events: &[Event]| decided(events, files.clone()).map(|decision| decision.step);
-        assert_eq!(step(&[read(&[])]), in_first, "{row}");
-        assert_eq!(
-            step(&[read(&[]), Event::Carried]),
-            in_first,
-            "{row}, carried"
-        );
-        assert_eq!(step(&[read(&[]), read(&[])]), clean, "{row}, second round");
     }
 }
 
@@ -652,13 +558,8 @@ fn sentence_and_next(fault: &Fault) -> (&'static str, Option<Fault>) {
         ),
         Fault::BadPath => (PATH_FAULT, Some(Fault::BadShape)),
         Fault::BadShape => (SHAPE_FAULT, Some(Fault::NoRound)),
-        Fault::NoRound => ("no review round is recorded", Some(Fault::CarriedAfterOpen)),
-        Fault::CarriedAfterOpen => (
-            "a carried result follows a round with an open must-fix point",
-            Some(Fault::LaterStateInFirstRound),
-        ),
-        Fault::LaterStateInFirstRound => (
-            "the first round has repair lines or a file that left the change",
+        Fault::NoRound => (
+            "no review round is recorded",
             Some(Fault::UnknownPoint(point)),
         ),
         Fault::UnknownPoint(_) => (
@@ -697,21 +598,7 @@ fn each_fault_prints_one_plain_sentence_that_repeats_no_input() {
         next = after;
         rows += 1;
     }
-    assert_eq!(rows, 12);
-}
-
-#[test]
-fn a_later_state_of_the_middle_file_is_refused_in_the_first_round() {
-    let repaired = FileState::Changed(Changed {
-        branch: lines(&[1]),
-        repair: lines(&[1]),
-    });
-    for middle in [repaired, FileState::Left] {
-        let mut files = touched(&["a.rs", "c.rs"]);
-        files.insert("b.rs".into(), middle);
-        let refused = Err(Fault::LaterStateInFirstRound);
-        assert_eq!(decided(&[read(&[])], files), refused);
-    }
+    assert_eq!(rows, 10);
 }
 
 #[test]
@@ -723,41 +610,13 @@ fn a_decline_with_a_form_fault_is_refused() {
         r#"{"point":1}"#,
         r#"{"point":1,"reason":"why","claim":"c"}"#,
     ] {
-        assert_eq!(Decline::from_json(text), Err(Fault::BadShape), "{text}");
-        for said in heard_by_serde::<Decline>(text) {
+        let history = sealed(&[
+            stored_round(&[(1, 0)]),
+            format!(r#"{{"type":"declined","decline":{text}}}"#),
+        ]);
+        for said in heard_by_serde::<History>(&history) {
             assert!(said.starts_with(SHAPE_FAULT), "{text}: {said}");
         }
-    }
-}
-
-#[test]
-fn a_list_in_place_of_an_object_is_refused_at_each_door() {
-    let list = finding_list();
-    let mut wrong = vec![];
-    for (row, said) in [
-        ("a reply", said(serde_json::from_str::<Reply>("[[]]"))),
-        ("a finding", said(serde_json::from_str::<Finding>(&list))),
-        ("a place", said(serde_json::from_str::<Place>(PLACE_LIST))),
-        ("a stored reply", stored::<Reply>("[[]]")),
-        ("a stored finding", stored::<Finding>(&list)),
-        ("a stored place", stored::<Place>(PLACE_LIST)),
-        (
-            "a stored list of findings",
-            stored::<Vec<Finding>>(&format!("[{list}]")),
-        ),
-    ] {
-        if !said.contains(SHAPE_FAULT) {
-            wrong.push(format!("{row}: {said}"));
-        }
-    }
-    assert!(wrong.is_empty(), "{wrong:#?}");
-    let good = [
-        stored::<Reply>(&reply_text(FINDING)),
-        stored::<Finding>(FINDING),
-        stored::<Place>(PLACE),
-    ];
-    for said in good {
-        assert!(said.starts_with("read as Stored"), "{said}");
     }
 }
 
@@ -797,35 +656,6 @@ fn an_open_must_fix_in_the_newest_round_is_a_repair_wherever_it_is() {
 #[test]
 fn a_loop_that_no_reviewer_read_is_refused_and_not_clean() {
     assert_eq!(step(&[]), Err(Fault::NoRound));
-}
-
-#[test]
-fn a_carried_result_needs_each_must_fix_before_it_to_be_settled() {
-    let open = || read(&[must("a.rs", 3, "c")]);
-    let outside = || read(&[must("not-in-the-change.rs", 0, "c")]);
-    let worth = || read(&[finding(Kind::WorthFixing, place("a.rs", 3), &[], "w")]);
-    let settled = || decline(1, "why");
-    let carried = || Event::Carried;
-    for (row, history, wanted) in [
-        ("worth fixing", vec![worth(), carried()], Ok(Step::Clean)),
-        (
-            "declined",
-            vec![open(), settled(), carried()],
-            Ok(Step::Clean),
-        ),
-        (
-            "open outside the change",
-            vec![outside(), carried()],
-            Err(Fault::CarriedAfterOpen),
-        ),
-        (
-            "declined too late",
-            vec![open(), carried(), settled()],
-            Err(Fault::CarriedAfterOpen),
-        ),
-    ] {
-        assert_eq!(step(&history), wanted, "{row}");
-    }
 }
 
 fn lines(numbers: &[u32]) -> BTreeSet<NonZeroU32> {
@@ -873,7 +703,6 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
         ("neither", 30, BASE, BASE),
         ("no line", 0, NO_PLACE, NO_PLACE),
     ];
-    let refused = Err(Fault::LaterStateInFirstRound);
     let mut rows = 0;
     for (position, line, in_first, in_later) in positions {
         for (kind, first, later) in [
@@ -885,7 +714,6 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
             let two = [read(&[]), round];
             for (rounds, repair, expected) in [
                 (&one[..], &[][..], Ok(first)),
-                (&one[..], &[12, 20][..], refused.clone()),
                 (&two[..], &[12, 20][..], Ok(later)),
             ] {
                 rows += 1;
@@ -898,17 +726,7 @@ fn each_must_fix_gets_its_origin_from_the_line_the_round_and_nothing_else() {
             }
         }
     }
-    assert_eq!(rows, 30);
-}
-
-#[test]
-fn a_carried_result_does_not_make_the_first_round_a_later_one() {
-    let open = read(&[must("a.rs", 12, "c")]);
-    let one = [read(&[]), Event::Carried];
-    assert_eq!(origins(&one, &[12]), Err(Fault::LaterStateInFirstRound));
-    assert_eq!(origins(&one, &[]), Ok(NONE));
-    let two = [read(&[]), Event::Carried, open];
-    assert_eq!(origins(&two, &[12]), Ok(REPAIR));
+    assert_eq!(rows, 20);
 }
 
 fn approach(files: &[&str]) -> Result<Step, Fault> {
@@ -928,7 +746,6 @@ enum Sign {
     B,
     Both,
     Clean,
-    Carried,
 }
 
 fn patterns(length: usize) -> Vec<Vec<Sign>> {
@@ -936,7 +753,7 @@ fn patterns(length: usize) -> Vec<Vec<Sign>> {
         shorter
             .iter()
             .flat_map(|pattern| {
-                [Sign::A, Sign::B, Sign::Both, Sign::Clean, Sign::Carried].map(|sign| {
+                [Sign::A, Sign::B, Sign::Both, Sign::Clean].map(|sign| {
                     let mut longer = pattern.clone();
                     longer.push(sign);
                     longer
@@ -970,7 +787,6 @@ fn expected(before: Option<Sign>, newest: Sign) -> Result<Step, Fault> {
         (Some(Sign::Clean), Sign::B) => repair,
         (Some(Sign::Clean), Sign::Both) => repair,
         (Some(Sign::Clean), Sign::Clean) => clean,
-        (Some(Sign::Carried), _) | (_, Sign::Carried) => Err(Fault::NoRound),
     }
 }
 
@@ -985,7 +801,6 @@ fn events_of(pattern: &[Sign]) -> Vec<Event> {
                 Sign::B => musts(&["b.rs"], &claim),
                 Sign::Both => musts(&["b.rs", "a.rs"], &claim),
                 Sign::Clean => read(&[]),
-                Sign::Carried => Event::Carried,
             }
         })
         .collect()
@@ -993,39 +808,17 @@ fn events_of(pattern: &[Sign]) -> Vec<Event> {
 
 #[test]
 fn each_pattern_of_rounds_names_exactly_the_files_of_both_newest_rounds() {
-    let (mut rows, mut valid, mut carried_first, mut carried_after_open) = (0, 0, 0, 0);
+    let mut rows = 0;
     for pattern in (1..=4).flat_map(patterns) {
-        let rounds = events_of(&pattern);
-        let after_open = pattern.iter().enumerate().any(|(index, sign)| {
-            let before = pattern.iter().take(index).copied();
-            *sign == Sign::Carried
-                && matches!(
-                    before.rev().find(|sign| *sign != Sign::Carried),
-                    Some(Sign::A | Sign::B | Sign::Both)
-                )
-        });
-        let read_rounds: Vec<Sign> = pattern
-            .iter()
-            .copied()
-            .filter(|sign| *sign != Sign::Carried)
-            .collect();
-        let wanted = match read_rounds.as_slice() {
-            _ if pattern.first() == Some(&Sign::Carried) => Err(Fault::NoRound),
-            _ if after_open => Err(Fault::CarriedAfterOpen),
+        let wanted = match pattern.as_slice() {
             [] => Err(Fault::NoRound),
             [only] => expected(None, *only),
             [.., before, newest] => expected(Some(*before), *newest),
         };
-        match &wanted {
-            Ok(_) => valid += 1,
-            Err(Fault::NoRound) => carried_first += 1,
-            Err(_) => carried_after_open += 1,
-        }
-        assert_eq!(step(&rounds), wanted, "{pattern:?}");
+        assert_eq!(step(&events_of(&pattern)), wanted, "{pattern:?}");
         rows += 1;
     }
-    assert_eq!((valid, carried_first, carried_after_open), (408, 156, 216));
-    assert_eq!(rows, 5 + 25 + 125 + 625);
+    assert_eq!(rows, 4 + 16 + 64 + 256);
 }
 
 #[test]
@@ -1049,16 +842,6 @@ fn a_file_is_repeated_only_by_two_read_rounds_with_nothing_between() {
         (
             "a clean round between",
             vec![a("1"), read(&[]), a("3")],
-            Ok(Step::Repair),
-        ),
-        (
-            "a carried result after the first of two rounds",
-            vec![a("1"), Event::Carried, a("2")],
-            Err(Fault::CarriedAfterOpen),
-        ),
-        (
-            "a carried result after a clean round between",
-            vec![a("1"), read(&[]), Event::Carried, a("3")],
             Ok(Step::Repair),
         ),
     ] {
@@ -1264,7 +1047,7 @@ fn a_point_holds_its_whole_finding_as_the_reviewer_gave_it() -> Result<(), Box<d
     let text = FINDING
         .replace(r#""trigger":"t""#, r#""trigger":"when""#)
         .replace(r#""remedy":"r""#, r#""remedy":"how""#);
-    let reply = Reply::from_json(&reply_text(&format!("{text},{FINDING}")))?;
+    let reply = replied(&reply_text(&format!("{text},{FINDING}")))?;
     let given = reply.findings().to_vec();
     let mut history = History::default();
     history.add(Entry::Read(reply))?;
@@ -1549,18 +1332,13 @@ fn no_count_of_rounds_ends_the_loop_with_an_open_must_fix() {
 fn a_refused_entry_changes_nothing_in_the_history() -> Result<(), Box<dyn Error>> {
     let a = || must("a.rs", 3, "c");
     let mut empty = History::default();
-    for refused in [
-        Event::Carried,
-        decline(1, "why"),
-        read(&[a(), named(1, a())]),
-    ] {
+    for refused in [decline(1, "why"), read(&[a(), named(1, a())])] {
         assert!(empty.add(refused.build()?).is_err(), "{refused:?}");
         assert_eq!(empty, History::default(), "{refused:?}");
     }
     let mut history = recorded(&[read(&[a()])])?;
     let before = history.clone();
     for refused in [
-        Event::Carried,
         decline(2, "why"),
         read(&[a(), a(), named(99, a())]),
         read(&[a(), named(1, a()), named(1, a())]),
@@ -1587,7 +1365,6 @@ fn long_history() -> Vec<Event> {
         read(&[must("a.rs", 3, "1"), worth, must("b.rs", 5, "3")]),
         decline(1, "not real:\n\t\u{65e5}"),
         decline(3, "the owner chose it"),
-        Event::Carried,
         read(&[named(2, must("a.rs", 9, "2 again")), must("b.rs", 6, "4")]),
         read(&[]),
         read(&[must("c.rs", 1, "5")]),
@@ -1620,7 +1397,7 @@ fn a_stored_history_reads_back_equal_with_the_same_decision() -> Result<(), Box<
         );
         stored_forms += 1;
     }
-    assert_eq!(stored_forms, 9 + 4 + 17 + 73);
+    assert_eq!(stored_forms, 8 + 4 + 16 + 64);
     Ok(())
 }
 
@@ -1648,12 +1425,8 @@ fn the_stored_form_holds_the_number_of_each_finding() -> Result<(), Box<dyn Erro
 
 const DAMAGED: &str = "the history is damaged";
 
-/// The answer of both doors, which must be the same.
 fn read_history(form: &serde_json::Value) -> String {
-    let text = form.to_string();
-    let first = said(History::from_json(&text));
-    assert_eq!(said(serde_json::from_str::<History>(&text)), first);
-    first
+    said(serde_json::from_str::<History>(&form.to_string()))
 }
 
 #[test]
@@ -1701,13 +1474,13 @@ fn each_damage_of_a_stored_history_is_the_one_fault() -> Result<(), Box<dyn Erro
     for (path, value) in [
         ("/entries/0/findings/0/number", 2),
         ("/entries/0/findings/2/number", 4),
-        ("/entries/4/findings/0/number", 4),
-        ("/entries/4/findings/1/number", 5),
-        ("/entries/6/findings/0/number", 6),
-        ("/entries/4/findings/0/finding/point", 1),
+        ("/entries/3/findings/0/number", 4),
+        ("/entries/3/findings/1/number", 5),
+        ("/entries/5/findings/0/number", 6),
+        ("/entries/3/findings/0/finding/point", 1),
         ("/entries/1/decline/point", 2),
         ("/entries/2/decline/point", 2),
-        ("/entries/7/decline/point", 4),
+        ("/entries/6/decline/point", 4),
         ("/entries/0/findings/0/finding/place/line", 4),
     ] {
         let mut changed = good.clone();
@@ -1720,7 +1493,7 @@ fn each_damage_of_a_stored_history_is_the_one_fault() -> Result<(), Box<dyn Erro
     let mut other_digest = good.clone();
     other_digest["digest"] = "0".into();
     damages.push(("another digest".into(), other_digest));
-    assert_eq!(damages.len(), 8 + 28 + 18 + 10 + 1);
+    assert_eq!(damages.len(), 7 + 21 + 16 + 10 + 1);
     for (name, form) in damages {
         let said = read_history(&form);
         assert!(said.contains(DAMAGED), "{name}: {said}");
@@ -1754,7 +1527,6 @@ fn stored_round(findings: &[(u32, u32)]) -> String {
 fn a_faulty_stored_history_is_damaged_also_when_its_digest_matches() {
     let one = || stored_round(&[(1, 0)]);
     let clean = || stored_round(&[]);
-    let carried = || r#"{"type":"carried"}"#.to_string();
     let settled = |point: u32| {
         format!(r#"{{"type":"declined","decline":{{"point":{point},"reason":"why"}}}}"#)
     };
@@ -1763,15 +1535,9 @@ fn a_faulty_stored_history_is_damaged_also_when_its_digest_matches() {
         stored_round(&[(1, 1), (2, 0)]),
         settled(1),
         settled(2),
-        carried(),
     ];
     assert!(said(serde_json::from_str::<History>(&sealed(&good))).starts_with("read as"));
     for (row, entries) in [
-        ("a carried result first", vec![carried()]),
-        (
-            "a carried result after an open point",
-            vec![one(), carried()],
-        ),
         (
             "a finding names an unknown point",
             vec![one(), stored_round(&[(2, 2)])],
@@ -1836,16 +1602,6 @@ fn heard_by_serde<T: DeserializeOwned + std::fmt::Debug>(text: &str) -> Vec<Stri
     ]
 }
 
-/// The serde doors, and the door that gives a `Fault`.
-fn heard_at_each_door<T: DeserializeOwned + std::fmt::Debug>(
-    text: &str,
-    from_json: fn(&str) -> Result<T, Fault>,
-) -> Vec<String> {
-    let mut said = heard_by_serde::<T>(text);
-    said.push(heard(from_json(text)));
-    said
-}
-
 /// Each row puts the marker, or the marker number, in one place of a good text.
 fn marked() -> Vec<(&'static str, String)> {
     let keys = [
@@ -1858,7 +1614,6 @@ fn marked() -> Vec<(&'static str, String)> {
         r#""number":"#,
         r#""type":"read""#,
         r#""type":"declined""#,
-        r#""type":"carried""#,
     ];
     let keys = keys.map(|from| (from, format!(r#""{MARK}":1,{from}"#)));
     let values = [
@@ -1898,22 +1653,13 @@ fn marked() -> Vec<(&'static str, String)> {
 
 #[test]
 fn no_fault_repeats_a_key_a_value_or_a_number_of_its_input() {
-    let decline = r#"{"point":1,"reason":"why"}"#;
-    let settled = format!(r#"{{"type":"declined","decline":{decline}}}"#);
-    let carried = r#"{"type":"carried"}"#.to_string();
-    let history = sealed(&[stored_round(&[(1, 0)]), settled, carried]);
-    let doors: [(&str, String, Door); 5] = [
+    let settled = r#"{"type":"declined","decline":{"point":1,"reason":"why"}}"#.to_string();
+    let history = sealed(&[stored_round(&[(1, 0)]), settled]);
+    let doors: [(&str, String, Door); 2] = [
         ("reply", reply_text(FINDING), |text| {
-            heard_at_each_door(text, Reply::from_json)
+            vec![heard(replied(text))]
         }),
-        ("finding", FINDING.into(), heard_by_serde::<Finding>),
-        ("place", PLACE.into(), heard_by_serde::<Place>),
-        ("decline", decline.into(), |text| {
-            heard_at_each_door(text, Decline::from_json)
-        }),
-        ("history", history, |text| {
-            heard_at_each_door(text, History::from_json)
-        }),
+        ("history", history, heard_by_serde::<History>),
     ];
     let mut unused: BTreeSet<String> = marked().into_iter().map(|(_, to)| to).collect();
     let mut wrong = vec![];
@@ -1946,16 +1692,11 @@ fn no_fault_repeats_a_key_a_value_or_a_number_of_its_input() {
 #[test]
 fn a_refused_file_name_is_not_in_its_fault() {
     let name = format!("{MARK}:");
-    let files = BTreeMap::from([(name.clone(), FileState::Changed(Changed::default()))]);
-    for said in [
-        heard(Place::new(name, None)),
-        heard(decided(&[read(&[])], files)),
-    ] {
-        assert!(
-            said.starts_with(PATH_FAULT) && !said.contains(MARK),
-            "{said}"
-        );
-    }
+    let said = heard(Place::new(name, None));
+    assert!(
+        said.starts_with(PATH_FAULT) && !said.contains(MARK),
+        "{said}"
+    );
 }
 
 #[test]
@@ -2020,6 +1761,12 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
             SHAPE_FAULT,
         ),
         (
+            "a place as a list",
+            r#"{"file":"a.rs","line":3}"#,
+            r#"["a.rs",3]"#,
+            SHAPE_FAULT,
+        ),
+        (
             "a bad text",
             r#""claim":"c""#,
             r#""claim":".""#,
@@ -2060,7 +1807,6 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
     ] {
         let text = good.replacen(from, to, 1);
         assert_ne!(text, good, "{row}");
-        assert_eq!(said(History::from_json(&text)), fault, "{row}");
         for said in heard_by_serde::<History>(&text) {
             assert!(said.starts_with(fault), "{row}: {said}");
         }
@@ -2071,7 +1817,7 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
     let no_findings = round.replace(r#","findings":[]"#, "");
     assert_ne!(no_findings, round);
     for good in [&empty, &round] {
-        assert!(said(History::from_json(good)).starts_with("read as"));
+        assert!(said(serde_json::from_str::<History>(good)).starts_with("read as"));
     }
     for text in [
         &empty_list,
@@ -2079,7 +1825,6 @@ fn a_stored_history_with_a_form_fault_is_refused() -> Result<(), Box<dyn Error>>
         r#"{"entries":[]}"#,
         r#"{"digest":""}"#,
     ] {
-        assert_eq!(History::from_json(text), Err(Fault::BadShape), "{text}");
         for said in heard_by_serde::<History>(text) {
             assert!(said.starts_with(SHAPE_FAULT), "{text}: {said}");
         }

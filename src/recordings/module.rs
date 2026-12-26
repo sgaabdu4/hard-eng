@@ -1,8 +1,11 @@
 //! What the exported value of a settings file is, read from the text and never run.
 
 use super::value::{Field, Js, Map};
-use super::{Project, joined, parent};
-use tree_sitter::{Node, Parser, Tree};
+use super::{Project, joined};
+use crate::code::children;
+use crate::design_parts;
+use crate::graph::folder_of;
+use tree_sitter::{Node, Tree};
 
 pub(super) const DEPTH: usize = 12;
 const PLAYWRIGHT: [&str; 2] = ["@playwright/test", "playwright/test"];
@@ -23,9 +26,7 @@ pub(super) fn open<'p>(project: &'p Project<'p>, path: &str, depth: usize) -> Op
     } else {
         tree_sitter_typescript::LANGUAGE_TYPESCRIPT
     };
-    let mut parser = Parser::new();
-    parser.set_language(&grammar.into()).ok()?;
-    let tree = parser.parse(&text, None)?;
+    let tree = design_parts::parse(&text, &grammar.into())?;
     Some(Module {
         project,
         path: path.to_owned(),
@@ -33,12 +34,6 @@ pub(super) fn open<'p>(project: &'p Project<'p>, path: &str, depth: usize) -> Op
         tree,
         depth,
     })
-}
-
-pub(super) fn parts(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut cursor = node.walk();
-    let named = node.named_children(&mut cursor);
-    named.filter(|part| part.kind() != "comment").collect()
 }
 
 impl<'p> Module<'p> {
@@ -66,7 +61,7 @@ impl<'p> Module<'p> {
 
     /// The value that the file gives out under this name, or as its default.
     pub(super) fn exported(&self, name: &str) -> Option<Js> {
-        for part in parts(self.tree.root_node()) {
+        for part in children(self.tree.root_node()) {
             match part.kind() {
                 "export_statement" => {
                     if name == "default" {
@@ -75,7 +70,7 @@ impl<'p> Module<'p> {
                         }
                         // `export = x`
                         if part.child(1).is_some_and(|sign| sign.kind() == "=")
-                            && let Some(value) = parts(part).first()
+                            && let Some(value) = children(part).first()
                         {
                             return Some(self.value(*value, 0));
                         }
@@ -85,7 +80,7 @@ impl<'p> Module<'p> {
                     }
                 }
                 "expression_statement" => {
-                    let Some(assignment) = parts(part).first().copied() else {
+                    let Some(assignment) = children(part).first().copied() else {
                         continue;
                     };
                     if assignment.kind() != "assignment_expression" {
@@ -114,11 +109,11 @@ impl<'p> Module<'p> {
         if let Some(declared) = statement.child_by_field_name("declaration") {
             return self.declared_in(declared, name, 0);
         }
-        let clause = parts(statement)
+        let clause = children(statement)
             .into_iter()
             .find(|part| part.kind() == "export_clause")?;
         let source = statement.child_by_field_name("source");
-        for one in parts(clause) {
+        for one in children(clause) {
             let own = one.child_by_field_name("name")?;
             let shown = one.child_by_field_name("alias").unwrap_or(own);
             if self.of(shown) != name {
@@ -141,7 +136,7 @@ impl<'p> Module<'p> {
         ) {
             return None;
         }
-        for declarator in parts(declaration) {
+        for declarator in children(declaration) {
             let Some(target) = declarator.child_by_field_name("name") else {
                 continue;
             };
@@ -150,7 +145,7 @@ impl<'p> Module<'p> {
                 return Some(value.map_or(Js::Empty, |value| self.value(value, step + 1)));
             }
             if target.kind() == "object_pattern" {
-                for one in parts(target) {
+                for one in children(target) {
                     let (key, local) = match one.kind() {
                         "pair_pattern" => (
                             one.child_by_field_name("key")?,
@@ -170,7 +165,7 @@ impl<'p> Module<'p> {
 
     /// A name of the top of this file: a variable or an import.
     pub(super) fn named(&self, name: &str, step: usize) -> Option<Js> {
-        for part in parts(self.tree.root_node()) {
+        for part in children(self.tree.root_node()) {
             let declaration = match part.kind() {
                 "export_statement" => part.child_by_field_name("declaration"),
                 _ => Some(part),
@@ -184,19 +179,19 @@ impl<'p> Module<'p> {
             let Some(source) = part.child_by_field_name("source") else {
                 continue;
             };
-            let clauses = parts(part)
+            let clauses = children(part)
                 .into_iter()
                 .filter(|it| it.kind() == "import_clause");
-            for one in clauses.flat_map(parts) {
+            for one in clauses.flat_map(children) {
                 match one.kind() {
                     "identifier" if self.of(one) == name => {
                         return Some(self.imported(source, "default", step));
                     }
-                    "namespace_import" if parts(one).iter().any(|it| self.of(*it) == name) => {
+                    "namespace_import" if children(one).iter().any(|it| self.of(*it) == name) => {
                         return Some(self.imported(source, "*", step));
                     }
                     "named_imports" => {
-                        for specifier in parts(one) {
+                        for specifier in children(one) {
                             let own = specifier.child_by_field_name("name")?;
                             let shown = specifier.child_by_field_name("alias").unwrap_or(own);
                             if self.of(shown) == name {
@@ -245,7 +240,7 @@ impl<'p> Module<'p> {
     }
 
     fn file(&self, spec: &str) -> Option<String> {
-        let path = joined(parent(&self.path), spec)?;
+        let path = joined(folder_of(&self.path), spec)?;
         let stem = path.strip_suffix(".js").unwrap_or(&path);
         let endings = ["ts", "tsx", "js", "mts", "cts", "mjs", "cjs", "json"];
         let guesses = endings

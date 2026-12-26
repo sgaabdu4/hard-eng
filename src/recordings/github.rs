@@ -4,6 +4,7 @@ use super::need::{Gap, Uploads};
 use super::suites::{At, Suite, Walk};
 use super::upload::{self, Failed};
 use super::{Ci, Project, joined, line_of_key};
+use crate::graph::within;
 use std::collections::BTreeSet;
 use yaml_serde::Value;
 
@@ -99,14 +100,6 @@ fn checkout_folder(job: &Value) -> String {
     own.unwrap_or_default()
 }
 
-fn below<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
-    if folder.is_empty() {
-        return Some(path);
-    }
-    let rest = path.strip_prefix(folder)?;
-    rest.strip_prefix('/').or(rest.is_empty().then_some(rest))
-}
-
 struct Steps<'a> {
     project: &'a Project<'a>,
     checkout: String,
@@ -151,7 +144,7 @@ impl Steps<'_> {
             return None;
         }
         let folder = joined("", used)?;
-        let folder = below(&folder, &self.checkout)?;
+        let folder = within(&self.checkout, &folder)?;
         let (path, text) = ["action.yml", "action.yaml"].iter().find_map(|name| {
             let path = joined(folder, name)?;
             let text = self.project.text(&path)?;
@@ -270,7 +263,7 @@ fn judge_job(project: &Project<'_>, ci: &mut Ci, job: &Job<'_>) {
         let folder = match folder {
             Some(folder) if folder.contains("${{") => None,
             Some(folder) => joined("", &folder)
-                .and_then(|folder| below(&folder, &steps.checkout).map(str::to_owned)),
+                .and_then(|folder| within(&steps.checkout, &folder).map(str::to_owned)),
             None => Some(String::new()),
         };
         let at_step = At {

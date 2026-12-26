@@ -1,11 +1,12 @@
 //! Whether the resolved packages are still those that the manifests name.
 
-use super::{OVERRIDES, PUBSPEC, Scope, name, read_manifest};
+use super::{OVERRIDES, PUBSPEC, Scope, read_manifest};
 use crate::analyzer::{self, Sdk};
 use crate::git::Change;
 use crate::graph;
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
+use crate::work::base_name;
 use crate::work::{self, CheckError, io};
 use std::collections::BTreeSet;
 use std::fs;
@@ -20,7 +21,7 @@ pub(crate) const PUB_VARIABLES: [&str; 2] = ["PUB_CACHE", "PUB_HOSTED_URL"];
 pub(super) fn manifests(changes: &[Change]) -> BTreeSet<String> {
     let paths = changes.iter().map(|change| &change.path);
     paths
-        .filter(|path| MANIFESTS.contains(&name(path)))
+        .filter(|path| MANIFESTS.contains(&base_name(path)))
         .cloned()
         .collect()
 }
@@ -53,7 +54,7 @@ fn refusal(sdk: &Sdk, dir: &Path) -> Result<Option<String>, CheckError> {
 
 /// The start of what pub says.
 pub(crate) fn first_lines(stderr: &[u8]) -> String {
-    let said = crate::check::escaped_output(stderr);
+    let said = crate::git::escaped(stderr);
     let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
     let why = lines.take(HEAD).collect::<Vec<_>>().join(" ");
     if why.is_empty() {

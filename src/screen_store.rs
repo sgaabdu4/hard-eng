@@ -1,17 +1,14 @@
 use crate::forms::is_digest;
-use crate::screen::CaptureFacts;
 use crate::screen_flow::HOLD_SCRIPT;
 use crate::screen_layout::BOXES_SCRIPT;
 use crate::screen_page::{
     AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT, START_SCRIPT,
-    Shared, is_way,
+    is_way,
 };
 use crate::screen_state::{SignIn, Step};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{KEPT_ENV, TOOL_ENV};
-use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
 
 const FORMAT: &str = "hard-eng-screen 7";
 
@@ -110,19 +107,6 @@ pub struct Shown<'a> {
     pub ends: &'a [u32],
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Record {
-    format: String,
-    look: String,
-    shared: BTreeSet<Shared>,
-    dead_look: Option<String>,
-    ways: BTreeMap<String, String>,
-    shapes: BTreeMap<String, String>,
-    may_ask_again: bool,
-    facts: CaptureFacts,
-}
-
 fn told(line: &mut impl FnMut(&[&str]), step: &Step) {
     let words = step.key_words();
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -191,40 +175,21 @@ impl KeptApp<'_> {
         let Lookup::Report(bytes) = self.store.lookup(&self.key(shown, is_proved)) else {
             return None;
         };
-        let record: Record = serde_json::from_slice(&bytes).ok()?;
-        let facts = record.facts;
-        let is_asked = record.format == FORMAT
-            && is_digest(&record.look)
-            && record.dead_look.as_deref().is_none_or(is_digest)
-            && record.ways.values().all(|way| is_way(way))
-            && record.shapes.keys().all(|way| is_way(way))
+        let capture: Capture = serde_json::from_slice(&bytes).ok()?;
+        let facts = &capture.facts;
+        let is_asked = is_digest(&capture.look)
+            && capture.dead_look.as_deref().is_none_or(is_digest)
+            && capture.ways.values().all(|way| is_way(way))
+            && capture.shapes.keys().all(|way| is_way(way))
             && facts.route == shown.route
             && facts.state.as_deref() == shown.state.map(|(name, _)| name)
             && facts.width == shown.width;
-        is_asked.then_some(Capture {
-            facts,
-            look: record.look,
-            shared: record.shared,
-            dead_look: record.dead_look,
-            ways: record.ways,
-            shapes: record.shapes,
-            may_ask_again: record.may_ask_again,
-        })
+        is_asked.then_some(capture)
     }
 
     /// A capture that cannot be stored is taken again by the next run.
     pub(crate) fn save(&self, shown: &Shown<'_>, is_proved: bool, capture: &Capture) {
-        let record = Record {
-            format: FORMAT.into(),
-            look: capture.look.clone(),
-            shared: capture.shared.clone(),
-            dead_look: capture.dead_look.clone(),
-            ways: capture.ways.clone(),
-            shapes: capture.shapes.clone(),
-            may_ask_again: capture.may_ask_again,
-            facts: capture.facts.clone(),
-        };
-        if let Ok(bytes) = serde_json::to_vec(&record) {
+        if let Ok(bytes) = serde_json::to_vec(capture) {
             let _ = self.store.save_report(&self.key(shown, is_proved), &bytes);
         }
     }

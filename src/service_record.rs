@@ -1,17 +1,17 @@
+use crate::approval::now;
+use crate::blocked_write::shelf;
 use crate::git;
 use crate::graph;
 use crate::store::Store;
-use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::tools::sha256_hex;
 use crate::work::{CheckError, io};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 const FORMAT: u32 = 1;
-const LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +41,7 @@ pub(crate) struct Record {
     pub(crate) commit: String,
     /// Milliseconds since 1970.
     pub(crate) at: u64,
+    /// Written as none: the released 0.1.0 writes it, and a record with an unknown field is unreadable.
     lock: Option<String>,
     pub(crate) inputs: Inputs,
     /// Each file that Git ignores and that the script imports by a relative path, with its digest.
@@ -62,13 +63,6 @@ pub(crate) struct Place {
     key: Key,
 }
 
-pub(crate) fn now() -> u64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH);
-    since.map_or(0, |since| {
-        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-    })
-}
-
 impl Place {
     pub(crate) fn of(root: &Path, file: &str, row: &Value) -> Result<Place, CheckError> {
         let key = Key {
@@ -76,13 +70,8 @@ impl Place {
             file: format!("{}{file}", git::prefix(root)?),
             row: sha256_hex(row.to_string().as_bytes()),
         };
-        let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
-        let common = git::common_dir(root)?;
-        let name = serde_json::to_vec(&key).map_err(|error| CheckError(error.to_string()))?;
-        let path = data
-            .join("services")
-            .join(sha256_hex(common.as_os_str().as_encoded_bytes()))
-            .join(format!("{}.json", sha256_hex(&name)));
+        let name = serde_json::to_string(&key).map_err(|error| CheckError(error.to_string()))?;
+        let path = shelf::place(root, "services", &name).map_err(CheckError)?;
         Ok(Place { path, key })
     }
 
@@ -100,21 +89,17 @@ impl Place {
 
     pub(crate) fn write(
         self,
-        root: &Path,
         commit: &str,
         inputs: Inputs,
         beside: BTreeMap<String, String>,
         calls: Vec<String>,
         failure: Option<String>,
     ) -> Result<(), CheckError> {
-        let lock = LOCKS
-            .iter()
-            .find_map(|name| git::read_project_file(root, name));
         let record = Record {
             key: self.key,
             commit: commit.to_owned(),
             at: now(),
-            lock: lock.map(|bytes| sha256_hex(&bytes)),
+            lock: None,
             inputs,
             beside,
             calls,

@@ -24,7 +24,6 @@ type Unread<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
 
 pub(crate) struct Disk {
     pub(super) digest: String,
-    pub(super) files: usize,
     pub(super) changed: Option<String>,
     prefix: String,
     verdicts: Verdicts,
@@ -493,11 +492,9 @@ impl Disk {
     }
 
     fn of(index: Index, changed: Option<String>, started: std::time::Instant) -> Self {
-        let files = index.entries.iter().filter(|e| e.stat.is_some()).count();
         work::stat(&format!("disk walk: {} us", started.elapsed().as_micros()));
         Self {
             digest: index.digest,
-            files,
             changed,
             prefix: String::new(),
             verdicts: Verdicts::new(),
@@ -1072,10 +1069,7 @@ mod tests {
         let mut moved = entry(Some(Stat::read(&file).map_err(|error| error.0)?));
         fs::write(&file, "longer")?;
         let tool = crate::work::Tool::from(root.join("absent"));
-        let expected = [jobs::FORMAT, jobs::TEST].map(|job| jobs::Expected {
-            workflow: jobs::WORKFLOW.into(),
-            job: job.into(),
-        });
+        let expected = [jobs::FORMAT, jobs::TEST].map(|job| jobs::Expected { job: job.into() });
         let failed = std::collections::BTreeSet::from([jobs::FORMAT]);
         for (cause, words, repair) in [
             (

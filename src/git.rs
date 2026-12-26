@@ -40,15 +40,9 @@ fn locate_git() -> Option<PathBuf> {
         })
 }
 
-#[cfg(unix)]
 fn is_executable(metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;
     metadata.permissions().mode() & 0o111 != 0
-}
-
-#[cfg(not(unix))]
-fn is_executable(_metadata: &fs::Metadata) -> bool {
-    true
 }
 
 fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
@@ -599,12 +593,29 @@ pub(crate) fn ignored_files(root: &Path) -> Result<Vec<String>, GitError> {
 
 /// The object of each file that `rev` holds under `root`, from one start of Git.
 pub(crate) fn blob_ids(root: &Path, rev: &str) -> Result<BTreeMap<String, String>, GitError> {
-    split_nul(&git(root, &["ls-tree", "-r", "-z", rev, "--"], None)?)?
-        .iter()
-        .filter_map(|record| {
-            let (meta, path) = record.split_once('\t')?;
-            let (_, id) = meta.split_once(" blob ")?;
-            Some(Ok((path.to_owned(), id.to_owned())))
+    let files = tree_records(root, &[rev, "--"])?.into_iter();
+    Ok(files
+        .filter(|(mode, ..)| mode != GITLINK)
+        .map(|(_, id, path)| (path, id))
+        .collect())
+}
+
+/// The mode, the object and the path of each record that `ls-tree` lists under all folders.
+fn tree_records(root: &Path, more: &[&str]) -> Result<Vec<(String, String, String)>, GitError> {
+    let listing = git(root, &[&["ls-tree", "-r", "-z"], more].concat(), None)?;
+    split_nul(&listing)?
+        .into_iter()
+        .map(|record| {
+            let read = record.split_once('\t').and_then(|(meta, path)| {
+                let mut words = meta.split(' ');
+                let (mode, id) = (words.next()?, words.next_back()?);
+                Some((mode.to_owned(), id.to_owned(), path.to_owned()))
+            });
+            read.ok_or_else(|| {
+                GitError(format!(
+                    "git ls-tree printed a record that cannot be read: {record}"
+                ))
+            })
         })
         .collect()
 }
@@ -619,24 +630,27 @@ pub(crate) fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError>
     let mut rest = told.as_slice();
     ids.iter()
         .map(|id| {
-            next_blob(&mut rest, id)
+            next_object(&mut rest, id, "blob")
+                .map(<[u8]>::to_owned)
                 .ok_or_else(|| GitError(format!("git cat-file gave no blob for {id}")))
         })
         .collect()
 }
 
-fn next_blob(rest: &mut &[u8], id: &str) -> Option<Vec<u8>> {
+pub(crate) fn next_object<'a>(rest: &mut &'a [u8], id: &str, kind: &str) -> Option<&'a [u8]> {
     let end = rest.iter().position(|byte| *byte == b'\n')?;
     let (head, body) = rest.split_at_checked(end)?;
     let size = std::str::from_utf8(head)
         .ok()?
         .strip_prefix(id)?
-        .strip_prefix(" blob ")?
+        .strip_prefix(' ')?
+        .strip_prefix(kind)?
+        .strip_prefix(' ')?
         .parse()
         .ok()?;
-    let (blob, after) = body.strip_prefix(b"\n")?.split_at_checked(size)?;
+    let (object, after) = body.strip_prefix(b"\n")?.split_at_checked(size)?;
     *rest = after.strip_prefix(b"\n")?;
-    Some(blob.to_owned())
+    Some(object)
 }
 
 pub(crate) fn escaped(bytes: &[u8]) -> String {
@@ -671,6 +685,18 @@ pub fn shell_word(path: &Path) -> String {
         format!("$'{}'", bytes.escape_ascii())
     } else {
         format!("'{}'", text.replace('\'', "'\\''"))
+    }
+}
+
+pub(crate) fn short(id: &str) -> &str {
+    id.get(..12).unwrap_or(id)
+}
+
+pub(crate) fn root_flag(root: &Path) -> String {
+    if root == Path::new(".") {
+        String::new()
+    } else {
+        format!(" --root {}", shell_word(root))
     }
 }
 
@@ -1041,13 +1067,6 @@ pub enum Hidden {
     SkipWorktree,
 }
 
-pub fn hidden_files(root: &Path) -> Result<Vec<(Hidden, String)>, GitError> {
-    let hidden = hidden_names(root)?.into_iter();
-    Ok(hidden
-        .map(|(kind, name)| (kind, utf8_or_plain(&name)))
-        .collect())
-}
-
 fn utf8_or_plain(name: &[u8]) -> String {
     std::str::from_utf8(name).map_or_else(|_| plain_path(name), str::to_owned)
 }
@@ -1058,7 +1077,7 @@ fn hidden_names(root: &Path) -> Result<Vec<(Hidden, Vec<u8>)>, GitError> {
 }
 
 /// Each name with the letter that Git gives for it.
-fn tagged(out: &[u8]) -> Result<Vec<(u8, &[u8])>, GitError> {
+pub(crate) fn tagged(out: &[u8]) -> Result<Vec<(u8, &[u8])>, GitError> {
     out.split(|byte| *byte == 0)
         .filter(|part| !part.is_empty())
         .map(|record| match record {
@@ -1149,6 +1168,10 @@ pub fn read_project_file(root: &Path, relative: &str) -> Option<Vec<u8>> {
     }
 }
 
+pub(crate) fn project_text(root: &Path, relative: &str) -> Option<String> {
+    String::from_utf8(read_project_file(root, relative)?).ok()
+}
+
 pub fn tree_paths(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     let under = if under.is_empty() { "." } else { under };
     let out = git(
@@ -1171,25 +1194,8 @@ fn present(root: &Path, paths: impl Iterator<Item = String>) -> Vec<String> {
 
 /// The files of the project, tracked or new, that hold one of these texts.
 pub(crate) fn paths_with(root: &Path, texts: &[&str]) -> Result<Vec<String>, GitError> {
-    let mut args = vec![
-        "grep",
-        "--untracked",
-        "-l",
-        "-z",
-        "--no-color",
-        "--no-full-name",
-        "--fixed-strings",
-    ];
-    args.extend(texts.iter().flat_map(|text| ["-e", text]));
-    args.extend(["--", "."]);
-    let output = git_output(root, &args, None)?;
-    if output.status.code() == Some(1) && output.stdout.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(present(
-        root,
-        split_nul(&succeeded(&args, output)?)?.into_iter(),
-    ))
+    let found = files_now_holding(root, texts, &["."])?;
+    Ok(present(root, found.into_iter()))
 }
 
 /// The files that Git leaves out by a rule and whose name fits `pattern`.
@@ -1246,12 +1252,11 @@ pub(crate) fn links_and_submodules_at(
     root: &Path,
     rev: &str,
 ) -> Result<(Vec<String>, Vec<String>), GitError> {
-    let listing = git(root, &["ls-tree", "-r", "-z", rev], None)?;
     let (mut links, mut submodules) = (Vec::new(), Vec::new());
-    for record in split_nul(&listing)? {
-        match record.split_once('\t') {
-            Some((meta, path)) if meta.starts_with(SYMLINK) => links.push(path.to_owned()),
-            Some((meta, path)) if meta.starts_with(GITLINK) => submodules.push(path.to_owned()),
+    for (mode, _, path) in tree_records(root, &[rev])? {
+        match mode.as_str() {
+            SYMLINK => links.push(path),
+            GITLINK => submodules.push(path),
             _ => {}
         }
     }
@@ -1260,36 +1265,18 @@ pub(crate) fn links_and_submodules_at(
 
 /// The links of a commit from the top of the repository, each with its target as it is written.
 pub(crate) fn link_targets(top: &Path, rev: &str) -> Result<Vec<(String, Vec<u8>)>, GitError> {
-    let listing = split_nul(&git(top, &["ls-tree", "-r", "-z", rev], None)?)?;
-    let links: Vec<(&str, &str)> = listing
-        .iter()
-        .filter_map(|record| {
-            let (meta, path) = record.split_once('\t')?;
-            Some((meta.strip_prefix("120000 blob ")?, path))
-        })
-        .collect();
-    let ids: Vec<&str> = links.iter().map(|(id, _)| *id).collect();
+    let mut links = tree_records(top, &[rev])?;
+    links.retain(|(mode, ..)| mode == SYMLINK);
+    let ids: Vec<&str> = links.iter().map(|(_, id, _)| id.as_str()).collect();
     let targets = blobs(top, &ids)?;
-    let names = links.into_iter().map(|(_, path)| path.to_owned());
+    let names = links.into_iter().map(|(.., path)| path);
     Ok(names.zip(targets).collect())
 }
 
 /// By path, the object of each file at a commit.
 pub(crate) fn objects_at(root: &Path, rev: &str) -> Result<BTreeMap<String, String>, GitError> {
-    let out = git(root, &["ls-tree", "-r", "-z", "--full-tree", rev], None)?;
-    split_nul(&out)?
-        .into_iter()
-        .map(|record| {
-            let read = record.split_once('\t').and_then(|(meta, path)| {
-                Some((path.to_owned(), meta.rsplit(' ').next()?.to_owned()))
-            });
-            read.ok_or_else(|| {
-                GitError(format!(
-                    "git ls-tree printed a record that cannot be read: {record}"
-                ))
-            })
-        })
-        .collect()
+    let records = tree_records(root, &["--full-tree", rev])?.into_iter();
+    Ok(records.map(|(_, id, path)| (path, id)).collect())
 }
 
 pub(crate) fn file_at(root: &Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
@@ -1308,37 +1295,23 @@ pub(crate) fn texts_at(
     if folders.is_empty() {
         return Ok(Vec::new());
     }
-    let mut args = vec!["ls-tree", "-r", "-z", rev, "--"];
+    let mut args = vec![rev, "--"];
     args.extend(folders.iter().map(String::as_str));
-    let listing = git(root, &args, None)?;
-    let mut files = Vec::new();
-    for record in split_nul(&listing)? {
-        if let Some((meta, path)) = record.split_once('\t')
-            && meta.starts_with("100")
-            && let Some(id) = meta.rsplit(' ').next()
-        {
-            files.push((id.to_owned(), path.to_owned()));
-        }
-    }
-    let ids: Vec<&str> = files.iter().map(|(id, _)| id.as_str()).collect();
+    let mut files = tree_records(root, &args)?;
+    files.retain(|(mode, ..)| mode.starts_with("100"));
+    let ids: Vec<&str> = files.iter().map(|(_, id, _)| id.as_str()).collect();
     let texts = blobs(root, &ids)?;
-    Ok(files.into_iter().map(|(_, path)| path).zip(texts).collect())
+    Ok(files
+        .into_iter()
+        .map(|(.., path)| path)
+        .zip(texts)
+        .collect())
 }
 
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
-    let listing = git(root, &["ls-tree", "-r", "-z", base, "--"], None)?;
     let mut paths = Vec::new();
     let mut manifests = Vec::new();
-    for record in split_nul(&listing)? {
-        let read = record.split_once('\t').and_then(|(meta, path)| {
-            let id = meta.rsplit(' ').next()?;
-            Some((id.to_owned(), path.to_owned()))
-        });
-        let Some((id, path)) = read else {
-            return Err(GitError(format!(
-                "git ls-tree printed a record that cannot be read: {record}"
-            )));
-        };
+    for (_, id, path) in tree_records(root, &[base, "--"])? {
         if path.rsplit('/').next() == Some("package.json") {
             manifests.push((id, path.clone()));
         }
@@ -1365,24 +1338,6 @@ pub struct AddedLine {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
     pub lines: Vec<AddedLine>,
-    pub unknown: Vec<String>,
-}
-
-pub enum Mode<'a> {
-    ChangedLines(&'a str),
-    WholeFile,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct Selected {
-    pub path: String,
-    pub source: Vec<u8>,
-    pub ranges: Vec<std::ops::RangeInclusive<u32>>,
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Selection {
-    pub files: Vec<Selected>,
     pub unknown: Vec<String>,
 }
 
@@ -1461,18 +1416,16 @@ pub(crate) fn is_clean_for_the_person(
 ) -> Result<bool, GitError> {
     // The systems write these for their folder views.
     const OF_THE_SYSTEM: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
-    let listing = git(root, &["ls-tree", "-r", "-z", "--full-tree", held], None)?;
-    let records = split_nul(&listing)?;
-    let entries: BTreeMap<&str, &str> = records
+    let records = tree_records(root, &["--full-tree", held])?;
+    let modes: BTreeMap<&str, &str> = records
         .iter()
-        .filter_map(|record| record.split_once('\t'))
-        .map(|(entry, path)| (path, entry))
+        .map(|(mode, _, path)| (path.as_str(), mode.as_str()))
         .collect();
     let is_file = |path: &String| {
         let name = path.rsplit('/').next().unwrap_or(path);
-        let entry = entries.get(path.as_str());
-        entry.map_or(OF_THE_SYSTEM.contains(&name), |entry| {
-            entry.starts_with("100")
+        let mode = modes.get(path.as_str());
+        mode.map_or(OF_THE_SYSTEM.contains(&name), |mode| {
+            mode.starts_with("100")
         })
     };
     if !differ.iter().all(is_file) {
@@ -1562,17 +1515,11 @@ pub(crate) fn reads_modes(root: &Path) -> Result<bool, GitError> {
 }
 
 pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
-    let args = ["check-ignore", "--quiet", "--", path_text(path)?];
-    let output = git_output(root, &args, None)?;
-    if output.status.code() == Some(1) {
-        return Ok(false);
-    }
-    succeeded(&args, output).map(|_| true)
+    check_ignore(root, &[], path_text(path)?)
 }
 
-/// Whether an ignore pattern fits a path, also one that Git still tracks.
-pub(crate) fn has_ignore_pattern(root: &Path, path: &str) -> Result<bool, GitError> {
-    let args = ["check-ignore", "--quiet", "--no-index", "--", path];
+pub(crate) fn check_ignore(root: &Path, more: &[&str], path: &str) -> Result<bool, GitError> {
+    let args = [&["check-ignore", "--quiet"], more, &["--", path]].concat();
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) {
         return Ok(false);
@@ -1619,119 +1566,6 @@ pub(crate) fn marked(
         }
     }
     Ok(found)
-}
-
-fn exact_conversion(root: &Path, path: &str) -> Result<bool, GitError> {
-    let data = git(root, &["check-attr", "-z", "--all", "--", path], None)?;
-    let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
-    for row in values.chunks(3) {
-        let [_, key, value] = row else {
-            return Err(GitError("git check-attr returned a partial record".into()));
-        };
-        let exact = match *key {
-            "text" => matches!(*value, "set" | "unset" | "auto"),
-            "eol" => matches!(*value, "lf" | "crlf"),
-            _ => false,
-        };
-        if !exact {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-impl Selection {
-    fn push(
-        &mut self,
-        root: &Path,
-        tree: &str,
-        path: String,
-        source: Source,
-    ) -> Result<(), GitError> {
-        let (before, current) = match source {
-            Source::Changed(before, current) => (before, current),
-            Source::All(current) => (String::new(), current),
-            Source::Unknown => {
-                self.unknown.push(path);
-                return Ok(());
-            }
-        };
-        if before.contains('\0') || current.contains('\0') {
-            self.unknown.push(path);
-            return Ok(());
-        }
-        let mut ranges: Vec<std::ops::RangeInclusive<u32>> = Vec::new();
-        if before.is_empty() || !exact_conversion(root, &path)? {
-            let count = u32::try_from(current.lines().count()).unwrap_or(u32::MAX);
-            if count > 0 {
-                ranges.push(1..=count);
-            }
-        } else {
-            let cleaned;
-            let head = if current.contains("\r\n") {
-                let blob = git(
-                    root,
-                    &["cat-file", "blob", &format!("{tree}:./{path}")],
-                    None,
-                )?;
-                cleaned = current.replace("\r\n", "\n");
-                if blob == cleaned.as_bytes() {
-                    &cleaned
-                } else {
-                    &current
-                }
-            } else {
-                &current
-            };
-            for (number, _) in inserted(&before, head) {
-                if let Some(last) = ranges.last_mut()
-                    && last.end().checked_add(1) == Some(number)
-                {
-                    *last = *last.start()..=number;
-                } else {
-                    ranges.push(number..=number);
-                }
-            }
-        }
-        self.files.push(Selected {
-            path,
-            source: current.into_bytes(),
-            ranges,
-        });
-        Ok(())
-    }
-}
-
-pub fn select(root: &Path, mode: Mode<'_>) -> Result<Selection, GitError> {
-    let hasher = TreeHasher::new(root);
-    let tree = hasher.hash()?;
-    let mut selected = Selection::default();
-    match mode {
-        Mode::ChangedLines(base) => {
-            let base = resolve(root, base)?;
-            changed_sources(
-                root,
-                &base,
-                None,
-                |_| true,
-                |path, source| selected.push(root, &tree, path, source),
-            )?;
-        }
-        Mode::WholeFile => {
-            for path in files_at(root, &tree, ".")? {
-                let source = read_text(root, &path)?.map_or(Source::Unknown, Source::All);
-                selected.push(root, &tree, path, source)?;
-            }
-        }
-    }
-    if hasher.hash()? != tree {
-        return Err(GitError(
-            "the snapshot changed while selecting source files".to_owned(),
-        ));
-    }
-    selected.files.sort_by(|a, b| a.path.cmp(&b.path));
-    selected.unknown.sort();
-    Ok(selected)
 }
 
 enum Source {
@@ -2073,10 +1907,7 @@ pub(crate) fn moved_texts(
     let nows: Vec<(&str, String)> = wanted
         .iter()
         .filter(is_new)
-        .filter_map(|file| {
-            let bytes = read_project_file(root, file)?;
-            Some((*file, String::from_utf8(bytes).ok()?))
-        })
+        .filter_map(|file| Some((*file, project_text(root, file)?)))
         .collect();
     let mut by_text: BTreeMap<(Option<String>, &str), Vec<&String>> = BTreeMap::new();
     for (path, text) in olds.iter().rev() {
@@ -2297,8 +2128,6 @@ fn read_text(root: &Path, path: &str) -> Result<Option<String>, GitError> {
 pub struct TreeHasher {
     root: PathBuf,
     index: PathBuf,
-    /// The index file of the repository. Its place does not change during a run.
-    real: OnceLock<PathBuf>,
 }
 
 #[test]
@@ -2337,7 +2166,6 @@ fn guard_test_repo() -> Result<(crate::work::TempFolder, TreeHasher), Box<dyn st
     let hasher = TreeHasher {
         root,
         index: folder.path().join("index"),
-        real: OnceLock::new(),
     };
     Ok((folder, hasher))
 }
@@ -2590,7 +2418,6 @@ impl TreeHasher {
         TreeHasher {
             root: root.to_owned(),
             index: index_path(),
-            real: OnceLock::new(),
         }
     }
 
@@ -2613,26 +2440,17 @@ impl TreeHasher {
         })
     }
 
-    fn real_index(&self) -> Result<&Path, GitError> {
-        if let Some(found) = self.real.get() {
-            return Ok(found);
-        }
-        let named = git(&self.root, &["rev-parse", "--git-path", "index"], None)?;
-        let found = self.root.join(utf8(&named)?.trim());
-        Ok(self.real.get_or_init(|| found))
-    }
-
     fn write_tree(
         &self,
         top: &Path,
         create: impl FnMut(&Path) -> std::io::Result<fs::File>,
     ) -> Result<String, GitError> {
-        let real = self.real_index()?;
+        let real = accepted(&trusted_git(&self.root)?, &self.root)?.index;
         let _hash = Hashing::begin().map_err(|e| GitError(format!("signal setup: {e}")))?;
         let copy = IndexCopy::acquire(self.index.clone(), create)?;
         let path = &copy.path;
-        match fs::copy(real, path) {
-            Ok(_) => keep_index_time(real, path)
+        match fs::copy(&real, path) {
+            Ok(_) => keep_index_time(&real, path)
                 .map_err(|error| GitError(format!("the index time cannot be kept: {error}")))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let _ = fs::remove_file(path);
@@ -2897,10 +2715,6 @@ pub(crate) fn has_remote(root: &Path, remote: &str) -> Result<bool, GitError> {
     Ok(utf8(&names)?.lines().any(|name| name == remote))
 }
 
-pub(crate) fn has_origin(root: &Path) -> Result<bool, GitError> {
-    has_remote(root, "origin")
-}
-
 /// Whether a branch of the remote is known here.
 pub(crate) fn has_remote_branches(root: &Path, remote: &str) -> Result<bool, GitError> {
     let under = format!("refs/remotes/{remote}/");
@@ -3114,9 +2928,7 @@ pub(crate) struct ChangedText {
 
 impl ChangedText {
     pub(crate) fn added(&self) -> BTreeSet<u32> {
-        let source = Source::Changed(self.before.clone(), self.text.clone());
-        let lines = source_lines(&source).unwrap_or_default();
-        lines.into_iter().map(|(line, _)| line).collect()
+        inserted_lines(&self.before, &self.text)
     }
 }
 
@@ -3506,16 +3318,8 @@ fn changed_entries(
     parse_entries(words.collect::<Result<_, _>>()?)
 }
 
-/// The commits that `head` has and `base` lacks, each with its parents, oldest first.
-pub(crate) fn history(
-    root: &Path,
-    base: &str,
-    head: &str,
-) -> Result<Vec<(String, Vec<String>)>, GitError> {
-    commits(root, Some(base), head)
-}
-
-/// As `history`, and with no base each commit that `head` has.
+/// The commits that `head` has and `base` lacks, each with its parents, oldest first. With no base
+/// each commit that `head` has.
 pub(crate) fn commits(
     root: &Path,
     base: Option<&str>,
@@ -4070,7 +3874,8 @@ pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec
         .map(|path| {
             let id = rest.split(|byte| *byte == b' ').next();
             id.and_then(|id| std::str::from_utf8(id).ok())
-                .and_then(|id| next_blob(&mut rest, id))
+                .and_then(|id| next_object(&mut rest, id, "blob"))
+                .map(<[u8]>::to_owned)
                 .ok_or_else(|| GitError(format!("git cat-file gave no blob for {rev}:{path}")))
         })
         .collect()
@@ -4330,15 +4135,10 @@ pub(crate) fn words_standing<'a>(
     Ok(names.map(str::to_owned).collect())
 }
 
-/// The JSON files of the working tree under `root` that hold `word`, also new ones that Git does not ignore.
-pub(crate) fn json_files_holding(root: &Path, word: &str) -> Result<Vec<String>, GitError> {
-    files_now_holding(root, word, &["*.json"])
-}
-
-/// The files of the working tree under `root` that hold `word`, also new ones that Git does not ignore.
+/// The files of the working tree under `root` that hold one of the words, also new ones that Git does not ignore.
 pub(crate) fn files_now_holding(
     root: &Path,
-    word: &str,
+    words: &[&str],
     places: &[&str],
 ) -> Result<Vec<String>, GitError> {
     let mut args = vec![
@@ -4350,10 +4150,9 @@ pub(crate) fn files_now_holding(
         "--untracked",
         "--no-full-name",
         "--no-color",
-        "-e",
-        word,
-        "--",
     ];
+    args.extend(words.iter().flat_map(|word| ["-e", word]));
+    args.push("--");
     args.extend(places);
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {

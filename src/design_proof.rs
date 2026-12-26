@@ -1,6 +1,6 @@
 //! What an agent has to show for a new part or variant: why the present ones cannot do its job, and a screen that uses it.
 
-use crate::design_imports::join;
+use crate::covered::walked;
 use crate::design_library::{Delta, Item, Library, What, lead_of, likeness, pieces, under};
 use crate::design_parts::{Lang, ending, file_name_of, is_aside};
 use std::collections::{BTreeMap, BTreeSet};
@@ -182,7 +182,10 @@ fn mention(file: &str, text: &str, used: &mut BTreeSet<String>) {
         let paths = line.split(['"', '\'', '`']);
         let paths = paths.filter(|path| path.contains('/') && !path.contains(' '));
         used.extend(paths.map(|path| {
-            let beside = path.starts_with('.').then(|| join(folder, path)).flatten();
+            let beside = path
+                .starts_with('.')
+                .then(|| walked(folder, path))
+                .flatten();
             beside.map_or_else(
                 || format!("/{}", file_name_of(path)),
                 |path| format!("={}", stem(&path)),

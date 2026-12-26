@@ -2,6 +2,8 @@ pub(crate) mod format;
 mod names;
 mod native;
 
+use crate::added_places::has;
+use crate::design_parts;
 use crate::git::{self, DetachedCheckout};
 use crate::graph::{
     Resolver, join, literal, local, relative, script_grammar, script_spec, visit, walk,
@@ -16,7 +18,7 @@ use serde_json::Value;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use tree_sitter::{Node, Parser, Tree as Syntax};
+use tree_sitter::Node;
 
 type Paths = BTreeSet<String>;
 
@@ -263,7 +265,7 @@ fn moved(root: &Path, app: &str, files: &Paths, framework: Framework) -> Option<
     };
     let start = join(app, config);
     for file in files.iter().filter(|file| file.starts_with(&start)) {
-        let source = git::read_project_file(root, file).and_then(|b| String::from_utf8(b).ok());
+        let source = git::project_text(root, file);
         let mut found = None;
         let read = source.as_deref().and_then(|source| {
             visit(source, script_grammar("x.tsx"), |node| {
@@ -626,9 +628,7 @@ impl<'a> Tree<'a> {
         if !is_code {
             return read;
         }
-        let Some(source) =
-            git::read_project_file(self.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
-        else {
+        let Some(source) = git::project_text(self.root, file) else {
             read.is_unknown = true;
             return read;
         };
@@ -900,7 +900,8 @@ impl<'a> Tree<'a> {
         if !words.iter().any(|word| lower.contains(word)) {
             return Some(());
         }
-        let tree = parsed(source, SupportLang::Css.get_ts_language()).filter(|_| is_css);
+        let tree =
+            design_parts::parse(source, &SupportLang::Css.get_ts_language()).filter(|_| is_css);
         let Some(tree) = tree.filter(|tree| !tree.root_node().has_error()) else {
             read.found.extend(self.mentioned(source, true));
             return Some(());
@@ -937,7 +938,7 @@ impl<'a> Tree<'a> {
 
     fn markup(&self, file: &str, source: &str, read: &mut Read) -> Option<()> {
         let text = |node: Node<'_>| source.get(node.byte_range());
-        let tree = parsed(source, SupportLang::Html.get_ts_language())?;
+        let tree = design_parts::parse(source, &SupportLang::Html.get_ts_language())?;
         let mut blocks = Vec::new();
         walk(tree.root_node(), &mut |node| {
             match node.kind() {
@@ -1095,12 +1096,6 @@ fn served(framework: Framework) -> &'static str {
     }
 }
 
-fn parsed(source: &str, grammar: tree_sitter::Language) -> Option<Syntax> {
-    let mut parser = Parser::new();
-    parser.set_language(&grammar).ok()?;
-    parser.parse(source, None)
-}
-
 /// Whether a source holds an address as a whole word.
 fn holds(source: &str, address: &str) -> bool {
     source.match_indices(address).any(|(at, _)| {
@@ -1170,10 +1165,9 @@ pub(crate) fn entry_words(root: &Path, app: &str, is_named: bool) -> Option<Vec<
         return None;
     }
     let script = |name: &str| manifest["scripts"][name].is_string();
-    let config = ["js", "mjs", "ts", "cjs"].iter().find_map(|end| {
-        let bytes = git::read_project_file(root, &join(app, &format!("next.config.{end}")))?;
-        String::from_utf8(bytes).ok()
-    });
+    let config = ["js", "mjs", "ts", "cjs"]
+        .iter()
+        .find_map(|end| git::project_text(root, &join(app, &format!("next.config.{end}"))));
     let is_export = config.is_some_and(|text| {
         text.split_once("output:")
             .is_some_and(|(_, rest)| rest.trim_start().get(1..7) == Some("export"))
@@ -1294,10 +1288,6 @@ fn starting(
     found
 }
 
-fn has(list: &str, word: &str) -> bool {
-    list.split_whitespace().any(|one| one == word)
-}
-
 #[derive(Default)]
 struct Starting {
     scripts: BTreeMap<String, String>,
@@ -1397,10 +1387,7 @@ pub(crate) fn owed_since(
 
     let manifest = join(app, "package.json");
     let new = json(git::read_project_file(&root, &manifest));
-    let now = |path: &str| {
-        let text = git::read_project_file(&root, path)?;
-        String::from_utf8(text).ok()
-    };
+    let now = |path: &str| git::project_text(&root, path);
     let started = starting(new.as_ref(), app, &files, starts, &now);
     let unfollowed = started.unfollowed;
     head.wide.extend(started.files);

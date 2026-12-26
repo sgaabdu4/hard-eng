@@ -1,21 +1,9 @@
 //! The words, names and groups of one statement, with the text that they stand in.
 
 use super::{Dialect, Text};
-use sqlparser::tokenizer::{Location, Token, TokenWithSpan, Whitespace};
+use crate::schema_step::pieces::is_blank;
+use sqlparser::tokenizer::{Location, Token, TokenWithSpan};
 use std::ops::Range;
-
-pub(in crate::schema_step) fn is_blank(token: &TokenWithSpan) -> bool {
-    matches!(
-        token.token,
-        Token::Whitespace(
-            Whitespace::Space
-                | Whitespace::Newline
-                | Whitespace::Tab
-                | Whitespace::SingleLineComment { .. }
-                | Whitespace::MultiLineComment(_)
-        )
-    )
-}
 
 /// Where each line of a text starts, and whether a column of it is a byte.
 pub(in crate::schema_step) struct Lines {

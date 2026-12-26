@@ -4,6 +4,8 @@ use super::uses::Names;
 use super::{Files, is_dart, owner};
 use crate::git;
 use crate::graph;
+use crate::graph::folder_of;
+use crate::work::base_name;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
@@ -127,8 +129,7 @@ impl Reader<'_> {
 
     /// The project files that a file names, or none when one of them is not known.
     fn links(&self, file: &str) -> Option<Vec<String>> {
-        let bytes = git::read_project_file(self.root, file)?;
-        let source = String::from_utf8(bytes).ok()?;
+        let source = git::project_text(self.root, file)?;
         let uris = graph::dart_head(&source).or_else(|| graph::dart_uris(&source))?;
         let is_tester = |uri: &String| TESTERS.iter().any(|name| uri.starts_with(name));
         let is_of_a_test = self.is_wary && (!self.is_in_lib(file) || uris.iter().any(is_tester));
@@ -177,12 +178,12 @@ fn changed<'a>(files: &Files<'a>, packages: &BTreeSet<String>) -> Option<Vec<&'a
     let specs = files
         .listed
         .iter()
-        .filter(|file| super::name(file) == super::PUBSPEC);
-    let dirs: BTreeSet<&str> = specs.map(|file| super::folder(file)).collect();
+        .filter(|file| base_name(file) == super::PUBSPEC);
+    let dirs: BTreeSet<&str> = specs.map(|file| folder_of(file)).collect();
     let mut found = Vec::new();
     for change in files.changes {
         let file = change.path.as_str();
-        if super::SETTINGS.contains(&super::name(file)) {
+        if super::SETTINGS.contains(&base_name(file)) {
             return None;
         }
         if owner(packages, file).is_none() {
@@ -201,7 +202,7 @@ fn changed<'a>(files: &Files<'a>, packages: &BTreeSet<String>) -> Option<Vec<&'a
 
 fn configs(dir: &str, test: &str, root: &Path) -> Vec<String> {
     let mut found = Vec::new();
-    let mut at = super::folder(test);
+    let mut at = folder_of(test);
     loop {
         let file = graph::join(at, CONFIG);
         if git::is_project_file(root, &file) {
@@ -210,7 +211,7 @@ fn configs(dir: &str, test: &str, root: &Path) -> Vec<String> {
         if at == dir || at.is_empty() {
             return found;
         }
-        at = super::folder(at);
+        at = folder_of(at);
     }
 }
 
@@ -287,7 +288,7 @@ impl<'a> Near<'a> {
                 let rest = rest.trim_start();
                 rest.starts_with('=') && !rest.starts_with("==")
             });
-            let is_config = super::name(file) == CONFIG;
+            let is_config = base_name(file) == CONFIG;
             let is_test_code = !file.starts_with("lib/") && !file.contains("/lib/");
             let has_shared = SHARED.iter().any(|word| text.contains(word));
             let has_picture = is_test_code && text.to_ascii_lowercase().contains("golden");
@@ -317,12 +318,12 @@ impl<'a> Near<'a> {
             pending.extend(users.map(|user| (*user, step + 1)));
         }
         let unknown = self.loaded.moved();
-        let stem = super::name(file).trim_end_matches(".dart");
+        let stem = base_name(file).trim_end_matches(".dart");
         let rank = |test: &'a String| {
             let id = self.loaded.ids.get(test)?;
             let step = steps.get(id).copied();
             let step = step.or_else(|| unknown.contains(id).then_some(usize::MAX))?;
-            let is_named = super::name(test).strip_suffix("_test.dart") == Some(stem);
+            let is_named = base_name(test).strip_suffix("_test.dart") == Some(stem);
             Some((step, !is_named, test))
         };
         let mut found: Vec<_> = self.tests.iter().filter_map(rank).collect();

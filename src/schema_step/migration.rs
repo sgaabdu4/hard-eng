@@ -5,7 +5,7 @@ use super::{BREAKS, Told, UNREAD};
 use columns::{Column, Key};
 use sqlparser::ast::{
     AlterSchemaOperation, ColumnOption, CreateTable, ObjectName, Statement, TableConstraint,
-    TableFactor, TableWithJoins,
+    TableFactor,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -248,10 +248,6 @@ impl Tables {
             }
             other => self.remove(other, file),
         }
-    }
-
-    fn table_of(&self, from: &TableWithJoins) -> Option<String> {
-        self.factor(&from.relation)
     }
 
     fn factor(&self, relation: &TableFactor) -> Option<String> {

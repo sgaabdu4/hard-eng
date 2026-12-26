@@ -1,6 +1,7 @@
 //! Only the library styles its parts: a rule outside it that changes how a part looks blocks.
 
 use crate::design_imports::{ALL, Module, Target, Tree};
+use crate::design_library::under;
 use crate::design_parts::{self as parts, ending, grammar, line, nodes, parse, script, text};
 use crate::git::{self, Change};
 use crate::report::Location;
@@ -170,13 +171,6 @@ fn painted(source: &str) -> (Vec<Painted>, bool) {
     (found, is_whole)
 }
 
-fn is_under(folders: &[String], path: &str) -> bool {
-    folders.iter().any(|folder| {
-        path.strip_prefix(folder.as_str())
-            .is_some_and(|rest| rest.starts_with('/'))
-    })
-}
-
 fn is_module_sheet(path: &str) -> bool {
     path.ends_with(".module.css")
 }
@@ -325,7 +319,7 @@ impl Judge<'_, '_> {
         let Target::Files(files) = self.tree.target(path, &import.spec) else {
             return None;
         };
-        if !files.iter().any(|file| is_under(self.library, file)) {
+        if !files.iter().any(|file| under(self.library, file)) {
             return None;
         }
         let name = match import.name.as_str() {
@@ -414,7 +408,7 @@ impl Judge<'_, '_> {
     fn sheet_of(&self, path: &str, spec: &str) -> Option<String> {
         if spec.starts_with('.') {
             let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-            let found = crate::design_imports::join(folder, spec)?;
+            let found = crate::covered::walked(folder, spec)?;
             return self.tree.files.contains(&found).then_some(found);
         }
         let end = spec.split_once('/').map_or(spec, |(_, end)| end);
@@ -425,7 +419,7 @@ impl Judge<'_, '_> {
     }
 
     fn module_class(&mut self, path: &str, used: u32, part: &str, sheet: &str, class: &str) {
-        if is_under(self.library, sheet) {
+        if under(self.library, sheet) {
             return;
         }
         let key = (sheet.to_owned(), class.to_owned());
@@ -490,7 +484,7 @@ impl Judge<'_, '_> {
             .tree
             .files
             .iter()
-            .filter(|file| is_under(self.library, file))
+            .filter(|file| under(self.library, file))
             .cloned()
             .collect();
         let mut styled = BTreeSet::new();
@@ -525,7 +519,7 @@ impl Judge<'_, '_> {
     fn own_use(&self, class: &str) -> Option<String> {
         let outside = self.tree.files.iter();
         let found = outside
-            .filter(|file| !is_under(self.library, file))
+            .filter(|file| !under(self.library, file))
             .filter(|file| is_tsx(file) || MARKUP.contains(&ending(file)))
             .find(|file| {
                 let Some(source) = (self.tree.read)(file) else {
@@ -593,8 +587,7 @@ pub(crate) fn judge(
         return Ok((Vec::new(), Vec::new()));
     }
     let is_style = |path: &str| {
-        !is_under(library, path)
-            && (is_tsx(path) || matches!(ending(path), "css" | "scss" | "less"))
+        !under(library, path) && (is_tsx(path) || matches!(ending(path), "css" | "scss" | "less"))
     };
     let added = git::added_lines_matching(root, base, changes, is_style)?;
     let mut lines: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
@@ -609,7 +602,7 @@ pub(crate) fn judge(
     {
         for (path, (old, before)) in git::renamed(root, base, now, &new)? {
             // The library may style its parts, so what leaves it is new outside.
-            if is_under(library, &old) {
+            if under(library, &old) {
                 continue;
             }
             let Some((before, text)) = before.zip((tree.read)(&path)) else {
@@ -642,7 +635,7 @@ pub(crate) fn judge(
         .collect();
     if !modules.is_empty() {
         let users = tree.files.iter().filter(|path| {
-            !is_under(library, path)
+            !under(library, path)
                 && is_tsx(path)
                 && (tree.read)(path)
                     .is_some_and(|source| modules.iter().any(|name| source.contains(name)))

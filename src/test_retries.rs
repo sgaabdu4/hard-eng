@@ -306,10 +306,7 @@ fn is_given_to_test<'t>(code: Code<'t>, options: Node<'t>) -> bool {
         return false;
     };
     match parent.kind() {
-        "arguments" => parent
-            .parent()
-            .and_then(|call| field(call, "function"))
-            .is_some_and(|called| takes_options(code, called)),
+        "arguments" => is_argument_of_test(code, outer),
         "variable_declarator" => field(parent, "name").is_some_and(|name| {
             let uses = code.uses(parent, name);
             uses.into_iter().any(|one| is_argument_of_test(code, one))

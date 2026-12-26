@@ -1,5 +1,7 @@
 use crate::git::{self, Change};
+use crate::graph::stem;
 use crate::report::{Location, Outcome};
+use crate::stack::find::split;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -91,10 +93,7 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
         .filter(|change| !crate::foreign::is_foreign(root, &change.path))
         .map(|change| change.path.as_str())
         .collect();
-    let read = |path: &str| {
-        let bytes = git::read_project_file(root, path)?;
-        String::from_utf8(bytes).ok()
-    };
+    let read = |path: &str| git::project_text(root, path);
     let mut locations: Vec<Location> = files
         .iter()
         .filter(|path| is_main_readme(path, &files))
@@ -163,13 +162,7 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
         !has_finder && !is_named(test)
     });
     locations.extend(unrun.map(|test| place(test, None, TEST)));
-    if locations.is_empty() {
-        return Outcome::Pass;
-    }
-    Outcome::Findings {
-        count: locations.len(),
-        locations,
-    }
+    Outcome::of(locations)
 }
 
 fn place(file: &str, line: Option<u32>, rule: &str) -> Location {
@@ -184,15 +177,6 @@ fn place(file: &str, line: Option<u32>, rule: &str) -> Location {
 fn is_own(path: &str) -> bool {
     !AGENTS.iter().any(|folder| path.starts_with(folder))
         && !path.split('/').any(|part| OTHERS.contains(&part))
-}
-
-fn split(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
-}
-
-fn stem(path: &str) -> &str {
-    let (_, name) = split(path);
-    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
 /// The readme of the project or of one package of it.

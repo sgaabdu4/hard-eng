@@ -43,16 +43,6 @@
     ]
   },
   "ci_cache.BROWSER_CACHE": "ms-playwright",
-  "ci_secret_upload.AFTER_FAILURE": {
-    "always()": true,
-    "cancelled()": false,
-    "failure()": true,
-    "success()": false
-  },
-  "ci_secret_upload.ALL_SECRETS": {
-    "flags": 34,
-    "pattern": "toJSON\\(\\s*secrets\\s*\\)"
-  },
   "ci_secret_upload.BROWSER_OUTPUT": [
     "test-results",
     "playwright-report",
@@ -62,10 +52,6 @@
     "screenshots",
     "videos"
   ],
-  "ci_secret_upload.SECRET_READ": {
-    "flags": 34,
-    "pattern": "\\bsecrets\\.([A-Za-z_][\\w-]*)|\\bsecrets\\[\\s*['\\\"]([^'\\\"]+)['\\\"]\\s*\\]|\\bsecrets\\s*(\\[)"
-  },
   "comments.DRAG_MARKS": [
     "pointermove",
     "PointerMove",
@@ -100,43 +86,15 @@
     "ontenteditable",
     "ontentEditable"
   ],
-  "e2e_writes.UI_STEP": {
-    "flags": 32,
-    "pattern": "\\bpage\\s*\\."
-  },
   "pbt_guards.CONFIG_WEAK": {
     "flags": 32,
     "pattern": "\\bHYPOTHESIS_MAX_EXAMPLES\\s*(?:=|:)\\s*[\\\"']?0*[0-4][\\\"']?(?![\\d.])|\\bPROPTEST_CASES\\s*(?:=|:)\\s*[\\\"']?0*[0-4][\\\"']?(?![\\d.])|--no-(?:unwinding-assertions|assertion-reach-checks|overflow-checks|memory-safety-checks)\\b|--per[_-](?:condition|path)[_-]timeout(?:\\s*=\\s*|\\s+|[\\\"']\\s*,\\s*[\\\"'])0+(?:\\.0+)?(?![\\d.])|--max[_-]iterations(?:\\s*=\\s*|\\s+|[\\\"']\\s*,\\s*[\\\"'])0*[01](?![\\d.])"
-  },
-  "pbt_guards.DART_WEAK": {
-    "flags": 32,
-    "pattern": "\\bnumRuns\\s*:\\s*0*[0-4](?![\\d.])|\\bmaxExamples\\s*:\\s*0*[0-4](?![\\d.])|\\bshrink\\s*:\\s*false\\b|\\bmaxShrinks\\s*:\\s*0+(?![\\d.])"
-  },
-  "pbt_guards.HASH_COMMENT_LINE": {
-    "flags": 40,
-    "pattern": "(?m)^[ \\t]*#[^\\n]*"
   },
   "pbt_guards.JS_FC_DIRECT_NAMES": [
     "assert",
     "commands",
     "configureGlobal"
   ],
-  "pbt_guards.JS_FC_WEAK": {
-    "flags": 32,
-    "pattern": "\\bnumRuns\\s*:\\s*0*[0-4](?![\\d.])|\\bendOnFailure\\s*:\\s*true\\b|\\binterruptAfterTimeLimit\\s*:\\s*0+(?![\\d.])|\\bskipAllAfterTimeLimit\\s*:\\s*0+(?![\\d.])|\\bmaxCommands\\s*:\\s*0*[01](?![\\d.])"
-  },
-  "pbt_guards.PY_MAX_EXAMPLES": {
-    "flags": 32,
-    "pattern": "\\bmax_examples\\s*=\\s*0*[0-4](?![\\d.])"
-  },
-  "pbt_guards.PY_PHASE_EXCLUDE": {
-    "flags": 32,
-    "pattern": "(?:!=|\\bnot\\s+in\\b|-)\\s*\\{?\\s*Phase\\s*\\.\\s*(?:generate|shrink)\\b"
-  },
-  "pbt_guards.PY_STATEFUL_STEPS": {
-    "flags": 32,
-    "pattern": "\\bstateful_step_count\\s*=\\s*0*[01](?![\\d.])"
-  },
   "pbt_guards.QUINT_CLI_OFF": {
     "flags": 32,
     "pattern": "--max-(?:samples|steps)(?:\\s*=\\s*|\\s+|[\\\"']\\s*,\\s*[\\\"'])0*[01](?![\\d.])"
@@ -145,60 +103,14 @@
     "flags": 34,
     "pattern": "(?:^|[\\s\\\"'(=])(?:\\S*/)?quint(?=\\s+(?:run|verify|typecheck|test|compile)\\b|\\s+-)"
   },
-  "pbt_guards.RS_KANI_ASSUME_FALSE": {
-    "flags": 32,
-    "pattern": "\\bkani\\s*::\\s*assume\\s*\\(\\s*false\\s*\\)"
-  },
-  "pbt_guards.RS_KANI_UNWIND": {
-    "flags": 32,
-    "pattern": "#\\s*\\[\\s*kani\\s*::\\s*unwind\\s*\\(\\s*0*[01]\\s*\\)\\s*\\]"
-  },
-  "pbt_guards.RS_STRUCT_WEAK": {
-    "flags": 32,
-    "pattern": "\\bcases\\s*:\\s*0*[0-4](?:_?u(?:32|size))?(?![\\d.])|\\bmax_shrink_iters\\s*:\\s*0+(?:_?u(?:32|size))?(?![\\d.])|\\bmax_shrink_time\\s*:\\s*0+(?:_?u(?:32|size))?(?![\\d.])"
-  },
-  "pbt_guards.RS_WITH_CASES": {
-    "flags": 32,
-    "pattern": "\\b(?:ProptestConfig|(?:proptest\\s*::\\s*)?test_runner\\s*::\\s*Config)\\s*::\\s*with_cases\\s*\\(\\s*0*[0-4](?:_?u(?:32|size))?\\s*\\)"
-  },
-  "python_dead_code_ast.DYNAMIC_ATTR_CALLS": [
-    "delattr",
-    "getattr",
-    "hasattr",
-    "setattr"
-  ],
   "real_clock.DART_UI_HINTS": [
     "package:flutter_test/",
     "package:integration_test/"
-  ],
-  "real_clock.PLAYWRIGHT_WAITS": [
-    "waitForTimeout",
-    "wait_for_timeout"
   ],
   "real_clock.PYTHON_UI_HINTS": [
     "playwright",
     "selenium",
     "appium"
-  ],
-  "real_clock.SELECTOR_CALL_HINTS": [
-    "locator",
-    "frameLocator",
-    "querySelector",
-    "query_selector",
-    "waitForSelector",
-    "wait_for_selector",
-    "find_element",
-    "findElement",
-    "By.css",
-    "By.xpath",
-    "By.className",
-    "cy",
-    "closest",
-    "matches",
-    ".find",
-    ".click",
-    ".hover",
-    "document.evaluate"
   ],
   "real_clock.UI_LIBRARY": {
     "flags": 32,
@@ -207,17 +119,6 @@
   "rust_switch_offs.RUST_CFG_ATTR": {
     "flags": 32,
     "pattern": "#\\s*!?\\s*\\[\\s*cfg_attr\\s*\\([^\\]]*?\\b(?:(?:allow|expect)\\s*\\(|ignore\\b)|#\\s*!?\\s*\\[\\s*cfg(?:_attr)?\\s*\\([^\\]]*?\\bnot\\s*\\(\\s*clippy\\s*\\)"
-  },
-  "silent_drops.PY_FAILED_STATUS": {
-    "200": [
-      "NotEq"
-    ],
-    "399": [
-      "Gt"
-    ],
-    "400": [
-      "GtE"
-    ]
   },
   "silent_drops.PY_HTTP_CLIENT": {
     "flags": 34,
@@ -233,28 +134,6 @@
     "request",
     "send"
   ],
-  "ui_atomic.DART_SCREEN_STYLE": {
-    "flags": 32,
-    "pattern": "\\b(?:Padding|BoxDecoration|BoxShadow|TextStyle)\\s*\\(|\\b(?:EdgeInsets|BorderRadius)\\.\\w+|\\bBorder\\.(?:all|fromBorderSide|symmetric)\\s*\\("
-  },
-  "ui_atomic.DETAILS_TAG": {
-    "flags": 32,
-    "pattern": "<details(?![\\w-])"
-  },
-  "ui_atomic.EXPANDED": {
-    "flags": 32,
-    "pattern": "(?<![\\w-])aria-expanded(?![\\w:-])"
-  },
-  "ui_atomic.LAYERS": [
-    "atom",
-    "molecule",
-    "organism",
-    "template"
-  ],
-  "ui_atomic.ROOT_TAG": {
-    "flags": 32,
-    "pattern": "<(button|input|select|textarea|dialog|a|table|form)\\b"
-  },
   "ui_atomic.STYLE_PROP": {
     "flags": 32,
     "pattern": "\\bstyle\\s*=\\s*(?:\\{\\{?|\\s*['\"])"
@@ -266,21 +145,6 @@
   "ui_atomic.TW_UTILITY": {
     "flags": 32,
     "pattern": "^(?:[\\w-]+:)*-?(?:p[xytrblse]?|m[xytrblse]?|space-[xy]|gap(?:-[xy])?|inset(?:-[xy])?|top|right|bottom|left|w|h|min-[wh]|max-[wh]|size|basis|bg|text|font|leading|tracking|rounded|border|shadow|ring|outline|divide|opacity|overflow|z|flex|inline-flex|grid|inline-grid|col|row|grid-cols|grid-rows|items|justify|self|place|order|grow|shrink|block|inline-block|inline|hidden|relative|absolute|fixed|sticky|static|cursor|transition|duration|ease|scale|translate|rotate|fill|stroke|from|via|to|truncate|whitespace|break|select|pointer-events|sr-only|aspect|object|align)(?:$|-[\\w/.[\\]()%-]+$)"
-  },
-  "ui_drag.FLUTTER_FIELD": {
-    "flags": 32,
-    "pattern": "\\b(?:TextField|TextFormField|CupertinoTextField)\\("
-  },
-  "ui_drag.FLUTTER_PACKAGES": [
-    "flutter_reorderable_grid_view",
-    "reorderable_grid",
-    "reorderable_grid_view",
-    "animated_reorderable_list",
-    "super_drag_and_drop"
-  ],
-  "ui_drag.WEB_FIELD": {
-    "flags": 32,
-    "pattern": "<(?:(?:input|(?:[A-Z]\\w*)?Input)\\b(?![^>]*type=[\\\"'](?:checkbox|radio|hidden|file|range)[\\\"'])|textarea\\b|(?:[A-Z]\\w*)?(?:TextField|TextArea|Textarea)\\b)|(?i:contenteditable)"
   },
   "ui_drag.WEB_LIBRARIES": [
     "@angular/cdk",
@@ -306,34 +170,6 @@
     "textarea",
     "dialog"
   ],
-  "ui_loading.BUSY_WORD": {
-    "flags": 34,
-    "pattern": "(?i)spin|progress|loader|loading"
-  },
-  "ui_loading.DART_FRAME": {
-    "flags": 32,
-    "pattern": "\\b(Scaffold|AppBar|SliverAppBar|NavigationBar)\\s*\\("
-  },
-  "ui_loading.DART_LOADING": {
-    "flags": 32,
-    "pattern": "\\bAsyncLoading\\s*\\(\\s*\\)\\s*=>|\\b(case)\\s+AsyncLoading\\s*\\(\\s*\\)\\s*:|\\bloading\\s*:\\s*\\(\\s*\\)\\s*=>"
-  },
-  "ui_loading.LOADING_TEXT": {
-    "flags": 32,
-    "pattern": "^\\s*Loading\\b|\\b[Ll]oading(?:\\.\\.\\.|…|&hellip;)\\s*$"
-  },
-  "ui_loading.LOADING_WORD": {
-    "flags": 32,
-    "pattern": "[Ll]oading|[Pp]ending|ConnectionState|AsyncLoading"
-  },
-  "ui_loading.WEB_FRAME": {
-    "flags": 32,
-    "pattern": "<(header|nav|h1)\\b"
-  },
-  "ui_raw.APPLY": {
-    "flags": 32,
-    "pattern": "@apply\\b"
-  },
   "ui_raw.ARBITRARY_COLOUR": {
     "flags": 32,
     "pattern": "(?<![\\w-])(?:[\\w-]+:)*-?[a-z-]+-\\[(?:#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\\w-])|(?:rgba?|hsla?|oklch)\\((?!\\s*var\\())[^\\]\\s\\\"'`]*\\]"
@@ -374,10 +210,6 @@
     "flags": 32,
     "pattern": "(?<![\\w(-])(--[\\w-]+|[A-Za-z][\\w-]*)\\s*:\\s*((?:(?!,\\s*[\\\"']?[A-Za-z][\\w-]*[\\\"']?\\s*:)[^;{}\\]])*)"
   },
-  "ui_raw.DIGIT": {
-    "flags": 32,
-    "pattern": "\\d"
-  },
   "ui_raw.HEX_VALUE": {
     "flags": 32,
     "pattern": "(?<!url\\()(?<!url\\(\\\")(?<!url\\(')(?<![\\w&/])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{4}|[0-9a-fA-F]{3})(?![\\w-])"
@@ -414,16 +246,6 @@
     "flags": 32,
     "pattern": "([\\\"'`])((?:(?!\\1).)*)(?:\\1|$)"
   },
-  "ui_raw.SCRIPT_SUFFIXES": [
-    ".js",
-    ".jsx",
-    ".ts",
-    ".tsx",
-    ".mjs",
-    ".cjs",
-    ".mts",
-    ".cts"
-  ],
   "ui_raw.STYLE_ATTRIBUTE": {
     "flags": 32,
     "pattern": "style=\\{"
@@ -432,22 +254,9 @@
     "flags": 32,
     "pattern": "style=\\{\\{|\\b\\w*[Ss]tyles?\\s*[=:]\\s*\\{|\\b(?:sx|css)\\s*[=:]\\s*\\{+|StyleSheet\\.create\\(\\s*\\{"
   },
-  "ui_raw.STYLE_SUFFIXES": [
-    ".css",
-    ".scss",
-    ".less"
-  ],
   "ui_raw.USED_STYLE_OBJECT": {
     "flags": 32,
     "pattern": "\\b(?:const|let|var)\\s+(?:VARIABLE)\\b[^=\\n]*=\\s*\\{"
-  },
-  "ui_rules.DART_COLOUR": {
-    "flags": 32,
-    "pattern": "\\bColor\\(\\s*0x|\\bColor\\.from(?:ARGB|RGBO)?\\(|\\bColors\\.(?!transparent\\b)[A-Za-z]"
-  },
-  "ui_rules.SWIFT_COLOUR": {
-    "flags": 32,
-    "pattern": "\\b(?:UI|NS)?Color\\((?:\\.(?:sRGB|sRGBLinear|displayP3)\\s*,\\s*)?red:|#colorLiteral\\("
   },
   "ui_rules.TAILWIND_COLOUR": {
     "flags": 32,
@@ -480,10 +289,6 @@
   "ui_whole.CLASS_WORD": {
     "flags": 32,
     "pattern": "[a-z_][a-z0-9_-]*"
-  },
-  "ui_whole.DART_RAW": {
-    "flags": 32,
-    "pattern": "\\bColor\\(\\s*0x|\\bColor\\.from(?:ARGB|RGBO)?\\(|\\bColors\\.(?!transparent\\b)[A-Za-z]|\\bColor(?:\\.new)?\\(\\s*0[xX]"
   },
   "ui_whole.SCALE": {
     "flags": 32,

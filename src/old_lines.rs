@@ -216,7 +216,7 @@ pub(crate) fn told(job: &str, count: usize, places: &[&str]) -> String {
     let more = count.saturating_sub(places.len());
     crate::plain::one_line(&format!(
         "{job}: {} on lines that this change did not add, with the same finding there on the base commit: {}{}",
-        crate::whole::some(u64::try_from(count).unwrap_or(u64::MAX), "old finding"),
+        crate::whole::some(count, "old finding"),
         places.join(", "),
         if more > 0 {
             format!(" and {more} more")

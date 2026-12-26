@@ -28,9 +28,9 @@ pub(super) struct State {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sealed {
+struct Sealed<T> {
     digest: String,
-    state: State,
+    state: T,
 }
 
 impl State {
@@ -84,7 +84,7 @@ pub(super) fn read(root: &Path) -> Result<State, CheckError> {
         }
         read => read.map_err(io)?,
     };
-    let sealed: Option<Sealed> = serde_json::from_slice(&bytes).ok();
+    let sealed: Option<Sealed<State>> = serde_json::from_slice(&bytes).ok();
     let whole = sealed.filter(|sealed| {
         sealed.state.format == FORMAT
             && sealed
@@ -128,12 +128,7 @@ impl Shelf {
     }
 
     pub fn save(&self) -> Result<(), CheckError> {
-        #[derive(Serialize)]
-        struct Written<'a> {
-            digest: String,
-            state: &'a State,
-        }
-        let written = Written {
+        let written = Sealed {
             digest: self.state.digest()?,
             state: &self.state,
         };

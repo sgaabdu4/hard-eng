@@ -7,12 +7,9 @@ use super::{
 use crate::git;
 use crate::graph::join;
 use crate::report::Location;
+use crate::work::base_name;
 use crate::work::{CheckError, Loaded};
 use std::collections::{BTreeMap, BTreeSet};
-
-fn name_of(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
 
 /// Compares the folders of the base with those of now. Only a change that takes a file away can lose one.
 pub(super) fn lost(
@@ -62,11 +59,11 @@ pub(super) fn lost(
         let project = join(&old.folder, PROJECT);
         if matches!(old.kind, Kind::Runner { .. }) && side.listed.contains(&project) {
             let text = side.text(&project);
-            let names: BTreeSet<&str> = named_paths(&text).map(name_of).collect();
-            let is_elsewhere = |name: &str| side.listed.iter().any(|path| name_of(path) == name);
+            let names: BTreeSet<&str> = named_paths(&text).map(base_name).collect();
+            let is_elsewhere = |name: &str| side.listed.iter().any(|path| base_name(path) == name);
             let taken = old.sources.iter().filter(|path| gone.contains(path));
             let named = taken.filter(|path| {
-                let name = name_of(path);
+                let name = base_name(path);
                 names.contains(name) && !is_elsewhere(name)
             });
             found.extend(named.map(|path| Location {

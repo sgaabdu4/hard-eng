@@ -1,7 +1,8 @@
 //! The value of one expression, and what a condition on CI gives.
 
-use super::module::{DEPTH, Module, parts};
+use super::module::{DEPTH, Module};
 use super::value::{Field, Js, Map};
+use crate::code::children;
 use tree_sitter::Node;
 
 impl Module<'_> {
@@ -9,7 +10,7 @@ impl Module<'_> {
         if step >= DEPTH {
             return self.unread(node);
         }
-        let inner = || parts(node);
+        let inner = || children(node);
         match node.kind() {
             "string" | "template_string" => {
                 if inner()
@@ -38,7 +39,7 @@ impl Module<'_> {
                             let value = self.value(item, step + 1);
                             return vec![Field { value, line }];
                         }
-                        let spread = parts(item).first().map(|it| self.value(*it, step + 1));
+                        let spread = children(item).first().map(|it| self.value(*it, step + 1));
                         match spread {
                             Some(Js::List(items)) => items,
                             _ => vec![Field {
@@ -104,7 +105,7 @@ impl Module<'_> {
 
     fn object(&self, node: Node<'_>, step: usize) -> Map {
         let mut map = Map::default();
-        for part in parts(node) {
+        for part in children(node) {
             let line = self.line(part);
             let (key, value) = match part.kind() {
                 "pair" => {
@@ -122,7 +123,7 @@ impl Module<'_> {
                     (name.to_owned(), value.unwrap_or_else(|| self.unread(part)))
                 }
                 "spread_element" => {
-                    match parts(part).first() {
+                    match children(part).first() {
                         Some(from) => map.spread(self.value(*from, step + 1)),
                         None => map.spread(self.unread(part)),
                     }
@@ -137,7 +138,7 @@ impl Module<'_> {
 
     fn call(&self, node: Node<'_>, step: usize) -> Js {
         let name = node.child_by_field_name("function").map(|it| self.of(it));
-        let arguments = node.child_by_field_name("arguments").map(parts);
+        let arguments = node.child_by_field_name("arguments").map(children);
         let arguments = arguments.unwrap_or_default();
         match name.map(|name| name.rsplit('.').next().unwrap_or(name)) {
             Some("defineConfig") => {
@@ -187,7 +188,7 @@ impl Module<'_> {
         if step >= DEPTH {
             return None;
         }
-        let first = || parts(node).first().copied();
+        let first = || children(node).first().copied();
         match node.kind() {
             "member_expression" | "subscript_expression" => {
                 let text = self.of(node).replace(['"', '\''], "");
@@ -195,13 +196,13 @@ impl Module<'_> {
             }
             "identifier" => {
                 let name = self.of(node);
-                let statements = parts(self.tree.root_node()).into_iter();
+                let statements = children(self.tree.root_node()).into_iter();
                 let value = statements
                     .filter_map(|part| match part.kind() {
                         "export_statement" => part.child_by_field_name("declaration"),
                         _ => Some(part),
                     })
-                    .flat_map(parts)
+                    .flat_map(children)
                     .filter(|it| it.kind() == "variable_declarator")
                     .find(|it| {
                         let target = it.child_by_field_name("name");
@@ -222,7 +223,7 @@ impl Module<'_> {
             }
             "call_expression" => {
                 let name = node.child_by_field_name("function")?;
-                let argument = parts(node.child_by_field_name("arguments")?);
+                let argument = children(node.child_by_field_name("arguments")?);
                 (self.of(name) == "Boolean").then_some(())?;
                 self.on_ci(*argument.first()?, step + 1)
             }

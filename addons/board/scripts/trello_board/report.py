@@ -8,22 +8,6 @@ from .board import TAG, Event, Snapshot, asks, questions_in, tags_in
 from .config import Config
 from .shapes import Obj, obj, parse_time, stamp, text
 
-FIELDS = (
-    "requests",
-    "information",
-    "owner",
-    "promises",
-    "silent",
-    "buried",
-    "badTags",
-    "labels",
-    "waitsOnUs",
-    "testQueue",
-    "unnumbered",
-    "overdue",
-    "realCases",
-    "idle",
-)
 REAL_CASE = "Waiting for real case"
 OPEN_WORK = frozenset({"todo", "doing", "urgent"})
 TRELLO_ID = re.compile(r"[0-9a-f]{24}")
@@ -507,7 +491,7 @@ def view_of(ctx: Context, card: Obj) -> View:
 def build(ctx: Context) -> dict[str, list[Item]]:
     views = [view_of(ctx, card) for card in ctx.snapshot.cards]
     found = {
-        field: [i for v in views for i in CHECKS[field](ctx, v)] for field in FIELDS
+        field: [i for v in views for i in CHECKS[field](ctx, v)] for field in CHECKS
     }
     found["testQueue"] = queues(found["testQueue"])
     return found

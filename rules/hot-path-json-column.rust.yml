@@ -13,14 +13,6 @@ rule:
             - not: {regex: '(?i)\bauth\s*\.\s*jwt\s*\(|\braw_(?:user|app)_meta_data\b'}
             - regex: '(?i)(?:^|[,(]|\bselect\s+)\s*(?:\w+\.)?\w+\s*(?:->>|#>>)'
               not: {regex: '(?i)^\s*(?:r#*)?"\s*select\s+raw_(?:user|app)_meta_data\s*(?:->>|#>>)[^,]*"'}
-  not:
-    inside:
-      any: [{kind: mod_item}, {kind: function_item}]
-      stopBy: end
-      follows:
-        kind: attribute_item
-        regex: '^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]'
-        stopBy: {not: {any: [{kind: attribute_item}, {kind: line_comment}, {kind: block_comment}]}}
 ---
 bad:
   - source: |-

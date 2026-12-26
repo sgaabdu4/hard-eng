@@ -8,7 +8,7 @@ use fake_host::{Fake, Reply, serve};
 use hard_eng::decision::Found;
 use hard_eng::host::{EndRepo, Host, RunRepository};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
-use hard_eng::stage::{Class, JobSpec, Now, Prior, Stage, Verdict, Witness, identity, plan};
+use hard_eng::stage::{Class, JobSpec, Now, Prior, Verdict, Witness, plan};
 use hard_eng::stage_host::{Ask, Gap, Gathered, gather, job_spec};
 use hard_eng::tools::sha256_hex;
 use serde_json::{Value, json};
@@ -90,7 +90,7 @@ fn a_run_names_its_tree_and_request_and_a_job_its_steps() -> Result<(), Box<dyn 
         }
     })?;
     let host = host_at(fake.address());
-    let runs = host.runs(REPO, "head-1")?;
+    let runs = host.runs(REPO, "head-1", "pull_request")?;
     let first = &runs[0];
     assert_eq!(
         first
@@ -206,7 +206,6 @@ struct Commits {
     changed_definition: String,
     changed_tool_pin: String,
     other_tree: String,
-    same_tree: String,
     head_tree: String,
 }
 
@@ -244,17 +243,6 @@ fn commits(name: &str) -> Result<Commits, Box<dyn Error>> {
     git(&root, &["checkout", "-q", "--detach", &base])?;
     let other_base = commit(&root, &[("src/z.txt", "base two\n")], "other base")?;
     git(&root, &["checkout", "-q", "--detach", &head])?;
-    let same_tree = git(
-        &root,
-        &[
-            "commit-tree",
-            &format!("{head}^{{tree}}"),
-            "-p",
-            &base,
-            "-m",
-            "same tree",
-        ],
-    )?;
     let head_tree = git(&root, &["rev-parse", &format!("{head}^{{tree}}")])?;
     Ok(Commits {
         root,
@@ -264,7 +252,6 @@ fn commits(name: &str) -> Result<Commits, Box<dyn Error>> {
         changed_definition,
         changed_tool_pin,
         other_tree,
-        same_tree,
         head_tree,
     })
 }
@@ -274,22 +261,6 @@ fn tree(commits: &Commits, commit: &str) -> Result<String, Box<dyn Error>> {
         return Ok(commits.head_tree.clone());
     }
     git(&commits.root, &["rev-parse", &format!("{commit}^{{tree}}")])
-}
-
-fn digest_of(tree: &str, path: &str) -> String {
-    sha256_hex(format!("{tree}:{path}").as_bytes())
-}
-
-fn earlier_identity(name: &str, class: Class, tree: &str, base: &str) -> String {
-    let spec = JobSpec {
-        name: name.into(),
-        class,
-        definition: digest_of(tree, WORKFLOW),
-        tools: digest_of(tree, TOOL_LOCK),
-        key: None,
-        scope: Vec::new(),
-    };
-    identity(&spec, tree, base)
 }
 
 fn owner_key(name: &str, tree: &str, base: &str) -> String {
@@ -446,7 +417,6 @@ struct World {
     artifacts: Value,
     blobs: BTreeMap<u64, Vec<u8>>,
     strays: Vec<String>,
-    second: Option<(String, Box<World>)>,
     next: Vec<(&'static str, &'static str)>,
 }
 
@@ -569,85 +539,9 @@ fn world(
         artifacts,
         blobs,
         strays: Vec::new(),
-        second: None,
         next: Vec::new(),
     })
 }
-
-const SECOND_RUN: u64 = 250;
-const SECOND_ARCHIVES: [u64; 2] = [19, 20];
-
-fn second_world(commits: &Commits, jobs: &[(&str, Class)]) -> Result<World, Box<dyn Error>> {
-    let head = commits.same_tree.as_str();
-    let mut second = world(commits, jobs, Earlier::Passed, Shape::Whole, None)?;
-    second.pulls[0]["head"]["sha"] = json!(head);
-    second.pulls[0]["head"]["ref"] = json!("task-two");
-    let run = &mut second.runs["workflow_runs"][0];
-    run["id"] = json!(SECOND_RUN);
-    run["head_sha"] = json!(head);
-    run["head_branch"] = json!("task-two");
-    run["head_commit"]["id"] = json!(head);
-    run["referenced_workflows"][0]["path"] =
-        json!(format!("{REPO}/.github/workflows/reuse.yml@{head}"));
-    run["referenced_workflows"][0]["sha"] = json!(head);
-    for job in second.jobs["jobs"].as_array_mut().ok_or("jobs")? {
-        job["run_id"] = json!(SECOND_RUN);
-        job["head_sha"] = json!(head);
-        job["head_branch"] = json!("task-two");
-    }
-    let artifacts = second.artifacts["artifacts"]
-        .as_array_mut()
-        .ok_or("artifacts")?;
-    for (artifact, id) in artifacts.iter_mut().zip(SECOND_ARCHIVES) {
-        artifact["id"] = json!(id);
-        artifact["workflow_run"]["id"] = json!(SECOND_RUN);
-        artifact["workflow_run"]["head_sha"] = json!(head);
-        artifact["workflow_run"]["head_branch"] = json!("task-two");
-    }
-    let mut archives: BTreeMap<u64, Vec<(String, Vec<u8>)>> =
-        SECOND_ARCHIVES.map(|id| (id, Vec::new())).into();
-    for (job, _) in jobs {
-        let mut record =
-            written_record(job, commits, &facts_of(Earlier::Passed), Outcome::Success)?;
-        record.writer = Writer::CiRun {
-            workflow: WORKFLOW.into(),
-            run_id: SECOND_RUN.to_string(),
-            attempt: 1,
-        };
-        let [check, verify] = SECOND_ARCHIVES;
-        let id = if hard_eng::jobs::host_job(job) == Some("verify") {
-            verify
-        } else {
-            check
-        };
-        archives.entry(id).or_default().push((
-            format!("records/{job}.json"),
-            record.to_json()?.into_bytes(),
-        ));
-    }
-    second.blobs = BTreeMap::new();
-    for (id, files) in archives {
-        second.blobs.insert(id, zip_of(&files)?);
-    }
-    Ok(second)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Beside {
-    Alone,
-    Clean,
-    DoubledArtifact,
-    TwoRecords,
-    DoubledJob,
-}
-
-const BESIDE: [Beside; 5] = [
-    Beside::Alone,
-    Beside::Clean,
-    Beside::DoubledArtifact,
-    Beside::TwoRecords,
-    Beside::DoubledJob,
-];
 
 fn doubled_first(list: &mut Value, key: &str) {
     if let Some(total) = list["total_count"].as_u64() {
@@ -658,34 +552,6 @@ fn doubled_first(list: &mut Value, key: &str) {
     {
         items.insert(0, first);
     }
-}
-
-fn beside(
-    world: &mut World,
-    commits: &Commits,
-    jobs: &[(&str, Class)],
-    beside: Beside,
-) -> Result<(), Box<dyn Error>> {
-    match beside {
-        Beside::Alone => return Ok(()),
-        Beside::Clean => {}
-        Beside::DoubledArtifact => doubled_first(&mut world.artifacts, "artifacts"),
-        Beside::TwoRecords => {
-            world.blobs.insert(
-                CHECK_ARCHIVE,
-                record_blob(
-                    commits,
-                    &[("records/js-lint.json", LINT), ("other/js-lint.json", LINT)],
-                )?,
-            );
-        }
-        Beside::DoubledJob => doubled_first(&mut world.jobs, "jobs"),
-    }
-    world.second = Some((
-        commits.same_tree.clone(),
-        Box::new(second_world(commits, jobs)?),
-    ));
-    Ok(())
 }
 
 fn stand_in(state: Arc<Mutex<World>>) -> Result<Fake, Box<dyn Error>> {
@@ -716,19 +582,6 @@ fn listed(world: &World, id: u64) -> bool {
         .is_some_and(|items| items.iter().any(|item| item["id"].as_u64() == Some(id)))
 }
 
-fn requests_of(world: &World) -> Value {
-    match (&world.pulls, &world.second) {
-        (Value::Array(first), Some((_, second))) => Value::Array(
-            first
-                .iter()
-                .chain(second.pulls.as_array().into_iter().flatten())
-                .cloned()
-                .collect(),
-        ),
-        _ => world.pulls.clone(),
-    }
-}
-
 const NEXT_LINK: &str = "<https://example.invalid/2>; rel=\"next\"";
 const DAMAGED_LINK: &str = "<https://example.invalid/2>; rel=\"next";
 
@@ -742,16 +595,7 @@ fn page(world: &World, list: &str, value: &Value) -> Reply {
 
 fn answer_of(world: &World, target: &str, port: u16) -> Option<Reply> {
     if target == format!("/repos/owner/name/commits/{PUSHED}/pulls?per_page=100") {
-        return Some(page(world, "pulls", &requests_of(world)));
-    }
-    if let Some((head, second)) = &world.second {
-        if target.contains("/actions/runs?") {
-            if target.contains(&format!("head_sha={head}&")) {
-                return answer_of(second, target, port);
-            }
-        } else if let Some(reply) = answer_of(second, target, port) {
-            return Some(reply);
-        }
+        return Some(page(world, "pulls", &world.pulls));
     }
     if let Some(id) = target.strip_prefix("/blob/") {
         let id: u64 = id.parse().ok()?;
@@ -826,7 +670,6 @@ fn wanted(
 fn now_for(commits: &Commits, now_commit: &str, base: &str) -> Result<Now, Box<dyn Error>> {
     Ok(Now {
         repo: REPO.into(),
-        stage: Stage::BasePush,
         workflow: WORKFLOW.into(),
         run_id: "300".into(),
         tree: tree(commits, now_commit)?,
@@ -835,18 +678,17 @@ fn now_for(commits: &Commits, now_commit: &str, base: &str) -> Result<Now, Box<d
     })
 }
 
-fn ask<'a>(commits: &'a Commits, candidates: &'a [String], jobs: &'a [JobSpec]) -> Ask<'a> {
+fn ask<'a>(commits: &'a Commits, head: &'a str, jobs: &'a [JobSpec]) -> Ask<'a> {
     Ask {
         root: &commits.root,
         repo: REPO,
         workflow: WORKFLOW,
         tool_lock: TOOL_LOCK,
         base_branch: BASE_BRANCH,
-        release_branch: RELEASE_BRANCH,
         pushed: PUSHED,
         before: &commits.base,
         prefix: "",
-        candidates,
+        head: Some(head),
         jobs,
     }
 }
@@ -861,7 +703,6 @@ fn words(verdicts: &[Verdict]) -> Vec<String> {
                 run_id,
                 attempt,
             } => format!("{job}: covered by {run_id} attempt {attempt}"),
-            Verdict::Refused { job, reason } => format!("{job}: refused {}", reason.word()),
         })
         .collect()
 }
@@ -875,9 +716,8 @@ fn decide_through_host(
     let state = Arc::new(Mutex::new(world_now));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let specs = vec![spec.clone()];
-    let gathered = gather(&ask(commits, &candidates, &specs), &host);
+    let gathered = gather(&ask(commits, &commits.head, &specs), &host);
     assert_eq!(strays(&state), Vec::<String>::new());
     Ok((planned(now, &specs, &gathered.priors), gathered.gaps))
 }
@@ -922,7 +762,7 @@ fn a_changed_input_gives_run_with_the_reason_that_names_it() -> Result<(), Box<d
             Class::Diff,
             commits.head.clone(),
             commits.other_base.clone(),
-            "other-inputs",
+            "other-base",
         ),
         (
             Class::Tree,
@@ -1065,12 +905,7 @@ fn first_gap(earlier: Earlier, shape: Shape) -> Option<(Option<&'static str>, &'
     }
 }
 
-fn oracle_prior(
-    commits: &Commits,
-    name: &str,
-    class: Class,
-    earlier: Earlier,
-) -> Result<Prior, Box<dyn Error>> {
+fn oracle_prior(commits: &Commits, name: &str, earlier: Earlier) -> Result<Prior, Box<dyn Error>> {
     let facts = facts_of(earlier);
     let head_tree = commits.head_tree.clone();
     let found = match facts.written {
@@ -1084,12 +919,11 @@ fn oracle_prior(
     Ok(Prior {
         witness: Witness {
             repo: REPO.into(),
-            stage: Stage::TaskRequest,
             workflow: WORKFLOW.into(),
             run_id: RUN.to_string(),
             job: name.into(),
             tree: head_tree.clone(),
-            inputs: Some(earlier_identity(name, class, &head_tree, &commits.base)),
+            inputs_read: true,
             head_holds_base: true,
             attempt: facts.newest,
             newest_attempt: facts.newest,
@@ -1109,7 +943,6 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
     let state = Arc::new(Mutex::new(World::default()));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let mut rows = 0;
     let mut wrong = Vec::new();
     let mut verdicts: BTreeMap<String, usize> = BTreeMap::new();
@@ -1152,13 +985,13 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
                     if let Ok(mut current) = state.lock() {
                         *current = world(&commits, &[(LINT, class)], earlier, shape, None)?;
                     }
-                    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+                    let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
                     let got = planned(&now, &specs, &gathered.priors);
                     let mut oracle = BTreeMap::new();
                     if shape == Shape::Whole {
                         oracle.insert(
                             LINT.to_owned(),
-                            vec![oracle_prior(&commits, LINT, class, earlier)?],
+                            vec![oracle_prior(&commits, LINT, earlier)?],
                         );
                     }
                     let expected = planned(&now, &specs, &oracle);
@@ -1215,32 +1048,10 @@ fn the_host_table_gives_the_verdict_of_the_stage_rules_in_every_row() -> Result<
 #[test]
 fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn Error>> {
     let commits = commits("stage-host-count")?;
-    let head = commits.head.clone();
-    let cases = [
-        (vec![LINT], vec![head.clone()], 1, 0),
-        (vec![LINT, TYPES, TEST], vec![head.clone()], 1, 0),
-        (
-            vec![LINT, TYPES, TEST],
-            vec![head.clone(), head.clone()],
-            1,
-            0,
-        ),
-        (
-            vec![LINT, TYPES, TEST],
-            vec![head.clone(), commits.other_tree.clone()],
-            1,
-            1,
-        ),
-        (
-            vec![LINT],
-            vec![head.clone(), commits.other_tree.clone(), head.clone()],
-            1,
-            1,
-        ),
-    ];
+    let cases = [vec![LINT], vec![LINT, TYPES, TEST]];
     let now = now_for(&commits, &commits.head, &commits.base)?;
     let mut counts = Vec::new();
-    for (names, heads, read, refused) in cases {
+    for names in cases {
         let jobs: Vec<(&str, Class)> = names.iter().map(|name| (*name, Class::Tree)).collect();
         let state = Arc::new(Mutex::new(world(
             &commits,
@@ -1263,16 +1074,16 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
                 )
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let gathered = gather(&ask(&commits, &heads, &specs), &host);
+        let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
         assert_eq!(
             planned(&now, &specs, &gathered.priors),
             names
                 .iter()
                 .map(|name| format!("{name}: covered by {RUN} attempt 1"))
                 .collect::<Vec<_>>(),
-            "{heads:?}"
+            "{names:?}"
         );
-        assert_eq!(gathered.gaps.len(), refused, "{:?}", gathered.gaps);
+        assert_eq!(gathered.gaps, Vec::new());
         assert_eq!(strays(&state), Vec::<String>::new());
         let host_jobs = if names.len() == 1 { 1 } else { 2 };
         let seen = fake.targets();
@@ -1284,14 +1095,14 @@ fn host_calls_grow_with_earlier_stages_and_not_with_jobs() -> Result<(), Box<dyn
             };
             assert_eq!(call.authorization.as_deref(), token, "{call:?}");
         }
-        counts.push((seen.len(), 1 + read * (4 + 2 * host_jobs) + refused));
+        counts.push((seen.len(), 5 + 2 * host_jobs));
     }
     for (seen, formula) in &counts {
         assert_eq!(seen, formula, "{counts:?}");
     }
     assert_eq!(
         counts.iter().map(|(seen, _)| *seen).collect::<Vec<_>>(),
-        vec![7, 9, 9, 10, 8]
+        vec![7, 9]
     );
     Ok(())
 }
@@ -1383,7 +1194,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.pulls[0]["base"]["ref"] = json!(RELEASE_BRANCH);
                 Ok(())
             },
-            then: Then::Prior(|p| p.witness.stage = Stage::ReleaseRequest),
+            then: Then::Gap(None, "pulls[].base.ref"),
         },
         FactRow {
             fact: "the host job is named twice",
@@ -1418,7 +1229,7 @@ fn fact_rows() -> Vec<FactRow> {
             },
             then: Then::Both(None, "runs.workflow_runs[].id: named twice", |p| {
                 p.witness.head_holds_base = false;
-                p.witness.inputs = None;
+                p.witness.inputs_read = false;
                 p.witness.scope = None;
             }),
         },
@@ -1616,7 +1427,6 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
     let state = Arc::new(Mutex::new(World::default()));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let spec = wanted(
         &commits,
         &commits.head,
@@ -1641,7 +1451,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
         if let Ok(mut current) = state.lock() {
             *current = changed;
         }
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
         let got = planned(&now, &specs, &gathered.priors);
         let mut oracle = BTreeMap::new();
         let (gap, change) = match row.then {
@@ -1650,7 +1460,7 @@ fn each_reply_fact_the_adapter_reads_gives_a_named_gap_or_the_verdict_of_the_sta
             Then::Both(job, fact, change) => (Some((job, fact)), Some(change)),
         };
         if let Some(change) = change {
-            let mut prior = oracle_prior(&commits, LINT, Class::Tree, Earlier::Passed)?;
+            let mut prior = oracle_prior(&commits, LINT, Earlier::Passed)?;
             change(&mut prior);
             oracle.insert(LINT.to_owned(), vec![prior]);
         }
@@ -1697,7 +1507,6 @@ fn a_list_reply_is_whole_only_when_its_link_headers_prove_no_next_page()
     let state = Arc::new(Mutex::new(World::default()));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let specs = vec![wanted(
         &commits,
         &commits.head,
@@ -1731,7 +1540,7 @@ fn a_list_reply_is_whole_only_when_its_link_headers_prove_no_next_page()
         if let Ok(mut current) = state.lock() {
             *current = changed;
         }
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
         let got = planned(&now, &specs, &gathered.priors);
         let want = if want_gaps.is_empty() {
             vec![format!("{LINT}: covered by {RUN} attempt 1")]
@@ -1762,7 +1571,6 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
     let state = Arc::new(Mutex::new(World::default()));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let specs = vec![wanted(
         &commits,
         &commits.head,
@@ -1779,7 +1587,7 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
         record.to_json()?.into_bytes(),
     )];
     let verdict = |found: Option<Found>| -> Result<Vec<String>, Box<dyn Error>> {
-        let mut prior = oracle_prior(&commits, LINT, Class::Tree, Earlier::Passed)?;
+        let mut prior = oracle_prior(&commits, LINT, Earlier::Passed)?;
         if let Some(found) = found {
             no_record(&mut prior, found);
         }
@@ -1818,7 +1626,7 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
         if let Ok(mut current) = state.lock() {
             *current = changed;
         }
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
         let got = planned(&now, &specs, &gathered.priors);
         if got != want || !gathered.gaps.is_empty() {
             wrong.push(format!(
@@ -1869,8 +1677,7 @@ fn a_job_the_adapter_cannot_judge_from_its_record_alone_runs() -> Result<(), Box
     )?));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
-    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
     assert_eq!(strays(&state), Vec::<String>::new());
     let now = now_for(&commits, &commits.head, &commits.base)?;
     assert_eq!(
@@ -1911,10 +1718,9 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         vec!["src/a.txt".into()],
     )?];
     let now = now_for(&commits, &commits.head, &commits.base)?;
-    let candidates = vec![commits.head.clone()];
     let absent_pin = Ask {
         tool_lock: "absent.lock.json",
-        ..ask(&commits, &candidates, &specs)
+        ..ask(&commits, &commits.head, &specs)
     };
     let gathered = gather(&absent_pin, &host);
     assert_eq!(
@@ -1936,8 +1742,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         current.runs["workflow_runs"][0]["head_commit"]["id"] = json!(missing);
         current.runs["workflow_runs"][0]["head_commit"]["tree_id"] = json!("3".repeat(40));
     }
-    let candidates = vec![missing.clone()];
-    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let gathered = gather(&ask(&commits, &missing, &specs), &host);
     assert_eq!(
         planned(&now, &specs, &gathered.priors),
         vec![format!("{LINT}: run no-prior")]
@@ -1957,7 +1762,7 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         if let Ok(mut current) = state.lock() {
             current.runs["workflow_runs"][0]["head_commit"]["tree_id"] = json!(id);
         }
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, &missing, &specs), &host);
         let got = (planned(&now, &specs, &gathered.priors), gathered.gaps);
         if got
             != (
@@ -1982,11 +1787,10 @@ fn a_fact_missing_from_the_local_store_runs_with_a_named_gap() -> Result<(), Box
         current.compare["base_commit"]["sha"] = json!(absent_before);
         current.compare["merge_base_commit"]["sha"] = json!(absent_before);
     }
-    let candidates = vec![commits.head.clone()];
     let gathered = gather(
         &Ask {
             before: &absent_before,
-            ..ask(&commits, &candidates, &specs)
+            ..ask(&commits, &commits.head, &specs)
         },
         &host,
     );
@@ -2450,7 +2254,6 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
     let state = Arc::new(Mutex::new(World::default()));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let specs = vec![wanted(
         &commits,
         &commits.head,
@@ -2471,7 +2274,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
     if let Ok(mut current) = state.lock() {
         *current = good()?;
     }
-    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
     assert_eq!(
         (planned(&now, &specs, &gathered.priors), gathered.gaps),
         (
@@ -2496,7 +2299,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
             if let Ok(mut current) = state.lock() {
                 *current = changed;
             }
-            let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+            let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
             let got = planned(&now, &specs, &gathered.priors);
             let want_gaps = vec![gap_of(&commits.head, job_of(gap), gap)];
             if got.len() != 1
@@ -2520,10 +2323,9 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
 }
 
 /// The calls of `hard-eng delivered`. Its own tests judge their replies.
-const ONLY_AFTER_A_MERGE: [&str; 7] = [
+const ONLY_AFTER_A_MERGE: [&str; 6] = [
     "merged_pull",
     "changed_files",
-    "pushes_of",
     "branch_pushes",
     "pull_commits",
     "default_branch",
@@ -2604,7 +2406,6 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
     let state = Arc::new(Mutex::new(changed));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let specs = vec![wanted(
         &commits,
         &commits.head,
@@ -2612,7 +2413,7 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
         Class::Tree,
         vec!["src/a.txt".into()],
     )?];
-    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
     let now = now_for(&commits, &commits.head, &commits.base)?;
     assert_eq!(
         (planned(&now, &specs, &gathered.priors), gathered.gaps),
@@ -2635,8 +2436,8 @@ fn a_request_base_shaped_like_a_path_reaches_no_host_call() -> Result<(), Box<dy
         )),
         "{seen:?}"
     );
-    let path_shaped = vec!["../../../../user#".to_owned()];
-    let gathered = gather(&ask(&commits, &path_shaped, &specs), &host);
+    let path_shaped = "../../../../user#";
+    let gathered = gather(&ask(&commits, path_shaped, &specs), &host);
     assert_eq!(
         gathered.gaps,
         vec![gap_of(
@@ -2668,7 +2469,6 @@ fn a_failed_host_job_beside_a_passed_one_gets_its_download_for_the_decision_and_
     let state = Arc::new(Mutex::new(changed));
     let fake = stand_in(Arc::clone(&state))?;
     let host = host_at(fake.address());
-    let candidates = vec![commits.head.clone()];
     let specs = [LINT, TEST]
         .into_iter()
         .map(|name| {
@@ -2681,7 +2481,7 @@ fn a_failed_host_job_beside_a_passed_one_gets_its_download_for_the_decision_and_
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+    let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
     let now = now_for(&commits, &commits.head, &commits.base)?;
     assert_eq!(
         (planned(&now, &specs, &gathered.priors), gathered.gaps),
@@ -2752,7 +2552,6 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
             6,
         ),
     ];
-    let candidates = vec![commits.head.clone()];
     let specs = vec![wanted(
         &commits,
         &commits.head,
@@ -2773,7 +2572,7 @@ fn a_host_job_that_cannot_give_a_witness_starts_no_comparison_call() -> Result<(
         let state = Arc::new(Mutex::new(changed));
         let fake = stand_in(Arc::clone(&state))?;
         let host = host_at(fake.address());
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
         assert_eq!(
             (planned(&now, &specs, &gathered.priors), gathered.gaps),
             (
@@ -2835,13 +2634,10 @@ fn gather_from(
     world_now: World,
     specs: &[JobSpec],
 ) -> Gathered {
-    let candidates: Vec<String> = std::iter::once(commits.head.clone())
-        .chain(world_now.second.as_ref().map(|(head, _)| head.clone()))
-        .collect();
     if let Ok(mut current) = state.lock() {
         *current = world_now;
     }
-    gather(&ask(commits, &candidates, specs), host)
+    gather(&ask(commits, &commits.head, specs), host)
 }
 
 #[test]
@@ -2923,9 +2719,8 @@ fn a_newer_or_zero_attempt_on_any_entry_of_the_run_refuses_the_witness_of_an_old
 }
 
 #[test]
-fn doubtful_evidence_on_one_candidate_reaches_the_decision_beside_a_clean_candidate()
--> Result<(), Box<dyn Error>> {
-    let commits = commits("stage-host-beside")?;
+fn doubtful_evidence_on_the_candidate_reaches_the_decision() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-doubtful")?;
     let cases: [(&str, Edit); 7] = [
         ("two artifacts with the record name", |w, _| {
             doubled_first(&mut w.artifacts, "artifacts");
@@ -2988,19 +2783,10 @@ fn doubtful_evidence_on_one_candidate_reaches_the_decision_beside_a_clean_candid
         vec!["src/a.txt".into()],
     )?];
     let now = now_for(&commits, &commits.head, &commits.base)?;
-    let mut clean = world(&commits, &jobs, Earlier::Passed, Shape::Whole, None)?;
-    beside(&mut clean, &commits, &jobs, Beside::Clean)?;
-    let (got, gaps) = decide_beside(&commits, clean, &now, &specs)?;
-    assert_eq!(gaps, Vec::new());
-    assert!(
-        got.len() == 1 && got.iter().all(|word| word.contains(": covered by ")),
-        "{got:?}"
-    );
     let mut wrong = Vec::new();
     for (case, edit) in cases {
         let mut changed = world(&commits, &jobs, Earlier::Passed, Shape::Whole, None)?;
         edit(&mut changed, &commits)?;
-        beside(&mut changed, &commits, &jobs, Beside::Clean)?;
         let (got, _) = decide_beside(&commits, changed, &now, &specs)?;
         let want = vec![format!("{LINT}: run record-ambiguous")];
         if got != want {
@@ -3016,7 +2802,6 @@ const ROUND_ONE: &str = include_str!("stage_host_round1.txt");
 fn code_of(words: &[String]) -> char {
     match words {
         [word] if word.contains(": covered by ") => 'c',
-        [word] if word.contains(": refused ") => 'f',
         [word] if word.contains(": run ") => 'r',
         _ => '?',
     }
@@ -3110,21 +2895,18 @@ fn compare_item(
         gaps: Vec::new(),
         strays: Vec::new(),
     };
-    for side in BESIDE {
-        let mut changed = world(commits, &jobs, earlier, shape, None)?;
-        if let Item::Field(path, _, value) = item {
-            change_at(&mut changed, path, value.clone())?;
-        }
-        beside(&mut changed, commits, &jobs, side)?;
-        let gathered = gather_from(state, host, commits, changed, &wanted_for.gather);
-        for (now, specs) in plans {
-            compared
-                .codes
-                .push(code_of(&planned(now, specs, &gathered.priors)));
-            compared.gaps.push(gathered.gaps.clone());
-        }
-        compared.strays.extend(strays(state));
+    let mut changed = world(commits, &jobs, earlier, shape, None)?;
+    if let Item::Field(path, _, value) = item {
+        change_at(&mut changed, path, value.clone())?;
     }
+    let gathered = gather_from(state, host, commits, changed, &wanted_for.gather);
+    for (now, specs) in plans {
+        compared
+            .codes
+            .push(code_of(&planned(now, specs, &gathered.priors)));
+        compared.gaps.push(gathered.gaps.clone());
+    }
+    compared.strays.extend(strays(state));
     Ok(compared)
 }
 
@@ -3203,77 +2985,32 @@ fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
     Ok(rows.into_iter().map(|(_, compared)| compared).collect())
 }
 
-const WORSE: [(&str, usize); 46] = [
-    ("Alone artifacts.artifacts[].workflow_run.head_branch", 4),
-    (
-        "Alone artifacts.artifacts[].workflow_run.head_repository_id",
-        3,
-    ),
-    ("Alone artifacts.artifacts[].workflow_run.repository_id", 3),
-    ("Alone compare.base_commit", 2),
-    ("Alone compare.base_commit.sha", 2),
-    ("Alone compare.status", 4),
-    ("Alone compare: the reply is missing or unreadable", 3),
-    ("Alone jobs.jobs[].head_branch", 4),
-    ("Alone jobs.jobs[].run_id", 3),
-    ("Alone jobs.jobs[].status", 2),
-    ("Alone jobs.jobs[].steps[].conclusion", 1),
-    ("Alone runs.workflow_runs[].conclusion", 4),
-    ("Alone runs.workflow_runs[].head_branch", 3),
-    ("Alone runs.workflow_runs[].head_commit.id", 4),
-    ("Alone runs.workflow_runs[].head_repository.id", 4),
-    ("Alone pulls[].base.repo", 2),
-    ("Alone pulls[].base.repo.id", 4),
-    ("Alone pulls[].head.ref", 3),
-    ("Alone pulls[].head.repo", 2),
-    ("Alone pulls[].head.repo.id", 4),
-    ("Alone runs.workflow_runs[].referenced_workflows[].path", 2),
-    ("Alone runs.workflow_runs[].referenced_workflows[].sha", 6),
-    ("Alone runs.workflow_runs[].repository", 2),
-    ("Alone runs.workflow_runs[].repository.full_name", 5),
-    ("Alone runs.workflow_runs[].repository.id", 2),
-    (
-        "DoubledArtifact compare: the reply is missing or unreadable",
-        5,
-    ),
-    ("DoubledJob jobs.jobs[].name", 87),
-    ("DoubledJob runs.workflow_runs[].conclusion", 12),
-    ("DoubledJob runs.workflow_runs[].head_branch", 3),
-    ("DoubledJob runs.workflow_runs[].head_commit.id", 4),
-    ("DoubledJob runs.workflow_runs[].head_repository.id", 4),
-    ("DoubledJob pulls[].base.repo", 2),
-    ("DoubledJob pulls[].base.repo.id", 4),
-    ("DoubledJob pulls[].head.ref", 3),
-    ("DoubledJob pulls[].head.repo", 2),
-    ("DoubledJob pulls[].head.repo.id", 4),
-    (
-        "DoubledJob runs.workflow_runs[].referenced_workflows[].path",
-        2,
-    ),
-    (
-        "DoubledJob runs.workflow_runs[].referenced_workflows[].sha",
-        6,
-    ),
-    ("DoubledJob runs.workflow_runs[].repository", 2),
-    ("DoubledJob runs.workflow_runs[].repository.full_name", 5),
-    ("DoubledJob runs.workflow_runs[].repository.id", 2),
-    ("TwoRecords compare: the reply is missing or unreadable", 5),
-    (
-        "Clean pulls: the reply is missing, unreadable or cut short",
-        12,
-    ),
-    (
-        "DoubledArtifact pulls: the reply is missing, unreadable or cut short",
-        12,
-    ),
-    (
-        "DoubledJob pulls: the reply is missing, unreadable or cut short",
-        12,
-    ),
-    (
-        "TwoRecords pulls: the reply is missing, unreadable or cut short",
-        12,
-    ),
+const WORSE: [(&str, usize); 25] = [
+    ("artifacts.artifacts[].workflow_run.head_branch", 4),
+    ("artifacts.artifacts[].workflow_run.head_repository_id", 3),
+    ("artifacts.artifacts[].workflow_run.repository_id", 3),
+    ("compare.base_commit", 2),
+    ("compare.base_commit.sha", 2),
+    ("compare.status", 4),
+    ("compare: the reply is missing or unreadable", 3),
+    ("jobs.jobs[].head_branch", 4),
+    ("jobs.jobs[].run_id", 3),
+    ("jobs.jobs[].status", 2),
+    ("jobs.jobs[].steps[].conclusion", 1),
+    ("runs.workflow_runs[].conclusion", 4),
+    ("runs.workflow_runs[].head_branch", 3),
+    ("runs.workflow_runs[].head_commit.id", 4),
+    ("runs.workflow_runs[].head_repository.id", 4),
+    ("pulls[].base.repo", 2),
+    ("pulls[].base.repo.id", 4),
+    ("pulls[].head.ref", 3),
+    ("pulls[].head.repo", 2),
+    ("pulls[].head.repo.id", 4),
+    ("runs.workflow_runs[].referenced_workflows[].path", 2),
+    ("runs.workflow_runs[].referenced_workflows[].sha", 6),
+    ("runs.workflow_runs[].repository", 2),
+    ("runs.workflow_runs[].repository.full_name", 5),
+    ("runs.workflow_runs[].repository.id", 2),
 ];
 
 #[test]
@@ -3285,21 +3022,16 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         .filter(|line| !line.starts_with('#'))
         .filter_map(|line| line.rsplit_once(": "))
         .collect();
-    let alone = stored.iter().fold((0, 0), |(field, table), (key, codes)| {
-        let first = if key.starts_with("field ") { 1 } else { 6 };
-        let covered = codes
-            .chars()
-            .take(first)
-            .filter(|code| *code == 'c')
-            .count();
-        if first == 1 {
+    let covered = stored.iter().fold((0, 0), |(field, table), (key, codes)| {
+        let covered = codes.chars().filter(|code| *code == 'c').count();
+        if key.starts_with("field ") {
             (field + covered, table)
         } else {
             (field, table + covered)
         }
     });
     assert_eq!(
-        alone,
+        covered,
         (78, 3),
         "the stored values hold the covered rows of round one"
     );
@@ -3342,7 +3074,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
                 .iter()
                 .map(|stray| format!("{}: {stray}", row.key)),
         );
-        let width = row.codes.len() / BESIDE.len();
+        let width = row.codes.len();
         for (index, ((now_code, then_code), gaps)) in row
             .codes
             .chars()
@@ -3351,14 +3083,10 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
             .enumerate()
         {
             size += 1;
-            let side = BESIDE
-                .get(index / width.max(1))
-                .copied()
-                .unwrap_or(Beside::Alone);
             if now_code == 'c' && then_code != 'c' {
                 better.push(format!("{}: {}, round one {round_one}", row.key, row.codes));
             }
-            let input = INPUTS.get(index % width).filter(|_| width == INPUTS.len());
+            let input = INPUTS.get(index).filter(|_| width == INPUTS.len());
             if then_code == 'c' && input == Some(&Input::AnotherBase) {
                 assert_eq!(now_code, 'r', "{}: the owner key names the base", row.key);
                 other_base += 1;
@@ -3371,7 +3099,7 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
                     .filter(|fact| named.contains(fact))
                     .collect();
                 match facts.first() {
-                    Some(fact) => *worse.entry(format!("{side:?} {fact}")).or_default() += 1,
+                    Some(fact) => *worse.entry((*fact).to_owned()).or_default() += 1,
                     None => unnamed.push(format!("{}: {gaps:?}", row.key)),
                 }
             }
@@ -3384,18 +3112,18 @@ fn no_set_of_host_replies_gives_a_better_verdict_than_the_round_one_adapter()
         unnamed.len()
     );
     assert_eq!(
-        other_base, 133,
+        other_base, 1,
         "the rows of a tree job over another base that round one covered"
     );
     assert!(strays_seen.is_empty(), "{strays_seen:#?}");
-    assert_eq!(size, 3170);
+    assert_eq!(size, 634);
     assert_eq!(
         worse,
         WORSE
             .iter()
             .map(|(key, count)| ((*key).to_owned(), *count))
             .collect::<BTreeMap<_, _>>(),
-        "the rows worse than round one, by side and gap"
+        "the rows worse than round one, by gap"
     );
     Ok(())
 }
@@ -3740,8 +3468,7 @@ fn a_candidate_or_request_base_that_is_not_a_lowercase_commit_id_reaches_no_call
         )?));
         let fake = stand_in(Arc::clone(&state))?;
         let host = host_at(fake.address());
-        let candidates = vec![form.clone()];
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, form, &specs), &host);
         let calls = fake.targets().len();
         if gathered.gaps != vec![gap_of(form, None, "the candidate is not a commit id")]
             || calls != 0
@@ -3763,8 +3490,7 @@ fn a_candidate_or_request_base_that_is_not_a_lowercase_commit_id_reaches_no_call
         let state = Arc::new(Mutex::new(changed));
         let fake = stand_in(Arc::clone(&state))?;
         let host = host_at(fake.address());
-        let candidates = vec![commits.head.clone()];
-        let gathered = gather(&ask(&commits, &candidates, &specs), &host);
+        let gathered = gather(&ask(&commits, &commits.head, &specs), &host);
         let seen: Vec<String> = fake.targets().into_iter().map(|call| call.target).collect();
         if !gathered.gaps.is_empty()
             || seen

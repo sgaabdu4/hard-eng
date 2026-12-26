@@ -9,10 +9,10 @@ mod tree;
 
 use crate::criteria::ServiceCall;
 use crate::git::{self, shell_word};
-use crate::graph::is_script;
 use crate::plain;
 use crate::rules;
 use crate::service::ServiceRow;
+use crate::tsc::is_source;
 use crate::work::{CheckError, has_modules_folder};
 use find::{Call, MOST_BYTES, Table};
 use skipped::Skipped;
@@ -67,7 +67,7 @@ fn find(root: &Path, base: &str, runs: &BTreeSet<String>) -> Result<Found, Check
     let changes = git::changes(root, base)?;
     for change in changes.iter().filter(|change| !change.deleted) {
         let path = change.path.as_str();
-        if is_script(path) || is_left_out(path) || runs.contains(path) {
+        if is_source(path) || is_left_out(path) || runs.contains(path) {
             continue;
         }
         match skipped::of(root, path) {
@@ -79,7 +79,7 @@ fn find(root: &Path, base: &str, runs: &BTreeSet<String>) -> Result<Found, Check
             None => {}
         }
     }
-    let is_read = |path: &str| is_script(path) && !is_left_out(path) && !runs.contains(path);
+    let is_read = |path: &str| is_source(path) && !is_left_out(path) && !runs.contains(path);
     if !changes.iter().any(|change| is_read(&change.path)) {
         return Ok(found);
     }
@@ -164,14 +164,8 @@ fn files(count: usize) -> &'static str {
 }
 
 fn first(paths: &[String]) -> String {
-    let shown: Vec<String> = paths
-        .iter()
-        .take(AT_MOST)
-        .map(|path| plain::one_line(path))
-        .collect();
-    let more = paths.len().saturating_sub(AT_MOST);
-    let more = (more > 0).then(|| format!(" and {more} more"));
-    format!("{}{}", shown.join(", "), more.unwrap_or_default())
+    let shown: Vec<String> = paths.iter().map(|path| plain::one_line(path)).collect();
+    plain::first_of(&shown, AT_MOST)
 }
 
 fn places<'a>(found: impl Iterator<Item = &'a (String, u32)>) -> String {

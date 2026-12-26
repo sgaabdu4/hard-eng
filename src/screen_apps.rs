@@ -7,7 +7,7 @@ use crate::screen_owed::{self, Owed};
 use crate::screen_run::{self, Plan, UNPROVED};
 use crate::work::{CheckError, Tool, io};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -312,7 +312,10 @@ impl Asked {
 }
 
 /// The merge base that the base app starts from, HEAD, and what the change asks for.
-fn ask(config: &Config, given: &BTreeSet<String>) -> Result<(String, String, Asked), CheckError> {
+fn ask(
+    config: &Config,
+    given: &BTreeSet<String>,
+) -> Result<(PathBuf, String, String, Asked), CheckError> {
     let root = config.root.canonicalize().map_err(io)?;
     let compared = git::compared(&root, &config.base).map_err(|error| {
         CheckError(format!(
@@ -347,7 +350,7 @@ fn ask(config: &Config, given: &BTreeSet<String>) -> Result<(String, String, Ask
             asked.problems.push(format!("{error}. Next step: {step}."));
         }
     }
-    Ok((base, head, asked))
+    Ok((root, base, head, asked))
 }
 
 /// The check of the pages, in a thread of its own, so that the two apps are watched while it runs.
@@ -430,7 +433,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         Ok(guard) => guard,
         Err(error) => return stopped(&format!("signals cannot be read: {error}")),
     };
-    let (base, head, asked) = match ask(&config, &words.routes) {
+    let (root, base, head, asked) = match ask(&config, &words.routes) {
         Ok(asked) => asked,
         Err(error) => return stopped(&error.0),
     };
@@ -472,10 +475,6 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         return stopped(&error.to_string());
     }
     let (base_commit, head_commit) = (base.clone(), head.clone());
-    let root = config
-        .root
-        .canonicalize()
-        .unwrap_or_else(|_| config.root.clone());
     let app = config.app.clone();
     let added: Vec<String> = asked.routes.into_keys().collect();
     let ended = bun().map_err(CheckError).and_then(|bun| {

@@ -1,8 +1,9 @@
 mod scratch;
 
 use hard_eng::packages::{
-    Advisory, Checked, LIST_AGE_LIMIT, List, Package, RELEASE_AGE_FLOOR, ReleaseAge, Scanner,
-    Young, advisories, base_lock, lock, read_advisories, read_release, refresh, release_age, young,
+    Advisory, Checked, LIST_AGE_LIMIT, List, Lock, Package, RELEASE_AGE_FLOOR, ReleaseAge, Scanner,
+    Young, base_lock, fixed, head_lock, judge_age, lock, read_advisories, read_published, refresh,
+    release_age, required, usable,
 };
 use hard_eng::work::{tool_command, unique};
 use scratch::scratch;
@@ -87,7 +88,6 @@ fn says<T: std::fmt::Debug>(checked: &Checked<T>, needle: &str) {
         checked.unproved.iter().any(|why| why.contains(needle)),
         "{checked:?} does not say {needle}"
     );
-    assert!(!checked.passed());
 }
 
 struct Project {
@@ -137,31 +137,51 @@ impl Project {
         Ok(refresh(&scanner, List::Npm, at(now))?)
     }
 
-    fn scanned(&self, now: u64) -> Result<Checked<Advisory>, Box<dyn Error>> {
-        let program = self.program();
-        let scanner = Scanner {
-            program: &program,
-            list: &self.list(),
-        };
-        Ok(advisories(&scanner, &self.root, at(now)))
+    fn refused(&self, now: u64, needle: &str) {
+        let why = usable(&self.list(), List::Npm, at(now)).err();
+        assert!(
+            why.as_deref().is_some_and(|why| why.contains(needle)),
+            "{why:?} does not say {needle}"
+        );
     }
 
-    fn advisories(&self) -> Result<Checked<Advisory>, Box<dyn Error>> {
+    fn advisories(&self) -> Result<Vec<Advisory>, Box<dyn Error>> {
         self.serve("the list")?;
         self.refresh(NOW)?;
         for log in ["args", "env"] {
             fs::remove_file(self.root.join(".fake").join(log))?;
         }
-        self.scanned(NOW)
-    }
-
-    fn young(&self, base: Option<&str>, now: SystemTime) -> Checked<Young> {
         let (program, list) = (self.program(), self.list());
         let scanner = Scanner {
             program: &program,
             list: &list,
         };
-        young(Path::new(STAND_IN), &scanner, &self.root, base, now)
+        let text = fs::read_to_string(self.root.join("bun.lock"))?;
+        let lock = lock(&self.root, &text)?;
+        let start =
+            |mut command: std::process::Command| command.output().map_err(|e| e.to_string());
+        Ok(scanner.faults(&text, &lock, start)?)
+    }
+
+    /// The added packages of `bun.lock` that no fix in place of a faulty one excuses.
+    fn young(&self, base: &str) -> Result<Vec<String>, Box<dyn Error>> {
+        let base = lock(&self.root, base)?;
+        let head = fs::read_to_string(self.root.join("bun.lock"))?;
+        let head = lock(&self.root, &head)?;
+        let read = |report: &str, lock: &Lock| {
+            let exit = self.said(&format!("{report}.exit"))?.parse()?;
+            let report = self.said(&format!("{report}.json"))?;
+            let checked = read_advisories(&report, Some(exit), lock);
+            assert!(checked.unproved.is_empty(), "{checked:?}");
+            Ok::<_, Box<dyn Error>>(checked.found)
+        };
+        let (before, after) = (read("elsewhere", &base)?, read("report", &head)?);
+        let fixes = fixed(&base, &before, &head, &after);
+        let added = head.published.difference(&base.published);
+        Ok(added
+            .filter(|one| !fixes.contains(&(one.name.clone(), one.version.clone())))
+            .map(|one| format!("{}@{}", one.name, one.version))
+            .collect())
     }
 }
 
@@ -283,7 +303,7 @@ fn a_report_of_every_package_with_no_advisory_passes() -> Result<(), Box<dyn Err
     let root = scratch("packages-clean")?;
     let lock = lock(&root, &recorded_lock())?;
     let checked = read_advisories(&clean()?.to_string(), Some(0), &lock);
-    assert!(checked.passed(), "{checked:?}");
+    assert_eq!((checked.found, checked.unproved), (vec![], vec![]));
     Ok(())
 }
 
@@ -344,10 +364,8 @@ fn the_scan_is_offline_and_reads_the_local_list_and_no_setting_of_the_project()
     let project = Project::new("packages-scan")?;
     project.write("bun.lock", &recorded_lock())?;
     project.write("osv-scanner.toml", "[[PackageOverrides]]\nignore = true\n")?;
-    project.write(".fake/report.json", FOUND)?;
-    project.write(".fake/report.exit", "1")?;
-    let checked = project.advisories()?;
-    assert_eq!((checked.found.len(), checked.unproved.len()), (5, 0));
+    let found = project.advisories()?;
+    assert_eq!(found.len(), 5);
     let args = project.said("args")?;
     assert_eq!(
         args.lines().collect::<Vec<_>>(),
@@ -463,81 +481,67 @@ fn a_download_that_does_not_prove_its_list_keeps_the_old_one() -> Result<(), Box
         fs::read_to_string(project.list().join("osv-scalibr/npm/all.zip"))?,
         "the old list"
     );
-    let old = project.scanned(NOW + DAY + 1)?;
-    says(&old, "86401 seconds old");
+    project.refused(NOW + DAY + 1, "86401 seconds old");
     Ok(())
 }
 
 #[test]
 fn a_list_that_is_missing_damaged_old_or_from_later_is_not_proved() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-list")?;
-    project.write("bun.lock", &recorded_lock())?;
-    project.write(".fake/report.json", &clean()?.to_string())?;
-    says(&project.scanned(NOW)?, "no local advisory list");
-    assert!(project.said("args").is_err(), "the scanner started");
+    project.refused(NOW, "no local advisory list");
 
     project.serve("the list")?;
     project.refresh(NOW)?;
     assert_eq!(LIST_AGE_LIMIT, DAY);
-    let last = project.scanned(NOW + DAY)?;
-    assert!(last.passed(), "{last:?}");
-    says(&project.scanned(NOW + DAY + 1)?, "86401 seconds old");
-    says(&project.scanned(NOW - 1)?, "later than the clock");
+    usable(&project.list(), List::Npm, at(NOW + DAY))?;
+    project.refused(NOW + DAY + 1, "86401 seconds old");
+    project.refused(NOW - 1, "later than the clock");
 
     project.write("list/osv-scalibr/npm/all.zip", "the lisT")?;
-    says(&project.scanned(NOW)?, "damaged");
+    project.refused(NOW, "damaged");
     fs::remove_file(project.list().join("osv-scalibr/npm/all.zip"))?;
-    says(&project.scanned(NOW)?, "no local advisory list");
+    project.refused(NOW, "no local advisory list");
     project.refresh(NOW)?;
     project.write("list/npm.json", "{")?;
-    says(&project.scanned(NOW)?, "no local advisory list");
-    Ok(())
-}
-
-#[test]
-fn a_package_from_outside_a_registry_is_not_proved() -> Result<(), Box<dyn Error>> {
-    let project = Project::new("packages-outside")?;
-    project.write(
-        "bun.lock",
-        &lock_of(&["\"git\": [\"git@github:owner/git#abc1234\", {}, \"x\"],".to_owned()]),
-    )?;
-    let checked = project.scanned(NOW)?;
-    says(&checked, "git@github:owner/git#abc1234");
-    assert_eq!(checked.unproved.len(), 1);
+    project.refused(NOW, "no local advisory list");
     Ok(())
 }
 
 #[test]
 fn a_project_with_no_readable_lock_is_no_pass() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-no-lock")?;
-    assert!(project.scanned(NOW)?.passed());
+    let refused = |needle: &str| {
+        let why = head_lock(&project.root).err();
+        assert!(
+            why.as_deref().is_some_and(|why| why.contains(needle)),
+            "{why:?} does not say {needle}"
+        );
+    };
+    assert_eq!(head_lock(&project.root)?, None);
     project.write("package.json", r#"{"name": "a", "dependencies": {}}"#)?;
-    assert!(project.scanned(NOW)?.passed());
+    assert_eq!(head_lock(&project.root)?, None);
     project.write("package.json", r#"{"devDependencies": {"b": "1.0.0"}}"#)?;
-    says(&project.scanned(NOW)?, "there is no bun.lock");
-    says(&project.young(None, UNIX_EPOCH), "there is no bun.lock");
+    refused("there is no bun.lock");
     project.write("package.json", r#"{"workspaces": ["packages/*"]}"#)?;
-    says(&project.scanned(NOW)?, "there is no bun.lock");
+    refused("there is no bun.lock");
     project.write("bun.lockb", "")?;
-    says(&project.scanned(NOW)?, "bun.lockb");
+    refused("bun.lockb");
     Ok(())
 }
 
 #[test]
 fn a_scanner_that_is_absent_is_no_pass() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-absent")?;
-    project.write("bun.lock", &recorded_lock())?;
-    project.serve("the list")?;
-    project.refresh(NOW)?;
     let scanner = Scanner {
         program: &project.root.join("no-scanner"),
         list: &project.list(),
     };
-    says(
-        &advisories(&scanner, &project.root, at(NOW)),
-        "cannot start",
+    let why = refresh(&scanner, List::Npm, at(NOW)).err();
+    assert!(
+        why.as_deref()
+            .is_some_and(|why| why.contains("cannot start")),
+        "{why:?}"
     );
-    assert!(refresh(&scanner, List::Npm, at(NOW)).is_err());
     Ok(())
 }
 
@@ -616,6 +620,17 @@ fn info(name: &str, version: &str, published: &str) -> String {
 
 fn after(seconds: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(PUBLISHED_SECONDS + seconds)
+}
+
+fn read_release(
+    report: &str,
+    exit: Option<i32>,
+    package: &Package,
+    required: u64,
+    now: SystemTime,
+) -> Result<Option<Young>, String> {
+    let published = read_published(report, exit, package)?;
+    judge_age(package, &published, required, now)
 }
 
 #[test]
@@ -734,31 +749,6 @@ fn a_publish_time_that_is_not_known_is_no_pass() {
     }
 }
 
-fn aged(name: &str) -> Result<Project, Box<dyn Error>> {
-    let project = Project::new(name)?;
-    project.write(
-        "bunfig.toml",
-        "[install]\nminimumReleaseAge = 259200\nminimumReleaseAgeExcludes = [\"trusted\"]\n",
-    )?;
-    project.write(
-        "bun.lock",
-        &lock_of(&[
-            entry("kept", "kept", "1.0.0"),
-            entry("moved", "moved", "2.0.0"),
-            entry("@s/new", "@s/new", "1.0.0"),
-            entry("trusted", "trusted", "1.0.0"),
-        ]),
-    )?;
-    project.write(
-        ".fake/@s_new@1.0.0.json",
-        &info("@s/new", "1.0.0", PUBLISHED),
-    )?;
-    project.write(".fake/moved@2.0.0.json", &info("moved", "2.0.0", PUBLISHED))?;
-    let trusted = info("trusted", "1.0.0", PUBLISHED);
-    project.write(".fake/trusted@1.0.0.json", &trusted)?;
-    Ok(project)
-}
-
 fn base() -> String {
     lock_of(&[
         entry("kept", "kept", "1.0.0"),
@@ -767,149 +757,32 @@ fn base() -> String {
 }
 
 #[test]
-fn only_added_and_updated_packages_are_held_to_the_age() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-age")?;
-    let old = project.young(Some(&base()), after(3 * DAY));
-    assert!(old.passed(), "{old:?}");
-    let args = project.said("args")?;
-    assert_eq!(
-        args.lines().collect::<Vec<_>>(),
-        [
-            "info",
-            "@s/new@1.0.0",
-            "--json",
-            "info",
-            "moved@2.0.0",
-            "--json",
-            "info",
-            "trusted@1.0.0",
-            "--json"
-        ]
-    );
-    let young = project.young(Some(&base()), after(DAY));
-    let names: Vec<&str> = young.found.iter().map(|one| one.package.as_str()).collect();
-    assert_eq!(names, ["@s/new", "moved", "trusted"]);
-    says(&young, "no local advisory list");
-    assert_eq!(young.unproved.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn a_registry_that_gives_no_answer_is_no_pass() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-age-offline")?;
-    project.write(".fake/moved@2.0.0.exit", "1")?;
-    let checked = project.young(Some(&base()), after(3 * DAY));
-    says(&checked, "moved@2.0.0");
-    assert_eq!(checked.unproved.len(), 1);
-    Ok(())
-}
-
-#[test]
-fn a_change_with_no_new_package_needs_no_setting_and_no_registry() -> Result<(), Box<dyn Error>> {
-    let project = Project::new("packages-age-same")?;
-    project.write("bun.lock", &base())?;
-    let scanner = Scanner {
-        program: &project.root.join("no-scanner"),
-        list: &project.list(),
-    };
-    let same = young(
-        &project.root.join("no-bun"),
-        &scanner,
-        &project.root,
-        Some(&base()),
-        UNIX_EPOCH,
-    );
-    assert!(same.passed(), "{same:?}");
-    Ok(())
-}
-
-fn held(checked: &Checked<Young>) -> Vec<(&str, u64)> {
-    checked
-        .found
-        .iter()
-        .map(|one| (one.package.as_str(), one.required))
-        .collect()
-}
-
-#[test]
 fn a_project_with_no_setting_is_held_to_three_days() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-age-unset")?;
-    fs::remove_file(project.root.join("bunfig.toml"))?;
     assert_eq!(RELEASE_AGE_FLOOR, 3 * DAY);
-    let three_days = [
-        ("@s/new", 3 * DAY),
-        ("moved", 3 * DAY),
-        ("trusted", 3 * DAY),
-    ];
-    for settings in [None, Some("[install]\nexact = true\n")] {
-        if let Some(settings) = settings {
-            project.write("bunfig.toml", settings)?;
-        }
-        let young = project.young(Some(&base()), after(3 * DAY - 1));
-        assert_eq!(held(&young), three_days, "{settings:?}");
-        let old = project.young(Some(&base()), after(3 * DAY));
-        assert!(old.passed(), "{old:?}");
-    }
-    project.write("bunfig.toml", "[install]\nminimumReleaseAge = \"3d\"\n")?;
-    says(
-        &project.young(Some(&base()), after(DAY)),
-        "number of seconds",
+    let pad = package("left-pad", "1.3.0");
+    assert_eq!(required(None, &pad), 3 * DAY);
+    let unset = release_age("[install]\nexact = true\n")?;
+    assert_eq!(required(unset.as_ref(), &pad), 3 * DAY);
+    let why = release_age("[install]\nminimumReleaseAge = \"3d\"\n").err();
+    assert!(
+        why.as_deref()
+            .is_some_and(|why| why.contains("number of seconds")),
+        "{why:?}"
     );
     Ok(())
 }
 
 #[test]
 fn a_setting_can_ask_for_more_than_three_days_and_never_for_less() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-age-floor")?;
-    let settings = |seconds: u64| {
-        project.write(
-            "bunfig.toml",
-            &format!(
-                "[install]\nminimumReleaseAge = {seconds}\nminimumReleaseAgeExcludes = [\"trusted\"]\n"
-            ),
-        )
-    };
-    settings(60)?;
-    let young = project.young(Some(&base()), after(DAY));
-    assert_eq!(
-        held(&young),
-        [
-            ("@s/new", 3 * DAY),
-            ("moved", 3 * DAY),
-            ("trusted", 3 * DAY)
-        ]
-    );
-    settings(7 * DAY)?;
-    let young = project.young(Some(&base()), after(3 * DAY));
-    assert_eq!(held(&young), [("@s/new", 7 * DAY), ("moved", 7 * DAY)]);
-    let old = project.young(Some(&base()), after(7 * DAY));
-    assert!(old.passed(), "{old:?}");
-    Ok(())
-}
-
-#[test]
-fn a_new_source_outside_a_registry_has_no_publish_time() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-age-git")?;
-    let outside = "\"git\": [\"git@github:owner/git#abc1234\", {}, \"x\"],".to_owned();
-    project.write("bun.lock", &lock_of(std::slice::from_ref(&outside)))?;
-    says(
-        &project.young(None, after(DAY)),
-        "git@github:owner/git#abc1234",
-    );
-    let kept = project.young(Some(&lock_of(&[outside])), after(DAY));
-    assert!(kept.passed(), "{kept:?}");
-    let excluded = "\"trusted\": [\"trusted@git+ssh://example.invalid/t#abc\", {}, \"x\"],";
-    project.write("bun.lock", &lock_of(&[excluded.to_owned()]))?;
-    says(&project.young(None, after(DAY)), "trusted@git+ssh");
-    Ok(())
-}
-
-#[test]
-fn a_base_lock_that_cannot_be_read_holds_every_package_to_the_age() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-age-bad-base")?;
-    project.write(".fake/kept@1.0.0.json", &info("kept", "1.0.0", PUBLISHED))?;
-    let checked = project.young(Some("not a lock"), after(DAY));
-    assert_eq!(checked.found.len(), 4, "{checked:?}");
+    for (seconds, held) in [(60, 3 * DAY), (7 * DAY, 7 * DAY)] {
+        let age = release_age(&format!(
+            "[install]\nminimumReleaseAge = {seconds}\nminimumReleaseAgeExcludes = [\"trusted\"]\n"
+        ))?;
+        for (name, required_age) in [("@s/new", held), ("moved", held), ("trusted", 3 * DAY)] {
+            let one = package(name, "1.0.0");
+            assert_eq!(required(age.as_ref(), &one), required_age, "{name}");
+        }
+    }
     Ok(())
 }
 
@@ -931,12 +804,7 @@ fn update(name: &str, key: &str, package: &str, version: &str) -> Result<Project
         *one = entry(key, package, version);
     }
     project.write("bun.lock", &lock_of(&entries))?;
-    project.write(
-        &format!(".fake/{package}@{version}.json"),
-        &info(package, version, PUBLISHED),
-    )?;
     project.serve("the list")?;
-    project.refresh(PUBLISHED_SECONDS + DAY)?;
     let mut head = serde_json::from_str::<Value>(FOUND)?;
     let fixed = report_of(&mut head, package).ok_or("not in the report")?;
     fixed["package"]["version"] = json!(version);
@@ -974,15 +842,15 @@ impl Project {
         self.write(".fake/elsewhere.json", &report.to_string())
     }
 
-    fn updated(&self) -> Checked<Young> {
-        self.young(Some(&old_base()), after(DAY))
+    fn updated(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        self.young(&old_base())
     }
 }
 
-fn stays_young(project: &Project, case: &str) {
-    let checked = project.updated();
-    assert_eq!(checked.found.len(), 1, "{case}: {checked:?}");
-    assert!(checked.unproved.is_empty(), "{case}: {checked:?}");
+fn stays_young(project: &Project, case: &str) -> Result<(), Box<dyn Error>> {
+    let found = project.updated()?;
+    assert_eq!(found.len(), 1, "{case}: {found:?}");
+    Ok(())
 }
 
 /// The recorded report with a change to each affected range of the advisories of minimist.
@@ -1006,13 +874,12 @@ fn ranges(change: impl Fn(&mut Value)) -> Result<Value, Box<dyn Error>> {
 #[test]
 fn a_young_version_that_leaves_a_known_fault_behind_passes() -> Result<(), Box<dyn Error>> {
     let project = update("packages-fix", "bad", "minimist", "1.2.8")?;
-    let checked = project.updated();
-    assert!(checked.passed(), "{checked:?}");
+    let none = Vec::<String>::new();
+    assert_eq!(project.updated()?, none);
     project.base_report(&ranges(|range| {
         range["events"] = json!([{ "introduced": "0" }, { "last_affected": "1.2.5" }]);
     })?)?;
-    let checked = project.updated();
-    assert!(checked.passed(), "{checked:?}");
+    assert_eq!(project.updated()?, none);
     Ok(())
 }
 
@@ -1057,7 +924,6 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
 -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-fix-several")?;
     project.serve("the list")?;
-    project.refresh(PUBLISHED_SECONDS + DAY)?;
     let fault = report_of(&mut serde_json::from_str(FOUND)?, "minimist")
         .ok_or("no minimist")?
         .clone();
@@ -1088,20 +954,12 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
         let (base, report, exit) = side(base);
         project.write(".fake/elsewhere.json", &report)?;
         project.write(".fake/elsewhere.exit", &exit.to_string())?;
-        for (id, _) in head {
-            let published = info(parts(id).0, parts(id).1, PUBLISHED);
-            project.write(&format!(".fake/{id}.json"), &published)?;
-        }
         let (head, report, exit) = side(head);
         project.write("bun.lock", &head)?;
         project.write(".fake/report.json", &report)?;
         project.write(".fake/report.exit", &exit.to_string())?;
         let base = base.replace("sha512-moved", "sha512-before");
-        let checked = project.young(Some(&base), after(DAY));
-        assert!(checked.unproved.is_empty(), "{checked:?}");
-        let found = checked.found.into_iter();
-        let found = found.map(|one| format!("{}@{}", one.package, one.version));
-        Ok::<Vec<String>, Box<dyn Error>>(found.collect())
+        project.young(&base)
     };
     let (faulty, clean) = (("minimist@1.2.0", true), ("minimist@1.2.8", false));
     let none: [&str; 0] = [];
@@ -1172,30 +1030,30 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
     let kept = report_of(&mut same, "minimist").ok_or("no minimist")?;
     kept["package"]["version"] = json!("1.2.8");
     project.head_report(&same)?;
-    stays_young(&project, "the new version has the same advisories");
+    stays_young(&project, "the new version has the same advisories")?;
 
     let mut other = base.clone();
     let new = report_of(&mut other, "minimist").ok_or("no minimist")?;
     new["package"]["version"] = json!("1.2.8");
     new["vulnerabilities"] = json!([{ "id": "GHSA-new" }]);
     project.head_report(&other)?;
-    stays_young(&project, "the new version has a fault of its own");
+    stays_young(&project, "the new version has a fault of its own")?;
 
     let project = update("packages-no-fix-base", "bad", "minimist", "1.2.8")?;
     project.base_report(&ranges(|range| {
         range["events"] = json!([{ "introduced": "0" }]);
     })?)?;
-    stays_young(&project, "no advisory states a fix");
+    stays_young(&project, "no advisory states a fix")?;
 
     let mut clean_base = base.clone();
     forget(report_of(&mut clean_base, "minimist").ok_or("no minimist")?);
     project.base_report(&clean_base)?;
-    stays_young(&project, "the old version had no advisory");
+    stays_young(&project, "the old version had no advisory")?;
 
     let fault = json!({ "id": "GHSA-1", "database_specific": { "cwe_ids": ["CWE-1321"] } });
     project.base_report(&with_advisory(&fault)?)?;
-    let checked = project.updated();
-    assert!(checked.passed(), "one more plain fault: {checked:?}");
+    let found = project.updated()?;
+    assert!(found.is_empty(), "one more plain fault: {found:?}");
     for malware in [
         json!({ "id": "MAL-2026-1", "database_specific": { "cwe_ids": ["CWE-1321"] } }),
         json!({ "id": "GHSA-1", "database_specific": { "cwe_ids": ["CWE-20", "CWE-506"] } }),
@@ -1207,7 +1065,7 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
         stays_young(
             &project,
             &format!("the old version held malware: {malware}"),
-        );
+        )?;
     }
 
     for package in [
@@ -1226,11 +1084,11 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
             }
         }
         project.base_report(&elsewhere)?;
-        stays_young(&project, &format!("the fix is for {package}"));
+        stays_young(&project, &format!("the fix is for {package}"))?;
     }
 
     let project = update("packages-no-fix-kept", "wrappy", "wrappy", "1.0.2")?;
-    stays_young(&project, "the old version had no fault");
+    stays_young(&project, "the old version had no fault")?;
     project.write(
         "bun.lock",
         &lock_of(&[
@@ -1238,10 +1096,6 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
             entry("new", "minimist", "1.2.8"),
             OUTSIDE.to_owned(),
         ]),
-    )?;
-    project.write(
-        ".fake/minimist@1.2.8.json",
-        &info("minimist", "1.2.8", PUBLISHED),
     )?;
     let mut both: Value = serde_json::from_str(FOUND)?;
     let mut added = report_of(&mut both, "minimist")
@@ -1254,38 +1108,7 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
         .ok_or("no packages")?
         .push(added);
     project.head_report(&both)?;
-    stays_young(&project, "the faulty version is still in the lock");
-    Ok(())
-}
-
-#[test]
-fn a_fix_that_cannot_be_checked_is_not_proved() -> Result<(), Box<dyn Error>> {
-    let unproved = |project: &Project, needle: &str| {
-        let checked = project.updated();
-        says(&checked, needle);
-        assert_eq!(checked.found.len(), 1, "{checked:?}");
-    };
-    let project = update("packages-fix-unproved", "bad", "minimist", "1.2.8")?;
-    project.write(".fake/report.exit", "127")?;
-    unproved(&project, "exit code 127");
-    project.write(".fake/report.exit", "1")?;
-    project.write(".fake/elsewhere.exit", "127")?;
-    unproved(&project, "exit code 127");
-    project.write(".fake/elsewhere.exit", "1")?;
-    project.head_report(&serde_json::from_str(FOUND)?)?;
-    unproved(&project, "does not cover 1 of 3 packages: minimist@1.2.8");
-    fs::remove_file(project.list().join("npm.json"))?;
-    unproved(&project, "no local advisory list");
-    Ok(())
-}
-
-#[test]
-fn a_young_package_that_replaces_nothing_needs_no_advisory_list() -> Result<(), Box<dyn Error>> {
-    let project = aged("packages-fix-none")?;
-    project.write("bun.lock", &lock_of(&[entry("@s/new", "@s/new", "1.0.0")]))?;
-    let checked = project.young(Some(&base()), after(DAY));
-    assert_eq!(checked.found.len(), 1, "{checked:?}");
-    assert!(checked.unproved.is_empty(), "{checked:?}");
+    stays_young(&project, "the faulty version is still in the lock")?;
     Ok(())
 }
 

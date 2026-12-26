@@ -1,3 +1,5 @@
+use crate::design_parts;
+use crate::graph::DEPENDENCY_SECTIONS;
 use crate::test_calls::{NotParsed, parsed};
 use serde_json::Value;
 use std::path::Path;
@@ -64,14 +66,8 @@ fn has_react(read: Reader<'_>, file: &str) -> Option<bool> {
         read(manifest.to_str()?)
     })?;
     let manifest: Value = serde_json::from_slice(&bytes).ok()?;
-    let tables = [
-        "dependencies",
-        "devDependencies",
-        "peerDependencies",
-        "optionalDependencies",
-    ];
     Some(
-        tables
+        DEPENDENCY_SECTIONS
             .iter()
             .any(|table| manifest[*table].get("react").is_some()),
     )
@@ -94,8 +90,10 @@ fn is_of_react(file: &str, source: &str, callee: &str) -> Result<bool, NotParsed
     let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default();
     let is_react = |part: &str| part.trim_matches(['"', '\'', '`']) == "react";
     let owner = callee.strip_suffix(".use").map_or("use", str::trim_end);
-    let mut waiting = vec![tree.root_node()];
-    while let Some(node) = waiting.pop() {
+    for node in design_parts::nodes(tree.root_node())
+        .into_iter()
+        .filter(Node::is_named)
+    {
         let found = match node.kind() {
             "import_statement" => {
                 node.child_by_field_name("source")
@@ -118,20 +116,16 @@ fn is_of_react(file: &str, source: &str, callee: &str) -> Result<bool, NotParsed
         if found {
             return Ok(true);
         }
-        waiting.extend(node.named_children(&mut node.walk()));
     }
     Ok(false)
 }
 
 fn holds(node: Node<'_>, source: &str, name: &str) -> bool {
-    let mut waiting = vec![node];
-    while let Some(node) = waiting.pop() {
-        if node.named_child_count() == 0 && source.get(node.byte_range()) == Some(name) {
-            return true;
-        }
-        waiting.extend(node.named_children(&mut node.walk()));
-    }
-    false
+    design_parts::nodes(node).into_iter().any(|node| {
+        node.is_named()
+            && node.named_child_count() == 0
+            && source.get(node.byte_range()) == Some(name)
+    })
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 //! What one source file of an app imports and draws, and which files an import names.
 
+use crate::covered::walked;
 use crate::design_parts::{ending, grammar, nodes, parse, parse_script, script, text};
 use ast_grep_language::SupportLang;
 use serde_json::Value;
@@ -396,20 +397,6 @@ pub(crate) fn folders_of(path: &str) -> Vec<&str> {
     found
 }
 
-pub(crate) fn join(folder: &str, rest: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in rest.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    Some(parts.join("/"))
-}
-
 /// The file that an entry of `exports` gives under its conditions.
 fn chosen(mut entry: &Value) -> &Value {
     while entry.is_object() {
@@ -532,7 +519,7 @@ impl<'a> Tree<'a> {
             .iter()
             .filter(|one| one.starts_with('.') && depth < 8)
         {
-            let Some(path) = join(folder, from) else {
+            let Some(path) = walked(folder, from) else {
                 continue;
             };
             let found = [path.clone(), format!("{path}.json")]
@@ -550,7 +537,7 @@ impl<'a> Tree<'a> {
         }
         let options = &value["compilerOptions"];
         if let Some(base) = options["baseUrl"].as_str() {
-            aliases.base = join(folder, base);
+            aliases.base = walked(folder, base);
         }
         if let Some(paths) = options["paths"].as_object() {
             let from = aliases.base.clone().unwrap_or_else(|| folder.to_owned());
@@ -559,7 +546,7 @@ impl<'a> Tree<'a> {
                 .map(|(pattern, targets)| {
                     let targets = targets.as_array().into_iter().flatten();
                     let targets = targets
-                        .filter_map(|one| join(&from, one.as_str()?))
+                        .filter_map(|one| walked(&from, one.as_str()?))
                         .collect();
                     (pattern.clone(), targets)
                 })
@@ -576,7 +563,7 @@ impl<'a> Tree<'a> {
         let settings = folders_of(from).into_iter().find_map(|folder| {
             ["tsconfig.json", "jsconfig.json"]
                 .iter()
-                .filter_map(|name| join(folder, name))
+                .filter_map(|name| walked(folder, name))
                 .find(|file| self.files.contains(file))
         })?;
         let aliases = self.settings(&settings, 0);
@@ -591,7 +578,7 @@ impl<'a> Tree<'a> {
             let targets = targets.iter().map(|target| target.replace('*', middle));
             return Some(targets.flat_map(|target| self.files_of(&target)).collect());
         }
-        let found = self.files_of(&join(aliases.base.as_deref()?, spec)?);
+        let found = self.files_of(&walked(aliases.base.as_deref()?, spec)?);
         (!found.is_empty()).then_some(found)
     }
 
@@ -634,7 +621,7 @@ impl<'a> Tree<'a> {
         }
         tried
             .iter()
-            .filter_map(|one| join(folder, one))
+            .filter_map(|one| walked(folder, one))
             .map(|path| self.files_of(&path))
             .find(|found| !found.is_empty())
             .unwrap_or_default()
@@ -656,13 +643,14 @@ impl<'a> Tree<'a> {
         };
         if spec.starts_with('.') {
             let folder = from.rsplit_once('/').map_or("", |(folder, _)| folder);
-            return join(folder, spec).map_or(Target::Unknown, |path| found(self.files_of(&path)));
+            return walked(folder, spec)
+                .map_or(Target::Unknown, |path| found(self.files_of(&path)));
         }
         if let Some(files) = self.aliased(from, spec) {
             return found(files);
         }
         if let Some(rest) = spec.strip_prefix("$lib")
-            && let Some(path) = join(self.home(from), &format!("src/lib{rest}"))
+            && let Some(path) = walked(self.home(from), &format!("src/lib{rest}"))
         {
             return found(self.files_of(&path));
         }

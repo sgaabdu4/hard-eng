@@ -4,13 +4,13 @@ use crate::deploy_start::{self, Found, Judged, Project, is_pipeline};
 use crate::git::{self, Change, Texts};
 use crate::own_rules::Fresh;
 use crate::project;
-use crate::work::CheckError;
+use crate::self_start;
+use crate::work::{CheckError, is_yaml};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
-const SHOWN: usize = 10;
 const WORKFLOWS: &str = ".github/workflows";
 
 #[derive(Default)]
@@ -71,7 +71,6 @@ impl Before {
         changes: &[Change],
         texts: &BTreeMap<String, Texts>,
     ) -> Before {
-        let is_yaml = |path: &str| path.ends_with(".yml") || path.ends_with(".yaml");
         let changed = changes.iter().map(|change| change.path.as_str());
         let known = changed
             .filter(|path| is_yaml(path) || *path == project::FILE)
@@ -198,13 +197,7 @@ impl Weighed {
             format!("{path}: its deploys are judged without {all}, which this check does not read")
         });
         let mut all: Vec<String> = refused.chain(unknown).chain(unread).chain(apart).collect();
-        let more = all.len().saturating_sub(SHOWN);
-        if more > 0 {
-            all.drain(SHOWN..);
-            all.push(format!(
-                "{more} more lines about deploys, listed in the evidence"
-            ));
-        }
+        self_start::cut(&mut all, "deploys");
         all
     }
 

@@ -1,7 +1,7 @@
 mod scratch;
 mod support;
 
-use hard_eng::report::{CaseEnd, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome, read};
+use hard_eng::report::{CaseEnd, Format, JsonType, Location, Outcome, read};
 use scratch::scratch;
 use std::error::Error;
 use support::write;
@@ -63,84 +63,11 @@ fn told(place: Location, message: &str) -> Location {
     }
 }
 
-const SARIF_CLEAN: &str =
-    r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[]}]}"#;
-const SARIF_TWO: &str = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[
-{"ruleId":"r1","locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a.ts"},"region":{"startLine":3}}}]},
-{"ruleId":"r2"}]}]}"#;
-
-#[test]
-fn sarif_whole_report_with_no_finding_is_a_pass() -> Result<(), Box<dyn Error>> {
-    let result = outcome("sarif-pass", &Format::Sarif, Some(0), Some(SARIF_CLEAN))?;
-    assert_eq!(result, Outcome::Pass);
-    Ok(())
-}
-
-#[test]
-fn sarif_whole_report_with_findings_gives_the_count_and_the_places() -> Result<(), Box<dyn Error>> {
-    for exit in [0, 1] {
-        let result = outcome(
-            "sarif-findings",
-            &Format::Sarif,
-            Some(exit),
-            Some(SARIF_TWO),
-        )?;
-        assert_eq!(
-            result,
-            Outcome::Findings {
-                count: 2,
-                locations: vec![at_rule("src/a.ts", 3, "r1")]
-            }
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn sarif_with_no_version_or_no_tool_name_is_invalid_even_with_exit_zero()
--> Result<(), Box<dyn Error>> {
-    let reviewer = r#"{"runs":[{"results":[]}]}"#;
-    let no_version = r#"{"runs":[{"tool":{"driver":{"name":"t"}},"results":[]}]}"#;
-    let no_name = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{}},"results":[]}]}"#;
-    let empty_name = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":""}},"results":[]}]}"#;
-    let second_run_bare = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}},"results":[]},{"results":[]}]}"#;
-    let blank_version =
-        r#"{"version":"  ","runs":[{"tool":{"driver":{"name":"t"}},"results":[]}]}"#;
-    let blank_name =
-        r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":" \t"}},"results":[]}]}"#;
-    for (case, text) in [
-        ("reviewer", reviewer),
-        ("version", no_version),
-        ("name", no_name),
-        ("empty-name", empty_name),
-        ("second-run", second_run_bare),
-        ("blank-version", blank_version),
-        ("blank-name", blank_name),
-    ] {
-        invalid_with_exit_zero(&format!("sarif-{case}"), &Format::Sarif, Some(text))?;
-    }
-    Ok(())
-}
-
-#[test]
-fn sarif_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Error>> {
-    let no_results = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"t"}}}]}"#;
-    let no_runs = r#"{"version":"2.1.0","runs":[]}"#;
-    let crashed = r#"{"version":"2.1.0","runs":[{"results":[],"invocations":[{"executionSuccessful":false}]}]}"#;
-    invalid_with_exit_zero("sarif-missing", &Format::Sarif, None)?;
-    invalid_with_exit_zero("sarif-malformed", &Format::Sarif, Some("not a report"))?;
-    invalid_with_exit_zero("sarif-partial", &Format::Sarif, Some(half(SARIF_TWO)))?;
-    invalid_with_exit_zero("sarif-no-results", &Format::Sarif, Some(no_results))?;
-    invalid_with_exit_zero("sarif-no-runs", &Format::Sarif, Some(no_runs))?;
-    invalid_with_exit_zero("sarif-crashed", &Format::Sarif, Some(crashed))?;
-    Ok(())
-}
-
 #[test]
 fn a_crash_or_a_failed_exit_with_a_clean_report_is_invalid() -> Result<(), Box<dyn Error>> {
-    let signal = outcome("exit-none", &Format::Sarif, None, Some(SARIF_CLEAN))?;
+    let signal = outcome("exit-none", &Format::BunFmt(2), None, Some(FMT_CLEAN))?;
     assert!(is_invalid(&signal));
-    let failed = outcome("exit-two", &Format::Sarif, Some(2), Some(SARIF_CLEAN))?;
+    let failed = outcome("exit-two", &Format::BunFmt(2), Some(2), Some(FMT_CLEAN))?;
     assert!(is_invalid(&failed));
     Ok(())
 }
@@ -402,18 +329,11 @@ fn lcov_bad_reports_are_invalid_even_with_exit_zero() {
 }
 
 fn json_format() -> Format {
-    Format::Json(JsonSpec {
-        required: vec![
-            ("tool".into(), JsonType::String),
-            ("results".into(), JsonType::Array),
-        ],
-        findings: "results".into(),
-        places: None,
-    })
+    Format::Json(&[("tool", JsonType::Number), ("findings", JsonType::Array)])
 }
 
-const JSON_CLEAN: &str = r#"{"tool":"t","results":[],"extra":null}"#;
-const JSON_TWO: &str = r#"{"tool":"t","results":[{"a":1},{"a":2}]}"#;
+const JSON_CLEAN: &str = r#"{"tool":1,"findings":[],"extra":null}"#;
+const JSON_TWO: &str = r#"{"tool":1,"findings":[{"file":"a.ts","line":4,"rule":"x"},{"file":"b.ts","line":9,"rule":"y"}]}"#;
 
 #[test]
 fn json_whole_report_with_no_finding_is_a_pass() -> Result<(), Box<dyn Error>> {
@@ -429,7 +349,7 @@ fn json_findings_key_gives_the_count() -> Result<(), Box<dyn Error>> {
         result,
         Outcome::Findings {
             count: 2,
-            locations: vec![]
+            locations: vec![at_rule("a.ts", 4, "x"), at_rule("b.ts", 9, "y")]
         }
     );
     Ok(())
@@ -440,11 +360,11 @@ fn json_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Erro
     invalid_with_exit_zero("json-missing", &json_format(), None)?;
     invalid_with_exit_zero("json-malformed", &json_format(), Some("not json{"))?;
     invalid_with_exit_zero("json-partial", &json_format(), Some(half(JSON_TWO)))?;
-    invalid_with_exit_zero("json-missing-key", &json_format(), Some(r#"{"tool":"t"}"#))?;
+    invalid_with_exit_zero("json-missing-key", &json_format(), Some(r#"{"tool":1}"#))?;
     invalid_with_exit_zero(
         "json-wrong-type",
         &json_format(),
-        Some(r#"{"tool":1,"results":[]}"#),
+        Some(r#"{"tool":"t","findings":[]}"#),
     )?;
     invalid_with_exit_zero("json-array-top", &json_format(), Some("[]"))?;
     invalid_with_exit_zero("json-empty", &json_format(), Some(""))?;
@@ -454,26 +374,14 @@ fn json_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Erro
 #[test]
 fn json_report_without_the_findings_list_is_invalid_even_with_exit_zero()
 -> Result<(), Box<dyn Error>> {
-    let format = Format::Json(JsonSpec {
-        required: vec![("ok".into(), JsonType::Bool)],
-        findings: "results".into(),
-        places: None,
-    });
-    invalid_with_exit_zero("json-nolist", &format, Some(r#"{"ok":true}"#))?;
-    invalid_with_exit_zero("json-notlist", &format, Some(r#"{"ok":true,"results":3}"#))?;
+    let format = Format::Json(&[("ok", JsonType::Number)]);
+    invalid_with_exit_zero("json-nolist", &format, Some(r#"{"ok":1}"#))?;
+    invalid_with_exit_zero("json-notlist", &format, Some(r#"{"ok":1,"findings":3}"#))?;
     Ok(())
 }
 
 fn places_format() -> Format {
-    Format::Json(JsonSpec {
-        required: vec![("scanned".into(), JsonType::Number)],
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    })
+    Format::Json(&[("scanned", JsonType::Number)])
 }
 
 #[test]
@@ -873,7 +781,10 @@ fn tsc_output_without_proof_of_a_finished_run_is_invalid() -> Result<(), Box<dyn
 #[test]
 fn an_empty_report_after_a_tool_usage_error_is_never_a_pass_for_format_or_lint()
 -> Result<(), Box<dyn Error>> {
-    for (name, format) in [("bun_fmt", Format::BunFmt(2)), ("sarif", Format::Sarif)] {
+    for (name, format) in [
+        ("bun_fmt", Format::BunFmt(2)),
+        ("bun_lint", Format::BunLint(2)),
+    ] {
         for (number, exit) in [Some(0), Some(1), Some(2), None].into_iter().enumerate() {
             let result = outcome(
                 &format!("usage-error-{name}-{number}"),
@@ -913,7 +824,6 @@ fn field_faults(text: &str, paths: &[&str]) -> Result<Vec<String>, Box<dyn Error
 
 #[test]
 fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error>> {
-    let sarif = r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"tool"}},"invocations":[{"executionSuccessful":true}],"results":[]}]}"#;
     let junit_text = r#"<testsuite tests="2" errors="0" failures="0" skipped="0"><testcase name="one" file="a.test.ts" line="1"/><testcase name="two" file="b.test.ts" line="2"/></testsuite>"#;
     let lcov =
         "SF:a.ts\nDA:1,1\nLF:1\nLH:1\nend_of_record\nSF:b.ts\nDA:2,1\nLF:1\nLH:1\nend_of_record";
@@ -1006,23 +916,8 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
     type Reader = fn(&std::path::Path) -> Outcome;
     let reports = [
         (
-            (|path: &std::path::Path| read(&Format::Sarif, Some(0), path)) as Reader,
-            sarif,
-            field_faults(
-                sarif,
-                &[
-                    "/version",
-                    "/runs",
-                    "/runs/0/tool",
-                    "/runs/0/tool/driver",
-                    "/runs/0/tool/driver/name",
-                    "/runs/0/results",
-                    "/runs/0/invocations/0/executionSuccessful",
-                ],
-            )?,
-        ),
-        (
-            |path| read(&junit(&["a.test.ts", "b.test.ts"]), Some(0), path),
+            (|path: &std::path::Path| read(&junit(&["a.test.ts", "b.test.ts"]), Some(0), path))
+                as Reader,
             junit_text,
             xml_faults,
         ),
@@ -1064,7 +959,7 @@ fn generated_report_damage_is_invalid_even_at_zero() -> Result<(), Box<dyn Error
         assert!(is_invalid(&reader(&path)));
         std::fs::write(&path, source)?;
         let whole = reader(&path);
-        if index == 3 {
+        if index == 2 {
             assert!(matches!(whole, Outcome::Findings { count: 2, .. }));
         } else {
             assert_eq!(whole, Outcome::Pass);
@@ -1119,18 +1014,7 @@ fn each_case_of_a_junit_report_tells_its_name_and_its_end() {
 }
 
 #[test]
-fn a_sarif_result_and_an_analyzer_diagnostic_keep_their_message() -> Result<(), Box<dyn Error>> {
-    let sarif = SARIF_TWO.replace(
-        "\"ruleId\":\"r1\"",
-        "\"ruleId\":\"r1\",\"message\":{\"text\":\"It is unsafe.\"}",
-    );
-    assert_eq!(
-        outcome("sarif-said", &Format::Sarif, Some(1), Some(&sarif))?,
-        Outcome::Findings {
-            count: 2,
-            locations: vec![told(at_rule("src/a.ts", 3, "r1"), "It is unsafe.")]
-        }
-    );
+fn an_analyzer_diagnostic_keeps_its_message() -> Result<(), Box<dyn Error>> {
     let analyzer = serde_json::json!({"version": 1, "diagnostics": [{
         "code": "unused_import",
         "location": {"file": "lib/a.dart", "range": {"start": {"line": 2}}},

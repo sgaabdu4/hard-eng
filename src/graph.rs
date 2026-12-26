@@ -7,7 +7,7 @@ mod installed;
 mod loaders;
 mod played;
 pub(crate) use by_path::{ByPath, Names, Texts, by_path, parted, quoted};
-pub(crate) use closure::{closure, is_built_in, is_script};
+pub(crate) use closure::{closure, is_built_in};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{
     Edges, Resolver, dart_uris, impact, imports_file, literal, local, named_by, named_edges,
@@ -24,22 +24,10 @@ use std::path::{Path, PathBuf};
 /// The folder of the package of a project that has no `workspaces` field: its root.
 pub const ONE_PACKAGE: &str = "";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Link {
-    pub from: String,
-    pub to: String,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Side {
     Base,
     Head,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Reason {
-    Owner { file: String },
-    Dependent { on: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -71,9 +59,6 @@ pub enum Cause {
         package: String,
         dependency: String,
     },
-    UnknownLink {
-        name: String,
-    },
     OldLock {
         path: String,
     },
@@ -97,7 +82,7 @@ pub enum Cause {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Some {
-        entries: BTreeMap<String, BTreeSet<Reason>>,
+        entries: BTreeSet<String>,
         removed: BTreeSet<String>,
     },
     All {
@@ -121,7 +106,7 @@ impl Pick {
 
     pub fn packages(&self) -> BTreeSet<&str> {
         match self {
-            Pick::Some { entries, .. } => entries.keys().map(String::as_str).collect(),
+            Pick::Some { entries, .. } => entries.iter().map(String::as_str).collect(),
             Pick::All { known, removed, .. } => known
                 .iter()
                 .filter(|dir| !removed.contains(*dir))
@@ -137,13 +122,8 @@ impl Pick {
     }
 }
 
-struct Package {
-    dir: String,
-    name: String,
-}
-
 struct State {
-    packages: BTreeMap<String, Package>,
+    packages: BTreeSet<String>,
     edges: BTreeMap<String, BTreeSet<String>>,
     problems: Vec<Cause>,
     names: Option<BTreeSet<String>>,
@@ -152,14 +132,13 @@ struct State {
 /// The names under which a package or the root takes another package of the project. None when a package from outside can lead to one.
 pub(crate) type OwnNames = Option<BTreeSet<String>>;
 
-pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pick {
-    pick_with(base, head, links, changed, Vec::new(), ByPath::new()).0
+pub fn pick(base: &Path, head: &Path, changed: &[String]) -> Pick {
+    pick_with(base, head, changed, Vec::new(), ByPath::new()).0
 }
 
 pub(crate) fn pick_with(
     base: &Path,
     head: &Path,
-    links: &[Link],
     changed: &[String],
     forced: Vec<Cause>,
     by_path: ByPath,
@@ -178,48 +157,29 @@ pub(crate) fn pick_with(
         .collect();
     let all: BTreeSet<String> = states
         .iter()
-        .flat_map(|state| state.packages.keys().cloned())
+        .flat_map(|state| state.packages.iter().cloned())
         .collect();
-    let at_head: BTreeSet<String> = states[1].packages.keys().cloned().collect();
+    let at_head: BTreeSet<String> = states[1].packages.clone();
     let [was_one, is_one] = states
         .each_ref()
-        .map(|state| state.packages.contains_key(ONE_PACKAGE));
+        .map(|state| state.packages.contains(ONE_PACKAGE));
     if was_one != is_one {
         causes.insert(Cause::OtherShape);
     }
 
-    let mut extra = by_path;
-    for link in links {
-        let from = dirs_named(&states, &link.from);
-        let to = dirs_named(&states, &link.to);
-        for (name, dirs) in [(&link.from, &from), (&link.to, &to)] {
-            if dirs.is_empty() {
-                causes.insert(Cause::UnknownLink { name: name.clone() });
-            }
-        }
-        for consumer in &from {
-            for dependency in &to {
-                extra.insert((consumer.clone(), dependency.clone()));
-            }
-        }
-    }
-
-    let mut entries: BTreeMap<String, BTreeSet<Reason>> = BTreeMap::new();
+    let mut entries: BTreeSet<String> = BTreeSet::new();
     let mut owners: BTreeSet<String> = BTreeSet::new();
     for path in changed {
         let found: BTreeSet<&String> = states
             .iter()
-            .filter_map(|state| owner(state.packages.keys(), path))
+            .filter_map(|state| owner(state.packages.iter(), path))
             .collect();
         if found.is_empty() {
             causes.insert(Cause::UnownedFile { path: path.clone() });
         }
         for dir in found {
             owners.insert(dir.clone());
-            entries
-                .entry(dir.clone())
-                .or_default()
-                .insert(Reason::Owner { file: path.clone() });
+            entries.insert(dir.clone());
         }
     }
 
@@ -230,7 +190,7 @@ pub(crate) fn pick_with(
                 dependents.entry(dependency).or_default().insert(consumer);
             }
         }
-        for (consumer, dependency) in &extra {
+        for (consumer, dependency) in &by_path {
             dependents.entry(dependency).or_default().insert(consumer);
         }
         let mut seen: BTreeSet<&str> = owners.iter().map(String::as_str).collect();
@@ -238,12 +198,7 @@ pub(crate) fn pick_with(
         while let Some(current) = queue.pop() {
             for &consumer in dependents.get(current).into_iter().flatten() {
                 if seen.insert(consumer) {
-                    entries
-                        .entry(consumer.to_owned())
-                        .or_default()
-                        .insert(Reason::Dependent {
-                            on: current.to_owned(),
-                        });
+                    entries.insert(consumer.to_owned());
                     queue.push(consumer);
                 }
             }
@@ -252,11 +207,11 @@ pub(crate) fn pick_with(
 
     let pick = if causes.is_empty() {
         let removed = entries
-            .keys()
+            .iter()
             .filter(|dir| !at_head.contains(*dir))
             .cloned()
             .collect();
-        entries.retain(|dir, _| at_head.contains(dir));
+        entries.retain(|dir| at_head.contains(dir));
         Pick::Some { entries, removed }
     } else {
         let removed = all.difference(&at_head).cloned().collect();
@@ -269,21 +224,9 @@ pub(crate) fn pick_with(
     (pick, names)
 }
 
-fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
-    states
-        .iter()
-        .flat_map(|state| state.packages.values())
-        .filter(|package| package.name == name)
-        .map(|package| package.dir.clone())
-        .collect()
-}
-
 pub fn packages(root: &Path) -> BTreeSet<String> {
     let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    load(root, &real_root, Side::Head, Some(&Lock::default()))
-        .packages
-        .into_keys()
-        .collect()
+    load(root, &real_root, Side::Head, Some(&Lock::default())).packages
 }
 
 pub fn with_dependencies(
@@ -299,7 +242,7 @@ pub fn with_dependencies(
     let mut found = BTreeSet::new();
     let mut queue: Vec<&str> = dirs.iter().map(String::as_str).collect();
     while let Some(dir) = queue.pop() {
-        if !state.packages.contains_key(dir) {
+        if !state.packages.contains(dir) {
             return Err(None);
         }
         if found.insert(dir.to_owned()) {
@@ -344,8 +287,7 @@ pub(crate) fn shown(dir: &str) -> &str {
 }
 
 fn read_json(root: &Path, relative: &str) -> Option<Value> {
-    let bytes = crate::git::read_project_file(root, relative)?;
-    serde_json::from_str(&String::from_utf8(bytes).ok()?).ok()
+    serde_json::from_str(&crate::git::project_text(root, relative)?).ok()
 }
 
 fn unreadable(side: Side, path: &str) -> Cause {
@@ -363,9 +305,33 @@ pub(crate) fn join(dir: &str, name: &str) -> String {
     }
 }
 
+pub(crate) fn below<'a>(folder: &str, path: &'a str) -> Option<&'a str> {
+    if folder.is_empty() {
+        return Some(path);
+    }
+    path.strip_prefix(folder)?.strip_prefix('/')
+}
+
+pub(crate) fn within<'a>(folder: &str, path: &'a str) -> Option<&'a str> {
+    if folder.is_empty() {
+        return Some(path);
+    }
+    let rest = path.strip_prefix(folder)?;
+    rest.strip_prefix('/').or(rest.is_empty().then_some(rest))
+}
+
+pub(crate) fn folder_of(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+pub(crate) fn stem(file: &str) -> &str {
+    let name = crate::work::base_name(file);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
 fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State {
     let mut state = State {
-        packages: BTreeMap::new(),
+        packages: BTreeSet::new(),
         edges: BTreeMap::new(),
         problems: Vec::new(),
         names: None,
@@ -410,14 +376,11 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
             }
         };
         if by_name.insert(name.clone(), dir.clone()).is_some() {
-            state.problems.push(Cause::DuplicateName {
-                side,
-                name: name.clone(),
-            });
+            state.problems.push(Cause::DuplicateName { side, name });
         }
         dependencies.insert(dir.clone(), deps);
         manifests.extend(held.map(|held| (dir.clone(), held)));
-        state.packages.insert(dir.clone(), Package { dir, name });
+        state.packages.insert(dir);
     }
 
     let reader = forced::Reader {

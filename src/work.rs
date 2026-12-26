@@ -5,7 +5,8 @@ use crate::git::{self, Change, Passed};
 use crate::graph::{self, Cause, Pick};
 use crate::languages;
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
-use crate::report::Outcome;
+use crate::report::{self, Format, JsonType, Outcome};
+use crate::store::Store;
 use crate::tools::sha256_hex;
 use crate::tsc;
 use crate::unjudged::{self, Untyped};
@@ -17,6 +18,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{OnceLock, PoisonError};
+use std::thread::JoinHandle;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
@@ -292,7 +294,7 @@ impl Loaded {
     }
 
     pub(crate) fn text(&self, file: &str) -> Option<String> {
-        git::read_project_file(&self.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
+        git::project_text(&self.root, file)
     }
 
     /// The files of `tests` that Playwright runs. A project whose manifests do not name it has none.
@@ -320,8 +322,7 @@ impl Loaded {
     /// One line for each cause that frees changed scripts from a test.
     pub(crate) fn freed(&self) -> impl Iterator<Item = String> {
         self.untested().iter().filter_map(|(why, files)| {
-            let files: Vec<&str> = files.iter().map(String::as_str).collect();
-            let shown = unjudged::places("changed", &files)?;
+            let shown = unjudged::places("changed", files)?;
             Some(format!("{}tests: {why}, {shown}", unjudged::START))
         })
     }
@@ -435,56 +436,43 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         commit: &base,
     })?;
     let react = crate::react_doctor::packages(&root, listed.iter());
-    if !has_package {
-        return Ok(Loaded {
-            tool_configs: BTreeSet::new(),
-            diff_identity,
-            passed,
-            root,
-            asked_base,
-            base,
-            changes,
-            own_names: None,
-            texts,
-            pick: Pick::All {
-                causes: vec![Cause::NoPackage],
-                known: BTreeSet::new(),
-                removed: BTreeSet::new(),
-            },
-            head_packages: BTreeSet::new(),
-            listed,
-            base_packages: BTreeSet::new(),
-            base_files,
-            bunfigs,
-            test_settings,
-            has_package: false,
-            untyped: Vec::new(),
-            names_playwright: OnceLock::new(),
-            untested: OnceLock::new(),
-            apple: OnceLock::new(),
-            dart,
-            react,
-        });
-    }
-    refuse_unsure(&pick)?;
-    let moved = foreign::moved(&root, &changes, &base_files);
-    refuse_orphans(&root, &head_packages, &base_packages, &moved)?;
-    let untyped = unjudged::untyped(&unjudged::Project {
-        root: &root,
-        pick: &pick,
-        packages: &head_packages,
-        listed: &listed,
-        base_files: &base_files,
-        changes: &changes,
-        base: &base,
-    })?;
-    let tool_configs = crate::covered::unnamed_configs(
-        &root,
-        &pick.packages(),
-        &head_packages,
-        paths.iter().map(String::as_str),
-        &listed,
-    );
+    let (pick, own_names, head_packages, base_packages, untyped, tool_configs) = if has_package {
+        refuse_unsure(&pick)?;
+        let moved = foreign::moved(&root, &changes, &base_files);
+        refuse_orphans(&root, &head_packages, &base_packages, &moved)?;
+        let untyped = unjudged::untyped(&unjudged::Project {
+            root: &root,
+            pick: &pick,
+            packages: &head_packages,
+            listed: &listed,
+            base_files: &base_files,
+            changes: &changes,
+            base: &base,
+        })?;
+        let tool_configs = crate::covered::unnamed_configs(
+            &root,
+            &pick.packages(),
+            &head_packages,
+            paths.iter().map(String::as_str),
+            &listed,
+        );
+        (
+            pick,
+            own_names,
+            head_packages,
+            base_packages,
+            untyped,
+            tool_configs,
+        )
+    } else {
+        let pick = Pick::All {
+            causes: vec![Cause::NoPackage],
+            known: BTreeSet::new(),
+            removed: BTreeSet::new(),
+        };
+        let none = BTreeSet::new;
+        (pick, None, none(), none(), Vec::new(), none())
+    };
     Ok(Loaded {
         tool_configs,
         diff_identity,
@@ -502,7 +490,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base_files,
         bunfigs,
         test_settings,
-        has_package: true,
+        has_package,
         untyped,
         names_playwright: OnceLock::new(),
         untested: OnceLock::new(),
@@ -774,6 +762,10 @@ pub fn has_modules_folder(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
+pub(crate) fn is_yaml(path: &str) -> bool {
+    path.ends_with(".yml") || path.ends_with(".yaml")
+}
+
 /// Bun looks for tests in no folder below the package that starts with a dot.
 pub(crate) fn has_dot_folder(package: &str, file: &str) -> bool {
     let inside = file.strip_prefix(package).unwrap_or(file);
@@ -791,6 +783,35 @@ pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
         })
         .map(|change| change.path.clone())
         .collect()
+}
+
+/// A run beside the others. No return leaves it behind: the end of the value waits for it.
+pub(crate) struct Joined<T>(Option<JoinHandle<Result<T, CheckError>>>);
+
+impl<T: Send + 'static> Joined<T> {
+    pub(crate) fn start(run: impl FnOnce() -> Result<T, CheckError> + Send + 'static) -> Self {
+        Joined(Some(std::thread::spawn(run)))
+    }
+}
+
+impl<T> Joined<T> {
+    pub(crate) fn is_over(&self) -> bool {
+        self.0.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
+    pub(crate) fn ended(mut self, name: &str) -> Result<T, CheckError> {
+        let stopped = || CheckError(format!("{name} stopped"));
+        let thread = self.0.take().ok_or_else(stopped)?;
+        thread.join().map_err(|_| stopped())?
+    }
+}
+
+impl<T> Drop for Joined<T> {
+    fn drop(&mut self) {
+        if let Some(thread) = self.0.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// The lock says that the run lives, also to a run that cannot see its process.
@@ -975,7 +996,7 @@ fn pick_packages(
     let at_base = graph::packages(folder.path());
     let (by_path, texts) = graph::by_path(root, &[packages, &at_base], listed);
     let paths = documents::as_read(root, paths, [packages, &at_base], listed);
-    let (pick, own_names) = graph::pick_with(folder.path(), root, &[], &paths, forced, by_path);
+    let (pick, own_names) = graph::pick_with(folder.path(), root, &paths, forced, by_path);
     Ok(Picked {
         pick,
         base_packages: at_base,
@@ -1075,18 +1096,76 @@ pub struct Stamp<'a> {
     pub counts: bool,
 }
 
-pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<Record, CheckError> {
-    let evidence = Evidence::ToolReport {
-        path: crate::git::shown(&job.evidence),
-    };
-    write_record_with(stamp, job, evidence)
+impl<'a> Stamp<'a> {
+    pub(crate) fn of(writer: &'a Writer, dir: &'a Path, tree: &'a str, loaded: &'a Loaded) -> Self {
+        Stamp {
+            writer,
+            dir,
+            tree,
+            base: &loaded.asked_base,
+            changes: &loaded.changes,
+            counts: true,
+        }
+    }
 }
 
-pub fn write_record_with(
-    stamp: &Stamp<'_>,
-    job: &Job,
-    evidence: Evidence,
-) -> Result<Record, CheckError> {
+pub(crate) fn open_store(dir: Option<&Path>, in_ci: bool) -> Result<Option<Store>, CheckError> {
+    match dir {
+        Some(dir) if !in_ci => Ok(Some(Store::new(absolute(dir)?))),
+        _ => Ok(None),
+    }
+}
+
+pub(crate) fn record_folder(records: &Path, tree: &str) -> Result<PathBuf, CheckError> {
+    let dir = absolute(records)?.join(tree);
+    fs::create_dir_all(&dir).map_err(io)?;
+    fs::canonicalize(dir).map_err(io)
+}
+
+pub(crate) fn placed_job(
+    evidence: PathBuf,
+    name: &'static str,
+    required: &'static [(&'static str, JsonType)],
+    report: &[u8],
+    inputs: String,
+) -> Result<Job, CheckError> {
+    fs::write(&evidence, report).map_err(io)?;
+    Ok(Job {
+        name,
+        outcome: report::read(&Format::Json(required), Some(0), &evidence),
+        skipped: false,
+        inputs,
+        evidence,
+    })
+}
+
+pub(crate) fn refused_job(
+    root: &Path,
+    name: &'static str,
+    evidence: PathBuf,
+    why: String,
+) -> Result<Job, CheckError> {
+    let body = serde_json::json!({ "refused": why });
+    fs::write(&evidence, body.to_string()).map_err(io)?;
+    Ok(Job {
+        name,
+        inputs: identity(root, name, std::slice::from_ref(&why), &[]),
+        outcome: Outcome::Invalid(why),
+        skipped: false,
+        evidence,
+    })
+}
+
+pub fn write_record(stamp: &Stamp<'_>, job: &Job, is_stored: bool) -> Result<Record, CheckError> {
+    let path = crate::git::shown(&job.evidence);
+    let evidence = if is_stored {
+        Evidence::StoreHit {
+            path,
+            key: job.inputs.clone(),
+        }
+    } else {
+        Evidence::ToolReport { path }
+    };
     let result = match (&job.outcome, job.skipped) {
         (_, true) => Verdict::Skipped,
         (Outcome::Pass, false) => Verdict::Success,

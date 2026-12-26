@@ -897,7 +897,7 @@ fn a_move_of_one_pixel_is_told_and_an_equal_page_is_not() -> Fine {
     let told = compared(&rows)?;
     let changed: Vec<&str> = told.changed.iter().map(|place| place.0.as_str()).collect();
     assert_eq!(changed, ["/one"]);
-    assert!(!told.judged.blocks());
+    assert!(told.judged.new_findings().is_empty());
     Ok(())
 }
 

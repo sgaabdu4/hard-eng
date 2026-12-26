@@ -206,7 +206,7 @@ impl Trees {
             rules: self.rules.clone(),
         };
         trees.add_gone(fixes_named(&text).iter());
-        let reading = criteria::judge(&text, Moment::Verify, &trees.facts()?);
+        let reading = criteria::judge(&text, Moment::Verify, &trees.facts());
         let rows = reading.rows().iter().filter_map(|row| match row {
             RowResult::Ready(row) => {
                 let (test, fixes) = match row.proof() {
@@ -225,14 +225,9 @@ impl Trees {
         Ok(landing(rows.collect()))
     }
 
-    fn facts(&self) -> Result<criteria::Facts, CheckError> {
+    fn facts(&self) -> criteria::Facts {
         let Trees { base, head, rules } = self;
-        criteria::Facts::new(base.clone(), head.clone(), rules.clone()).map_err(|bad| {
-            CheckError(format!(
-                "{} file names of the project cannot be judged. Next step: report this as a fault of hard-eng.",
-                bad.len()
-            ))
-        })
+        criteria::Facts::new(base.clone(), head.clone(), rules.clone())
     }
 }
 
@@ -321,7 +316,7 @@ impl Verifying<'_> {
     }
 
     fn plan(&self) -> Result<Summary, CheckError> {
-        let reading = criteria::judge(self.text, Moment::Plan, &self.trees.facts()?);
+        let reading = criteria::judge(self.text, Moment::Plan, &self.trees.facts());
         let mut lines = self.faults(&reading);
         let mut is_blocked = reading.verdict() == Verdict::Blocked || !self.named.lost.is_empty();
         let rows = rows_of(self.text);
@@ -397,7 +392,7 @@ impl Verifying<'_> {
                 "the working tree is not the tree of HEAD, and the proof is about commits. Next step: commit or remove every change, then run the same command again.".into(),
             ));
         }
-        let reading = criteria::judge(self.text, Moment::Verify, &self.trees.facts()?);
+        let reading = criteria::judge(self.text, Moment::Verify, &self.trees.facts());
         let Judged {
             mut faults,
             settled,
@@ -549,9 +544,8 @@ impl Verifying<'_> {
             });
         }
         let changed = regression_run::changed(self.root, self.base, head)?;
-        let choices = facts.iter().zip(regression::lines(&facts));
-        for ((name, id, test, fixes), (facts, line)) in regressions.iter().zip(choices) {
-            match line.choice {
+        for ((name, id, test, fixes), facts) in regressions.iter().zip(&facts) {
+            match regression::choose(facts) {
                 Choice::Replay {
                     commit,
                     name: title,
@@ -885,21 +879,8 @@ fn test_facts(test: &NamedTest) -> TestFacts {
 }
 
 pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
-    let (mut root, mut base, mut file, mut moment) = (None, None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let value = cli::value_of(&mut rest).ok_or_else(|| format!("{flag} has no value"))?;
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--file" => &mut file,
-            "--moment" => &mut moment,
-            other => return Err(format!("{other} is not a flag of plan")),
-        };
-        if slot.replace(value).is_some() {
-            return Err(format!("{flag} is given twice"));
-        }
-    }
+    let names = ["--root", "--base", "--file", "--moment"];
+    let [root, base, file, moment] = cli::flag_values(words, "plan", names, |_| false)?;
     let file = file.ok_or("--file is required")?;
     let file = file.strip_prefix("./").unwrap_or(file);
     if !forms::is_path(file) {
@@ -925,15 +906,15 @@ pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
     })
 }
 
-pub(crate) fn wrong_words(problem: &str) -> ExitCode {
+pub(crate) fn wrong_words(command: &str, problem: &str) -> ExitCode {
     eprintln!(
         "hard-eng: {problem}\nusage: hard-eng {}",
-        cli::usage_of("plan")
+        cli::usage_of(command)
     );
     ExitCode::from(2)
 }
 
-pub(crate) fn tell(told: &Result<Summary, CheckError>) -> ExitCode {
+pub(crate) fn tell(told: &Result<Summary, CheckError>, stopped: &str) -> ExitCode {
     match told {
         Ok(summary) if summary.passed => {
             for line in &summary.lines {
@@ -949,7 +930,7 @@ pub(crate) fn tell(told: &Result<Summary, CheckError>) -> ExitCode {
         }
         Err(error) => {
             eprintln!("hard-eng: {error}");
-            eprintln!("hard-eng plan: stopped, so nothing is verified.");
+            eprintln!("{stopped}");
             ExitCode::FAILURE
         }
     }

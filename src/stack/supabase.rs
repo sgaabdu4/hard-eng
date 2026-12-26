@@ -141,7 +141,7 @@ impl Supabase {
         Ok(has_containers || self.address.is_some())
     }
 
-    pub(crate) fn up(&mut self, waiting: &Waiting<'_>) -> Result<String, String> {
+    pub(crate) fn up(&mut self, waiting: &Waiting) -> Result<String, String> {
         if let Some(address) = &self.address {
             return Ok(address.clone());
         }

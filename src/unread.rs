@@ -129,7 +129,7 @@ impl Unread {
             let first = files.first()?;
             Some(format!(
                 "{} {why}: {}",
-                counted(files.len()),
+                some(files.len(), "file"),
                 named(first, files.len())
             ))
         });
@@ -148,14 +148,10 @@ fn by_ending(files: &[String], who: &'static str) -> impl Iterator<Item = String
         let first = files.first()?;
         Some(format!(
             "{} {who}: {ending}, {}",
-            counted(files.len()),
+            some(files.len(), "file"),
             named(first, files.len())
         ))
     })
-}
-
-fn counted(files: usize) -> String {
-    some(u64::try_from(files).unwrap_or(u64::MAX), "file")
 }
 
 fn named(first: &str, count: usize) -> String {

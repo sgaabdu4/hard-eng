@@ -127,8 +127,7 @@ fn named(
     names: &Names,
     (dir, file): (&str, &str),
 ) -> Option<Dirs> {
-    let bytes = git::read_project_file(files.root, file)?;
-    let source = String::from_utf8(bytes).ok()?;
+    let source = git::project_text(files.root, file)?;
     if !can_lead_out(&source, names, dir, file) {
         return Some(Dirs::new());
     }

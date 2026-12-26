@@ -21,7 +21,8 @@ mod tree;
 mod unread;
 mod words;
 
-use crate::git::shell_word;
+use crate::cli;
+use crate::git::root_flag;
 use crate::plain::one_line;
 use crate::version_only::tell_native_locks;
 use std::path::{Path, PathBuf};
@@ -39,19 +40,10 @@ struct Asked {
 
 impl Asked {
     fn parse(words: &[&str], may_name_base: bool) -> Option<Asked> {
-        let (mut root, mut base) = (None, None);
-        let (pairs, []) = words.as_chunks::<2>() else {
+        let names = ["--root", "--base"];
+        let [root, base] = cli::flag_values(words, "versions", names, |_| true).ok()?;
+        if base.is_some() && !may_name_base {
             return None;
-        };
-        for [flag, value] in pairs {
-            let slot = match *flag {
-                "--root" => &mut root,
-                "--base" if may_name_base => &mut base,
-                _ => return None,
-            };
-            if slot.replace(*value).is_some() {
-                return None;
-            }
         }
         Some(Asked {
             root: PathBuf::from(root.unwrap_or(".")),
@@ -61,11 +53,7 @@ impl Asked {
 
     fn repair(&self) -> String {
         let step = "Next step: hard-eng versions refresh";
-        if self.root == Path::new(".") {
-            step.to_owned()
-        } else {
-            format!("{step} --root {}", shell_word(&self.root))
-        }
+        format!("{step}{}", root_flag(&self.root))
     }
 }
 

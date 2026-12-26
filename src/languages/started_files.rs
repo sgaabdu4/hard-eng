@@ -344,7 +344,7 @@ pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
         }
     }
     // Git is asked last, because a change can take many files away and a start of Git is slow.
-    if !found.is_empty() && git::has_ignore_pattern(root, lost).unwrap_or(false) {
+    if !found.is_empty() && git::check_ignore(root, &["--no-index"], lost).unwrap_or(false) {
         found.clear();
     }
     found

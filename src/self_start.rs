@@ -3,7 +3,9 @@
 mod code;
 mod events;
 
+use crate::covered::walked;
 use crate::git::{self, Change, Texts};
+use crate::graph::folder_of;
 use crate::own_rules::Fresh;
 use crate::plain;
 use crate::rules;
@@ -18,6 +20,16 @@ use std::path::{Path, PathBuf};
 pub(crate) const RULE: &str = "self-starting-function";
 const CONFIGS: [&str; 2] = ["appwrite.json", "appwrite.config.json"];
 const SHOWN: usize = 10;
+
+pub(crate) fn cut(all: &mut Vec<String>, about: &str) {
+    let more = all.len().saturating_sub(SHOWN);
+    if more > 0 {
+        all.truncate(SHOWN);
+        all.push(format!(
+            "{more} more lines about {about}, listed in the evidence"
+        ));
+    }
+}
 
 struct Function {
     config: String,
@@ -88,21 +100,6 @@ fn is_code(folder: &str, path: &str) -> bool {
     rules::production(inner) && !verify::is_test_file(inner)
 }
 
-fn joined(config: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = config.split('/').collect();
-    parts.pop();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    Some(parts.join("/"))
-}
-
 /// The functions that have events.
 fn functions(config: &str, text: &str, unread: &mut BTreeSet<(String, String)>) -> Vec<Function> {
     let read = plain::object(text).unwrap_or_else(|why| {
@@ -129,7 +126,10 @@ fn functions(config: &str, text: &str, unread: &mut BTreeSet<(String, String)>) 
         if events.is_empty() {
             continue;
         }
-        match entry["path"].as_str().and_then(|path| joined(config, path)) {
+        match entry["path"]
+            .as_str()
+            .and_then(|path| walked(folder_of(config), path))
+        {
             Some(folder) => all.push(Function {
                 config: config.to_owned(),
                 id,
@@ -358,13 +358,7 @@ impl Weighed {
             .iter()
             .map(|(path, why)| format!("{path}: not judged for self-starting functions, {why}"));
         let mut all: Vec<String> = refused.chain(unknown).chain(forms).chain(unread).collect();
-        let more = all.len().saturating_sub(SHOWN);
-        if more > 0 {
-            all.drain(SHOWN..);
-            all.push(format!(
-                "{more} more lines about self-starting functions, listed in the evidence"
-            ));
-        }
+        cut(&mut all, "self-starting functions");
         all
     }
 

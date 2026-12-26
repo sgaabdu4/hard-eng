@@ -318,7 +318,7 @@ impl Project {
     /// The list `apps` of `screens`. A file that does not name `screens` is not judged here, because no other part of it matters for a check.
     pub(crate) fn screen_apps(root: &Path) -> Result<Vec<ScreenApp>, ProjectError> {
         let names_it = crate::git::read_project_file(root, FILE)
-            .is_some_and(|bytes| crate::check::escaped_output(&bytes).contains(SCREENS));
+            .is_some_and(|bytes| crate::git::escaped(&bytes).contains(SCREENS));
         if !names_it {
             return Ok(Vec::new());
         }
@@ -475,7 +475,7 @@ impl Project {
                 .iter()
                 .filter(|unit| {
                     unit.package(known).is_none_or(|package| {
-                        entries.contains_key(package) || removed.contains(package)
+                        entries.contains(package) || removed.contains(package)
                     })
                 })
                 .collect(),

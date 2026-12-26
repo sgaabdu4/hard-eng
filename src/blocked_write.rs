@@ -2,11 +2,10 @@ mod earlier;
 pub(crate) mod shelf;
 
 use crate::approval::{date, now as time_now};
-use crate::blocked::{
-    Blocked, Cause, Done, Facts, Handoff, Kind, Known, Left, Now, Refusal, Work, resume,
-};
+use crate::blocked::{Blocked, Cause, Done, Facts, Kind, Known, Left, Work};
 use crate::blocked_tell::{self, Told, cause_words, listed};
 use crate::check::Keys;
+use crate::cli;
 use crate::git::{self, GitError, TreeHasher, shell_word};
 use crate::jobs::{self, Expected};
 use crate::owed::{self, State};
@@ -76,22 +75,9 @@ pub(crate) fn command(words: &[&str], owners: Owners<'_>) -> ExitCode {
 }
 
 fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
-    let (mut root, mut base) = (None, None);
-    let (mut job, mut cause, mut provider) = (None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--job" => &mut job,
-            "--cause" => &mut cause,
-            "--provider" => &mut provider,
-            _ => return None,
-        };
-        if slot.replace(*rest.next()?).is_some() {
-            return None;
-        }
-    }
+    let names = ["--root", "--base", "--job", "--cause", "--provider"];
+    let [root, base, job, cause, provider] =
+        cli::flag_values(words, "blocked", names, |_| true).ok()?;
     let stop = match (job, cause, provider) {
         (None, None, None) => None,
         (Some(job), Some(cause), provider) => {
@@ -121,10 +107,6 @@ fn refuse<T>(why: impl std::fmt::Display, next: &str) -> Result<T, String> {
     })
 }
 
-fn names(list: &[&str]) -> String {
-    list.join(", ")
-}
-
 fn cause_of(stop: &Stop<'_>) -> Result<Cause, String> {
     let job = stop.job.to_owned();
     if stop.cause == RUNNER {
@@ -138,7 +120,7 @@ fn cause_of(stop: &Stop<'_>) -> Result<Cause, String> {
             .collect();
         return refuse(
             format!("--cause {:?} is not known", stop.cause),
-            &format!("give one of these causes: {}.", names(&known)),
+            &format!("give one of these causes: {}.", known.join(", ")),
         );
     };
     let provider = stop.provider.unwrap_or_default();
@@ -147,7 +129,7 @@ fn cause_of(stop: &Stop<'_>) -> Result<Cause, String> {
             format!("the provider {provider:?} is not approved, so nothing is recorded"),
             &format!(
                 "give the approved provider that stopped: {}. A stop of another provider does not block this project.",
-                names(&APPROVED)
+                APPROVED.join(", ")
             ),
         );
     }
@@ -414,14 +396,6 @@ impl Present {
         }
     }
 
-    fn json(&self, facts: Facts) -> Result<String, String> {
-        let known = Known {
-            approved: &APPROVED.map(str::to_owned),
-            jobs: &self.jobs,
-        };
-        json(facts, &known)
-    }
-
     /// The commands that run these jobs, each one time.
     fn commands(&self, jobs: &[&str]) -> String {
         let mut found: Vec<String> = Vec::new();
@@ -439,33 +413,17 @@ impl Present {
 
     /// The record against the files of now. Only a job of `inputs` can be kept.
     fn resumed(&self, stop: &str, inputs: &Inputs) -> Result<Work, String> {
-        let approved = APPROVED.map(str::to_owned);
-        let handoff = resume(
-            stop,
-            &Now {
-                tree: &self.tree,
-                base: &self.base,
-                // Both are of the base commit: the file in the working tree approves nothing.
-                settings: &self.settings,
-                base_settings: &self.settings,
-                inputs,
-                known: Known {
-                    approved: &approved,
-                    jobs: &self.jobs,
-                },
-                provider: approved.first().map(String::as_str),
-            },
-        );
-        match handoff {
-            Handoff::Resume(work) => Ok(work),
-            Handoff::Refused(refused) => {
-                let why: Vec<&str> = refused.why.iter().map(Refusal::word).collect();
-                refuse(
-                    format!("the stored stop cannot be used: {}", why.join(", ")),
-                    "record the stop again when it is still there.",
-                )
-            }
-        }
+        let saved = Blocked::from_json(stop).or_else(|_| {
+            refuse(
+                "the stored stop cannot be used: unreadable-record",
+                "record the stop again when it is still there.",
+            )
+        })?;
+        let known = Known {
+            approved: &APPROVED.map(str::to_owned),
+            jobs: &self.jobs,
+        };
+        Ok(saved.work(&known, inputs))
     }
 
     /// The lines of a stop that holds for the files of now.
@@ -501,7 +459,7 @@ impl Present {
         if !again.is_empty() {
             lines.push(format!("next: run {}", self.commands(&again)));
         }
-        let root = self.root_words();
+        let root = root_flag(self.named.as_deref());
         let causes = causes.iter();
         let open = causes.filter(|cause| {
             let job = cause_job(cause);
@@ -514,15 +472,11 @@ impl Present {
         }));
         lines.into_iter().map(|line| line + "\n").collect()
     }
-
-    fn root_words(&self) -> String {
-        root_flag(self.named.as_deref())
-    }
 }
 
-fn json(facts: Facts, known: &Known<'_>) -> Result<String, String> {
+fn json(facts: Facts) -> Result<String, String> {
     const REPORT: &str = "report this as a fault of Hard Eng.";
-    let blocked = Blocked::new(facts, known).or_else(|problems| refuse(problems, REPORT))?;
+    let blocked = Blocked::new(facts).or_else(|problems| refuse(problems, REPORT))?;
     blocked.to_json().or_else(|error| refuse(error, REPORT))
 }
 
@@ -581,7 +535,7 @@ fn write(args: &Args<'_>, stop: &Stop<'_>, owners: Owners<'_>) -> Result<(String
     let word = earlier.map_or_else(|| word.to_owned(), |earlier| earlier.word_with(&now));
     let facts = now.facts(open, &passed);
     let causes = facts.causes.clone();
-    let text = now.json(facts)?;
+    let text = json(facts)?;
     let told = now.told(&causes, &now.resumed(&text, &passed)?);
     held.kept.words.insert(place.clone(), word);
     held.kept.stops.insert(place, text);
@@ -683,7 +637,7 @@ fn told_stop(
     if before.tree == now.tree && is_own {
         let facts = now.facts(open, &passed);
         let causes = facts.causes.clone();
-        let work = now.resumed(&now.json(facts)?, &passed)?;
+        let work = now.resumed(&json(facts)?, &passed)?;
         return Ok(Some((now.told(&causes, &work), 1)));
     }
     let mut inputs = now.passed(&keys, &before.tree, &before.base);
@@ -776,16 +730,5 @@ fn without_review(stop: &str) -> Result<Option<String>, String> {
     for left in &mut facts.left {
         left.needs_blocked &= left.job != REVIEW;
     }
-    let providers = facts.causes.iter().filter_map(|cause| match cause {
-        Cause::RunnerStopped { .. } => None,
-        Cause::Model { provider, .. } => Some(provider.clone()),
-    });
-    let done = facts.done.iter().map(|done| done.job.clone());
-    let left = facts.left.iter().map(|left| left.job.clone());
-    let (approved, jobs): (Vec<_>, Vec<_>) = (providers.collect(), done.chain(left).collect());
-    let known = Known {
-        approved: &approved,
-        jobs: &jobs,
-    };
-    json(facts, &known).map(Some)
+    json(facts).map(Some)
 }

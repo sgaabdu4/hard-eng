@@ -3,8 +3,10 @@
 use crate::analyzer::Excluded;
 use crate::git::{self, Added, Change};
 use crate::graph;
+use crate::graph::folder_of;
 use crate::named_files::Readers;
 use crate::store::Store;
+use crate::work::base_name;
 use crate::work::{CheckError, has_dot_folder, has_modules_folder, is_own_source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -100,14 +102,6 @@ pub(crate) struct Files<'a> {
     pub(crate) commit: &'a str,
 }
 
-fn folder(file: &str) -> &str {
-    file.rsplit_once('/').map_or("", |(dir, _)| dir)
-}
-
-fn name(file: &str) -> &str {
-    file.rsplit('/').next().unwrap_or(file)
-}
-
 pub(crate) fn is_below(dir: &str, path: &str) -> bool {
     dir.is_empty()
         || path
@@ -117,7 +111,7 @@ pub(crate) fn is_below(dir: &str, path: &str) -> bool {
 
 /// Dart starts each test in it and reads no manifest there, so one in it makes neither a package nor data.
 fn is_test_folder(dir: &str) -> bool {
-    ["test", "tests"].contains(&name(dir))
+    ["test", "tests"].contains(&base_name(dir))
 }
 
 /// The package folders, and those that hold data of a test.
@@ -126,9 +120,9 @@ pub(crate) fn folders<'a>(
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     files
         .filter(|file| {
-            name(file) == PUBSPEC && !has_modules_folder(file) && !has_dot_folder("", file)
+            base_name(file) == PUBSPEC && !has_modules_folder(file) && !has_dot_folder("", file)
         })
-        .map(|file| folder(file).to_owned())
+        .map(|file| folder_of(file).to_owned())
         .filter(|dir| !is_test_folder(dir))
         .partition(|dir| !dir.split('/').any(|part| DATA.contains(&part)))
 }
@@ -300,9 +294,7 @@ impl Scope {
             names: Arc::clone(&manifests.names),
             ..Scope::default()
         };
-        let text = |file: &str| {
-            git::read_project_file(files.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
-        };
+        let text = |file: &str| git::project_text(files.root, file);
         let naming = naming(files, &scope);
         let packages = &scope.packages;
         let excluded = Excluded::new(files.root);
@@ -559,14 +551,14 @@ fn picked(
     let scripts: BTreeSet<String> = files
         .listed
         .iter()
-        .filter(|file| name(file) == MANIFEST && !has_modules_folder(file))
-        .map(|file| folder(file).to_owned())
+        .filter(|file| base_name(file) == MANIFEST && !has_modules_folder(file))
+        .map(|file| folder_of(file).to_owned())
         .collect();
     let mut found = BTreeSet::new();
     for change in files.changes {
         let file = &change.path;
-        if SETTINGS.contains(&name(file)) {
-            let below = |dir: &&String| is_below(folder(file), dir);
+        if SETTINGS.contains(&base_name(file)) {
+            let below = |dir: &&String| is_below(folder_of(file), dir);
             found.extend(packages.iter().filter(below).cloned());
         }
         let Some(dir) = owner(packages, file) else {

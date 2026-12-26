@@ -3,6 +3,7 @@ mod disk;
 mod tests;
 use crate::bunfig;
 use crate::git;
+use crate::graph::join;
 use crate::graph::{self, DEPENDENCY_SECTIONS};
 use crate::jobs;
 use crate::store::Store;
@@ -131,7 +132,6 @@ impl Repair {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Named {
     pub key: String,
-    pub files: usize,
     packages: BTreeSet<String>,
     changed: Option<String>,
     fault: Option<Unnamed>,
@@ -146,7 +146,7 @@ impl Named {
             && self.fault == other.fault
     }
 
-    pub(crate) fn fault(&self) -> Option<&Unnamed> {
+    pub fn fault(&self) -> Option<&Unnamed> {
         self.fault.as_ref()
     }
 
@@ -205,7 +205,6 @@ pub struct Inputs<'a> {
 #[derive(Default)]
 struct Text {
     body: String,
-    files: usize,
     changed: Option<String>,
     beside_disk: String,
 }
@@ -214,14 +213,12 @@ impl Text {
     fn disk(&mut self, disk: &Disk) {
         self.beside_disk.clone_from(&self.body);
         self.line(&["repository", &disk.digest]);
-        self.files += disk.files;
         self.changed.clone_from(&disk.changed);
     }
 
     fn finish(self, packages: BTreeSet<String>) -> Named {
         Named {
             key: sha256_hex(self.body.as_bytes()),
-            files: self.files,
             packages,
             changed: self.changed,
             fault: None,
@@ -241,14 +238,6 @@ fn unnamed(why: impl Into<String>) -> Unnamed {
     Repair::Read.refuse(why)
 }
 
-fn join(dir: &str, name: &str) -> String {
-    if dir.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{dir}/{name}")
-    }
-}
-
 fn text_of(path: &Path) -> Result<&str, Unnamed> {
     git::path_text(path).map_err(|error| Repair::Name.refuse(error.0))
 }
@@ -261,10 +250,6 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    pub fn fault(&self) -> Option<&Unnamed> {
-        self.fault.as_ref()
-    }
-
     pub fn finish(self, tree: &str) -> Named {
         self.finish_with_disk(tree).0
     }
@@ -383,7 +368,7 @@ pub(crate) struct Check<'a> {
     pub base: &'a str,
     pub bun: &'a str,
     pub disk: &'a Disk,
-    pub judged: &'a Judged,
+    pub judged: &'a Result<(), Unnamed>,
     pub files: &'a [String],
 }
 
@@ -412,7 +397,7 @@ fn check_settings(inputs: &Check<'_>, text: &mut Text) -> Result<(), Unnamed> {
             dirs.insert(text_of(dir)?.to_owned());
         }
     }
-    inputs.judged.0.clone()?;
+    inputs.judged.clone()?;
     let mut wanted = config_paths(root, &dirs);
     wanted.extend(env_files(root, "")?);
     wanted.extend(inputs.files.iter().cloned());
@@ -671,19 +656,7 @@ fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
     ))
 }
 
-pub(crate) struct Judged(Result<(), Unnamed>);
-
-impl Judged {
-    pub(crate) fn fault(&self) -> Option<&Unnamed> {
-        self.0.as_ref().err()
-    }
-}
-
-pub(crate) fn judge(root: &Path, pick: &graph::Pick, disk: &Disk) -> Judged {
-    Judged(settings_fault(root, pick, disk))
-}
-
-fn settings_fault(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Unnamed> {
+pub(crate) fn judge(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Unnamed> {
     let is_head = |cause: &&graph::Cause| {
         matches!(
             cause,

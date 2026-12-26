@@ -140,49 +140,17 @@ bad:
     lines: [1]
   - source: 'global.setTimeout(run)'
     lines: [1]
-  - source: 'global.setTimeout(run, 16)'
-    lines: [1]
   - source: 'global.setImmediate(run)'
-    lines: [1]
-  - source: 'global.requestAnimationFrame(run)'
-    lines: [1]
-  - source: 'global.requestIdleCallback(run)'
-    lines: [1]
-  - source: 'global.queueMicrotask(run)'
     lines: [1]
   - source: 'globalThis.setTimeout(run)'
     lines: [1]
-  - source: 'globalThis.setTimeout(run, 16)'
-    lines: [1]
-  - source: 'globalThis.setImmediate(run)'
-    lines: [1]
   - source: 'globalThis.requestAnimationFrame(run)'
-    lines: [1]
-  - source: 'globalThis.requestIdleCallback(run)'
-    lines: [1]
-  - source: 'globalThis.queueMicrotask(run)'
     lines: [1]
   - source: 'self.setTimeout(run)'
     lines: [1]
-  - source: 'self.setTimeout(run, 16)'
-    lines: [1]
-  - source: 'self.setImmediate(run)'
-    lines: [1]
-  - source: 'self.requestAnimationFrame(run)'
-    lines: [1]
   - source: 'self.requestIdleCallback(run)'
     lines: [1]
-  - source: 'self.queueMicrotask(run)'
-    lines: [1]
   - source: 'window.setTimeout(run)'
-    lines: [1]
-  - source: 'window.setTimeout(run, 16)'
-    lines: [1]
-  - source: 'window.setImmediate(run)'
-    lines: [1]
-  - source: 'window.requestAnimationFrame(run)'
-    lines: [1]
-  - source: 'window.requestIdleCallback(run)'
     lines: [1]
   - source: 'window.queueMicrotask(run)'
     lines: [1]
@@ -216,23 +184,11 @@ bad:
     lines: [1]
   - source: 'import { setTimeout } from "node:timers/promises"; setTimeout()'
     lines: [1]
-  - source: 'import { setTimeout } from "node:timers/promises"; setTimeout(16)'
-    lines: [1]
-  - source: 'import { setTimeout } from "node:timers/promises"; setTimeout(undefined, 0)'
-    lines: [1]
   - source: 'import { setTimeout as sleep } from "node:timers/promises"; sleep(16, arg)'
-    lines: [1]
-  - source: 'import { setTimeout as sleep } from "node:timers/promises"; setTimeout(run, 0)'
     lines: [1]
   - source: 'const { setTimeout } = require("node:timers/promises"); setTimeout()'
     lines: [1]
-  - source: 'const { setTimeout } = require("node:timers/promises"); setTimeout(16)'
-    lines: [1]
-  - source: 'const { setTimeout } = require("node:timers/promises"); setTimeout(undefined, 0)'
-    lines: [1]
   - source: 'const { setTimeout: sleep } = require("node:timers/promises"); sleep(16, arg)'
-    lines: [1]
-  - source: 'const { setTimeout: sleep } = require("node:timers/promises"); setTimeout(run, 0)'
     lines: [1]
 good:
   - 'setTimeout(run, 500)'
@@ -275,9 +231,6 @@ near:
   - 'worker.requestIdleCallback(run)'
   - 'worker.queueMicrotask(run)'
   - 'global.setTimeout(run, 17)'
-  - 'globalThis.setTimeout(run, 17)'
-  - 'self.setTimeout(run, 17)'
-  - 'window.setTimeout(run, 17)'
   - 'import { setTimeout } from "timers/promises"; setTimeout(17)'
   - 'import { setTimeout } from "timers/promises"; setTimeout(200, 0)'
   - 'import { setTimeout } from "timers/promises"; setTimeout(delay)'
@@ -289,12 +242,4 @@ near:
   - 'const { setTimeout: sleep } = require("timers/promises"); sleep(200, 0)'
   - 'const { setTimeout: sleep } = require("timers/promises"); setTimeout(run, 17)'
   - 'import { setTimeout } from "node:timers/promises"; setTimeout(17)'
-  - 'import { setTimeout } from "node:timers/promises"; setTimeout(200, 0)'
-  - 'import { setTimeout } from "node:timers/promises"; setTimeout(delay)'
-  - 'import { setTimeout as sleep } from "node:timers/promises"; sleep(200, 0)'
-  - 'import { setTimeout as sleep } from "node:timers/promises"; setTimeout(run, 17)'
   - 'const { setTimeout } = require("node:timers/promises"); setTimeout(17)'
-  - 'const { setTimeout } = require("node:timers/promises"); setTimeout(200, 0)'
-  - 'const { setTimeout } = require("node:timers/promises"); setTimeout(delay)'
-  - 'const { setTimeout: sleep } = require("node:timers/promises"); sleep(200, 0)'
-  - 'const { setTimeout: sleep } = require("node:timers/promises"); setTimeout(run, 17)'

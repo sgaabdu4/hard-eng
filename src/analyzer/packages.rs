@@ -28,13 +28,13 @@ fn hidden(rest: &Path) -> bool {
 
 /// The package list that Dart finds first, from a folder up. It gives the names in the files of that folder their meaning.
 pub(super) struct List {
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     /// Each package folder as the list names it, with its real folder.
     roots: BTreeMap<PathBuf, PathBuf>,
     pub(super) folders: BTreeMap<String, PathBuf>,
     libraries: BTreeMap<String, Url>,
     /// The folder of the list, which is the workspace root for Dart.
-    holder: PathBuf,
+    pub(super) holder: PathBuf,
 }
 
 /// The list of the app and those of the packages inside it that have their own, such as `example`.
@@ -47,18 +47,6 @@ pub(super) struct Packages {
 }
 
 impl List {
-    pub(super) fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    pub(super) fn holder(&self) -> &Path {
-        &self.holder
-    }
-
-    pub(super) fn folder(&self, package: &str) -> Option<&PathBuf> {
-        self.folders.get(package)
-    }
-
     pub(super) fn read(app: &Path, top: &Path) -> Result<Self, String> {
         let holder = app
             .ancestors()

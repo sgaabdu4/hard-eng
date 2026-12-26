@@ -216,7 +216,7 @@ pub(crate) fn checked(
 fn not_known(asked: &Asked) -> String {
     format!(
         "old findings: it is not known here what this request must clear, and the check of the host counts it. To see it now: hard-eng whole{0}, then hard-eng old --base {1}{0}",
-        asked.root_flag(),
+        git::root_flag(&asked.root),
         shell_word(Path::new(&asked.base))
     )
 }

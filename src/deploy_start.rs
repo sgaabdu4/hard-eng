@@ -2,7 +2,7 @@
 
 mod codemagic;
 mod expr;
-mod github;
+pub(crate) mod github;
 mod gitlab;
 mod names;
 mod repeats;
@@ -237,18 +237,11 @@ struct Deploys {
 
 /// If the name of an environment stands for production.
 fn is_production(names: &[Value]) -> Can {
-    let mut all = Can::default();
-    for name in names {
-        let can = match name {
-            Value::Free | Value::Hidden | Value::Truthy | Value::List(_) => Can::HIDDEN,
-            Value::Text(text) | Value::Shaped(text) => names_production(text),
-            _ => Can::NO,
-        };
-        all.yes |= can.yes;
-        all.no |= can.no;
-        all.hidden |= can.hidden;
-    }
-    all
+    expr::across(names, &[Value::Null], |name, _| match name {
+        Value::Free | Value::Hidden | Value::Truthy | Value::List(_) => Can::HIDDEN,
+        Value::Text(text) | Value::Shaped(text) => names_production(text),
+        _ => Can::NO,
+    })
 }
 
 fn names_production(text: &str) -> Can {

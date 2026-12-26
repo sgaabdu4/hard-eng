@@ -7,7 +7,7 @@ use crate::install::pin::LOCK;
 use crate::jobs;
 use crate::plain::one_line;
 use crate::record::{Record, Unread, decimal, read_archive};
-use crate::stage::{Class, Now, Prior, Stage, Verdict, plan};
+use crate::stage::{Class, Now, Prior, Verdict, plan};
 use crate::stage_host::{Ask, Gap, gather, job_spec};
 use crate::verify::Reports;
 use std::cell::OnceCell;
@@ -59,32 +59,10 @@ impl Fault {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Push {
     repo: String,
-    run_id: String,
-    before: Option<String>,
-    after: String,
+    pub run_id: String,
+    pub before: Option<String>,
+    pub after: String,
     base_branch: String,
-}
-
-impl Push {
-    pub fn repo(&self) -> &str {
-        &self.repo
-    }
-
-    pub fn run_id(&self) -> &str {
-        &self.run_id
-    }
-
-    pub fn before(&self) -> Option<&str> {
-        self.before.as_deref()
-    }
-
-    pub fn after(&self) -> &str {
-        &self.after
-    }
-
-    pub fn base_branch(&self) -> &str {
-        &self.base_branch
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -415,7 +393,6 @@ fn verdict_line(verdict: &Verdict) -> String {
             run_id,
             attempt,
         } => format!("job {job}: covered by run {run_id} attempt {attempt}"),
-        Verdict::Refused { job, reason } => format!("job {job}: refused {}", reason.word()),
     }
 }
 
@@ -568,8 +545,8 @@ fn same_repository(pull: &CommitPull) -> bool {
 }
 
 fn request_head(host: &Host, push: &Push, lines: &mut Vec<String>) -> Option<String> {
-    let base_branch = push.base_branch();
-    let pulls = match host.commit_pulls(push.repo(), push.after()) {
+    let base_branch = push.base_branch.as_str();
+    let pulls = match host.commit_pulls(&push.repo, &push.after) {
         Ok(pulls) => pulls,
         Err(error) => {
             lines.push(unread("requests of the pushed commit", &error));
@@ -603,9 +580,9 @@ fn probe(
     pushed_tree: Option<&str>,
     lines: &mut Vec<String>,
 ) -> bool {
-    let repo = push.repo();
+    let repo = &push.repo;
     let mut fresh = false;
-    if let Some(before) = push.before() {
+    if let Some(before) = push.before.as_deref() {
         lines.push(match host.compare(repo, before, head) {
             Ok(compared) => {
                 let on_before = compared.merge_base_commit.sha == before;
@@ -619,7 +596,7 @@ fn probe(
             Err(_) => "compare of before and the request head: not read".to_owned(),
         });
     }
-    let runs = match host.runs(repo, head) {
+    let runs = match host.runs(repo, head, "pull_request") {
         Ok(runs) => runs,
         Err(error) => {
             lines.push(unread("runs of the request head", &error));
@@ -760,13 +737,13 @@ impl Judged {
 
 fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owners) -> Judged {
     let mut lines = vec!["stage: base-push".to_owned()];
-    let held = match push.before() {
+    let held = match push.before.as_deref() {
         None => {
             lines.push("pushed: no earlier commit".to_owned());
             false
         }
         Some(before) => {
-            let (count, held) = walk(place.top, push.after(), before);
+            let (count, held) = walk(place.top, &push.after, before);
             lines.push(format!(
                 "pushed commits: {count}, the first parent below them is before: {}",
                 yes(held)
@@ -774,7 +751,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
             held
         }
     };
-    let pushed_tree = git::tree_of(place.top, push.after()).ok();
+    let pushed_tree = git::tree_of(place.top, &push.after).ok();
     lines.push(match &pushed_tree {
         Some(tree) => format!("pushed tree: {tree}"),
         None => "pushed tree: not read".to_owned(),
@@ -783,7 +760,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
     let passed = head
         .as_ref()
         .is_some_and(|head| probe(host, push, head, place, pushed_tree.as_deref(), &mut lines));
-    let (Some(before), Some(tree)) = (push.before(), &pushed_tree) else {
+    let (Some(before), Some(tree)) = (push.before.as_deref(), &pushed_tree) else {
         lines.push("jobs: not judged".to_owned());
         return Judged::none(lines);
     };
@@ -793,7 +770,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
         return Judged::none(lines);
     }
     let scope = git::prefix(place.project).and_then(|prefix| {
-        let paths = git::changed_between(place.top, before, push.after(), &prefix)?;
+        let paths = git::changed_between(place.top, before, &push.after, &prefix)?;
         Ok((prefix, paths))
     });
     let Ok((prefix, scope)) = scope else {
@@ -829,30 +806,33 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
             None => lines.push(format!("job {name}: run inputs-not-read")),
         }
     }
-    let candidates: Vec<String> = head.iter().cloned().collect();
     let gathered = gather(
         &Ask {
             root: place.top,
-            repo: push.repo(),
+            repo: &push.repo,
             workflow: jobs::WORKFLOW,
             tool_lock,
-            base_branch: push.base_branch(),
-            release_branch: "",
-            pushed: push.after(),
+            base_branch: &push.base_branch,
+            pushed: &push.after,
             before,
             prefix: &prefix,
-            candidates: &candidates,
+            head: head.as_deref(),
             jobs: &specs,
         },
         host,
     );
     let none = Reports::new();
-    let reports = head.as_ref().and_then(|head| gathered.reports.get(head));
     let (check, verify) = (OnceCell::new(), OnceCell::new());
     let from = gathered.shared.as_deref().unwrap_or(before);
     let key = |job: &str| {
         let keys = if jobs::host_job(job) == Some(jobs::VERIFY_HOST) {
-            verify.get_or_init(|| (owners.verify)(place.project, from, reports.unwrap_or(&none)))
+            verify.get_or_init(|| {
+                (owners.verify)(
+                    place.project,
+                    from,
+                    gathered.reports.as_ref().unwrap_or(&none),
+                )
+            })
         } else {
             check.get_or_init(|| (owners.check)(place.project, from))
         };
@@ -865,10 +845,9 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
         }
     }
     let now = Now {
-        repo: push.repo().to_owned(),
-        stage: Stage::BasePush,
+        repo: push.repo.clone(),
         workflow: jobs::WORKFLOW.to_owned(),
-        run_id: push.run_id().to_owned(),
+        run_id: push.run_id.to_owned(),
         tree: tree.clone(),
         base: before.to_owned(),
         source_holds_base: held,
@@ -904,20 +883,9 @@ struct Flags<'a> {
 }
 
 fn flags<'a>(words: &[&'a str]) -> Option<Flags<'a>> {
-    let (mut root, mut base, mut base_branch, mut keep) = (None, None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--base-branch" => &mut base_branch,
-            "--keep" => &mut keep,
-            _ => return None,
-        };
-        if slot.replace(crate::cli::value_of(&mut rest)?).is_some() {
-            return None;
-        }
-    }
+    let names = ["--root", "--base", "--base-branch", "--keep"];
+    let [root, base, base_branch, keep] =
+        crate::cli::flag_values(words, "stage", names, |_| false).ok()?;
     Some(Flags {
         root: root?,
         base: base?,
@@ -1019,7 +987,7 @@ fn pushed(
         Some(dir) => host.keeping(PathBuf::from(dir)),
         None => host,
     };
-    let listed = push.before().and_then(|before| {
+    let listed = push.before.as_deref().and_then(|before| {
         let found = jobs::at(project, before).ok()?;
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });

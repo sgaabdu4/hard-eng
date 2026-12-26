@@ -211,10 +211,10 @@ impl Beyond {
         }
         let mut names = BTreeSet::new();
         let styles = ["*.css", "*.scss", "*.less"];
-        for file in git::files_now_holding(&self.root, "--color-", &styles)? {
+        for file in git::files_now_holding(&self.root, &["--color-"], &styles)? {
             names.extend(theme_colours(&self.read(&file)));
         }
-        for file in git::files_now_holding(&self.root, "colors", &SETTINGS)? {
+        for file in git::files_now_holding(&self.root, &["colors"], &SETTINGS)? {
             names.extend(config_colours(&file, &self.read(&file)));
         }
         Ok(self.colours.get_or_init(|| names))
@@ -223,13 +223,13 @@ impl Beyond {
     /// The colours and the lengths that the token files define.
     fn values(&self) -> Result<BTreeSet<String>, CheckError> {
         let mut found = BTreeSet::new();
-        for file in git::files_now_holding(&self.root, "--", &["*.css", "*.scss", "*.less"])? {
+        for file in git::files_now_holding(&self.root, &["--"], &["*.css", "*.scss", "*.less"])? {
             let text = self.read(&file);
             let named = text.split("--").skip(1);
             let set = named.filter_map(|rest| rest.split_once(':')?.1.split([';', '}']).next());
             found.extend(set.flat_map(values));
         }
-        for file in git::files_now_holding(&self.root, "theme", &SETTINGS)? {
+        for file in git::files_now_holding(&self.root, &["theme"], &SETTINGS)? {
             found.extend(values(&self.read(&file)));
         }
         Ok(found)
@@ -240,7 +240,7 @@ impl Beyond {
         if let Some(known) = self.declared.borrow().get(name) {
             return Ok(known.clone());
         }
-        let files = git::files_now_holding(&self.root, name, &["*.tsx", "*.jsx", "*.js"])?;
+        let files = git::files_now_holding(&self.root, &[name], &["*.tsx", "*.jsx", "*.js"])?;
         let texts: Vec<String> = files
             .iter()
             .map(|file| self.read(file))

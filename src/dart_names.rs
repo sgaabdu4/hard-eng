@@ -1,12 +1,13 @@
 //! Whether a Dart name can still mean something else after a rename: the old name that stays somewhere,
 //! and a member that a parent outside the project can know by its name.
 
+use crate::code;
 use crate::dart_added::is_declared;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::Node;
 
-const OWNERS: [&str; 5] = [
+pub(crate) const OWNERS: [&str; 5] = [
     "class_declaration",
     "mixin_declaration",
     "enum_declaration",
@@ -40,15 +41,6 @@ struct Place {
     /// The function or the variable at the top of the file or the class that holds the place.
     member: Range<usize>,
     owner: Option<Owner>,
-}
-
-fn parsed(text: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_dart::LANGUAGE.into())
-        .ok()?;
-    let tree = parser.parse(text, None)?;
-    (!tree.root_node().has_error()).then_some(tree)
 }
 
 fn each<'tree>(node: Node<'tree>, act: &mut impl FnMut(Node<'tree>)) {
@@ -140,7 +132,7 @@ fn places(text: &str, name: &str) -> Option<Vec<Place>> {
     if !text.contains(name) {
         return Some(Vec::new());
     }
-    let tree = parsed(text)?;
+    let tree = code::whole(text, &tree_sitter_dart::LANGUAGE.into())?;
     let mut found = Vec::new();
     each(tree.root_node(), &mut |node| {
         let is_name = node.child_count() == 0
@@ -206,7 +198,7 @@ fn parents_of(texts: &BTreeMap<String, String>, name: &str) -> Option<Vec<String
         if !is_named {
             continue;
         }
-        let tree = parsed(text)?;
+        let tree = code::whole(text, &tree_sitter_dart::LANGUAGE.into())?;
         each(tree.root_node(), &mut |node| {
             let kind = node.kind();
             let mut cursor = node.walk();

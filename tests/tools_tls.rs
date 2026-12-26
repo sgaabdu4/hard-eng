@@ -358,6 +358,7 @@ fn install_over_https(root: &Path) -> Result<(), Box<dyn Error>> {
             Tool {
                 only: std::collections::BTreeSet::new(),
                 by_name: false,
+                more: Vec::new(),
                 version: "1.0.0".into(),
                 platforms: BTreeMap::from([("linux-x64".to_owned(), artifact)]),
             },

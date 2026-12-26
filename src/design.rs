@@ -77,7 +77,6 @@ pub(crate) fn config(
 
 pub(crate) fn expected(config: Option<&Config>) -> Option<jobs::Expected> {
     config.map(|_| jobs::Expected {
-        workflow: jobs::WORKFLOW.to_owned(),
         job: jobs::DESIGN.to_owned(),
     })
 }
@@ -94,10 +93,6 @@ fn read_at(root: &Path, rev: &str, path: &str) -> Option<String> {
     String::from_utf8(bytes).ok()
 }
 
-pub(crate) fn read_now(root: &Path, path: &str) -> Option<String> {
-    String::from_utf8(git::read_project_file(root, path)?).ok()
-}
-
 /// The files of the folders as they stand on the disk, and a note for each folder with none.
 pub(crate) fn files_now(
     root: &Path,
@@ -111,7 +106,7 @@ pub(crate) fn files_now(
             notes.push(format!("the screen folder {folder} holds no file"));
         }
         for path in paths {
-            let text = read_now(root, &path);
+            let text = git::project_text(root, &path);
             found.insert(path, text);
         }
     }
@@ -162,8 +157,8 @@ fn rules_at(root: &Path, rev: &str) -> Result<Option<String>, CheckError> {
 
 fn rules_now(root: &Path) -> Option<String> {
     match fs::read_link(root.join(RULES_FILE)) {
-        Ok(link) => read_now(root, &target(link.to_str()?)?),
-        Err(_) => read_now(root, RULES_FILE),
+        Ok(link) => git::project_text(root, &target(link.to_str()?)?),
+        Err(_) => git::project_text(root, RULES_FILE),
     }
 }
 
@@ -448,7 +443,7 @@ impl Judged {
         if folders.is_empty() {
             return Ok(());
         }
-        let read = |path: &str| read_now(run.root, path);
+        let read = |path: &str| git::project_text(run.root, path);
         let library_files: Files = tree
             .files
             .iter()
@@ -527,7 +522,7 @@ impl Judged {
 pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     judged.notes.extend(run.config.note.clone());
-    let read = |path: &str| read_now(run.root, path);
+    let read = |path: &str| git::project_text(run.root, path);
     let folders = &run.config.head.library;
     let head_files = files_now(run.root, folders, &mut judged.notes)?;
     let head = Library::read(folders, &head_files, &read);
@@ -576,16 +571,9 @@ fn written(run: &Run<'_>, judged: Judged) -> Result<(Job, Vec<String>), CheckErr
     let evidence = run.dir.join(EVIDENCE);
     fs::write(&evidence, &text).map_err(io)?;
     let inputs = identity(run.root, jobs::DESIGN, std::slice::from_ref(&text), &[]);
-    let outcome = match judged.findings.len() {
-        0 => Outcome::Pass,
-        count => Outcome::Findings {
-            count,
-            locations: judged.findings,
-        },
-    };
     let job = Job {
         name: jobs::DESIGN,
-        outcome,
+        outcome: Outcome::of(judged.findings),
         skipped: false,
         inputs,
         evidence,

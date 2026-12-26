@@ -40,7 +40,7 @@ program=
 session=$2; shift 5
 script=
 if [ "$1" = eval ]; then
-  case "$(cat)" in *'.ready()'*) script=ready ;; *'.late()'*) script=late ;; *'"visit"'*) script=visit ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+  case "$(cat)" in *'.ready()'*) script=ready ;; *'.late()'*) script=late ;; *'password: document'*) script=visit ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
@@ -111,7 +111,7 @@ case "$1 $2" in
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
       ready) echo '{"success":true,"data":{"result":"ready"}}'; exit ;;
       late) echo '{"success":true,"data":{"result":"false"}}'; exit ;;
-      visit) echo '{"success":true,"data":{"result":"{\\"kind\\":\\"visit\\",\\"status\\":200,\\"at\\":\\"\\",\\"headings\\":[],\\"password\\":false}"}}'; exit ;;
+      visit) echo '{"success":true,"data":{"result":"{\\"status\\":200,\\"at\\":\\"\\",\\"headings\\":[],\\"password\\":false}"}}'; exit ;;
       flow) echo '{"success":true,"data":{"result":"{\\"found\\":[],\\"signs\\":{},\\"view\\":\\"\\",\\"waiting\\":0,\\"failures\\":0}"}}'; exit ;;
     esac
     sed "s/:390}/:$(cat "$here/$session.width")}/" "$file"
@@ -324,7 +324,7 @@ fn a_new_fault_of_the_head_blocks_and_an_old_one_does_not() -> Fine {
     tool.page("4100-a", 200, &[("a-1", 7)])?;
     tool.page("4200-a", 200, &[("a-1", 7)])?;
     let told = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
-    assert!(!told.judged.blocks());
+    assert!(told.judged.new_findings().is_empty());
     assert_eq!(told.judged.old_findings().len(), 1);
     assert_eq!((told.measured, told.stored), (2, 0));
     tool.page("4200-a", 200, &[("a-1", 7), ("a-2", 3)])?;
@@ -1167,7 +1167,7 @@ fn each_screen_that_looks_different_from_the_base_is_named() -> Fine {
     let told = run(&plan(&["/a", "/b", "/c"])?, &tool.path(), None);
     let told = told.map_err(|why| format!("{why:?}"))?;
     assert_eq!(told.changed, [("/b".to_owned(), None, 390)]);
-    assert!(!told.judged.blocks());
+    assert!(told.judged.new_findings().is_empty());
     Ok(())
 }
 

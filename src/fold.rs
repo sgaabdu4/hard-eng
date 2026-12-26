@@ -1,5 +1,6 @@
 use crate::cli;
-use crate::git::{self, shell_word};
+use crate::forms;
+use crate::git::{self, shell_word, short};
 use crate::record::decimal;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, TestFacts};
 use crate::regression_run::{self, History};
@@ -91,20 +92,8 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
 }
 
 fn parse(words: &[&str]) -> Option<(PathBuf, String, usize)> {
-    let (mut root, mut base, mut max) = (None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let value = *rest.next()?;
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--max" => &mut max,
-            _ => return None,
-        };
-        if slot.replace(value).is_some() {
-            return None;
-        }
-    }
+    let names = ["--root", "--base", "--max"];
+    let [root, base, max] = cli::flag_values(words, "fold", names, |_| true).ok()?;
     let max = match max {
         Some(text) => usize::try_from(decimal(text)?).ok()?,
         None => MAX,
@@ -184,10 +173,6 @@ fn said(root: &Path, args: &[&str], input: &[u8]) -> Result<Vec<u8>, CheckError>
 fn words(root: &Path, args: &[&str]) -> Result<String, CheckError> {
     let out = said(root, args, b"")?;
     Ok(git::strict_text(&out, "an answer of Git")?.to_owned())
-}
-
-fn short(id: &str) -> &str {
-    id.get(..12).unwrap_or(id)
 }
 
 /// The branch that HEAD names, after each refusal that needs no commit of the range.
@@ -308,7 +293,7 @@ impl Range {
                 "{base} and HEAD have no single merge base. Next step: give --base a commit that shares one with HEAD; a clone with a part of the history needs `git fetch --unshallow`."
             ));
         };
-        let history = git::history(root, &start, &head)?;
+        let history = git::commits(root, Some(&start), &head)?;
         if let Some((id, _)) = history.iter().find(|(_, parents)| parents.len() != 1) {
             return refused(&format!(
                 "{} is a merge commit, and fold joins only a line of commits. Next step: give --base that commit, to fold the commits after it.",
@@ -449,13 +434,15 @@ impl Range {
 
     /// The commit that the proof of the row runs on, as the number of commits before it.
     fn replayed(&self, facts: &Facts) -> Result<Option<(usize, Replay)>, CheckError> {
-        let line = regression::lines(std::slice::from_ref(facts)).pop();
-        let Some(Choice::Replay {
+        if !is_in_form(facts) {
+            return Ok(None);
+        }
+        let Choice::Replay {
             commit,
             replay_file,
             head_file,
             ..
-        }) = line.map(|line| line.choice)
+        } = regression::choose(facts)
         else {
             return Ok(None);
         };
@@ -669,10 +656,10 @@ impl Range {
         let mut ends_in_subject = false;
         for member in group {
             let text = unix_lines(&member.message);
-            let text = trimmed(&text);
+            let text = text.trim_ascii_end();
             // The closing line says that the part before it is a subject.
             let (body, own) = match text.strip_suffix(JOINED) {
-                Some(body) => (trimmed(body).to_vec(), Vec::new()),
+                Some(body) => (body.trim_ascii_end().to_vec(), Vec::new()),
                 None => self.trailers(text)?,
             };
             if !body.is_empty() {
@@ -733,11 +720,11 @@ impl Range {
             }
         }
         let read = self.read_trailers(&[core, b"\n"].concat())?;
-        let count = trimmed(&read).split(|byte| *byte == b'\n').count();
+        let count = read.trim_ascii_end().split(|byte| *byte == b'\n').count();
         if read.is_empty() || count != entries.len() {
             return whole();
         }
-        let mut kept = trimmed(body).to_vec();
+        let mut kept = body.trim_ascii_end().to_vec();
         let comments = trimmed_start(text.get(core.len()..).unwrap_or_default());
         if !comments.is_empty() {
             kept.extend_from_slice(b"\n\n");
@@ -916,6 +903,14 @@ impl Range {
     }
 }
 
+fn is_in_form(facts: &Facts) -> bool {
+    let old = facts.base_row.as_ref();
+    let mut tests = std::iter::once(&facts.test).chain(old.map(|old| &old.test));
+    forms::is_name(&facts.id)
+        && tests.all(|test| forms::is_path(&test.file) && forms::is_test_name(&test.name))
+        && old.is_none_or(|old| old.fixes.iter().all(|fix| forms::is_path(fix)))
+}
+
 /// The number of commits before the first fix after the test came in, when no run can name the commit.
 fn first_fix(facts: &Facts) -> Option<usize> {
     let is_landed = facts.base_row.as_ref().is_some_and(|old| {
@@ -995,11 +990,6 @@ fn person(line: &[u8]) -> &[u8] {
     end.map_or(line, |end| line.split_at(end).0)
 }
 
-fn trimmed(text: &[u8]) -> &[u8] {
-    let end = text.iter().rposition(|byte| !byte.is_ascii_whitespace());
-    text.split_at(end.map_or(0, |end| end + 1)).0
-}
-
 fn trimmed_start(text: &[u8]) -> &[u8] {
     let start = text.iter().position(|byte| *byte != b'\n');
     text.split_at(start.unwrap_or(text.len())).1
@@ -1015,13 +1005,13 @@ fn unix_lines(text: &[u8]) -> Vec<u8> {
 
 /// The message up to the comment and blank lines that end it.
 fn without_comments(text: &[u8]) -> &[u8] {
-    let mut core = trimmed(text);
+    let mut core = text.trim_ascii_end();
     while let Some(at) = core.iter().rposition(|byte| *byte == b'\n') {
         let (before, last) = core.split_at(at);
         if !last.starts_with(b"\n#") {
             break;
         }
-        core = trimmed(before);
+        core = before.trim_ascii_end();
     }
     core
 }
@@ -1036,7 +1026,7 @@ fn read_commits(root: &Path, ids: &[&str]) -> Result<Vec<Member>, CheckError> {
     let mut rest = told.as_slice();
     ids.iter()
         .map(|id| {
-            let object = next_object(&mut rest, id).ok_or_else(|| {
+            let object = git::next_object(&mut rest, id, "commit").ok_or_else(|| {
                 CheckError(format!(
                     "Git gave no commit {id}. Next step: run `git fsck`, then the same command again."
                 ))
@@ -1046,26 +1036,12 @@ fn read_commits(root: &Path, ids: &[&str]) -> Result<Vec<Member>, CheckError> {
         .collect()
 }
 
-fn next_object<'a>(rest: &mut &'a [u8], id: &str) -> Option<&'a [u8]> {
-    let end = rest.iter().position(|byte| *byte == b'\n')?;
-    let (head, body) = rest.split_at_checked(end)?;
-    let size = std::str::from_utf8(head)
-        .ok()?
-        .strip_prefix(id)?
-        .strip_prefix(" commit ")?
-        .parse()
-        .ok()?;
-    let (object, after) = body.strip_prefix(b"\n")?.split_at_checked(size)?;
-    *rest = after.strip_prefix(b"\n")?;
-    Some(object)
-}
-
 /// A header that a new commit cannot keep refuses the commit, so nothing of it gets lost.
 fn read_commit(id: &str, object: &[u8]) -> Result<Member, CheckError> {
     let split = object.windows(2).position(|pair| pair == b"\n\n");
     let (header, message) = match split {
         Some(at) => object.split_at(at),
-        None => (trimmed(object), &[][..]),
+        None => (object.trim_ascii_end(), &[][..]),
     };
     let (mut tree, mut author, mut committer) = (String::new(), Vec::new(), Vec::new());
     let mut is_signed = false;

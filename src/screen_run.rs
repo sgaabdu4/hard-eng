@@ -7,7 +7,7 @@ use crate::screen::{
     Screens, Seen, by_fault, is_address, judge, split_address, width_list,
 };
 use crate::screen_browser::NoBrowser;
-use crate::screen_flow::{self, Driven, HOLD_SCRIPT};
+use crate::screen_flow::{self, HOLD_SCRIPT};
 use crate::screen_frame::{self, LEFT_OUT, Lost};
 use crate::screen_layout;
 use crate::screen_layout::Rule;
@@ -15,8 +15,8 @@ use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
     self, AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, LAST_TRY_SCRIPT,
     LATE_VIEW, Resized, SAVED_SCRIPT, SETTLE_SCRIPT, Saved, Unread, VIEWS, asks_data, capture,
-    data, done, elements, elements_script, is_filled, is_shown, is_still, look, look_script,
-    place_key, resized_script, start_script,
+    done, elements, elements_script, is_filled, is_shown, is_still, look, look_script, place_key,
+    resized_script, said, sent, start_script,
 };
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
@@ -58,11 +58,11 @@ pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
 /// The time that the tool gets to end after its answer.
 const END_TIME: Duration = Duration::from_secs(2);
-/// Ends the browser of a run that was stopped before it could close it.
 /// The most browsers of one app at once, also when the memory has room for more.
 const MOST_BROWSERS: usize = 4;
 /// The name of the browsers of one run in the memory booking.
 const BROWSERS: &str = "screen";
+/// Ends the browser of a run that was stopped before it could close it.
 const IDLE_TIME: &str = "2m";
 /// How long a stop signal waits at most before a call of the browser tool ends.
 const STOP_TIME: Duration = Duration::from_millis(50);
@@ -650,30 +650,10 @@ struct Browser<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Visit {
-    #[serde(rename = "kind")]
-    _kind: String,
     status: u16,
     at: String,
     headings: Vec<String>,
     password: bool,
-}
-
-#[derive(Deserialize)]
-struct Told {
-    result: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Sent {
-    url: String,
-    resource_type: String,
-    status: Option<u16>,
-}
-
-#[derive(Deserialize)]
-struct AllSent {
-    requests: Vec<Sent>,
 }
 
 impl<'a> Browser<'a> {
@@ -883,7 +863,7 @@ impl<'a> Browser<'a> {
             return None;
         }
         let requests = self.call(&["network", "requests"], "").ok()?;
-        let sent = data::<AllSent>(&requests).ok()?.requests;
+        let sent = sent(&requests).ok()?;
         let page = sent
             .iter()
             .rfind(|one| one.resource_type == "Document" && one.url == address)?;
@@ -894,7 +874,7 @@ impl<'a> Browser<'a> {
     }
 
     fn told(&self, script: &str) -> Result<String, Why> {
-        Ok(data::<Told>(&self.eval(script)?)?.result)
+        Ok(said(&self.eval(script)?)?)
     }
 
     fn visit(&self) -> Result<Visit, Why> {
@@ -1072,12 +1052,10 @@ impl<'a> Browser<'a> {
         };
         let mut capture = capture(asked, audit, &answers)
             .map_err(|all| all.into_iter().map(Why::Unread).collect::<Vec<_>>())?;
+        capture.dead_look = dead_look;
         // A view stands for the page while its data is away, so only what it shows is judged.
         if asked.state.is_some_and(screen_page::is_view) {
-            return Ok(Capture {
-                dead_look,
-                ..capture
-            });
+            return Ok(capture);
         }
         let is_loaded = asks_data(&requests).map_err(|why| one(Why::Unread(why)))?;
         self.add_in_time(asked, shown, is_loaded, &mut capture)
@@ -1090,10 +1068,7 @@ impl<'a> Browser<'a> {
                 "{screen}: not checked: what the page brings with a timer of more than 1 s, so it is judged without it"
             ));
         }
-        Ok(Capture {
-            dead_look,
-            ..capture
-        })
+        Ok(capture)
     }
 
     /// What only the open page at other widths, other media and other moments shows.
@@ -1174,28 +1149,27 @@ impl<'a> Browser<'a> {
     }
 }
 
-struct Flow<'a> {
+/// The browser with one page. The requests for data of a page are held from its start.
+pub(crate) struct Flow<'a> {
     browser: &'a Browser<'a>,
     asked: &'a Asked<'a>,
     entry: Entry<'a>,
 }
 
-impl Driven for Flow<'_> {
-    type Stop = Why;
-
-    fn open_held(&self) -> Result<(), Why> {
+impl Flow<'_> {
+    pub(crate) fn open_held(&self) -> Result<(), Why> {
         self.browser.open(self.asked, &[], self.entry, None, true)
     }
 
-    fn call(&self, words: &[&str], input: &str) -> Result<String, Why> {
+    pub(crate) fn call(&self, words: &[&str], input: &str) -> Result<String, Why> {
         self.browser.call(words, input)
     }
 
-    fn take_step(&self, step: &Step) -> Result<(), Why> {
+    pub(crate) fn take_step(&self, step: &Step) -> Result<(), Why> {
         self.browser.take_step(step)
     }
 
-    fn check_page(&self) -> Result<(), Why> {
+    pub(crate) fn check_page(&self) -> Result<(), Why> {
         self.browser.check_visit(true)
     }
 }
@@ -2469,7 +2443,7 @@ const FLUSH_SCRIPT: &str = "window[Symbol.for('hard-eng')].flush()";
 /// Whether the page holds a timer that can still bring content.
 const LATE_SCRIPT: &str = "String(window[Symbol.for('hard-eng')].late())";
 /// Numbers in a heading can change between two openings.
-const VISIT_SCRIPT: &str = r#"JSON.stringify({kind: "visit", status: performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0, at: location.origin + location.pathname, headings: [...document.querySelectorAll("h1, h2, [role=heading]")].map((one) => one.textContent.replace(/[\d\s]+/g, " ").trim()).filter(Boolean), password: document.querySelector("input[type=password]") !== null})"#;
+const VISIT_SCRIPT: &str = r#"JSON.stringify({status: performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0, at: location.origin + location.pathname, headings: [...document.querySelectorAll("h1, h2, [role=heading]")].map((one) => one.textContent.replace(/[\d\s]+/g, " ").trim()).filter(Boolean), password: document.querySelector("input[type=password]") !== null})"#;
 /// So much of an answer that is no text is shown.
 const SHOWN_BYTES: usize = 40;
 

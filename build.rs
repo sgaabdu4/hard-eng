@@ -27,6 +27,12 @@ fn hash(path: &Path, digest: &mut Sha256) -> io::Result<()> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let out = PathBuf::from(env::var("OUT_DIR")?);
+    let made = out.join("rules");
+    if made.exists() {
+        fs::remove_dir_all(&made)?;
+    }
+    fs::create_dir(&made)?;
     let mut files = Vec::new();
     for entry in fs::read_dir("rules")? {
         let entry = entry?;
@@ -37,19 +43,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if !entry.file_type()?.is_file() || !name.ends_with(".yml") {
             return Err(format!("rules/{name}: expected a YAML rule file").into());
         }
-        schema::documents(&name, &fs::read_to_string(entry.path())?)
-            .map_err(|e| format!("rules/{name}: {e}"))?;
-        files.push(name);
+        let text = fs::read_to_string(entry.path())?;
+        let mut rules = vec![(name.clone(), text.clone())];
+        if let Some(base) = name.strip_suffix(".typescript.yml") {
+            let twin = format!("{base}.javascript.yml");
+            if !Path::new("rules").join(&twin).exists() {
+                let language = ["\nlanguage: TypeScript\n", "\nlanguage: JavaScript\n"];
+                let text = text.replacen(language[0], language[1], 1);
+                rules.push((twin, text.replace(".tsx", ".jsx")));
+            }
+        }
+        for (name, text) in rules {
+            schema::documents(&name, &text).map_err(|e| format!("rules/{name}: {e}"))?;
+            fs::write(made.join(&name), text)?;
+            files.push(name);
+        }
     }
     files.sort();
     let mut source = String::from("&[\n");
     for name in files {
         source.push_str(&format!(
-            "({name:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/rules/\", {name:?}))),\n"
+            "({name:?}, include_str!(concat!(env!(\"OUT_DIR\"), \"/rules/\", {name:?}))),\n"
         ));
     }
     source.push(']');
-    fs::write(PathBuf::from(env::var("OUT_DIR")?).join("rules.rs"), source)?;
+    fs::write(out.join("rules.rs"), source)?;
     let mut digest = Sha256::new();
     for input in [
         "build.rs",

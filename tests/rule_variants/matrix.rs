@@ -2,7 +2,10 @@ use ast_grep_config::from_str;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang as Lang;
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, path::Path};
+
+/// Each rule file that the program holds.
+const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
 pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
 /// Rules that the pinned hooks lack or have in a wider form, by rule and language. They have no reference answer.
@@ -189,12 +192,7 @@ pub(super) fn cases(table: &str, inputs: &str) -> Result<Vec<Case>, String> {
         }
     }
     let mut own = OWN_RULES.to_vec();
-    for entry in fs::read_dir("rules").map_err(|e| e.to_string())? {
-        let file = entry.map_err(|e| e.to_string())?.path();
-        if file.extension().is_none_or(|ext| ext != "yml") {
-            continue;
-        }
-        let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+    for (_, text) in FILES {
         let (config, examples) = text.split_once("\n---\n").ok_or("examples")?;
         let c: Value = from_str(config).map_err(|e| e.to_string())?;
         let e: Value = from_str(examples).map_err(|e| e.to_string())?;

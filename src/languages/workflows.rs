@@ -4,7 +4,7 @@ use super::{
 };
 use crate::git;
 use crate::report::Location;
-use crate::work::{CheckError, has_modules_folder, io, path_args};
+use crate::work::{CheckError, has_modules_folder, io, is_yaml, path_args};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -24,10 +24,6 @@ const LEFT_OUT: &str = "self-repository";
 /// A right to write for all jobs counts also when the workflow has one job, though the program calls that an opinion.
 const RIGHTS: &str = "excessive-permissions";
 const SETTINGS: [&str; 2] = [".github/actionlint.yaml", ".github/actionlint.yml"];
-
-fn is_yaml(path: &str) -> bool {
-    path.ends_with(".yml") || path.ends_with(".yaml")
-}
 
 fn is_workflow(path: &str) -> bool {
     is_yaml(path) && Path::new(path).parent() == Some(Path::new(FOLDER))

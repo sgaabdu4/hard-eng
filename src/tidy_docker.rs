@@ -1,4 +1,6 @@
 //! The containers that a compose project started from a worktree, with their volumes and networks.
+use crate::git;
+use crate::packages::unix_seconds;
 use crate::plain::one_line;
 use crate::tidy_compose;
 use crate::tidy_git::Tree;
@@ -272,11 +274,7 @@ impl Docker {
             (Ok((out, _)), Ok(status)) if status.success() => Ok(out),
             (Ok((_, err)), Ok(_)) => Err(format!(
                 "docker {verb} failed: {}",
-                one_line(
-                    std::str::from_utf8(&err)
-                        .map_or_else(|_| err.escape_ascii().to_string(), str::to_owned)
-                        .trim()
-                )
+                one_line(git::escaped(&err).trim())
             )),
             _ => {
                 let _ = child.kill();
@@ -427,7 +425,7 @@ impl Docker {
             let created = found
                 .iter()
                 .find(|volume| volume.name == name)
-                .and_then(|volume| seconds(&volume.created_at))
+                .and_then(|volume| unix_seconds(&volume.created_at))
                 .ok_or_else(|| format!("docker does not say when the volume {name} was made"))?;
             let left = stacks
                 .left
@@ -491,26 +489,6 @@ fn drained(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> 
     receive
 }
 
-/// The seconds since 1970 of an RFC 3339 time.
-fn seconds(text: &str) -> Option<i64> {
-    let at: toml::value::Datetime = text.parse().ok()?;
-    let (date, time) = (at.date?, at.time?);
-    let shift = match at.offset? {
-        toml::value::Offset::Z => 0,
-        toml::value::Offset::Custom { minutes } => i64::from(minutes) * 60,
-    };
-    let month = i64::from(date.month);
-    let year = i64::from(date.year) - i64::from(month <= 2);
-    let of_era = year.rem_euclid(400);
-    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(date.day) - 1;
-    let day = year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year
-        - 719_468;
-    let clock = i64::from(time.hour) * 3600
-        + i64::from(time.minute) * 60
-        + i64::from(time.second.unwrap_or_default());
-    Some(day * 86_400 + clock - shift)
-}
-
 #[test]
 fn a_time_of_docker_is_read_with_its_offset() {
     for (text, wanted) in [
@@ -521,6 +499,6 @@ fn a_time_of_docker_is_read_with_its_offset() {
         ("2024-01-01T00:00:00", None),
         ("yesterday", None),
     ] {
-        assert_eq!(seconds(text), wanted, "{text}");
+        assert_eq!(unix_seconds(text), wanted, "{text}");
     }
 }

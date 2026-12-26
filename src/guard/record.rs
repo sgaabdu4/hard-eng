@@ -70,13 +70,9 @@ fn sed_files(words: &[Word]) -> impl Iterator<Item = &Word> {
     files.skip(usize::from(!is_named))
 }
 
-fn is_folder(text: &str) -> bool {
-    let mut parts = text.split("hard-eng/answers").skip(1);
+fn names_folder(word: &Word) -> bool {
+    let mut parts = word.text.split("hard-eng/answers").skip(1);
     parts.any(|rest| {
         !rest.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.'))
     })
-}
-
-fn names_folder(word: &Word) -> bool {
-    is_folder(&word.text)
 }

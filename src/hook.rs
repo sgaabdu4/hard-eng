@@ -483,7 +483,7 @@ fn base_commit(root: &Path) -> Result<Base, NoBase> {
         .as_ref()
         .and_then(|branch| git::resolve(root, &format!("refs/remotes/origin/{branch}")).ok());
     let (Some(branch), Some(remote)) = (branch.clone(), remote) else {
-        if !git::has_origin(root).map_err(fault)? {
+        if !git::has_remote(root, "origin").map_err(fault)? {
             return Err(NoBase::NoOrigin);
         }
         if push::remote_head(root, "origin").map_err(fault)? == RemoteHead::NoBranch {

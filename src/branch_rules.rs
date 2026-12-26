@@ -493,16 +493,11 @@ fn stays_text(value: &str) -> bool {
 }
 
 /// The list of objects goes with `-F` only, because `gh api` reads all `-f` words first.
-fn with_checks(mut command: Command, checks: &[(String, Option<i64>)]) -> Command {
+fn with_checks(mut command: Command, list: &str, checks: &[(String, Option<i64>)]) -> Command {
     for (context, app) in checks {
         command = command
-            .typed(format!(
-                "required_status_checks[checks][][context]={context}"
-            ))
-            .typed(format!(
-                "required_status_checks[checks][][app_id]={}",
-                app.unwrap_or(-1)
-            ));
+            .typed(format!("{list}[][context]={context}"))
+            .typed(format!("{list}[][app_id]={}", app.unwrap_or(-1)));
     }
     command
 }
@@ -531,7 +526,7 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
             kept_apart = false;
             let command =
                 Command::new("PUT", path).typed("required_status_checks[strict]=false".into());
-            let command = with_checks(command, &pinned(wanted))
+            let command = with_checks(command, "required_status_checks[checks]", &pinned(wanted))
                 .typed("enforce_admins=true".into())
                 .typed("required_pull_request_reviews[required_approving_review_count]=0".into())
                 .typed("restrictions=null".into())
@@ -566,12 +561,7 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
                         Command::new("PATCH", format!("{path}/required_status_checks")).typed(
                             format!("strict={}", required.strict),
                         );
-                    let command = checks.iter().fold(command, |command, (context, app)| {
-                        command
-                            .typed(format!("checks[][context]={context}"))
-                            .typed(format!("checks[][app_id]={}", app.unwrap_or(-1)))
-                    });
-                    commands.push(command.line());
+                    commands.push(with_checks(command, "checks", &checks).line());
                 }
                 None => by_hand.push(format!(
                     "in the settings of the repository, open the protection of the branch {name:?} and require these checks from GitHub Actions: {}",

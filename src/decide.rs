@@ -147,36 +147,11 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
     }
     let expected = expected_jobs(config, &head, &base)?;
 
-    if expected.is_empty() {
-        let settled = settle_request(config, &first, &base, &head)?;
-        let last = match host.pull(config)? {
-            Ok(last) => last,
-            Err(reason) => return Ok(early(reason, settled, &head, &base)),
-        };
-        let facts = Facts {
-            repo: &config.repo,
-            workflow: jobs::WORKFLOW,
-            first: &first,
-            last: &last,
-            changed_workflows: &[],
-            expected: &expected,
-            head_tree: &head_tree,
-            run: None,
-            jobs: &[],
-            records: &BTreeMap::new(),
-            unsettled: &settled.unsettled,
-        };
-        return Ok(Outcome {
-            decision: decision::decide(&facts),
-            head,
-            base,
-            jobs: expected,
-            settled,
-        });
-    }
-
     let started = Instant::now();
     let (run, jobs_found) = loop {
+        if expected.is_empty() {
+            break (None, Vec::new());
+        }
         let (found, jobs) = match host.run(config, &head)? {
             Ok(read) => read,
             Err(reason) => {
@@ -218,7 +193,6 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         workflow: jobs::WORKFLOW,
         first: &first,
         last: &last,
-        changed_workflows: &[],
         expected: &expected,
         head_tree: &head_tree,
         run: run.as_ref(),
@@ -266,7 +240,7 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
 }
 
 fn latest_run(config: &Config, host: &Host, head: &str) -> Result<Option<RunFact>, CheckError> {
-    let runs = host.runs(&config.repo, head)?;
+    let runs = host.runs(&config.repo, head, "pull_request")?;
     let listed = |run: &host::Run| run.pull_requests.clone().unwrap_or_default();
     let is_named = |run: &host::Run| listed(run).iter().any(|one| one.number == config.pull);
     Ok(runs
@@ -277,7 +251,6 @@ fn latest_run(config: &Config, host: &Host, head: &str) -> Result<Option<RunFact
         .map(|run| RunFact {
             is_named: is_named(&run),
             id: run.id,
-            path: run.path,
             head_sha: run.head_sha,
             attempt: run.run_attempt,
             status: run.status,

@@ -76,21 +76,15 @@ pub fn read(answers: &Answers<'_>, judged: &BTreeSet<String>, cover: &Cover) -> 
 }
 
 fn outcome(places: Named) -> Outcome {
-    if places.is_empty() {
-        return Outcome::Pass;
-    }
-    Outcome::Findings {
-        count: places.len(),
-        locations: places
-            .into_iter()
-            .map(|(file, line, rule, message)| Location {
-                file,
-                line,
-                rule: Some(rule),
-                message,
-            })
-            .collect(),
-    }
+    let locations = places
+        .into_iter()
+        .map(|(file, line, rule, message)| Location {
+            file,
+            line,
+            rule: Some(rule),
+            message,
+        });
+    Outcome::of(locations.collect())
 }
 
 fn scored(
@@ -244,7 +238,7 @@ pub fn run(
     let own = TempFolder::create("hard-eng-risk")?;
     let settings = own.path().join("fallow.json");
     let read = fallow::settings(root, SETTINGS, &judged, &BTreeSet::new())?;
-    fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
+    fs::write(&settings, read).map_err(io)?;
     let listed = output(fallow::list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
         return Ok(Outcome::Invalid(fallow::NO_LIST.into()));

@@ -13,6 +13,7 @@ mod python_tests;
 pub(crate) mod python_types;
 pub(crate) use python_code::is_test_file as is_python_test;
 pub(crate) use python_tests::replay as python_replay;
+pub(crate) use python_tests::untested;
 pub(crate) use python_types::hosted_installs;
 mod python_version;
 mod python_whole;
@@ -28,12 +29,16 @@ use crate::booking::{self, Booking};
 use crate::git::{self, Added, Change};
 use crate::jobs;
 use crate::owed::Why;
+use crate::plain::first_of;
 use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::store::Store;
 use crate::supply::{self, Answer};
 use crate::tools::Proof;
-use crate::work::{self, CheckError, Job, Loaded, TempFolder, has_modules_folder, identity, io};
+use crate::whole::some;
+use crate::work::{
+    self, CheckError, Job, Joined, Loaded, TempFolder, has_modules_folder, identity, io,
+};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -61,9 +66,6 @@ pub(crate) struct Run<'a> {
     pub(crate) old: &'a before::OldTexts,
 }
 
-/// A run beside the other jobs of `check`. No return leaves it behind.
-pub(crate) struct Started(Option<thread::JoinHandle<Result<Ended, CheckError>>>);
-
 /// The answers, and the reports to store when the project kept its state: the key and the text.
 pub(crate) type Ended = (Vec<Answer>, Vec<Kept>);
 type Kept = (String, Vec<u8>);
@@ -81,42 +83,22 @@ pub(crate) struct Own {
     pub(crate) proof: Proof,
 }
 
-impl Started {
-    pub(crate) fn new(own: Own) -> Started {
-        Started(Some(thread::spawn(move || {
-            let old = before::OldTexts::default();
-            run(&Run {
-                root: &own.root,
-                dir: &own.dir,
-                base: &own.base,
-                tree: &own.tree,
-                changes: &own.changes,
-                added: &own.added,
-                listed: &own.listed,
-                store: own.store.as_ref(),
-                proof: own.proof,
-                old: &old,
-            })
-        })))
-    }
-
-    pub(crate) fn is_over(&self) -> bool {
-        self.0.as_ref().is_none_or(thread::JoinHandle::is_finished)
-    }
-
-    pub(crate) fn ended(mut self) -> Result<Ended, CheckError> {
-        let stopped = || CheckError("the jobs for other languages stopped".into());
-        let thread = self.0.take().ok_or_else(stopped)?;
-        thread.join().map_err(|_| stopped())?
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        if let Some(thread) = self.0.take() {
-            let _ = thread.join();
-        }
-    }
+pub(crate) fn started(own: Own) -> Joined<Ended> {
+    Joined::start(move || {
+        let old = before::OldTexts::default();
+        run(&Run {
+            root: &own.root,
+            dir: &own.dir,
+            base: &own.base,
+            tree: &own.tree,
+            changes: &own.changes,
+            added: &own.added,
+            listed: &own.listed,
+            store: own.store.as_ref(),
+            proof: own.proof,
+            old: &old,
+        })
+    })
 }
 
 impl Run<'_> {
@@ -259,16 +241,11 @@ impl Files {
             .into_iter()
             .filter(|(files, _)| !files.is_empty())
             .map(|(files, why)| {
-                let named: Vec<&str> = files.iter().take(NAMED).map(String::as_str).collect();
-                let more = match files.len().saturating_sub(NAMED) {
-                    0 => String::new(),
-                    more => format!(" and {more} more"),
-                };
                 let count = files.len();
                 let word = if count == 1 { "file" } else { "files" };
                 format!(
-                    "{count} {word} not judged, {why}: {}{more}",
-                    named.join(", ")
+                    "{count} {word} not judged, {why}: {}",
+                    first_of(&Vec::from_iter(files), NAMED)
                 )
             })
             .collect();
@@ -287,7 +264,7 @@ fn is_generated(root: &Path, path: &str) -> bool {
 }
 
 fn text_of(root: &Path, path: &str) -> Option<String> {
-    git::read_project_file(root, path).and_then(|bytes| String::from_utf8(bytes).ok())
+    git::project_text(root, path)
 }
 
 fn changed<'a>(
@@ -358,13 +335,7 @@ impl Told {
         if let Some(why) = &self.fault {
             return Outcome::Invalid(why.clone());
         }
-        if self.findings.is_empty() {
-            return Outcome::Pass;
-        }
-        Outcome::Findings {
-            count: self.findings.len(),
-            locations: self.findings.clone(),
-        }
+        Outcome::of(self.findings.clone())
     }
 }
 
@@ -411,7 +382,7 @@ fn report<T: DeserializeOwned>(
 ) -> Result<(T, Value), String> {
     let ended = output.status.code();
     if !ended.is_some_and(|code| codes.contains(&code)) {
-        let said = crate::check::escaped_output(&output.stderr);
+        let said = crate::git::escaped(&output.stderr);
         let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
         // A cause stands on the line behind these words, so it costs none of the four.
         let mut left = 4;
@@ -554,10 +525,6 @@ pub(crate) fn without_format_only(
     Ok(())
 }
 
-fn some(count: usize, what: &str) -> String {
-    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
-}
-
 fn findings_json(findings: &[Location]) -> Value {
     let found = findings.iter().map(|place| {
         json!({
@@ -607,11 +574,6 @@ pub(crate) fn wanted_tests(loaded: &Loaded) -> Vec<&'static str> {
     wanted.extend((!matches!(apple::due(loaded), Ok(None))).then_some(jobs::APPLE));
     wanted.extend(deno_tests::wanted(loaded));
     wanted
-}
-
-/// The changed Python files that no job of `verify` reads.
-pub(crate) fn untested(loaded: &Loaded) -> BTreeSet<String> {
-    python_tests::untested(loaded)
 }
 
 /// Runs the tests of the languages in this module.

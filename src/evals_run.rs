@@ -1,3 +1,4 @@
+use crate::cli;
 use crate::evals::{self, Eval, Fault, Marks, Measured, Record, Side, Verdict, Word};
 use crate::git::{self, GitError, shell_word};
 use crate::work::{CheckError, io};
@@ -48,6 +49,13 @@ impl Found {
     }
 }
 
+fn unreadable(why: String) -> Fault {
+    Fault {
+        word: Word::Unreadable,
+        why: format!("{why}. {AGAIN}"),
+    }
+}
+
 /// The evals that `read` gives, by feature. `None` as the text means that no such file is there.
 fn find(
     places: impl Iterator<Item = String>,
@@ -55,32 +63,26 @@ fn find(
     faults: &mut Vec<Fault>,
 ) -> Result<BTreeMap<String, Found>, CheckError> {
     let mut found: BTreeMap<String, Found> = BTreeMap::new();
-    let mut unread = |why: String| {
-        faults.push(Fault {
-            word: Word::Unreadable,
-            why: format!("{why}. {AGAIN}"),
-        });
-    };
     for place in places {
         let Some(text) = read(&place)? else { continue };
         let eval = match Eval::read(&text) {
             Ok(eval) => eval,
             Err(why) => {
-                unread(format!("{place} cannot be used: {why}"));
+                faults.push(unreadable(format!("{place} cannot be used: {why}")));
                 continue;
             }
         };
         if eval.files.contains(&record_of(&place)) {
-            unread(format!(
+            faults.push(unreadable(format!(
                 "{place} cannot be used: its files hold its own record, which each run writes again"
-            ));
+            )));
             continue;
         }
         if let Some(other) = found.get(&eval.feature) {
-            unread(format!(
+            faults.push(unreadable(format!(
                 "the feature {} has two evals, {} and {place}",
                 eval.feature, other.place
-            ));
+            )));
             continue;
         }
         let record = read(&record_of(&place))?;
@@ -139,13 +141,9 @@ pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, Chec
         if !own.is_touched(&changed) && !base.is_some_and(|base| base.is_touched(&changed)) {
             continue;
         }
-        let unread = |why: String| Fault {
-            word: Word::Unreadable,
-            why: format!("{why}. {AGAIN}"),
-        };
         if let Err(why) = &own.record {
             let place = record_of(&own.place);
-            faults.push(unread(format!(
+            faults.push(unreadable(format!(
                 "{place} cannot be used: {why}. The program writes this file"
             )));
             continue;
@@ -153,7 +151,7 @@ pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, Chec
         let on = match own.eval.on(|file| blobs.get(file)) {
             Ok(on) => on,
             Err(why) => {
-                faults.push(unread(format!("{} cannot be used: {why}", own.place)));
+                faults.push(unreadable(format!("{} cannot be used: {why}", own.place)));
                 continue;
             }
         };
@@ -240,20 +238,8 @@ enum Asked<'a> {
 }
 
 fn parse<'a>(words: &[&'a str]) -> Option<(PathBuf, Asked<'a>)> {
-    let (mut root, mut base, mut feature, mut marks) = (None, None, None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            "--feature" => &mut feature,
-            "--marks" => &mut marks,
-            _ => return None,
-        };
-        if slot.replace(*rest.next()?).is_some() {
-            return None;
-        }
-    }
+    let names = ["--root", "--base", "--feature", "--marks"];
+    let [root, base, feature, marks] = cli::flag_values(words, "eval", names, |_| true).ok()?;
     let asked = match (base, feature, marks) {
         (Some(base), None, None) => Asked::Judge(base),
         (None, Some(feature), None) => Asked::Digest(feature),
@@ -337,12 +323,7 @@ fn here(root: &Path, feature: &str) -> Result<(Found, Measured), CheckError> {
     let on = own
         .eval
         .on(|file| git::name_of(file).and_then(|name| blobs.get(&name)));
-    let on = on.map_err(|why| {
-        CheckError(format!(
-            "hard-eng eval: {} cannot be used: {why}. {AGAIN}",
-            own.place
-        ))
-    })?;
+    let on = on.map_err(|why| failed(format!("{} cannot be used: {why}", own.place)))?;
     Ok((own, on))
 }
 

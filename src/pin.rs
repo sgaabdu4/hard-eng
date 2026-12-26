@@ -459,16 +459,6 @@ fn parse(words: &[&str]) -> Option<Asked> {
     })
 }
 
-impl Asked {
-    fn root_flag(&self) -> String {
-        if self.root == Path::new(".") {
-            String::new()
-        } else {
-            format!(" --root {}", shell_word(&self.root))
-        }
-    }
-}
-
 /// The command that tells the cost of a new version.
 pub(crate) fn step(base: &str, root_flag: &str) -> String {
     format!(
@@ -545,7 +535,7 @@ fn others(root: &Path, from: &str, tree: &str) -> Result<u64, CheckError> {
     let is_own = |file: &String| {
         let name = file.strip_prefix(&place);
         written.contains(file)
-            || name.is_some_and(|name| name == old::FILE || install::is_of_pin(name))
+            || name.is_some_and(|name| name == old::FILE || install::pin::FILES.contains(&name))
     };
     let count = changed.iter().filter(|file| !is_own(file)).count();
     Ok(u64::try_from(count).unwrap_or(u64::MAX))
@@ -638,10 +628,7 @@ fn lend(root: &Path, place: &Path, commit: &str) -> Result<bool, CheckError> {
     let files = copies.lend(place)?;
     let mut lent = Vec::new();
     if files > 0 {
-        lent.push(some(
-            u64::try_from(files).unwrap_or(u64::MAX),
-            "generated file",
-        ));
+        lent.push(some(files, "generated file"));
     }
     if lend_python(root, place)? {
         lent.push("the Python packages".to_owned());
@@ -774,13 +761,13 @@ fn told(
     if has(Fate::Repair) {
         lines.push(format!(
             "js-format and js-types are never counted as old here. Repair them in this request: hard-eng setup{0}, then hard-eng whole{0}",
-            asked.root_flag()
+            git::root_flag(&asked.root)
         ));
     }
     if has(Fate::Never) {
         lines.push(format!(
             "a finding of the jobs secrets and switch-offs-added is never old. Clear it in this request, then run hard-eng whole{}",
-            asked.root_flag()
+            git::root_flag(&asked.root)
         ));
     }
     let wanted = old::wanted(judged);
@@ -790,7 +777,7 @@ fn told(
     if !is_known {
         lines.push(format!(
             "It is not known if this request brings a finding of its own, because no finished run of hard-eng whole is stored for the present files. Next step: hard-eng whole{}, then this command again",
-            asked.root_flag()
+            git::root_flag(&asked.root)
         ));
     }
     if asked.is_write && !is_held {
@@ -802,7 +789,10 @@ fn told(
     } else if is_held && has(Fate::Counted) {
         lines.push(format!("{file} holds the first counts of this version"));
     } else if !is_held {
-        let step = format!("{} --write", step(&asked.base, &asked.root_flag()));
+        let step = format!(
+            "{} --write",
+            step(&asked.base, &git::root_flag(&asked.root))
+        );
         lines.push(if present == ground.base {
             format!("Next step: {step}, or repair the findings that are new with this version")
         } else {

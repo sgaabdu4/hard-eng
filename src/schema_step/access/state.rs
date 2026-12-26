@@ -10,6 +10,15 @@ use std::ops::Range;
 /// The file and the line on which a thing got its present form.
 pub(super) type Place = (String, u32);
 
+const CONSTRAINTS: [&str; 6] = [
+    "CONSTRAINT",
+    "PRIMARY",
+    "UNIQUE",
+    "CHECK",
+    "FOREIGN",
+    "EXCLUDE",
+];
+
 pub(super) struct Table {
     pub(super) place: Place,
     /// Its first name, which tells a renamed table from a new one.
@@ -308,15 +317,7 @@ impl State {
             return;
         }
         found.key = key_name(code, part.clone(), table).or(found.key.take());
-        let is_constraint = [
-            "CONSTRAINT",
-            "PRIMARY",
-            "UNIQUE",
-            "CHECK",
-            "FOREIGN",
-            "EXCLUDE",
-        ]
-        .contains(&code.word(part.start).as_str());
+        let is_constraint = CONSTRAINTS.contains(&code.word(part.start).as_str());
         if let (Some(columns), false) = (columns, is_constraint) {
             columns.extend(code.ident(part.start));
         }
@@ -625,15 +626,7 @@ impl State {
             table.key = named;
             table.unkeyed = None;
         }
-        let is_constraint = [
-            "CONSTRAINT",
-            "PRIMARY",
-            "UNIQUE",
-            "CHECK",
-            "FOREIGN",
-            "EXCLUDE",
-        ]
-        .contains(&code.word(from).as_str());
+        let is_constraint = CONSTRAINTS.contains(&code.word(from).as_str());
         if let Some(columns) = self.columns.get_mut(key).filter(|_| !is_constraint) {
             columns.extend(code.ident(from));
         }

@@ -1,7 +1,7 @@
 //! A change of a script that only gives it another form, such as the work of a formatter.
 
-use super::parsed;
 use crate::code;
+use crate::design_parts;
 use crate::graph::script_grammar;
 use tree_sitter::Node;
 
@@ -40,7 +40,7 @@ pub(crate) fn is_same_code(path: &str, before: &[u8], now: &[u8]) -> bool {
     };
     let read = |bytes: &[u8]| {
         let source = std::str::from_utf8(bytes).ok()?;
-        let tree = parsed(source, grammar.clone())?;
+        let tree = design_parts::parse(source, &grammar)?;
         let mut words = Vec::new();
         collect(tree.root_node(), source, &mut words)?;
         Some(words)
@@ -125,7 +125,7 @@ fn ends_a_chain(group: Node<'_>, text: &str) -> bool {
 }
 
 /// JSX leaves out each line end with the spaces and tabs around it. A hard space stays.
-fn shown(text: &str) -> Option<String> {
+pub(crate) fn shown(text: &str) -> Option<String> {
     const SPACES: [char; 3] = [' ', '\t', '\r'];
     let last = text.split('\n').count() - 1;
     let lines = text.split('\n').enumerate().map(|(at, line)| {

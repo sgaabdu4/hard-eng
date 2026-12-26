@@ -1,6 +1,6 @@
 use super::{Field, Json, Kind, Place, Proof, Reason, ServiceCall, Walk};
 use crate::forms;
-use crate::graph::is_script;
+use crate::tsc::is_source;
 
 pub(super) const REQUIRED: [&str; 3] = ["proof.kind", "proof.service", "proof.environment"];
 const OPTIONAL: [&str; 4] = ["proof.script", "proof.tool", "proof.input", "proof.due"];
@@ -68,7 +68,7 @@ impl Walk<'_> {
 
     fn script(&mut self, field: Field, json: &Json) -> Option<String> {
         let path = self.path(field, json)?;
-        if !is_script(&path) {
+        if !is_source(&path) {
             self.fault(field, Reason::NotScript);
         }
         Some(path)

@@ -23,8 +23,7 @@ fn failed<A: AsRef<OsStr>>(args: &[A], told: &Output) -> String {
         })
         .map(|word| git::shown(Path::new(word)))
         .unwrap_or_default();
-    let reason = std::str::from_utf8(&told.stderr)
-        .map_or_else(|_| told.stderr.escape_ascii().to_string(), str::to_owned);
+    let reason = git::escaped(&told.stderr);
     let reason: Vec<&str> = reason
         .lines()
         .filter(|line| !line.starts_with("hint:"))
@@ -167,16 +166,10 @@ pub(crate) fn status(folder: &Path) -> Result<Vec<Entry>, String> {
 /// A file that the index hides from `git status`.
 pub(crate) fn hidden(folder: &Path) -> Result<Option<PathBuf>, String> {
     let told = read(folder, &["ls-files", "-v", "-z"])?;
-    for record in records(&told) {
-        let [tag, b' ', name @ ..] = record else {
-            return Err(format!(
-                "git ls-files printed a record that cannot be read: {}",
-                record.escape_ascii()
-            ));
-        };
+    for (tag, name) in git::tagged(&told).map_err(|error| error.to_string())? {
         let name = path(name);
         let is_there = || folder.join(&name).symlink_metadata().is_ok();
-        if tag.is_ascii_lowercase() || *tag == b'S' && is_there() {
+        if tag.is_ascii_lowercase() || tag == b'S' && is_there() {
             return Ok(Some(name));
         }
     }
@@ -255,8 +248,7 @@ pub(crate) fn stashes(folder: &Path) -> Result<Vec<(String, String)>, String> {
             "--",
         ],
     )?;
-    let told =
-        std::str::from_utf8(&told).map_or_else(|_| told.escape_ascii().to_string(), str::to_owned);
+    let told = git::escaped(&told);
     Ok(told
         .lines()
         .filter_map(|line| line.split_once('\t'))

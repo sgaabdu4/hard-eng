@@ -118,17 +118,11 @@ def main():
         above = classes.get(name)
         return above is None or any(is_foreign(one, (*seen, name)) for one in above)
 
-    def is_found(name, seen=()):
-        if name in FOUND_BASES or name.endswith("TestCase"):
+    def has_above(name, is_wanted, seen=()):
+        if is_wanted(name):
             return True
         above = () if name in seen else classes.get(name, ())
-        return any(is_found(one, (*seen, name)) for one in above)
-
-    def has_above(name, wanted, seen=()):
-        if name in wanted:
-            return True
-        above = () if name in seen else classes.get(name, ())
-        return any(has_above(one, wanted, (*seen, name)) for one in above)
+        return any(has_above(one, is_wanted, (*seen, name)) for one in above)
 
     # The methods that a class of the project prescribes, by a Protocol, or as an abstract or a plain method above.
     methods = defaultdict(set)
@@ -171,13 +165,13 @@ def main():
             if isinstance(node, ast.ClassDef):
                 if is_foreign(node.name):
                     lines[path].append((node.lineno + 1, node.end_lineno, None))
-                if is_data(node) or has_above(node.name, READ_WHOLE):
+                if is_data(node) or has_above(node.name, READ_WHOLE.__contains__):
                     fields = (one for one in node.body if isinstance(one, ast.Assign | ast.AnnAssign))
                     lines[path] += [(one.lineno, one.end_lineno, None) for one in fields]
                 for one in node.body:
                     if isinstance(one, FUNCTIONS) and is_prescribed(node, one):
                         lines[path] += [(arg.lineno, arg.lineno, arg.arg) for arg in arguments(one) if arg]
-                if is_found(node.name):
+                if has_above(node.name, lambda name: name in FOUND_BASES or name.endswith("TestCase")):
                     lines[path].append((node.lineno, node.lineno, node.name))
             # What is written into another object can be read by the code that made it, as `mock.return_value`.
             if (

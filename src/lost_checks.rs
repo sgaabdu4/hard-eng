@@ -2,6 +2,7 @@
 //! one elsewhere, a new one in the same file or in a helper, or code that is gone.
 
 use crate::code::{self, ancestors, field};
+use crate::design_parts;
 use crate::fallow::plain;
 use crate::git::{self, Change, GitError};
 use crate::tool_output::is_generated;
@@ -115,10 +116,7 @@ pub(crate) fn findings(
     if tests.is_empty() {
         return Ok(Vec::new());
     }
-    let now = |file: &str| {
-        let bytes = git::read_project_file(root, file).unwrap_or_default();
-        String::from_utf8(bytes).unwrap_or_default()
-    };
+    let now = |file: &str| git::project_text(root, file).unwrap_or_default();
     let olds = old_texts(root, base, &tests)?;
     let texts: Vec<Texts> = tests
         .iter()
@@ -262,7 +260,7 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
         let less = |is_strong| values(&gone, is_strong).saturating_sub(values(&added, is_strong));
         let less = less(true).max(less(false));
         let missing = fewer.min(less).min(gone.len());
-        if spare.cover(is.0, missing) < missing {
+        if cover(&mut spare.files[is.0], &mut spare.helpers, missing) < missing {
             found.push(Lost {
                 file: names[is.0].to_owned(),
                 line: new.line,
@@ -280,7 +278,7 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
             }
             let mut gone: Vec<&Check> = unit.checks.iter().collect();
             gone.retain(|check| !words(&check.text).any(is_gone) && !spare.has_equal(check));
-            if spare.cover_removed(file, gone.len()) < gone.len() {
+            if cover(&mut spare.rows[file], &mut spare.helpers, gone.len()) < gone.len() {
                 found.push(Lost {
                     file: names[file].to_owned(),
                     line: 1,
@@ -387,23 +385,14 @@ impl Spare {
         self.rows[at] = self.rows[at].saturating_sub(check.weight);
         true
     }
+}
 
-    /// For a test that left the file.
-    fn cover_removed(&mut self, file: usize, wanted: usize) -> usize {
-        let own = wanted.min(self.rows[file]);
-        self.rows[file] -= own;
-        let other = (wanted - own).min(self.helpers);
-        self.helpers -= other;
-        own + other
-    }
-
-    fn cover(&mut self, file: usize, wanted: usize) -> usize {
-        let own = wanted.min(self.files[file]);
-        self.files[file] -= own;
-        let other = (wanted - own).min(self.helpers);
-        self.helpers -= other;
-        own + other
-    }
+fn cover(left: &mut usize, helpers: &mut usize, wanted: usize) -> usize {
+    let own = wanted.min(*left);
+    *left -= own;
+    let other = (wanted - own).min(*helpers);
+    *helpers -= other;
+    own + other
 }
 
 fn all(read: &Read) -> impl Iterator<Item = &Check> {
@@ -485,8 +474,10 @@ fn read(file: &str, text: &str) -> Option<Read> {
     let said = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
     let mut found = Read::default();
     let mut units: BTreeMap<usize, Unit> = BTreeMap::new();
-    let mut waiting = vec![tree.root_node()];
-    while let Some(node) = waiting.pop() {
+    for node in design_parts::nodes(tree.root_node())
+        .into_iter()
+        .filter(Node::is_named)
+    {
         if let Some((name, line)) = titled(node, &said, &TESTS) {
             units.entry(node.id()).or_insert_with(|| Unit {
                 groups: groups(node, &said),
@@ -513,9 +504,6 @@ fn read(file: &str, text: &str) -> Option<Read> {
             own.map_or(&mut found.loose, |unit| &mut unit.checks)
                 .push(check);
         }
-        let mut cursor = node.walk();
-        let children: Vec<Node<'_>> = node.named_children(&mut cursor).collect();
-        waiting.extend(children.into_iter().rev());
     }
     found.units = units.into_values().collect();
     found.units.sort_by_key(|unit| unit.line);

@@ -306,10 +306,6 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
             "the history since the base is not one line: {}. Next step: fetch the whole history (git fetch --unshallow) when this clone does not hold it. Else rebase the branch onto the base, so that each commit has one parent.",
             commits.join(", ")
         ),
-        Fault::OtherParent(commits) => format!(
-            "the parent of {} is not the commit before it in the history since the base. Next step: fetch the whole history (git fetch --unshallow) when this clone does not hold it. Else rebase the branch onto the base, or give the commit where the branch starts as --base.",
-            commits.join(", ")
-        ),
         Fault::SourceNotKnown(files) => format!(
             "one commit moves the test out of more than one file ({}), so its first commit is not known. Next step: move the test in a commit of its own.",
             files.join(", ")
@@ -317,10 +313,6 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
         Fault::NoFixPath => {
             "proof.fixes names no file. Next step: list the files that the fix changes.".into()
         }
-        Fault::Refused(places) => format!(
-            "{} facts of the row are not in the form that the proof needs. Next step: report this as a fault of hard-eng.",
-            places.len()
-        ),
     }
 }
 

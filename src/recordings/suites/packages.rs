@@ -1,7 +1,8 @@
 //! The package scripts that a command of a package manager or a task runner starts.
 
 use super::{At, NOT_SCRIPTS, Walk, base, option};
-use crate::recordings::{joined, parent, upload};
+use crate::graph::folder_of;
+use crate::recordings::{joined, upload};
 use crate::work::has_modules_folder;
 use serde_json::Value;
 
@@ -14,7 +15,7 @@ impl Walk<'_> {
     /// The folders of all packages, out of installed folders.
     pub(super) fn packages(&self) -> Vec<String> {
         let found = self.project.named(|name| name == "package.json");
-        found.map(|path| parent(path).to_owned()).collect()
+        found.map(|path| folder_of(path).to_owned()).collect()
     }
 
     /// The package of the folder where the command runs.
@@ -29,7 +30,7 @@ impl Walk<'_> {
             if folder.is_empty() {
                 return Vec::new();
             }
-            folder = parent(folder);
+            folder = folder_of(folder);
         }
     }
 

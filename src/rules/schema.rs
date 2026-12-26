@@ -1,8 +1,10 @@
 use super::from_str;
 use serde_json::Value;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Scope {
+    #[serde(skip_deserializing)]
     Production,
     Web,
     Colour,
@@ -31,27 +33,10 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
     let mut config: Value = from_str(yaml).map_err(|e| e.to_string())?;
     let scope = match config.as_object_mut().and_then(|o| o.remove("scope")) {
         None => Scope::Production,
-        Some(value) => match value.as_str() {
-            Some("web") => Scope::Web,
-            Some("colour") => Scope::Colour,
-            Some("jsx") => Scope::Jsx,
-            Some("library") => Scope::Library,
-            Some("base") => Scope::Base,
-            Some("screen") => Scope::Screen,
-            Some("typed") => Scope::Typed,
-            Some("loading") => Scope::Loading,
-            Some("test") => Scope::Test,
-            Some("test-or-e2e") => Scope::TestOrE2e,
-            Some("journey") => Scope::Journey,
-            Some("owned") => Scope::Owned,
-            Some("owned-source") => Scope::OwnedSource,
-            Some("module") => Scope::Module,
-            Some("localization") => Scope::Localization,
-            Some("json") => Scope::Json,
-            Some("workflow") => Scope::Workflow,
-            Some("pipeline") => Scope::Pipeline,
-            _ => return Err(format!("unknown scope {value}")),
-        },
+        Some(value) => value
+            .as_str()
+            .and_then(|name| serde_json::from_value(name.into()).ok())
+            .ok_or_else(|| format!("unknown scope {value}"))?,
     };
     keys(
         &config,
@@ -132,10 +117,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             ) {
                 continue;
             }
-            keys(condition, &["below", "between", "unlessText"])?;
-            if let Some(text) = condition.get("unlessText") {
-                keys(text, &["characters", "words"])?;
-            }
+            keys(condition, &["below", "between"])?;
         }
     }
     let samples: Value = from_str(examples).map_err(|e| e.to_string())?;

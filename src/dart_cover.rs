@@ -1,8 +1,8 @@
+use crate::design_parts;
 use crate::git::{self, Added};
 use crate::report::{self, LcovError, Location, Outcome};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use tree_sitter::{Parser, Tree};
 
 mod arms;
 mod reach;
@@ -44,17 +44,8 @@ pub fn counted(packages: &BTreeSet<String>, path: &str) -> bool {
             .is_some_and(|rest| !TEST_FOLDERS.iter().any(|folder| rest.starts_with(folder)))
 }
 
-pub fn judge(
-    root: &Path,
-    packages: &BTreeSet<String>,
-    added: &Added,
-    reports: &[(&str, &[u8])],
-) -> Coverage {
-    judge_beside(root, packages, added, &BTreeMap::new(), reports)
-}
-
 /// The lines of `quiet` owe nothing while no test loads their file.
-pub(crate) fn judge_beside(
+pub fn judge(
     root: &Path,
     packages: &BTreeSet<String>,
     added: &Added,
@@ -103,9 +94,9 @@ pub(crate) fn judge_beside(
         find(path, 1, UNKNOWN);
     }
     for (path, mut lines) in changed {
-        let source = git::read_project_file(root, path)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .and_then(|text| parse(&text).map(|tree| (text, tree)));
+        let source = git::project_text(root, path).and_then(|text| {
+            design_parts::parse(&text, &tree_sitter_dart::LANGUAGE.into()).map(|tree| (text, tree))
+        });
         let Some((text, tree)) = source else {
             find(path, 1, UNREADABLE);
             continue;
@@ -152,12 +143,7 @@ pub(crate) fn judge_beside(
             coverage.uncovered.insert(path.to_owned(), lines);
         }
     }
-    if !findings.is_empty() {
-        coverage.outcome = Outcome::Findings {
-            count: findings.len(),
-            locations: findings,
-        };
-    }
+    coverage.outcome = Outcome::of(findings);
     coverage
 }
 
@@ -168,7 +154,7 @@ pub(crate) fn lacking(
     (added, quiet): (&Added, &BTreeMap<String, BTreeSet<u32>>),
     reports: &[(&str, &[u8])],
 ) -> BTreeSet<String> {
-    let coverage = judge_beside(root, packages, added, quiet, reports);
+    let coverage = judge(root, packages, added, quiet, reports);
     let in_lib =
         |path: &&String| in_package(packages, path).is_some_and(|rest| rest.starts_with("lib/"));
     if matches!(coverage.outcome, Outcome::Invalid(_)) {
@@ -237,12 +223,4 @@ fn branch_lines(text: &str) -> Result<Vec<Vec<(u32, u64)>>, String> {
         }
     }
     Ok(records)
-}
-
-fn parse(text: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_dart::LANGUAGE.into())
-        .ok()?;
-    parser.parse(text, None)
 }

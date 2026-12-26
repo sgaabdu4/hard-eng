@@ -1,14 +1,14 @@
 use crate::forms;
 use crate::tools::sha256_hex;
 use serde::de::value::MapAccessDeserializer;
-use serde::de::{DeserializeOwned, Error, MapAccess, Visitor};
+use serde::de::{Error, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, ser};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::num::NonZeroU32;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
     findings: Vec<Finding>,
 }
@@ -53,19 +53,17 @@ impl Reply {
     pub fn findings(&self) -> &[Finding] {
         &self.findings
     }
-
-    pub fn from_json(text: &str) -> Result<Reply, Fault> {
-        from_text::<RawReply, Reply>(text)
-    }
-
-    pub fn to_json(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string(self)
-    }
 }
 
 impl Answer {
     pub fn from_json(text: &str) -> Result<Answer, Fault> {
-        from_text::<RawAnswer, Answer>(text)
+        let Object(raw): Object<RawAnswer> =
+            serde_json::from_str(text).map_err(|_| Fault::BadShape)?;
+        Ok(Answer {
+            diff: raw.diff,
+            end: raw.end,
+            reply: built(raw.findings).map(Reply::new)?,
+        })
     }
 }
 
@@ -135,10 +133,6 @@ impl Place {
 }
 
 impl Decline {
-    pub fn from_json(text: &str) -> Result<Decline, Fault> {
-        from_text::<RawDecline, Decline>(text)
-    }
-
     pub fn new(point: NonZeroU32, reason: String) -> Result<Decline, Fault> {
         Ok(Decline {
             point,
@@ -169,12 +163,6 @@ fn told(field: &'static str, text: String) -> Result<String, Fault> {
     } else {
         Err(Fault::BadText(field))
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawReply {
-    findings: Vec<Object<RawFinding>>,
 }
 
 #[derive(Deserialize)]
@@ -220,26 +208,6 @@ struct RawDecline {
     reason: String,
 }
 
-impl TryFrom<RawReply> for Reply {
-    type Error = Fault;
-
-    fn try_from(raw: RawReply) -> Result<Reply, Fault> {
-        built(raw.findings).map(Reply::new)
-    }
-}
-
-impl TryFrom<RawAnswer> for Answer {
-    type Error = Fault;
-
-    fn try_from(raw: RawAnswer) -> Result<Answer, Fault> {
-        Ok(Answer {
-            diff: raw.diff,
-            end: raw.end,
-            reply: built(raw.findings).map(Reply::new)?,
-        })
-    }
-}
-
 impl TryFrom<RawFinding> for Finding {
     type Error = Fault;
 
@@ -276,52 +244,6 @@ fn built<Raw, T: TryFrom<Raw, Error = Fault>>(list: Vec<Object<Raw>>) -> Result<
     list.into_iter().map(|Object(raw)| raw.try_into()).collect()
 }
 
-impl<'de> Deserialize<'de> for Reply {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Reply, D::Error> {
-        checked::<D, RawReply, Reply>(from)
-    }
-}
-
-impl<'de> Deserialize<'de> for Finding {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Finding, D::Error> {
-        checked::<D, RawFinding, Finding>(from)
-    }
-}
-
-impl<'de> Deserialize<'de> for Place {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Place, D::Error> {
-        checked::<D, RawPlace, Place>(from)
-    }
-}
-
-impl<'de> Deserialize<'de> for Decline {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Decline, D::Error> {
-        checked::<D, RawDecline, Decline>(from)
-    }
-}
-
-/// The error text of the JSON library repeats input, so no door passes it on.
-fn checked<'de, D, Raw, T>(from: D) -> Result<T, D::Error>
-where
-    D: Deserializer<'de>,
-    Raw: Deserialize<'de>,
-    T: TryFrom<Raw, Error = Fault>,
-{
-    let raw = Object::<Raw>::deserialize(from).map_err(|_| Fault::BadShape);
-    raw.and_then(|Object(raw)| raw.try_into())
-        .map_err(Error::custom)
-}
-
-/// Only this door gives the fault as a value; an error of serde holds a text.
-fn from_text<Raw, T>(text: &str) -> Result<T, Fault>
-where
-    Raw: DeserializeOwned,
-    T: TryFrom<Raw, Error = Fault>,
-{
-    let Object(raw) = serde_json::from_str(text).map_err(|_| Fault::BadShape)?;
-    T::try_from(raw)
-}
-
 /// A derived reader also takes a list of values for a struct, so `[[]]` would read as a reply with no finding.
 struct Object<T>(T);
 
@@ -348,7 +270,6 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Read(Reply),
-    Carried,
     Declined(Decline),
 }
 
@@ -361,7 +282,6 @@ pub struct History {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Recorded {
     Read { findings: Vec<Numbered> },
-    Carried {},
     Declined { decline: Decline },
 }
 
@@ -438,8 +358,6 @@ pub enum Fault {
     BadPath,
     BadShape,
     NoRound,
-    CarriedAfterOpen,
-    LaterStateInFirstRound,
     UnknownPoint(NonZeroU32),
     DeclinedPoint(NonZeroU32),
     ClosedPoint(NonZeroU32),
@@ -460,12 +378,6 @@ impl fmt::Display for Fault {
             Fault::BadPath => "a file name is not a plain ASCII path from the repository root",
             Fault::BadShape => "the input does not have the expected JSON shape",
             Fault::NoRound => "no review round is recorded",
-            Fault::CarriedAfterOpen => {
-                "a carried result follows a round with an open must-fix point"
-            }
-            Fault::LaterStateInFirstRound => {
-                "the first round has repair lines or a file that left the change"
-            }
             Fault::UnknownPoint(_) => "a finding names a point that does not exist",
             Fault::DeclinedPoint(_) => "the named point is already declined",
             Fault::ClosedPoint(_) => "the named point is already closed",
@@ -480,22 +392,11 @@ impl fmt::Display for Fault {
 impl std::error::Error for Fault {}
 
 impl History {
-    pub fn from_json(text: &str) -> Result<History, Fault> {
-        from_text::<RawHistory, History>(text)
-    }
-
     pub fn add(&mut self, entry: Entry) -> Result<(), Fault> {
         let recorded = match entry {
             Entry::Read(reply) => Recorded::Read {
                 findings: self.numbered(reply)?,
             },
-            Entry::Carried => {
-                let newest = self.rounds().next_back().ok_or(Fault::NoRound)?;
-                if self.points(newest).iter().any(Point::blocks) {
-                    return Err(Fault::CarriedAfterOpen);
-                }
-                Recorded::Carried {}
-            }
             Entry::Declined(decline) => {
                 self.check_open(decline.point, Fault::DeclineOfUnknownPoint)?;
                 Recorded::Declined { decline }
@@ -548,7 +449,7 @@ impl History {
     fn rounds(&self) -> impl DoubleEndedIterator<Item = &[Numbered]> {
         self.entries.iter().filter_map(|entry| match entry {
             Recorded::Read { findings } => Some(findings.as_slice()),
-            Recorded::Carried {} | Recorded::Declined { .. } => None,
+            Recorded::Declined { .. } => None,
         })
     }
 
@@ -566,7 +467,7 @@ impl History {
     fn declined(&self, number: NonZeroU32) -> bool {
         self.entries.iter().any(|entry| match entry {
             Recorded::Declined { decline } => decline.point == number,
-            Recorded::Read { .. } | Recorded::Carried {} => false,
+            Recorded::Read { .. } => false,
         })
     }
 
@@ -580,7 +481,7 @@ impl History {
             .iter()
             .filter_map(|entry| match entry {
                 Recorded::Declined { decline } => Some((&finding(decline.point)?.finding, decline)),
-                Recorded::Read { .. } | Recorded::Carried {} => None,
+                Recorded::Read { .. } => None,
             })
             .collect()
     }
@@ -632,7 +533,6 @@ impl From<Recorded> for Entry {
             Recorded::Read { findings } => Entry::Read(Reply::new(
                 findings.into_iter().map(|held| held.finding).collect(),
             )),
-            Recorded::Carried {} => Entry::Carried,
             Recorded::Declined { decline } => Entry::Declined(decline),
         }
     }
@@ -655,7 +555,6 @@ struct RawHistory {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum RawRecorded {
     Read { findings: Vec<Object<RawNumbered>> },
-    Carried {},
     Declined { decline: Object<RawDecline> },
 }
 
@@ -674,7 +573,6 @@ impl TryFrom<RawRecorded> for Recorded {
             RawRecorded::Read { findings } => Recorded::Read {
                 findings: built(findings)?,
             },
-            RawRecorded::Carried {} => Recorded::Carried {},
             RawRecorded::Declined { decline } => Recorded::Declined {
                 decline: decline.0.try_into()?,
             },
@@ -693,14 +591,6 @@ impl TryFrom<RawNumbered> for Numbered {
     }
 }
 
-impl TryFrom<RawHistory> for History {
-    type Error = Fault;
-
-    fn try_from(raw: RawHistory) -> Result<History, Fault> {
-        replayed(&built(raw.entries)?, &raw.digest).ok_or(Fault::HistoryDamaged)
-    }
-}
-
 impl Serialize for History {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         SavedHistory {
@@ -712,8 +602,13 @@ impl Serialize for History {
 }
 
 impl<'de> Deserialize<'de> for History {
+    /// The error text of the JSON library repeats input, so no door passes it on.
     fn deserialize<D: Deserializer<'de>>(from: D) -> Result<History, D::Error> {
-        checked::<D, RawHistory, History>(from)
+        let raw = Object::<RawHistory>::deserialize(from).map_err(|_| Fault::BadShape);
+        raw.and_then(|Object(raw)| {
+            replayed(&built(raw.entries)?, &raw.digest).ok_or(Fault::HistoryDamaged)
+        })
+        .map_err(Error::custom)
     }
 }
 
@@ -731,14 +626,8 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     let history = &input.history;
     let mut read = history.rounds().rev().map(|round| history.points(round));
     let newest = read.next().ok_or(Fault::NoRound)?;
-    let before = read.next();
-    for file in input.files.keys() {
-        plain_path(file)?;
-    }
-    if before.is_none() && input.files.values().any(is_later) {
-        return Err(Fault::LaterStateInFirstRound);
-    }
-    let files: BTreeSet<String> = blocking_files(&before.unwrap_or_default())
+    let before = read.next().unwrap_or_default();
+    let files: BTreeSet<String> = blocking_files(&before)
         .intersection(&blocking_files(&newest))
         .filter(|file| input.files.get(**file) != Some(&FileState::Left))
         .map(|file| file.to_string())
@@ -765,13 +654,6 @@ fn blocking_files(points: &[Point]) -> BTreeSet<&str> {
         })
         .map(|place| place.file.as_str())
         .collect()
-}
-
-fn is_later(file: &FileState) -> bool {
-    match file {
-        FileState::Changed(lines) => !lines.repair.is_empty(),
-        FileState::Left => true,
-    }
 }
 
 fn origins(newest: &[Point], files: &BTreeMap<String, FileState>) -> Origins {

@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
+use ureq::config::ConfigBuilder;
+use ureq::typestate::AgentScope;
 
 const REAL_API: &str = "https://api.github.com";
 const LOOPBACK: &str = "http://127.0.0.1:";
@@ -119,6 +121,28 @@ pub enum Next {
     No,
     Yes,
     Unread,
+}
+
+impl Next {
+    pub(crate) fn of(headers: &ureq::http::HeaderMap) -> Next {
+        let links: Vec<Option<bool>> = headers
+            .get_all("link")
+            .iter()
+            .map(|value| link_next(value.as_bytes()))
+            .collect();
+        if links.contains(&None) {
+            Next::Unread
+        } else if links.contains(&Some(true)) {
+            Next::Yes
+        } else {
+            Next::No
+        }
+    }
+}
+
+pub(crate) fn location(headers: &ureq::http::HeaderMap) -> Option<String> {
+    let value = headers.get("location")?.to_str().ok()?;
+    Some(value.to_owned())
 }
 
 #[derive(Clone)]
@@ -380,18 +404,19 @@ struct Artifacts {
     artifacts: Vec<Artifact>,
 }
 
+pub(crate) fn client(loopback: bool) -> ConfigBuilder<AgentScope> {
+    let config = ureq::Agent::config_builder()
+        .https_only(!loopback)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .timeout_global(Some(CALL_TIME))
+        .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
+    if loopback { config.proxy(None) } else { config }
+}
+
 impl Host {
     pub fn new(api: String, loopback: bool, token: String) -> Host {
-        let mut config = ureq::Agent::config_builder()
-            .https_only(!loopback)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(CALL_TIME))
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
-        if loopback {
-            config = config.proxy(None);
-        }
-        let agent: ureq::Agent = config.build().into();
+        let agent = client(loopback).build().into();
         Host {
             api,
             token,
@@ -528,21 +553,9 @@ impl Host {
             Err(_) => return self.failed(shown, Failure::Unknown),
         };
         let status = response.status().as_u16();
-        let links: Vec<Option<bool>> = match side {
-            Side::Signed => Vec::new(),
-            Side::Api => response
-                .headers()
-                .get_all("link")
-                .iter()
-                .map(|value| link_next(value.as_bytes()))
-                .collect(),
-        };
-        let next = if links.contains(&None) {
-            Next::Unread
-        } else if links.contains(&Some(true)) {
-            Next::Yes
-        } else {
-            Next::No
+        let next = match side {
+            Side::Signed => Next::No,
+            Side::Api => Next::of(response.headers()),
         };
         let column = match (side, next) {
             (Side::Signed, _) => "-",
@@ -554,11 +567,7 @@ impl Host {
             !(300..400).contains(&status) && (side == Side::Api || (200..300).contains(&status));
         if !kept {
             self.keep(shown, &status.to_string(), column, None);
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned);
+            let location = location(response.headers());
             return Answer::Unkept { status, location };
         }
         match response.body_mut().with_config().limit(room).read_to_vec() {
@@ -611,31 +620,24 @@ impl Host {
     }
 
     fn page<T: DeserializeOwned>(&self, path: &str) -> Result<(T, Next), HostError> {
-        let url = format!("{}{path}", self.api);
-        Self::read(path, self.fetch(&url, path.to_owned(), Side::Api))
+        Self::read(path, self.reply(path)?)
     }
 
-    fn read<T: DeserializeOwned>(path: &str, answer: Answer) -> Result<(T, Next), HostError> {
-        match answer {
-            Answer::Failed(word) => Err(HostError(format!(
-                "GET {path}: no whole answer was read ({word})."
-            ))),
-            Answer::Reply {
-                status: 200,
-                body,
-                next,
-            } => serde_json::from_slice(&body)
+    fn read<T: DeserializeOwned>(
+        path: &str,
+        (status, body, next): (u16, Vec<u8>, Next),
+    ) -> Result<(T, Next), HostError> {
+        match status {
+            200 => serde_json::from_slice(&body)
                 .map(|value| (value, next))
                 .map_err(|error| {
                     HostError(format!(
                         "GET {path}: the answer is not in a shape the program knows: {error}"
                     ))
                 }),
-            Answer::Reply { status, .. } | Answer::Unkept { status, .. } => {
-                Err(HostError(format!(
-                    "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
-                )))
-            }
+            _ => Err(HostError(format!(
+                "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
+            ))),
         }
     }
 
@@ -661,10 +663,9 @@ impl Host {
         listed(&path, None, pulls, next)
     }
 
-    pub fn runs(&self, repo: &str, head_sha: &str) -> Result<Vec<Run>, HostError> {
-        let path = format!(
-            "/repos/{repo}/actions/runs?head_sha={head_sha}&event=pull_request&per_page={PAGE}"
-        );
+    pub fn runs(&self, repo: &str, head_sha: &str, event: &str) -> Result<Vec<Run>, HostError> {
+        let path =
+            format!("/repos/{repo}/actions/runs?head_sha={head_sha}&event={event}&per_page={PAGE}");
         let (runs, next): (Runs, Next) = self.page(&path)?;
         listed(&path, Some(runs.total_count), runs.workflow_runs, next)
     }
@@ -674,16 +675,16 @@ impl Host {
     }
 
     pub fn changed_files(&self, repo: &str, number: u64) -> Result<Vec<ChangedFile>, HostError> {
-        self.pages(&format!("/repos/{repo}/pulls/{number}/files"))
+        self.pages(&format!("/repos/{repo}/pulls/{number}/files"), LIST_PAGES)
     }
 
     pub fn pull_commits(&self, repo: &str, number: u64) -> Result<Vec<Sha>, HostError> {
-        self.pages(&format!("/repos/{repo}/pulls/{number}/commits"))
+        self.pages(&format!("/repos/{repo}/pulls/{number}/commits"), LIST_PAGES)
     }
 
-    fn pages<T: DeserializeOwned>(&self, list: &str) -> Result<Vec<T>, HostError> {
+    fn pages<T: DeserializeOwned>(&self, list: &str, most: u64) -> Result<Vec<T>, HostError> {
         let mut all = Vec::new();
-        for page in 1..=LIST_PAGES {
+        for page in 1..=most {
             let path = format!("{list}?per_page={PAGE}&page={page}");
             let (items, next): (Vec<T>, Next) = self.page(&path)?;
             all.extend(items);
@@ -694,7 +695,7 @@ impl Host {
             }
         }
         Err(HostError(format!(
-            "GET {list}: the host names more than {LIST_PAGES} pages, so the answer is not read in full."
+            "GET {list}: the host names more than {most} pages, so the answer is not read in full."
         )))
     }
 
@@ -705,13 +706,6 @@ impl Host {
 
     pub fn issue(&self, repo: &str, number: u64) -> Result<Issue, HostError> {
         self.json(&format!("/repos/{repo}/issues/{number}"))
-    }
-
-    pub fn pushes_of(&self, repo: &str, head_sha: &str) -> Result<Vec<Run>, HostError> {
-        let path =
-            format!("/repos/{repo}/actions/runs?head_sha={head_sha}&event=push&per_page={PAGE}");
-        let (runs, next): (Runs, Next) = self.page(&path)?;
-        listed(&path, Some(runs.total_count), runs.workflow_runs, next)
     }
 
     /// The host lists the newest run first, so one page that reaches `since` holds each newer run.
@@ -748,25 +742,7 @@ impl Host {
     }
 
     pub fn releases(&self, repo: &str) -> Result<Vec<Release>, HostError> {
-        let mut all = Vec::new();
-        for number in 1..=RELEASE_PAGES {
-            let path = format!("/repos/{repo}/releases?per_page={PAGE}&page={number}");
-            let (releases, next): (Vec<Release>, Next) = self.page(&path)?;
-            all.extend(releases);
-            match next {
-                Next::No => return Ok(all),
-                Next::Yes => {}
-                Next::Unread => {
-                    return Err(HostError(format!(
-                        "GET {path}: the link to the next page cannot be read"
-                    )));
-                }
-            }
-        }
-        Err(HostError(format!(
-            "{repo} has more than {} releases, and the program reads no more",
-            RELEASE_PAGES * PAGE
-        )))
+        self.pages(&format!("/repos/{repo}/releases"), RELEASE_PAGES)
     }
 
     pub fn latest_release(&self, repo: &str) -> Result<Release, HostError> {
@@ -782,9 +758,8 @@ impl Host {
             )));
         }
         let path = format!("/repos/{repo}/git/ref/tags/{tag}");
-        let url = format!("{}{path}", self.api);
-        let answer = self.fetch(&url, path.clone(), Side::Api);
-        if matches!(answer, Answer::Reply { status: 404, .. }) {
+        let answer = self.reply(&path)?;
+        if answer.0 == 404 {
             return Ok(None);
         }
         let mut target = Self::read::<Tag>(&path, answer)?.0.object;
@@ -839,7 +814,7 @@ impl Host {
     }
 }
 
-pub(crate) fn link_next(value: &[u8]) -> Option<bool> {
+fn link_next(value: &[u8]) -> Option<bool> {
     let mut at = 0;
     let mut next = false;
     loop {

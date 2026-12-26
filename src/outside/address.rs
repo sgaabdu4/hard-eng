@@ -2,7 +2,7 @@
 
 use super::scope::Scopes;
 use super::text::{Seg, Text, classify, decoded, join};
-use super::tree::text;
+use super::tree::{is_wrapper, text};
 use crate::graph::literal;
 use std::cell::Cell;
 use tree_sitter::Node;
@@ -314,11 +314,7 @@ impl<'a> Values<'a> {
             "number" => one(Seg::Text(self.text(node).to_owned())),
             "template_string" => self.joined(node, depth),
             "identifier" | "shorthand_property_identifier" => self.named(node, depth),
-            "parenthesized_expression"
-            | "non_null_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "await_expression" => inner(node.named_child(0)),
+            kind if is_wrapper(kind) => inner(node.named_child(0)),
             "binary_expression" => match field("operator").map(|one| self.text(one)) {
                 Some("+") => self.joined(node, depth),
                 Some("||" | "??") => sides("left", "right"),

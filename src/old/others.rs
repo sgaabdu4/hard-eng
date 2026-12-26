@@ -2,9 +2,9 @@
 //! is advice: no number of what is owed comes from here.
 
 use super::set::{Held, Key, Place, Set, Stored, stored_of};
-use super::{must_go, short, some, why};
+use super::{must_go, some, why};
 use crate::debt::Estimate;
-use crate::git::{self, shell_word, shown};
+use crate::git::{self, shell_word, short, shown};
 use crate::own_git;
 use crate::plain::one_line;
 use std::collections::{BTreeMap, BTreeSet};

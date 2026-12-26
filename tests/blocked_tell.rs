@@ -1,7 +1,7 @@
 mod command;
 mod scratch;
 
-use hard_eng::blocked::{Blocked, Cause, Done, Facts, Kind, Known, Left};
+use hard_eng::blocked::{Blocked, Cause, Done, Facts, Kind, Left};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,12 +28,6 @@ fn record(
     left: &[(&str, bool)],
     done: &[&str],
 ) -> Result<String, Box<dyn Error>> {
-    let names = |names: &[&str]| {
-        names
-            .iter()
-            .map(|name| String::from(*name))
-            .collect::<Vec<_>>()
-    };
     let facts = Facts {
         causes,
         tree: "1".repeat(40),
@@ -54,11 +48,7 @@ fn record(
             })
             .collect(),
     };
-    let known = Known {
-        approved: &names(&["one", "two"]),
-        jobs: &names(&["lint", "types", "test", "review", "docs"]),
-    };
-    Ok(Blocked::new(facts, &known)?.to_json()?)
+    Ok(Blocked::new(facts)?.to_json()?)
 }
 
 fn saved(name: &str, text: &str) -> Result<PathBuf, Box<dyn Error>> {

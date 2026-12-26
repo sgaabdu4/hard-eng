@@ -4,7 +4,7 @@ use super::{Collected, Python, Tests, is_own, lines_of, python, read};
 use crate::booking::Booking;
 use crate::git::{self, Change};
 use crate::languages::python_code::{code_of, is_code, is_test_file};
-use crate::languages::text_of;
+use crate::languages::{Told, text_of};
 use crate::removed_tests::{Block, Broken, ENDLESS, Lines, RULE, blocks, judge_broken};
 use crate::report::{self, LcovError, Location};
 use crate::work::{CheckError, Loaded, TempFolder, io};
@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::thread;
 
 const ONLY: &str = "HARD_ENG_PYTEST_ONLY";
 const TOLD: &str =
@@ -470,26 +469,13 @@ impl Bench<'_> {
         tests: &Tests<'_>,
         starts: &[([String; 1], PathBuf, PathBuf)],
     ) -> Result<Vec<Output>, CheckError> {
-        let count = usize::try_from(self.lease.workers).unwrap_or(1).max(1);
-        let mut ended = Vec::new();
-        for some in starts.chunks(count) {
-            ended.extend(thread::scope(|scope| {
-                let running: Vec<_> = some
-                    .iter()
-                    .map(|(file, only, report)| {
-                        let mut command = tests.start(file, report);
-                        command.env(ONLY, only);
-                        scope.spawn(move || self.lease.output(command))
-                    })
-                    .collect();
-                let lost = |_| Err(std::io::Error::other("a test run was lost"));
-                let running = running.into_iter();
-                running
-                    .map(|one| one.join().unwrap_or_else(lost).map_err(io))
-                    .collect::<Vec<_>>()
-            }));
-        }
-        ended.into_iter().collect()
+        let commands = starts.iter().map(|(file, only, report)| {
+            let mut command = tests.start(file, report);
+            command.env(ONLY, only);
+            command
+        });
+        let ended = super::outputs(self.lease, commands.collect());
+        ended.into_iter().map(|one| one.map_err(io)).collect()
     }
 }
 
@@ -874,22 +860,12 @@ fn names_lost(said: &str, case: &Case, lost: &Lost) -> bool {
     names_one || takes_other
 }
 
-#[derive(Default)]
-pub(super) struct Removed {
-    pub(super) findings: Vec<Location>,
-    pub(super) fault: Option<String>,
-    pub(super) note: Option<String>,
+fn refused(why: &str) -> Told {
+    Told::fault(format!("the removed tests cannot be judged: {why}"))
 }
 
-impl Removed {
-    fn fault(why: &str) -> Removed {
-        Removed {
-            fault: Some(format!("the removed tests cannot be judged: {why}")),
-            ..Removed::default()
-        }
-    }
-
-    fn join(&mut self, other: Removed) {
+impl Told {
+    fn join(&mut self, other: Told) {
         self.findings.extend(other.findings);
         let notes = [self.note.take(), other.note];
         let notes: Vec<String> = notes.into_iter().flatten().collect();
@@ -902,11 +878,11 @@ fn place_of(case: &Case) -> String {
 }
 
 /// A copy has no file that Git ignores and none above the project, so a project can start here and not there.
-fn unstarted(cases: &[Case], why: &str) -> Removed {
+fn unstarted(cases: &[Case], why: &str) -> Told {
     let names: Vec<String> = cases.iter().map(place_of).collect();
-    Removed {
+    Told {
         note: Some(format!("{UNSTARTED}: {}. {why}", names.join(", "))),
-        ..Removed::default()
+        ..Told::default()
     }
 }
 
@@ -926,7 +902,7 @@ pub(super) fn judge(
     collected: &Collected<'_>,
     is_mine: &dyn Fn(&str) -> bool,
     lease: &Booking<'_>,
-) -> Result<Removed, CheckError> {
+) -> Result<Told, CheckError> {
     let folder = stay.folder;
     let is_from_root = !stay.first.is_empty();
     let wide = if is_from_root { "" } else { folder };
@@ -936,7 +912,7 @@ pub(super) fn judge(
         .collect();
     let is_test = |change: &&&Change| is_test_file(&change.path) && is_mine(&change.path);
     if !own.iter().any(|one| is_test(&one)) || own.iter().all(|one| is_help(&one.path)) {
-        return Ok(Removed::default());
+        return Ok(Told::default());
     }
     let before = texts_at_base(loaded, &own)?;
     let mut old = Vec::new();
@@ -969,14 +945,14 @@ pub(super) fn judge(
         })
         .collect();
     if !hidden.is_empty() {
-        return Ok(Removed {
+        return Ok(Told {
             findings: hidden,
-            ..Removed::default()
+            ..Told::default()
         });
     }
     let tested = Tested::of(old, now);
     if tested.removed.is_empty() {
-        return Ok(Removed::default());
+        return Ok(Told::default());
     }
     let mut lost = lost(loaded, &before);
     let lost_helps = lost_helps(loaded, &before);
@@ -1047,7 +1023,7 @@ pub(super) fn judge(
     let mut failing = tested.removed.clone();
     failing.retain(|case| is_broken(&head, case));
     if failing.is_empty() {
-        return Ok(Removed::default());
+        return Ok(Told::default());
     }
     // A test that fails with the code of the base too says nothing about the change.
     let new = loaded.changes.iter().map(|change| &change.path);
@@ -1060,7 +1036,7 @@ pub(super) fn judge(
         Err(why) => return Ok(unstarted(&failing, &why)),
     }
     if failing.is_empty() {
-        return Ok(Removed::default());
+        return Ok(Told::default());
     }
     let has_end = |case: &&Case| {
         let said = head.failed.get(&case.key());
@@ -1069,9 +1045,9 @@ pub(super) fn judge(
     let endless = failing.iter().filter(|case| !has_end(case));
     let endless: Vec<Location> = endless.map(|case| finding(case, ENDLESS)).collect();
     if !endless.is_empty() {
-        return Ok(Removed {
+        return Ok(Told {
             findings: endless,
-            ..Removed::default()
+            ..Told::default()
         });
     }
     // A test that fails now and then fails by chance, so it has to fail twice.
@@ -1081,7 +1057,7 @@ pub(super) fn judge(
     };
     failing.retain(|case| is_broken(&head, case));
     if failing.is_empty() {
-        return Ok(Removed::default());
+        return Ok(Told::default());
     }
     let mut ran = head.lines;
     ran.retain(|file, _| !lost_helps.contains(file));
@@ -1090,12 +1066,12 @@ pub(super) fn judge(
     } else {
         match start("written", &loaded.root, &tested.written)? {
             Ok(said) => said.lines,
-            Err(why) => return Ok(Removed::fault(&why)),
+            Err(why) => return Ok(refused(&why)),
         }
     };
     let mut stays = match ran_lines(stay, lease)? {
         Ok(lines) => lines,
-        Err(why) => return Ok(Removed::fault(&why)),
+        Err(why) => return Ok(refused(&why)),
     };
     // A line outside a function runs with each import, and in the copy it can be another one, such as after `except ImportError`.
     for (file, lines) in &ran {
@@ -1113,7 +1089,7 @@ pub(super) fn judge(
     let tell = |cases: &[Case], ran: &Lines| {
         let is_gone = |case: &&Case| blocks.iter().any(|one| asks(case, one));
         let (gone, failing): (Vec<&Case>, Vec<&Case>) = cases.iter().partition(is_gone);
-        let mut told = Removed::default();
+        let mut told = Told::default();
         for (cases, is_gone) in [(failing, false), (gone, true)] {
             if cases.is_empty() {
                 continue;
@@ -1137,9 +1113,9 @@ pub(super) fn judge(
                     .extend(cases.iter().map(|case| finding(case, &why))),
                 Broken::Told => {
                     let why = if is_gone { WENT } else { TOLD };
-                    told.join(Removed {
+                    told.join(Told {
                         note: Some(format!("{why}: {}", names())),
-                        ..Removed::default()
+                        ..Told::default()
                     });
                 }
                 Broken::Meant => {}
@@ -1152,7 +1128,7 @@ pub(super) fn judge(
         return Ok(all);
     }
     // The lines of all together do not say which test ran them, so each one that is held back runs alone.
-    let mut told = Removed::default();
+    let mut told = Told::default();
     for case in &failing {
         let case = std::slice::from_ref(case);
         let said = match start("removed-alone", &changed.root, case)? {

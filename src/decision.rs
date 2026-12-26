@@ -17,7 +17,6 @@ pub enum Found {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunFact {
     pub id: u64,
-    pub path: String,
     pub head_sha: String,
     pub attempt: u32,
     pub status: String,
@@ -33,7 +32,6 @@ pub struct Facts<'a> {
     pub workflow: &'a str,
     pub first: &'a Pull,
     pub last: &'a Pull,
-    pub changed_workflows: &'a [String],
     pub expected: &'a [String],
     pub head_tree: &'a str,
     pub run: Option<&'a RunFact>,
@@ -311,14 +309,8 @@ pub fn pull_gate(repo: &str, first: &Pull) -> Option<Reason> {
 
 fn pull_problem(facts: &Facts<'_>) -> Option<Reason> {
     let first = facts.first;
-    if let Some(reason) = pull_gate(facts.repo, first) {
-        return Some(reason);
-    }
     if let Some(reason) = pull_gate(facts.repo, facts.last) {
         return Some(reason);
-    }
-    if !facts.changed_workflows.is_empty() {
-        return Some(Reason::WorkflowChanged(facts.changed_workflows.to_vec()));
     }
     if facts.last.head.sha != first.head.sha {
         return Some(Reason::HeadMoved {

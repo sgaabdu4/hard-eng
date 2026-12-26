@@ -1,7 +1,8 @@
+use crate::design_parts;
 use crate::test_calls;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::{Node, Tree};
 
 pub(crate) const TESTS: [&str; 4] = ["test", "it", "describe", "suite"];
 const SCOPES: [&str; 6] = [
@@ -37,10 +38,11 @@ pub(crate) fn tree(file: &str, text: &str) -> Option<Tree> {
         "py" => tree_sitter_python::LANGUAGE,
         _ => return None,
     };
-    let mut parser = Parser::new();
-    parser.set_language(&grammar.into()).ok()?;
-    let tree = parser.parse(text, None)?;
-    (!tree.root_node().has_error()).then_some(tree)
+    whole(text, &grammar.into())
+}
+
+pub(crate) fn whole(text: &str, grammar: &tree_sitter::Language) -> Option<Tree> {
+    design_parts::parse(text, grammar).filter(|tree| !tree.root_node().has_error())
 }
 
 pub(crate) fn field<'t>(node: Node<'t>, name: &str) -> Option<Node<'t>> {
@@ -51,6 +53,10 @@ pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| child.kind() != "comment")
         .collect()
+}
+
+pub(crate) fn all_children(node: Node<'_>) -> Vec<Node<'_>> {
+    node.children(&mut node.walk()).collect()
 }
 
 pub(crate) fn is_function(node: Node<'_>) -> bool {

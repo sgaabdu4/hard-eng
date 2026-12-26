@@ -4,7 +4,8 @@ mod environment;
 mod packages;
 
 use super::config::{self, Folder};
-use super::{Project, joined, parent};
+use super::{Project, joined};
+use crate::graph::folder_of;
 use crate::guard::{Started, started};
 use std::collections::BTreeSet;
 
@@ -196,7 +197,7 @@ impl<'a> Walk<'a> {
         };
         let config = config.map(|path| {
             if self.project.has(&path) {
-                return (parent(&path).to_owned(), Some(path));
+                return (folder_of(&path).to_owned(), Some(path));
             }
             let found = ["ts", "js", "mts", "mjs", "cts", "cjs"]
                 .iter()

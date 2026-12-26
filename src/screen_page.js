@@ -394,7 +394,7 @@
     }
   }
 
-  const layout = (LAYOUT)({ everyElement, places, way, above, isShown, isUndrawn, ownText, pageWidth, moving });
+  const layout = (LAYOUT)({ everyElement, places, way, above, isShown, isUndrawn, ownText, textRects, pageWidth, moving });
 
   const CONTENT = "img, svg, canvas, video, iframe, input, select, textarea, button";
   const isContent = (element) => {

@@ -1,6 +1,7 @@
 //! The layers of the Dart code: which folder may not import which. The project keeps them as `boundaries` in its own settings of Dart Decimate, and nothing else of that file counts.
 
-use crate::git::{self, Change, GitError};
+use crate::dart_jobs::is_below;
+use crate::git;
 use crate::graph::join;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -55,6 +56,11 @@ fn stated(settings: &Value) -> Vec<Value> {
 fn list<'a>(value: &'a Value, keys: &'a [&str]) -> impl Iterator<Item = &'a Value> {
     let found = keys.iter().filter_map(|key| value.get(key)?.as_array());
     found.flatten()
+}
+
+pub(crate) fn stated_in(text: Option<Vec<u8>>) -> Vec<Value> {
+    let settings = text.and_then(|text| parsed(&text));
+    settings.map_or_else(Vec::new, |settings| stated(&settings))
 }
 
 impl Layers {
@@ -127,31 +133,6 @@ impl Layers {
 
     /// Whether the settings of its folder ask for a layer of this file.
     pub(crate) fn needs_one(&self, file: &str) -> bool {
-        let is_inside = |folder: &String| {
-            let inside = file.strip_prefix(folder.as_str());
-            inside.is_some_and(|rest| folder.is_empty() || rest.starts_with('/'))
-        };
-        self.whole.iter().any(is_inside)
+        self.whole.iter().any(|folder| is_below(folder, file))
     }
-}
-
-/// The settings files whose layers differ from the base.
-pub(crate) fn changed(
-    root: &Path,
-    base: &str,
-    changes: &[Change],
-) -> Result<Vec<String>, GitError> {
-    let mut found = Vec::new();
-    for change in changes.iter().filter(|change| is_settings(&change.path)) {
-        let before = git::file_at(root, base, &change.path)?;
-        let after = git::read_project_file(root, &change.path);
-        let [before, after] = [before, after].map(|text| {
-            let settings = text.and_then(|text| parsed(&text));
-            settings.map_or_else(Vec::new, |settings| stated(&settings))
-        });
-        if before != after {
-            found.push(change.path.clone());
-        }
-    }
-    Ok(found)
 }

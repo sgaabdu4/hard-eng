@@ -8,7 +8,7 @@ mod renew;
 mod set;
 
 use crate::debt::{self, Cohort, Estimate, Fault, Inputs, Kind, Row};
-use crate::git::{self, TreeHasher, shell_word};
+use crate::git::{self, TreeHasher, shell_word, short};
 use crate::install::pin::LOCK;
 use crate::pin;
 use crate::small_change::{parts, small};
@@ -226,15 +226,6 @@ impl Asked {
         }
     }
 
-    /// The flag that names the same project in another command.
-    fn root_flag(&self) -> String {
-        if self.root == Path::new(".") {
-            String::new()
-        } else {
-            format!(" --root {}", shell_word(&self.root))
-        }
-    }
-
     fn base_flag(&self) -> String {
         format!(" --base {}", shell_word(Path::new(&self.base)))
     }
@@ -269,10 +260,6 @@ fn hotfix(root: &Path, edits: &[git::Edit]) -> Result<Option<(bool, String)>, Ch
 fn asked_kind_owes(root: &Path, asked: &Asked, base: &str, tree: &str) -> Result<bool, CheckError> {
     let (_, kind) = asked.kind(root, base, tree, &mut Vec::new())?;
     Ok(kind.owes())
-}
-
-fn short(id: &str) -> &str {
-    id.get(..12).unwrap_or(id)
 }
 
 fn refused(of: &str, why: &str) -> CheckError {
@@ -535,7 +522,7 @@ fn write(root: &Path, cohorts: &[Cohort], is_new: bool) -> Result<bool, CheckErr
 }
 
 fn start(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
-    let flag = asked.root_flag();
+    let flag = git::root_flag(&asked.root);
     let refuse = |why: String| Err(CheckError(format!("no first count is written, {why}")));
     if is_there(root) {
         return refuse(format!(
@@ -668,7 +655,7 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     lines.push(if is_known {
         format!("Next step: commit {FILE}")
     } else {
-        format!("Next step: hard-eng whole{}", asked.root_flag())
+        format!("Next step: hard-eng whole{}", git::root_flag(&asked.root))
     });
     Ok(Said {
         lines,
@@ -698,7 +685,7 @@ fn renewal(
         Ok(true) => {}
         Err(why) => return Ok(Renewal::NotKnown(vec![why])),
     }
-    let step = pin::step(&asked.base, &asked.root_flag());
+    let step = pin::step(&asked.base, &git::root_flag(&asked.root));
     let Some(of_base) = known(root, &git::tree_of(root, base)?)? else {
         return Ok(Renewal::NotKnown(vec![
             format!(
@@ -714,15 +701,10 @@ fn renewal(
 }
 
 /// A complete set has no finding of a rule that it does not name.
-fn estimated(base: &str, kind: Kind, cohorts: &[Cohort], now: &Set) -> Estimate {
-    let mut counts: BTreeMap<String, u64> =
-        cohorts.iter().map(|one| (one.rule.clone(), 0)).collect();
-    counts.extend(now.counts());
+fn estimated(cohorts: &[Cohort], now: &Set) -> Estimate {
     debt::estimate(&Inputs {
-        base: base.to_owned(),
-        kind,
         cohorts: cohorts.to_vec(),
-        counts,
+        counts: now.counts(),
     })
 }
 
@@ -751,7 +733,6 @@ fn row_text(rule: &str, row: &Row) -> String {
             )
         }
         Err(Fault::TooLarge) => "the first count is too large to take a tenth of it".into(),
-        Err(fault) => format!("no number ({fault:?})"),
     };
     format!("{}: {said}", crate::plain::one_line(rule))
 }
@@ -800,7 +781,7 @@ fn make_base(asked: &Asked, base: &str, place: &str) -> Vec<String> {
 /// A request that brings the first counts may count no finding that the base commit does not have,
 /// and may bring no finding that they do not hold.
 fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked) -> Said {
-    let flag = asked.root_flag();
+    let flag = git::root_flag(&asked.root);
     let mut lines = Vec::new();
     let mut next = None;
     if let Some(set) = of_base {
@@ -827,7 +808,7 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked
     }
     match now {
         Stored::Set(set) => {
-            let rows = estimated("the present files", Kind::Ordinary, present, &set).rows;
+            let rows = estimated(present, &set).rows;
             let is_not_old = |rule: &str, row: &Row| {
                 row.is_err_and(|fault| !asked.is_check || !gate::is_left_to_check(rule, fault))
             };
@@ -839,7 +820,7 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked
                 .filter(|one| one.counted > 0)
                 .map(before_last_of)
                 .collect();
-            let paid = estimated("the present files", Kind::Ordinary, &last, &set).rows;
+            let paid = estimated(&last, &set).rows;
             let owed = last.iter().filter_map(|one| paid.get_key_value(&one.rule));
             let owed: Vec<String> = owed
                 .filter(|(_, row)| must_go(row) > 0)
@@ -882,7 +863,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         from: base,
         ..
     } = git::compared(root, &asked.base)?;
-    let flag = asked.root_flag();
+    let flag = git::root_flag(&asked.root);
     let base_tree = git::tree_of(root, &base)?;
     let tree = TreeHasher::new(root).hash()?;
     let start = started(root, &base, &tip, &tree)?;
@@ -1044,7 +1025,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let count = format!("hard-eng old count{}{flag}", asked.base_flag());
     let is_kept = is_same || is_counted;
     let over = of_present.as_ref().and_then(|now| {
-        let rows = estimated(&base, kind, &cohorts, now).rows;
+        let rows = estimated(&cohorts, now).rows;
         // A finding of a rule with no first count was never an old one.
         let is_over = rows.values().all(|row| match row {
             Ok(row) => row.now == 0,
@@ -1082,7 +1063,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             is_free: !kind.owes() && is_kept,
         });
     };
-    let estimate = estimated(&base, kind, &cohorts, now);
+    let estimate = estimated(&cohorts, now);
     lines.extend(estimate.rows.iter().map(|(rule, row)| row_text(rule, row)));
     let (sum, must) = dues(&estimate);
     let is_old = estimate.rows.iter().all(|(rule, row)| match row {
@@ -1202,7 +1183,7 @@ pub(crate) fn after_whole(root: &Path, tree: &str, found: &Found<'_>) -> Option<
     let Some(set) = set else {
         return line("what is owed is not known, because the run is not complete, and its findings are not stored".into());
     };
-    let estimate = estimated("the present files", Kind::Ordinary, &cohorts, set);
+    let estimate = estimated(&cohorts, set);
     let (sum, must) = dues(&estimate);
     let mut said = format!(
         "the next request that owes must clear {}",

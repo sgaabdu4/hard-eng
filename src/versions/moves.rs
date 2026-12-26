@@ -109,8 +109,7 @@ fn dirty(root: &Path) -> Result<BTreeMap<String, Option<Vec<u8>>>, String> {
 impl<'a> Before<'a> {
     pub(super) fn read(root: &'a Path, files: BTreeSet<String>) -> Result<Before<'a>, String> {
         let text = |file: String| {
-            let bytes = git::read_project_file(root, &file);
-            let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+            let text = git::project_text(root, &file);
             text.map(|text| (file.clone(), text))
                 .ok_or_else(|| format!("{file} is no regular UTF-8 file"))
         };

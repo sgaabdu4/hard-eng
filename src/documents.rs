@@ -1,6 +1,7 @@
 //! Texts for people that no package owns, such as a README at the top, and the code that can read one.
 
 use crate::covered::project_path;
+use crate::graph::folder_of;
 use crate::small_change::is_text_for_people;
 use crate::{git, graph, tsc};
 use std::collections::BTreeSet;
@@ -22,10 +23,6 @@ const ENDINGS: [&str; 14] = [
     "json", "yml", "yaml", "toml", "sh", "bash", "py", "dart", "html", "css", "mdx", "vue",
     "svelte", "astro",
 ];
-
-fn folder_of(file: &str) -> &str {
-    file.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
 
 pub(crate) fn is_code(file: &str) -> bool {
     let name = file.rsplit('/').next().unwrap_or(file);

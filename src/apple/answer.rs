@@ -36,11 +36,7 @@ pub(crate) fn job(asked: &Asked, dir: &Path) -> Result<Option<Job>, CheckError> 
             format!("{}: {message}\n", one.file)
         };
         let text: String = asked.lost.iter().map(line).collect();
-        let outcome = Outcome::Findings {
-            count: asked.lost.len(),
-            locations: asked.lost.clone(),
-        };
-        return written(dir, &text, outcome).map(Some);
+        return written(dir, &text, Outcome::of(asked.lost.clone())).map(Some);
     }
     if asked.reached.is_empty() {
         return Ok(None);

@@ -161,11 +161,6 @@ impl Hashing {
         Ok(Self(()))
     }
 
-    /// True after a signal that ends this program when the last guard is dropped.
-    pub(crate) fn is_interrupted(&self) -> bool {
-        active().pending.is_some()
-    }
-
     pub(crate) fn output(mut command: Command) -> io::Result<Output> {
         command
             .process_group(0)
@@ -212,7 +207,8 @@ impl Drop for Hashing {
 }
 
 pub(crate) struct Tool {
-    child: Option<Box<dyn ChildWrapper>>,
+    child: Box<dyn ChildWrapper>,
+    has_ended: bool,
     group: i32,
     bound: Option<Bound>,
 }
@@ -240,7 +236,8 @@ impl Tool {
         let group = i32::try_from(child.id()).map_err(io::Error::other)?;
         state.groups.insert(group, None);
         Ok(Self {
-            child: Some(child),
+            child,
+            has_ended: false,
             group,
             bound: None,
         })
@@ -255,10 +252,7 @@ impl Tool {
         if grace_end(self.group).is_some() {
             return Err(interrupted());
         }
-        self.child
-            .as_mut()
-            .ok_or_else(|| io::Error::other("tool already waited"))?
-            .try_wait()
+        self.child.try_wait()
     }
 
     pub(super) fn keep_within(&mut self, bound: Bound) {
@@ -290,19 +284,9 @@ impl Tool {
     pub(super) fn wait_within(mut self, meter: &Meter) -> io::Result<Output> {
         let watch = Watch::default();
         let reached = |group| watch.reached(group, meter);
-        let child = self
-            .child
-            .as_mut()
-            .ok_or_else(|| io::Error::other("tool already waited"))?;
-        let out = child
-            .stdout()
-            .take()
-            .ok_or_else(|| io::Error::other("missing stdout"))?;
-        let err = child
-            .stderr()
-            .take()
-            .ok_or_else(|| io::Error::other("missing stderr"))?;
-        let pipes = [OwnedFd::from(out), OwnedFd::from(err)].map(|pipe| Some(File::from(pipe)));
+        let out = self.child.stdout().take().map(OwnedFd::from);
+        let err = self.child.stderr().take().map(OwnedFd::from);
+        let pipes = [out, err].map(|pipe| pipe.map(File::from));
         let next = Instant::now() + self.pause();
         let mut running = Running {
             tool: &mut self,
@@ -329,11 +313,7 @@ impl Tool {
         let mut pause = Duration::from_micros(200);
         let mut next = Instant::now() + self.pause();
         let status = loop {
-            let child = self
-                .child
-                .as_mut()
-                .ok_or_else(|| io::Error::other("tool already waited"))?;
-            if let Some(status) = child.try_wait()? {
+            if let Some(status) = self.child.try_wait()? {
                 break status;
             }
             if Instant::now() >= next {
@@ -350,7 +330,7 @@ impl Tool {
         }
         state.groups.remove(&self.group);
         drop(state);
-        self.child = None;
+        self.has_ended = true;
         Ok(status)
     }
 
@@ -403,9 +383,7 @@ impl<R: Fn(u32) -> Option<Reached>> First for Running<'_, R> {
         if grace_end(self.tool.group).is_some() {
             return Ok(false);
         }
-        let child = self.tool.child.as_mut();
-        let child = child.ok_or_else(|| io::Error::other("tool already waited"))?;
-        Ok(child.try_wait()?.is_some())
+        Ok(self.tool.child.try_wait()?.is_some())
     }
 
     fn look(&mut self) -> io::Result<()> {
@@ -439,15 +417,15 @@ fn clean_up(child: &mut dyn ChildWrapper, group: i32) {
 /// After a signal, each way out of a run gives the group the rest of its grace time.
 impl Drop for Tool {
     fn drop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            clean_up(child.as_mut(), self.group);
+        if !self.has_ended {
+            clean_up(self.child.as_mut(), self.group);
             // A program that still runs can have started one with a group of its own.
-            if matches!(child.try_wait(), Ok(None)) {
+            if matches!(self.child.try_wait(), Ok(None)) {
                 processes::stop(self.id());
             }
             active().groups.remove(&self.group);
             let _ = killpg(Pid::from_raw(self.group), Signal::SIGKILL);
-            let _ = child.wait();
+            let _ = self.child.wait();
         }
     }
 }

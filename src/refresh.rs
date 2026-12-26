@@ -1,3 +1,4 @@
+use crate::cli;
 use crate::git;
 use crate::packages::{self, List, Lock, Package, Scanner, Stored};
 use crate::registry;
@@ -12,21 +13,10 @@ const ASKERS: usize = 8;
 const NAMED: usize = 10;
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
-    let (mut root, mut base) = (None, None);
-    let mut rest = words.iter();
-    while let Some(flag) = rest.next() {
-        let slot = match *flag {
-            "--root" => &mut root,
-            "--base" => &mut base,
-            _ => return usage(),
-        };
-        let Some(value) = rest.next() else {
-            return usage();
-        };
-        if slot.replace(*value).is_some() {
-            return usage();
-        }
-    }
+    let Ok([root, base]) = cli::flag_values(words, "packages", ["--root", "--base"], |_| true)
+    else {
+        return usage();
+    };
     let root = PathBuf::from(root.unwrap_or("."));
     let done = match base {
         Some(base) => for_change(&root, base),

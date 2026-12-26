@@ -1,10 +1,11 @@
 //! The files that hold versions and that no reader here understands. Each is named.
 use super::tree::{Found, Tree};
-use crate::version_only::split;
+use crate::plain::first_of;
+use crate::stack::find::split;
 use crate::work::has_modules_folder;
 use std::collections::BTreeMap;
 
-const NAMED: usize = 10;
+pub(super) const NAMED: usize = 10;
 
 fn kind(file: &str) -> Option<&'static str> {
     let name = split(file).1;
@@ -27,16 +28,7 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
         }
     }
     for (kind, files) in kinds {
-        found.leave(format!("{}: no reader for {kind}", named(&files)));
+        let shown = first_of(&files, NAMED);
+        found.leave(format!("{shown}: no reader for {kind}"));
     }
-}
-
-/// The first of these files, and how many more there are.
-pub(super) fn named(files: &[&str]) -> String {
-    let (shown, more) = files.split_at(files.len().min(NAMED));
-    let end = match more.len() {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
-    format!("{}{end}", shown.join(", "))
 }

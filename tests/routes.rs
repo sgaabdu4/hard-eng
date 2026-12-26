@@ -85,7 +85,7 @@ fn sides(name: &str) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
 }
 
 fn change(base: &Path, head: &Path, target: &str) -> Pick {
-    pick(base, head, &[], &[format!("{target}/index.js")])
+    pick(base, head, &[format!("{target}/index.js")])
 }
 
 fn reached(result: &Pick, target: &'static str) -> Option<Reach> {

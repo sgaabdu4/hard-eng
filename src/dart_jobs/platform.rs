@@ -1,7 +1,8 @@
 //! Which test files the Dart virtual machine on this system leaves out.
 
+use crate::code;
 use crate::graph;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 /// The words of a `@TestOn` line that no test on the Dart virtual machine meets.
 const BROWSERS: [&str; 10] = [
@@ -123,14 +124,7 @@ fn of_call(call: Node<'_>, source: &str, found: &mut Vec<String>) -> Option<()> 
 
 /// The expressions of all tests, when `main` does nothing but define tests that each have one.
 fn of_each_test(source: &str) -> Option<Vec<String>> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_dart::LANGUAGE.into())
-        .ok()?;
-    let tree = parser.parse(source, None)?;
-    if tree.root_node().has_error() {
-        return None;
-    }
+    let tree = code::whole(source, &tree_sitter_dart::LANGUAGE.into())?;
     let mut cursor = tree.walk();
     let main = tree.root_node().named_children(&mut cursor).find(|one| {
         let signature = first(*one, "function_signature");

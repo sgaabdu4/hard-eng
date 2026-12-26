@@ -19,8 +19,6 @@ pub struct Record {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Kind {
     CheckJob { job: String },
-    Review { target: String },
-    Approval { act: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,9 +35,6 @@ pub enum Writer {
         job: String,
     },
     DeveloperMachine {},
-    Person {
-        login: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +60,6 @@ pub enum Outcome {
 pub enum Evidence {
     ToolReport { path: String },
     StoreHit { path: String, key: String },
-    HostRun { url: String },
 }
 
 pub fn decimal(text: &str) -> Option<u64> {

@@ -4,8 +4,7 @@
 use crate::docs;
 use crate::git::{self, Change};
 use crate::unjudged::{NO_JOB, START, places};
-use crate::work::{self, CheckError, has_modules_folder};
-use serde_json::Value;
+use crate::work::{self, has_modules_folder};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -100,20 +99,7 @@ pub(crate) fn lines(root: &Path, changes: &[Change], base_files: &[String]) -> V
 }
 
 /// Fallow stops a run at a hidden folder with a source file that it does not read, unless its settings name the folder.
-pub(crate) fn unread_by_fallow(root: &Path, settings: &str) -> Result<String, CheckError> {
-    let bad = || CheckError("the settings of Fallow have not the expected form".into());
-    let mut settings: Value = serde_json::from_str(settings).map_err(|_| bad())?;
-    let patterns = settings
-        .get_mut("ignorePatterns")
-        .and_then(Value::as_array_mut)
-        .ok_or_else(bad)?;
-    patterns.extend(
-        AGENTS
-            .iter()
-            .map(|agent| Value::from(format!("**/{agent}/{SKILLS}/**"))),
-    );
-    if holds_older(root) {
-        patterns.push(Value::from(format!("{HOOKS}**")));
-    }
-    Ok(settings.to_string())
+pub(crate) fn unread_by_fallow(root: &Path) -> impl Iterator<Item = String> {
+    let skills = AGENTS.iter().map(|agent| format!("**/{agent}/{SKILLS}/**"));
+    skills.chain(holds_older(root).then(|| format!("{HOOKS}**")))
 }

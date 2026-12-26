@@ -220,7 +220,7 @@ impl Subject<'_> {
         let disk = Disk::read(self.root, false, Some(&store), &[records]).ok()?;
         if is_strict {
             let loaded = work::load(self.root, self.base).ok()?;
-            if key::judge(self.root, &loaded.pick, &disk).fault().is_some() {
+            if key::judge(self.root, &loaded.pick, &disk).is_err() {
                 return None;
             }
         }

@@ -1,7 +1,7 @@
 //! What the pre-push hook of Git runs. No test, lint or install starts here: each pushed branch is
 //! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
-use crate::git::{self, Added, AddedLine, MergeBaseError, TreeHasher, shell_word};
+use crate::git::{self, Added, AddedLine, MergeBaseError, TreeHasher, shell_word, short};
 use crate::install::old_version;
 use crate::jobs;
 use crate::of_tree::OfTree;
@@ -378,11 +378,6 @@ struct Push<'a> {
 
 pub(crate) fn is_proto(branch: &str) -> bool {
     matches!(branch.split_once('/'), Some(("proto", _)))
-}
-
-/// The first twelve digits of a commit.
-fn short(commit: &str) -> &str {
-    commit.get(..12).unwrap_or(commit)
 }
 
 impl Push<'_> {

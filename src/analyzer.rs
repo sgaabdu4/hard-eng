@@ -202,7 +202,7 @@ fn directives(
     seen: &mut Seen,
 ) -> Result<(), String> {
     let list = packages.of(entry);
-    let mark = |file: &Path| (list.dir().to_owned(), file.to_owned());
+    let mark = |file: &Path| (list.dir.clone(), file.to_owned());
     let mut pending = vec![entry.to_owned()];
     while let Some(file) = pending.pop() {
         if !seen.insert(mark(&file)) {

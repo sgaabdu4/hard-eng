@@ -1,6 +1,6 @@
+use crate::graph::visit;
 use crate::plain::Object;
-use ast_grep_core::tree_sitter::StrDoc;
-use ast_grep_language::SupportLang;
+use ast_grep_language::{LanguageExt, SupportLang};
 use serde_json::Value;
 
 /// The top table with the comments in their order. YAML of one document with names that are text.
@@ -34,24 +34,12 @@ fn plain(value: &yaml_serde::Value) -> Option<Value> {
 
 /// The data has no comments, so the grammar names them.
 fn comments(text: &str) -> Option<Vec<String>> {
-    let doc = StrDoc::try_new(text, SupportLang::Yaml).ok()?;
-    if doc.tree.root_node().has_error() {
-        return None;
-    }
     let mut found = Vec::new();
-    let mut cursor = doc.tree.walk();
-    loop {
-        let node = cursor.node();
+    visit(text, SupportLang::Yaml.get_ts_language(), |node| {
         if node.kind() == "comment" {
             found.push(text.get(node.byte_range())?.trim().to_owned());
         }
-        if cursor.goto_first_child() {
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return Some(found);
-            }
-        }
-    }
+        Some(())
+    })?;
+    Some(found)
 }

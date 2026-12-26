@@ -227,15 +227,10 @@ fn asks(text: &str) -> bool {
 }
 
 fn proved(quote: &str, transcript: Option<&Path>) -> Result<(), String> {
-    let decoded = quick_xml::escape::unescape(quote).map_or_else(|_| quote.into(), String::from);
-    let forms: Vec<String> = [quote, decoded.as_str()]
-        .iter()
-        .map(|form| {
-            folded(form)
-                .trim_end_matches(['.', '!', '?', ' '])
-                .to_owned()
-        })
-        .collect();
+    let as_written = folded(quote)
+        .trim_end_matches(['.', '!', '?', ' '])
+        .to_owned();
+    let forms = [as_written, read_quote(quote)];
     let is_answer = forms
         .iter()
         .any(|form| approval::agrees(&approval::plain(form)));

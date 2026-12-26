@@ -202,7 +202,7 @@ pub(super) fn wanted(loaded: &Loaded) -> Vec<&'static str> {
 }
 
 /// The changed Python files that no job of `verify` reads.
-pub(super) fn untested(loaded: &Loaded) -> BTreeSet<String> {
+pub(crate) fn untested(loaded: &Loaded) -> BTreeSet<String> {
     let paths = loaded.changes.iter().map(|change| &change.path);
     let mut found: BTreeSet<String> = paths.filter(|path| is_source(path)).cloned().collect();
     if !found.is_empty() {
@@ -474,6 +474,23 @@ fn alone(root: &Path, tests: &[String]) -> BTreeMap<String, Vec<String>> {
         .collect()
 }
 
+fn outputs(lease: &Booking<'_>, commands: Vec<Command>) -> Vec<std::io::Result<Output>> {
+    let count = usize::try_from(lease.workers).unwrap_or(1).max(1);
+    let mut commands = commands.into_iter().peekable();
+    let mut ended = Vec::new();
+    while commands.peek().is_some() {
+        thread::scope(|scope| {
+            let some = commands.by_ref().take(count);
+            let running = some.map(|command| scope.spawn(move || lease.output(command)));
+            let running: Vec<_> = running.collect();
+            let lost = |_| Err(std::io::Error::other("a test run was lost"));
+            let running = running.into_iter();
+            ended.extend(running.map(|one| one.join().unwrap_or_else(lost)));
+        });
+    }
+    ended
+}
+
 /// The files in as many parts as the machine has room for, with about the same size of text each.
 fn parts(root: &Path, tests: &[String], count: usize) -> Vec<Vec<String>> {
     let size = |path: &String| fs::metadata(root.join(path)).map_or(0, |file| file.len());
@@ -654,7 +671,7 @@ impl Seen {
 
 fn said(output: &Output) -> String {
     let text = [output.stdout.as_slice(), output.stderr.as_slice()].concat();
-    let text = crate::check::escaped_output(&text);
+    let text = crate::git::escaped(&text);
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -845,22 +862,10 @@ fn run_project(
         .enumerate()
         .map(|(part, files)| (files, tests.dir.join(format!("report-{part}.json"))))
         .collect();
-    let ended: Vec<std::io::Result<Output>> = thread::scope(|scope| {
-        let lost = |_| Err(std::io::Error::other("a test run was lost"));
-        let mut ended = Vec::new();
-        for some in starts.chunks(count.max(1)) {
-            let running: Vec<_> = some
-                .iter()
-                .map(|(files, report)| {
-                    let command = tests.start(files, report);
-                    scope.spawn(move || lease.output(command))
-                })
-                .collect();
-            let running = running.into_iter();
-            ended.extend(running.map(|one| one.join().unwrap_or_else(lost)));
-        }
-        ended
-    });
+    let commands = starts
+        .iter()
+        .map(|(files, report)| tests.start(files, report));
+    let ended = outputs(lease, commands.collect());
     let reports = reports(&starts);
     // Each run knows its own files only, and a class of one can be made of a class of another.
     let used = reports
@@ -931,9 +936,10 @@ fn run_project(
             cases: cases.collect(),
         };
         let removed = removed::judge(run.loaded, &tests, &collected, &is_own, lease)?;
-        told.findings = removed.findings;
-        told.fault = removed.fault;
-        told.note = removed.note;
+        told = Told {
+            reports: told.reports,
+            ..removed
+        };
     }
     Ok(Ran { told, lcov, seen })
 }

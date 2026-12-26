@@ -2,6 +2,7 @@
 
 use super::workflows::{FOLDER, SYNTAX, is_action, linter, started};
 use super::{Run, Tools, text_of};
+use crate::covered::project_path;
 use crate::git;
 use crate::graph::join;
 use crate::report::Location;
@@ -10,7 +11,7 @@ use ast_grep_core::AstGrep;
 use ast_grep_language::SupportLang;
 use serde_json::{Map, Value, json};
 use std::fs;
-use std::path::{Component, Path};
+use std::path::Path;
 
 /// The keys of an action that name a file beside it.
 const FILES: [&str; 7] = [
@@ -42,22 +43,6 @@ const STEPS_AT: usize = 3;
 
 type Linted = Result<(Vec<Location>, Value), String>;
 
-/// A file of the project from a path beside an action, or none when it leads out.
-fn beside(folder: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in Path::new(path).components() {
-        match part {
-            Component::Normal(name) => parts.push(name.to_str()?),
-            Component::ParentDir => {
-                parts.pop()?;
-            }
-            Component::CurDir => {}
-            _ => return None,
-        }
-    }
-    Some(parts.join("/"))
-}
-
 fn write(place: &Path, text: &str) -> Result<(), CheckError> {
     if let Some(above) = place.parent() {
         fs::create_dir_all(above).map_err(io)?;
@@ -65,14 +50,23 @@ fn write(place: &Path, text: &str) -> Result<(), CheckError> {
     fs::write(place, text).map_err(io)
 }
 
+/// The names that the action gives to files beside it.
+fn files_of(action: &Value) -> impl Iterator<Item = &str> {
+    FILES
+        .iter()
+        .filter_map(|key| action.pointer(&format!("/runs/{key}"))?.as_str())
+}
+
+fn steps_of(action: &Value) -> &[Value] {
+    let steps = action.pointer("/runs/steps").and_then(Value::as_array);
+    steps.map(Vec::as_slice).unwrap_or_default()
+}
+
 /// The file `lost` as the action names it.
 pub(super) fn named(path: &str, action: &Value, lost: &str) -> Vec<String> {
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let named = FILES
-        .iter()
-        .filter_map(|key| action.pointer(&format!("/runs/{key}"))?.as_str());
-    named
-        .filter(|name| beside(folder, name).as_deref() == Some(lost))
+    files_of(action)
+        .filter(|name| project_path(folder, name).as_deref() == Some(lost))
         .map(str::to_owned)
         .collect()
 }
@@ -82,10 +76,7 @@ fn copy(root: &Path, place: &Path, path: &str, text: &str) -> Result<(), CheckEr
     write(&place.join(path), text)?;
     let action: Value = yaml_serde::from_str(text).unwrap_or_default();
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let named = FILES
-        .iter()
-        .filter_map(|key| action.pointer(&format!("/runs/{key}"))?.as_str());
-    for file in named.filter_map(|name| beside(folder, name)) {
+    for file in files_of(&action).filter_map(|name| project_path(folder, name)) {
         if git::is_project_file(root, &file) && !git::is_ignored(root, Path::new(&file))? {
             write(&place.join(file), "")?;
         }
@@ -142,8 +133,7 @@ fn workflow(path: &str, action: &Value) -> String {
     let mut text = format!(
         "{{\"on\": {head}, \"jobs\": {{\"start\": {{\"runs-on\": \"ubuntu-latest\", \"steps\": [\n{start}\n]}}, \"steps\": {job}, \"steps\": ["
     );
-    let steps = action.pointer("/runs/steps").and_then(Value::as_array);
-    let steps = steps.map(Vec::as_slice).unwrap_or_default();
+    let steps = steps_of(action);
     for (number, step) in steps.iter().enumerate() {
         text += if number == 0 { "\n" } else { ",\n" };
         text += &with_plain_shell(step).to_string();
@@ -194,13 +184,9 @@ fn lines(text: &str) -> (u32, Vec<u32>) {
 
 /// GitHub starts no action with such a step, and actionlint says nothing of it.
 fn without_shell(action: &Value) -> Vec<usize> {
-    let steps = action.pointer("/runs/steps").and_then(Value::as_array);
-    let steps = steps
-        .map(Vec::as_slice)
-        .unwrap_or_default()
+    steps_of(action)
         .iter()
-        .enumerate();
-    steps
+        .enumerate()
         .filter(|(_, step)| step.get("run").is_some() && step.get("shell").is_none())
         .map(|(number, _)| number)
         .collect()
@@ -208,12 +194,13 @@ fn without_shell(action: &Value) -> Vec<usize> {
 
 /// The keys of each step that GitHub refuses in an action.
 fn unknown_keys(action: &Value) -> Vec<(usize, String)> {
-    let steps = action.pointer("/runs/steps").and_then(Value::as_array);
-    let steps = steps.map(Vec::as_slice).unwrap_or_default();
-    let keys = steps.iter().enumerate().flat_map(|(number, step)| {
-        let keys = step.as_object().into_iter().flat_map(Map::keys);
-        keys.map(move |key| (number, key.clone()))
-    });
+    let keys = steps_of(action)
+        .iter()
+        .enumerate()
+        .flat_map(|(number, step)| {
+            let keys = step.as_object().into_iter().flat_map(Map::keys);
+            keys.map(move |key| (number, key.clone()))
+        });
     keys.filter(|(_, key)| !STEP.contains(&key.as_str()))
         .collect()
 }
@@ -263,36 +250,26 @@ pub(super) fn lint(
         let file = join(FOLDER, &format!("{number}.yaml"));
         write(&place.join(&file), &workflow(path, &action))?;
         let at = lines(&text);
-        silent.extend(without_shell(&action).into_iter().map(|step| Location {
+        let finding = |line, rule: &str, message| Location {
             file: (*path).clone(),
-            line: Some(at.1.get(step).copied().unwrap_or(at.0)),
-            rule: Some(SYNTAX.to_owned()),
-            message: Some(
-                "a step of an action with run needs its own shell, such as shell: bash".to_owned(),
-            ),
+            line: Some(line),
+            rule: Some(rule.to_owned()),
+            message: Some(message),
+        };
+        let at_step = |step: usize| at.1.get(step).copied().unwrap_or(at.0);
+        silent.extend(without_shell(&action).into_iter().map(|step| {
+            let message = "a step of an action with run needs its own shell, such as shell: bash";
+            finding(at_step(step), SYNTAX, message.to_owned())
         }));
-        silent.extend(
-            unknown_keys(&action)
-                .into_iter()
-                .map(|(step, key)| Location {
-                    file: (*path).clone(),
-                    line: Some(at.1.get(step).copied().unwrap_or(at.0)),
-                    rule: Some(SYNTAX.to_owned()),
-                    message: Some(format!("a step of an action cannot have {key}")),
-                }),
-        );
-        silent.extend(
-            of_workflows(&text)
-                .into_iter()
-                .map(|(line, name)| Location {
-                    file: (*path).clone(),
-                    line: Some(line),
-                    rule: Some("expression".to_owned()),
-                    message: Some(format!(
-                        "an action has no {name}. Take the value as an input of the action"
-                    )),
-                }),
-        );
+        silent.extend(unknown_keys(&action).into_iter().map(|(step, key)| {
+            let message = format!("a step of an action cannot have {key}");
+            finding(at_step(step), SYNTAX, message)
+        }));
+        silent.extend(of_workflows(&text).into_iter().map(|(line, name)| {
+            let message =
+                format!("an action has no {name}. Take the value as an input of the action");
+            finding(line, "expression", message)
+        }));
         own.push((file, *path, at));
     }
     if own.is_empty() {

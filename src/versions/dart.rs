@@ -1,13 +1,14 @@
 //! The hosted packages of `pubspec.lock`, and what their registry says about one.
 use super::rule::{Known, order};
 use super::tree::{Found, From, Held, Kind, Tree};
-use super::unread::named;
+use super::unread::NAMED;
 use crate::analyzer::CONFIG;
 use crate::packages::unix_seconds;
-use crate::plain::Object;
+use crate::plain::{Object, first_of};
+use crate::stack::find::split;
 use crate::tools::named_roots;
 use crate::version_only::number::Version;
-use crate::version_only::{above, is_member, joined, split, yaml};
+use crate::version_only::{above, is_member, joined, yaml};
 use crate::work::has_modules_folder;
 use serde::Deserialize;
 use serde_json::Value;
@@ -41,7 +42,10 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
     };
     let open: Vec<&str> = of_name(MANIFEST).filter(|file| !has_lock(file)).collect();
     if !open.is_empty() {
-        found.leave(format!("{}: no {LOCK} holds its packages", named(&open)));
+        found.leave(format!(
+            "{}: no {LOCK} holds its packages",
+            first_of(&open, NAMED)
+        ));
     }
     for lock in of_name(LOCK) {
         if let Err(why) = locked(tree, lock, found) {

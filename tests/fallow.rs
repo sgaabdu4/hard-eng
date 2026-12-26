@@ -1,10 +1,10 @@
 //! Runs the pinned Fallow on copies of the workspace fixture with one planted fault for each case.
+#[path = "fallow_tool/tool.rs"]
 mod fallow_tool;
 mod support;
 
-use fallow_tool::{named, tool};
+use fallow_tool::tool;
 use hard_eng::fallow::{Answers, VERSION, read, run};
-use hard_eng::report::Outcome;
 use hard_eng::work::TempFolder;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -62,21 +62,18 @@ impl Project {
         })
     }
 
-    fn outcome(&self) -> Result<Outcome, Box<dyn Error>> {
+    fn named(&self) -> Result<Named, Box<dyn Error>> {
         let root = self.folder.path();
         let mut all = BTreeSet::new();
         sources(root, root, &mut all)?;
-        Ok(run(
+        let found = run(
             &tool("fallow")?,
             root,
             &all,
             &self.generated,
             |mut command| command.output(),
-        )?)
-    }
-
-    fn named(&self) -> Result<Named, Box<dyn Error>> {
-        named(self.outcome()?)
+        )?;
+        Ok(found?.into_iter().collect())
     }
 }
 
@@ -95,7 +92,7 @@ fn long(name: &str) -> String {
 
 #[test]
 fn a_clean_workspace_passes_with_no_test_run() -> Fine {
-    assert_eq!(Project::new(&[])?.outcome()?, Outcome::Pass);
+    assert_eq!(Project::new(&[])?.named()?, []);
     Ok(())
 }
 
@@ -255,7 +252,7 @@ fn no_file_of_the_project_hides_a_finding_in_silence() -> Fine {
         );
     }
     let harmless = Project::new(&[(".ignore", "*.log\n")])?;
-    assert_eq!(harmless.outcome()?, Outcome::Pass);
+    assert_eq!(harmless.named()?, []);
     Ok(())
 }
 
@@ -335,7 +332,7 @@ fn a_project_with_nothing_to_install_needs_no_packages_folder() -> Fine {
     let root = folder.path();
     let files = BTreeSet::from(["index.js".to_owned()]);
     write(root, "index.js", "console.log(1);\n")?;
-    let judge = |manifest: &str| -> Result<Outcome, Box<dyn Error>> {
+    let judge = |manifest: &str| -> Result<_, Box<dyn Error>> {
         write(root, "package.json", manifest)?;
         let start = |mut command: Command| command.output();
         Ok(run(
@@ -347,9 +344,9 @@ fn a_project_with_nothing_to_install_needs_no_packages_folder() -> Fine {
         )?)
     };
     let alone = r#"{ "name": "alone", "main": "index.js", "devDependencies": {} }"#;
-    assert_eq!(judge(alone)?, Outcome::Pass);
+    assert_eq!(judge(alone)?, Ok(BTreeSet::new()));
     let lacks = r#"{ "name": "alone", "main": "index.js", "devDependencies": { "zod": "4.0.0" } }"#;
-    assert!(matches!(judge(lacks)?, Outcome::Invalid(_)));
+    assert!(judge(lacks)?.is_err());
     Ok(())
 }
 
@@ -368,13 +365,8 @@ fn a_class_member_is_unused_only_when_no_file_reads_its_name() -> Fine {
         write(root, "empty.js", &empty)?;
         let files = ["index.js", "box.js", "empty.js"].map(str::to_owned).into();
         let start = |mut command: Command| command.output();
-        named(run(
-            &tool("fallow")?,
-            root,
-            &files,
-            &BTreeSet::new(),
-            start,
-        )?)
+        let found = run(&tool("fallow")?, root, &files, &BTreeSet::new(), start)?;
+        Ok(found?.into_iter().collect())
     };
     let member = |line| place("box.js", Some(line), "fallow/unused-class-member");
     assert_eq!(judge("box.drop();\n  box?.dropAll();")?, []);
@@ -420,14 +412,15 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
         )
     };
     assert_eq!(
-        named(judge(Some(0), |_, _, _| ()))?,
-        [place("a.ts", Some(3), "fallow/unused-export")]
+        judge(Some(0), |_, _, _| ()),
+        Ok(BTreeSet::from([place(
+            "a.ts",
+            Some(3),
+            "fallow/unused-export"
+        )]))
     );
     for code in [None, Some(1), Some(2), Some(101)] {
-        assert!(
-            matches!(judge(code, |_, _, _| ()), Outcome::Invalid(_)),
-            "{code:?}"
-        );
+        assert!(judge(code, |_, _, _| ()).is_err(), "{code:?}");
     }
     let changes: [Change; 17] = [
         |_, _, facts| facts["kind"] = json!("health"),
@@ -455,10 +448,7 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
     ];
     for (number, change) in changes.into_iter().enumerate() {
         let outcome = judge(Some(0), change);
-        assert!(
-            matches!(outcome, Outcome::Invalid(_)),
-            "{number}: {outcome:?}"
-        );
+        assert!(outcome.is_err(), "{number}: {outcome:?}");
     }
     Ok(())
 }

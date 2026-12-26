@@ -1,5 +1,6 @@
 use super::join;
 use crate::covered::project_path;
+use crate::graph::folder_of;
 use crate::{git, tsc};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -36,10 +37,6 @@ struct Given {
 struct Aliases {
     entries: HashMap<String, Vec<Entry>>,
     lengths: BTreeSet<usize>,
-}
-
-fn folder_of(file: &str) -> &str {
-    file.rsplit_once('/').map_or("", |(folder, _)| folder)
 }
 
 /// The nearest package folder that holds the path.
@@ -274,7 +271,7 @@ impl<'a> Settings<'a> {
     /// Only the texts of settings files and of `package.json` are kept, which all end in `.json`.
     fn text(&mut self, file: &str) -> Option<String> {
         let root = self.root;
-        let read = || String::from_utf8(git::read_project_file(root, file)?).ok();
+        let read = || git::project_text(root, file);
         if !file.ends_with(".json") {
             return read();
         }

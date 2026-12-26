@@ -66,7 +66,7 @@ fn sides(name: &str) -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
 
 fn reach(base: &Path, head: &Path) -> Result<Reach, String> {
     let every = BTreeSet::from(PACKAGES.map(|(dir, _)| dir));
-    let picks = [SHARED, LONE].map(|dir| pick(base, head, &[], &[format!("{dir}/index.js")]));
+    let picks = [SHARED, LONE].map(|dir| pick(base, head, &[format!("{dir}/index.js")]));
     if picks.iter().any(|pick| pick.is_all()) {
         return Err(format!(
             "a refusal: {:?}",
@@ -473,7 +473,7 @@ fn a_package_that_one_side_alone_has_keeps_its_links() -> Fine {
             }
             let side = if gone == "base" { &base } else { &head };
             std::fs::remove_file(side.join(SHARED).join("package.json"))?;
-            let result = pick(&base, &head, &[], &[format!("{SHARED}/index.js")]);
+            let result = pick(&base, &head, &[format!("{SHARED}/index.js")]);
             assert!(!result.is_all(), "{route} {gone}: {result:?}");
             let found = result.packages();
             assert!(found.contains(APP), "{route} {gone}: {found:?}");
@@ -618,7 +618,7 @@ fn a_lock_that_does_not_match_a_manifest_is_refused_with_the_file_named() -> Fin
             let mut lock: Value = serde_json::from_str(&lock_of(&json!({})))?;
             lock["workspaces"][dir] = manifest(own, in_lock);
             write(&head, "bun.lock", &lock.to_string())?;
-            let result = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+            let result = pick(&base, &head, &[format!("{LONE}/index.js")]);
             let expected: Vec<_> = refused.iter().map(|()| old(&file)).collect();
             let closure = with_dependencies(&head, &BTreeSet::from([LONE.to_owned()])).err();
             if result.causes() != expected || closure != expected.first().cloned().map(Some) {
@@ -649,7 +649,7 @@ fn a_peer_that_only_the_meta_field_of_a_package_names_is_a_link() -> Fine {
             let own = manifest("app", &meta).to_string();
             write(side, "packages/app/package.json", &own)?;
         }
-        let found = pick(&base, &head, &[], &[format!("{SHARED}/index.js")]);
+        let found = pick(&base, &head, &[format!("{SHARED}/index.js")]);
         assert!(!found.is_all(), "{found:?}");
         assert_eq!(found.packages().contains(APP), expected, "{found:?}");
     }
@@ -672,7 +672,7 @@ fn a_package_folder_that_is_a_link_is_refused_by_name() -> Fine {
         }
         let dirs = [&PACKAGES[..], &[(folder, "z")]].concat();
         write(&head, "bun.lock", &lock_with(&dirs, &json!({})))?;
-        let found = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+        let found = pick(&base, &head, &[format!("{LONE}/index.js")]);
         let expected = Cause::LinkedPackage {
             path: folder.to_owned(),
         };
@@ -685,7 +685,7 @@ fn a_package_folder_that_is_a_link_is_refused_by_name() -> Fine {
         for side in [&base, &head] {
             write(side, "packages/app/package.json", &own)?;
         }
-        let found = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+        let found = pick(&base, &head, &[format!("{LONE}/index.js")]);
         assert!(found.causes().contains(&expected), "{name}: {found:?}");
     }
     Ok(())
@@ -702,7 +702,7 @@ fn an_old_lock_is_refused_beside_a_dependency_that_names_no_package() -> Fine {
         write(side, "packages/app/package.json", &own)?;
     }
     write(&head, "bun.lock", &lock_of(&json!({})))?;
-    let found = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+    let found = pick(&base, &head, &[format!("{LONE}/index.js")]);
     let expected = old("packages/app/package.json");
     assert!(found.causes().contains(&expected), "{found:?}");
     Ok(())
@@ -742,7 +742,7 @@ fn a_lock_with_other_packages_or_names_is_refused_and_one_of_another_form_is_not
             )?;
         }
         write(&head, "bun.lock", &lock_with(&dirs, &json!({})))?;
-        let result = pick(&base, &head, &[], &[format!("{LONE}/index.js")]);
+        let result = pick(&base, &head, &[format!("{LONE}/index.js")]);
         let expected: Vec<_> = expected.into_iter().map(old).collect();
         assert_eq!(result.causes(), expected, "{name}");
     }

@@ -48,7 +48,6 @@ fn expected(names: &[&str]) -> Vec<Expected> {
     names
         .iter()
         .map(|name| Expected {
-            workflow: jobs::WORKFLOW.into(),
             job: (*name).into(),
         })
         .collect()
@@ -1466,7 +1465,7 @@ fn snapshot(repo: &ws::Repo) -> Result<hard_eng::key::Snapshot, hard_eng::key::U
 
 fn settings_fault(repo: &ws::Repo) -> Result<Option<String>, Box<dyn Error>> {
     let found = snapshot(repo).map_err(|cause| cause.0)?;
-    Ok(found.fault().map(|cause| cause.0.clone()))
+    Ok(found.finish(TREE).fault().map(|cause| cause.0.clone()))
 }
 
 fn refusals(part: &str, cases: &[(&str, &str)]) -> Fine {
@@ -1577,7 +1576,7 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
             "packages/shared/src/tag.ts is a link, or lies behind a link, or is not a regular file"
                 .into()
         }
-        Ok(found) => found.fault().ok_or("no refusal")?.0.clone(),
+        Ok(found) => found.finish(TREE).fault().ok_or("no refusal")?.0.clone(),
         Err(cause) => cause.0,
     };
     let expected: Vec<_> = RUN

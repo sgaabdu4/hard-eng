@@ -1,5 +1,5 @@
 //! The program that a lock file of Hard Eng names, by the release in its addresses.
-use super::rule::{Known, LATE, order};
+use super::rule::{DAY, Known, LATE, order};
 use super::store::{self, Stored};
 use super::tell::date;
 use super::tools::Source;
@@ -12,7 +12,6 @@ use crate::work::has_modules_folder;
 use std::path::Path;
 
 const NAME: &str = "hard-eng";
-const DAY: u64 = 86_400;
 
 fn is_lock(file: &str) -> bool {
     let above = file.strip_suffix(LOCK);
@@ -83,7 +82,7 @@ pub(super) fn age(held: &Held, known: &Known) -> Option<String> {
 /// One sentence for the start of a session, when a newer release is out for 7 days. It asks no
 /// host: a release that an old copy names is still newer.
 pub(super) fn start_line(root: &Path) -> Option<String> {
-    let text = String::from_utf8(git::read_project_file(root, LOCK)?).ok()?;
+    let text = git::project_text(root, LOCK)?;
     let (_, version) = pin::release(&pin::builds(&text).ok()?).ok()?;
     let Stored::Copy(copy) = store::read(&store::file(root).ok()?) else {
         return None;

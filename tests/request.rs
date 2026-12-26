@@ -227,16 +227,6 @@ fn a_long_sentence_or_paragraph_is_named_and_other_forms_are_not_measured() -> T
 }
 
 #[test]
-fn the_measure_takes_the_limits_of_its_caller() {
-    let limits = |words, sentences| hard_eng::request::Limits { words, sentences };
-    let text = "One two three four. Five.\n\n- one two three four five six\n";
-    assert_eq!(hard_eng::request::measure(text, limits(4, 2)), []);
-    let faults = hard_eng::request::measure(text, limits(3, 1));
-    let lines: Vec<usize> = faults.iter().map(|fault| fault.line).collect();
-    assert_eq!(lines, [1, 1], "{faults:?}");
-}
-
-#[test]
 fn a_body_has_a_size_and_a_line_limit() -> Tested {
     let root = project("request-size", "x", &[])?;
     let line = "x".repeat(600);

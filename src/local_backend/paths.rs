@@ -1,4 +1,5 @@
 //! The paths that a command names: the root of the repository, the folder of a script and the rest.
+use crate::covered::project_path;
 use fancy_regex::Regex;
 use std::borrow::Cow;
 
@@ -71,18 +72,8 @@ pub(super) fn join(folder: &str, to: &str) -> Option<String> {
         .strip_prefix(ROOT)
         .filter(|rest| rest.is_empty() || rest.starts_with('/'));
     let (folder, to) = rooted.map_or((folder, to), |rest| ("", rest.trim_start_matches('/')));
-    if to.starts_with(['/', '~']) || is_built_at_run_time(to) {
+    if to.starts_with('~') || is_built_at_run_time(to) {
         return None;
     }
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in to.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
+    project_path(folder, to)
 }

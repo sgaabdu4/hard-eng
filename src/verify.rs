@@ -10,7 +10,7 @@ use crate::key::{self, Named, Unnamed};
 use crate::languages;
 use crate::origin;
 use crate::owed::Why;
-use crate::record::{Evidence, Writer, decimal};
+use crate::record::{Writer, decimal};
 use crate::reformatted::Reformatted;
 use crate::report::{self, Location, Outcome};
 use crate::screen_job::{self, Look};
@@ -19,7 +19,6 @@ use crate::stored_proof;
 use crate::test_rules;
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
-    write_record_with,
 };
 pub use crate::work::{CheckError, Summary};
 use crate::written::{self, Moved};
@@ -53,11 +52,12 @@ pub(crate) const BUN_FLAGS: [&str; 6] = [
     "--parallel-delay=0",
 ];
 
-struct Start {
-    folder: String,
+/// One start of the tests: its folder, its `JUnit` report and its LCOV report.
+pub(crate) struct Start {
+    pub(crate) folder: String,
     code: Option<i32>,
-    junit: PathBuf,
-    lcov: PathBuf,
+    pub(crate) junit: PathBuf,
+    pub(crate) lcov: PathBuf,
     expected: BTreeSet<String>,
 }
 
@@ -185,7 +185,11 @@ impl Scope {
     }
 
     pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Option<String> {
-        crate::unjudged::played(&self.played, changes)
+        crate::unjudged::left(
+            "Playwright runs these files and no job starts it",
+            &self.played,
+            changes,
+        )
     }
 }
 
@@ -537,22 +541,10 @@ fn only_screens(
         &loaded.asked_base,
         jobs::screens_job(true).into_iter().collect(),
     );
-    let store = match &options.tools.store {
-        Some(dir) if !origin::in_ci(writer, ci) => Some(Store::new(work::absolute(dir)?)),
-        _ => None,
-    };
+    let store = work::open_store(options.tools.store.as_deref(), origin::in_ci(writer, ci))?;
     let tree = TreeHasher::new(&loaded.root).hash()?;
-    let dir = work::absolute(&options.records)?.join(&tree);
-    fs::create_dir_all(&dir).map_err(io)?;
-    let dir = fs::canonicalize(dir).map_err(io)?;
-    let stamp = Stamp {
-        writer,
-        dir: &dir,
-        tree: &tree,
-        base: &loaded.asked_base,
-        changes: &loaded.changes,
-        counts: true,
-    };
+    let dir = work::record_folder(&options.records, &tree)?;
+    let stamp = Stamp::of(writer, &dir, &tree, loaded);
     let look = Look::new(loaded, &tree, store);
     let ran = look
         .due()
@@ -587,28 +579,14 @@ fn no_package(
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
     ledger.plan(&loaded.asked_base, jobs::expected(loaded)?);
-    let store = match &options.tools.store {
-        Some(dir) if !origin::in_ci(writer, ci) => Some(Store::new(work::absolute(dir)?)),
-        _ => None,
-    };
-    if !loaded.changes.is_empty() {
-        loaded.dart.outside(&loaded.root, store.as_ref());
-    }
+    let store = work::open_store(options.tools.store.as_deref(), origin::in_ci(writer, ci))?;
+    loaded.dart.outside(&loaded.root, store.as_ref());
     let dart_store = store.as_ref().filter(|_| loaded.dart.has_tests());
     let hasher = TreeHasher::new(&loaded.root);
     let tree = hasher.hash()?;
     let records = work::absolute(&options.records)?;
-    let dir = records.join(&tree);
-    fs::create_dir_all(&dir).map_err(io)?;
-    let dir = fs::canonicalize(dir).map_err(io)?;
-    let stamp = Stamp {
-        writer,
-        dir: &dir,
-        tree: &tree,
-        base: &loaded.asked_base,
-        changes: &loaded.changes,
-        counts: true,
-    };
+    let dir = work::record_folder(&records, &tree)?;
+    let stamp = Stamp::of(writer, &dir, &tree, loaded);
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
         return Ok(moved_by_tests(options, ledger));
@@ -634,7 +612,7 @@ fn no_package(
         ..stamp
     };
     for job in &others {
-        ledger.ran(job, write_record(&stamp, job)?);
+        ledger.ran(job, write_record(&stamp, job, false)?);
     }
     let dart = Dart {
         options,
@@ -777,15 +755,7 @@ impl Dart<'_> {
                 Err(_) => None,
             }
             .unwrap_or_else(|| identity(&loaded.root, job.name, &[], &[]));
-            let record = if is_hit {
-                let evidence = Evidence::StoreHit {
-                    path: crate::git::shown(&job.evidence),
-                    key: job.inputs.clone(),
-                };
-                write_record_with(stamp, &job, evidence)?
-            } else {
-                write_record(stamp, &job)?
-            };
+            let record = write_record(stamp, &job, is_hit)?;
             ledger.ran(&job, record);
             done.push(job);
         }
@@ -896,9 +866,7 @@ fn verify_changed(
     let (started, tree, mut reuse) = opened(options, in_ci, loaded, narrowed, &records, &hasher)?;
     let naming = Naming::of(options, loaded, &started, &records);
     let plans = naming.plans;
-    let dir = records.join(&tree);
-    fs::create_dir_all(&dir).map_err(io)?;
-    let dir = fs::canonicalize(dir).map_err(io)?;
+    let dir = work::record_folder(&records, &tree)?;
     let (ran, tested) = if plans.is_empty() {
         (None, test_job(loaded, &dir, &scope, None, reuse.key())?)
     } else {
@@ -988,19 +956,12 @@ fn verify_changed(
         && !coverage_hit
         && !covered.skipped
         && matches!(covered.outcome, Outcome::Pass);
-    let stamp = Stamp {
-        writer: &writer,
-        dir: &dir,
-        tree: &tree,
-        base: &loaded.asked_base,
-        changes: &loaded.changes,
-        counts: true,
-    };
+    let stamp = Stamp::of(&writer, &dir, &tree, loaded);
     let refusal = match &reuse.disk {
         Ok(read) => {
             crate::check::prior(ledger, loaded, &stamp, read, &options.tools.bun, &lintable)
                 .err()
-                .or_else(|| read.1.fault().cloned())
+                .or_else(|| read.1.clone().err())
                 .or(coverage_refusal)
         }
         Err(cause) => Some(cause.clone()),
@@ -1066,19 +1027,11 @@ fn verify_changed(
         None => {}
     }
     for (job, hit) in &finished {
-        let record = if *hit {
-            let evidence = Evidence::StoreHit {
-                path: crate::git::shown(&job.evidence),
-                key: job.inputs.clone(),
-            };
-            write_record_with(&stamp, job, evidence)?
-        } else {
-            write_record(&stamp, job)?
-        };
+        let record = write_record(&stamp, job, *hit)?;
         ledger.ran(job, record);
     }
     for job in &others {
-        ledger.ran(job, write_record(&stamp, job)?);
+        ledger.ran(job, write_record(&stamp, job, false)?);
     }
     let dart = Dart {
         options,
@@ -1389,7 +1342,7 @@ fn keys_of_reports(
 }
 
 struct Reuse {
-    disk: Result<(key::Disk, key::Judged), Unnamed>,
+    disk: Result<(key::Disk, Result<(), Unnamed>), Unnamed>,
     store: Option<Store>,
     ci: bool,
     named: Option<Result<Named, Unnamed>>,
@@ -1411,10 +1364,7 @@ impl Reuse {
         naming: &Naming<'_>,
         hasher: &TreeHasher,
     ) -> Result<(String, Reuse), CheckError> {
-        let store = match &options.tools.store {
-            Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
-            _ => None,
-        };
+        let store = work::open_store(options.tools.store.as_deref(), ci)?;
         naming
             .loaded
             .dart
@@ -1508,7 +1458,7 @@ impl Reuse {
                 ));
             }
         }
-        let (mut job, required, changed) = covered::job_and_lines(loaded, bun, dir, source)?;
+        let (mut job, required, changed) = covered::job(loaded, bun, dir, source)?;
         if let Some(key) = key {
             job.inputs = key.to_owned();
         }
@@ -1517,7 +1467,7 @@ impl Reuse {
 
     fn is_refused(&self) -> bool {
         match &self.disk {
-            Ok((_, judged)) => judged.fault().is_some(),
+            Ok((_, judged)) => judged.is_err(),
             Err(_) => true,
         }
     }
@@ -1531,21 +1481,12 @@ impl Reuse {
         changed: Option<&[covered::Changed]>,
         bun: &work::Tool,
     ) -> Result<test_rules::Answer, CheckError> {
-        let starts: Vec<test_rules::Start> = ran
-            .starts
-            .iter()
-            .map(|start| test_rules::Start {
-                folder: start.folder.clone(),
-                junit: start.junit.clone(),
-                lcov: start.lcov.clone(),
-            })
-            .collect();
         test_rules::run(&test_rules::Inputs {
             loaded,
             dir,
             tests: &scope.tests,
             is_part: scope.is_part,
-            starts: &starts,
+            starts: &ran.starts,
             test_key: self.key(),
             store: self.store.as_ref(),
             is_stored: self.hit,
@@ -1997,52 +1938,28 @@ fn test_job(
         fs::write(&evidence, text).map_err(io)?;
         return Ok(Job {
             name: jobs::TEST,
-            outcome: with_places(Outcome::Pass, missing),
+            outcome: Outcome::of(missing),
             skipped: false,
             evidence,
             inputs,
         });
     };
-    let mut outcome = Outcome::Pass;
-    let mut invalid = Vec::new();
-    for start in &ran.starts {
+    let outcome = crate::dart_jobs::merged(ran.starts.iter().map(|start| {
         let format = report::Format::Junit {
             folder: start.folder.clone(),
             needed: start.expected.clone(),
         };
-        let part = report::read(&format, start.code, &start.junit);
-        if let Outcome::Invalid(why) = &part {
-            invalid.push(format!("{why} (start in {})", graph::shown(&start.folder)));
-            continue;
-        }
-        outcome = match (outcome, part) {
-            (Outcome::Pass, other) | (other, Outcome::Pass) => other,
-            (
-                Outcome::Findings {
-                    count,
-                    mut locations,
-                },
-                Outcome::Findings {
-                    count: more,
-                    locations: extra,
-                },
-            ) => {
-                locations.extend(extra);
-                Outcome::Findings {
-                    count: count + more,
-                    locations,
-                }
+        match report::read(&format, start.code, &start.junit) {
+            Outcome::Invalid(why) => {
+                Outcome::Invalid(format!("{why} (start in {})", graph::shown(&start.folder)))
             }
-            (first, _) => first,
-        };
-    }
-    if !invalid.is_empty() {
-        outcome = Outcome::Invalid(invalid.join("; "));
-    }
+            other => other,
+        }
+    }));
     let evidence = evidence_of(dir, ran)?;
     Ok(Job {
         name: jobs::TEST,
-        outcome: with_places(outcome, scope.missing()),
+        outcome: crate::dart_jobs::merged([outcome, Outcome::of(scope.missing())].into_iter()),
         skipped: false,
         evidence,
         inputs,
@@ -2062,25 +1979,4 @@ fn evidence_of(dir: &Path, ran: &Ran) -> Result<PathBuf, CheckError> {
     }
     fs::write(&path, text).map_err(io)?;
     Ok(path)
-}
-
-fn with_places(outcome: Outcome, places: Vec<Location>) -> Outcome {
-    match outcome {
-        Outcome::Pass if !places.is_empty() => Outcome::Findings {
-            count: places.len(),
-            locations: places,
-        },
-        Outcome::Findings {
-            count,
-            mut locations,
-        } => {
-            let added = places.len();
-            locations.extend(places);
-            Outcome::Findings {
-                count: count + added,
-                locations,
-            }
-        }
-        other => other,
-    }
 }

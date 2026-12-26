@@ -1,11 +1,12 @@
 //! `hard-eng live`: the trial and the backup that a script has before it runs with production values.
 
+use crate::approval::now;
+use crate::blocked_write::shelf;
 use crate::cli;
 use crate::git;
 use crate::guard::{Script, writes_rows};
-use crate::service_record::now;
 use crate::store::Store;
-use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::tools::sha256_hex;
 use crate::work::{CheckError, io};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -81,12 +82,7 @@ impl Item {
     }
 
     fn place(&self) -> Result<PathBuf, CheckError> {
-        let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
-        let common = git::common_dir(&self.top)?;
-        Ok(data
-            .join(COMMAND)
-            .join(sha256_hex(common.as_os_str().as_encoded_bytes()))
-            .join(format!("{}.json", sha256_hex(self.name.as_bytes()))))
+        shelf::place(&self.top, COMMAND, &self.name).map_err(CheckError)
     }
 
     fn read(&self) -> Option<Record> {

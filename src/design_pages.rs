@@ -1,6 +1,7 @@
 //! A page of a Next, SvelteKit or Astro app uses a template of the library, itself or through its layout.
 
-use crate::design_imports::{ALL, Module, Target, Tree, folders_of, join};
+use crate::covered::walked;
+use crate::design_imports::{ALL, Module, Target, Tree, folders_of};
 use crate::design_parts::{self as parts, ending};
 use crate::verify::is_test_file;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,7 +32,7 @@ fn app_of<'p>(tree: &Tree<'_>, path: &'p str) -> Option<(App, &'p str)> {
                 .packages
                 .get(folder)
                 .is_some_and(|package| package.needs.contains_key(*dependency));
-            let start = join(folder, config)?;
+            let start = walked(folder, config)?;
             let configured = tree
                 .files
                 .range(start.clone()..)
@@ -45,7 +46,7 @@ fn app_of<'p>(tree: &Tree<'_>, path: &'p str) -> Option<(App, &'p str)> {
 /// The endings that the settings of a Next app give to its pages. `None`: they cannot be told.
 pub(crate) fn page_endings(tree: &Tree<'_>, folder: &str) -> Option<Vec<String>> {
     let usual = || Some(PAGE_ENDINGS.map(str::to_owned).to_vec());
-    let Some(start) = join(folder, "next.config.") else {
+    let Some(start) = walked(folder, "next.config.") else {
         return usual();
     };
     let settings = tree.files.range(start.clone()..);
@@ -225,7 +226,7 @@ fn layouts(tree: &Tree<'_>, app: App, page: &str) -> Vec<String> {
                 let is_app = page.split('/').any(|part| part == "app");
                 names
                     .filter(|name| is_app != name.starts_with("_app"))
-                    .filter_map(|name| has(join(folder, &name)?))
+                    .filter_map(|name| has(walked(folder, &name)?))
                     .collect::<Vec<_>>()
             })
             .collect(),

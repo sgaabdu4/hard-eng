@@ -400,7 +400,7 @@ fn copies(
         .arg(&place);
     let output = tools.output(COPIES, command)?;
     if !output.status.success() {
-        let said = crate::check::escaped_output(&output.stderr);
+        let said = crate::git::escaped(&output.stderr);
         return Ok(Err(format!(
             "{COPIES} ended with {}: {}",
             output.status,
@@ -495,10 +495,7 @@ fn is_own(root: &Path, file: &str, module: &str) -> bool {
     above.into_iter().any(|folder| {
         [folder.to_owned(), join(folder, "src")]
             .iter()
-            .any(|folder| {
-                let place = root.join(folder).join(first);
-                place.is_dir() || place.with_extension("py").is_file()
-            })
+            .any(|folder| python::has_module(root, folder, first))
     })
 }
 

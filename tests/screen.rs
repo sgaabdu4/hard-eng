@@ -131,7 +131,6 @@ fn causes(
 ) -> Result<Vec<Cause>, Vec<Refused>> {
     let judged = judged(&with_common(head, base, edited))?;
     let causes: Vec<Cause> = judged.new_findings().iter().map(|new| new.cause).collect();
-    assert_eq!(judged.blocks(), !causes.is_empty());
     Ok(causes)
 }
 
@@ -150,7 +149,7 @@ fn a_question_that_only_a_signed_in_person_gets_answered_blocks_only_where_the_b
     };
     let head = [capture("/a", &[(SCRIPT, question)])];
     let told = judged(&with_common(&head, &[], &[]))?;
-    assert!(!told.blocks());
+    assert!(told.new_findings().is_empty());
     assert_eq!(told.told().len(), 1);
     let new = causes(&head, &[capture("/a", &[])], &[])?;
     assert_eq!(new, vec![Cause::CleanAtBase]);
@@ -176,7 +175,7 @@ fn a_finding_that_the_base_capture_records_is_old() -> Result<(), Vec<Refused>> 
         };
         let same = capture("/", &[(part, fault)]);
         let judged = judged(&with_common(from_ref(&same), from_ref(&same), &[part]))?;
-        assert!(!judged.blocks());
+        assert!(judged.new_findings().is_empty());
         assert_eq!(judged.old_findings().len(), 1);
     }
     Ok(())

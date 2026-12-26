@@ -80,9 +80,9 @@ fn judged(vars: &Vars, file: &Option<Vec<u8>>, branch: &str, base: &str) -> Want
     let read = |path: &Path| file.clone().filter(|_| path == Path::new(EVENT_FILE));
     match event(&get, &read, branch, base) {
         Ok(Event::Push(push)) => Want::Push(
-            named(push.after()),
-            push.before().map(named),
-            named(push.run_id()),
+            named(&push.after),
+            push.before.as_deref().map(named),
+            named(&push.run_id),
         ),
         Ok(Event::Other(word)) => Want::Other(word),
         Err(faults) => Want::Faults(faults),
@@ -3108,7 +3108,7 @@ fn the_index_has_one_true_row_for_each_host_call_and_each_outcome() -> Result<()
             format!(
                 "/repos/owner/name/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
             ),
-            |host| host.runs(REPO, HEAD).is_ok(),
+            |host| host.runs(REPO, HEAD, "pull_request").is_ok(),
         ),
         (
             "jobs",
@@ -4023,7 +4023,7 @@ fn a_list_reply_tells_an_unread_link_header_apart_from_a_named_next_page()
         })?;
         let host = Host::new(fake.address(), true, TOKEN.into());
         for (list, error) in [
-            ("runs", host.runs(REPO, HEAD).err()),
+            ("runs", host.runs(REPO, HEAD, "pull_request").err()),
             ("jobs", host.jobs(REPO, 1, 1).err()),
             ("artifacts", host.artifacts(REPO, 1).err()),
         ] {
@@ -4058,7 +4058,7 @@ fn a_list_that_states_more_items_than_it_gives_names_both_counts_and_both_next_s
                 format!(
                     "/repos/{REPO}/actions/runs?head_sha={HEAD}&event=pull_request&per_page=100"
                 ),
-                host.runs(REPO, HEAD).err(),
+                host.runs(REPO, HEAD, "pull_request").err(),
             ),
             (
                 format!("/repos/{REPO}/actions/runs/1/attempts/1/jobs?per_page=100"),
@@ -4131,7 +4131,7 @@ const UNREAD_LINKS: [&str; 42] = [
 fn a_host_that_keeps_nothing_writes_nothing() -> Result<(), Box<dyn Error>> {
     let fake = serve(|_, _| Reply::json(&json!({"total_count": 0, "workflow_runs": []})))?;
     let host = Host::new(fake.address(), true, "token".into());
-    assert_eq!(host.runs(REPO, HEAD)?, Vec::new());
+    assert_eq!(host.runs(REPO, HEAD, "pull_request")?, Vec::new());
     assert_eq!(host.kept(), None);
     Ok(())
 }
@@ -5970,10 +5970,6 @@ fn one_gap_one_run_or_one_refusal_takes_its_part_and_a_gap_without_a_job_takes_b
         job: job.to_owned(),
         why: Reason::NoRecord,
     };
-    let refused = |job: &str| Verdict::Refused {
-        job: job.to_owned(),
-        reason: Reason::NoRecord,
-    };
     let rows = [
         ("whole", both(), vec![], (true, true)),
         ("a gap of a head", both(), vec![gap(None)], (false, false)),
@@ -5994,12 +5990,6 @@ fn one_gap_one_run_or_one_refusal_takes_its_part_and_a_gap_without_a_job_takes_b
             vec![covered("js-lint"), run("js-test")],
             vec![],
             (true, false),
-        ),
-        (
-            "one is refused",
-            vec![refused("js-lint"), covered("js-test")],
-            vec![],
-            (false, true),
         ),
         (
             "one has no verdict",

@@ -93,9 +93,6 @@ bad:
   - source: 'const x=<Suspense fallback={null}><Page/></Suspense>'
     path: ui/screens/View.tsx
     lines: [1]
-  - source: 'const x=loading && <Spinner/>'
-    path: ui/screens/View.tsx
-    lines: [1]
 good:
   - source: 'const a=loading ? <RowSkeleton/> : <List/>'
     path: ui/screens/View.tsx

@@ -155,6 +155,10 @@ pub(super) fn words(name: &str) -> Vec<String> {
     all
 }
 
+pub(super) fn below(key: &[String], name: &str) -> Key {
+    key.iter().cloned().chain([name.to_owned()]).collect()
+}
+
 pub(super) fn last_words(key: &[String]) -> Vec<String> {
     key.last().map(|name| words(name)).unwrap_or_default()
 }

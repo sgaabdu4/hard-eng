@@ -598,7 +598,7 @@ struct PageData {
     is_blank: bool,
     is_canvas: bool,
     look: String,
-    parts: BTreeMap<String, PartData>,
+    parts: BTreeMap<String, Part>,
     shared: BTreeSet<Shared>,
     places: Vec<Option<PlaceData>>,
     overflow: Vec<OverflowData>,
@@ -620,35 +620,6 @@ struct RefusedData {
     kind: String,
     /// `inline` for the text of the page itself.
     address: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PartData {
-    print: PrintData,
-    elements: BTreeSet<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum PrintData {
-    Digest(String),
-    Hidden,
-    OwnContent,
-}
-
-impl From<PartData> for Part {
-    fn from(told: PartData) -> Self {
-        let print = match told.print {
-            PrintData::Digest(digest) => Print::Digest(digest),
-            PrintData::Hidden => Print::Hidden,
-            PrintData::OwnContent => Print::OwnContent,
-        };
-        Self {
-            print,
-            elements: told.elements,
-        }
-    }
 }
 
 #[derive(Deserialize)]
@@ -732,7 +703,7 @@ impl Found {
 /// What the open page shows after a resize to another width.
 pub struct Resized {
     width: u32,
-    parts: BTreeMap<String, PartData>,
+    parts: BTreeMap<String, Part>,
     found: Vec<Found>,
 }
 
@@ -834,12 +805,12 @@ struct RequestsData {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct RequestData {
+pub(crate) struct RequestData {
     method: String,
-    url: String,
-    resource_type: String,
+    pub(crate) url: String,
+    pub(crate) resource_type: String,
     mime_type: Option<String>,
-    status: Option<u16>,
+    pub(crate) status: Option<u16>,
     error: Option<String>,
     headers: Option<Value>,
 }
@@ -899,7 +870,8 @@ pub struct Asked<'a> {
     pub is_signed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Capture {
     pub facts: CaptureFacts,
     /// The digest of all that the page shows, its own content included.
@@ -972,11 +944,7 @@ pub fn capture(
     if !is_digest(&look) {
         unread.insert(Unread::AnswerForm);
     }
-    let mut measured: BTreeMap<String, Part> = page
-        .parts
-        .into_iter()
-        .map(|(name, part)| (name, part.into()))
-        .collect();
+    let mut measured = page.parts;
     let mut findings = Vec::new();
     let shown = told.into_iter().filter(|(_, address)| is_request(address));
     let mut ways: BTreeMap<String, String> = shown
@@ -1136,6 +1104,10 @@ fn error(text: &str, origin: &str) -> Fault {
     Fault::ConsoleError {
         digest: sha256_hex(steady(text, origin).as_bytes()),
     }
+}
+
+pub(crate) fn sent(answer: &str) -> Result<Vec<RequestData>, Unread> {
+    Ok(data::<RequestsData>(answer)?.requests)
 }
 
 /// True when the page asked for data with a script, so it has a time before the data.

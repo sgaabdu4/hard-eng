@@ -146,7 +146,7 @@ fn not_written(
     let written = written_by_install(top, root, commits)?;
     edits.retain(|edit| {
         let name = edit.path.strip_prefix(&folder);
-        let is_own = |name: &str| name == old::FILE || install::is_of_pin(name);
+        let is_own = |name: &str| name == old::FILE || install::pin::FILES.contains(&name);
         !written.contains(&edit.path) && !name.is_some_and(is_own)
     });
     Ok(edits)

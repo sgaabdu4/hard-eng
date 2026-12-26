@@ -1,7 +1,7 @@
 use super::before::{Before, old_texts, put};
 use super::python::{
-    MANIFEST, follow_format, is_source, lowest, manifest, names_version, projects, takes_from,
-    takes_from_root,
+    MANIFEST, at, follow_format, is_source, lowest, manifest, names_version, projects, table_of,
+    takes_from, takes_from_root,
 };
 use super::{
     Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, python, python_names, report,
@@ -9,6 +9,7 @@ use super::{
 };
 use crate::git;
 use crate::graph::join;
+use crate::plain::first_of;
 use crate::private::PrivateFolder;
 use crate::report::Location;
 use crate::work::{self, CheckError, has_modules_folder, io, path_args};
@@ -251,17 +252,12 @@ fn named_paths(root: &Path, owner: &str) -> Result<Vec<PathBuf>, String> {
         (MANIFEST, &["tool", "pyrefly"][..]),
     ] {
         let file = join(owner, file);
-        let Some(text) = text_of(root, &file) else {
+        let Some(table) = table_of(root, &file)? else {
             continue;
         };
-        let table: toml::Table = text
-            .parse()
-            .map_err(|error: toml::de::Error| format!("{file} is not TOML: {}", error.message()))?;
-        let mut at = Some(&table);
-        for name in folders {
-            at = at.and_then(|table| table.get(*name)?.as_table());
-        }
-        let named = at.and_then(|table| table.get("search-path").or(table.get("search_path")));
+        let named = ["search-path", "search_path"]
+            .iter()
+            .find_map(|name| at(&table, &[folders, &[*name]].concat()));
         let listed = named.and_then(toml::Value::as_array).into_iter().flatten();
         let own = root.join(owner);
         found.extend(
@@ -425,7 +421,7 @@ fn errors(
         Ok(read) => read,
         Err(why) => return Ok(Err(why)),
     };
-    let judged = count(&crate::check::escaped_output(&output.stderr));
+    let judged = count(&crate::git::escaped(&output.stderr));
     if judged != Some(start.sources.len()) {
         return Ok(Err(format!(
             "{TOOL} judged {} of {} files",
@@ -717,17 +713,12 @@ fn leave_old(
 
 fn note(old: &[Location]) -> Option<String> {
     let files: BTreeSet<&str> = old.iter().map(|one| one.file.as_str()).collect();
-    let named: Vec<&str> = files.iter().copied().take(NAMED).collect();
-    let more = match files.len().saturating_sub(NAMED) {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
     let word = if old.len() == 1 { "fault" } else { "faults" };
     (!old.is_empty()).then(|| {
         format!(
-            "{} old {word} in files that the change does not touch, left out: {}{more}",
+            "{} old {word} in files that the change does not touch, left out: {}",
             old.len(),
-            named.join(", ")
+            first_of(&Vec::from_iter(files), NAMED)
         )
     })
 }

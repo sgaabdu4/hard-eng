@@ -2,7 +2,7 @@
 mod service_form;
 
 use crate::forms::{self, ToldFault};
-use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use crate::json_tree::Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -16,25 +16,11 @@ pub enum Moment {
 }
 
 /// `rules` holds the rule IDs that the program holds, each in the one form that the program prints.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
     base: BTreeSet<String>,
     head: BTreeSet<String>,
     rules: BTreeSet<String>,
-}
-
-/// `index` counts from 0 in the order of the set.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum BadFact {
-    NotPlainPath { tree: Tree, index: usize },
-    Folder { tree: Tree, path: String },
-    NotRuleId { index: usize },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tree {
-    Base,
-    Head,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,7 +33,6 @@ pub struct Reading {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     outcome: String,
-    scope: String,
     undo: String,
 }
 
@@ -64,7 +49,6 @@ pub enum RowResult {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Row {
     id: String,
-    text: String,
     proof: Proof,
 }
 
@@ -193,50 +177,9 @@ pub enum Verdict {
     Blocked,
 }
 
-fn bad_paths(tree: Tree, paths: &BTreeSet<String>) -> impl Iterator<Item = BadFact> {
-    let (plain, odd): (Vec<_>, Vec<_>) = paths
-        .iter()
-        .enumerate()
-        .partition(|(_, path)| forms::is_path(path));
-    let folders: BTreeSet<&str> = plain
-        .iter()
-        .flat_map(|(_, path)| {
-            path.match_indices('/')
-                .filter_map(|(end, _)| path.get(..end))
-        })
-        .collect();
-    let odd = odd
-        .into_iter()
-        .map(move |(index, _)| BadFact::NotPlainPath { tree, index });
-    let folder = plain
-        .into_iter()
-        .filter(move |(_, path)| folders.contains(path.as_str()))
-        .map(move |(_, path)| BadFact::Folder {
-            tree,
-            path: path.clone(),
-        });
-    odd.chain(folder)
-}
-
 impl Facts {
-    pub fn new(
-        base: BTreeSet<String>,
-        head: BTreeSet<String>,
-        rules: BTreeSet<String>,
-    ) -> Result<Facts, Vec<BadFact>> {
-        let bad_rules = rules
-            .iter()
-            .enumerate()
-            .filter(|(_, rule)| !forms::is_name(rule));
-        let bad: Vec<BadFact> = bad_paths(Tree::Base, &base)
-            .chain(bad_paths(Tree::Head, &head))
-            .chain(bad_rules.map(|(index, _)| BadFact::NotRuleId { index }))
-            .collect();
-        if bad.is_empty() {
-            Ok(Facts { base, head, rules })
-        } else {
-            Err(bad)
-        }
+    pub fn new(base: BTreeSet<String>, head: BTreeSet<String>, rules: BTreeSet<String>) -> Facts {
+        Facts { base, head, rules }
     }
 }
 
@@ -257,10 +200,6 @@ impl Header {
         &self.outcome
     }
 
-    pub fn scope(&self) -> &str {
-        &self.scope
-    }
-
     pub fn undo(&self) -> &str {
         &self.undo
     }
@@ -269,10 +208,6 @@ impl Header {
 impl Row {
     pub fn id(&self) -> &str {
         &self.id
-    }
-
-    pub fn text(&self) -> &str {
-        &self.text
     }
 
     pub fn proof(&self) -> &Proof {
@@ -315,70 +250,6 @@ impl Reading {
             faults: vec![Fault { place, reason }],
             rows: Vec::new(),
         }
-    }
-}
-
-enum Json {
-    Text(String),
-    List(Vec<Json>),
-    Object(Vec<(String, Json)>),
-    Whole(u64),
-    Other,
-}
-
-struct JsonVisitor;
-
-impl<'de> Visitor<'de> for JsonVisitor {
-    type Value = Json;
-
-    fn expecting(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        out.write_str("a JSON value")
-    }
-
-    fn visit_unit<E>(self) -> Result<Json, E> {
-        Ok(Json::Other)
-    }
-
-    fn visit_bool<E>(self, _: bool) -> Result<Json, E> {
-        Ok(Json::Other)
-    }
-
-    fn visit_i64<E>(self, _: i64) -> Result<Json, E> {
-        Ok(Json::Other)
-    }
-
-    fn visit_f64<E>(self, _: f64) -> Result<Json, E> {
-        Ok(Json::Other)
-    }
-
-    fn visit_u64<E>(self, number: u64) -> Result<Json, E> {
-        Ok(Json::Whole(number))
-    }
-
-    fn visit_str<E>(self, text: &str) -> Result<Json, E> {
-        Ok(Json::Text(text.into()))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Json, A::Error> {
-        let mut list = Vec::new();
-        while let Some(item) = items.next_element()? {
-            list.push(item);
-        }
-        Ok(Json::List(list))
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> Result<Json, A::Error> {
-        let mut object = Vec::new();
-        while let Some(entry) = entries.next_entry()? {
-            object.push(entry);
-        }
-        Ok(Json::Object(object))
-    }
-}
-
-impl<'de> Deserialize<'de> for Json {
-    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Json, D::Error> {
-        from.deserialize_any(JsonVisitor)
     }
 }
 
@@ -573,7 +444,7 @@ impl<'a> Walk<'a> {
             );
         }
         let row = match (id, text, proof) {
-            (Some(id), Some(text), Some(proof)) => Some(Row { id, text, proof }),
+            (Some(id), Some(_), Some(proof)) => Some(Row { id, proof }),
             _ => None,
         };
         match row {
@@ -777,11 +648,9 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     );
     let shared = shared_ids(&rows);
     let header = match (outcome, scope, undo) {
-        (Some(outcome), Some(scope), Some(undo)) if walk.faults.is_empty() => Some(Header {
-            outcome,
-            scope,
-            undo,
-        }),
+        (Some(outcome), Some(_), Some(undo)) if walk.faults.is_empty() => {
+            Some(Header { outcome, undo })
+        }
         _ => None,
     };
     Reading {

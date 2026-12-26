@@ -1,5 +1,6 @@
 //! The layers of a project: which part of its code may import which. The project keeps them as `boundaries` in its own settings of Fallow, and nothing else of that file counts.
 
+use crate::dart_jobs::is_below;
 use crate::git::{self, Change, GitError};
 use crate::graph::join;
 use crate::untrusted_types;
@@ -28,7 +29,7 @@ pub(crate) struct Layers {
     pub(crate) unread: Vec<String>,
 }
 
-fn is_settings(path: &str) -> bool {
+pub(crate) fn is_settings(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     NAMES.contains(&name) && !has_modules_folder(path)
 }
@@ -108,7 +109,7 @@ fn states(settings: &Value) -> bool {
 }
 
 /// The part of a settings file that states layers.
-fn stated(text: Option<Vec<u8>>) -> Option<Value> {
+pub(crate) fn stated(text: Option<Vec<u8>>) -> Option<Value> {
     let settings = parsed(&text?)?;
     let boundaries = settings.get("boundaries").cloned();
     boundaries.filter(|_| states(&settings))
@@ -192,12 +193,7 @@ impl Layers {
 
     /// Fallow asks for a layer of each file of the project, also where no settings ask for it.
     pub(crate) fn is_asked(&self, file: &str, rule: &str) -> bool {
-        let holds = |part: &&Part| {
-            part.folder.is_empty()
-                || file
-                    .strip_prefix(part.folder.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        };
+        let holds = |part: &&Part| is_below(&part.folder, file);
         rule != COVERAGE
             || self
                 .parts
@@ -208,10 +204,12 @@ impl Layers {
 }
 
 /// The settings whose layers are other ones than at the base, are gone or are new. New ones take the files of their folder away from the layers above.
-pub(crate) fn changed(
+pub(crate) fn changed<Stated: PartialEq>(
     root: &Path,
     base: &str,
     changes: &[Change],
+    is_settings: fn(&str) -> bool,
+    stated: fn(Option<Vec<u8>>) -> Stated,
 ) -> Result<Vec<String>, GitError> {
     let mut found = Vec::new();
     for change in changes.iter().filter(|change| is_settings(&change.path)) {

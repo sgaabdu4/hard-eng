@@ -5,9 +5,7 @@ mod scratch;
 mod sealed;
 
 use commits::{Commits, File, child, git_starts};
-use hard_eng::batch::{
-    Answer, Aside, Branch, Cause, Checked, Join, Joined, Move, Possible, Proved, With,
-};
+use hard_eng::batch::{Answer, Aside, Branch, Cause, Causes, Checked, Join, Joined, Move, With};
 use hard_eng::batch_git::{Batch, Commit, Fault, Ready};
 use hard_eng::git::{shown, tree_of};
 use hard_eng::work::TempFolder;
@@ -56,11 +54,7 @@ fn commit(commits: &mut Commits, parents: &[usize], files: &Files) -> usize {
 }
 
 fn ready<'a>(name: &'a str, head: &'a str) -> Ready<'a> {
-    Ready {
-        name,
-        head,
-        passed_alone: true,
-    }
+    Ready { name, head }
 }
 
 /// Notes a wrong row, so that one run shows each wrong row of a table.
@@ -90,15 +84,14 @@ fn aside(name: &str, head: &str, paths: &[&str], with: With) -> Aside {
 }
 
 fn one_of(members: &[&str], base: bool) -> Result<With, Box<dyn Error>> {
-    let names = members.iter().map(|name| (*name).into()).collect();
-    Ok(With::OneOf(
-        Possible::new(names, base).ok_or("no possible cause")?,
-    ))
+    Ok(With::OneOf(Causes {
+        members: members.iter().map(|name| (*name).into()).collect(),
+        base,
+    }))
 }
 
-fn review(base: &str, tree: &str, kept: &[Ready], aside: Vec<Aside>) -> Answer {
+fn review(tree: &str, kept: &[Ready], aside: Vec<Aside>) -> Answer {
     Answer::Review {
-        base: base.into(),
         tree: tree.into(),
         kept: kept
             .iter()
@@ -111,11 +104,8 @@ fn review(base: &str, tree: &str, kept: &[Ready], aside: Vec<Aside>) -> Answer {
     }
 }
 
-fn check(base: &str, tree: &str) -> Answer {
-    Answer::Check {
-        base: base.into(),
-        tree: tree.into(),
-    }
+fn check(tree: &str) -> Answer {
+    Answer::Check { tree: tree.into() }
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -157,12 +147,10 @@ fn a_member_has_the_tree_and_the_paths_of_its_own_base_and_the_base_move_has_its
         let here = commits.add(&[base], &old);
         let ids = commits.ids()?;
         let tree = |place: usize| tree_of(&root, &ids[place]);
-        let mut unproved = ready("here", &ids[here]);
-        unproved.passed_alone = false;
         let given = [
             ready("older", &ids[older]),
             ready("second", &ids[second]),
-            unproved,
+            ready("here", &ids[here]),
         ];
         let batch = read(&root, &ids[base], &given)?;
         assert_eq!(batch.base().commit, ids[base]);
@@ -170,14 +158,11 @@ fn a_member_has_the_tree_and_the_paths_of_its_own_base_and_the_base_move_has_its
         let found: Vec<_> = batch
             .members()
             .iter()
-            .map(|one| (one.branch.clone(), one.passed_alone))
+            .map(|one| one.branch.clone())
             .collect();
-        let wanted = given.map(|one| {
-            let branch = Branch {
-                name: one.name.into(),
-                head: one.head.into(),
-            };
-            (branch, one.passed_alone)
+        let wanted = given.map(|one| Branch {
+            name: one.name.into(),
+            head: one.head.into(),
         });
         assert_eq!(found, wanted);
         let trees: Vec<_> = batch
@@ -535,16 +520,11 @@ fn two_members_that_conflict_in_one_file_are_found_before_the_review_and_the_thi
     let trio = Trio::new("batch-git-conflict", 1)?;
     let given = trio.given();
     let mut batch = read(&trio.root, &trio.ids[0], &given)?;
-    assert_eq!(batch.answer()?, check(&trio.base, &trio.without_b));
-    assert_eq!(batch.answer()?, check(&trio.base, &trio.without_b), "again");
+    assert_eq!(batch.answer()?, check(&trio.without_b));
+    assert_eq!(batch.answer()?, check(&trio.without_b), "again");
     batch.checked(&trio.without_b, Checked::Passed);
     let found = aside("b", given[1].head, &["shared.ts"], With::Member("a".into()));
-    let wanted = review(
-        &trio.base,
-        &trio.without_b,
-        &[given[0], given[2]],
-        vec![found],
-    );
+    let wanted = review(&trio.without_b, &[given[0], given[2]], vec![found]);
     assert_eq!(batch.answer()?, wanted);
     Ok(())
 }
@@ -561,7 +541,7 @@ fn two_members_that_fail_one_job_together_are_found_before_the_review_and_the_th
     let given = trio.given();
     let all = tree_of(&trio.root, &trio.ids[5])?;
     let mut batch = read(&trio.root, &trio.ids[0], &given)?;
-    assert_eq!(batch.answer()?, check(&trio.base, &all));
+    assert_eq!(batch.answer()?, check(&all));
     let failed = || Checked::Failed {
         jobs: vec!["types".into()],
     };
@@ -569,8 +549,7 @@ fn two_members_that_fail_one_job_together_are_found_before_the_review_and_the_th
     let mut asked = vec![];
     let end = loop {
         match batch.answer()? {
-            Answer::Check { base, tree } => {
-                assert_eq!(base, trio.base);
+            Answer::Check { tree } => {
                 assert!(!asked.contains(&tree) && asked.len() < 5, "{asked:?}");
                 let own: Vec<_> = given
                     .iter()
@@ -590,7 +569,7 @@ fn two_members_that_fail_one_job_together_are_found_before_the_review_and_the_th
         with: With::Member("a".into()),
     };
     let kept = [given[0], given[2]];
-    let wanted = review(&trio.base, &trio.without_b, &kept, vec![found]);
+    let wanted = review(&trio.without_b, &kept, vec![found]);
     assert_eq!(end, wanted);
     Ok(())
 }
@@ -825,7 +804,10 @@ fn a_conflict_has_every_path_that_git_lists_or_names_in_the_path_form() -> Teste
     let at_y = files(&[("y/1.ts", &one), ("y/2.ts", &two)]);
     let plus = |from: &Files, path: &str| changed(from, &[(path, "own\n")]);
     let member = |name: &str| With::Member(name.into());
-    let each = Proved::new(vec!["a".into(), "b".into()], false).ok_or("no cause")?;
+    let each = Causes {
+        members: vec!["a".into(), "b".into()],
+        base: false,
+    };
     let own = |place: usize| format!("file {place}\n").repeat(5);
     let at = |folders: [&str; 4]| -> Files {
         let four = folders.iter().enumerate();
@@ -1075,7 +1057,6 @@ fn no_setting_and_no_file_of_the_clone_takes_part_and_none_changes() -> Tested {
     let (answer, _) = end_of(&root, &ids[base], &given)?;
     let by_a = |name, head: &str, path| aside(name, head, &[path], With::Member("a".into()));
     let wanted = review(
-        &tree_of(&root, &ids[base])?,
         &tree_of(&root, &ids[5])?,
         &given[..2],
         vec![
@@ -1383,7 +1364,7 @@ fn no_setting_that_git_reads_for_a_clone_changes_a_read() -> Tested {
         let (answer, _) = end_of(root, &trio.ids[0], &given).map_err(|e| format!("{row}: {e}"))?;
         let found = aside("b", given[1].head, &["shared.ts"], With::Member("a".into()));
         let kept = [given[0], given[2]];
-        let wanted = review(&trio.base, &trio.without_b, &kept, vec![found]);
+        let wanted = review(&trio.without_b, &kept, vec![found]);
         if answer == wanted {
             Ok(())
         } else {
@@ -1485,7 +1466,7 @@ fn a_repository_with_a_path_that_is_not_text_is_read() -> Tested {
     let given = trio.given();
     let found = aside("b", given[1].head, &["shared.ts"], With::Member("a".into()));
     let kept = [given[0], given[2]];
-    let wanted = review(&trio.base, &trio.without_b, &kept, vec![found]);
+    let wanted = review(&trio.without_b, &kept, vec![found]);
     let mut wrong = vec![];
     for (row, name) in [
         ("not UTF-8", b"repo-\xff".as_slice()),
@@ -2148,7 +2129,10 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
                 (false, edits(&old, &["r", "s"], "last")),
             ],
             ["r", "s"],
-            Proved::new(vec!["m2".into(), "m3".into()], false).ok_or("no cause")?,
+            Causes {
+                members: vec!["m2".into(), "m3".into()],
+                base: false,
+            },
             // Four joins of the walk and three of the last member onto the trees before.
             7 + 2,
         ),
@@ -2160,7 +2144,10 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
                 (true, edits(&old, &["r", "s"], "last")),
             ],
             ["r", "s"],
-            Proved::new(vec!["m2".into()], true).ok_or("no cause")?,
+            Causes {
+                members: vec!["m2".into()],
+                base: true,
+            },
             // Three joins of the walk and two of the last member. The base needs no more.
             5 + 1,
         ),
@@ -2179,7 +2166,10 @@ fn a_true_list_of_causes_stays_and_costs_one_join_more_for_each_member_in_it() -
                 (true, edits(&deep, &["r", "sub/x/s"], "last")),
             ],
             ["r", "sub/x/s"],
-            Proved::new(vec!["m2".into()], true).ok_or("no cause")?,
+            Causes {
+                members: vec!["m2".into()],
+                base: true,
+            },
             5 + 1,
         ),
     ];
@@ -2441,7 +2431,7 @@ fn stands(
     let (names, with_base) = match &one.with {
         With::Base => (vec![], true),
         With::Member(name) => (vec![name.clone()], false),
-        With::Each(causes) => (causes.members().to_vec(), causes.base()),
+        With::Each(causes) => (causes.members.clone(), causes.base),
         With::OneOf(_) => return Ok(None),
     };
     let Cause::Paths(reported) = &one.cause else {
@@ -2512,7 +2502,10 @@ fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of
             let with = match (members.as_slice(), with_base) {
                 ([], _) => With::Base,
                 ([one], false) => With::Member(one.clone()),
-                _ => With::Each(Proved::new(members, with_base).ok_or("no cause")?),
+                _ => With::Each(Causes {
+                    members,
+                    base: with_base,
+                }),
             };
             let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
             set_aside.push(aside(names[last], given[last].head, &paths, with));
@@ -2522,7 +2515,7 @@ fn every_story_of_three_members_ends_with_the_members_the_tree_and_the_causes_of
         let wanted = if kept.is_empty() {
             Answer::Nothing { aside: set_aside }
         } else {
-            review(&tree(*base)?, &tree(*whole)?, &kept, set_aside)
+            review(&tree(*whole)?, &kept, set_aside)
         };
         let mut judged = 0;
         for one in asides(&answer) {

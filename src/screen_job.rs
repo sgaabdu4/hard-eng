@@ -1,12 +1,11 @@
 //! The job `screens`: a page that a change can alter does not pass before both apps were compared in a browser.
 
 use crate::booking::Hashing;
-use crate::check::escaped_output;
 use crate::git::TreeHasher;
+use crate::git::escaped;
 use crate::jobs;
 use crate::owed::Why;
 use crate::project::{FILE, Project, ScreenApp};
-use crate::record::Evidence;
 use crate::report::{Location, Outcome};
 use crate::screen_frame::LEFT_OUT;
 use crate::screen_owed::{self, Before};
@@ -14,7 +13,7 @@ use crate::screen_run::UNPROVED;
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::unjudged::START;
-use crate::work::{CheckError, Job, Loaded, RunLedger, Stamp, describe, io, write_record_with};
+use crate::work::{CheckError, Job, Loaded, RunLedger, Stamp, describe, io, write_record};
 use crate::{git, graph};
 use serde::{Deserialize, Serialize};
 use std::cell::{OnceCell, RefCell};
@@ -253,22 +252,13 @@ impl<'a> Look<'a> {
             ledger.owes(jobs::SCREENS, Why::NotCommitted, step);
             return Ok(told);
         };
-        let path = git::shown(&job.evidence);
-        let evidence = if is_stored {
-            Evidence::StoreHit {
-                path,
-                key: job.inputs.clone(),
-            }
-        } else {
-            Evidence::ToolReport { path }
-        };
-        let record = write_record_with(stamp, &job, evidence)?;
+        let record = write_record(stamp, &job, is_stored)?;
         ledger.note_failure(&job);
         ledger.ran(&job, record);
         told.jobs = 1;
         told.findings = describe(&job);
         let text = fs::read(&job.evidence).map_err(io)?;
-        let mut lines = open_lines(&escaped_output(&text));
+        let mut lines = open_lines(&escaped(&text));
         lines.retain(|line| !line.ends_with(screen_owed::NATIVE));
         told.notes.extend(lines);
         Ok(told)
@@ -480,11 +470,7 @@ impl Due {
                 .map(|(path, what)| format!("{path} {what}\n"))
                 .collect();
             fs::write(&evidence, lines).map_err(io)?;
-            let found = Outcome::Findings {
-                count: places.len(),
-                locations: places,
-            };
-            return Ok(Some((job(found), false)));
+            return Ok(Some((job(Outcome::of(places)), false)));
         }
         let kept = store.zip(self.stored_under(&loaded.root));
         if let Some((store, under)) = &kept
@@ -505,7 +491,7 @@ impl Due {
         for Entry { now: entry, before } in &self.entries {
             let command = started(&program, loaded, entry, before.as_ref());
             let out = Hashing::output(command).map_err(io)?;
-            let said = [&out.stdout, &out.stderr].map(|part| escaped_output(part));
+            let said = [&out.stdout, &out.stderr].map(|part| escaped(part));
             let [told, wrong] = &said;
             text.push_str(&format!("app {}\n{told}{wrong}", entry.app));
             if !told.contains(&of_head) && (out.status.success() || !wrong.contains("hard-eng: ")) {
@@ -541,13 +527,8 @@ impl Due {
         fs::write(&evidence, &text).map_err(io)?;
         let outcome = if !stops.is_empty() {
             Outcome::Invalid(stops.join("; "))
-        } else if places.is_empty() {
-            Outcome::Pass
         } else {
-            Outcome::Findings {
-                count: places.len(),
-                locations: places,
-            }
+            Outcome::of(places)
         };
         // A yes counts on its branch and until a later no, and neither is in the key.
         let has_yes = text.lines().any(|line| line.starts_with(LEFT_OUT));

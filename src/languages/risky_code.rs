@@ -1,9 +1,12 @@
 use super::python_code::has_test;
 use super::{Files, NAMED, Run, Told, Tools, agrees, report, text_of};
+use crate::design_parts::ending;
 use crate::git;
+use crate::plain::first_of;
 use crate::report::Location;
 use crate::store::Lookup;
 use crate::tools::sha256_hex;
+use crate::tsc;
 use crate::verify::is_test_file;
 use crate::work::{CheckError, io, path_args};
 use ast_grep_core::{AstGrep, Node};
@@ -17,7 +20,6 @@ use std::path::Path;
 const SCANNER: &str = "opengrep";
 const RULES: &str = "semgrep-rules";
 pub(super) const TOOLS: [&str; 2] = [SCANNER, RULES];
-const SCRIPTS: [&str; 8] = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
 const DOCKER: [&str; 2] = ["dockerfile", "containerfile"];
 /// The files that one start of the scanner reads, with the folders of their rules.
 const GROUPS: [Group; 6] = [
@@ -27,7 +29,7 @@ const GROUPS: [Group; 6] = [
         own: Some(OWN_PYTHON),
     },
     Group {
-        has: |_, path| SCRIPTS.contains(&ending(path)),
+        has: |_, path| tsc::is_source(path),
         rules: &["javascript", "typescript", "problem-based-packs"],
         own: Some(OWN_SCRIPTS),
     },
@@ -160,10 +162,6 @@ fn is_app(root: &Path, path: &str) -> bool {
             words.iter().any(|word| text.contains(word))
         })
     })
-}
-
-fn ending(path: &str) -> &str {
-    path.rsplit_once('.').map_or("", |(_, ending)| ending)
 }
 
 /// Made-up faults are the work of a test.
@@ -364,25 +362,17 @@ fn told(answers: &BTreeMap<String, Answer>) -> Told {
     let unread: Vec<String> = unread.collect();
     let long = answers.iter().filter(|(_, answer)| answer.is_long);
     let long: Vec<String> = long.map(|(file, _)| file.clone()).collect();
-    let named = |all: &[String]| {
-        let named: Vec<&str> = all.iter().take(NAMED).map(String::as_str).collect();
-        let more = match all.len().saturating_sub(NAMED) {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        format!("{}{more}", named.join(", "))
-    };
     let mut notes = Vec::new();
     if !unread.is_empty() {
         notes.push(format!(
             "{SCANNER} could not read the code at {}",
-            named(&unread)
+            first_of(&unread, NAMED)
         ));
     }
     if !long.is_empty() {
         notes.push(format!(
             "too long to follow a value from one function into another, so each function is judged alone: {}",
-            named(&long)
+            first_of(&long, NAMED)
         ));
     }
     let note = (!notes.is_empty()).then(|| notes.join("\n"));
@@ -618,7 +608,7 @@ fn scan(
     let real = |told: &str| real.get(told).map_or(told, |path| path.as_str()).to_owned();
     command.args(path_args(&given));
     let output = tools.output(SCANNER, command)?;
-    if let Some(why) = left_a_rule_out(&crate::check::escaped_output(&output.stderr)) {
+    if let Some(why) = left_a_rule_out(&crate::git::escaped(&output.stderr)) {
         return Ok(Err(why));
     }
     let (found, _) = match report::<Report>(SCANNER, &output, &[0, 1, 2, 3]) {
@@ -710,7 +700,7 @@ fn plain_casts(path: &str, text: &str) -> Option<String> {
 /// The files that the scanner reads wrongly, each beside a copy with the same lines.
 fn copies(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, String>, CheckError> {
     let mut made = BTreeMap::new();
-    for path in files.iter().filter(|path| SCRIPTS.contains(&ending(path))) {
+    for path in files.iter().filter(|path| tsc::is_source(path)) {
         let Some(text) = text_of(run.root, path) else {
             continue;
         };

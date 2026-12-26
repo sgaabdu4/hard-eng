@@ -1,4 +1,6 @@
+use crate::covered::walked;
 use crate::git::{self, Edit, GitError};
+use crate::graph::folder_of;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -136,11 +138,11 @@ fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
     let mut open: Vec<(String, String)> = texts
         .keys()
         .filter(is_read)
-        .map(|path| (path.clone(), folder_of(path)))
+        .map(|path| (path.clone(), folder_of(path).to_owned()))
         .collect();
     let instructed = links.keys().filter(|link| is_instruction(link));
     let mut found: Vec<(String, String, usize)> = instructed
-        .map(|link| (link.clone(), folder_of(link), 0))
+        .map(|link| (link.clone(), folder_of(link).to_owned(), 0))
         .collect();
     let (mut taken, mut seen) = (BTreeSet::new(), BTreeSet::new());
     loop {
@@ -152,13 +154,13 @@ fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
             let place = links.iter().find(|(link, _)| is_at_or_below(&name, link));
             if let Some((link, target)) = place.filter(|_| steps < LINK_STEPS) {
                 let rest = name.get(link.len()..).unwrap_or_default();
-                if let Some(real) = joined(&folder_of(link), &format!("{target}{rest}")) {
+                if let Some(real) = walked(folder_of(link), &format!("{target}{rest}")) {
                     found.push((real, folder.clone(), steps + 1));
                 }
             }
             for path in texts.keys().filter(|path| is_at_or_below(path, &name)) {
                 open.extend([
-                    (path.clone(), folder_of(path)),
+                    (path.clone(), folder_of(path).to_owned()),
                     (path.clone(), folder.clone()),
                 ]);
             }
@@ -170,19 +172,13 @@ fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
         // Claude reads a name from the folder of the file, and Cursor and Gemini read it from the top.
         for name in texts.get(&path).into_iter().flatten() {
             let places = [folder.as_str(), ""].into_iter();
-            let names = places.filter_map(|from| joined(from, name));
+            let names = places.filter_map(|from| walked(from, name));
             found.extend(names.map(|name| (name, folder.clone(), 0)));
         }
     }
     // A name without a path is the top itself.
     taken.remove("");
     Ok(taken)
-}
-
-fn folder_of(path: &str) -> String {
-    path.rsplit_once('/')
-        .map_or("", |(folder, _)| folder)
-        .to_owned()
 }
 
 fn is_at_or_below(path: &str, place: &str) -> bool {
@@ -229,38 +225,18 @@ fn is_package(top: &Path, head: &str, name: &str) -> Result<bool, GitError> {
         return Ok(true);
     };
     let has_line = |start: &str| text.lines().any(|line| line.starts_with(start));
-    let has_table = |path: &[&str]| {
-        let mut at = text.parse::<toml::Table>().ok().map(toml::Value::Table);
-        for name in path {
-            at = at.and_then(|table| table.get(name).cloned());
-        }
-        at.is_some()
-    };
-    let is_toml = text.parse::<toml::Table>().is_ok();
     Ok(match name {
         // A text that is no JSON object can be of a package.
         "package.json" => serde_json::from_str::<serde_json::Value>(&text)
             .map_or(true, |manifest| manifest.get("workspaces").is_none()),
         "pubspec.yaml" => !has_line("workspace:"),
-        "pyproject.toml" => !is_toml || has_table(&["project"]) || has_table(&["tool", "poetry"]),
+        "pyproject.toml" => text.parse::<toml::Table>().map_or(true, |table| {
+            let poetry = table.get("tool").and_then(|tool| tool.get("poetry"));
+            table.contains_key("project") || poetry.is_some()
+        }),
         "setup.cfg" => has_line("[metadata]"),
         _ => true,
     })
-}
-
-/// The path from the top of the repository, or none for a path that leaves it.
-fn joined(folder: &str, name: &str) -> Option<String> {
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in name.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            _ => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
 }
 
 /// Whether every file of a change is a text for people. A change with no file is none.

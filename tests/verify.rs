@@ -44,9 +44,7 @@ fn expected() -> Result<Expected, Box<dyn Error>> {
 fn evidence_of(record: &hard_eng::record::Record) -> Result<&Path, Box<dyn Error>> {
     match &record.evidence {
         Evidence::ToolReport { path } => Ok(Path::new(path)),
-        Evidence::HostRun { .. } | Evidence::StoreHit { .. } => {
-            Err("the evidence is not a tool report".into())
-        }
+        Evidence::StoreHit { .. } => Err("the evidence is not a tool report".into()),
     }
 }
 
@@ -1044,7 +1042,7 @@ fn an_lcov_record_with_no_line_data_is_a_file_that_the_report_does_not_list()
     {
         let dir = scratch(&format!("covered-empty-record-{number}"))?;
         fs::write(dir.join("lcov.info"), lcov)?;
-        let (job, _) = covered::job(
+        let (job, _, _) = covered::job(
             &loaded,
             &PathBuf::from(bun.trim()).into(),
             &dir,
@@ -1863,7 +1861,7 @@ fn a_coverage_file_that_exists_and_is_cut_off_or_empty_stays_invalid_and_a_missi
         if let Some(body) = lcov {
             fs::write(dir.join("lcov.info"), body)?;
         }
-        let (job, _) = covered::job(
+        let (job, _, _) = covered::job(
             &loaded,
             &PathBuf::from(bun.trim()).into(),
             &dir,

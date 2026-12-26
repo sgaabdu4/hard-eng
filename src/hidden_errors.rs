@@ -1,6 +1,7 @@
 use crate::added_places::{self, children, has, lines};
+use crate::design_parts;
 use crate::git::GitError;
-use ast_grep_language::SupportLang as Language;
+use ast_grep_language::{LanguageExt, SupportLang as Language};
 use std::ops::RangeInclusive;
 use std::path::Path;
 use tree_sitter::Node;
@@ -34,7 +35,7 @@ const LEVELS: usize = 400;
 /// The question of the brief with the added places that hide the error of an outside call, or an empty text without one.
 pub(crate) fn question(root: &Path, from: &str, to: &str) -> Result<String, GitError> {
     let [places] = added_places::added(root, from, to, |path, text| [hidden(path, text)])?;
-    Ok(added_places::asked(QUESTION, places, LISTED))
+    Ok(added_places::asked(QUESTION, &places, LISTED))
 }
 
 /// The first and the last line of each handler that hides an error, in the order of the text.
@@ -47,8 +48,8 @@ fn hidden(path: &str, text: &str) -> Vec<RangeInclusive<u32>> {
         Language::Dart => text.contains("catch") || text.contains("on "),
         _ => text.contains("catch"),
     };
-    let tree = is_possible.then(|| added_places::parse(language, text));
-    let Some(tree) = tree.flatten() else {
+    let parse = || design_parts::parse(text, &language.get_ts_language());
+    let Some(tree) = is_possible.then(parse).flatten() else {
         return Vec::new();
     };
     let source = Source { text, language };

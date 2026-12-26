@@ -1,5 +1,7 @@
 mod python;
 
+use crate::code;
+use crate::design_parts;
 use crate::verify;
 use std::ops::Range;
 use tree_sitter::{Node, Parser, Tree};
@@ -46,14 +48,6 @@ pub(crate) fn runner(path: &str) -> Option<Runner> {
 
 /// Kinds of files that `runner` knows by their names, and kinds that hold no test in any language.
 const NO_OTHER_TEST: &[&str] = &[
-    "js",
-    "jsx",
-    "ts",
-    "tsx",
-    "mjs",
-    "cjs",
-    "mts",
-    "cts",
     "dart",
     "py",
     "md",
@@ -113,6 +107,7 @@ pub(crate) fn is_unread(path: &str) -> bool {
     let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
     !is_test_file(path)
         && !name.starts_with('.')
+        && !crate::tsc::is_source(&name.to_lowercase())
         && kind.is_some_and(|kind| !NO_OTHER_TEST.contains(&kind.as_str()))
 }
 
@@ -305,7 +300,10 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
     let words = Words::of(file);
     let tree = match words {
         Words::Script => parsed(file, source)?,
-        Words::Dart => dart_parsed(source).ok_or(NotParsed)?,
+        // The grammar knows less than Dart does, so an error in it hides no test. Dart itself finds a real fault when it runs the file.
+        Words::Dart => {
+            design_parts::parse(source, &tree_sitter_dart::LANGUAGE.into()).ok_or(NotParsed)?
+        }
     };
     let (mut titled, mut grouped) = (Vec::new(), Vec::new());
     let mut waiting = vec![(tree.root_node(), Some(String::new()))];
@@ -329,15 +327,6 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
         waiting.extend(children.map(|child| (child, inner.clone())));
     }
     Ok(if titled.is_empty() { grouped } else { titled })
-}
-
-/// The grammar knows less than Dart does, so an error in it hides no test. Dart itself finds a real fault when it runs the file.
-fn dart_parsed(source: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_dart::LANGUAGE.into())
-        .ok()?;
-    parser.parse(source, None)
 }
 
 /// The places in the tree are those of `source`. The grammar takes a bare `&` in the text or in an attribute of JSX,
@@ -502,13 +491,6 @@ fn errors(tree: &Tree) -> Vec<Range<usize>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotParsed;
 
-fn first_argument(node: Node<'_>) -> Option<Node<'_>> {
-    let arguments = node.child_by_field_name("arguments")?;
-    arguments
-        .named_children(&mut arguments.walk())
-        .find(|child| child.kind() != "comment")
-}
-
 /// The literal title and the call, when `node` calls one that `is_one` knows.
 fn call_of<'a>(
     node: Node<'_>,
@@ -520,7 +502,7 @@ fn call_of<'a>(
         return None;
     }
     let found = modifiers(node.child_by_field_name("function")?, source, is_one)?;
-    let title = first_argument(node)?;
+    let title = code::arguments(node).first().copied()?;
     let start = node.start_byte();
     let call = Call {
         text: source.get(node.byte_range())?,

@@ -13,7 +13,6 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
-use std::time::Duration;
 use ureq::tls::TlsConfig;
 use yaml_serde::Value;
 
@@ -23,7 +22,6 @@ const PIPELINE_FILE: &str = ".gitlab-ci.yml";
 const PAGES: u64 = 10;
 const PIPELINES_READ: usize = 20;
 const MAX_BODY: u64 = 64 * 1024 * 1024;
-const CALL_TIME: Duration = Duration::from_secs(120);
 /// The address of a GitLab instance. Plain http counts only for this machine.
 pub struct Address {
     api: String,
@@ -175,15 +173,7 @@ fn parsed<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T, CheckError>
 
 impl Gitlab {
     pub fn new(address: Address, token: String) -> Result<Gitlab, CheckError> {
-        let mut config = ureq::Agent::config_builder()
-            .https_only(!address.loopback)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(CALL_TIME))
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
-        if address.loopback {
-            config = config.proxy(None);
-        }
+        let mut config = host::client(address.loopback);
         if let Some((_, roots)) = tools::named_roots().map_err(|e| CheckError(e.to_string()))? {
             config = config.tls_config(TlsConfig::builder().root_certs(roots).build());
         }
@@ -204,22 +194,8 @@ impl Gitlab {
         }
         let mut response = request.call().map_err(|error| failed(error.to_string()))?;
         let headers = response.headers();
-        let links: Vec<Option<bool>> = headers
-            .get_all("link")
-            .iter()
-            .map(|value| host::link_next(value.as_bytes()))
-            .collect();
-        let next = if links.contains(&None) {
-            Next::Unread
-        } else if links.contains(&Some(true)) {
-            Next::Yes
-        } else {
-            Next::No
-        };
-        let location = headers
-            .get("location")
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_owned);
+        let next = Next::of(headers);
+        let location = host::location(headers);
         let status = response.status().as_u16();
         let body = response
             .body_mut()
@@ -602,7 +578,6 @@ impl Witness for Gitlab {
         );
         let mut run = RunFact {
             id,
-            path: PIPELINE_FILE.to_owned(),
             head_sha: pipeline.sha,
             attempt: 1,
             status: if completed {

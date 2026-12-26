@@ -56,6 +56,7 @@ fn judged(case: &str, files: &[(&str, &str)], changed: &Added) -> Result<Coverag
         &root,
         &packages(&[""]),
         changed,
+        &BTreeMap::new(),
         &[("", lcov.as_bytes())],
     ))
 }
@@ -275,6 +276,7 @@ fn all_of(case: &str, source: &str, lcov: &str) -> Result<Coverage, Box<dyn Erro
         &root,
         &packages(&[""]),
         &changed,
+        &BTreeMap::new(),
         &reports,
     ))
 }
@@ -416,7 +418,13 @@ fn a_source_or_a_report_line_that_cannot_be_read_is_never_a_pass() -> Fine {
     std::fs::write(root.join("lib/a.dart"), b"// \xff\nint a() => 1;\n")?;
     let changed = added(&[("lib/a.dart", &[2]), ("lib/gone.dart", &[1])]);
     let packages = packages(&[""]);
-    let coverage = dart_cover::judge(&root, &packages, &changed, &[("", report.as_bytes())]);
+    let coverage = dart_cover::judge(
+        &root,
+        &packages,
+        &changed,
+        &BTreeMap::new(),
+        &[("", report.as_bytes())],
+    );
     let wanted: Vec<_> = ["lib/a.dart", "lib/gone.dart"]
         .map(|file| (file.to_owned(), 1, UNREADABLE.to_owned()))
         .into();
@@ -498,6 +506,7 @@ fn a_cut_coverage_report_is_invalid_and_an_empty_one_lists_nothing() -> Fine {
             &root,
             &packages(&[""]),
             &changed,
+            &BTreeMap::new(),
             &[("", report.as_bytes())],
         )
     };
@@ -516,6 +525,7 @@ fn a_relative_path_in_a_report_belongs_to_its_package_folder() -> Fine {
         &root,
         &packages(&["app"]),
         &changed,
+        &BTreeMap::new(),
         &[("app", flutter.as_bytes())],
     );
     assert_eq!(coverage.outcome, one("app/lib/app.dart", 3, UNCOVERED));
@@ -564,7 +574,13 @@ fn each_dart_form_is_judged_by_what_two_real_runs_list_for_it() -> Fine {
             .collect();
         let packages = packages(&[""]);
         let reports = [("", lcov.as_bytes())];
-        let coverage = dart_cover::judge(&root, &packages, &added(&changed), &reports);
+        let coverage = dart_cover::judge(
+            &root,
+            &packages,
+            &added(&changed),
+            &BTreeMap::new(),
+            &reports,
+        );
         assert!(coverage.absent.is_empty(), "{:?}", coverage.absent);
         let rules = rules(&coverage).into_iter();
         judged.push(

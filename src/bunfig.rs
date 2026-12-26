@@ -94,11 +94,7 @@ fn preload_value_issue(value: &DeValue<'_>) -> Option<TestIssue> {
 
 pub fn test_table_issue(text: &str) -> Result<Option<TestIssue>, String> {
     let table = DeTable::parse(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
-    let Some((_, value)) = table
-        .get_ref()
-        .iter()
-        .find(|(key, _)| key.get_ref().as_ref() == "test")
-    else {
+    let Some(value) = table.get_ref().get("test") else {
         return Ok(None);
     };
     let DeValue::Table(inner) = value.get_ref() else {
@@ -121,11 +117,7 @@ pub fn test_table_issue(text: &str) -> Result<Option<TestIssue>, String> {
 pub fn define_names(text: &str) -> Result<Vec<String>, String> {
     let table = DeTable::parse(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
     let mut names = Vec::new();
-    if let Some((_, value)) = table
-        .get_ref()
-        .iter()
-        .find(|(key, _)| key.get_ref().as_ref() == "define")
-    {
+    if let Some(value) = table.get_ref().get("define") {
         join_names(value.get_ref(), "", &mut names);
     }
     Ok(names)

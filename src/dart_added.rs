@@ -2,12 +2,13 @@
 //! a line with nothing but new names of renamed code does the same as before,
 //! and in a file that no test loads, a directive, an annotation or a renamed name runs nothing new.
 
+use crate::code;
 use crate::dart_names::{self, Declared};
 use crate::git::{self, Added, Change, GitError};
 use similar::{Algorithm, DiffOp, TextDiff, capture_diff_slices};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 /// No test run shows that one of these works, and a file that no test loads owes nothing for it.
 const SILENT: [&str; 5] = [
@@ -228,14 +229,7 @@ fn is_trailing(node: Node<'_>) -> bool {
 
 /// `None` for a text that the parser cannot read in full, so that each of its lines stays added.
 fn tokens(text: &str) -> Option<Vec<Token>> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_dart::LANGUAGE.into())
-        .ok()?;
-    let tree = parser.parse(text, None)?;
-    if tree.root_node().has_error() {
-        return None;
-    }
+    let tree = code::whole(text, &tree_sitter_dart::LANGUAGE.into())?;
     let mut found = Vec::new();
     walk(tree.root_node(), text, &mut found);
     let mut kept: Vec<Token> = Vec::new();
@@ -406,8 +400,7 @@ fn held_in(texts: &BTreeMap<String, String>, names: &BTreeSet<&str>) -> BTreeMap
 fn texts_now(root: &Path, changes: &[Change], texts: &mut BTreeMap<String, String>) {
     for change in changes.iter().filter(|one| one.path.ends_with(".dart")) {
         texts.remove(&change.path);
-        let bytes = git::read_project_file(root, &change.path).filter(|_| !change.deleted);
-        if let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
+        if let Some(text) = git::project_text(root, &change.path).filter(|_| !change.deleted) {
             texts.insert(change.path.clone(), text.replace("\r\n", "\n"));
         }
     }
@@ -500,8 +493,7 @@ pub(crate) fn narrowed(
     let olds = olds(root, base, changes, &wanted)?;
     let mut files = BTreeMap::new();
     for path in wanted {
-        let now =
-            git::read_project_file(root, path).and_then(|bytes| String::from_utf8(bytes).ok());
+        let now = git::project_text(root, path);
         let old = olds.get(path).map_or("", String::as_str);
         if let Some(found) = now.and_then(|now| diffed(old, &now)) {
             files.insert(path, found);

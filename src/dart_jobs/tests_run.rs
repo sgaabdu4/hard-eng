@@ -124,7 +124,7 @@ struct Owed<'a> {
 
 fn said(log: &Path) -> String {
     let text = fs::read(log).unwrap_or_default();
-    let text = crate::check::escaped_output(&text);
+    let text = crate::git::escaped(&text);
     let mut seen = BTreeSet::new();
     let lines = text.lines().map(str::trim);
     let lines = lines.filter(|line| !line.is_empty() && seen.insert(*line));
@@ -446,21 +446,14 @@ impl Ran<'_> {
     }
 
     fn tested(&self, parts: &[Part]) -> Result<Job, CheckError> {
-        let mut outcome = merged(parts.iter().map(|part| part.outcome.clone()));
         let lost = self.scope.vanished.iter().map(|dir| Location {
             file: graph::join(dir, super::PUBSPEC),
             line: None,
             rule: Some(LOST.to_owned()),
             message: None,
         });
-        let lost: Vec<Location> = lost.collect();
-        if !lost.is_empty() {
-            let lost = Outcome::Findings {
-                count: lost.len(),
-                locations: lost,
-            };
-            outcome = merged([outcome, lost].into_iter());
-        }
+        let outcomes = parts.iter().map(|part| part.outcome.clone());
+        let outcome = merged(outcomes.chain([Outcome::of(lost.collect())]));
         let evidence = match parts {
             [only] => only.evidence.clone(),
             _ => {
@@ -499,7 +492,7 @@ impl Ran<'_> {
         } else {
             let reports: Vec<_> = parts.iter().filter_map(Part::coverage).collect();
             let (added, quiet) = (&owed.added, &owed.quiet);
-            dart_cover::judge_beside(self.root, &self.scope.picked, added, quiet, &reports).outcome
+            dart_cover::judge(self.root, &self.scope.picked, added, quiet, &reports).outcome
         };
         let evidence = self.dir.join("dart-lines-covered.txt");
         let mut job = Job {

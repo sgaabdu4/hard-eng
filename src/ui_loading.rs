@@ -5,6 +5,7 @@ use crate::ui_places::{Beyond, body_of};
 use crate::work::CheckError;
 use fancy_regex::Regex;
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::OnceLock;
 use tree_sitter::{Node, Tree};
 
@@ -206,7 +207,12 @@ fn waits(text: &str, node: Node<'_>) -> Option<bool> {
     }
     let [flag, loading, pending] = &SLOTS;
     let whole = parts::text(text, node);
-    let bare = without_texts(text, node);
+    let bare = without(
+        text,
+        node,
+        node.byte_range(),
+        &["string_fragment", "comment"],
+    );
     let mut signs = BTreeSet::new();
     for (slot, pattern, text) in [
         (flag, FLAG, bare.as_str()),
@@ -220,18 +226,18 @@ fn waits(text: &str, node: Node<'_>) -> Option<bool> {
     signs.is_empty().then_some(sign)
 }
 
-/// The text of a node with nothing in its strings.
-fn without_texts(text: &str, node: Node<'_>) -> String {
-    let mut bare = String::new();
-    let mut at = node.start_byte();
+/// The text of `span` without the parts of these kinds under the node.
+fn without(text: &str, node: Node<'_>, span: Range<usize>, kinds: &[&str]) -> String {
+    let mut kept = String::new();
+    let mut at = span.start;
     for part in nodes(node) {
-        if matches!(part.kind(), "string_fragment" | "comment") && part.start_byte() >= at {
-            bare.push_str(text.get(at..part.start_byte()).unwrap_or_default());
+        if kinds.contains(&part.kind()) && part.start_byte() >= at {
+            kept.push_str(text.get(at..part.start_byte()).unwrap_or_default());
             at = part.end_byte();
         }
     }
-    bare.push_str(text.get(at..node.end_byte()).unwrap_or_default());
-    bare
+    kept.push_str(text.get(at..span.end).unwrap_or_default());
+    kept
 }
 
 /// An `||` with a side that is neither a loading test nor a test for no data.
@@ -409,7 +415,7 @@ impl File<'_> {
             return Ok(false);
         };
         let all = nodes(tree.root_node());
-        let code = code_of(view, tree.root_node());
+        let code = without(view, tree.root_node(), 0..view.len(), &["comment"]);
         let is_plain = !is_busy(&code) && !has_words(view, &all);
         if ["keleton", "himmer"].iter().any(|word| code.contains(word))
             || (is_plain && code.contains("animate-pulse"))
@@ -468,18 +474,6 @@ impl File<'_> {
         }
         Ok(Vec::new())
     }
-}
-
-/// The text without its comments.
-fn code_of(text: &str, root: Node<'_>) -> String {
-    let mut code = String::new();
-    let mut at = 0;
-    for note in nodes(root).iter().filter(|it| it.kind() == "comment") {
-        code.push_str(text.get(at..note.start_byte()).unwrap_or_default());
-        at = note.end_byte();
-    }
-    code.push_str(text.get(at..).unwrap_or_default());
-    code
 }
 
 /// Plain tags with a look and with no value between them.

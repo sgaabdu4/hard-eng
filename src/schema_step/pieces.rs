@@ -96,7 +96,7 @@ fn word(token: &TokenWithSpan) -> Option<String> {
     }
 }
 
-fn is_blank(token: &TokenWithSpan) -> bool {
+pub(super) fn is_blank(token: &TokenWithSpan) -> bool {
     matches!(token.token, Token::Whitespace(_))
 }
 

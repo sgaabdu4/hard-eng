@@ -1,4 +1,3 @@
-use crate::forms::{is_name, is_object_id, is_path};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,13 +15,11 @@ pub struct Branch {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
     pub branch: Branch,
-    /// The tree of the head, which `passed_alone` speaks of.
+    /// The tree of the head, which passed alone.
     pub tree: String,
     pub own_base: String,
     /// The paths that changed from `own_base` to the head, with the old name of each rename.
     pub paths: Vec<String>,
-    /// A pass of the checks that depend on the whole tree only, not on the base.
-    pub passed_alone: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,38 +54,21 @@ pub struct Facts {
     pub checks: BTreeMap<String, Checked>,
 }
 
-/// A place counts from one: a member in the list, a move, a join or a check in the order of its map.
+/// A place counts from one: a member in the list, a move or a join in the order of its map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subject {
-    Batch,
-    Base,
     Member { place: usize },
     Move { place: usize },
     Join { place: usize },
-    Check { place: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fault {
-    NoMember,
-    SameName,
     SameHead,
-    BadName,
-    BadCommit,
-    BadTree,
-    BadOwnBase,
-    BadFrom,
-    BadTo,
-    BadOnto,
-    BadPath,
-    NotPassedAlone,
     FailedAlone,
     AgainstOwnBase,
-    NoBaseMove,
     NoMovedPath,
-    NoMove,
     NoConflictPath,
-    NoFailedJob,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,52 +89,16 @@ pub enum Cause {
 pub enum With {
     Base,
     Member(String),
-    Each(Proved),
-    OneOf(Possible),
+    /// Two or more proved causes. One cause alone is `Base` or `Member`.
+    Each(Causes),
+    /// Possible causes, not proved. A list of one entry is also not proved.
+    OneOf(Causes),
 }
 
-/// Two or more proved causes. One cause alone is `Base` or `Member`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Proved {
-    members: Vec<String>,
-    base: bool,
-}
-
-impl Proved {
-    pub fn new(members: Vec<String>, base: bool) -> Option<Proved> {
-        let causes = members.len() + usize::from(base);
-        (causes > 1 && are_members(&members)).then_some(Proved { members, base })
-    }
-
-    pub fn members(&self) -> &[String] {
-        &self.members
-    }
-
-    pub fn base(&self) -> bool {
-        self.base
-    }
-}
-
-/// Possible causes, not proved. A list of one entry is also not proved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Possible {
-    members: Vec<String>,
-    base: bool,
-}
-
-impl Possible {
-    pub fn new(members: Vec<String>, base: bool) -> Option<Possible> {
-        ((base || !members.is_empty()) && are_members(&members))
-            .then_some(Possible { members, base })
-    }
-
-    pub fn members(&self) -> &[String] {
-        &self.members
-    }
-
-    pub fn base(&self) -> bool {
-        self.base
-    }
+pub struct Causes {
+    pub members: Vec<String>,
+    pub base: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +113,6 @@ pub enum Answer {
     Refused(Vec<Refusal>),
     Join(Join),
     Check {
-        base: String,
         tree: String,
     },
     BaseFails {
@@ -179,7 +122,6 @@ pub enum Answer {
         aside: Vec<Aside>,
     },
     Review {
-        base: String,
         tree: String,
         kept: Vec<Branch>,
         aside: Vec<Aside>,
@@ -187,7 +129,7 @@ pub enum Answer {
 }
 
 pub fn next(base: &Base, members: &[Member], facts: &Facts) -> Answer {
-    let refused = refusals(base, members, facts);
+    let refused = refusals(members, facts);
     if !refused.is_empty() {
         return Answer::Refused(refused);
     }
@@ -205,13 +147,11 @@ pub fn next(base: &Base, members: &[Member], facts: &Facts) -> Answer {
         let jobs = match result(whole.tree, members, facts) {
             None => {
                 return Answer::Check {
-                    base: base.tree.clone(),
                     tree: whole.tree.into(),
                 };
             }
             Some(Checked::Passed) => {
                 return Answer::Review {
-                    base: base.tree.clone(),
                     tree: whole.tree.into(),
                     kept: kept.iter().map(|one| one.member.branch.clone()).collect(),
                     aside: aside.into_values().collect(),
@@ -279,10 +219,7 @@ fn first_bad(
     whole: &[String],
 ) -> Result<(usize, Aside), Answer> {
     let look = |tree: &str| {
-        result(tree, members, facts).ok_or_else(|| Answer::Check {
-            base: base.tree.clone(),
-            tree: tree.into(),
-        })
+        result(tree, members, facts).ok_or_else(|| Answer::Check { tree: tree.into() })
     };
     let (mut passing, mut failing, mut jobs) = (0, kept.len(), whole);
     while failing - passing > 1 {
@@ -338,23 +275,32 @@ fn set_aside(
         .filter_map(|one| one.member.map(Into::into))
         .collect();
     let with_base = sources.iter().any(|one| one.member.is_none());
-    let with = match (proved, names.as_slice(), with_base) {
-        (true, [], true) => Some(With::Base),
-        (true, [one], false) => Some(With::Member(one.clone())),
-        (true, _, _) => Proved::new(names, with_base).map(With::Each),
-        (false, _, _) => Possible::new(names, with_base).map(With::OneOf),
-    };
-    match with {
-        Some(with) => Ok(Aside {
-            member: member.branch.clone(),
-            cause,
-            with,
-        }),
-        None => Err(Answer::Refused(refuse(
+    if names.is_empty() && !with_base {
+        return Err(Answer::Refused(refuse(
             Subject::Member { place: index + 1 },
             [(true, Fault::AgainstOwnBase)],
-        ))),
+        )));
     }
+    let with = match (proved, names.as_slice(), with_base) {
+        (true, [], true) => With::Base,
+        (true, [one], false) => With::Member(one.clone()),
+        (proved, _, base) => {
+            let causes = Causes {
+                members: names,
+                base,
+            };
+            if proved {
+                With::Each(causes)
+            } else {
+                With::OneOf(causes)
+            }
+        }
+    };
+    Ok(Aside {
+        member: member.branch.clone(),
+        cause,
+        with,
+    })
 }
 
 struct Source<'a> {
@@ -492,26 +438,33 @@ fn result<'a>(tree: &str, members: &[Member], facts: &'a Facts) -> Option<&'a Ch
     facts.checks.get(tree)
 }
 
-fn refusals(base: &Base, members: &[Member], facts: &Facts) -> Vec<Refusal> {
-    let mut found = refuse(Subject::Batch, [(members.is_empty(), Fault::NoMember)]);
-    found.extend(refuse(
-        Subject::Base,
-        [
-            (!is_object_id(&base.commit), Fault::BadCommit),
-            (!is_object_id(&base.tree), Fault::BadTree),
-        ],
-    ));
+fn refusals(members: &[Member], facts: &Facts) -> Vec<Refusal> {
+    let mut found = Vec::new();
     for (place, member) in (1..).zip(members) {
-        found.extend(member_faults(place, member, base, members, facts));
+        let heads = members
+            .iter()
+            .filter(|other| other.branch.head == member.branch.head);
+        let failed = matches!(facts.checks.get(&member.tree), Some(Checked::Failed { .. }));
+        found.extend(refuse(
+            Subject::Member { place },
+            [
+                (heads.count() > 1, Fault::SameHead),
+                (failed, Fault::FailedAlone),
+            ],
+        ));
     }
-    for (place, (moved, paths)) in (1..).zip(&facts.moves) {
-        found.extend(move_faults(place, moved, paths));
+    for (place, paths) in (1..).zip(facts.moves.values()) {
+        found.extend(refuse(
+            Subject::Move { place },
+            [(paths.is_empty(), Fault::NoMovedPath)],
+        ));
     }
-    for (place, (join, joined)) in (1..).zip(&facts.joins) {
-        found.extend(join_faults(place, join, joined));
-    }
-    for (place, (tree, checked)) in (1..).zip(&facts.checks) {
-        found.extend(check_faults(place, tree, checked));
+    for (place, joined) in (1..).zip(facts.joins.values()) {
+        let no_path = matches!(joined, Joined::Conflict { paths } if paths.is_empty());
+        found.extend(refuse(
+            Subject::Join { place },
+            [(no_path, Fault::NoConflictPath)],
+        ));
     }
     found
 }
@@ -522,124 +475,4 @@ fn refuse(subject: Subject, faults: impl IntoIterator<Item = (bool, Fault)>) -> 
         .filter(|(present, _)| *present)
         .map(|(_, fault)| Refusal { subject, fault })
         .collect()
-}
-
-fn member_faults(
-    place: usize,
-    member: &Member,
-    base: &Base,
-    members: &[Member],
-    facts: &Facts,
-) -> Vec<Refusal> {
-    let Branch { name, head } = &member.branch;
-    let names = members.iter().filter(|other| other.branch.name == *name);
-    let heads = members.iter().filter(|other| other.branch.head == *head);
-    let (good_name, good_head) = (is_name(name), is_object_id(head));
-    let (good_tree, good_own_base) = (is_object_id(&member.tree), is_object_id(&member.own_base));
-    let built_elsewhere = good_own_base && is_object_id(&base.tree) && member.own_base != base.tree;
-    let joined = good_name && good_head && good_own_base;
-    refuse(
-        Subject::Member { place },
-        [
-            (!good_name, Fault::BadName),
-            (!good_head, Fault::BadCommit),
-            (!good_tree, Fault::BadTree),
-            (!good_own_base, Fault::BadOwnBase),
-            (!all_paths(&member.paths), Fault::BadPath),
-            (good_name && names.count() > 1, Fault::SameName),
-            (good_head && heads.count() > 1, Fault::SameHead),
-            (!member.passed_alone, Fault::NotPassedAlone),
-            (
-                member.passed_alone && good_tree && has_failed(&member.tree, facts),
-                Fault::FailedAlone,
-            ),
-            (
-                member.passed_alone && joined && fails_on_own_base(member, facts),
-                Fault::AgainstOwnBase,
-            ),
-            (
-                built_elsewhere && base_move(base, member, facts).is_none(),
-                Fault::NoBaseMove,
-            ),
-        ],
-    )
-}
-
-fn has_failed(tree: &str, facts: &Facts) -> bool {
-    matches!(facts.checks.get(tree), Some(Checked::Failed { .. }))
-}
-
-fn fails_on_own_base(member: &Member, facts: &Facts) -> bool {
-    let join = Join {
-        onto: member.own_base.clone(),
-        member: member.branch.clone(),
-    };
-    match facts.joins.get(&join) {
-        Some(Joined::Conflict { .. }) => true,
-        Some(Joined::Tree(tree)) => {
-            is_object_id(&member.tree)
-                && *tree != member.tree
-                && is_object_id(tree)
-                && has_failed(tree, facts)
-        }
-        None => false,
-    }
-}
-
-fn move_faults(place: usize, moved: &Move, paths: &[String]) -> Vec<Refusal> {
-    let (good_from, good_to) = (is_object_id(&moved.from), is_object_id(&moved.to));
-    refuse(
-        Subject::Move { place },
-        [
-            (!good_from, Fault::BadFrom),
-            (!good_to, Fault::BadTo),
-            (paths.is_empty(), Fault::NoMovedPath),
-            (good_from && moved.from == moved.to, Fault::NoMove),
-            (!all_paths(paths), Fault::BadPath),
-        ],
-    )
-}
-
-fn join_faults(place: usize, join: &Join, joined: &Joined) -> Vec<Refusal> {
-    let (bad_tree, no_path, bad_path) = match joined {
-        Joined::Tree(tree) => (!is_object_id(tree), false, false),
-        Joined::Conflict { paths } => (false, paths.is_empty(), !all_paths(paths)),
-    };
-    refuse(
-        Subject::Join { place },
-        [
-            (!is_name(&join.member.name), Fault::BadName),
-            (!is_object_id(&join.member.head), Fault::BadCommit),
-            (!is_object_id(&join.onto), Fault::BadOnto),
-            (bad_tree, Fault::BadTree),
-            (no_path, Fault::NoConflictPath),
-            (bad_path, Fault::BadPath),
-        ],
-    )
-}
-
-fn check_faults(place: usize, tree: &str, checked: &Checked) -> Vec<Refusal> {
-    let (no_job, bad_job) = match checked {
-        Checked::Passed => (false, false),
-        Checked::Failed { jobs } => (jobs.is_empty(), !jobs.iter().all(|job| is_name(job))),
-    };
-    refuse(
-        Subject::Check { place },
-        [
-            (!is_object_id(tree), Fault::BadTree),
-            (no_job, Fault::NoFailedJob),
-            (bad_job, Fault::BadName),
-        ],
-    )
-}
-
-fn are_members(names: &[String]) -> bool {
-    names
-        .iter()
-        .enumerate()
-        .all(|(index, name)| is_name(name) && !names[..index].contains(name))
-}
-
-fn all_paths(list: &[String]) -> bool {
-    list.iter().all(|path| is_path(path))
 }

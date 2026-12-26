@@ -1,6 +1,6 @@
 use crate::code::{self, Code, DEPTH, Index, TESTS, WRAPPERS, below, children, field};
 use crate::git::{self, AddedLine, GitError};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tree_sitter::{Node, Tree};
 
@@ -191,8 +191,7 @@ fn is_swift_switch_off(text: &str, is_plan: bool) -> bool {
 }
 
 fn read(root: &Path, path: &str) -> Option<(String, Tree)> {
-    let text =
-        git::read_project_file(root, path).and_then(|bytes| String::from_utf8(bytes).ok())?;
+    let text = git::project_text(root, path)?;
     let tree = code::tree(path, &text)?;
     Some((text, tree))
 }
@@ -210,19 +209,24 @@ fn of_a_test<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l 
         index: &index,
     };
     let is_of_tests = is_of_tests(code, path);
-    let mut rows: HashMap<usize, bool> = HashMap::new();
+    let mut rows = BTreeSet::new();
     for member in below(top) {
         let word = field(member, "property").filter(|_| member.kind() == "member_expression");
-        if let Some(word) = word.filter(|word| WORDS.contains(&code.said(*word))) {
-            let is_off = rows.entry(word.start_position().row).or_default();
-            *is_off = *is_off || switches_off(code, member, is_of_tests);
+        if let Some(word) = word.filter(|word| WORDS.contains(&code.said(*word)))
+            && switches_off(code, member, is_of_tests)
+        {
+            rows.insert(word.start_position().row);
         }
     }
+    on_rows(lines, &rows)
+}
+
+fn on_rows<'l>(lines: Vec<&'l AddedLine>, rows: &BTreeSet<usize>) -> Vec<&'l AddedLine> {
     lines
         .into_iter()
         .filter(|line| {
             let row = usize::try_from(line.line).unwrap_or(1).saturating_sub(1);
-            rows.get(&row).copied().unwrap_or_default()
+            rows.contains(&row)
         })
         .collect()
 }
@@ -264,13 +268,7 @@ fn of_a_runner<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'
         .filter_map(|node| turned(code, node, &runners))
         .map(|word| word.start_position().row)
         .collect();
-    lines
-        .into_iter()
-        .filter(|line| {
-            let row = usize::try_from(line.line).unwrap_or(1).saturating_sub(1);
-            rows.contains(&row)
-        })
-        .collect()
+    on_rows(lines, &rows)
 }
 
 /// The names of test functions in this file: the usual ones, what a module of tests or of fixtures

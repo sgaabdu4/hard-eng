@@ -18,8 +18,10 @@ mod tables;
 mod toml_file;
 pub(crate) mod yaml;
 
+use crate::cli;
 use crate::git::{self, Edit, TreeHasher};
 use crate::plain::{self, Object};
+use crate::stack::find::split;
 use crate::versions::actions;
 use crate::work::{CheckError, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -82,10 +84,6 @@ enum Format {
     DenoSpec,
     DenoLock,
     Actions,
-}
-
-pub(crate) fn split(path: &str) -> (&str, &str) {
-    path.rsplit_once('/').unwrap_or(("", path))
 }
 
 fn format_of(path: &str) -> Option<Format> {
@@ -430,18 +428,8 @@ pub(crate) fn of_work(root: &Path, base: &str) -> Result<Answer, CheckError> {
 }
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
-    let (mut root, mut base) = (None, None);
-    let (pairs, rest) = words.as_chunks::<2>();
-    let is_read = rest.is_empty()
-        && pairs.iter().all(|[flag, value]| {
-            let slot = match *flag {
-                "--root" => &mut root,
-                "--base" => &mut base,
-                _ => return false,
-            };
-            slot.replace(*value).is_none()
-        });
-    let (true, Some(base)) = (is_read, base) else {
+    let names = ["--root", "--base"];
+    let Ok([root, Some(base)]) = cli::flag_values(words, "version-only", names, |_| true) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };

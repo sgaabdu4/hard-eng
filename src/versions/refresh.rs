@@ -253,12 +253,8 @@ fn add_faults(root: &Path, asked: &Asked<'_>, names: &mut Names, read: u64) -> R
             .output()
             .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
     })?;
-    let wanted: Vec<(String, String, BTreeSet<String>)> = wanted
-        .into_iter()
-        .map(|(key, (name, versions))| (key.to_owned(), name.to_owned(), versions))
-        .collect();
-    for (key, name, versions) in wanted {
-        if let Some(Ok(known)) = names.get_mut(&key) {
+    for (key, (name, versions)) in wanted {
+        if let Some(Ok(known)) = names.get_mut(key) {
             keep(
                 known,
                 versions,

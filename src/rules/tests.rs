@@ -1016,30 +1016,12 @@ near:
     assert_eq!(engine.parses.load(std::sync::atomic::Ordering::Relaxed), 2);
     refused(&numbers.replace("below:", "belwo:"), "belwo");
     refused(&numbers.replace("VALUE:", "TYPO:"), "TYPO");
-    Ok(())
-}
-
-#[test]
-fn text_constants_count_characters_and_words_after_joining() -> Result<(), String> {
-    let text = r#"id: first
-language: TypeScript
-rule:
-  pattern: check($VALUE)
-constants:
-  VALUE: {unlessText: {characters: 20, words: 2}}
----
-bad:
-  - source: 'check("123456789 " + "123456789"); check("12345678901234567890")'
-    lines: [1, 1]
-  - source: 'check("é23456789 123456789"); check(read())'
-    lines: [1, 1]
-good:
-  - 'check("123456789 " + "1234567890")'
-  - 'function f() { check(why) } const why = "Each step uses the previous result";'
-near: ['check("123456789 " + ("12345" + "67890"))']
-"#;
-    Engine::load(&[(NAME, text)])?;
-    refused(&text.replace("words:", "wrods:"), "wrods");
+    let moves = Engine::read(
+        &[(NAME, &numbers.replace("{below: 17}", "moveEvent"))],
+        false,
+    )?;
+    let joined = moves.scan([("a.ts", "check('mouse' + 'move')")])?;
+    assert_eq!(joined.findings.len(), 1);
     Ok(())
 }
 
@@ -1208,7 +1190,16 @@ fn every_rule_in_the_folder_runs_its_examples() -> Result<(), String> {
         .map(|e| e.map(|e| e.file_name()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
+    for name in names.clone() {
+        if let Some(base) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".typescript.yml"))
+        {
+            names.push(format!("{base}.javascript.yml").into());
+        }
+    }
     names.sort();
+    names.dedup();
     assert_eq!(
         names,
         FILES

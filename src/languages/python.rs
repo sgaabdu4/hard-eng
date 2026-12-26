@@ -66,7 +66,7 @@ const TEST_SETTINGS: [(&str, &str); 4] = [
     (OLDER_MANIFEST, "tool:pytest"),
 ];
 
-fn at<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
+pub(super) fn at<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
     let (last, folders) = path.split_last()?;
     let mut inner = table;
     for name in folders {
@@ -80,7 +80,7 @@ pub(super) fn manifest(root: &Path, folder: &str) -> Result<Option<toml::Table>,
     table_of(root, &crate::graph::join(folder, MANIFEST))
 }
 
-fn table_of(root: &Path, file: &str) -> Result<Option<toml::Table>, String> {
+pub(super) fn table_of(root: &Path, file: &str) -> Result<Option<toml::Table>, String> {
     let Some(text) = text_of(root, file) else {
         return Ok(None);
     };
@@ -287,7 +287,7 @@ pub(super) fn module_of(path: &str) -> &str {
     first.strip_suffix(".py").unwrap_or(first)
 }
 
-fn has_module(root: &Path, folder: &str, name: &str) -> bool {
+pub(super) fn has_module(root: &Path, folder: &str, name: &str) -> bool {
     let place = root.join(folder).join(name);
     place.is_dir() || place.with_extension("py").is_file()
 }
@@ -470,7 +470,7 @@ fn write_all(
         let output = ruff(&start.folder, start.args(step))?;
         if !output.status.success() {
             let said = [output.stdout, output.stderr].concat();
-            let said = crate::check::escaped_output(&said);
+            let said = crate::git::escaped(&said);
             return Ok(Err(said.trim_end().to_owned()));
         }
     }

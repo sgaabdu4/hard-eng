@@ -200,10 +200,7 @@ pub(crate) fn judge(
     }
     let failed = |error: git::GitError| CheckError(error.0);
     let files = git::tree_files(root, ".").map_err(failed)?;
-    let read = |path: &str| {
-        let bytes = git::read_project_file(root, path)?;
-        String::from_utf8(bytes).ok()
-    };
+    let read = |path: &str| git::project_text(root, path);
     let found = find::find(&files, &read);
     let mut judging = Judging {
         changes,

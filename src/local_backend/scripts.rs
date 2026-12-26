@@ -1,7 +1,8 @@
 //! The scripts of `package.json` that a command of a package manager runs.
 use super::commands::{Shell, from_operand};
 use super::paths::{self, join};
-use crate::stack::find::{joined, split, upward};
+use crate::graph;
+use crate::stack::find::{split, upward};
 use serde_json::Value;
 
 const PACKAGE: &str = "package.json";
@@ -14,7 +15,7 @@ impl Shell<'_> {
     fn manifests(&self, folder: Option<&str>) -> Vec<(String, Value)> {
         let found: Vec<String> = match folder {
             Some(folder) => upward(folder)
-                .map(|at| joined(at, PACKAGE))
+                .map(|at| graph::join(at, PACKAGE))
                 .find(|path| self.files.contains(path))
                 .into_iter()
                 .collect(),
@@ -109,7 +110,7 @@ impl Shell<'_> {
             let Some(body) = script(name) else { continue };
             is_script = true;
             self.started.runs = true;
-            let path = joined(&at, PACKAGE);
+            let path = graph::join(&at, PACKAGE);
             if let Some(before) = script(&format!("pre{name}")) {
                 self.run(before, Some(at.clone()), &path, depth + 1);
             }

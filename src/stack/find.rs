@@ -1,5 +1,6 @@
 //! Where the backends of a project are. It reads files only.
 use super::compose;
+use crate::graph::join;
 use std::path::Path;
 
 pub(crate) const COMPOSE: [&str; 4] = [
@@ -65,14 +66,6 @@ pub(crate) fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
-pub(crate) fn joined(folder: &str, name: &str) -> String {
-    if folder.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{folder}/{name}")
-    }
-}
-
 /// The folder and each folder above it, up to the root.
 pub(crate) fn upward(folder: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(folder), |at| (!at.is_empty()).then(|| split(at).0))
@@ -108,7 +101,7 @@ pub(crate) fn may_have_backend(root: &Path) -> bool {
 fn overrides<'f>(files: &'f [String], compose: &str) -> impl Iterator<Item = &'f String> {
     let (folder, name) = split(compose);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let names = ["yaml", "yml"].map(|end| joined(folder, &format!("{stem}.override.{end}")));
+    let names = ["yaml", "yml"].map(|end| join(folder, &format!("{stem}.override.{end}")));
     files.iter().filter(move |file| names.contains(file))
 }
 
@@ -129,7 +122,7 @@ fn composes(
     for folder in folders {
         let Some(main) = COMPOSE
             .iter()
-            .map(|name| joined(folder, name))
+            .map(|name| join(folder, name))
             .find(|path| files.contains(path))
         else {
             continue;

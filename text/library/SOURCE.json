@@ -39,9 +39,6 @@
   },
   "licence_file": "appwrite/LICENSE"
  },
- "dropped": {
-  "built-in-ai/prompt-api": "byte-identical to built-in-ai/language-model"
- },
  "archive": {
   "file": "guides.zip",
   "sha256": "99acea54fa2a6db72f10ed02c7790f6f548a8e0d580d9eea75621eacab78caa6"

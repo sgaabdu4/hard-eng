@@ -4,10 +4,8 @@ use crate::git::{self, GitError};
 use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, Run, Step};
 use crate::jobs;
 use crate::record::{self, Kind, Outcome, Record, Unread, read_archive};
-use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
-use crate::tools::sha256_hex;
+use crate::stage::{Class, JobSpec, Prior, Witness};
 use crate::verify::Reports;
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -17,11 +15,10 @@ pub struct Ask<'a> {
     pub workflow: &'a str,
     pub tool_lock: &'a str,
     pub base_branch: &'a str,
-    pub release_branch: &'a str,
     pub pushed: &'a str,
     pub before: &'a str,
     pub prefix: &'a str,
-    pub candidates: &'a [String],
+    pub head: Option<&'a str>,
     pub jobs: &'a [JobSpec],
 }
 
@@ -37,8 +34,8 @@ pub struct Gathered {
     /// The commit that a request run took as its base, when that is not the one it was given.
     pub shared: Option<String>,
     pub priors: BTreeMap<String, Vec<Prior>>,
-    /// By request head: the coverage reports that the verify archive of its run holds for the tree of that run.
-    pub reports: BTreeMap<String, Reports>,
+    /// The coverage reports that the verify archive of the request run holds for the tree of that run.
+    pub reports: Option<Reports>,
     pub gaps: Vec<Gap>,
 }
 
@@ -51,21 +48,22 @@ pub fn job_spec(
     class: Class,
     scope: Vec<String>,
 ) -> Result<JobSpec, GitError> {
+    holds_inputs(root, tree, workflow, tool_lock)?;
     Ok(JobSpec {
         name: name.to_owned(),
         class,
-        definition: digest(root, tree, workflow)?,
-        tools: digest(root, tree, tool_lock)?,
         key: None,
         scope,
     })
 }
 
-fn digest(root: &Path, tree: &str, path: &str) -> Result<String, GitError> {
-    if git::files_at(root, tree, path)? != [path] {
-        return Err(GitError(format!("{path} is not a file of tree {tree}")));
+fn holds_inputs(root: &Path, tree: &str, workflow: &str, tool_lock: &str) -> Result<(), GitError> {
+    for path in [workflow, tool_lock] {
+        if git::files_at(root, tree, path)? != [path] {
+            return Err(GitError(format!("{path} is not a file of tree {tree}")));
+        }
     }
-    Ok(sha256_hex(format!("{tree}:{path}").as_bytes()))
+    Ok(())
 }
 
 const COMMIT_ID: &str = "the candidate is not a commit id";
@@ -87,7 +85,6 @@ const NO_HOST_JOB: &str = "no host job runs this job";
 
 struct Request {
     repo_id: Option<u64>,
-    stage: Stage,
     tree: String,
     fault: Option<&'static str>,
 }
@@ -131,24 +128,10 @@ impl Newest {
 
 pub fn gather(ask: &Ask, host: &Host) -> Gathered {
     let mut gathered = Gathered::default();
-    let mut heads: Vec<&String> = ask.candidates.iter().collect();
-    heads.sort_unstable();
-    heads.dedup();
-    let pulls = OnceCell::new();
-    for head in heads {
-        gather_one(ask, host, head, &pulls, &mut gathered);
+    if let Some(head) = ask.head {
+        gather_one(ask, host, head, &mut gathered);
     }
     gathered
-}
-
-fn pulls_of<'a>(
-    ask: &Ask,
-    host: &Host,
-    pulls: &'a OnceCell<Option<Vec<CommitPull>>>,
-) -> Option<&'a [CommitPull]> {
-    pulls
-        .get_or_init(|| host.commit_pulls(ask.repo, ask.pushed).ok())
-        .as_deref()
 }
 
 fn holds(holds: bool, fact: &'static str) -> Result<(), &'static str> {
@@ -160,13 +143,7 @@ fn records_attempt(name: &str) -> Option<u32> {
     attempt.parse().ok()
 }
 
-fn gather_one(
-    ask: &Ask,
-    host: &Host,
-    head: &str,
-    pulls: &OnceCell<Option<Vec<CommitPull>>>,
-    gathered: &mut Gathered,
-) {
+fn gather_one(ask: &Ask, host: &Host, head: &str, gathered: &mut Gathered) {
     let gap = |job: Option<&JobSpec>, fact| Gap {
         head: head.to_owned(),
         job: job.map(|spec| spec.name.clone()),
@@ -175,7 +152,7 @@ fn gather_one(
     if !is_object_id(head) {
         return gathered.gaps.push(gap(None, COMMIT_ID));
     }
-    let Ok(runs) = host.runs(ask.repo, head) else {
+    let Ok(runs) = host.runs(ask.repo, head, "pull_request") else {
         return gathered.gaps.push(gap(None, RUNS_UNREAD));
     };
     let Some(run) = runs
@@ -191,7 +168,8 @@ fn gather_one(
         entries += 1;
         newest.see(Some(entry.run_attempt));
     }
-    let request = match request_of(ask, run, head, entries, pulls_of(ask, host, pulls)) {
+    let pulls = host.commit_pulls(ask.repo, ask.pushed).ok();
+    let request = match request_of(ask, run, head, entries, pulls.as_deref()) {
         Ok(request) => request,
         Err(fact) => return gathered.gaps.push(gap(None, fact)),
     };
@@ -282,14 +260,13 @@ fn gather_one(
             job_gap(spec, NO_HOST_JOB);
             continue;
         };
-        let witness = |inputs, facts: Option<&JobFacts>| Witness {
+        let witness = |inputs_read, facts: Option<&JobFacts>| Witness {
             repo: ask.repo.to_owned(),
-            stage: request.stage,
             workflow: ask.workflow.to_owned(),
             run_id: run.id.to_string(),
             job: spec.name.clone(),
             tree: request.tree.clone(),
-            inputs,
+            inputs_read,
             head_holds_base: head_holds_base && facts.is_some(),
             attempt: facts.map_or(run.run_attempt, |facts| facts.attempt),
             newest_attempt: newest.attempt(),
@@ -302,7 +279,7 @@ fn gather_one(
             (Some(Ok(Seen::Doubled)), _) => {
                 job_gap(spec, JOB_TWICE);
                 priors.push(Prior {
-                    witness: witness(None, None),
+                    witness: witness(false, None),
                     found: Found::Ambiguous,
                     scope: Vec::new(),
                 });
@@ -317,15 +294,12 @@ fn gather_one(
         if let Some(fact) = facts.fault.or(archive.gap) {
             job_gap(spec, fact);
         }
-        let inputs = if fault.is_none() && facts.fault.is_none() && !archive.fault {
-            let inputs = run_inputs(ask, spec, &request);
-            if inputs.is_none() {
-                job_gap(spec, INPUTS);
-            }
-            inputs
-        } else {
-            None
-        };
+        let sound = fault.is_none() && facts.fault.is_none() && !archive.fault;
+        let inputs_read =
+            sound && holds_inputs(ask.root, &request.tree, ask.workflow, ask.tool_lock).is_ok();
+        if sound && !inputs_read {
+            job_gap(spec, INPUTS);
+        }
         let found = match &archive.read {
             Ok(read) => open(read, &spec.name),
             Err(found) => found.clone(),
@@ -342,7 +316,7 @@ fn gather_one(
             }
         };
         priors.push(Prior {
-            witness: witness(inputs, Some(facts)),
+            witness: witness(inputs_read, Some(facts)),
             found,
             scope: record_scope,
         });
@@ -352,10 +326,7 @@ fn gather_one(
             .reports
             .into_iter()
             .filter(|report| report.tree == request.tree);
-        gathered.reports.insert(
-            head.to_owned(),
-            own.map(|report| (report.start, report.bytes)).collect(),
-        );
+        gathered.reports = Some(own.map(|report| (report.start, report.bytes)).collect());
     }
     for prior in priors {
         gathered
@@ -392,13 +363,7 @@ fn request_of(
         (None, _) => return Err("pulls[].head.sha"),
         (Some(_), Some(_)) => return Err(REQUEST_TWICE),
     };
-    let stage = if pull.base.git_ref == ask.base_branch {
-        Stage::TaskRequest
-    } else if pull.base.git_ref == ask.release_branch {
-        Stage::ReleaseRequest
-    } else {
-        return Err("pulls[].base.ref");
-    };
+    holds(pull.base.git_ref == ask.base_branch, "pulls[].base.ref")?;
     let commit = run
         .head_commit
         .as_ref()
@@ -414,7 +379,6 @@ fn request_of(
     let repo_id = run.repository.as_ref().and_then(|repository| repository.id);
     Ok(Request {
         repo_id,
-        stage,
         tree,
         fault: run_fault(ask, run, pull, head, entries).err(),
     })
@@ -583,20 +547,6 @@ fn compare_holds(ask: &Ask, host: &Host, head: &str) -> Result<Option<String>, &
         "compare.status",
     )?;
     Ok(None)
-}
-
-fn run_inputs(ask: &Ask, spec: &JobSpec, request: &Request) -> Option<String> {
-    let earlier = job_spec(
-        ask.root,
-        &request.tree,
-        ask.workflow,
-        ask.tool_lock,
-        &spec.name,
-        spec.class,
-        Vec::new(),
-    )
-    .ok()?;
-    Some(identity(&earlier, &request.tree, ask.before))
 }
 
 fn owner_fault(owner: &ArtifactRun, run: &Run, request: &Request) -> Result<(), &'static str> {

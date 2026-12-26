@@ -1,5 +1,6 @@
 use crate::fault_index;
 use crate::git::{self, Between};
+use crate::graph::DEPENDENCY_SECTIONS;
 use crate::plain;
 use crate::private::PrivateFolder;
 use crate::registry;
@@ -45,12 +46,6 @@ const NETWORK_ENV: [&str; 9] = [
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
     "NODE_EXTRA_CA_CERTS",
-];
-const SECTIONS: [&str; 4] = [
-    "dependencies",
-    "devDependencies",
-    "optionalDependencies",
-    "peerDependencies",
 ];
 
 /// The published list of known faults for the packages of one registry.
@@ -154,26 +149,6 @@ pub struct Checked<T> {
     pub unproved: Vec<String>,
 }
 
-impl<T> Checked<T> {
-    fn none() -> Checked<T> {
-        Checked {
-            found: Vec::new(),
-            unproved: Vec::new(),
-        }
-    }
-
-    fn unproved(why: String) -> Checked<T> {
-        Checked {
-            found: Vec::new(),
-            unproved: vec![why],
-        }
-    }
-
-    pub fn passed(&self) -> bool {
-        self.found.is_empty() && self.unproved.is_empty()
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Package {
     pub name: String,
@@ -268,12 +243,10 @@ fn published<'a>(source: &str, parts: &'a [Value]) -> Option<(&'a str, &'a str)>
 }
 
 // `None`: there is no lock and no package that one would hold.
-pub(crate) fn head_lock(root: &Path) -> Result<Option<String>, String> {
+pub fn head_lock(root: &Path) -> Result<Option<String>, String> {
     let is_there = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
     let text = |name: &str| {
-        git::read_project_file(root, name)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or_else(|| format!("{name} is not a regular UTF-8 file"))
+        git::project_text(root, name).ok_or_else(|| format!("{name} is not a regular UTF-8 file"))
     };
     if is_there(LOCK) {
         return text(LOCK).map(Some);
@@ -288,7 +261,7 @@ pub(crate) fn head_lock(root: &Path) -> Result<Option<String>, String> {
     }
     let manifest = plain::object(&text("package.json")?)
         .map_err(|why| format!("package.json cannot be read: {why}"))?;
-    let declares = SECTIONS.iter().any(|section| {
+    let declares = DEPENDENCY_SECTIONS.iter().any(|section| {
         manifest
             .get(*section)
             .is_some_and(|table| table.as_object().is_none_or(|table| !table.is_empty()))
@@ -507,21 +480,20 @@ fn is_told_twice(list: List, vulnerability: &Vulnerability, scanned: &Scanned) -
         })
 }
 
+fn ended(code: Option<i32>) -> String {
+    code.map_or_else(|| "no exit code".into(), |code| format!("exit code {code}"))
+}
+
 pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<Advisory> {
     let mut checked = Checked {
         found: Vec::new(),
-        unproved: outside(&lock.other),
+        unproved: Vec::new(),
     };
     // A failed request leaves a full package list with no advisory, so only 0 and 1 are read.
     let code = match exit {
         Some(code @ (0 | 1)) => code,
-        Some(code) => {
-            let why = format!("the vulnerability scan failed with exit code {code}");
-            checked.unproved.push(why);
-            return checked;
-        }
-        None => {
-            let why = "the vulnerability scan ended with no exit code".to_owned();
+        code => {
+            let why = format!("the vulnerability scan failed with {}", ended(code));
             checked.unproved.push(why);
             return checked;
         }
@@ -591,15 +563,6 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
     checked
 }
 
-fn outside(other: &BTreeSet<(String, String)>) -> Vec<String> {
-    other
-        .iter()
-        .map(|(name, source)| {
-            format!("{name}@{source} is not from a package registry, so no advisory list covers it")
-        })
-        .collect()
-}
-
 /// The pinned osv-scanner and the folder of the program that holds its local advisory list.
 pub struct Scanner<'a> {
     pub program: &'a Path,
@@ -651,13 +614,8 @@ impl Scanner<'_> {
         Ok(read_advisories(&report, run.status.code(), lock))
     }
 
-    fn complete(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Vec<Advisory>, String> {
-        let run = self.run(folder, list, lock.list, &["--offline"])?;
-        complete(run, lock)
-    }
-
     /// Every advisory for the packages of a lock. `start` runs the command.
-    pub(crate) fn faults(
+    pub fn faults(
         &self,
         text: &str,
         lock: &Lock,
@@ -749,9 +707,10 @@ fn without_probe(mut run: Output) -> Result<Option<(Output, BTreeSet<String>)>, 
         // The known bad package alone gives 1.
         Some(0) => return Ok(None),
         code => {
-            let code =
-                code.map_or_else(|| "no exit code".into(), |code| format!("exit code {code}"));
-            return Err(format!("the vulnerability scan failed with {code}"));
+            return Err(format!(
+                "the vulnerability scan failed with {}",
+                ended(code)
+            ));
         }
     }
     let mut report: Value = serde_json::from_slice(&run.stdout).map_err(failed)?;
@@ -789,15 +748,9 @@ fn without_probe(mut run: Output) -> Result<Option<(Output, BTreeSet<String>)>, 
     Ok(Some((run, listed)))
 }
 
-// A package from outside a registry is in no list, so it does not make the scan short.
 fn complete(run: Output, lock: &Lock) -> Result<Vec<Advisory>, String> {
-    let published = Lock {
-        published: lock.published.clone(),
-        list: lock.list,
-        ..Lock::default()
-    };
     let report = String::from_utf8(run.stdout).unwrap_or_default();
-    let checked = read_advisories(&report, run.status.code(), &published);
+    let checked = read_advisories(&report, run.status.code(), lock);
     if !checked.unproved.is_empty() {
         return Err(checked.unproved.join("; "));
     }
@@ -845,7 +798,7 @@ pub(crate) fn stored(list: &Path, of: List, now: SystemTime) -> Stored {
 }
 
 // The scanner takes a list with no entry, or with a broken one, and reports no advisory for it.
-pub(crate) fn usable(list: &Path, of: List, now: SystemTime) -> Result<(), String> {
+pub fn usable(list: &Path, of: List, now: SystemTime) -> Result<(), String> {
     const NONE: &str = "there is no local advisory list. Next step: download it.";
     let record = record(list, of).ok_or(NONE)?;
     let stored = fs::read(list.join(of.file())).map_err(|_| NONE)?;
@@ -894,12 +847,9 @@ fn download(
     ];
     let code = scanner.run(&probe, new, of, &fetch)?.status.code();
     if code != Some(1) {
-        let code = code.map_or_else(
-            || "no exit code".to_owned(),
-            |code| format!("exit code {code}"),
-        );
         return Err(format!(
-            "the advisory list cannot be downloaded: the vulnerability scanner ended with {code}"
+            "the advisory list cannot be downloaded: the vulnerability scanner ended with {}",
+            ended(code)
         ));
     }
     let stored = fs::read(new.join(of.file()))
@@ -941,36 +891,6 @@ fn download(
         index_of(list, &sha256_hex(&stored));
     }
     Ok(())
-}
-
-pub fn advisories(scanner: &Scanner, root: &Path, now: SystemTime) -> Checked<Advisory> {
-    let lock = match head_lock(root) {
-        Ok(Some(text)) => lock(root, &text),
-        Ok(None) => return Checked::none(),
-        Err(why) => Err(why),
-    };
-    let lock = match lock {
-        Ok(lock) => lock,
-        Err(why) => return Checked::unproved(why),
-    };
-    let not_proved = |why: String| {
-        let mut unproved = outside(&lock.other);
-        unproved.push(why);
-        Checked {
-            found: Vec::new(),
-            unproved,
-        }
-    };
-    if lock.published.is_empty() {
-        return Checked {
-            found: Vec::new(),
-            unproved: outside(&lock.other),
-        };
-    }
-    let list = scanner.list_folder();
-    usable(&list, List::Npm, now)
-        .and_then(|()| scanner.read(root, &list, &lock))
-        .unwrap_or_else(not_proved)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1145,18 +1065,11 @@ struct Dist {
 }
 
 /// `report` is the output of `bun info <name>@<version> --json`.
-pub fn read_release(
+pub fn read_published(
     report: &str,
     exit: Option<i32>,
     package: &Package,
-    required: u64,
-    now: SystemTime,
-) -> Result<Option<Young>, String> {
-    let published = read_published(report, exit, package)?;
-    judge_age(package, &published, required, now)
-}
-
-fn read_published(report: &str, exit: Option<i32>, package: &Package) -> Result<String, String> {
+) -> Result<String, String> {
     let Package {
         name,
         version,
@@ -1188,7 +1101,7 @@ fn no_time(package: &Package) -> String {
     format!("{name}@{version}: the registry gives no publish time")
 }
 
-pub(crate) fn judge_age(
+pub fn judge_age(
     package: &Package,
     published: &str,
     required: u64,
@@ -1260,29 +1173,15 @@ pub(crate) fn setting(root: &Path) -> Result<Option<ReleaseAge>, String> {
     if fs::symlink_metadata(root.join("bunfig.toml")).is_err() {
         return Ok(None);
     }
-    let text = git::read_project_file(root, "bunfig.toml")
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or("bunfig.toml is not a regular UTF-8 file")?;
+    let text =
+        git::project_text(root, "bunfig.toml").ok_or("bunfig.toml is not a regular UTF-8 file")?;
     release_age(&text)
 }
 
 // A raise, not a finding: the fault to stop is a young package, and the setting only names an age.
-pub(crate) fn required(age: Option<&ReleaseAge>, package: &Package) -> u64 {
+pub fn required(age: Option<&ReleaseAge>, package: &Package) -> u64 {
     age.filter(|age| !age.excludes_version(&package.name, &package.version))
         .map_or(RELEASE_AGE_FLOOR, |age| age.seconds.max(RELEASE_AGE_FLOOR))
-}
-
-fn release(
-    bun: &Path,
-    root: &Path,
-    (head, package): (&Lock, &Package),
-    required: u64,
-    now: SystemTime,
-) -> Result<Option<Young>, String> {
-    let at = registry::asked(bun, root, registry::scope(&package.name))
-        .map_err(|why| format!("{}@{}: {why}", package.name, package.version))?;
-    let published = ask(bun, root, (head, package), &at)?;
-    judge_age(package, &published, required, now)
 }
 
 /// The publish time that the registry gives for the locked bytes of the package.
@@ -1332,24 +1231,8 @@ fn is_fix(old: &[&Advisory], new: &[&Advisory]) -> bool {
         && old.iter().any(|one| one.fixed && !listed(new, &one.id))
 }
 
-// A young version that leaves a known fault behind, by the advisories of both locks.
-fn fixes(
-    scanner: &Scanner,
-    root: &Path,
-    (base_text, base): (&str, &Lock),
-    head: &Lock,
-    now: SystemTime,
-) -> Result<BTreeSet<(String, String)>, String> {
-    let list = scanner.list_folder();
-    usable(&list, List::Npm, now)?;
-    let folder = lock_folder(List::Npm, base_text)?;
-    let before = scanner.complete(folder.path(), &list, base)?;
-    let after = scanner.complete(root, &list, head)?;
-    Ok(fixed(base, &before, head, &after))
-}
-
 /// Name and version of each package that takes the place of faulty ones.
-pub(crate) fn fixed(
+pub fn fixed(
     base: &Lock,
     before: &[Advisory],
     head: &Lock,
@@ -1367,68 +1250,4 @@ pub(crate) fn fixed(
         }
     }
     fixes
-}
-
-/// Holds each package that the change adds to `bun.lock` to a release age. A version that fixes
-/// a known fault is not held to it.
-pub fn young(
-    bun: &Path,
-    scanner: &Scanner,
-    root: &Path,
-    base_lock: Option<&str>,
-    now: SystemTime,
-) -> Checked<Young> {
-    let head = match head_lock(root) {
-        Ok(Some(text)) => lock(root, &text),
-        Ok(None) => return Checked::none(),
-        Err(why) => Err(why),
-    };
-    let head = match head {
-        Ok(head) => head,
-        Err(why) => return Checked::unproved(why),
-    };
-    // With no readable base every package counts as new.
-    let base = base_lock
-        .and_then(|text| lock(root, text).ok())
-        .unwrap_or_default();
-    let added: Vec<&Package> = head.published.difference(&base.published).collect();
-    let other: Vec<&(String, String)> = head.other.difference(&base.other).collect();
-    if added.is_empty() && other.is_empty() {
-        return Checked::none();
-    }
-    let age = match setting(root) {
-        Ok(age) => age,
-        Err(why) => return Checked::unproved(why),
-    };
-    let mut checked = Checked::none();
-    for package in added {
-        match release(
-            bun,
-            root,
-            (&head, package),
-            required(age.as_ref(), package),
-            now,
-        ) {
-            Ok(young) => checked.found.extend(young),
-            Err(why) => checked.unproved.push(why),
-        }
-    }
-    for (name, source) in other {
-        checked.unproved.push(format!(
-            "{name}@{source} is not from a package registry, so no publish time is known for it"
-        ));
-    }
-    let replaces = |young: &Young| !only_in(&base, &head, &young.package).is_empty();
-    if checked.found.iter().any(replaces) {
-        let before = (base_lock.unwrap_or_default(), &base);
-        match fixes(scanner, root, before, &head, now) {
-            Ok(fixes) => checked
-                .found
-                .retain(|one| !fixes.contains(&(one.package.clone(), one.version.clone()))),
-            Err(why) => checked.unproved.push(format!(
-                "whether a young version fixes a known fault is not known: {why}"
-            )),
-        }
-    }
-    checked
 }

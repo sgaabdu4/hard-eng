@@ -15,9 +15,9 @@ use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
 use crate::react_doctor;
-use crate::record::{Evidence, Writer};
+use crate::record::Writer;
 use crate::reformatted::{self, Reformatted};
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::report::{self, Format, JsonType, Location, Outcome};
 use crate::signed;
 use crate::store::{Lookup, Store};
 use crate::supply::Answer;
@@ -38,6 +38,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const LINT_SETTINGS: &str = include_str!("lint-settings.json");
+const NO_KEY: &str = "no-key";
 pub use crate::verify::Tools;
 
 pub type Options = work::Options<Tools>;
@@ -48,7 +49,7 @@ struct Context<'a> {
     /// The first reading of this checkout, which began before the first job.
     first: std::cell::Cell<Option<FirstReading>>,
     disk: std::cell::OnceCell<Result<key::Disk, key::Unnamed>>,
-    judged: std::cell::OnceCell<key::Judged>,
+    judged: std::cell::OnceCell<Result<(), key::Unnamed>>,
     store: Option<&'a Store>,
     writer: Writer,
     root: PathBuf,
@@ -58,7 +59,6 @@ struct Context<'a> {
     dir: PathBuf,
     bun: &'a work::Tool,
     reformatted: Reformatted<'a>,
-    pin: String,
     changes: Vec<Change>,
     listed: BTreeSet<String>,
     base_files: Vec<String>,
@@ -83,10 +83,7 @@ struct Said {
 }
 
 fn said(run: &Exec) -> Said {
-    let own = |bytes: &[u8]| {
-        String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
-    };
-    let full = format!("{}{}", own(&run.stdout), own(&run.stderr));
+    let full = format!("{}{}", git::escaped(&run.stdout), git::escaped(&run.stderr));
     let first = full
         .lines()
         .map(str::trim)
@@ -115,9 +112,7 @@ struct Asked<'a> {
 
 fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, CheckError> {
     let is_emptied = loaded.is_emptied();
-    let dir = work::absolute(&asked.options.records)?.join(&asked.tree);
-    fs::create_dir_all(&dir).map_err(io)?;
-    let dir = fs::canonicalize(dir).map_err(io)?;
+    let dir = work::record_folder(&asked.options.records, &asked.tree)?;
     let bun = &asked.options.tools.bun;
     Ok(Context {
         reformatted: Reformatted::new(&loaded.root, &loaded.base, bun),
@@ -132,7 +127,6 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         tree: asked.tree,
         dir,
         bun,
-        pin: pinned("bun")?,
         changes: loaded.changes,
         listed: loaded.listed,
         base_files: loaded.base_files,
@@ -278,13 +272,7 @@ fn package_of(compiler: &Compiler<'_>, name: &str) -> Result<Option<Package>, Ch
     let mut is_referenced = false;
     let mut read = BTreeSet::new();
     if has_settings {
-        let projects = package_projects(
-            context,
-            name,
-            &mut Vec::new(),
-            &mut Vec::new(),
-            &mut Vec::new(),
-        )?;
+        let projects = package_projects(context, name, &mut Vec::new(), &mut Vec::new())?;
         if projects.refused {
             return Ok(None);
         }
@@ -364,10 +352,7 @@ pub(crate) fn run_checks(
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
     let in_ci = origin::in_ci(&writer, ci);
-    let store = match &options.tools.store {
-        Some(path) if !in_ci => Some(Store::new(work::absolute(path)?)),
-        _ => None,
-    };
+    let store = work::open_store(options.tools.store.as_deref(), in_ci)?;
     let mut summary = attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)?;
     // A turn end asks for itself, because its stored answer does not know the words of a commit.
     if !options.tools.is_turn_end
@@ -434,7 +419,6 @@ fn attempt(
         && crate::supply::is_due(&loaded.root, store)
     {
         expected.push(jobs::Expected {
-            workflow: jobs::WORKFLOW.to_owned(),
             job: jobs::PACKAGES.to_owned(),
         });
     }
@@ -460,7 +444,7 @@ fn attempt(
     let mut context = context(loaded, asked)?;
 
     let proof = tools::Proof::of(options.tools.is_turn_end);
-    let others = languages::Started::new(languages::Own {
+    let others = languages::started(languages::Own {
         root: context.root.clone(),
         dir: context.dir.clone(),
         base: context.base.clone(),
@@ -564,7 +548,7 @@ fn attempt(
                 digest.and_then(|_| dart_outside(&context, &dart, "")),
             ),
         };
-        dead_code::Beside::start(dead_code::Run {
+        dead_code::beside(dead_code::Run {
             language: *language,
             root: context.root.clone(),
             dir: context.dir.clone(),
@@ -586,7 +570,7 @@ fn attempt(
             is_stored_only: options.tools.is_turn_end && *language != Language::Script,
         })
     };
-    let beside: Vec<dead_code::Beside> = dead_keys.iter().map(besides).collect();
+    let beside: Vec<_> = dead_keys.iter().map(besides).collect();
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -735,10 +719,7 @@ fn attempt(
     // On the first run the key of the secrets waits for the reading that runs beside the jobs.
     let keep = |supply: &crate::supply::Started, report: &[u8]| {
         // With no other job left, the end of this run reads the files anyway and stores the report.
-        if !supply.has_packages()
-            && others.is_over()
-            && beside.iter().all(dead_code::Beside::is_over)
-        {
+        if !supply.has_packages() && others.is_over() && beside.iter().all(work::Joined::is_over) {
             return;
         }
         let key = if is_first && context.fault().is_none() {
@@ -765,7 +746,7 @@ fn attempt(
         }
     };
     let answers = supply.ended(&context.reformatted, &keep);
-    let others = others.ended();
+    let others = others.ended("the jobs for other languages");
     if is_first {
         // A file moved while the jobs ran, so nobody knows which bytes they saw.
         if answers.is_ok() && context.disk().as_ref().is_err_and(key::Unnamed::is_moved) {
@@ -782,8 +763,10 @@ fn attempt(
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
-    let dead_code: Result<Vec<Option<Answer>>, CheckError> =
-        beside.into_iter().map(dead_code::Beside::answer).collect();
+    let dead_code: Result<Vec<Option<Answer>>, CheckError> = beside
+        .into_iter()
+        .map(|job| job.ended("the job for dead code"))
+        .collect();
     if dead_code.is_err() && refusal.is_none() {
         context.save_finished(&finished);
     }
@@ -878,22 +861,11 @@ fn attempt(
             )
         })
         .collect();
-    if rules_key.is_none()
-        && finished
-            .iter()
-            .any(|(job, hit, _)| *hit && job.name == jobs::OWN_RULES)
-    {
-        return Ok(changed(jobs::OWN_RULES, ledger));
-    }
-    if secrets_key.is_none()
-        && finished
-            .iter()
-            .any(|(job, hit, _)| *hit && job.name == jobs::SECRETS)
-    {
-        return Ok(changed(jobs::SECRETS, ledger));
-    }
-    for (language, _) in dead_keys.iter().filter(|(_, key)| key.is_none()) {
-        let name = language.job();
+    let dead_languages = dead_keys.iter().filter(|(_, key)| key.is_none());
+    let unkeyed = (rules_key.is_none().then_some(jobs::OWN_RULES).into_iter())
+        .chain(secrets_key.is_none().then_some(jobs::SECRETS))
+        .chain(dead_languages.map(|(language, _)| language.job()));
+    for name in unkeyed {
         if finished
             .iter()
             .any(|(job, hit, _)| *hit && job.name == name)
@@ -935,13 +907,7 @@ fn attempt(
                 job.inputs = crate::supply::packages_key(&job.inputs);
             }
         }
-        let record = if hit {
-            let evidence = Evidence::StoreHit {
-                path: git::shown(&job.evidence),
-                key: job.inputs.clone(),
-            };
-            work::write_record_with(&context.stamp(refusal.is_none()), &job, evidence)?
-        } else {
+        if !hit {
             if let (Some(entry), None, None) = (&entry, refusal, &unkept) {
                 context.save(&job, &entry.format, &compiled);
             }
@@ -962,8 +928,8 @@ fn attempt(
             {
                 let _ = store.save_report(key, &report);
             }
-            write_record(&context.stamp(refusal.is_none()), &job)?
-        };
+        }
+        let record = write_record(&context.stamp(refusal.is_none()), &job, hit)?;
         ledger.ran(&job, record);
         if let (Some(store), Some(entry)) = (store, entry)
             && let Some(change) = entry.named.change(hit, store, &context.root, job.name)
@@ -1003,11 +969,7 @@ fn attempt(
             ""
         };
         let hint = if format_findings {
-            let root = if options.root == Path::new(".") {
-                String::new()
-            } else {
-                format!(" --root {}", crate::git::shell_word(&options.root))
-            };
+            let root = crate::git::root_flag(&options.root);
             format!(
                 " The format findings are fixed by: hard-eng format --base {}{root}.",
                 crate::git::shell_word(Path::new(&options.base))
@@ -1154,7 +1116,7 @@ impl Context<'_> {
 
     fn fault(&self) -> Option<key::Unnamed> {
         let disk = self.disk().as_ref().ok()?;
-        self.judged(disk).fault().cloned()
+        self.judged(disk).clone().err()
     }
 
     /// Gives the finished jobs their keys, by the first reading.
@@ -1216,7 +1178,7 @@ impl Context<'_> {
         Ok(look)
     }
 
-    fn judged(&self, disk: &key::Disk) -> &key::Judged {
+    fn judged(&self, disk: &key::Disk) -> &Result<(), key::Unnamed> {
         self.judged
             .get_or_init(|| key::judge(&self.root, &self.pick, disk))
     }
@@ -1292,14 +1254,6 @@ fn misses_a_file(outcome: &Outcome) -> bool {
     locations.len() != *count || locations.iter().any(missing)
 }
 
-fn pinned(name: &str) -> Result<String, CheckError> {
-    let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
-    let platform = tools::platform()
-        .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
-    let pin = tools::pin(&lock, name, platform).map_err(|error| CheckError(error.to_string()))?;
-    Ok(format!("{name} {} {}", pin.version, pin.content_sha256))
-}
-
 fn exec(context: &Context<'_>, lease: &Booking<'_>, args: &[OsString]) -> Result<Exec, CheckError> {
     let mut command = work::tool_command(&context.bun.path()?, &context.root);
     let (head, files) = args.split_at(
@@ -1331,7 +1285,7 @@ fn skipped(context: &Context<'_>, name: &'static str, why: &str) -> Result<Job, 
         outcome: Outcome::Pass,
         skipped: true,
         evidence,
-        inputs: identity(&context.root, name, &[why.to_owned()], &[]),
+        inputs: NO_KEY.to_owned(),
     })
 }
 
@@ -1369,10 +1323,6 @@ pub(crate) fn format_args(mode: &str, files: &[String]) -> Vec<OsString> {
     args.push(mode.into());
     args.extend(work::path_args(files));
     args
-}
-
-pub(crate) fn escaped_output(bytes: &[u8]) -> String {
-    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
 /// Without an SDK the jobs of the Dart tools are owed, and the others still run.
@@ -1603,7 +1553,7 @@ fn format_dart(loaded: &work::Loaded) -> Result<Option<Summary>, CheckError> {
             files.len()
         )]
     } else {
-        vec![escaped_output(&output.stderr).trim_end().to_owned()]
+        vec![git::escaped(&output.stderr).trim_end().to_owned()]
     };
     Ok(Some(Summary { passed, lines }))
 }
@@ -1653,7 +1603,7 @@ fn format_scripts(options: &Options, loaded: &work::Loaded) -> Result<Summary, C
     }
     let lines: Vec<String> = [&output.stdout, &output.stderr]
         .into_iter()
-        .map(|bytes| escaped_output(bytes))
+        .map(|bytes| git::escaped(bytes))
         .filter(|text| !text.is_empty())
         .map(|text| text.strip_suffix('\n').unwrap_or(&text).to_owned())
         .collect();
@@ -1674,7 +1624,7 @@ fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckEr
             name: NAME,
             outcome: Outcome::Pass,
             skipped: false,
-            inputs: identity(&context.root, NAME, &[why], &context.format.left),
+            inputs: NO_KEY.to_owned(),
             evidence,
         });
     }
@@ -1701,12 +1651,7 @@ fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckEr
         name: NAME,
         outcome,
         skipped: false,
-        inputs: identity(
-            &context.root,
-            NAME,
-            &[FORMAT_ARGS.join(" "), context.pin.clone()],
-            files,
-        ),
+        inputs: NO_KEY.to_owned(),
         evidence,
     })
 }
@@ -1768,16 +1713,7 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
         name: NAME,
         outcome,
         skipped: false,
-        inputs: identity(
-            &context.root,
-            NAME,
-            &[
-                LINT_SETTINGS.to_owned(),
-                LINT_ARGS.join(" "),
-                context.pin.clone(),
-            ],
-            files,
-        ),
+        inputs: NO_KEY.to_owned(),
         evidence,
     })
 }
@@ -1902,7 +1838,7 @@ struct Owner<'a> {
     base: &'a str,
     inside: bool,
     disk: &'a key::Disk,
-    judged: &'a key::Judged,
+    judged: &'a Result<(), key::Unnamed>,
     files: &'a [String],
     format: &'a Split,
 }
@@ -1925,6 +1861,14 @@ impl Owner<'_> {
             return crate::supply::packages_key(&key);
         }
         key
+    }
+
+    fn diff_jobs(&self, screens: bool) -> impl Iterator<Item = &'static str> {
+        let ruled = own_rules::reads(&self.loaded.project());
+        let ruled = ruled.then_some(jobs::OWN_RULES);
+        let screens = screens.then_some(jobs::DESIGN);
+        let first = [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(screens);
+        first.chain(self.supply_jobs())
     }
 
     fn dart_jobs(&self) -> impl Iterator<Item = &'static str> {
@@ -1992,7 +1936,7 @@ pub(crate) fn prior(
     ledger: &mut work::RunLedger,
     loaded: &work::Loaded,
     stamp: &Stamp<'_>,
-    (disk, judged): &(key::Disk, key::Judged),
+    (disk, judged): &(key::Disk, Result<(), key::Unnamed>),
     bun: &work::Tool,
     lintable: &[String],
 ) -> Result<(), key::Unnamed> {
@@ -2008,20 +1952,9 @@ pub(crate) fn prior(
         files: lintable,
         format: &format,
     };
-    ledger.prior(
-        stamp.dir,
-        jobs::SWITCH_OFFS,
-        owner.diff_job(jobs::SWITCH_OFFS),
-    );
-    if own_rules::reads(&loaded.project()) {
-        ledger.prior(stamp.dir, jobs::OWN_RULES, owner.diff_job(jobs::OWN_RULES));
-    }
-    if design::config(&loaded.root, &loaded.base, &loaded.changes)
-        .is_ok_and(|config| config.is_some())
-    {
-        ledger.prior(stamp.dir, jobs::DESIGN, owner.diff_job(jobs::DESIGN));
-    }
-    for name in owner.supply_jobs() {
+    let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)
+        .is_ok_and(|config| config.is_some());
+    for name in owner.diff_jobs(screens) {
         ledger.prior(stamp.dir, name, owner.diff_job(name));
     }
     for name in owner.dart_jobs() {
@@ -2078,12 +2011,8 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     };
     let hash = bun_hash(bun);
     let mut jobs = BTreeMap::new();
-    let ruled = own_rules::reads(&loaded.project()).then_some(jobs::OWN_RULES);
-    let supply = owner.supply_jobs();
     let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
-    let screens = screens.map(|_| jobs::DESIGN);
-    let by_diff = [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(screens);
-    for name in by_diff.chain(supply) {
+    for name in owner.diff_jobs(screens.is_some()) {
         jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
     }
     for name in owner.dart_jobs() {
@@ -2199,8 +2128,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let all = narrowed.as_ref().map_or(all, |narrowed| &narrowed.added);
     // The format split reads only scripts, so the other judged files are read here.
     let is_marked = |path: &&str| {
-        let bytes = git::read_project_file(&context.root, path);
-        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        let text = git::project_text(&context.root, path);
         text.is_some_and(|text| crate::tool_output::is_generated(path, &text))
     };
     let others = all
@@ -2272,31 +2200,13 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let evidence = context.dir.join("switch-offs-added.evidence.json");
     let body =
         serde_json::json!({ "scanned": added.len(), "generated": generated, "findings": findings });
-    fs::write(&evidence, body.to_string()).map_err(io)?;
-    let spec = Format::Json(JsonSpec {
-        required: vec![("scanned".into(), JsonType::Number)],
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    });
-    let texts: Vec<String> = added
-        .iter()
-        .copied()
-        .chain(&markers)
-        .chain(retries.iter().copied())
-        .map(|line| format!("{}:{}:{}", line.path, line.line, line.text))
-        .chain(lost.iter().map(ToString::to_string))
-        .collect();
-    Ok(Job {
-        name: NAME,
-        outcome: report::read(&spec, Some(0), &evidence),
-        skipped: false,
-        inputs: identity(&context.root, NAME, &texts, &[]),
+    work::placed_job(
         evidence,
-    })
+        NAME,
+        &[("scanned", JsonType::Number)],
+        body.to_string().as_bytes(),
+        NO_KEY.to_owned(),
+    )
 }
 
 pub(crate) const UNLISTED: &str = "this source file is not in the compiled set";
@@ -2334,7 +2244,7 @@ impl KeptTypes {
         };
         let place = git::shown(&context.root.join(file));
         let flags = tsc::job_flags(shown).join(" ");
-        let texts = [place, context.pin.clone(), flags, shown.to_owned()];
+        let texts = [place, context.bun.content_hash()?, flags, shown.to_owned()];
         let is_setting = |file: &&String| {
             let name = file.rsplit('/').next().unwrap_or(file);
             name.contains("lock") && !tsc::is_source(name)
@@ -2395,7 +2305,6 @@ struct Projects {
 fn package_projects(
     context: &Context<'_>,
     package: &str,
-    identity_files: &mut Vec<String>,
     refusals: &mut Vec<Location>,
     outputs: &mut Vec<String>,
 ) -> Result<Projects, CheckError> {
@@ -2469,7 +2378,6 @@ fn package_projects(
             ));
             continue;
         }
-        identity_files.push(target.clone());
         let shown = match settings_of(context, &target) {
             Ok(shown) => shown,
             Err(heard) => {
@@ -2626,12 +2534,10 @@ fn types_job(
             name: NAME,
             outcome: Outcome::Pass,
             skipped: false,
-            inputs: identity(&context.root, NAME, &[gone.join(",")], &[]),
+            inputs: NO_KEY.to_owned(),
             evidence,
         });
     }
-    let mut identity_files = Vec::new();
-    let mut reports: Vec<String> = vec![context.pin.clone()];
     let mut refusals: Vec<Location> = Vec::new();
     let mut outputs: Vec<String> = Vec::new();
     let mut compiled: Vec<Compiled> = Vec::new();
@@ -2645,7 +2551,6 @@ fn types_job(
     for package in &packages {
         lease.begin_part(graph::shown(package));
         if context.untyped.contains(package) {
-            reports.push(format!("{package} is not judged"));
             continue;
         }
         let project = graph::join(package, "tsconfig.json");
@@ -2653,16 +2558,8 @@ fn types_job(
             refusals.push(refusal(project, NO_SETTINGS.into()));
             continue;
         }
-        identity_files.push(project);
-        let mut projects = package_projects(
-            context,
-            package,
-            &mut identity_files,
-            &mut refusals,
-            &mut outputs,
-        )?;
+        let mut projects = package_projects(context, package, &mut refusals, &mut outputs)?;
         for (file, shown) in &projects.found {
-            reports.push(format!("{file}\n{shown}"));
             let problems = tsc::judge(shown, true);
             projects.refused |= !problems.is_empty();
             refusals.extend(problems.into_iter().map(|why| refusal(file.clone(), why)));
@@ -2776,7 +2673,7 @@ fn types_job(
                 locations: refusals,
             },
             skipped: false,
-            inputs: identity(&context.root, NAME, &reports, &identity_files),
+            inputs: NO_KEY.to_owned(),
             evidence,
         });
     }
@@ -2791,7 +2688,7 @@ fn types_job(
                 name: NAME,
                 outcome: Outcome::Invalid(format!("{}: {why}", run.file)),
                 skipped: false,
-                inputs: identity(&context.root, NAME, &reports, &identity_files),
+                inputs: NO_KEY.to_owned(),
                 evidence,
             });
         }
@@ -2802,23 +2699,11 @@ fn types_job(
     }
     combined.extend_from_slice(old.unwrap_or_default().as_bytes());
     fs::write(&evidence, &combined).map_err(io)?;
-    let mut inputs = context
-        .changes
-        .iter()
-        .map(|change| change.path.clone())
-        .collect::<Vec<_>>();
-    inputs.retain(|path| {
-        !context
-            .changes
-            .iter()
-            .any(|change| change.path == *path && change.deleted)
-    });
-    inputs.extend(identity_files);
     Ok(Job {
         name: NAME,
         outcome: report::read(&Format::BunCheck, code, &evidence),
         skipped: false,
-        inputs: identity(&context.root, NAME, &reports, &inputs),
+        inputs: NO_KEY.to_owned(),
         evidence,
     })
 }
