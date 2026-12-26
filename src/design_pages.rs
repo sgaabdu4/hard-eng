@@ -1,6 +1,6 @@
 //! A page of a Next, SvelteKit or Astro app uses a template of the library, itself or through its layout.
 
-use crate::design_carriers::carriers;
+use crate::design_carriers::{carriers, draws_a_frame};
 use crate::design_imports::{ALL, Module, Target, Tree, folders_of, join};
 use crate::design_parts::{self as parts, ending};
 use crate::verify::is_test_file;
@@ -300,6 +300,36 @@ fn layouts(tree: &Tree<'_>, app: App, page: &str) -> Vec<String> {
             })
             .collect(),
     }
+}
+
+/// Whether a layout of the app puts a frame of its own around this page. An app with no template shares its frame so.
+pub(crate) fn shares_a_layout(tree: &Tree<'_>, app: App, page: &str) -> bool {
+    layouts(tree, app, page).iter().any(|file| {
+        let text = (tree.read)(file).unwrap_or_default();
+        if ending(file) != "svelte" {
+            return draws_a_frame(file, &text);
+        }
+        // What is left of the markup without the scripts, the styles and the place of the page.
+        let mut left = text.as_str();
+        while let Some((_, rest)) = left.split_once('<') {
+            left = rest;
+            if let Some(quiet) = ["script", "style"]
+                .iter()
+                .find(|name| rest.starts_with(**name))
+            {
+                left = rest
+                    .split_once(&format!("</{quiet}>"))
+                    .map_or("", |(_, rest)| rest);
+            } else if rest.starts_with(|sign: char| sign.is_alphabetic())
+                && !["slot", "svelte:"]
+                    .iter()
+                    .any(|name| rest.starts_with(name))
+            {
+                return true;
+            }
+        }
+        false
+    })
 }
 
 /// The last words of parts that stand inside a page.
