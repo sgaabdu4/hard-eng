@@ -6,6 +6,99 @@
   const POLICIES = { script: "script", style: "stylesheet", img: "image", font: "font" };
   const kept = { objects: [], refused: [], open: 0, writes: 0, unload: false, clicked: new WeakSet(), isClicked: false, workers: [] };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
+  // Where each part stands at some moments of the start. A part that then stands elsewhere has jumped.
+  (() => {
+    const [MOST_LOOKS, MOST_PARTS] = [6, 3000];
+    // A person does not see a smaller move or part. While a font loads, its text takes another room.
+    const [LEAST_MOVE, FONT_MOVE, LEAST_PART] = [32, 100, 16];
+    const views = [];
+    const isShown = (element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+    /** The place in the page with no transform and no scroll, so motion that moves nothing else counts as standing. */
+    const placeOf = (element) => {
+      let [left, top] = [element.offsetLeft, element.offsetTop];
+      for (let at = element.offsetParent; at; at = at.offsetParent) {
+        left += at.offsetLeft + at.clientLeft;
+        top += at.offsetTop + at.clientTop;
+      }
+      return { left, top, width: element.offsetWidth, height: element.offsetHeight };
+    };
+    const isSized = ({ width, height }) => Math.min(width, height) >= LEAST_PART;
+    const isOnScreen = ({ left, top, width, height }) => left < innerWidth && left + width > 0 && top < innerHeight && top + height > 0;
+    // Before its styles are there, the page stands as no person sees it.
+    const isStyled = () =>
+      [...document.querySelectorAll("link[rel~=stylesheet]")].every((link) => link.sheet || link.disabled || !matchMedia(link.media || "all").matches);
+    /** What an animation moves by its place is on its way, and that motion is a fault of its own. */
+    const onTheWay = () =>
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect?.getKeyframes().some((frame) => Object.keys(frame).some((name) => /^(top|right|bottom|left|inset|margin)/u.test(name))))
+        .map(({ effect }) => effect.target);
+    /** Keeps where each part of the first screen stands now. */
+    kept.view = () => {
+      if (window !== window.top || views.length >= MOST_LOOKS || !document.body || !isStyled()) return;
+      const parts = new Map();
+      const moving = onTheWay();
+      for (const element of [...document.body.querySelectorAll("*")].slice(0, MOST_PARTS)) {
+        if (!(element instanceof HTMLElement) || !isShown(element) || moving.some((one) => one?.contains(element))) continue;
+        const place = placeOf(element);
+        if (isSized(place) && isOnScreen(place)) parts.set(element, place);
+      }
+      const waits = [...document.images].filter((image) => !image.complete).map((image) => [image, image.offsetHeight]);
+      views.push({ parts, waits, width: innerWidth, isFontLate: document.fonts.status === "loading" });
+    };
+    // Both edges must move, because a part that only grows stays where it is.
+    const both = (one, other) => (Math.sign(one) === Math.sign(other) ? Math.sign(one) * Math.min(Math.abs(one), Math.abs(other)) : 0);
+    const moveOf = (was, now) => [
+      both(now.left - was.left, now.left + now.width - was.left - was.width),
+      both(now.top - was.top, now.top + now.height - was.top - was.height),
+    ];
+    const isSame = (one, other) => one && one.every((far, at) => Math.abs(far - other[at]) <= 1);
+    /** Words that flow with their line, and what goes with the scroll, have no place of their own. */
+    const hasPlace = (element) => {
+      const { display, position } = getComputedStyle(element);
+      return position !== "sticky" && (display !== "inline" || element.matches("img, video, canvas"));
+    };
+    /** The slides of a carousel move sideways inside a box that is too small for them, in and out of its view. */
+    const isSlide = (element, places) => {
+      for (let at = element.parentElement; at && at !== document.body; at = at.parentElement) {
+        if (getComputedStyle(at).overflowX === "visible") continue;
+        const { left, width } = placeOf(at);
+        const isOutside = (place) => place.left + place.width <= left + 1 || place.left >= left + width - 1;
+        if (at.scrollWidth > at.clientWidth + 1 || places.some(isOutside)) return true;
+      }
+      return false;
+    };
+    /** Each part that stood elsewhere on the first screen, without what only goes along with one. */
+    kept.jumps = () => {
+      const found = [];
+      const moving = onTheWay();
+      for (const { parts, waits, width, isFontLate } of kept.isTouched ? [] : views) {
+        if (width !== innerWidth) continue;
+        // A picture that takes its room late is a fault of its own.
+        const isPictureLate = waits.some(([image, height]) => Math.abs(image.offsetHeight - height) > 1);
+        const moves = new Map();
+        for (const [element, was] of parts) {
+          if (!element.isConnected || !isShown(element) || moving.some((one) => one?.contains(element))) continue;
+          const now = placeOf(element);
+          const [across, down] = moveOf(was, now);
+          const [near, far] = [Math.abs(across), Math.abs(down)].sort((one, other) => one - other);
+          const isParked = now.left + now.width <= 0 || now.top + now.height <= 0;
+          if (!isSized(now) || isParked || far < LEAST_MOVE || (isPictureLate && down !== 0)) continue;
+          if (isFontLate && (far < FONT_MOVE || near > 3)) continue;
+          moves.set(element, { move: [across, down], was, now, far: Math.round(far) });
+        }
+        for (const [element, one] of moves) {
+          if (isSame(moves.get(element.parentElement)?.move, one.move) || found.some((other) => isSame(other.move, one.move))) continue;
+          if (hasPlace(element) && !(one.move[0] !== 0 && isSlide(element, [one.was, one.now]))) found.push({ element, ...one });
+        }
+      }
+      return found;
+    };
+    // A script that waits for the end of the page has not run yet, and a style can come after that.
+    document.addEventListener("readystatechange", () => document.readyState === "interactive" && kept.view());
+    document.addEventListener("load", (event) => event.target?.nodeName === "LINK" && document.readyState === "interactive" && kept.view(), { capture: true });
+    addEventListener("load", () => kept.view());
+  })();
   // A sign-in can be written to the database of the page long after its last request.
   const count = (target, ends) => {
     let isOpen = true;
@@ -163,6 +256,8 @@
   const BUSY = 50;
   // The time runs on by itself when no timer and no frame has run for this long, because a chain of answers can wait for it.
   const STILL = 300;
+  // A person sees the page as it stands before a timer that waits this long.
+  const SEEN = 100;
   // A time of 0 reads as no time to many scripts.
   const START = 100;
   // A held timer with a longer wait brings no content of the page.
@@ -255,6 +350,7 @@
       if (job.isOnce) later.add(id);
       return;
     }
+    if (job.isOnce && job.step >= SEEN) kept.view();
     const now = { age: job.age, when: job.when };
     if (job.isOnce) {
       timers.delete(id);
@@ -374,7 +470,15 @@
     }
   };
   for (const name of ["pointerdown", "pointermove", "keydown", "input"]) {
-    addEventListener(name, (event) => event.isTrusted && renew(), { capture: true });
+    addEventListener(
+      name,
+      (event) => {
+        if (!event.isTrusted) return;
+        kept.isTouched = true;
+        renew();
+      },
+      { capture: true },
+    );
   }
   // A page can wait with a timer for a script that is late.
   // The load of a script goes to the document and not to the window.

@@ -1141,7 +1141,9 @@ impl<'a> Browser<'a> {
                 found.extend(screen_flow::loading(&page)?);
             }
         }
-        Ok(capture.note(found)?)
+        capture.note(found)?;
+        *capture = without_effects(capture);
+        Ok(())
     }
 
     /// A resize costs far less than a load. A fault that it shows is read again on a fresh page, because a script can set a width at load. False when that would run steps that may not run again.
@@ -2153,9 +2155,9 @@ impl Taker<'_> {
         let mut capture = measure()?;
         if is_compared {
             let second = measure()?;
-            capture = match agreed(&capture, &second) {
+            capture = match agreed(self.app, &capture, &second) {
                 Some(agreed) => agreed,
-                None => third(shown, [&capture, &second], &measure()?)
+                None => third(self.app, shown, [&capture, &second], &measure()?)
                     .ok_or_else(|| vec![self.browser.unstable_screen(self.origin, shown)])?,
             };
         }
@@ -2179,8 +2181,8 @@ fn without_secrets(mut capture: Capture, steps: &[&[Step]]) -> Capture {
 }
 
 /// The one of two captures that a third one agrees with. A page can differ one time in a hundred, and that must not end the whole run.
-fn third(shown: &Shown<'_>, two: [&Capture; 2], last: &Capture) -> Option<Capture> {
-    let found = two.into_iter().find_map(|one| agreed(one, last))?;
+fn third(app: App, shown: &Shown<'_>, two: [&Capture; 2], last: &Capture) -> Option<Capture> {
+    let found = two.into_iter().find_map(|one| agreed(app, one, last))?;
     let name = screen_text(shown.route, shown.state.map(|(name, _)| name), shown.width);
     println!("told: {name}: one of three captures differed, so the two that are the same count");
     Some(found)
@@ -2190,16 +2192,50 @@ fn is_time(finding: &Finding) -> bool {
     matches!(
         finding.fault,
         Fault::Layout {
-            rule: Rule::SlowTap | Rule::LongFrame,
+            rule: Rule::SlowTap | Rule::LongFrame | Rule::OpenJump,
             ..
         }
     )
 }
 
-/// The capture with no trace of the times of its steps, at each of the places of `times`.
-fn without_times(capture: &Capture, times: &[&Finding]) -> Capture {
+/// The way to an element, and the first and last place of a part that jumped.
+fn split_way(way: &str) -> (&str, Option<[&str; 4]>) {
+    let split = way
+        .strip_suffix(')')
+        .and_then(|way| way.rsplit_once(" ("))
+        .and_then(|(way, places)| {
+            let places: Vec<&str> = places.split(' ').collect();
+            Some((way, <[&str; 4]>::try_from(places).ok()?))
+        });
+    split.map_or((way, None), |(way, places)| (way, Some(places)))
+}
+
+/// A control that came, or a heading with other words, is told as the cause of what it moved.
+fn without_effects(capture: &Capture) -> Capture {
+    let is_cause = |one: &Finding| {
+        matches!(
+            one.fault,
+            Fault::Layout {
+                rule: Rule::LateControl | Rule::ChangedHeading,
+                ..
+            }
+        )
+    };
+    let all = &capture.facts.findings;
+    if !all.iter().any(is_cause) {
+        return capture.clone();
+    }
+    let jumps: Vec<&Finding> = all.iter().filter(|one| one.is_jump()).collect();
+    without(capture, Finding::is_jump, &jumps)
+}
+
+/// The capture with no trace of the findings that are left out, at each of the places of `times`.
+fn without(capture: &Capture, is_out: impl Fn(&Finding) -> bool, times: &[&Finding]) -> Capture {
     let mut left = capture.clone();
-    left.facts.findings.retain(|one| !is_time(one));
+    left.facts.findings.retain(|one| !is_out(one));
+    for way in left.ways.values_mut() {
+        *way = split_way(way).0.to_owned();
+    }
     for one in times {
         let element = element_of(one).unwrap_or_default();
         let is_there =
@@ -2218,12 +2254,13 @@ fn without_times(capture: &Capture, times: &[&Finding]) -> Capture {
     left
 }
 
-/// The first capture, when the second one is the same apart from the times of the steps. A slow tap or a long task
-/// comes and goes with the load of the machine, so it counts only when both captures have it.
-fn agreed(first: &Capture, second: &Capture) -> Option<Capture> {
+/// The first capture, when the second one is the same apart from the times of the steps. A slow tap, a long task
+/// and a jump come and go with the load of the machine, so each counts only when both captures have it. A jump that
+/// the base shows once is old.
+fn agreed(app: App, first: &Capture, second: &Capture) -> Option<Capture> {
     let found = first.facts.findings.iter().chain(&second.facts.findings);
     let times: Vec<&Finding> = found.filter(|one| is_time(one)).collect();
-    if without_times(first, &times) != without_times(second, &times) {
+    if without(first, is_time, &times) != without(second, is_time, &times) {
         return None;
     }
     let is_in = |capture: &Capture, one: &Finding| {
@@ -2233,17 +2270,23 @@ fn agreed(first: &Capture, second: &Capture) -> Option<Capture> {
             .iter()
             .any(|other| one.is_same(other))
     };
+    let is_kept = |one: &Finding| app == App::Base && one.is_jump();
     if times
         .iter()
-        .any(|one| !is_in(first, one) || !is_in(second, one))
+        .any(|one| !is_kept(one) && (!is_in(first, one) || !is_in(second, one)))
     {
-        println!("told: a step was slow in one capture and not in the other, so it does not block");
+        println!(
+            "told: a step was slow, or a part of the page jumped, in one capture and not in the other, so it does not block"
+        );
     }
     let mut agreed = first.clone();
     agreed
         .facts
         .findings
-        .retain(|one| !is_time(one) || is_in(second, one));
+        .retain(|one| !is_time(one) || is_in(second, one) || is_kept(one));
+    let missed = second.facts.findings.iter();
+    let missed = missed.filter(|one| is_kept(one) && !is_in(first, one));
+    agreed.facts.findings.extend(missed.cloned());
     Some(agreed)
 }
 
@@ -2382,6 +2425,7 @@ fn new_line<'a>(new: &New, way: impl Fn(&str) -> Option<&'a String>) -> String {
         .as_ref()
         .map(|was| format!(": {}", fault_text(&was.fault)))
         .unwrap_or_default();
+    let is_jump = seen.finding.is_jump();
     let way = element_of(&seen.finding)
         .and_then(|element| {
             let place = place_key(part, element);
@@ -2393,7 +2437,13 @@ fn new_line<'a>(new: &New, way: impl Fn(&str) -> Option<&'a String>) -> String {
                 rule: Rule::LongFrame,
                 ..
             } => format!("; its script is {way}"),
-            _ => format!("; find it with {way}"),
+            _ => match split_way(way) {
+                (way, Some([left, top, last_left, last_top])) if is_jump => {
+                    format!("; at {} px from {left},{top} to {last_left},{last_top}; find it with {way}",
+                    seen.width)
+                }
+                (way, _) => format!("; find it with {way}"),
+            },
         })
         .unwrap_or_default();
     format!(
