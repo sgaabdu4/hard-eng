@@ -127,6 +127,9 @@ fn telling_folders<'a>(files: impl Iterator<Item = &'a String>, packages: &Paths
     files.filter_map(of).collect()
 }
 
+/// The folders that a rule for a whole package passes by, like each folder with a dot in front.
+const UNWALKED: [&str; 3] = ["build", "node_modules", "Pods"];
+
 /// The files that carry the findings of a whole package.
 fn anchors(files: &Files<'_>, packages: &Paths) -> Result<Paths, CheckError> {
     let mut found = Paths::new();
@@ -142,7 +145,15 @@ fn anchors(files: &Files<'_>, packages: &Paths) -> Result<Paths, CheckError> {
                 && (is_code("lib") || is_code("test"))
                 && !str::from_utf8(&text()).is_ok_and(|text| is_generated(file, text))
         };
-        found.extend(files.listed.iter().find(is_first).cloned());
+        let is_walked = |file: &&String| {
+            let inside = file.strip_prefix(dir.as_str()).unwrap_or(file);
+            let is_hidden = |part: &str| part.starts_with('.') || UNWALKED.contains(&part);
+            !inside.ends_with(".gen.dart") && !inside.split('/').any(is_hidden)
+        };
+        let mut candidates = files.listed.iter().filter(is_first);
+        let first = candidates.next();
+        let walked = first.into_iter().chain(candidates).find(is_walked);
+        found.extend(first.into_iter().chain(walked).cloned());
     }
     Ok(found)
 }
