@@ -103,7 +103,7 @@ fn a_changed_browser_test_is_named_as_a_test_and_not_as_a_helper() -> Fine {
     change(&repo, file, "Ann", "Bob")?;
     let (is_good, said) = verified(&repo)?;
     let line = format!(
-        "not judged by tests: Playwright runs these files, and no job starts it, 1 changed file, first {file}"
+        "not judged by tests: these files are browser tests, and no report shows them, 1 changed file, first {file}"
     );
     assert!(is_good && said.contains(&line), "{said}");
     assert!(!said.contains("use these helpers"), "{said}");

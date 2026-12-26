@@ -160,6 +160,7 @@ fn a_browser_test_under_another_name_is_named_as_not_run() -> Tested {
             "browsers": "playwright install chromium",
             "e2e:env": "dotenv -e .env -- playwright test",
             "e2e:pinned": "bunx playwright@1.50.0 test",
+            "e2e:short": "npx --yes @playwright/test -c other.ts test",
             "report": "playwright show-report test",
             "help": "echo playwright test",
         }),
@@ -174,7 +175,7 @@ fn a_browser_test_under_another_name_is_named_as_not_run() -> Tested {
     )?;
     let (code, told, _) = scripts(&repo)?;
     assert_eq!(code, Some(0), "{told}");
-    let line = "not run: packages/journeys: browser tests of the script e2e, e2e:env, e2e:live, e2e:pinned. hard-eng scripts starts only check:generated, build, test:integration, test:ui";
+    let line = "not run: packages/journeys: browser tests of the script e2e, e2e:env, e2e:live, e2e:pinned, e2e:short. hard-eng scripts starts only check:generated, build, test:integration, test:ui";
     assert!(told.contains(line), "{told}");
 
     write(
@@ -190,11 +191,24 @@ fn a_browser_test_under_another_name_is_named_as_not_run() -> Tested {
     assert!(!told.contains("not run"), "{told}");
 
     write(
-        json!({"e2e": "playwright test", "test:ui": "echo e2e"}),
+        json!({
+            "e2e:one": "playwright test one",
+            "posttest:ui": "true || playwright test two",
+            "test:ui": "true || run-s e2e:*",
+        }),
         &mut text,
     )?;
     let (_, told, _) = scripts(&repo)?;
-    assert!(told.contains("browser tests of the script e2e. "), "{told}");
+    assert!(!told.contains("not run"), "{told}");
+
+    for starts in ["echo e2e", "true || vitest run e2e"] {
+        write(
+            json!({"e2e": "playwright test", "test:ui": starts}),
+            &mut text,
+        )?;
+        let (_, told, _) = scripts(&repo)?;
+        assert!(told.contains("browser tests of the script e2e. "), "{told}");
+    }
     Ok(())
 }
 

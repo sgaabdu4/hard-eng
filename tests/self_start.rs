@@ -12,7 +12,6 @@ type Fine = Result<(), Box<dyn Error>>;
 
 const CONFIG: &str = "appwrite.json";
 const RULE: &str = "self-starting-function: the function writes to a source of its own events, so each write starts it again. Write to a source that they do not watch (own-rules)";
-const HIDDEN: &str = "write-target-not-shown: no table is shown, so the function could start itself. Use constant ids, or name the table in `functions` of hard-eng.json: `hard-eng read settings` (own-rules)";
 const CIRCLE: &str = "functions-in-a-circle: this write starts another function, which leads back to this one without end. Let one of them write to a source that none of them watches (own-rules)";
 const UNNAMED: &str = "events-not-named: the code reads its event, and the project names none";
 const OLD: &str = "own-rules: 1 old finding on lines that this change does not touch";
@@ -75,16 +74,6 @@ fn writes(file: &str, function: &str, method: &str, event: &str) -> String {
 fn old(file: &str, function: &str, method: &str, event: &str) -> String {
     let named = writes(file, function, method, event);
     format!("{named}, so each write starts it again. It does not stop this change")
-}
-
-fn not_shown(file: &str, function: &str, method: &str, event: &str) -> String {
-    format!(
-        "own-rules: {file}: function `{function}` runs on `{event}`, and the code does not show what it writes with `{method}`"
-    )
-}
-
-fn hidden(place: &str) -> String {
-    format!("{place} {HIDDEN}")
 }
 
 type Said = (Vec<String>, Vec<String>, Option<Outcome>);
@@ -318,7 +307,7 @@ fn each_action_of_an_event_takes_only_the_writes_that_fire_it() -> Fine {
 }
 
 #[test]
-fn a_target_that_the_code_does_not_tell_is_refused() -> Fine {
+fn a_target_that_the_code_does_not_tell_is_named_and_stops_nothing() -> Fine {
     let repo = project("self-unknown")?;
     let all = [
         ("body", &[ON_ROWS][..]),
@@ -359,8 +348,7 @@ fn a_target_that_the_code_does_not_tell_is_refused() -> Fine {
         &repo,
         vec![
             found("functions/any/main.js:1"),
-            hidden("functions/body/main.js:3"),
-            hidden("functions/twice/main.js:2"),
+            found("functions/twice/main.js:2"),
         ],
         &[
             writes(
@@ -369,17 +357,16 @@ fn a_target_that_the_code_does_not_tell_is_refused() -> Fine {
                 "updateRow",
                 "tablesdb.*.tables.*.rows.*.update",
             ),
-            not_shown("functions/body/main.js", "body", "updateRow", ON_ROWS),
             unsure("functions/body/main.js", "body", "updateRow"),
             unsure("functions/opaque/main.js", "opaque", "updateRow"),
-            not_shown("functions/twice/main.js", "twice", "updateRow", ON_ROWS),
+            writes("functions/twice/main.js", "twice", "updateRow", ON_ROWS),
         ],
     )
 }
 
 fn unsure(file: &str, function: &str, method: &str) -> String {
     format!(
-        "own-rules: {file}: not judged whether function `{function}` starts itself with `{method}`, because the call does not show what it writes"
+        "own-rules: {file}: not judged whether function `{function}` starts itself with `{method}`, because the code does not show which table it writes. Name the table in `functions` of hard-eng.json"
     )
 }
 
@@ -451,7 +438,11 @@ export default async (sheet, repo, cache, name) => {
   await fetch(`https://api.example.com/items/${row.id}`, { method: 'PATCH' });
   sheet.updateRow(5);
   repo.updateRow(name, row.id, {});
-  cache.delete(url);
+  log('PATCH', url);
+  axios.patch(row.hook, { url });
+  await fetch(`${process.env.SEARCH}/collections/posts/documents/a`, { method: 'PATCH' });
+  await fetch(`https://sheets.example.com/tables/posts/rows/${row.id}`, { method: 'PATCH' });
+  await fetch(`/tablesdb/main/tables/posts/rowset/${row.id}`, { method: 'PATCH' });
 };
 ";
     let python = "import requests
@@ -467,6 +458,100 @@ def main(base):
     let note = unsure("functions/a/main.js", "a", "updateRow");
     assert_eq!(notes, [note]);
     Ok(())
+}
+
+#[test]
+fn a_row_address_as_the_key_of_a_store_is_no_finding() -> Fine {
+    let repo = project("self-store")?;
+    let event = "tablesdb.main.tables.posts.rows.*";
+    put(&repo, CONFIG, &config(&[("a", &[event])]))?;
+    let main = "const url = '/tablesdb/main/tables/posts/rows/a';
+export default (cache, http) => {
+  cache.delete(url);
+  http.delete(url);
+};
+";
+    put(&repo, "functions/a/main.js", main)?;
+    let note = writes("functions/a/main.js", "a", "delete", event);
+    assert_said(&repo, &["functions/a/main.js:4"], &[note])
+}
+
+#[test]
+fn a_name_from_another_file_has_the_value_of_that_file() -> Fine {
+    let ids = "export const LOG = 'log';\nexport const POSTS = 'posts';\n";
+    // Names that stand for the watched table here, and not in the files that the code imports from.
+    let seed = "const LOG = 'posts';\nconst TABLE = 'posts';\nconst OUTER = 'posts';\n";
+    let main = "import { LOG } from './ids.js';
+import { LOG as TABLE, POSTS as OTHER } from './ids.js';
+import { OUTER } from '../../shared/ids.js';
+export default (t) => {
+  t.updateRow('main', LOG, 'a');
+  t.updateRow('main', TABLE, 'a');
+  t.updateRow('main', OUTER, 'a');
+  t.updateRow('main', OTHER, 'a');
+};
+";
+    let common = "const { LOG, POSTS: OTHER } = require('./ids');
+const all = require('./ids');
+module.exports = (t) => {
+  t.updateRow('main', LOG, 'a');
+  t.updateRow('main', all.LOG, 'a');
+  t.updateRow('main', OTHER, 'a');
+};
+";
+    let python = "from ids import LOG, POSTS as OTHER
+import ids as names
+
+
+def main(t):
+    t.update_row(\"main\", LOG, \"a\")
+    t.update_row(\"main\", names.LOG, \"a\")
+    t.update_row(\"main\", OTHER, \"a\")
+";
+    let repo = feed(
+        "self-imports",
+        &[
+            ("ids.js", ids),
+            ("seed.js", seed),
+            ("main.js", main),
+            ("common.cjs", common),
+            ("ids.py", "LOG = \"log\"\nPOSTS = \"posts\"\n"),
+            ("seed.py", "LOG = \"posts\"\n"),
+            ("main.py", python),
+        ],
+    )?;
+    let own = ["common.cjs:6", "main.js:8", "main.py:8"];
+    let wanted: Vec<String> = own
+        .iter()
+        .map(|place| found(&format!("functions/a/{place}")))
+        .collect();
+    let (lines, notes, _) = said(&repo)?;
+    assert_eq!(lines, wanted, "{notes:?}");
+    Ok(())
+}
+
+#[test]
+fn an_old_write_stays_old_when_its_folder_moves_or_the_project_file_repeats_its_event() -> Fine {
+    let mut repo = project("self-moved")?;
+    put(&repo, CONFIG, &config(&[("a", &[ON_ROWS])]))?;
+    let code = "export default (t) => t.updateRow('main', 'posts', 'a');\n";
+    put(&repo, "functions/a/main.js", code)?;
+    commit(&mut repo)?;
+    let settings = format!(
+        "{{\"schema_version\": 1, \"base_branch\": \"main\", \"environments\": [\"local\", \"staging\", \"production\"], \"functions\": [{{\"folder\": \"./functions/a/\", \"events\": [\"{ON_ROWS}\"]}}], \"deploy_units\": []}}\n"
+    );
+    let before = fs::read_to_string(repo.root.join("hard-eng.json"))?;
+    put(&repo, "hard-eng.json", &settings)?;
+    let note = old("functions/a/main.js", "a", "updateRow", ON_ROWS);
+    assert_said(&repo, &[], &[OLD.to_owned(), note])?;
+
+    put(&repo, "hard-eng.json", &before)?;
+    fs::create_dir_all(repo.root.join("backend"))?;
+    git(&repo.root, &["mv", "functions/a", "backend/a"])?;
+    let moved = config(&[("a", &[ON_ROWS])]).replace("functions/a", "backend/a");
+    put(&repo, CONFIG, &moved)?;
+    let note = old("backend/a/main.js", "a", "updateRow", ON_ROWS);
+    assert_said(&repo, &[], &[OLD.to_owned(), note])
 }
 
 #[test]
@@ -529,8 +614,8 @@ fn a_project_names_the_tables_that_its_code_gets_from_outside() -> Fine {
         )
     };
     let place = "functions/a/main.js:1";
-    let (lines, _, _) = said(&repo)?;
-    assert_eq!(lines, [hidden(place)]);
+    let hidden = unsure("functions/a/main.js", "a", "updateRow");
+    assert_said(&repo, &[], &[hidden])?;
     put(
         &repo,
         "hard-eng.json",
@@ -541,6 +626,21 @@ fn a_project_names_the_tables_that_its_code_gets_from_outside() -> Fine {
     put(&repo, "hard-eng.json", &settings(both))?;
     let note = writes("functions/a/main.js", "a", "updateRow", ON_ROWS);
     assert_said(&repo, &[place], &[note])?;
+
+    // The named table can also start another function that leads back to this one.
+    let on_log = "tablesdb.main.tables.log.rows.*.update";
+    put(
+        &repo,
+        CONFIG,
+        &config(&[("a", &[ON_ROWS]), ("b", &[on_log])]),
+    )?;
+    let back = "export default (t) => t.updateRow('main', 'posts', 'a');\n";
+    put(&repo, "functions/b/main.js", back)?;
+    let log = "\"databases.main.tables.log\"";
+    put(&repo, "hard-eng.json", &settings(log))?;
+    let (lines, _, _) = said(&repo)?;
+    let circle = |name: &str| format!("functions/{name}/main.js:1 {CIRCLE}");
+    assert_eq!(lines, [circle("a"), circle("b")]);
     for wrong in ["\"databases.main.tables.*\"", "\"log\""] {
         put(&repo, "hard-eng.json", &settings(wrong))?;
         let out = repo.run("check")?;
@@ -701,11 +801,8 @@ fn a_name_counts_when_one_constant_with_a_literal_holds_it() -> Fine {
         ("ts", "main.ts", 4),
     ]
     .map(|(name, file, line)| found(&format!("backend/fn/{name}/{file}:{line}")));
-    let looped = ["backend/fn/js/main.js:7", "backend/fn/py/main.py:7"].map(hidden);
-    let mut wanted: Vec<String> = shown.into_iter().chain(looped).collect();
-    wanted.sort();
     let (lines, notes, _) = said(&repo)?;
-    assert_eq!(lines, wanted, "{notes:?}");
+    assert_eq!(lines, shown, "{notes:?}");
     Ok(())
 }
 
@@ -818,11 +915,11 @@ def main(base, row):
         "functions/py/main.py:7",
         "functions/ts/main.ts:5",
     ];
-    let mut wanted: Vec<String> = own.into_iter().map(found).collect();
-    wanted.push(hidden("functions/dart/lib/rows.dart:22"));
-    wanted.sort();
+    let wanted: Vec<String> = own.into_iter().map(found).collect();
     let (lines, notes, _) = said(&repo)?;
     assert_eq!(lines, wanted, "{notes:?}");
+    let hidden = unsure("functions/dart/lib/rows.dart", "dart", "patchUrl");
+    assert!(notes.contains(&hidden), "{notes:?}");
     Ok(())
 }
 
