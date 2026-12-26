@@ -540,24 +540,34 @@ impl Judged {
 
     /// The start pages of apps that draw nothing until their script runs.
     fn starts(&mut self, run: &Run<'_>, tree: &Tree<'_>) -> Result<(), CheckError> {
-        for change in run.changes.iter().filter(|one| pages::is_start(&one.path)) {
-            let path = &change.path;
-            let Some(text) = (tree.read)(path) else {
-                continue;
-            };
-            let is_old = || {
-                let old = read_at(run.root, run.base, path);
-                old.is_some_and(|text| pages::is_blank(&text))
-            };
-            if pages::is_blank(&text) && !pages::is_drawn_by_the_build(tree, path) && !is_old() {
-                self.findings.push(Location {
-                    file: path.clone(),
-                    line: None,
-                    rule: Some(BLANK_RULE.to_owned()),
-                    message: Some("the screen stays blank until the script of the app has loaded and run. Put the frame that each page shows, such as the header and the place of the menu, as plain HTML into the element that the app fills, or let the build write each page".to_owned()),
-                });
+        let is_new_blank = |path: &&str| {
+            let is_blank_at_base =
+                || read_at(run.root, run.base, path).is_some_and(|text| pages::is_blank(&text));
+            (tree.read)(path).is_some_and(|text| pages::is_blank(&text))
+                && !pages::is_drawn_by_the_build(tree, path)
+                && !is_blank_at_base()
+        };
+        let starts = run.changes.iter().map(|change| change.path.as_str());
+        let starts = starts.filter(|path| pages::is_start(path));
+        let mut blank: BTreeSet<&str> = starts.filter(is_new_blank).collect();
+        if let Some(now) = run.tree
+            && !blank.is_empty()
+            && run.changes.iter().any(|change| change.deleted)
+        {
+            for (path, (from, _)) in git::renamed(run.root, run.base, now, &blank)? {
+                if pages::is_start(&from)
+                    && read_at(run.root, run.base, &from).is_some_and(|text| pages::is_blank(&text))
+                {
+                    blank.remove(path.as_str());
+                }
             }
         }
+        self.findings.extend(blank.into_iter().map(|path| Location {
+            file: path.to_owned(),
+            line: None,
+            rule: Some(BLANK_RULE.to_owned()),
+            message: Some("the screen stays blank until the script of the app has loaded and run. Put the frame that each page shows, such as the header and the place of the menu, as plain HTML into the element that the app fills, or let the build write each page".to_owned()),
+        }));
         Ok(())
     }
 
@@ -615,7 +625,11 @@ impl Judged {
                     frame.name, frame.file
                 ),
                 // One page alone shares its frame with nobody.
-                None if count.get(walker.tree.home(path)).is_none_or(|all| *all < 2) => continue,
+                None if count.get(walker.tree.home(path)).is_none_or(|all| *all < 2)
+                    || pages::shares_a_layout(&walker.tree, app, path) =>
+                {
+                    continue;
+                }
                 None => format!(
                     "The library holds none, so make one, such as PageFrame in {}, and use it on each page. A page with a good reason to stand alone goes with that reason into `alone` of `screens` in {FILE}",
                     library.first().map_or_else(
