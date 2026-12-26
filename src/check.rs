@@ -4,6 +4,7 @@ use crate::conflict_markers;
 use crate::covered;
 use crate::dead_code::{self, Language};
 use crate::design;
+use crate::design_parts;
 use crate::foreign;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::{self, Pick};
@@ -2224,7 +2225,9 @@ const OUTSIDE: &str =
 const LIST_ONLY: &str = "--listFilesOnly";
 const NOT_JUDGED: &str = "the types of this package are not judged yet";
 const DECLARES: &str =
-    "it declares types for other files, so the types of this package are not judged yet";
+    "it can declare types for other files, so the types of this package are not judged yet";
+const BROKEN_INSTALL: &str = "the types of these files are not judged yet, because an installed package has a type error of its own";
+const NO_BASE: &str = "it has type errors in files that did not change, and the base commit cannot tell which are old";
 
 fn project_args(root: &Path, file: &str, own_report: &str) -> Vec<OsString> {
     let mut args = os(TYPE_ARGS);
@@ -2244,13 +2247,33 @@ fn as_repaired(problems: &[String]) -> Option<Vec<OsString>> {
     flags.map(|flags| flags.into_iter().flatten().collect())
 }
 
-/// Whether the types of other files can hang on this one.
+/// Whether the types of other files can hang on this one. A module that only names what it takes and
+/// gives declares nothing for them.
 fn declares_for_others(root: &Path, file: &str) -> bool {
     let is_declaration = [".d.ts", ".d.mts", ".d.cts"]
         .iter()
         .any(|ending| file.ends_with(ending));
     let text = git::project_text(root, file).unwrap_or_default();
-    is_declaration || text.contains("declare global") || text.contains("declare module")
+    let words = ["declare global", "declare module", "/// <reference"];
+    if is_declaration || words.iter().any(|word| text.contains(word)) {
+        return true;
+    }
+    let grammar = design_parts::script(file);
+    let Some(tree) = grammar.and_then(|grammar| design_parts::parse(&text, &grammar)) else {
+        return true;
+    };
+    let top = tree.root_node();
+    let mut cursor = top.walk();
+    let mut is_module = false;
+    for node in top.named_children(&mut cursor) {
+        let is_import = node.kind() == "import_statement";
+        // An import of a file as a whole brings what that file declares for all.
+        if is_import && node.named_child(0).is_some_and(|it| it.kind() == "string") {
+            return true;
+        }
+        is_module |= is_import || node.kind() == "export_statement";
+    }
+    !is_module
 }
 
 fn verdict_of(context: &Context<'_>, code: Option<i32>, text: &str) -> Result<Outcome, CheckError> {
@@ -2447,22 +2470,23 @@ fn refusal(file: String, why: String) -> Location {
 }
 
 /// Takes the findings out that the base commit has on the same lines, and gives back what names them.
+/// None: the base commit cannot be judged, so an old finding still stands beside the new ones.
 fn without_old_types(
     context: &Context<'_>,
     lease: &Booking<'_>,
     top: &Path,
     compiled: &mut [Compiled],
 ) -> Result<Option<String>, CheckError> {
-    let is_trusted = |run: &Compiled| !matches!(run.verdict, Outcome::Invalid(_));
-    if context.base == git::EMPTY_TREE || !compiled.iter().all(is_trusted) {
-        return Ok(None);
+    let nothing = Ok(Some(String::new()));
+    if context.base == git::EMPTY_TREE {
+        return nothing;
     }
     let mut found: Vec<&mut Compiled> = compiled
         .iter_mut()
         .filter(|run| matches!(run.verdict, Outcome::Findings { .. }))
         .collect();
     if found.is_empty() {
-        return Ok(None);
+        return nothing;
     }
     let settings: Vec<String> = found.iter().map(|run| run.file.clone()).collect();
     let settings: Vec<&str> = settings.iter().map(String::as_str).collect();
@@ -2679,6 +2703,7 @@ fn types_job(
     let old = without_old_types(context, lease, &top, &mut compiled)?;
     if !refusals.is_empty() {
         let mut more = 0;
+        let is_changed = |file: &str| context.changes.iter().any(|change| change.path == file);
         for run in &compiled {
             match verdict_of(context, run.code, &run.text)? {
                 Outcome::Pass => {}
@@ -2687,8 +2712,20 @@ fn types_job(
                     format!("the result cannot be trusted: {why}"),
                 )),
                 Outcome::Findings { count, locations } => {
+                    let is_whole = context.base == git::EMPTY_TREE;
+                    let is_installed = |place: &Location| work::has_modules_folder(&place.file);
+                    if !is_whole && locations.iter().any(is_installed) {
+                        refusals.push(refusal(run.file.clone(), BROKEN_INSTALL.into()));
+                        continue;
+                    }
                     more += count.saturating_sub(locations.len());
-                    for place in locations {
+                    let (told, unsure): (Vec<Location>, Vec<Location>) = locations
+                        .into_iter()
+                        .partition(|place| old.is_some() || is_changed(&place.file));
+                    if !unsure.is_empty() {
+                        refusals.push(refusal(run.file.clone(), NO_BASE.into()));
+                    }
+                    for place in told {
                         if !refusals.contains(&place) {
                             refusals.push(place);
                         }
