@@ -1,11 +1,13 @@
 //! Which lines of a Python file need a test: not a comment, not the settings of a tool, not a step of a database migration.
 
+use super::python::test_names;
 use super::{is_generated, text_of};
 use crate::git::{self, TreeHasher};
 use crate::work::{CheckError, Loaded};
 use ast_grep_core::AstGrep;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
+use globset::Glob;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -52,6 +54,49 @@ pub(crate) fn is_test_file(path: &str) -> bool {
     stem.is_some_and(|stem| {
         stem.starts_with("test_") || stem.ends_with("_test") || stem == DJANGO_TESTS
     })
+}
+
+/// Whether a pattern of `python_files` fits, as pytest reads it.
+fn fits(pattern: &str, path: &str) -> bool {
+    let (pattern, path) = if pattern.contains('/') {
+        (format!("**/{pattern}"), path)
+    } else {
+        (pattern.to_owned(), name_of(path))
+    };
+    Glob::new(&pattern).is_ok_and(|glob| glob.compile_matcher().is_match(path))
+}
+
+fn folder_of(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// A pattern for each file, such as `*.py`, makes a test only of a file that holds one, in a place for tests.
+fn is_own_test(root: &Path, names: &[String], path: &str) -> bool {
+    if !path.ends_with(".py") || ["conftest.py", "__init__.py"].contains(&name_of(path)) {
+        return false;
+    }
+    let mut fitting = names.iter().filter(|one| fits(one, path)).peekable();
+    let is_for_all = |one: &String| fits(one, "a.py") && fits(one, "z.py");
+    fitting.peek().is_some()
+        && (!fitting.all(is_for_all)
+            || path.split('/').any(|part| part.contains("test")) && has_test(root, path))
+}
+
+/// A test file by the usual names or by those that the project gives.
+pub(super) fn is_named_test(root: &Path, path: &str) -> bool {
+    is_test_file(path) || is_own_test(root, &test_names(root, folder_of(path)), path)
+}
+
+/// The test files among these, with the settings of each folder read once.
+pub(super) fn named_tests(root: &Path, paths: &[String]) -> Vec<String> {
+    let mut names = BTreeMap::new();
+    let is_test = |path: &&String| {
+        let folder = folder_of(path);
+        let own = names.entry(folder.to_owned());
+        is_test_file(path)
+            || is_own_test(root, own.or_insert_with(|| test_names(root, folder)), path)
+    };
+    paths.iter().filter(is_test).cloned().collect()
 }
 
 /// A script with the name of a test, such as `scripts/test_email.py`, that the settings of pytest leave out, or a `tests.py` with no test. pytest never starts it, and starting it can do anything.
@@ -101,7 +146,7 @@ pub(super) fn is_settings(root: &Path, path: &str) -> bool {
 /// A test must reach the lines of this file.
 pub(super) fn is_code(root: &Path, path: &str) -> bool {
     path.ends_with(".py")
-        && !is_test_file(path)
+        && !is_named_test(root, path)
         && !is_settings(root, path)
         && !is_generated(root, path)
 }

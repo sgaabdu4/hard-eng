@@ -5,7 +5,9 @@ use super::python::{
     MANIFEST, imported_from_root, is_source, lowest, module_of, projects, takes_from_root,
     test_paths,
 };
-use super::python_code::{self, Arm, code_of, is_code, is_script, is_settings, is_test_file};
+use super::python_code::{
+    self, Arm, code_of, is_code, is_script, is_settings, is_test_file, named_tests,
+};
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
 use super::{Told, answer_of, is_in_pack, text_of};
 use crate::booking::{self, Booking};
@@ -86,11 +88,8 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
     let mut all = Vec::new();
     for (folder, files) in &found {
         let places = test_paths(root, folder).unwrap_or_default();
-        let tests: Vec<String> = files
-            .iter()
-            .filter(|path| is_test_file(path) && !is_script(root, folder, &places, path))
-            .cloned()
-            .collect();
+        let mut tests = named_tests(root, files);
+        tests.retain(|path| !is_script(root, folder, &places, path));
         let lost = if tests.is_empty() { lost(folder) } else { None };
         let is_named = || git::is_project_file(root, &join(folder, MANIFEST));
         if !tests.is_empty() || lost.is_some() || is_named() {

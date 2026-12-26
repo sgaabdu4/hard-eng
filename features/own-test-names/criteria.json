@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "The tests of a Python project that gives its test files names of its own (`python_files`) are run (#1967).",
+  "scope": "The names come from the settings of pytest in the nearest folder. They count for the tests, the coverage of changed lines, removed tests, unused code and copies. A pattern for each file, such as `*.py`, makes a test only of a file with a test in a place for tests. Names of test functions of its own are not read.",
+  "undo": "Revert the commit.",
+  "criteria": [
+    {
+      "id": "runs",
+      "text": "A test in a file with such a name runs, and its failure stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_tests.rs",
+        "test": "a_test_file_with_a_name_of_the_projects_own_runs"
+      }
+    },
+    {
+      "id": "each-file",
+      "text": "A pattern for each file makes no test of the code.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_tests.rs",
+        "test": "a_pattern_for_each_file_makes_no_test_of_the_code"
+      }
+    },
+    {
+      "id": "used",
+      "text": "Such a test is not called unused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/python_whole.rs",
+        "test": "a_test_file_with_a_name_of_the_projects_own_is_used"
+      }
+    }
+  ]
+}
