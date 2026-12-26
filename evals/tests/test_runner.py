@@ -1130,11 +1130,16 @@ class Verdict(unittest.TestCase):
         self.assertEqual(word, "not decided")
         self.assertIn("tokens", why)
 
-    def test_tokens_that_are_a_lower_bound_count_only_against_the_candidate(self) -> None:
+    def test_tokens_that_are_a_lower_bound_decide_no_win(self) -> None:
         late = {"grade": {"passed": False, "failures": ["time-limit"]}, "tokens": {"total": 1990}, "tokens_at_least": True, "cost_usd": None}
         word, why = self.verdict(self.records(f_one__old__2=late))
-        self.assertEqual(word, "accepted", why)
+        self.assertEqual(word, "not decided", why)
         self.assertIn("1 run of old", why)
+        dear = {"tokens": {"total": 9000}}
+        word, why = self.verdict(
+            self.records(f_one__old__2=late, **{f"f_one__new__{rep}": dear for rep in (1, 2, 3)})
+        )
+        self.assertEqual(word, "not better", why)
         both = {f"f_one__{arm}__2": {**late, "tokens": {"total": total}} for arm, total in (("old", 1990), ("new", 900))}
         word, why = self.verdict(self.records(**both))
         self.assertEqual(word, "not decided")

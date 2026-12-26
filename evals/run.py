@@ -80,6 +80,10 @@ def chosen_arms(names: str | None, pilot: bool) -> list[str]:
     unknown = sorted(set(arms) - set(ARMS))
     if unknown:
         raise schedule.Refused(f"no such arm: {', '.join(unknown)}")
+    if len(set(arms)) != len(arms):
+        raise schedule.Refused(
+            "an arm is named twice, and the second run would hide the first. For more runs give --runs"
+        )
     if pilot and len(arms) != 2:
         raise schedule.Refused("a pilot takes two arms")
     return arms
