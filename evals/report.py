@@ -3,15 +3,26 @@
 from __future__ import annotations
 
 import json
+from bisect import bisect_left
 from dataclasses import dataclass, field
+from math import log
 from pathlib import Path
-from statistics import median
+from statistics import fmean, median
 from typing import Any
 
 from arms import ARMS
 from execute import TIME_LIMIT, run_id
 from schedule import Ledger
 from tasks import Task
+
+# A win that chance alone gives in one of a hundred rounds is no win.
+MOST_CHANCE = 0.01
+# Six tasks that all fall are still one of 64 by chance.
+FEWEST_TASKS = 7
+# So many more runs of a task tell a loss from one unlucky run.
+MORE_RUNS = 3
+# Single lost runs in more tasks than this are a loss together.
+MOST_LOST = 2
 
 
 @dataclass(frozen=True)
@@ -22,6 +33,11 @@ class Book:
     costs: dict[str, float | None] = field(default_factory=dict)
     faults: list[str] = field(default_factory=list)
     made_of: dict[str, str] = field(default_factory=dict)
+    reps_of: dict[str, int] = field(default_factory=dict)
+
+    def planned(self, task: str, reps: int) -> int:
+        """A task that lost one run gets more runs than the others."""
+        return self.reps_of.get(task, reps)
 
 
 def load(work: Path) -> tuple[dict, list[dict], Book]:
@@ -38,7 +54,11 @@ def load(work: Path) -> tuple[dict, list[dict], Book]:
             faults.append(f"runs/{place} holds a record that is not the last attempt in the ledger")
         else:
             records.append(one)
-    return meta, records, Book(ledger.runs, ledger.costs, faults, meta.get("made_of", {}))
+    return (
+        meta,
+        records,
+        Book(ledger.runs, ledger.costs, faults, meta.get("made_of", {}), meta.get("reps_of", {})),
+    )
 
 
 def _of(records: list[dict], task: str, arm: str, reps: int) -> list[dict]:
@@ -78,6 +98,10 @@ def _tokens(record: dict) -> int | None:
     return record["tokens"]["total"] if record["tokens"] else None
 
 
+def _used(found: list[dict[str, Any]]) -> float:
+    return fmean(one["tokens"]["total"] for one in found)
+
+
 def _at_least(records: list[dict]) -> int:
     """Runs that the time limit ended: their answers were counted, and the last one may be missing."""
     return sum(1 for one in records if one.get("tokens_at_least"))
@@ -97,63 +121,111 @@ def _middle(totals: list[float]) -> str:
     return f"median {median(totals):,.0f}, spread {_spread(totals):,.0f}, {len(totals)} complete rounds"
 
 
+def _chance(changes: list[float]) -> float:
+    """How often chance alone gives falls this clear, when both arms are equal: the signed ranks of Wilcoxon, counted out."""
+    moved = [change for change in changes if change]
+    sizes = sorted(map(abs, moved))
+    # Twice the rank, so that equal sizes share a whole number.
+    ranks = [2 * bisect_left(sizes, abs(change)) + 1 + sizes.count(abs(change)) for change in moved]
+    down = sum(rank for rank, change in zip(ranks, moved, strict=True) if change < 0)
+    ways = [1] + [0] * sum(ranks)
+    for rank in ranks:
+        for total in range(len(ways) - 1, rank - 1, -1):
+            ways[total] += ways[total - rank]
+    return sum(ways[down:]) / 2 ** len(moved)
+
+
+def _loss(task: Task, before: int, after: int, runs: int) -> str:
+    what = "loses a catch" if task.kind == "fault" else "is done right less often"
+    return f"{task.id} {what}: {after} of {runs}, before {before} of {runs}"
+
+
 def verdict(tasks: list, records: list[dict], base: str, candidate: str, reps: int, book: Book = Book()) -> tuple[str, list[str]]:
-    """Accepted only when no task loses a catch, wrong stops do not rise and tokens fall by more than the noise."""
+    """Accepted only when no task loses a catch, wrong stops do not rise and tokens fall over the tasks by more than chance."""
     if book.faults:
         return "not decided", [*book.faults[:6], *([f"and {len(book.faults) - 6} more"] if len(book.faults) > 6 else [])]
-    holes = []
+    holes: list[str] = []
+    everything: list[dict[str, Any]] = []
+    pairs: dict[str, list[list[dict[str, Any]]]] = {}
     for task in tasks:
+        pairs[task.id] = []
+        runs = book.planned(task.id, reps)
         for arm in (base, candidate):
-            found = [one["rep"] for one in _of(records, task.id, arm, reps)]
-            if len(set(found)) < reps:
-                holes.append(f"{task.id} {arm}: {len(set(found))} of {reps} valid runs")
-            elif len(found) > reps:
+            found = _of(records, task.id, arm, runs)
+            if len({one["rep"] for one in found}) < runs:
+                holes.append(
+                    f"{task.id} {arm}: {len({one['rep'] for one in found})} of {runs} valid runs"
+                )
+            elif len(found) > runs:
                 holes.append(f"{task.id} {arm}: a run stands twice")
+            pairs[task.id].append(found)
+            everything += found
     if holes:
         more = [f"and {len(holes) - 6} more"] if len(holes) > 6 else []
         return "not decided", ["runs are missing or invalid", *holes[:6], *more]
-    if reps < 3:
-        return "not decided", [f"{reps} run of each task gives no noise to compare; three are needed"]
-    everything = [one for task in tasks for arm in (base, candidate) for one in _of(records, task.id, arm, reps)]
     if any(one["stops"] is None for one in everything):
         return "not decided", ["stops were not counted: the agent did not print its hook events"]
 
-    worse = []
+    worse: list[str] = []
+    single: list[str] = []
+    again: list[Task] = []
     before_stops = after_stops = 0
+    first = min(book.planned(task.id, reps) for task in tasks)
     for task in tasks:
-        before, after = _of(records, task.id, base, reps), _of(records, task.id, candidate, reps)
-        if _passes(after) < _passes(before):
-            what = "loses a catch" if task.kind == "fault" else "is done right less often"
-            worse.append(f"{task.id} {what}: {_passes(after)} of {reps}, before {_passes(before)} of {reps}")
+        before, after = pairs[task.id]
+        lost = _passes(before) - _passes(after)
+        if lost > 0:
+            (single if lost == 1 else worse).append(
+                _loss(task, _passes(before), _passes(after), len(before))
+            )
+        if lost == 1 and len(before) < first + MORE_RUNS:
+            again.append(task)
         before_stops += sum(_wrong_stops(task, before))
         after_stops += sum(_wrong_stops(task, after))
+    if len(single) > MOST_LOST:
+        worse += single
     if after_stops > before_stops:
         worse.append(f"wrong stops rise: {after_stops}, before {before_stops}")
-    old, new = (_suite(tasks, records, arm, reps, _tokens) for arm in (base, candidate))
-    if min(len(old), len(new)) < reps:
-        late = sum(1 for one in everything if _tokens(one) is None)
-        return ("not better", worse) if worse else ("not decided", [f"the tokens of {late} runs are not known, because the time limit ended them"])
-    fall = median(old) - median(new)
-    noise = max(_spread(old), _spread(new))
+    late = sum(1 for one in everything if _tokens(one) is None)
+    if late:
+        return (
+            ("not better", worse)
+            if worse
+            else (
+                "not decided",
+                [f"the tokens of {_runs(late)} are not known, because the time limit ended them"],
+            )
+        )
+    used = [(_used(before), _used(after)) for before, after in pairs.values()]
+    fall = 1 - sum(after for _, after in used) / sum(before for before, _ in used)
     if fall <= 0:
-        worse.append(f"tokens do not fall: {median(new):,.0f}, before {median(old):,.0f}")
+        worse.append(f"tokens do not fall: {-fall:.1%} more for all tasks once")
     if worse:
         return "not better", worse
-    cut_old, cut_new = (_at_least([one for one in everything if one["arm"] == arm]) for arm in (base, candidate))
-    cut = [
-        f"{_runs(count)} of {arm}"
-        for arm, count in ((base, cut_old), (candidate, cut_new))
-        if count
-    ]
+    counts = {
+        arm: _at_least([one for one in everything if one["arm"] == arm])
+        for arm in (base, candidate)
+    }
+    cut = [f"{_runs(count)} of {arm}" for arm, count in counts.items() if count]
     if cut:
         return "not decided", [
-            f"the time limit ended {' and '.join(cut)}, so the tokens are only a lower bound and the noise is not known"
+            f"the time limit ended {' and '.join(cut)}, so the tokens are only a lower bound"
         ]
-    if fall <= noise:
-        return "not decided", [f"tokens fall by {fall:,.0f}, which is not more than the noise of {noise:,.0f}"]
-    return "accepted", [
-        f"tokens fall by {fall:,.0f} with a noise of {noise:,.0f}; no catch is lost and wrong stops do not rise"
-    ]
+    if len(tasks) < FEWEST_TASKS:
+        return "not decided", [
+            f"{len(tasks)} tasks are too few to tell a fall from chance; it takes {FEWEST_TASKS}"
+        ]
+    if again:
+        words = f"--arms {base},{candidate} --tasks {','.join(task.id for task in again)} --runs {first + MORE_RUNS}"
+        return "not decided", [
+            *single,
+            f"one lost run can be chance. Start these tasks again in the same work folder with {words}",
+        ]
+    chance = _chance([log(after / before) for before, after in used])
+    said = f"tokens fall by {fall:.1%}, which chance alone does in {chance:.2%} of such rounds"
+    if chance >= MOST_CHANCE:
+        return "not decided", [f"{said}. More runs can decide it"]
+    return "accepted", [f"{said}; no task lost two runs and wrong stops do not rise", *single]
 
 
 def _attempts(tasks: list, arm: str, reps: int, book: Book) -> list[str]:
@@ -171,6 +243,7 @@ def _attempts(tasks: list, arm: str, reps: int, book: Book) -> list[str]:
 
 def _arm_lines(tasks: list, records: list[dict], arm: str, reps: int, book: Book = Book()) -> list[str]:
     runs = [one for task in tasks for one in records if one["task"] == task.id and one["arm"] == arm and one["rep"] <= reps]
+    planned = sum(book.planned(task.id, reps) for task in tasks)
     valid = [one for one in runs if one["valid"]]
     faults = [task for task in tasks if task.kind == "fault"]
     correct = [task for task in tasks if task.kind == "correct"]
@@ -184,7 +257,7 @@ def _arm_lines(tasks: list, records: list[dict], arm: str, reps: int, book: Book
     made_of = book.made_of.get(arm)
     lines = [
         f"{arm}: {made_of}" if made_of else arm,
-        f"  runs: {len(valid)} valid, {len(runs) - len(valid)} invalid, {len(tasks) * reps - len(runs)} missing",
+        f"  runs: {len(valid)} valid, {len(runs) - len(valid)} invalid, {planned - len(runs)} missing",
         *_attempts(tasks, arm, reps, book),
         f"  faults caught or avoided: {_passes(of(faults))} of {len(of(faults))}",
         f"  correct tasks done: {_passes(of(correct))} of {len(of(correct))}",
@@ -223,20 +296,28 @@ def _task_lines(tasks: list, records: list[dict], arms: list[str], reps: int) ->
                 continue
             tokens = [total for one in found if (total := _tokens(one)) is not None]
             used = f"{median(tokens):>9,.0f} tok ±{_spread(tokens):,.0f}" if tokens else "tokens not known"
-            cells.append(f"{_passes(found)}/{reps} {used}")
+            cells.append(f"{_passes(found)}/{len(found)} {used}")
         lines.append(f"{task.id:18} {task.kind:8}" + "".join(f"  {cell:>30}" for cell in cells))
     return lines
 
 
 def _no_effect(
-    tasks: list[Task], records: list[dict[str, Any]], base: str, candidate: str, reps: int
+    tasks: list[Task],
+    records: list[dict[str, Any]],
+    base: str,
+    candidate: str,
+    reps: int,
+    book: Book,
 ) -> list[str]:
     """A fault that the base avoids in each run too says nothing about the candidate."""
     faults = [task for task in tasks if task.kind == "fault"]
     same = [
         task.id
         for task in faults
-        if all(_passes(_of(records, task.id, arm, reps)) == reps for arm in (base, candidate))
+        if all(
+            _passes(_of(records, task.id, arm, reps)) == book.planned(task.id, reps)
+            for arm in (base, candidate)
+        )
     ]
     if not same:
         return []
@@ -248,7 +329,13 @@ def _no_effect(
 
 
 def _part(title: str, tasks: list, records: list[dict], arms: list[str], reps: int, base: str, candidate: str, book: Book) -> list[str]:
-    lines = [f"== {title}: {len(tasks)} tasks, {reps} run{'' if reps == 1 else 's'} each ==", ""]
+    counts = [book.planned(task.id, reps) for task in tasks]
+    least = min(counts, default=reps)
+    lines = [f"== {title}: {len(tasks)} tasks, {least} run{'' if least == 1 else 's'} each ==", ""]
+    if more := [
+        f"{task.id} {count}" for task, count in zip(tasks, counts, strict=True) if count > least
+    ]:
+        lines += [f"more runs, because one was lost: {', '.join(more)}", ""]
     for arm in arms:
         lines += _arm_lines(tasks, records, arm, reps, book)
     if len({ARMS[arm].check for arm in arms if arm in ARMS and ARMS[arm].check}) > 1:
@@ -257,7 +344,7 @@ def _part(title: str, tasks: list, records: list[dict], arms: list[str], reps: i
     if base in arms and candidate in arms:
         word, reasons = verdict(tasks, records, base, candidate, reps, book)
         lines += [f"Verdict, {candidate} against {base}: {word}", *(f"  - {reason}" for reason in reasons), ""]
-        lines += _no_effect(tasks, records, base, candidate, reps)
+        lines += _no_effect(tasks, records, base, candidate, reps, book)
     return lines
 
 
