@@ -200,7 +200,7 @@ pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bo
             .any(|(_, files)| files.contains(path))
 }
 
-pub(crate) type Untested = [(&'static str, BTreeSet<String>); 4];
+pub(crate) type Untested = [(&'static str, BTreeSet<String>); 5];
 
 /// The changed scripts that need no test, by cause. A header that this change puts above old code frees nothing.
 pub(crate) fn untested(loaded: &Loaded) -> Untested {
@@ -228,8 +228,18 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
             "tests name these scripts by their path to start them, and no report shows them",
             BTreeSet::new(),
         ),
+        (
+            "Playwright runs these files, and no job starts it",
+            BTreeSet::new(),
+        ),
     ];
-    let [(_, generated), (_, stories), (_, helpers), (_, started)] = &mut found;
+    let [
+        (_, generated),
+        (_, stories),
+        (_, helpers),
+        (_, started),
+        (_, played),
+    ] = &mut found;
     let mut others = BTreeSet::new();
     for change in &loaded.changes {
         let path = change.path.as_str();
@@ -247,6 +257,8 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
         }
     }
     [*helpers, *started] = crate::browser_helpers::found(loaded, &others);
+    *played = loaded.played(helpers.iter());
+    helpers.retain(|file| !played.contains(file));
     found
 }
 
