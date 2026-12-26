@@ -69,7 +69,7 @@ const GITHUB: [(&str, bool); 61] = [
     ("automated-security-fixes", false),
 ];
 
-const GITHUB_ALONE: [(&str, bool); 14] = [
+const GITHUB_ALONE: [(&str, bool); 15] = [
     ("graphql", false),
     ("markdown", false),
     ("markdown/raw", false),
@@ -83,10 +83,11 @@ const GITHUB_ALONE: [(&str, bool); 14] = [
     ("user/subscriptions/**", true),
     ("projects/**", false),
     ("orgs/*/projectsv2/*/items/**", true),
+    ("orgs/*/projectsv2/*/drafts", false),
     ("users/*/projectsv2/*/items/**", true),
 ];
 
-const GITLAB: [(&str, bool); 51] = [
+const GITLAB: [(&str, bool); 53] = [
     ("issues", false),
     ("issues/*/**", true),
     ("merge_requests", false),
@@ -97,6 +98,8 @@ const GITLAB: [(&str, bool); 51] = [
     ("merge_requests/*/award_emoji/**", true),
     ("merge_requests/*/context_commits", true),
     ("merge_requests/*/pipelines", false),
+    ("merge_requests/*/blocks/**", true),
+    ("merge_requests/*/unapprove", false),
     ("merge_requests/*/rebase", false),
     (
         "merge_requests/*/cancel_merge_when_pipeline_succeeds",
@@ -143,10 +146,11 @@ const GITLAB: [(&str, bool); 51] = [
     ("fork", false),
 ];
 
-const GITLAB_ALONE: [(&str, bool); 6] = [
+const GITLAB_ALONE: [(&str, bool); 7] = [
     ("graphql", false),
     ("markdown", false),
     ("todos/**", false),
+    ("suggestions/**", false),
     ("snippets", false),
     ("snippets/*", false),
     ("ci/lint", false),
@@ -298,7 +302,10 @@ pub(super) fn judge(
     }
     let sets_a_variable = |tail: &&[&str]| match tail {
         ["environments", place, "variables"] | ["environments", place, "variables", _] => {
-            !names_production(place) && !place.contains(RUN_TIME)
+            let mut parts = place.split(|c: char| !c.is_ascii_alphanumeric());
+            !names_production(place)
+                && !place.contains(RUN_TIME)
+                && !parts.any(|part| ["live", "prd"].contains(&part))
         }
         _ => false,
     };
@@ -334,6 +341,32 @@ fn is_private(program: &str, fields: Option<&[(String, String)]>) -> bool {
         }
     }
     said
+}
+
+/// Whether the path is the list of the deployments of a repository on GitHub.
+pub(super) fn is_new_deployment(program: &str, parts: &[&str]) -> bool {
+    program == "gh"
+        && tails(program, parts)
+            .iter()
+            .any(|tail| **tail == ["deployments"])
+}
+
+/// The branch of a new deployment and its place, which is production when the call names none that can be read.
+pub(super) fn deployment(fields: Option<Vec<(String, String)>>) -> (String, String) {
+    let fields = fields.unwrap_or_default();
+    let value = |asked: &str| {
+        let mut fields = fields.iter().rev();
+        fields
+            .find(|(name, _)| name == asked)
+            .map(|(_, value)| value.clone())
+    };
+    let is_plain = |place: &String| !place.is_empty() && !place.contains(RUN_TIME);
+    let place = value("environment").filter(is_plain);
+    let place = place.filter(|_| value("production_environment").is_none_or(|set| is_off(&set)));
+    (
+        value("ref").unwrap_or_default(),
+        place.unwrap_or_else(|| "production".to_owned()),
+    )
 }
 
 /// What stands behind the name of the repository, once for each place where that name can end.
@@ -429,10 +462,11 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
     let (arguments, _) = scan(words.get(at + 1..).unwrap_or_default(), EDIT, false);
     let name = &*subcommand.text;
     let is_edit = ["edit", "update"].contains(&name);
-    // `-h` of an edit is the web address of the repository.
+    // There `-h` is the web address of the repository.
+    let takes_an_address = is_edit || program == "gh" && ["create", "new"].contains(&name);
     let is_help = |argument: &Argument| match argument {
         Argument::Flag(name) | Argument::Value(name, _) => {
-            name == "--help" || name == "-h" && !is_edit
+            name == "--help" || name == "-h" && !takes_an_address
         }
         _ => false,
     };
