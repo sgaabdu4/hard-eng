@@ -19,7 +19,6 @@ pub struct Guide {
     pub name: &'static str,
     pub when: &'static str,
     /// The most bytes that the text may have. A text that does not fit gets shorter, not a new limit.
-    /// Only `commands` grows, with each new command of the program.
     pub limit: usize,
     pub text: &'static str,
 }
@@ -36,20 +35,13 @@ macro_rules! guides {
 }
 
 guides! {
-    "plan", 2600, "before a change that is more than small";
-    "build", 2100, "before the first edit";
-    "tests", 1900, "when you write or change a test";
-    "journeys", 1800, "when a person's steps on a screen, or a message to a person, change";
-    "screens", 1500, "before you build or change a page, a pop-up or a card";
-    "design", 1400, "when code moves, gets a new owner or a new module";
-    "speed", 1600, "when something is slow";
-    "security", 2000, "when a change touches sign-in, rights, keys, payments, uploads or personal data";
-    "ai-calls", 2000, "when a change adds or edits a call to a model or another paid service";
-    "ship", 2200, "before the review and the pull request";
-    "learn", 1500, "when a failure came twice, a fault reached the base branch, or the person corrected you";
-    "helpers", 1500, "before you start another agent";
-    "research", 1300, "before you recommend something or draft a text for another person";
-    "commands", 5300, "for the form of every command";
+    "plan", 1800, "before a change that is more than small";
+    "build", 850, "before the first edit";
+    "screens", 600, "before you build or change a page, a pop-up or a card";
+    "ai-calls", 350, "when a change adds or edits a call to a model or another paid service";
+    "ship", 1650, "before the review and the pull request";
+    "learn", 700, "when a failure came twice, a fault reached the base branch, or the person corrected you";
+    "helpers", 800, "before you start another agent";
 }
 
 fn list() -> String {
