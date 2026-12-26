@@ -8,15 +8,16 @@ OUT='(version 1)(allow default)(deny network-outbound)(allow network-outbound (r
 d=$(mktemp -d /tmp/he-trial.XXXX); cd "$d"; echo '{}' > c.json; echo '<title>harmless</title><h1>Hello</h1>' > index.html
 python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 & H=$!
 sleep 1
+unset CI GITHUB_ACTIONS; env -i true
 look() { # name, profile, args
   local s; s=$(mktemp -d /tmp/hs.XXXX)
   export AGENT_BROWSER_SOCKET_DIR=$s AGENT_BROWSER_NO_WEBMCP=1 AGENT_BROWSER_NO_VERSION_CHECK=1 AGENT_BROWSER_CONFIG=$d/c.json AGENT_BROWSER_PROXY=http://127.0.0.1:9 "AGENT_BROWSER_PROXY_BYPASS=<-loopback>,localhost,127.0.0.0/8" "AGENT_BROWSER_ARGS=--site-per-process$3"
   local box=(); [ -n "$2" ] && box=(sandbox-exec -p "$2")
   echo "== $1"; local a=$SECONDS
-  "${box[@]}" "$T" --executable-path "$C" --session t --json open http://127.0.0.1:8123/ 2>&1 | head -c 700; echo
-  "${box[@]}" "$T" --executable-path "$C" --session t --json get title 2>&1 | head -c 300; echo
-  "${box[@]}" "$T" --executable-path "$C" --session t --json screenshot "$d/$1.png" 2>&1 | head -c 200; echo; ls -l "$d/$1.png" 2>/dev/null
-  "${box[@]}" "$T" --session t --json close 2>&1 | head -c 100; echo; echo "$((SECONDS-a)) s"
+  env -u CI "${box[@]}" "$T" --executable-path "$C" --session t --json open http://127.0.0.1:8123/ 2>&1 | head -c 700; echo
+  env -u CI "${box[@]}" "$T" --executable-path "$C" --session t --json get title 2>&1 | head -c 300; echo
+  env -u CI "${box[@]}" "$T" --executable-path "$C" --session t --json screenshot "$d/$1.png" 2>&1 | head -c 200; echo; ls -l "$d/$1.png" 2>/dev/null
+  env -u CI "${box[@]}" "$T" --session t --json close 2>&1 | head -c 100; echo; echo "$((SECONDS-a)) s"
   pkill -f "$C" ; pkill -f "$T"; sleep 1
 }
 look open ''
