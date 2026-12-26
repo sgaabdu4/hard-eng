@@ -1415,7 +1415,7 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     project.installed()?;
     assert_eq!(
         run_of(&project, GET)?,
-        "(cd -- . && flutter pub get)\n(cd -- test/ui && flutter pub get)\n"
+        "(cd -- . && flutter pub get)\n(cd -- test/ui && flutter pub get) || echo test/ui': its packages cannot be fetched, so the Dart jobs stop a change there'\n"
     );
     // A path from the root of the machine names no folder of the project.
     let outside = "name: all\ndependencies:\n  ui:\n    path: /test/ui\n";
@@ -1431,7 +1431,7 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     project.installed()?;
     assert_eq!(
         run_of(&project, GET)?,
-        "(cd -- . && dart pub get)\n(cd -- test/ui && dart pub get)\n"
+        "(cd -- . && dart pub get)\n(cd -- test/ui && dart pub get) || echo test/ui': its packages cannot be fetched, so the Dart jobs stop a change there'\n"
     );
     write(
         &project.root,
@@ -1441,7 +1441,7 @@ fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -
     project.installed()?;
     assert_eq!(
         run_of(&project, GET)?,
-        "(cd -- . && flutter pub get --enforce-lockfile)\n(cd -- test/ui && dart pub get)\n"
+        "(cd -- . && flutter pub get --enforce-lockfile)\n(cd -- test/ui && dart pub get) || echo test/ui': its packages cannot be fetched, so the Dart jobs stop a change there'\n"
     );
     Ok(())
 }
@@ -1471,7 +1471,7 @@ fn a_dart_package_below_an_app_gets_its_own_packages() -> Tested {
     project.installed()?;
     assert_eq!(
         run_of(&project, GET)?,
-        "(cd -- . && flutter pub get)\n(cd -- functions/one && dart pub get --enforce-lockfile)\n(cd -- functions/one/shared && dart pub get)\n"
+        "(cd -- . && flutter pub get)\n(cd -- functions/one && dart pub get --enforce-lockfile) || echo functions/one': its packages cannot be fetched, so the Dart jobs stop a change there'\n(cd -- functions/one/shared && dart pub get) || echo functions/one/shared': its packages cannot be fetched, so the Dart jobs stop a change there'\n"
     );
     Ok(())
 }
