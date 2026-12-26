@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "A changed file that Git stores through a filter of the person, such as a picture with Git LFS, is judged for secrets and no longer refused as changed.",
+  "scope": "Only how the secret check tells whether a file is still the one that the run began with. What counts as a secret stays the same.",
+  "undo": "Revert the commits of this request. No stored data changes.",
+  "criteria": [
+    { "id": "filtered-file-passes", "text": "A changed file behind a filter of the person passes the check and its push.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_file_that_only_a_filter_of_the_person_changes_stops_no_push" } },
+    { "id": "stored-secret-is-found", "text": "A secret that only the commit holds behind such a filter is still found.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_secret_that_only_the_commit_holds_behind_a_filter_is_refused" } }
+  ]
+}
