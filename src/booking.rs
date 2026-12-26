@@ -254,6 +254,7 @@ impl Scheduler {
                 .update(|table| {
                     let mut facts = (self.facts)()?;
                     let (used, holders) = table.occupied(&self.dir)?;
+                    let every = facts.cpus;
                     let history = table.costs.get(&key);
                     let (cost, most) = match history {
                         Some(record) => (record.cost, facts.cpus),
@@ -312,15 +313,20 @@ impl Scheduler {
                             folder: PathBuf::new(),
                         },
                     );
-                    Ok(Some((workers, booked)))
+                    // A guess that holds is free to be too careful, so its booking is tried with a worker for each processor.
+                    let is_guess = history.is_none() && workers > 1;
+                    let most = if is_guess { every } else { workers };
+                    Ok(Some((workers, booked, most)))
                 })
                 .map_err(io)?;
-            if let Some((workers, booked)) = grant {
+            if let Some((workers, booked, most)) = grant {
                 return Ok(Booking {
                     scheduler: Some(self),
                     id,
                     key,
                     workers,
+                    most: AtomicU64::new(most),
+                    running: Arc::new(AtomicU64::new(workers)),
                     booked,
                     whole: true,
                     meter: Meter::new(job, limits::limits()),
@@ -340,6 +346,10 @@ pub struct Booking<'a> {
     id: String,
     key: String,
     pub workers: u64,
+    /// The workers that a start of tests may try, because it can be repeated.
+    most: AtomicU64,
+    /// The workers that share the measured memory.
+    running: Arc<AtomicU64>,
     booked: u64,
     whole: bool,
     meter: Meter,
@@ -411,6 +421,8 @@ impl Booking<'_> {
             id: String::new(),
             key: String::new(),
             workers,
+            most: AtomicU64::new(workers),
+            running: Arc::new(AtomicU64::new(workers)),
             booked: 0,
             whole: false,
             meter: Meter::new(job, limits::limits()),
@@ -466,6 +478,35 @@ impl Booking<'_> {
             eprintln!("{line}");
         }
         Ok(ended)
+    }
+
+    /// Runs tests with as many workers as the first guess may allow. Those that need more than the booked memory are stopped before the machine kills them, and start again with the workers that the guess is sure of.
+    pub(crate) fn output_of_tests(
+        &self,
+        command: impl Fn(u64) -> Result<Command, CheckError>,
+    ) -> Result<sys::Result<Output>, CheckError> {
+        let most = self.most.load(Ordering::Relaxed);
+        if most > self.workers {
+            self.running.store(most, Ordering::Relaxed);
+            let bound = Bound {
+                deadline: None,
+                memory: self.booked,
+                peak: Arc::default(),
+            };
+            // Signal 9 is the machine itself, which had less memory than was booked.
+            match self.output_within(command(most)?, bound).transpose() {
+                Some(Ok(ended)) if ended.status.signal() == Some(9) => {}
+                Some(ended) => return Ok(ended),
+                None => {}
+            }
+            stat(&format!(
+                "memory booking: {most} workers of {} need more than {} KiB, so they start again with {}",
+                self.meter.job, self.booked, self.workers
+            ));
+            self.most.store(self.workers, Ordering::Relaxed);
+            self.running.store(self.workers, Ordering::Relaxed);
+        }
+        Ok(self.output(command(self.workers)?))
     }
 
     /// `None`: the tool passed the bound and is stopped.
@@ -544,7 +585,7 @@ impl Booking<'_> {
                 history.cost.shared = history.cost.shared.max(peak.shared);
                 if history.measured_at == 0 || peak.worker > history.cost.worker {
                     history.cost.worker = peak.worker;
-                    history.measured_at = self.workers;
+                    history.measured_at = self.running.load(Ordering::Relaxed);
                 }
             }
             if let Some(lease) = state.leases.get_mut(&self.id) {
@@ -565,7 +606,7 @@ impl Booking<'_> {
         run: impl FnOnce(&mut Self) -> Result<T, CheckError>,
     ) -> Result<T, CheckError> {
         let (done, stop) = std::sync::mpsc::channel::<()>();
-        let workers = self.workers;
+        let workers = Arc::clone(&self.running);
         let Some(scheduler) = self.scheduler else {
             return run(&mut self);
         };
@@ -583,7 +624,9 @@ impl Booking<'_> {
                     Self::correct(scheduler, &id, shared.saturating_add(tools), &mut held)?;
                     most.fetch_max(tools, Ordering::Relaxed);
                     peak.shared = peak.shared.max(shared);
-                    peak.worker = peak.worker.max(tools.div_ceil(workers));
+                    peak.worker = peak
+                        .worker
+                        .max(tools.div_ceil(workers.load(Ordering::Relaxed)));
                     if !matches!(
                         stop.recv_timeout(pause_after(began.elapsed())),
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout)
