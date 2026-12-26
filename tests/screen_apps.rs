@@ -1700,6 +1700,23 @@ fn review(project: &Project, base: &str, findings: &str) -> Result<Told, Box<dyn
     project.command(&["review", "--base", base, "--reply", file])
 }
 
+/// The look comes first, and then the program asks what shows the repair. A fault on a screen has no test here,
+/// so a reason answers.
+fn repair_told(project: &Project, base: &str) -> Tested {
+    let asked = project.command(&["review", "--base", base])?;
+    let step = "--case 1 --reason <text>";
+    asked.says(
+        1,
+        &[],
+        &["nothing shows yet that the must-fix point 1", step],
+    );
+    let reason = "The page shows the real total now.";
+    project
+        .command(&["review", "--base", base, "--case", "1", "--reason", reason])?
+        .says(0, &[], &[]);
+    Ok(())
+}
+
 const WRONG: &str = r#"[{"place":{"file":"a.html"},"kind":"must_fix","claim":"The total is wrong.","trigger":"Open the page.","remedy":"Show the real total."}]"#;
 
 /// #1958: both readers judge the same commit, and one repair answers both.
@@ -1732,6 +1749,7 @@ fn the_review_and_the_look_are_both_read_before_the_first_repair() -> Tested {
     let told = project.reads(&base, &brief, shows, CROWDED)?;
     told.says(1, &["hard-eng look: repair"], &[]);
     assert!(!told.out.contains("repair nothing yet"), "{}", told.out);
+    repair_told(&project, &base)?;
     let next = project.command(&["review", "--base", &base])?;
     next.says(0, &["Review brief: round 2 of "], &[]);
     Ok(())
@@ -1753,6 +1771,7 @@ fn a_base_that_is_a_branch_name_asks_for_the_look_and_then_lets_the_review_start
     project
         .look("trunk", &[])?
         .says(0, &["1 screen of HEAD"], &[]);
+    repair_told(&project, "trunk")?;
     next()?.says(0, &["Review brief: round 2 of "], &[]);
     Ok(())
 }
@@ -1808,6 +1827,7 @@ fn a_look_that_was_tried_and_could_not_be_taken_lets_the_next_review_start() -> 
     project
         .look(&base, &[])?
         .says(1, &[], &["are not ready for a look"]);
+    repair_told(&project, &base)?;
     project
         .command(&["review", "--base", &base])?
         .says(0, &["Review brief: round 2 of "], &[]);
