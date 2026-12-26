@@ -141,6 +141,17 @@ impl Finding {
         self.key() == other.key()
     }
 
+    /// A part that stood elsewhere while the page opened.
+    pub(crate) fn is_jump(&self) -> bool {
+        matches!(
+            self.fault,
+            Fault::Layout {
+                rule: Rule::OpenJump,
+                ..
+            }
+        )
+    }
+
     /// Told to the person and never blocks.
     fn is_told(&self) -> bool {
         matches!(self.fault, Fault::Layout { rule, .. } if rule.is_told())

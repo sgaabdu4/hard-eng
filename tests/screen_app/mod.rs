@@ -57,6 +57,8 @@ fn answer(mut stream: TcpStream, reply: &dyn Fn(&str) -> Reply) -> Result<(), st
     let path = first.split(' ').nth(1).unwrap_or_default();
     let kind = match path.rsplit_once('.') {
         Some((_, "js")) => "text/javascript",
+        Some((_, "css")) => "text/css",
+        Some((_, "svg")) => "image/svg+xml",
         Some((_, "txt")) => "text/plain",
         Some((_, "json")) => "application/json",
         _ => "text/html",
