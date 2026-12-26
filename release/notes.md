@@ -11,7 +11,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Tables:** columns named `key` or `index` are known to the access rules, and a renamed column keeps what is known of it.
 - **Answers:** a run with findings no longer says that it found nothing. A question to you holds no sign that you cannot see.
 
-**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/README.md#a-new-version-of-the-program).
+**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/README.md#a-new-version).
 
 ## What it does
 
@@ -47,8 +47,6 @@ The script compares the program with its checksum before it starts it. The [READ
 - It opens web pages only. It does not look at the screens of a phone app.
 - It does not check the licences of your packages. The older version could. A move names the commands that you can keep for that.
 - GitLab: the parts for it are there, but nobody has tried them on a real GitLab yet. They also do less than those for GitHub.
-
-All known limits are in [limits.md](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.2/limits.md).
 
 ## Files
 
