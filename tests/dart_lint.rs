@@ -503,6 +503,29 @@ fn a_deleted_test_makes_the_file_of_its_name_judged() -> Fine {
 }
 
 #[test]
+fn a_package_without_a_main_file_has_its_first_file_judged_in_and_outside_a_build_folder() -> Fine {
+    let base = [
+        PUBSPEC,
+        NAMED,
+        ("lib/build/a.dart", "int a = 1;\n"),
+        ("lib/bundled.gen.dart", "int b = 1;\n"),
+        ("lib/c.dart", "int c = 1;\n"),
+        ("lib/d.dart", "int d = 1;\n"),
+        ("lib/e.dart", "int e = 1;\n"),
+    ];
+    let edit = ("lib/e.dart", "int e = 2; // BAD avoid_null_bang\n");
+    let project = project("dart-lint-first", &base, &[edit])?;
+    let all = project.check()?;
+    let wanted = "lib/build/a.dart lib/c.dart lib/e.dart";
+    assert_eq!(
+        asked(&project)?.first().map(String::as_str),
+        Some(wanted),
+        "{all}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_change_that_can_touch_every_file_judges_all_of_them() -> Fine {
     let fine = (
         "lib/other.dart",
