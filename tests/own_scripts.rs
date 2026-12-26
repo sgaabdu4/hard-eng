@@ -145,6 +145,88 @@ fn a_change_that_reaches_no_such_script_says_so() -> Tested {
 }
 
 #[test]
+fn a_browser_test_under_another_name_is_named_as_not_run() -> Tested {
+    let mut repo = project("own-scripts-unstarted", &[("app-one", "build", "0")])?;
+    let file = repo.root.join("packages/journeys/package.json");
+    let mut text: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
+    let write = |scripts: Value, text: &mut Value| {
+        text["scripts"] = scripts;
+        fs::write(&file, text.to_string())
+    };
+    write(
+        json!({
+            "e2e": "TZ=UTC playwright test --project=phone",
+            "e2e:live": "node --env-file=.env node_modules/@playwright/test/cli.js test",
+            "browsers": "playwright install chromium",
+            "e2e:env": "dotenv -e .env -- playwright test",
+            "e2e:pinned": "bunx playwright@1.50.0 test",
+            "e2e:short": "npx --yes @playwright/test -c other.ts test",
+            "report": "playwright show-report test",
+            "help": "echo playwright test",
+        }),
+        &mut text,
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "names"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::write(
+        repo.root.join("packages/app-one/index.ts"),
+        "export const one = 3;\n",
+    )?;
+    let (code, told, _) = scripts(&repo)?;
+    assert_eq!(code, Some(0), "{told}");
+    let line = "not run: packages/journeys: browser tests of the script e2e, e2e:env, e2e:live, e2e:pinned, e2e:short. hard-eng scripts starts only check:generated, build, test:integration, test:ui";
+    assert!(told.contains(line), "{told}");
+
+    write(
+        json!({
+            "e2e": "playwright test",
+            "ci": "true || bun run e2e",
+            "test:ui": "true || bun run ci",
+        }),
+        &mut text,
+    )?;
+    let (code, told, _) = scripts(&repo)?;
+    assert_eq!(code, Some(0), "{told}");
+    assert!(!told.contains("not run"), "{told}");
+
+    write(
+        json!({
+            "e2e:one": "playwright test one",
+            "posttest:ui": "true || playwright test two",
+            "test:ui": "true || run-s e2e:*",
+        }),
+        &mut text,
+    )?;
+    let (_, told, _) = scripts(&repo)?;
+    assert!(!told.contains("not run"), "{told}");
+
+    write(
+        json!({
+            "e2e": "playwright test",
+            "test:ui": "true || concurrently 'bun run e2e' 'bun run dev'",
+        }),
+        &mut text,
+    )?;
+    let (_, told, _) = scripts(&repo)?;
+    assert!(!told.contains("not run"), "{told}");
+
+    for starts in [
+        "echo e2e",
+        "true || vitest run e2e",
+        "true || bunx vitest run e2e",
+    ] {
+        write(
+            json!({"e2e": "playwright test", "test:ui": starts}),
+            &mut text,
+        )?;
+        let (_, told, _) = scripts(&repo)?;
+        assert!(told.contains("browser tests of the script e2e. "), "{told}");
+    }
+    Ok(())
+}
+
+#[test]
 fn every_change_reaches_the_top_folder_and_the_journeys() -> Tested {
     let repo = project(
         "own-scripts-top",
