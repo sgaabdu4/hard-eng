@@ -27,6 +27,7 @@
 34 react
 33 languages
 30 screen_jump
+30 screen_safari
 28 dart_store
 28 dead_code
 26 settled
