@@ -97,6 +97,20 @@ fn a_helper_that_only_tests_use_and_a_browser_test_loads_owes_no_unit_test() -> 
 }
 
 #[test]
+fn a_changed_browser_test_is_named_as_a_test_and_not_as_a_helper() -> Fine {
+    let file = "packages/shared/e2e/save.e2e.ts";
+    let repo = project("browser-test-itself", &[(file, BROWSER_TEST)])?;
+    change(&repo, file, "Ann", "Bob")?;
+    let (is_good, said) = verified(&repo)?;
+    let line = format!(
+        "not judged by tests: Playwright runs these files, and no job starts it, 1 changed file, first {file}"
+    );
+    assert!(is_good && said.contains(&line), "{said}");
+    assert!(!said.contains("use these helpers"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_file_that_the_settings_of_the_browser_tests_start_owes_no_unit_test() -> Fine {
     let repo = project(
         "browser-start",
