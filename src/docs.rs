@@ -1,6 +1,7 @@
 //! What the documents of a project say about its files, scripts and pages, judged at the head and at the base.
 
 mod commands;
+mod names;
 mod page;
 
 use crate::by_tool::ByTool;
@@ -10,7 +11,8 @@ use crate::own_rules::Group;
 use crate::rules;
 use crate::work::{CheckError, has_modules_folder};
 use commands::Manifests;
-use page::Page;
+use names::{is_forbidden, made_in, names_in};
+use page::{Code, Page};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use std::cell::{OnceCell, RefCell};
@@ -133,8 +135,6 @@ const LISTS: [&str; 7] = [
 const PROGRAMS: [&str; 10] = [
     "astro", "dart", "go", "php", "py", "rb", "rs", "sh", "svelte", "vue",
 ];
-/// A shorter name is often a plain word too.
-const NAME_BYTES: usize = 8;
 /// No system opens a longer path, so such a link is dead and nobody is asked about it.
 const PATH_BYTES: usize = 4096;
 /// How many names one start of Git looks for.
@@ -399,25 +399,7 @@ impl<'a> World<'a> {
 /// The names of code that the change took out of the project, for each core document that still holds them.
 pub(crate) type Lost = BTreeMap<String, BTreeSet<String>>;
 
-/// The words of a text that only code gives: long, and joined from parts such as `resetTimer` or `sync_date`.
-fn names_in(text: &str) -> impl Iterator<Item = &str> {
-    let is_in_name = |sign: char| sign.is_alphanumeric() || matches!(sign, '_' | '-');
-    text.split(move |sign| !is_in_name(sign)).filter(|word| {
-        let is_joined = || word.trim_matches('_').contains('_');
-        let is_humped = || {
-            let signs = word.as_bytes().windows(2);
-            signs.into_iter().any(|pair| {
-                matches!(pair, [left, right] if !left.is_ascii_uppercase() && *left != b'_' && right.is_ascii_uppercase())
-            })
-        };
-        word.len() >= NAME_BYTES
-            && word.is_ascii()
-            && !word.starts_with(|sign: char| sign.is_ascii_digit())
-            && (is_humped() || is_joined())
-    })
-}
-
-/// Names that stood in a changed or deleted file at the base and stand in no file but Markdown now.
+/// Names that a changed or deleted file made at the base and that stand in no file but Markdown now.
 pub(crate) fn lost_names(
     project: Project<'_>,
     base: &str,
@@ -451,11 +433,11 @@ pub(crate) fn lost_names(
         git::deleted_texts(project.root, base, &deleted)?
     };
     let code = || texts.iter().filter(|(path, _)| !is_page(path));
-    let mut gone: BTreeSet<&str> = deleted.values().flat_map(|text| names_in(text)).collect();
+    let mut gone: BTreeSet<&str> = deleted.values().flat_map(|text| made_in(text)).collect();
     gone.extend(
         code()
             .filter_map(|(_, texts)| texts.before.as_deref())
-            .flat_map(names_in),
+            .flat_map(made_in),
     );
     let now = code().flat_map(|(_, texts)| names_in(&texts.now));
     for name in now.chain(project.listed.iter().flat_map(|path| names_in(path))) {
@@ -615,9 +597,9 @@ impl<'a> Reader<'a> {
     ) {
         for code in &page.code {
             let words: Vec<&str> = code.text.split_whitespace().collect();
-            let is_whole_span = code.is_span && words.len() == 1;
+            let is_whole_span = code.span.is_some() && words.len() == 1;
             for word in words {
-                if !code.is_span && !word.contains('/') {
+                if !code.span.is_some() && !word.contains('/') {
                     continue;
                 }
                 if let Some(path) = self.removed(world, document, word, is_whole_span) {
@@ -633,11 +615,16 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn lost_names(&self, document: &str, page: &Page, faults: &mut Vec<Fault>) {
+    fn lost_names(&self, document: &str, text: &str, page: &Page, faults: &mut Vec<Fault>) {
         let Some(lost) = self.lost.get(document) else {
             return;
         };
-        for code in page.code.iter().filter(|code| code.is_span) {
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let is_asked = |code: &&Code| {
+            let span = code.span.as_ref();
+            span.is_some_and(|span| !is_forbidden(text, span))
+        };
+        for code in page.code.iter().filter(is_asked) {
             // A path is the matter of the removed files.
             let words = code.text.split(|sign: char| !is_in_word(sign));
             let words = words.filter(|word| !word.contains('/'));
@@ -654,7 +641,7 @@ impl<'a> Reader<'a> {
     }
 
     fn commands(&self, world: &World<'_>, document: &str, page: &Page, faults: &mut Vec<Fault>) {
-        for code in page.code.iter().filter(|code| code.is_span) {
+        for code in page.code.iter().filter(|code| code.span.is_some()) {
             for command in commands::named(&code.text) {
                 let had =
                     || world.base.is_none() && self.before.manifests().hold(document, &command);
@@ -680,7 +667,7 @@ impl<'a> Reader<'a> {
         self.removed_names(world, path, &page, faults);
         self.commands(world, path, &page, faults);
         if world.base.is_none() {
-            self.lost_names(path, &page, faults);
+            self.lost_names(path, text, &page, faults);
         }
     }
 
@@ -737,6 +724,11 @@ impl<'a> Reader<'a> {
             .filter(|path| needs_a_name(path) && !self.before.files.contains(path))
             .filter(|path| !sites.iter().any(|site| path.starts_with(site.as_str())))
             .filter(|path| git::is_project_file(project.root, path) && !has_header(path))
+            .collect();
+        let assets = self.asset_folders(!pages.is_empty());
+        let pages: Vec<&str> = pages
+            .into_iter()
+            .filter(|page| !assets.contains(folder_of(page)))
             .collect();
         let mut words: BTreeSet<String> = BTreeSet::new();
         for page in &pages {
@@ -802,6 +794,24 @@ impl<'a> Reader<'a> {
             !files.is_some_and(|files| files.iter().any(|file| file != page))
         });
         Ok(left)
+    }
+
+    /// The folders that a `pubspec.yaml` puts into its app as a whole.
+    fn asset_folders(&self, is_asked: bool) -> BTreeSet<String> {
+        let files = self.now.files.iter().filter(|_| is_asked);
+        let manifests = files.filter(|path| name_of(path) == "pubspec.yaml");
+        let texts = manifests.filter_map(|path| Some((folder_of(path), self.now.text(path)?)));
+        texts
+            .flat_map(|(home, text)| {
+                let entries = text.lines().filter_map(|line| {
+                    let entry = line.trim().strip_prefix("- ")?.trim();
+                    let entry = entry.strip_prefix("path:").unwrap_or(entry);
+                    let entry = entry.trim().trim_matches(['"', '\'']);
+                    Some(beside(home, entry.strip_suffix('/')?))
+                });
+                entries.collect::<Vec<_>>()
+            })
+            .collect()
     }
 
     /// The folders of the pages that a link of a Markdown file leads to, each with these files.

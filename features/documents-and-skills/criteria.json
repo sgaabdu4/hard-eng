@@ -41,6 +41,15 @@
       }
     },
     {
+      "id": "forbidden-name",
+      "text": "A line that forbids a name, or gives one of the platform, stays when the last use goes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/docs/mod.rs",
+        "test": "a_document_that_forbids_a_name_or_names_the_platform_stays_when_the_last_use_goes"
+      }
+    },
+    {
       "id": "missing-command",
       "text": "A script or make target that no manifest holds blocks.",
       "proof": {

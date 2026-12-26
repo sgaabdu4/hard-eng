@@ -2,12 +2,13 @@
 
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 pub(super) struct Code {
     pub(super) line: u32,
     pub(super) text: String,
-    /// In a sentence, and not in a block.
-    pub(super) is_span: bool,
+    /// Where it stands in the page, when it is in a sentence and not in a block.
+    pub(super) span: Option<Range<usize>>,
 }
 
 #[derive(Default)]
@@ -142,14 +143,14 @@ impl Page {
                 Event::Code(text) => page.code.push(Code {
                     line: line(range.start),
                     text: text.into_string(),
-                    is_span: true,
+                    span: Some(range),
                 }),
                 Event::Text(text) if is_block => {
                     let lines = (line(range.start)..).zip(text.lines());
                     page.code.extend(lines.map(|(line, text)| Code {
                         line,
                         text: text.to_owned(),
-                        is_span: false,
+                        span: None,
                     }));
                 }
                 Event::Html(text) | Event::InlineHtml(text) => {

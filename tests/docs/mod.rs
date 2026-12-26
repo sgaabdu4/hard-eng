@@ -344,6 +344,39 @@ fn a_document_that_names_code_which_the_change_took_away_blocks() -> Fine {
 }
 
 #[test]
+fn a_document_that_forbids_a_name_or_names_the_platform_stays_when_the_last_use_goes() -> Fine {
+    let guide = page(&[
+        "Never use `localStorage` here.",
+        "Keep the token in a cookie instead of `localStorage`.",
+        "- No `dangerouslySetInnerHTML`.",
+        "For a new list use `structuredClone`.",
+        "Do not call\n`saveAllRows`. The helper `oldTimer_two` is gone.",
+        "- Rows: never through `saveAllRows`\n- Time: `resetTimer` starts it again",
+    ]);
+    let save = "packages/shared/src/save.ts";
+    let uses = "const kept = localStorage.getItem(\"a\");\nconst copy = structuredClone({});\nconst html = { dangerouslySetInnerHTML: 1 };\n";
+    let makes = "export function saveAllRows() {}\nexport const oldTimer_two = 2;\nclass Clock {\n  resetTimer() {\n  }\n}\n";
+    let repo = with(
+        "docs-forbidden-names",
+        &[("AGENTS.md", &guide), (save, &format!("{uses}{makes}"))],
+    )?;
+    put(&repo, save, "export const one = 1;\n")?;
+    assert_eq!(judged(&repo)?, [at("AGENTS.md", 15, "doc-removed-name")]);
+    Ok(())
+}
+
+#[test]
+fn a_page_in_a_folder_that_a_flutter_app_carries_whole_needs_no_name() -> Fine {
+    let assets = "name: app\nflutter:\n  assets:\n    - assets/legal/\n";
+    let repo = with("docs-assets", &[("other/pubspec.yaml", assets)])?;
+    put(&repo, "other/assets/legal/imprint.md", "# I\n")?;
+    put(&repo, "other/assets/terms-old/imprint.md", "# I\n")?;
+    let left = at("other/assets/terms-old/imprint.md", 1, "doc-not-named");
+    assert_eq!(judged(&repo)?, [left]);
+    Ok(())
+}
+
+#[test]
 fn a_finding_says_what_the_document_names() -> Fine {
     let repo = with("docs-said", &[(SETUP, PAGE)])?;
     put(
