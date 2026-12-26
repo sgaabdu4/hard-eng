@@ -1,5 +1,5 @@
 (tools) => {
-  const { above, blame, box, isClear, isMovingNow, isShown, judgeWidth, least, screen, POPUPS } =
+  const { above, blame, box, isClear, isMovingNow, isShown, judgeWidth, least, screen, CONTROLS } =
     tools;
   /** The switch in the header or the menu bar that a step presses. One that opens a part is none. */
   const switchAt = (target) => {
@@ -20,15 +20,32 @@
     return {
       control,
       bar,
-      opened: openIn(bar),
+      parts: partsOf(bar),
+      tongue: tongue(),
       rolled: rolled(control),
       was: box(control),
       size: box(bar),
     };
   };
-  const openIn = (bar) =>
-    [...bar.querySelectorAll(`[aria-expanded=true], details[open], ${POPUPS}`)].filter(isShown)
-      .length;
+  /** Each shown element of the bar that a person can use or read, and its place. */
+  const partsOf = (bar) =>
+    new Map(
+      [...bar.querySelectorAll("*")]
+        .filter((one) => (one.matches(CONTROLS) || hasWords(one)) && isShown(one))
+        .map((one) => [one, box(one)]),
+    );
+  const hasWords = (element) =>
+    [...element.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
+  /** True when `more` has a part that `less` lacks, above or below the row of the switch: a menu, a search field or a notice. */
+  const hasPanel = (more, less, row) =>
+    [...more].some(
+      ([part, { top, bottom }]) => !less.has(part) && (bottom <= row.top || top >= row.bottom),
+    );
+  /** Another language has words of another length, and may turn the page around. */
+  const tongue = () => {
+    const root = document.documentElement;
+    return `${root.lang} ${getComputedStyle(root).direction}`;
+  };
   /** How far the boxes around the element are scrolled sideways. */
   const rolled = (element) => {
     let far = 0;
@@ -36,18 +53,23 @@
     return far;
   };
   /** What a switch in the header keeps: its own place, the height of its bar and the width of the page. */
-  const judgeSwitch = ({ control, bar, opened, rolled: scrolled, was, size }, hadScrollBar) => {
+  const judgeSwitch = (
+    { control, bar, parts, tongue: spoken, rolled: scrolled, was, size },
+    hadScrollBar,
+  ) => {
     judgeWidth(hadScrollBar);
-    if (!isShown(bar) || isMovingNow(bar) || openIn(bar) !== opened) return;
+    if (!isShown(bar) || isMovingNow(bar) || tongue() !== spoken) return;
     const now = box(bar);
     if (Math.abs(now.width - size.width) > 1) return;
+    const rect = box(control);
+    const shown = partsOf(bar);
+    if (hasPanel(shown, parts, rect) || hasPanel(parts, shown, was)) return;
     const grown = Math.round(Math.abs(now.height - size.height));
     if (grown > 1) blame(bar, "barResized", grown);
     if (!isShown(control)) return;
-    const rect = box(control);
     const roll = rolled(control) - scrolled;
-    const [left, right] = [rect.left + roll - was.left, rect.right + roll - was.right];
-    const far = Math.round(least(left, right, (left + right) / 2));
+    const [start, end] = [rect.left + roll - was.left, rect.right + roll - was.right];
+    const far = Math.round(least(start, end, (start + end) / 2));
     if (far > 4) blame(control, "pressedShift", far);
   };
   const ground = (element) => {
