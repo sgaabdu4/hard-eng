@@ -2741,7 +2741,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
             .count(),
         2
     );
-    assert_eq!(calls.lines().count() + 7, commands.lines().count());
+    assert_eq!(calls.lines().count() + 6, commands.lines().count());
     Ok(())
 }
 
@@ -2785,11 +2785,11 @@ fn count(calls: &[String], command: &str) -> usize {
 }
 
 #[test]
-fn a_repeated_check_starts_git_eighteen_times() -> Fine {
+fn a_repeated_check_starts_git_seventeen_times() -> Fine {
     let (out, calls) = check_again("again-all", ":")?;
     assert!(out.status.success(), "{}", say(&out));
     // One of them reads the messages of the new commits.
-    assert_eq!(calls.len(), 18, "{calls:#?}");
+    assert_eq!(calls.len(), 17, "{calls:#?}");
     assert_eq!(count(&calls, " write-tree"), 2, "{calls:#?}");
     assert_eq!(count(&calls, " show "), 0, "{calls:#?}");
     assert_eq!(count(&calls, " cat-file "), 2, "{calls:#?}");
@@ -2816,7 +2816,7 @@ fn a_file_that_changes_after_the_last_stored_result_voids_the_check() -> Fine {
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(
         calls.len(),
-        18,
+        17,
         "a tool ran, so the results were not stored ones: {calls:#?}"
     );
     Ok(())

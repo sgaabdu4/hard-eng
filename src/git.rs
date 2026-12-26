@@ -8,7 +8,7 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
@@ -2161,6 +2161,8 @@ pub struct TreeHasher {
     index: PathBuf,
     /// The index file of the repository. Its place does not change during a run.
     real: OnceLock<PathBuf>,
+    /// The content of the last index that hides no file.
+    shown: Mutex<Option<String>>,
 }
 
 #[test]
@@ -2200,8 +2202,28 @@ fn guard_test_repo() -> Result<(crate::work::TempFolder, TreeHasher), Box<dyn st
         root,
         index: folder.path().join("index"),
         real: OnceLock::new(),
+        shown: Mutex::new(None),
     };
     Ok((folder, hasher))
+}
+
+#[test]
+fn a_mark_that_comes_after_the_first_hash_is_refused() -> Result<(), Box<dyn std::error::Error>> {
+    let (_folder, hasher) = guard_test_repo()?;
+    let git = |args: &[&str]| git(&hasher.root, args, None);
+    git(&["add", "file"])?;
+    let expected = hasher.hash()?;
+    for mark in ["assume-unchanged", "skip-worktree"] {
+        assert_eq!(hasher.hash()?, expected);
+        git(&["update-index", &format!("--{mark}"), "file"])?;
+        for _ in 0..2 {
+            let said = hasher.hash().err().map(|error| error.0);
+            assert!(said.is_some_and(|said| said.contains(mark)), "{mark}");
+        }
+        git(&["update-index", &format!("--no-{mark}"), "file"])?;
+    }
+    assert_eq!(hasher.hash()?, expected);
+    Ok(())
 }
 
 #[test]
@@ -2421,6 +2443,7 @@ impl TreeHasher {
             root: root.to_owned(),
             index: index_path(),
             real: OnceLock::new(),
+            shown: Mutex::new(None),
         }
     }
 
@@ -2436,11 +2459,32 @@ impl TreeHasher {
         CLEANUP.call_once(remove_abandoned_indexes);
         crate::clean_run::leftovers();
         let top = repository(&self.root)?;
+        // Both sides need this place, so Git is asked for it one time.
+        self.real_index()?;
         std::thread::scope(|scope| {
-            let hidden = scope.spawn(|| refuse_hidden(&top));
+            let hidden = scope.spawn(|| self.refuse_hidden(&top));
             let tree = self.write_tree(&top, create);
             joined(hidden).and(tree)
         })
+    }
+
+    /// The marks that hide a file stand in the index alone, so the same index is asked one time.
+    fn refuse_hidden(&self, top: &Path) -> Result<(), GitError> {
+        let index = || {
+            Some(crate::tools::sha256_hex(
+                &fs::read(self.real_index().ok()?).ok()?,
+            ))
+        };
+        let shown = || self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = index();
+        if before.is_some() && *shown() == before {
+            return Ok(());
+        }
+        refuse_hidden(top)?;
+        if before == index() {
+            *shown() = before;
+        }
+        Ok(())
     }
 
     fn real_index(&self) -> Result<&Path, GitError> {
