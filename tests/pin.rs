@@ -968,6 +968,7 @@ fn a_machine_without_a_browser_gets_the_pinned_one_when_the_project_names_an_app
     ] {
         let text = flow(&screens)?;
         assert!(!text.contains(browser), "{screens}: {text}");
+        assert!(!text.contains("webkit"), "{screens}: {text}");
     }
     let app = "{\"app\": \"web\", \"words\": [\"--start\", \"bun run start\"]}";
     let text = flow(&format!(", \"screens\": {{\"apps\": [{reason}, {app}]}}"))?;
@@ -982,6 +983,16 @@ fn a_machine_without_a_browser_gets_the_pinned_one_when_the_project_names_an_app
         "{text}"
     );
     assert_eq!(text.matches(step).count(), 2, "{text}");
+    let safari = "        run: .he/hard-eng tools install webkit\n        if: runner.arch == 'X64'";
+    assert_eq!(text.matches(safari).count(), 2, "{text}");
+    assert_eq!(
+        text.matches(&format!("{safari} && (steps.tools.outputs.cache-hit"))
+            .count(),
+        1
+    );
+    // The packages need the right to install, which a job has only on a hosted machine.
+    let packages = "        if: github.job == 'verify' && runner.arch == 'X64' && runner.environment == 'github-hosted'\n        shell: bash\n        run: sudo bash ";
+    assert_eq!(text.matches(packages).count(), 1, "{text}");
     let caches = |key: &str| {
         text.matches(&format!("key: {key}-${{{{ runner.os }}}}"))
             .count()

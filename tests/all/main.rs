@@ -296,6 +296,8 @@ mod screen_page;
 mod screen_rows;
 #[path = "../screen_run.rs"]
 mod screen_run;
+#[path = "../screen_safari.rs"]
+mod screen_safari;
 #[path = "../screen_steps.rs"]
 mod screen_steps;
 #[path = "../screen_waits.rs"]

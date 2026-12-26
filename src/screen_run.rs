@@ -2,6 +2,7 @@ pub(crate) mod pictures;
 
 use crate::booking::{self, Hashing};
 use crate::forms::is_digest;
+use crate::safari;
 use crate::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Finding, Judged, New, Print, Refused, RequestKind,
     Screens, Seen, by_fault, is_address, judge, split_address, width_list,
@@ -242,6 +243,8 @@ pub struct Plan {
     beside: Option<String>,
     /// The hosts that a page may call beside this machine.
     open: BTreeSet<String>,
+    /// The program of the engine of Safari, where it is installed.
+    safari: Option<PathBuf>,
 }
 
 impl Plan {
@@ -453,6 +456,7 @@ impl Plan {
                 pictures,
                 beside: None,
                 open: open.into_iter().map(String::from).collect(),
+                safari: None,
             }),
             _ => {
                 bad.sort_unstable();
@@ -472,6 +476,35 @@ impl Plan {
     pub fn beside(mut self, route: Option<String>) -> Self {
         self.beside = route;
         self
+    }
+
+    /// The hosts that a page may call beside this machine, as a browser takes them.
+    fn open_hosts(&self) -> String {
+        let hosts: Vec<&str> = self.open.iter().map(String::as_str).collect();
+        hosts.join(",")
+    }
+
+    /// Each page of the head is also opened in the engine of Safari.
+    pub fn with_safari(mut self, program: Option<PathBuf>) -> Self {
+        self.safari = program;
+        self
+    }
+
+    /// The pages of one app for the engine of Safari, without their states.
+    fn safari_pages<'a>(&'a self, origin: &'a str) -> Vec<safari::Asked<'a>> {
+        let page = |route: &'a String| safari::Asked {
+            route,
+            origin,
+            path: browser_path(origin, route),
+            see: self.told.see.get(route).map_or(&[], Vec::as_slice),
+            sign_in: self.told.sign_in(route),
+        };
+        // The added page is there for its old faults alone.
+        let asked = self
+            .routes
+            .iter()
+            .filter(|route| self.beside.as_ref() != Some(route));
+        asked.map(page).collect()
     }
 }
 
@@ -535,7 +568,7 @@ fn is_open_host(text: &str) -> bool {
 }
 
 /// Nothing listens there. The browser asks this proxy for each address outside this machine, so no such call leaves it.
-const NOWHERE: &str = "http://127.0.0.1:9";
+pub(crate) const NOWHERE: &str = "http://127.0.0.1:9";
 /// The addresses of this machine, which need no proxy. The first word takes away the list of the browser itself, which also lets the addresses of the nearest network out, and there the settings of a cloud machine can stand.
 const OWN: &str = "<-loopback>,localhost,*.localhost,127.0.0.0/8,[::1],";
 /// A page can send the packets of a video call, which no proxy carries.
@@ -769,7 +802,7 @@ impl<'a> Browser<'a> {
             unchecked: RefCell::new(BTreeSet::new()),
             is_partial: Cell::new(false),
             first: RefCell::new(None),
-            open: plan.open.iter().cloned().collect::<Vec<_>>().join(","),
+            open: plan.open_hosts(),
             blocked: RefCell::new(BTreeSet::new()),
         })
     }
@@ -1565,6 +1598,8 @@ pub struct Outcome {
     unchecked: BTreeSet<String>,
     /// The hosts whose calls the browser did not let out of this machine.
     pub blocked: BTreeSet<String>,
+    /// The new faults that only the engine of Safari shows.
+    pub in_safari: Vec<String>,
 }
 
 impl Outcome {
@@ -1761,6 +1796,16 @@ impl Taken {
         self.shared.retain(|(one, ..), _| one != route);
     }
 
+    /// Whether the page scrolls sideways at this place, which is a fault of its own.
+    fn is_wide(&self, (route, state, width): &Place) -> bool {
+        let own =
+            |one: &&CaptureFacts| (&one.route, &one.state, one.width) == (route, state, *width);
+        self.found.iter().filter(own).any(|one| {
+            let mut findings = one.findings.iter();
+            findings.any(|one| matches!(one.fault, Fault::Overflow { .. }))
+        })
+    }
+
     fn miss(&mut self, app: App, shown: &Shown<'_>, all: Vec<Why>, is_new: bool) {
         let list = if is_new {
             &mut self.alone
@@ -1780,8 +1825,16 @@ impl Taken {
 /// Measures each route at each width in both apps, plain and in each state, and judges the head against the base.
 pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome, Stopped> {
     let take = |app: App, origin: &str| take_app(app, origin, plan, tool, kept);
+    let phone = safari::width(&plan.widths);
+    let look = plan.safari.as_deref().zip(phone);
+    let mut look =
+        look.map(|(program, width)| safari::Look::new(program, width, plan.open_hosts()));
+    let pages = plan.safari_pages(&plan.head);
     let (base, head) = std::thread::scope(|scope| {
         let base = scope.spawn(|| take(App::Base, &plan.base));
+        if let Some(look) = &mut look {
+            scope.spawn(|| look.first(&pages));
+        }
         let head = take(App::Head, &plan.head);
         (base.join(), head)
     });
@@ -1820,6 +1873,20 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
             Stopped::AlsoNew(missed, known)
         });
     }
+    let safari = look.map_or_else(safari::Told::default, |look| {
+        let pages = plan.safari_pages(&plan.base).into_iter().zip(pages);
+        look.judge(&pages.collect::<Vec<_>>(), |route| {
+            let place = (route.to_owned(), None, phone.unwrap_or_default());
+            safari::Chrome {
+                base: base.shapes.get(&place),
+                head: head.shapes.get(&place),
+                is_wide: head.is_wide(&place),
+            }
+        })
+    });
+    if let Some(why) = &safari.silent {
+        println!("{}", safari::silent_line(why));
+    }
     let changed: Vec<Place> = head
         .looks
         .iter()
@@ -1855,8 +1922,9 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         changed,
         lost: screen_frame::lost(&base.shared, &head.shared),
         uncompared: screen_frame::uncompared(&base.shared, &head.shared),
-        unchecked: &base.unchecked | &head.unchecked,
+        unchecked: &(&base.unchecked | &head.unchecked) | &safari.unchecked,
         blocked,
+        in_safari: safari.new,
     })
 }
 
@@ -2651,7 +2719,7 @@ pub(crate) fn give_up() {
     GIVEN_UP.store(true, Ordering::SeqCst);
 }
 
-fn is_given_up() -> bool {
+pub(crate) fn is_given_up() -> bool {
     booking::is_stopping() || GIVEN_UP.load(Ordering::SeqCst)
 }
 
@@ -2680,9 +2748,21 @@ impl Installed {
 
     /// The pinned browser, where somebody has installed it by its name.
     fn browser(&self, store: &Store) -> Result<Option<PathBuf>, tools::ToolsError> {
-        match tools::verified(&self.lock, BROWSER, self.platform, &self.data, Some(store)) {
+        self.by_name(BROWSER, store)
+    }
+
+    /// Whether the tool can be installed on this machine.
+    fn has(&self, tool: &str) -> bool {
+        let tool = self.lock.tools.get(tool);
+        tool.is_some_and(|tool| tool.platforms.contains_key(self.platform))
+    }
+
+    fn by_name(&self, tool: &str, store: &Store) -> Result<Option<PathBuf>, tools::ToolsError> {
+        match tools::verified(&self.lock, tool, self.platform, &self.data, Some(store)) {
             Ok(program) => Ok(Some(program)),
-            Err(tools::ToolsError::NotInstalled { .. }) => Ok(None),
+            Err(tools::ToolsError::NotInstalled { .. } | tools::ToolsError::NoPlatform { .. }) => {
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }
@@ -2754,6 +2834,15 @@ pub(crate) fn measured(
         let store = Store::new(store::results(&installed.data));
         if plan.browser.is_none() {
             plan.browser = installed.browser(&store)?;
+        }
+        plan.safari = installed.by_name(safari::TOOL, &store)?;
+        if plan.safari.is_none() && installed.has(safari::TOOL) {
+            println!(
+                "{}",
+                safari::silent_line(
+                    "it is not installed. Next step: run hard-eng tools install webkit"
+                )
+            );
         }
         Ok((installed.path(&store)?, installed, store))
     });
@@ -2899,7 +2988,7 @@ fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> Ex
         "{} screens measured now, {} taken from the store",
         outcome.measured, outcome.stored
     );
-    let new = [outcome.new_lines(), frame.new].concat();
+    let new = [outcome.new_lines(), outcome.in_safari.clone(), frame.new].concat();
     if new.is_empty() {
         println!("screen: {counts}, no new fault, {old} old");
         return ExitCode::SUCCESS;

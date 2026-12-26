@@ -1737,6 +1737,41 @@
           ]
         }
       }
+    },
+    "webkit": {
+      "version": "26.6-2359",
+      "by_name": true,
+      "only": [
+        "README.txt",
+        "bin/MiniBrowser",
+        "bin/WPEGPUProcess",
+        "bin/WPENetworkProcess",
+        "bin/WPEWebProcess",
+        "install-dependencies.sh",
+        "lib/libWPEInjectedBundle.so",
+        "lib/libWPEWebKit-2.0.so.1.12.0",
+        "share/inspector.gresource",
+        "sys/lib/libbacktrace.so.0.0.0",
+        "sys/lib/libbrotlicommon.so.1.0.7",
+        "sys/lib/libbrotlidec.so.1.0.7",
+        "sys/lib/libbrotlienc.so.1.0.7",
+        "sys/lib/libjxl.so.0.8.2",
+        "sys/lib/libsoup-3.0.so.0.7.4"
+      ],
+      "platforms": {
+        "linux-x64": {
+          "url": "https://cdn.playwright.dev/builds/webkit/2359/webkit-ubuntu-24.04.zip",
+          "sha256": "8c129d989a1c48d826ca11b45acbba919039de811623dc3819ccbd95b69eeb62",
+          "root": "minibrowser-wpe/",
+          "binary": "bin/MiniBrowser",
+          "programs": [
+            "bin/WPEWebProcess",
+            "bin/WPEGPUProcess",
+            "bin/WPENetworkProcess"
+          ],
+          "content_sha256": "01a3c25b89844a3ead9ff98787e07d3766918d086fabb005918d28be6185f368"
+        }
+      }
     }
   }
 }

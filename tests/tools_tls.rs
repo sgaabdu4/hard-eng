@@ -342,6 +342,7 @@ fn pinned_zip(root: &Path) -> Result<(Vec<u8>, String), Box<dyn Error>> {
 
 fn install_over_https(root: &Path) -> Result<(), Box<dyn Error>> {
     let artifact = Artifact {
+        programs: Vec::new(),
         url: ADDRESS.to_owned(),
         sha256: fs::read_to_string(root.join("sha256"))?,
         root: "pack/".into(),

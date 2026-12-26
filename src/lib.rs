@@ -181,6 +181,7 @@ pub mod rule_cache;
 mod rule_exceptions;
 pub mod rule_words;
 pub mod rules;
+mod safari;
 mod same_list;
 mod schema_step;
 pub mod screen;

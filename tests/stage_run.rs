@@ -4512,6 +4512,10 @@ fn base_workflow() -> Value {
                         "run": "for tool in bun agent-browser dart-decimate fallow flutter_skill_lints react-doctor ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules click coverage deno deptry iniconfig jscpd packaging pluggy pygments pytest requirements-parser vulture; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
                     },
                     {
+                        "name": "Install the engine of Safari where a test of this part starts it",
+                        "run": "./gate.sh files ${{ matrix.part }}/16 \"$RUNNER_TEMP/programs\" > \"$RUNNER_TEMP/files\"\nif grep -qx screen_safari \"$RUNNER_TEMP/files\"; then\n  program=$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools install webkit > /dev/null && \"$CARGO_TARGET_DIR/debug/hard-eng\" tools path webkit)\n  sudo bash \"${program%/bin/*}/install-dependencies.sh\" --autoinstall\nfi\n"
+                    },
+                    {
                         "name": "Install the fixture's locked packages",
                         "working-directory": "tests/fixtures/ts-workspace",
                         "run": "\"$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools path bun)\" install --frozen-lockfile --ignore-scripts"

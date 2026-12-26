@@ -55,6 +55,9 @@ pub struct Artifact {
     /// The packages that the tool needs beside its own archive.
     #[serde(default)]
     pub more: Vec<Part>,
+    /// The other files that the tool starts as programs.
+    #[serde(default)]
+    pub programs: Vec<String>,
 }
 
 /// One more archive of a tool, with the folder that takes its files.
@@ -272,7 +275,9 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
             let folders = folders
                 .iter()
                 .map(|(kind, value)| (*kind, value.strip_suffix('/').unwrap_or(value)));
-            for (kind, value) in folders.chain([("binary", found.binary.as_str())]) {
+            let programs = found.programs.iter().map(|one| ("binary", one.as_str()));
+            let files = programs.chain([("binary", found.binary.as_str())]);
+            for (kind, value) in folders.chain(files) {
                 if !(value.is_empty() && kind != "binary") && parts(value).is_none() {
                     return Err(ToolsError::BadLock(format!(
                         "the {kind} {value:?} of {name} for {platform} is not a plain relative path"
@@ -971,6 +976,9 @@ fn stage(
         )));
     }
     set_executable(&binary)?;
+    for program in &found.programs {
+        set_executable(&staging.join(program))?;
+    }
     let actual = content_hash(staging)?;
     let expected = found.content_sha256.to_ascii_lowercase();
     if actual != expected {

@@ -190,7 +190,8 @@ timed() {
     guarded run_named "$1/all"
 }
 
-tests() {
+# The test files of one part.
+find_part() {
     listed "$3"
     files=$(printf '%s\n' "$names" | sed 's/::.*//' | LC_ALL=C sort -u)
     mine=$(files_of_part "$1" "$2")
@@ -198,6 +199,10 @@ tests() {
         echo "gate: part $1/$2 holds no test." >&2
         exit 2
     fi
+}
+
+tests() {
+    find_part "$@"
     names=$(printf '%s\n' "$names" | MINE="$mine" awk -F '::' '
         BEGIN { split(ENVIRON["MINE"], list, "\n"); for (i in list) mine[list[i]] = 1 }
         $1 in mine')
@@ -220,17 +225,23 @@ case "$#:${1:-}:${2:-}" in
     1:library:) library ;;
     2:build:?*) build "$2" ;;
     2:timed:?*) timed "$2" ;;
-    3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9])
+    3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9] | \
+        3:files:[1-9]/[1-9] | 3:files:[1-9]/[1-9][0-9] | 3:files:[1-9][0-9]/[1-9][0-9])
         part=${2%/*}
         parts=${2#*/}
         if [ "$part" -gt "$parts" ]; then
             echo "gate: there is no part $2." >&2
             exit 2
         fi
-        tests "$part" "$parts" "$3"
+        if [ "$1" = files ]; then
+            find_part "$part" "$parts" "$3"
+            printf '%s\n' "$mine"
+        else
+            tests "$part" "$parts" "$3"
+        fi
         ;;
     *)
-        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | timed <folder>]" >&2
+        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | files <part>/<parts> <folder> | timed <folder>]" >&2
         exit 2
         ;;
 esac
