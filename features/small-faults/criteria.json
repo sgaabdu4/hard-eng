@@ -15,6 +15,8 @@
     { "id": "column-named-key", "text": "An access rule on a column named key or index is judged.",
       "proof": { "kind": "test", "file": "tests/schema/open_tables.rs", "test": "a_column_with_the_name_key_or_index_is_known_to_an_access_rule" } },
     { "id": "findings-told-right", "text": "A run with findings does not say that it found nothing.",
-      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_python_test_that_fails_or_cannot_be_read_is_a_finding_at_its_place" } }
+      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_python_test_that_fails_or_cannot_be_read_is_a_finding_at_its_place" } },
+    { "id": "linked-lock", "text": "A link to a lock file of the project is judged as that lock, and any other link stays refused.",
+      "proof": { "kind": "test", "file": "tests/supply_languages/mod.rs", "test": "a_link_to_a_lock_of_the_project_is_judged_as_that_lock_and_any_other_link_is_refused" } }
   ]
 }
