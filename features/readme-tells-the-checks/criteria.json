@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "The README tells a layman in one screen what Hard Eng is, and an engineer each check, tool and stack. The steps of the set-up are pages that the program prints.",
+  "scope": "README.md, the cover picture as webp, the four pages in text/pages, `hard-eng read` and the links in the release notes. No check changes what it judges.",
+  "undo": "Revert the commit. No stored result has a new form.",
+  "criteria": [
+    { "id": "jobs-as-in-the-code", "text": "The table of the README holds each job of the program, with the step that runs it.",
+      "proof": { "kind": "test", "file": "tests/readme.rs", "test": "the_table_of_the_jobs_holds_each_job_where_it_runs" } },
+    { "id": "tools-as-in-the-lock", "text": "Each tool that the program brings is named in the README.",
+      "proof": { "kind": "test", "file": "tests/readme.rs", "test": "the_readme_names_each_tool_that_the_program_brings" } },
+    { "id": "pages-are-printed", "text": "`hard-eng read` lists the pages of the set-up and prints each one as it is.",
+      "proof": { "kind": "test", "file": "tests/guides.rs", "test": "each_page_of_the_set_up_is_listed_and_printed_as_it_is" } },
+    { "id": "pages-exist", "text": "Each page that the README names is one of the program.",
+      "proof": { "kind": "test", "file": "tests/readme.rs", "test": "each_page_that_the_readme_names_is_one_of_the_program" } },
+    { "id": "commands-exist", "text": "Each command in the README and in the pages is a command of the program.",
+      "proof": { "kind": "test", "file": "tests/readme.rs", "test": "each_command_of_the_readme_and_of_the_pages_exists" } }
+  ]
+}

@@ -1,0 +1,39 @@
+# Start
+
+For a project on GitHub, in its top folder, with no open change. A project with `.hooks/hard-eng.py` has the older version: read `hard-eng read move` first.
+
+1. Install the packages of the project first, for example with `bun install`. A script such as `prepare` can set the folder of the Git hooks, and `install` writes the push hook into the folder that is set at that moment.
+
+2. Put Hard Eng in, on a branch of its own:
+
+   ```sh
+   git fetch origin && git remote set-head origin --auto   # Git then knows the default branch
+   git switch -c hard-eng
+   hard-eng install                                        # .he/, the hooks, the workflow, a block in AGENTS.md
+   .he/hard-eng tools install                              # the pinned tools, about a minute
+   git add .he <each file that install lists> && git commit -m "Hard Eng"
+   .he/hard-eng setup                                      # a commit of its own, when the project needs one
+   ```
+
+   `.git/hooks/pre-push` cannot be committed: each other clone runs `.he/hard-eng install` once. When the hook folder is part of the repository, such as `.githooks`, commit the `pre-push` in it. Else a push from another clone runs no check.
+
+3. Has the project code from before? Repair the type findings that `setup` names, and commit. Then write the rest down one time, so that only new findings stop a change. `whole` ends with exit 1 when it finds something. When nothing is old, `old start` says so and writes no file:
+
+   ```sh
+   .he/hard-eng packages refresh
+   .he/hard-eng whole
+   .he/hard-eng old start
+   git add hard-eng.old.json && git commit -m "Old findings"
+   ```
+
+4. Check, test and push. `origin/main` stands for the base branch of the project:
+
+   ```sh
+   .he/hard-eng check --base origin/main
+   .he/hard-eng verify --base origin/main
+   git push -u origin HEAD
+   ```
+
+5. Open a pull request. Its checks `stage`, `check` and `verify` come from the workflow. `.he/hard-eng branch-rules --repo <owner>/<name>` says how GitHub asks for them before a merge.
+
+When something is missing, the command names its next step. On GitLab, `.he/hard-eng pipeline --write` writes the pipeline.
