@@ -172,6 +172,26 @@ fn a_new_part_beside_a_close_one_says_what_that_one_cannot_do() -> Fine {
 }
 
 #[test]
+fn a_row_of_a_list_is_not_held_against_the_row_of_a_table() -> Fine {
+    let mut files = base_files();
+    let row = format!("{UI}/table-row.tsx");
+    let table = "export function TableRow(props: object) {\n  return <tr className=\"line\" {...props} />;\n}\n";
+    files.push((&row, table));
+    let repo = based("design-table-row", &library(), &files)?;
+    put(&repo, HOME, "export const Home = () => <AskRow />;\n")?;
+    let ask = format!("{UI}/ask-row.tsx");
+    let drawn = |tag: &str| {
+        format!("export const AskRow = () => <{tag}>A question and its answer</{tag}>;\n")
+    };
+    put(&repo, &ask, &drawn("div"))?;
+    passes(&check(&repo)?);
+    put(&repo, &ask, &drawn("tr"))?;
+    let ran = check(&repo)?;
+    assert!(ran.told().contains("Close are: TableRow"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
 fn a_new_part_is_used_by_a_screen_also_through_another_part() -> Fine {
     let repo = based("design-used", &library(), &base_files())?;
     put(&repo, &format!("{UI}/tile.tsx"), &part("Tile"))?;
