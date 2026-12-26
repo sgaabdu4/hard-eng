@@ -38,6 +38,8 @@ const page = JSON.stringify({
   shade: process.env.SHADE ?? "none",
   other: process.env.OTHER ?? "none",
   home: process.env.HOME,
+  place: process.env.CLOUDFLARE_CF_FETCH_ENABLED ?? "asked",
+  banner: process.env.WRANGLER_HIDE_BANNER ?? "shown",
   data: await read("local/data.txt"),
   built: await read("built.txt"),
   text_file: await read("text.txt"),
@@ -380,6 +382,10 @@ fn each_app_serves_its_own_commit_and_sees_only_what_was_named() -> Tested {
             assert_eq!(page[name], "none", "{name}");
         }
         assert_ne!(page["home"].as_str(), std::env::var("HOME").ok().as_deref());
+        // Without this word a local Cloudflare worker asks workers.cloudflare.com at its start where this machine stands.
+        assert_eq!(page["place"], "false");
+        // Without this word `wrangler dev` asks the npm registry at each start for a newer version of itself.
+        assert_eq!(page["banner"], "true");
     }
     let words = ["--setting", "SHADE", "--data", "local", "--build", "build"];
     let named = project.run(&words, "zero", "red")?;
