@@ -485,12 +485,17 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         .canonicalize()
         .unwrap_or_else(|_| config.root.clone());
     let app = config.app.clone();
-    let added: Vec<String> = asked.routes.into_keys().chain(asked.beside).collect();
+    let added: Vec<String> = asked
+        .routes
+        .into_keys()
+        .chain(asked.beside.clone())
+        .collect();
     let ended = bun().map_err(CheckError).and_then(|bun| {
         config.run(&bun, |ready: Ready| {
             let plan = words
                 .plan(&ready.addresses, ready.digests.as_ref(), &added)
-                .map_err(|faults| CheckError(faults.join("; ")))?;
+                .map_err(|faults| CheckError(faults.join("; ")))?
+                .beside(asked.beside);
             let [base, head] = &ready.commits;
             let heading = format!("screen: the head commit {head} against the base commit {base}");
             if ready.commits != [base_commit, head_commit] {
