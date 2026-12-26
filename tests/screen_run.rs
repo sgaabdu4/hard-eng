@@ -820,7 +820,6 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
     let quiet = "wait --fn window.hardEngFlow.isQuiet()";
     let held = [
         "eval --stdin visit",
-        "wait --fn window.hardEngFlow.isQuiet() && (window.hardEngFlow.waiting() > 0 || performance.now() > 1500)",
         "eval --stdin page",
         quiet,
         "eval --stdin visit",

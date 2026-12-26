@@ -1125,7 +1125,7 @@ impl<'a> Browser<'a> {
         }
         if !steps.is_empty() {
             if may_step {
-                found.extend(screen_flow::stepped(&page, steps)?);
+                found.extend(screen_flow::stepped(&page, steps, is_loaded)?);
             } else {
                 unchecked(format!(
                     "{screen}: not checked: the steps were not judged in time, because they would run again and can change data of the app; --steps-keep-data says that no step does"

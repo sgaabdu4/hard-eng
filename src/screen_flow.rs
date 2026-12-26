@@ -154,9 +154,13 @@ struct Take {
     scripts: Vec<String>,
 }
 
-/// Takes the steps one by one, with the data of each step held until its first view is read.
-fn take<D: Driven>(page: &D, steps: &[Step]) -> Result<Take, D::Stop> {
-    start(page)?;
+/// Takes the steps one by one, with the data of each step held until its first view is read. A page that asks for no data, as its capture shows, has no first request to wait for.
+fn take<D: Driven>(page: &D, steps: &[Step], asks_data: bool) -> Result<Take, D::Stop> {
+    if asks_data {
+        start(page)?;
+    } else {
+        page.open_held()?;
+    }
     settle(page, "open")?;
     page.check_page()?;
     let mut take = Take::default();
@@ -196,8 +200,12 @@ fn slow_steps(times: &[(u32, u32)]) -> Vec<(bool, bool)> {
 }
 
 /// What each step of a state does to the page.
-pub(crate) fn stepped<D: Driven>(page: &D, steps: &[Step]) -> Result<Vec<Found>, D::Stop> {
-    let first = take(page, steps)?;
+pub(crate) fn stepped<D: Driven>(
+    page: &D,
+    steps: &[Step],
+    asks_data: bool,
+) -> Result<Vec<Found>, D::Stop> {
+    let first = take(page, steps, asks_data)?;
     let mut slow = slow_steps(&first.times);
     let mut found = first.found;
     let mut takes = 1;
@@ -205,7 +213,7 @@ pub(crate) fn stepped<D: Driven>(page: &D, steps: &[Step]) -> Result<Vec<Found>,
     while takes < TAKES
         && (slow.iter().any(|one| one.0 || one.1) || takes == 1 && !found.is_empty())
     {
-        let again = take(page, steps)?;
+        let again = take(page, steps, asks_data)?;
         for (one, other) in slow.iter_mut().zip(slow_steps(&again.times)) {
             *one = (one.0 && other.0, one.1 && other.1);
         }
