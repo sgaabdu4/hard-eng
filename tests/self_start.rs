@@ -69,6 +69,11 @@ fn writes(file: &str, function: &str, method: &str, event: &str) -> String {
     format!("own-rules: {file}: function `{function}` writes with `{method}` and runs on `{event}`")
 }
 
+fn old(file: &str, function: &str, method: &str, event: &str) -> String {
+    let named = writes(file, function, method, event);
+    format!("{named}, so each write starts it again. It does not stop this change")
+}
+
 fn not_known(file: &str, function: &str) -> String {
     format!(
         "own-rules: {file}: not known if function `{function}` writes to the source of its own event"
@@ -391,7 +396,7 @@ fn tests_generated_files_and_installed_modules_are_not_read() -> Fine {
 }
 
 #[test]
-fn an_old_write_is_counted_and_a_new_event_makes_it_new() -> Fine {
+fn an_old_write_is_named_and_a_new_event_makes_it_new() -> Fine {
     let mut repo = project("self-old")?;
     let file = "functions/a/main.js";
     let code = "export default (t) => {\n  t.updateRow('main', 'posts', 'a');\n  t.createRow('main', 'state', 'a');\n};\n";
@@ -399,7 +404,8 @@ fn an_old_write_is_counted_and_a_new_event_makes_it_new() -> Fine {
     put(&repo, file, code)?;
     commit(&mut repo)?;
     repo.append(file, "// later\n")?;
-    assert_said(&repo, &[], &[OLD.to_owned()])?;
+    let told = old(file, "a", "updateRow", ON_ROWS);
+    assert_said(&repo, &[], &[OLD.to_owned(), told.clone()])?;
 
     repo.edit(file, |text| {
         text.replace("'a');\n  t.create", "'b');\n  t.create")
@@ -410,14 +416,15 @@ fn an_old_write_is_counted_and_a_new_event_makes_it_new() -> Fine {
 
     put(&repo, file, code)?;
     git(&repo.root, &["mv", file, "functions/a/run.js"])?;
-    assert_said(&repo, &[], &[OLD.to_owned()])?;
+    let moved = old("functions/a/run.js", "a", "updateRow", ON_ROWS);
+    assert_said(&repo, &[], &[OLD.to_owned(), moved])?;
     git(&repo.root, &["mv", "functions/a/run.js", file])?;
 
     let state = "tablesdb.main.tables.state.rows.*.create";
     put(&repo, CONFIG, &config(&[("a", &[ON_ROWS, state])]))?;
     let place = format!("{file}:3");
     let new = writes(file, "a", "createRow", state);
-    assert_said(&repo, &[&place], &[new, OLD.to_owned()])
+    assert_said(&repo, &[&place], &[new, OLD.to_owned(), told])
 }
 
 #[test]
@@ -434,7 +441,8 @@ fn a_function_folder_that_the_change_does_not_touch_is_not_judged() -> Fine {
         "functions/a/more.js",
         "export default (t) => t.updateRow('main', 'state', 'a');\n",
     )?;
-    assert_said(&repo, &[], &[OLD.to_owned()])
+    let told = old("functions/a/main.js", "a", "updateRow", ON_ROWS);
+    assert_said(&repo, &[], &[OLD.to_owned(), told])
 }
 
 #[test]

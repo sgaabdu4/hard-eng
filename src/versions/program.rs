@@ -1,6 +1,6 @@
 //! The program that a lock file of Hard Eng names, by the release in its addresses.
 use super::rule::{Known, LATE, order};
-use super::store::{self, Stored};
+use super::store::{self, Copy, Stored};
 use super::tell::date;
 use super::tools::Source;
 use super::tree::{Found, From, Held, Kind, Tree};
@@ -13,6 +13,8 @@ use std::path::Path;
 
 const NAME: &str = "hard-eng";
 const DAY: u64 = 86_400;
+/// In seconds. A copy that is older says too little about what is out.
+const ASKED: u64 = 30 * DAY;
 
 fn is_lock(file: &str) -> bool {
     let above = file.strip_suffix(LOCK);
@@ -85,13 +87,34 @@ pub(super) fn age(held: &Held, known: &Known) -> Option<String> {
 pub(super) fn start_line(root: &Path) -> Option<String> {
     let text = String::from_utf8(git::read_project_file(root, LOCK)?).ok()?;
     let (_, version) = pin::release(&pin::builds(&text).ok()?).ok()?;
-    let Stored::Copy(copy) = store::read(&store::file(root).ok()?) else {
-        return None;
+    let now = super::now().ok()?;
+    let ask = |when: &str| {
+        format!(
+            " {when}, so nothing tells here that a newer Hard Eng is out. Next step: run `hard-eng versions refresh`."
+        )
     };
+    let copy = match store::read(&store::file(root).ok()?) {
+        Stored::Copy(copy) => copy,
+        Stored::None | Stored::Damaged(_) => {
+            return Some(ask("No one asked for newer versions yet"));
+        }
+    };
+    let late = late(&copy, &version, now);
+    late.or_else(|| {
+        let is_old = copy.read.saturating_add(ASKED) <= now;
+        is_old.then(|| {
+            ask(&format!(
+                "Newer versions were last asked for on {}",
+                date(copy.read / DAY)
+            ))
+        })
+    })
+}
+
+fn late(copy: &Copy, version: &str, now: u64) -> Option<String> {
     let key = format!("{} {NAME}", Kind::Tool.word());
     let known = copy.names.get(&key)?.as_ref().ok()?;
-    let (own, latest) = (order(&version)?, order(known.latest.as_deref()?)?);
-    let now = super::now().ok()?;
+    let (own, latest) = (order(version)?, order(known.latest.as_deref()?)?);
     // Releases can come more often than each week, so the newest one alone can always be too young.
     let late = known.releases.iter().filter_map(|(name, since)| {
         let (order, since) = (order(name)?, (*since)?);
@@ -102,7 +125,7 @@ pub(super) fn start_line(root: &Path) -> Option<String> {
     let (_, newest, since) = late.max_by(|one, other| one.0.cmp(&other.0))?;
     Some(format!(
         " This project is on Hard Eng {}, and {} is out since {}. Next step: get `hard-eng.lock` of that release, and run `hard-eng pin move <that file> --into <new folder>`, which makes a commit for a request of its own.",
-        one_line(&version),
+        one_line(version),
         one_line(newest),
         date(since / DAY)
     ))
