@@ -1712,23 +1712,23 @@ fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(
 #[test]
 fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result<(), Box<dyn Error>>
 {
-    let case = unread("decide-small-round")?;
-    let root = case.repo.root.clone();
-    let long = "export const line = 1;\n".repeat(40);
-    fs::write(root.join("packages/shared/src/long.ts"), long)?;
-    let case = case.with_commit(&["-m", "long"])?;
-    let read = case.head.clone();
-    case.review("[]")?;
-    git(&root, &["checkout", "-q", "--detach", &read])?;
-    fs::write(root.join("packages/shared/src/more.ts"), "export {};\n")?;
-    let case = case.with_commit(&["-m", "a repair of one line"])?;
-    judged(&case)?.line("review-outdated: ")?;
-    let own = format!("reviewed-{read}");
-    git(&root, &["branch", "-f", &own, &case.head])?;
-    let start = git(&root, &["merge-base", &case.repo.base, &case.head])?;
-    let small = format!("{start}..{} after {read}", case.head);
-    let hand_in = |branch: &str| -> Result<String, Box<dyn Error>> {
-        git(&root, &["switch", "-q", branch])?;
+    for is_new_name in [false, true] {
+        let case = unread(&format!("decide-small-round-{is_new_name}"))?;
+        let root = case.repo.root.clone();
+        let long = "export const line = 1;\n".repeat(40);
+        fs::write(root.join("packages/shared/src/long.ts"), long)?;
+        let case = case.with_commit(&["-m", "long"])?;
+        let read = case.head.clone();
+        case.review("[]")?;
+        git(&root, &["checkout", "-q", "--detach", &read])?;
+        fs::write(root.join("packages/shared/src/more.ts"), "export {};\n")?;
+        let case = case.with_commit(&["-m", "a repair of one line"])?;
+        judged(&case)?.line("review-outdated: ")?;
+        let own = format!("reviewed-{read}");
+        let branch = if is_new_name { "new-name" } else { &own };
+        git(&root, &["switch", "-q", "-C", branch, &case.head])?;
+        let start = git(&root, &["merge-base", &case.repo.base, &case.head])?;
+        let small = format!("{start}..{} after {read}", case.head);
         let folder = scratch::scratch("decide-small-round-reply")?;
         fs::create_dir_all(&folder)?;
         let file = folder.join("reply.json");
@@ -1738,16 +1738,13 @@ fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result
             .arg(&file)
             .current_dir(&root)
             .output()?;
+        assert!(
+            out.stdout.starts_with(b"hard-eng review: clean\n"),
+            "{out:?}"
+        );
         git(&root, &["checkout", "-q", "--detach"])?;
-        Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
-    };
-    git(&root, &["branch", "unread", &case.head])?;
-    let said = hand_in("unread")?;
-    assert!(said.contains("another diff"), "{said}");
-    judged(&case)?.line("review-outdated: ")?;
-    let said = hand_in(&own)?;
-    assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
-    judged(&case)?.allows("Review: the stored review");
+        judged(&case)?.allows("Review: the stored review");
+    }
     Ok(())
 }
 
@@ -1794,11 +1791,7 @@ fn reviewed_on(case: &Case, branch: &str, findings: &str) -> Result<(), Box<dyn 
     let reply = root.join(".git/reply.json");
     let diff = format!("{start}..{}", case.head);
     fs::write(&reply, reviewed::reply_to(&diff, findings))?;
-    let out = program()?
-        .args(["review", "--base", &case.repo.base, "--reply"])
-        .arg(&reply)
-        .current_dir(root)
-        .output()?;
+    let out = reviewed::handed_in(program()?, root, &case.repo.base, &reply, findings)?;
     assert!(out.stdout.starts_with(b"hard-eng review: "), "{out:?}");
     git(root, &["checkout", "-q", "--detach"])?;
     Ok(())
@@ -1846,11 +1839,7 @@ fn a_round_of_another_branch_does_not_hide_a_clean_round_before_documents()
     let diff = format!("{start}..{head}");
     let reply = root.join(".git/reply.json");
     fs::write(&reply, reviewed::reply_to(&diff, "[]"))?;
-    let out = program()?
-        .args(["review", "--base", &case.repo.base, "--reply"])
-        .arg(&reply)
-        .current_dir(root)
-        .output()?;
+    let out = reviewed::handed_in(program()?, root, &case.repo.base, &reply, "[]")?;
     assert!(out.stdout.starts_with(b"hard-eng review: clean"), "{out:?}");
     judged(&noted(Case { head, ..case })?)?.allows(documents);
     // An open round of another branch on the same commit does not, once the head is past it.
