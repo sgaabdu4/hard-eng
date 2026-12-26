@@ -24,6 +24,7 @@ pub(crate) use excluded::Excluded;
 pub(crate) use formatter::lost_settings;
 pub(crate) use lints::lost_lints;
 pub(crate) use locked::{outside_packages, unlike_lock};
+pub(crate) use packages::included;
 use packages::{Packages, Scope};
 use translations::{Answer, Translations};
 
@@ -480,13 +481,17 @@ fn placed(outcome: Outcome, root: &Path) -> Outcome {
     Outcome::Findings { count, locations }
 }
 
-/// The job `dart-lint` runs its rules for the settings files in `ruled`.
-fn plugins(roots: &[PathBuf], ruled: &BTreeSet<PathBuf>) -> Result<Option<String>, CheckError> {
+/// The job `dart-lint` runs the rules of the plugins in `ruled` for each settings file there.
+fn plugins(
+    roots: &[PathBuf],
+    ruled: &BTreeMap<PathBuf, BTreeSet<&str>>,
+) -> Result<Option<String>, CheckError> {
     let mut names = BTreeSet::new();
     for root in roots {
         for (file, mut found) in Packages::plugins_by_file(root, &git::repository(root)?) {
-            if file.canonicalize().is_ok_and(|file| ruled.contains(&file)) {
-                found.retain(|name| !crate::dart_lints::PLUGINS.contains(&name.as_str()));
+            let own = file.canonicalize().ok().and_then(|file| ruled.get(&file));
+            if let Some(own) = own {
+                found.retain(|name| !own.contains(name.as_str()));
             }
             names.extend(found);
         }

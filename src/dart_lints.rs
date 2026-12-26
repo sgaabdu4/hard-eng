@@ -61,26 +61,97 @@ fn full_name(rule: &str) -> String {
     }
 }
 
-/// The plugins that these settings name, each with the rules that they switch off.
-fn named(text: &[u8]) -> Option<BTreeMap<&'static str, BTreeSet<String>>> {
-    let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
-    let plugins = settings.get("plugins")?;
-    let named = PLUGINS.into_iter().filter_map(|name| {
-        let rules = plugins.get(name)?.get("diagnostics");
-        let rules = rules.and_then(|one| one.as_mapping());
-        let off = rules.into_iter().flatten();
-        let off = off.filter(|(_, value)| value.as_bool() == Some(false));
-        let full = |rule: &str| {
+type Named = BTreeMap<&'static str, BTreeSet<String>>;
+
+/// Reads the settings files of one package, now or at a commit.
+struct Settings<'a> {
+    root: &'a Path,
+    package: &'a str,
+    /// None reads the files as they are now.
+    commit: Option<&'a str>,
+}
+
+impl Settings<'_> {
+    fn text(&self, file: &Path) -> Result<Option<Vec<u8>>, CheckError> {
+        let Some(own) = file.strip_prefix(self.root).ok().and_then(Path::to_str) else {
+            return Ok(fs::read(file).ok());
+        };
+        Ok(match self.commit {
+            Some(commit) => git::file_at(self.root, commit, own)?,
+            None => git::read_project_file(self.root, own),
+        })
+    }
+
+    /// The plugins that the nearest settings above the package name, each with the rules that they switch off.
+    fn named(&self) -> Result<Named, CheckError> {
+        let mut found = Named::new();
+        let mut folder = self.package;
+        loop {
+            let file = self.root.join(graph::join(folder, OPTIONS));
+            if self.text(&file)?.is_some() {
+                self.add(&file, &mut Vec::new(), &mut found)?;
+                return Ok(found);
+            }
+            if folder.is_empty() {
+                return Ok(found);
+            }
+            folder = folder.rsplit_once('/').map_or("", |(above, _)| above);
+        }
+    }
+
+    /// As the analyzer does: a file takes the place of what the files that it includes say about the same plugin.
+    fn add(
+        &self,
+        file: &Path,
+        above: &mut Vec<PathBuf>,
+        found: &mut Named,
+    ) -> Result<(), CheckError> {
+        if above.iter().any(|one| one == file) {
+            return Ok(());
+        }
+        let Some(text) = self.text(file)? else {
+            return Ok(());
+        };
+        let Ok(settings) = yaml_serde::from_slice::<yaml_serde::Value>(&text) else {
+            return Ok(());
+        };
+        above.push(file.to_owned());
+        let app = self.root.join(self.package);
+        for included in crate::analyzer::included(&app, self.root, file, &settings) {
+            self.add(&included, above, found)?;
+        }
+        above.pop();
+        let Some(plugins) = settings.get("plugins") else {
+            return Ok(());
+        };
+        if !plugins.is_mapping() {
+            found.clear();
+        }
+        for name in PLUGINS {
+            if let Some(plugin) = plugins.get(name) {
+                found.insert(name, switched_off(name, plugin));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The rules that the settings of a plugin switch off.
+fn switched_off(name: &str, plugin: &yaml_serde::Value) -> BTreeSet<String> {
+    let rules = plugin.get("diagnostics").and_then(|one| one.as_mapping());
+    let off = rules
+        .into_iter()
+        .flatten()
+        .filter(|(_, value)| value.as_bool() == Some(false) || value.as_str() == Some("disable"));
+    off.filter_map(|(rule, _)| rule.as_str())
+        .map(|rule| {
             if name == TOOL {
                 rule.to_owned()
             } else {
                 format!("{name}/{rule}")
             }
-        };
-        let off = off.filter_map(|(rule, _)| rule.as_str().map(full));
-        Some((name, off.collect()))
-    });
-    Some(named.collect())
+        })
+        .collect()
 }
 
 /// The settings file that the analyzer takes for a folder: the nearest one above its files.
@@ -105,17 +176,24 @@ pub(crate) fn judged(
     packages: &BTreeSet<String>,
     changes: &[Change],
 ) -> Result<Judged, CheckError> {
-    let is_changed = |file: &str| changes.iter().any(|change| change.path == file);
+    let is_changed = changes.iter().any(|change| {
+        let end = Path::new(&change.path).extension();
+        end.is_some_and(|end| end == "yaml" || end == "yml")
+    });
     let mut found = Judged::new();
     for package in packages {
-        let now = nearest(package, |file| git::is_project_file(root, file));
-        let now = now.and_then(|file| named(&git::read_project_file(root, &file)?));
-        let mut plugins = now.unwrap_or_default();
-        if plugins.len() < PLUGINS.len()
-            && let Some(before) = nearest(package, is_changed)
-            && let Some(text) = git::file_at(root, base, &before)?
-        {
-            for (name, off) in named(&text).unwrap_or_default() {
+        let now = Settings {
+            root,
+            package,
+            commit: None,
+        };
+        let mut plugins = now.named()?;
+        if is_changed && plugins.len() < PLUGINS.len() {
+            let before = Settings {
+                commit: Some(base),
+                ..now
+            };
+            for (name, off) in before.named()? {
                 plugins.entry(name).or_insert(off);
             }
         }
@@ -132,13 +210,19 @@ pub(crate) fn judged(
     Ok(found)
 }
 
-/// The settings files that the judged packages take.
-pub(crate) fn settings(root: &Path, judged: &Judged) -> BTreeSet<PathBuf> {
-    let of = |package| nearest(package, |file| git::is_project_file(root, file));
-    let files = judged.keys().filter_map(|package| of(package));
+/// The settings files that the judged packages take, each with the plugins whose rules run.
+pub(crate) fn settings(root: &Path, judged: &Judged) -> BTreeMap<PathBuf, BTreeSet<&'static str>> {
+    let mut files: BTreeMap<PathBuf, BTreeSet<&'static str>> = BTreeMap::new();
+    for (package, off) in judged {
+        let file = nearest(package, |file| git::is_project_file(root, file));
+        let Some(file) = file.and_then(|file| root.join(file).canonicalize().ok()) else {
+            continue;
+        };
+        let on: BTreeSet<_> = RULES.lines().filter(|rule| !off.contains(*rule)).collect();
+        let on = on.into_iter().map(plugin);
+        files.entry(file).or_default().extend(on);
+    }
     files
-        .filter_map(|file| root.join(file).canonicalize().ok())
-        .collect()
 }
 
 /// Each file that a code generator wrote and Git does not hold, for a checkout of the base, where the program needs it too.

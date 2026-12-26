@@ -125,11 +125,33 @@ impl List {
             let (name, path) = spec.split_once('/')?;
             self.libraries.get(name)?.join(path).ok()?
         } else {
-            Url::from_file_path(file).ok()?.join(uri).ok()?
+            return beside(file, uri);
         };
-        let path = url.to_file_path().ok()?;
-        (!path.components().any(|part| part == Component::ParentDir)).then_some(path)
+        local(&url)
     }
+}
+
+fn beside(file: &Path, uri: &str) -> Option<PathBuf> {
+    local(&Url::from_file_path(file).ok()?.join(uri).ok()?)
+}
+
+fn local(url: &Url) -> Option<PathBuf> {
+    let path = url.to_file_path().ok()?;
+    (!path.components().any(|part| part == Component::ParentDir)).then_some(path)
+}
+
+/// The files that the settings in `file` include, for the package in `app`.
+pub(crate) fn included(app: &Path, top: &Path, file: &Path, settings: &Value) -> Vec<PathBuf> {
+    let uris = list(settings.get("include")).iter();
+    uris.filter_map(Value::as_str)
+        .filter_map(|uri| {
+            if uri.starts_with("package:") {
+                Packages::read(app, top).ok()?.of(file).resolve(file, uri)
+            } else {
+                beside(file, uri)
+            }
+        })
+        .collect()
 }
 
 /// The folders below the app with a manifest and a package list of their own.
