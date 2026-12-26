@@ -344,7 +344,10 @@ fn amended(name: &str) -> Result<(PathBuf, String), Box<dyn Error>> {
 #[test]
 fn a_commit_that_no_branch_holds_is_named_with_its_line() -> Tested {
     let (root, lost) = amended("request-lost-commit")?;
-    let short = lost.get(..9).ok_or("a commit has 40 digits")?;
+    // Without a letter a short id reads as a number.
+    let letter = lost.find(|one: char| one.is_ascii_alphabetic());
+    let short = lost.get(..9.max(letter.ok_or("an id of digits only")? + 1));
+    let short = short.ok_or("a commit has 40 digits")?;
     for text in [
         format!("It follows {lost}."),
         format!("- made in `{short}`"),
@@ -1183,4 +1186,88 @@ fn the_folder_of_the_shell_and_cat_of_a_redirect_are_read() -> Tested {
             ("gh pr create --body \"$(cat good.md < two.md)\"", None),
         ],
     )
+}
+
+#[test]
+fn a_flowchart_whose_labels_github_can_cut_off_is_a_fault_until_its_lines_are_short() -> Tested {
+    let root = project("request-flowchart", "x", &[])?;
+    let draw = |first: &str, label: &str| {
+        format!("{GOOD}\n```mermaid\n{first}flowchart LR\n  A[{label}] --> B{{\"no\"}}\n```\n")
+    };
+    let long = "A request into main";
+    refuses(
+        &root,
+        "main",
+        &draw("", long),
+        &["line 11", "cut off the label", long, "<br/>"],
+    )?;
+    refuses(
+        &root,
+        "main",
+        &draw("", "\"one<br/>a second line of it\""),
+        &["cut off"],
+    )?;
+    let setting = "%%{init: {\"htmlLabels\": false, \"flowchart\": {\"htmlLabels\": false}}}%%\n";
+    passes(&root, "main", &draw(setting, long))?;
+    passes(
+        &root,
+        "main",
+        &draw("", "\"<b>A new request</b><br/>into main\""),
+    )?;
+    refuses(&root, "main", &draw("", "Wrong commands"), &["at most 13"])?;
+    let front = "---\nconfig:\n  htmlLabels: false\n---\n";
+    passes(&root, "main", &draw(front, long))?;
+    let sequence = format!(
+        "{GOOD}\n```mermaid\nsequenceDiagram\n  A->>B: (a long text of one message)\n```\n"
+    );
+    passes(&root, "main", &sequence)?;
+    passes(&root, "main", &draw("", long).replace("mermaid", "text"))
+}
+
+#[test]
+fn a_flowchart_is_judged_by_the_text_that_it_shows_and_by_nothing_else() -> Tested {
+    let root = project("request-flowchart-text", "x", &[])?;
+    let draw = |line: &str| {
+        format!("{GOOD}\n```mermaid\nflowchart LR\n  A[one]\n  {line}\n  C[two]\n```\n")
+    };
+    let (fits, long) = ("x".repeat(21), "x".repeat(22));
+    for arrow in [
+        "-->|T|",
+        "-- T -->",
+        "== T ==>",
+        "-. T .->",
+        "-- \"T\" -->",
+        "-- <b>T</b> ---",
+    ] {
+        let line = |text: &str| draw(&format!("A {} C", arrow.replace('T', text)));
+        passes(&root, "main", &line(&fits))?;
+        refuses(&root, "main", &line(&long), &[&long, "at most 21"])?;
+    }
+    for line in [
+        "A[\"Read every file (hidden) of it\"]",
+        "A@{ shape: rect, label: \"Read every file of it\" }",
+        "A(Read every file)",
+        "A>Read every file]",
+    ] {
+        refuses(
+            &root,
+            "main",
+            &draw(line),
+            &["line 12: ", "Read every", "at most 13"],
+        )?;
+    }
+    for line in [
+        "e1@{ animation: fast, animate: true }",
+        "A@{ shape: manual-input }",
+        "A --- Store_of_the_proofs[\"one\"] --> C",
+        "A --- B[\"the store<br/>of proofs\"]:::blueish --> C",
+        "click A \"https://example.com\" \"opens the page (in a new window)\"",
+        "subgraph G[A long name of a group]\n  end",
+        "A[\"#quot;what#quot; is it\"]",
+        "A -->|one| B[\"the store\"] -->|two| C",
+        "%% a note (that nobody sees at all)",
+    ] {
+        passes(&root, "main", &draw(line))?;
+    }
+    Ok(())
 }

@@ -4,7 +4,7 @@ use crate::named_commits;
 use crate::plain::{one_line, sentences};
 use crate::private_text;
 use fancy_regex::Regex;
-use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -37,6 +37,20 @@ const NAMED_ISSUE: &str = r"(?<![\w/#&.-])(?:#|GH-)([0-9]{1,9})\b";
 const CLOSED_ISSUE: &str = r"(?i)(?<!\bnot )(?<!\bnever )(?<!n't )(?<!\bnot yet )\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b\s*:?\s*(?:#|GH-)[0-9]{1,9}\b";
 /// A number behind `Refs`, which is an issue also when it has the length of a colour.
 const REFERRED_ISSUE: &str = r"(?i)\brefs?\b\s*:?\s*(?:#|GH-)[0-9]{1,9}\b";
+/// The text of a box of a flowchart, in quotes or without.
+const BOX: &str = r#"(?:[\[({>]|\blabel:[ \t]*)"\K[^"]+(?=")|(?:(?<!@)[\[({]|(?<![-=])>)\K[^\[\](){}|"]+(?=[\])}])"#;
+/// The text on an arrow, between bars or in the middle of its line.
+const ARROW: &str = r"[-=>][ \t]*\|\K[^|\n]+(?=\|)|(?<![-=.])(?:--|==|-\.)[ \t]+\K[^\n]+?(?=[ \t]+(?:-->|==>|\.->|--|==|-\.-))";
+/// The start of a line that has no text to break: GitHub gives settings, notes and the title of a group all the width they need.
+const NO_BOX: &str = r"^\s*(?:%%|(?:subgraph|click|style|linkStyle|class|classDef)\b)";
+/// What a page shows as no letter, or as one.
+const NO_LETTER: &str = r"</?[a-z]+[^>]*>|#\w+;";
+const FLOWCHART: &str = r"(?m)^\s*(?:flowchart|graph)\b";
+const PLAIN_LABELS: &str = r#"(?m)^\s*(?:%%\{.*)?["']?htmlLabels["']?\s*:\s*false"#;
+/// GitHub breaks a longer line only when the browser measures its width to the last fraction, so
+/// at some sizes of the page it cuts the line off.
+const LINE_LETTERS: usize = 13;
+const ARROW_LETTERS: usize = 21;
 /// Short forms whose dot ends no sentence.
 const SHORT_FORMS: [&str; 24] = [
     "e.g.", "i.e.", "vs.", "cf.", "Dr.", "Mr.", "Mrs.", "Ms.", "Prof.", "St.", "U.S.", "U.K.",
@@ -58,6 +72,12 @@ static PATTERNS: LazyLock<BTreeMap<&'static str, Regex>> = LazyLock::new(|| {
         NAMED_ISSUE,
         CLOSED_ISSUE,
         REFERRED_ISSUE,
+        BOX,
+        ARROW,
+        NO_BOX,
+        NO_LETTER,
+        FLOWCHART,
+        PLAIN_LABELS,
     ]
     .into_iter()
     .filter_map(|pattern| Some((pattern, Regex::new(pattern).ok()?)))
@@ -135,6 +155,9 @@ struct Scan {
     details: usize,
     in_comment: bool,
     in_code: bool,
+    /// The text of each Mermaid block, with the line where it starts.
+    drawings: Vec<Lined>,
+    in_drawing: bool,
     links: usize,
     /// The quotes, lists, tables and headings around the place.
     around: usize,
@@ -232,7 +255,14 @@ impl Scan {
             Tag::Paragraph if self.around == 0 && self.details == 0 => {
                 self.paragraph = Some(Lined::default());
             }
-            Tag::CodeBlock(_) => self.in_code = true,
+            Tag::CodeBlock(kind) => {
+                self.in_code = true;
+                self.in_drawing =
+                    matches!(&kind, CodeBlockKind::Fenced(word) if word.trim() == "mermaid");
+                if self.in_drawing {
+                    self.drawings.push(Lined::default());
+                }
+            }
             Tag::Item => self.named.push("\n", line),
             Tag::Heading { .. } | Tag::BlockQuote(_) | Tag::List(_) | Tag::Table(_) => {
                 self.around += 1;
@@ -284,6 +314,9 @@ impl Scan {
     fn text(&mut self, text: &str, line: usize) {
         self.shown(text);
         if self.in_code {
+            if let Some(drawing) = self.drawings.last_mut().filter(|_| self.in_drawing) {
+                drawing.push(text, line);
+            }
             return;
         }
         if self.opening.blocks == 1 && self.depth > 0 {
@@ -430,6 +463,35 @@ fn plain_words(text: &Lined) -> Vec<(usize, &str)> {
     words
 }
 
+/// The first label of a flowchart that GitHub does not break into lines at each size of the page.
+fn cut_label(drawing: &str) -> Option<(usize, &str, usize)> {
+    if !is(FLOWCHART, drawing) || is(PLAIN_LABELS, drawing) {
+        return None;
+    }
+    let boxes = found(BOX, drawing).into_iter();
+    let arrows = found(ARROW, drawing).into_iter();
+    let texts = boxes
+        .map(|one| (one, LINE_LETTERS))
+        .chain(arrows.map(|one| (one, ARROW_LETTERS)));
+    let cut = texts.filter_map(|((at, text), most)| {
+        let before = drawing.get(..at)?;
+        let is_long = !is(NO_BOX, before.rsplit('\n').next()?) && longest_line(text) > most;
+        is_long.then(|| (at, text.trim(), most))
+    });
+    cut.min_by_key(|(at, ..)| *at)
+}
+
+fn longest_line(text: &str) -> usize {
+    let lines = text.split("<br").map(|line| {
+        let line = line.trim_start_matches([' ', '\t', '/', '\\', '>', '"', '\n']);
+        let line = line.trim_end_matches([' ', '\t', '/', '\\', '"', '\n']);
+        let more = found(NO_LETTER, line).into_iter();
+        let more: usize = more.map(|(_, one)| one.chars().count()).sum();
+        line.chars().count().saturating_sub(more)
+    });
+    lines.max().unwrap_or(0)
+}
+
 /// Each fault of the body of a pull request. `not_default` says why a closing word cannot work.
 pub(crate) fn faults(
     body: &str,
@@ -513,6 +575,17 @@ pub(crate) fn faults(
             fault(
                 *line,
                 "this is the ID of an agent session, which leads nowhere for a reader. Next step: leave it out.".into(),
+            );
+        }
+    }
+    for drawing in scan.drawings.iter().filter(|_| !is_gitlab) {
+        if let Some((at, label, most)) = cut_label(&drawing.text) {
+            fault(
+                drawing.line(at),
+                format!(
+                    "GitHub can cut off the label \"{}\" of this flowchart. Next step: break it with <br/> into lines of at most {most} letters.",
+                    one_line(label)
+                ),
             );
         }
     }
