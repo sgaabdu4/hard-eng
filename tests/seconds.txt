@@ -34,6 +34,7 @@
 32 screen_rows
 32 self_start
 30 push
+30 screen_jump
 29 one_package
 28 language_faults
 28 screen_axe

@@ -117,6 +117,8 @@
     }
     return ["body", ...steps].join(" > ");
   };
+  /** The way to a part that jumped, with its first and its last place: from the left and from the top. */
+  const wayOfJump = ({ element, was, now }) => `${way(element)} (${[was.left, was.top, now.left, now.top].map(Math.round).join(" ")})`;
   const places = new Map();
   const labelCounts = new Map();
   const members = new Map();
@@ -133,7 +135,7 @@
   }
 
   const state = window[Symbol.for("hard-eng")];
-  if (state) state.names = places;
+  if (state) Object.assign(state, { names: places, wayOfJump });
   if (targets === "names") return "";
 
   const styleOf = (element, pseudo) => {
@@ -505,6 +507,10 @@
     return shown.some(covers) && shown.every((element) => element.localName === "canvas");
   };
 
+  const jumped = (state?.jumps() ?? [])
+    .filter(({ element }) => places.has(element))
+    .map((one) => ({ ...places.get(one.element), way: wayOfJump(one), rule: "openJump", amount: one.far }));
+
   const visit = performance.getEntriesByType("navigation")[0];
   const lookOfPage = await digestOf(everyElement.filter(isShown));
   return JSON.stringify({
@@ -520,7 +526,7 @@
     shared: [...shared].sort(),
     places: layout.withClicks(() => (targets ?? []).map(place)),
     overflow,
-    layout: layout.found,
+    layout: [...layout.found, ...jumped],
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
     mayAskAgain: window[Symbol.for("hard-eng")]?.mayAskAgain ?? false,
