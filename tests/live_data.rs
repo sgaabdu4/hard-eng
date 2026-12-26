@@ -203,6 +203,40 @@ fn a_script_gets_production_values_only_when_it_is_merged() -> Tested {
 }
 
 #[test]
+fn production_values_do_not_go_into_a_file_that_programs_read_by_themselves() -> Tested {
+    let root = project("live-copied")?;
+    let stopped = [
+        "cp .env.production .env.local",
+        "cp -f .env.production .env.local && node scripts/fix.ts",
+        "cp ../main/.env.production.local ./.env",
+        "mv .env.production .env",
+        "ln -sf .env.production .env.local",
+        "cat .env.production > .env.local",
+        "grep URL .env.production >> .env.development",
+        "sed 's/a/b/' .env.production | tee .env.local",
+        "bash -c 'cp .env.production .env.local'",
+    ];
+    judge(
+        &root,
+        &stopped,
+        Some("later commands would change live data"),
+    )?;
+    let passing = [
+        "cp .env.example .env.local",
+        "cp .env.production.example .env.local",
+        "cp .env.local .env.production",
+        "cp .env.production ../task/.env.production",
+        "cp .env.production .env.production.bak",
+        "cat .env.production > /tmp/names.txt",
+        "grep -c URL .env.production; echo URL=x > .env.example",
+        "echo 'values of .env.production' > .env.local",
+        "cp environments/production.json /tmp/a.json",
+        "diff .env.production .env.local",
+    ];
+    judge(&root, &passing, None)
+}
+
+#[test]
 fn a_change_that_names_its_own_branch_as_the_base_merges_no_script() -> Tested {
     let root = project("live-own-base")?;
     let default = "refs/remotes/origin/HEAD";

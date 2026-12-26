@@ -267,6 +267,8 @@ pub(super) struct Live {
     packaged: Vec<(Packed, Values)>,
     /// Texts for a shell that these commands start.
     texts: Vec<String>,
+    /// A file with production values, and the file of other values that a command puts them into.
+    copied: Option<(String, String)>,
 }
 
 /// A script of a package by its name.
@@ -300,6 +302,34 @@ impl Live {
     pub(super) fn keep(&mut self, reading: &Reading) {
         self.kept.look(&reading.kept);
         self.kept.is_mode |= reading.kept.iter().any(is_mode);
+        let is_tee = |call: &&Call| {
+            let first = call.words.first();
+            first.is_some_and(|word| super::program(&word.text) == "tee")
+        };
+        let tees = reading.calls.iter().filter(is_tee);
+        for write in reading.writes.iter().chain(tees) {
+            let is_before = |call: &&Call| {
+                let first = call.words.first().map_or("", |word| &word.text);
+                call.at < write.at && !["echo", "printf"].contains(&super::program(first))
+            };
+            let words = reading.calls.iter().filter(is_before);
+            let words = words.flat_map(|call| call.words.iter().skip(1));
+            let words: Vec<Word> = words.chain(write.words.iter().skip(1)).cloned().collect();
+            self.copy(&words);
+        }
+    }
+
+    /// Later commands that read the copy get production values that their words do not show.
+    fn copy(&mut self, words: &[Word]) {
+        let files = words.iter().filter(|word| !word.text.starts_with('-'));
+        let files: Vec<&str> = files.map(|word| &*word.text).collect();
+        let Some((to, from)) = files.split_last() else {
+            return;
+        };
+        let live = from.iter().find(|file| is_production(file));
+        if let Some(live) = live.filter(|_| is_of_values(to) && !is_production(to)) {
+            self.copied = Some(((*live).to_owned(), (*to).to_owned()));
+        }
     }
 
     pub(super) fn see(&mut self, call: &Call) {
@@ -381,6 +411,7 @@ impl Live {
                 self.manage(call, name, rest);
             }
             _ if RUNNERS.iter().any(|(runner, ..)| *runner == name) => self.run(call, name, rest),
+            "cp" | "install" | "ln" | "mv" | "rsync" => self.copy(rest),
             _ if is_changer(name) => self.change(name, rest),
             _ if is_own_file(path) => self.file(path),
             _ => {}
@@ -704,6 +735,11 @@ impl Live {
     }
 
     pub(super) fn refusal(self, ask: &Ask) -> Option<Refusal> {
+        if let Some((from, to)) = &self.copied {
+            return Some(Refusal::Merge(format!(
+                "This puts the production values of `{from}` into `{to}`. Each program that reads `{to}` then uses the production values, so later commands would change live data and nothing would show it. Name `{from}` in the one command that needs it, and give `{to}` local or test values."
+            )));
+        }
         Some(Refusal::Merge(
             match self.first(ask, &mut BTreeSet::new())? {
                 Fault::Unmerged(file, why) => format!(
@@ -962,6 +998,14 @@ fn options(words: &[Word]) -> impl Iterator<Item = &Word> {
         .zip(before)
         .filter(move |(word, after)| *after || is_named(word))
         .map(|(word, _)| word)
+}
+
+/// A file such as `.env` or `.env.local`, from which programs take their values by themselves.
+fn is_of_values(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let is_model =
+        |part: &str| ["example", "sample", "template", "dist", "bak", "backup"].contains(&part);
+    (name == ".env" || name.starts_with(".env.")) && !name.split('.').any(is_model)
 }
 
 /// A file with the values of an environment, by its name or by its folder.
