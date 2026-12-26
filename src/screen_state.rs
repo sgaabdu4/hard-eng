@@ -42,8 +42,12 @@ impl Step {
         let Self::FillSecret(element, _, Secret(value)) = self else {
             return None;
         };
-        let given = serde_json::json!([element, value]).to_string();
-        Some(FILL_SCRIPT.replace("GIVEN", &given))
+        Some(Self::fill_script(element, value))
+    }
+
+    pub(crate) fn fill_script(element: &str, text: &str) -> String {
+        let given = serde_json::json!([element, text]).to_string();
+        FILL_SCRIPT.replace("GIVEN", &given)
     }
 
     /// The text with the name of the secret in the place of its value.

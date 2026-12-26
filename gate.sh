@@ -207,7 +207,8 @@ only() {
     guarded run_named "$1/all"
 }
 
-tests() {
+# The test files of one part.
+find_part() {
     listed "$3"
     [ "$2" = 1 ] || names=$(printf '%s\n' "$names" | grep -Fxv "$timed
 $alone")
@@ -219,6 +220,10 @@ $alone")
         echo "gate: part $1/$2 holds no test." >&2
         exit 2
     fi
+}
+
+tests() {
+    find_part "$@"
     # GitHub throws the machine of a part away, so nothing waits there up to 30 seconds for a removal.
     keep=${GITHUB_ACTIONS:-}
     guarded run_named "$3/all"
@@ -243,17 +248,23 @@ case "$#:${1:-}:${2:-}" in
         ;;
     2:alone:?*) only "$2" "$alone
 $whole_browser" ;;
-    3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9])
+    3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9] | \
+        3:files:[1-9]/[1-9] | 3:files:[1-9]/[1-9][0-9] | 3:files:[1-9][0-9]/[1-9][0-9])
         part=${2%/*}
         parts=${2#*/}
         if [ "$part" -gt "$parts" ]; then
             echo "gate: there is no part $2." >&2
             exit 2
         fi
-        tests "$part" "$parts" "$3"
+        if [ "$1" = files ]; then
+            find_part "$part" "$parts" "$3"
+            printf '%s\n' "$names" | sed 's/::.*//' | LC_ALL=C sort -u
+        else
+            tests "$part" "$parts" "$3"
+        fi
         ;;
     *)
-        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | timed <folder> | alone <folder>]" >&2
+        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | files <part>/<parts> <folder> | timed <folder> | alone <folder>]" >&2
         exit 2
         ;;
 esac

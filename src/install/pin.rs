@@ -39,6 +39,18 @@ const BROWSER: &str = "      - name: Install the pinned browser where the machin
         shell: bash
         run: command -v google-chrome google-chrome-stable chromium chromium-browser || .he/hard-eng tools install chrome-headless-shell
 ";
+/// The job `screens` also opens the changed pages of an app in this engine.
+const SAFARI: &str = "      - name: Install the pinned engine of Safari
+        run: .he/hard-eng tools install webkit
+        if: runner.arch == 'X64'";
+/// A hosted machine lacks some of the engine's packages. One of your own holds them in its image, because a job there may have no right to install any.
+const SAFARI_PACKAGES: &str = "      - name: Install the system packages of that engine
+        if: github.job == 'verify' && runner.arch == 'X64' && runner.environment == 'github-hosted'
+        shell: bash
+        run: sudo bash \"$(dirname \"$(.he/hard-eng tools path webkit)\")/../install-dependencies.sh\" --autoinstall
+";
+const SAFARI_STORED: &str =
+    " && (steps.tools.outputs.cache-hit != 'true' || steps.machine.outputs.tools != '')";
 const STORED: &str =
     "        if: steps.tools.outputs.cache-hit != 'true' || steps.machine.outputs.tools != ''
 ";
@@ -515,17 +527,17 @@ fn hosted_text(
     // The job `tools` only names a store that is there, so it needs no browser then.
     let (browser, stored, key) = if has_screens {
         (
-            BROWSER,
-            [BROWSER, STORED].concat(),
+            [BROWSER, SAFARI, "\n", SAFARI_PACKAGES].concat(),
+            [BROWSER, STORED, SAFARI, SAFARI_STORED, "\n"].concat(),
             "-screens-${{ runner.environment }}",
         )
     } else {
-        ("", String::new(), "")
+        (String::new(), String::new(), "")
     };
     WORKFLOW_TEXT
         .replace("@BROWSER_KEY@", key)
         .replace("      # @STORED_BROWSER@\n", &stored)
-        .replace("      # @BROWSER@\n", browser)
+        .replace("      # @BROWSER@\n", &browser)
         .replace("  # @APPLE@", apple.as_deref().unwrap_or_default())
         .replace("\"@VERIFY_NEEDS@\"", needs)
         .replace(" # @SHARED_ENV@", shared)

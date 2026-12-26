@@ -97,6 +97,7 @@ fn case(
         bare: false,
         into: String::new(),
         more: Vec::new(),
+        programs: Vec::new(),
     };
     let lock = Lock {
         schema: 1,
@@ -428,6 +429,7 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "shellcheck",
             "uv",
             "vulture",
+            "webkit",
             "zizmor"
         ]
     );
@@ -698,6 +700,7 @@ fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
                     bare: false,
                     into: String::new(),
                     more: Vec::new(),
+                    programs: Vec::new(),
                 },
             )]),
         },
@@ -738,7 +741,7 @@ fn a_tool_that_is_installed_by_name_only_is_no_part_of_every_tool() -> Result<()
     let lock = embedded_lock()?;
     let by_name = lock.tools.iter().filter(|(_, tool)| tool.by_name);
     let by_name: Vec<&str> = by_name.map(|(name, _)| name.as_str()).collect();
-    assert_eq!(by_name, ["chrome-headless-shell", "uv"]);
+    assert_eq!(by_name, ["chrome-headless-shell", "uv", "webkit"]);
     Ok(())
 }
 
@@ -1211,6 +1214,7 @@ fn two_part_case(name: &str) -> Result<Case, Box<dyn Error>> {
         ])?,
         bare: false,
         into: "node_modules/own/".into(),
+        programs: Vec::new(),
         more: vec![Part {
             url: addresses[1].0.clone(),
             sha256: sha256_hex(&other),
