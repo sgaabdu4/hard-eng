@@ -516,17 +516,17 @@ fn the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_
         ),
         (
             "flutter_skill_lints",
-            "0.17.1",
+            "0.18.0",
             "linux-x64",
-            "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-linux-x64.tar.gz",
-            "38769392fa9560b077cc73ddafd80cce2dfb31c04705db65dc9a49df245aeca5",
+            "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.18.0/flutter_skill_lints-linux-x64.tar.gz",
+            "de4d6ef64e3ab53cf6a0ee1168d2726446e261c3b7fd749be7c10c7f7320cfa0",
         ),
         (
             "flutter_skill_lints",
-            "0.17.1",
+            "0.18.0",
             "darwin-arm64",
-            "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.17.1/flutter_skill_lints-macos-arm64.tar.gz",
-            "e909ab895daa5dc3c56e31a4cb99d57d02c6960843f50bbc8b8f7a3b51ff8fd7",
+            "https://github.com/sgaabdu4/flutter_skill_lints/releases/download/v0.18.0/flutter_skill_lints-macos-arm64.tar.gz",
+            "683197c0ff3bb09815066f357f3a2caa6372854a76ab234a7388bc4378c09001",
         ),
         (
             "kingfisher",

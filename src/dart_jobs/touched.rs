@@ -1,10 +1,11 @@
 //! The files whose findings a change can alter, for a tool that judges each file with all that it imports.
 
 use super::uses::{Manifests, Names};
-use super::{Files, is_below, is_dart, manifest, name, owner};
+use super::{Files, is_below, is_dart, manifest, owner};
 use crate::git;
 use crate::graph;
 use crate::tool_output::is_generated;
+use crate::work::base_name;
 use crate::work::{CheckError, has_dot_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -174,7 +175,7 @@ fn before(
 /// The present and the former files whose findings the change can alter, or none when it can alter all of them.
 pub(crate) fn touched(files: &Files<'_>, packages: &Paths) -> Result<Option<Paths>, CheckError> {
     let is_setting = |file: &str| {
-        let ending = name(file).rsplit_once('.').map(|(_, ending)| ending);
+        let ending = base_name(file).rsplit_once('.').map(|(_, ending)| ending);
         ending.is_some_and(|ending| SETTINGS.contains(&ending)) && !has_dot_folder("", file)
     };
     let paths = || files.changes.iter().map(|change| change.path.as_str());
