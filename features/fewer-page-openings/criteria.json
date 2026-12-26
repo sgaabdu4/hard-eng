@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "A page check with steps ends sooner, in Hard Eng's own tests and in each project, because each kept state is opened less often and a page that asks for no data is not waited for.",
+  "scope": "Only the number of openings of a kept state and the wait before its steps. What counts as a finding stays the same.",
+  "undo": "Revert the commits of this request. No stored data changes.",
+  "criteria": [
+    { "id": "dead-click-still-twice", "text": "The look after a dead click is still taken two times: once in each capture of a kept state, or twice when there is one capture. A page that looks different each time is no pass.",
+      "proof": { "kind": "test", "file": "tests/screen_run.rs", "test": "a_page_that_looks_different_after_each_dead_click_is_no_pass" } },
+    { "id": "dead-click-is-no-state", "text": "A click that does nothing is still told, also with kept captures.",
+      "proof": { "kind": "test", "file": "tests/screen_run.rs", "test": "a_click_that_changes_only_the_look_of_the_pointed_element_is_not_a_state" } },
+    { "id": "late-control-still-found", "text": "A control that a timer brings on a page with no data request is still found by the steps.",
+      "proof": { "kind": "test", "file": "tests/screen_waits.rs", "test": "a_state_waits_for_what_the_page_still_has_to_do" } }
+  ]
+}
