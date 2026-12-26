@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "The workflow of a project takes less time on GitHub and on a machine of its own, and judges the same: a merge does not repeat the check of its request, the tests use all processors that the memory holds, and no job loads a store that it does not read.",
+  "scope": "Only how archives of records are read, the first guess for the workers of the tests on a new machine, and the stores in the workflow that install writes. No job, no rule and no test leaves the check. The pipeline for GitLab stays.",
+  "undo": "Revert the commits of this request, and run install again in a project that has the new workflow.",
+  "criteria": [
+    { "id": "whole-beside", "text": "The records of the run over the whole project, which check keeps for the old findings, answer for no job of the change.",
+      "proof": { "kind": "test", "file": "tests/record.rs", "test": "the_records_of_the_run_over_the_whole_project_beside_those_of_a_check_are_only_counted" } },
+    { "id": "merge-covered", "text": "A merged request whose check also ran over the whole project covers its push, so the check does not run again.",
+      "proof": { "kind": "test", "file": "tests/stage_run.rs", "test": "an_archive_is_read_up_to_512_entries_and_64_mib_unpacked" } },
+    { "id": "workers", "text": "The first test run on a new machine with 15 GiB and four processors gets four workers, and never more than the memory holds of the largest measured size.",
+      "proof": { "kind": "test", "file": "src/booking/tests.rs", "test": "a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker" } },
+    { "id": "stores", "text": "stage loads no store, tools only looks if its store is there, and only check loads the list of known faults.",
+      "proof": { "kind": "test", "file": "tests/pin.rs", "test": "each_job_of_the_written_workflow_loads_only_the_stores_that_it_reads" } },
+    { "id": "workflow-passes", "text": "The check passes each form of the workflow that install writes.",
+      "proof": { "kind": "pin", "file": "tests/pin.rs", "test": "check_passes_each_form_of_the_workflow_that_install_writes" } }
+  ]
+}
