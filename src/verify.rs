@@ -93,6 +93,9 @@ pub struct Scope {
     is_format_only: bool,
     /// Playwright runs these files, so no start of Bun gets them.
     pub(crate) played: BTreeSet<String>,
+    /// The tests of Playwright in the whole project that no job starts, and the ones that only a hosted run starts.
+    unstarted: BTreeSet<String>,
+    hosted: BTreeSet<String>,
     /// Deno runs these files, so no start of Bun gets them.
     of_deno: BTreeSet<String>,
     /// Not all tests of the picked packages.
@@ -184,8 +187,8 @@ impl Scope {
         lost.chain(stray).collect()
     }
 
-    pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Option<String> {
-        crate::unjudged::played(&self.played, changes)
+    pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Vec<String> {
+        crate::unjudged::played(&self.unstarted, &self.hosted, changes)
     }
 }
 
@@ -204,6 +207,8 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         stray: BTreeSet::new(),
         is_format_only: false,
         played: BTreeSet::new(),
+        unstarted: BTreeSet::new(),
+        hosted: BTreeSet::new(),
         of_deno: BTreeSet::new(),
         is_part: false,
         said: None,
@@ -249,6 +254,15 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             found.vanished.push(package.to_owned());
         }
         found.tests.extend(now);
+    }
+    if !loaded.pick.packages().is_empty() {
+        // The tests of a page can lie in a package of their own, which no change of the page reaches.
+        let is_counted = |file: &&String| {
+            graph::owner(loaded.head_packages.iter(), file)
+                .is_some_and(|dir| is_counted_test(&loaded.root, dir, file))
+        };
+        let all = played.iter().filter(is_counted).cloned().collect();
+        (found.unstarted, found.hosted) = crate::browser_starts::split(loaded, all);
     }
     // Another change always reaches a test, so only a start asks which ones.
     if crate::js_reach::only_documents(loaded) {
