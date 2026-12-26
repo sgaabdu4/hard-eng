@@ -1,10 +1,10 @@
 use super::host::{segments, shown};
-use super::options::{Argument, Form, scan};
+use super::options::{Argument, Form, is_off, scan};
 use super::shell::{RUN_TIME, Word};
 use super::{Refusal, host};
 
 /// Writes below one repository that change no more than their own piece of work. `*` is one name, `**` any number of them. With `true` a deletion passes too.
-const GITHUB: [(&str, bool); 51] = [
+const GITHUB: [(&str, bool); 57] = [
     ("issues", false),
     ("issues/*/**", true),
     ("pulls", false),
@@ -38,6 +38,12 @@ const GITHUB: [(&str, bool); 51] = [
     ("actions/workflows/*/enable", false),
     ("actions/variables", false),
     ("actions/variables/*", false),
+    ("actions/runs/*", true),
+    ("actions/runs/*/logs", true),
+    ("actions/artifacts/*", true),
+    ("environments/*/variables", false),
+    ("code-scanning/sarifs", false),
+    ("import/issues", false),
     ("actions/caches", true),
     ("actions/caches/*", true),
     ("check-runs/*/rerequest", false),
@@ -58,10 +64,8 @@ const GITHUB: [(&str, bool); 51] = [
     ("automated-security-fixes", false),
 ];
 
-const GITHUB_ALONE: [(&str, bool); 14] = [
+const GITHUB_ALONE: [(&str, bool); 12] = [
     ("graphql", false),
-    ("user/repos", false),
-    ("orgs/*/repos", false),
     ("markdown", false),
     ("markdown/raw", false),
     ("gists", false),
@@ -75,7 +79,7 @@ const GITHUB_ALONE: [(&str, bool); 14] = [
     ("projects/**", false),
 ];
 
-const GITLAB: [(&str, bool); 31] = [
+const GITLAB: [(&str, bool); 33] = [
     ("issues", false),
     ("issues/*/**", true),
     ("merge_requests", false),
@@ -106,12 +110,13 @@ const GITLAB: [(&str, bool); 31] = [
     ("jobs/*/retry", false),
     ("jobs/*/cancel", false),
     ("trigger/pipeline", false),
+    ("pipeline_schedules/*/play", false),
+    ("ci/lint", false),
     ("fork", false),
 ];
 
-const GITLAB_ALONE: [(&str, bool); 7] = [
+const GITLAB_ALONE: [(&str, bool); 6] = [
     ("graphql", false),
-    ("projects", false),
     ("markdown", false),
     ("todos/**", false),
     ("snippets", false),
@@ -120,13 +125,12 @@ const GITLAB_ALONE: [(&str, bool); 7] = [
 ];
 
 /// Writes that let a run or a deploy go on which the host holds for a person.
-const HELD: [&str; 6] = [
+const HELD: [&str; 5] = [
     "actions/runs/*/approve",
     "actions/runs/*/pending_deployments",
     "actions/runs/*/deployment_protection_rule",
     "deployments/*/approval",
     "jobs/*/play",
-    "pipeline_schedules/*/play",
 ];
 
 /// Settings of a repository that a person can set back, and that show it to nobody else.
@@ -197,7 +201,7 @@ pub(super) fn judge(
     program: &str,
     path: &str,
     method: Option<&str>,
-    names: Option<&[String]>,
+    fields: Option<&[(String, String)]>,
 ) -> Option<Refusal> {
     // The grammar tears `$a/$b/c` at a bare sign, and the whole word is judged as a text of its own.
     if path.contains(&format!("${RUN_TIME}")) {
@@ -230,6 +234,13 @@ pub(super) fn judge(
     {
         return Some(held_refusal(program, &what));
     }
+    if matches!(
+        parts,
+        ["user", "repos"] | ["orgs", _, "repos"] | ["projects"]
+    ) && !removes
+    {
+        return (!is_private(program, fields)).then(|| public_refusal(&what));
+    }
     if tails.iter().any(|tail| passes(below, tail)) || passes(alone, parts) {
         return None;
     }
@@ -238,9 +249,26 @@ pub(super) fn judge(
             "`{what}` is not one of the plain writes to the host, such as a change of an issue, a request, a comment or a label. Leave it to the person: say what it changes and why."
         )));
     }
-    let is_known = |name: &String| SETTINGS.contains(&&*name.to_ascii_lowercase());
-    let is_plain = !removes && names.is_some_and(|names| names.iter().all(is_known));
+    let is_known = |(name, _): &(String, String)| SETTINGS.contains(&&*name.to_ascii_lowercase());
+    let changes = if program == "gh" { "PATCH" } else { "PUT" };
+    let is_plain = method == changes && fields.is_some_and(|fields| fields.iter().all(is_known));
     (!is_plain).then(|| whole_refusal(&what))
+}
+
+/// GitHub makes a repository public when the call does not say more, GitLab private.
+fn is_private(program: &str, fields: Option<&[(String, String)]>) -> bool {
+    let Some(fields) = fields else {
+        return false;
+    };
+    let mut said = program != "gh";
+    for (name, value) in fields {
+        match (name.to_ascii_lowercase().as_str(), &**value) {
+            ("private", "true") | ("visibility", "private" | "internal") => said = true,
+            ("private" | "visibility", _) => return false,
+            _ => {}
+        }
+    }
+    said
 }
 
 /// What stands behind the name of the repository, once for each place where that name can end.
@@ -373,6 +401,18 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
             "users",
         ],
     };
+    if ["create", "new"].contains(&name) {
+        let opens = |argument: &Argument| match argument {
+            Argument::Flag(name) => matches!(&**name, "--public" | "-P"),
+            Argument::Value(name, value) => {
+                matches!(&**name, "--public" | "-P") && !is_off(&value.text)
+            }
+            Argument::Unreadable => true,
+            Argument::Operand(_) => false,
+        };
+        let is_open = arguments.iter().any(opens);
+        return is_open.then(|| public_refusal(&format!("{program} repo {name}")));
+    }
     if plain.contains(&name) {
         return None;
     }
@@ -388,8 +428,47 @@ pub(super) fn repo(program: &str, words: &[Word]) -> Option<Refusal> {
         Argument::Operand(_) => true,
         Argument::Unreadable => false,
     };
-    let edits = ["edit", "update"].contains(&name) && arguments.iter().all(is_plain);
+    let operands: Vec<&Word> = arguments
+        .iter()
+        .filter_map(|argument| match argument {
+            Argument::Operand(word) => Some(word),
+            _ => None,
+        })
+        .collect();
+    // An open word can hold options, unless it stands where the name of the repository does beside options that are named.
+    let is_named = operands
+        .iter()
+        .enumerate()
+        .all(|(at, word)| word.is_known() || at == 0 && operands.len() < arguments.len());
+    let edits = ["edit", "update"].contains(&name) && is_named && arguments.iter().all(is_plain);
     (!edits).then(|| whole_refusal(&format!("{program} repo {name}")))
+}
+
+fn public_refusal(what: &str) -> Refusal {
+    Refusal::Named(format!(
+        "`{what}` can make a repository that everyone can read. Make it private, with `--private` or `-F private=true`, and leave the step to a public one to the person."
+    ))
+}
+
+/// Refuses a new alias, because the guard cannot see later what it stands for.
+pub(super) fn alias(program: &str, words: &[Word]) -> Option<Refusal> {
+    let (_, at) = scan(words, host::BEFORE, true);
+    let subcommand = &*words.get(at)?.text;
+    (!["list", "ls", "delete"].contains(&subcommand)).then(|| {
+        Refusal::Named(format!(
+            "`{program} alias {}` can hide a command that the guard refuses. Write the whole command each time.",
+            shown(subcommand)
+        ))
+    })
+}
+
+/// Refuses `glab ci play`, `glab ci trigger` and `glab job play`, which start a job that waits for a person.
+pub(super) fn play(group: &str, words: &[Word]) -> Option<Refusal> {
+    let (_, at) = scan(words, host::BEFORE, true);
+    let subcommand = &*words.get(at)?.text;
+    let is_help = |word: &Word| ["--help", "-h"].contains(&&*word.text);
+    let plays = ["play", "trigger"].contains(&subcommand) && !words.iter().any(is_help);
+    plays.then(|| held_refusal("glab", &format!("glab {group} {subcommand}")))
 }
 
 fn whole_refusal(what: &str) -> Refusal {
@@ -409,25 +488,24 @@ fn held_refusal(program: &str, what: &str) -> Refusal {
     ))
 }
 
-/// The names of the fields that a call gives; none when one cannot be read.
-pub(super) fn field_names(texts: &[&Word], query: &str) -> Option<Vec<String>> {
+/// The fields that a call gives; none when one cannot be read.
+pub(super) fn fields(texts: &[&Word], query: &str) -> Option<Vec<(String, String)>> {
     let mut names = Vec::new();
     for word in texts {
         if let Ok(serde_json::Value::Object(body)) = serde_json::from_str(&word.text) {
-            names.extend(body.into_iter().map(|(name, _)| name));
+            names.extend(body.into_iter().map(|(name, value)| match value {
+                serde_json::Value::String(text) => (name, text),
+                other => (name, other.to_string()),
+            }));
             continue;
         }
-        let (name, _) = word.text.split_once('=')?;
+        let (name, value) = word.text.split_once('=')?;
         let name = name.split('[').next().unwrap_or_default();
         if name.contains(RUN_TIME) || name.contains('{') {
             return None;
         }
-        names.push(name.to_owned());
+        names.push((name.to_owned(), value.to_owned()));
     }
-    names.extend(
-        url::form_urlencoded::parse(query.as_bytes())
-            .into_owned()
-            .map(|(name, _)| name),
-    );
+    names.extend(url::form_urlencoded::parse(query.as_bytes()).into_owned());
     Some(names)
 }
