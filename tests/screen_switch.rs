@@ -129,6 +129,18 @@ fn a_header_that_changes_its_height_when_its_switch_is_pressed_is_new() -> Fine 
     let menu = page(&format!(
         "<style>header p {{ display: none }} #second:checked ~ p {{ display: block }}</style><header><label for=second style='display:inline-block;padding:12px'>Menu</label><input type=checkbox id=second style='width:44px;height:44px'><p>All beds</p><p>All tools</p></header><main>{FEW}</main>"
     ));
+    // The same menu slides open: its words have a size before too, but nobody sees them.
+    let slides = menu
+        .replace(
+            "<p>All beds</p><p>All tools</p>",
+            "<div><p>All beds</p><p>All tools</p></div>",
+        )
+        .replace(
+            "header p { display: none }",
+            "header div { max-height: 0; overflow: hidden }",
+        )
+        .replace("~ p { display: block }", "~ div { max-height: 200px }");
+    assert!(slides.contains("~ div { max-height"), "{slides}");
     let words = "changes its height by";
     assert_pressed(
         "640",
@@ -137,6 +149,7 @@ fn a_header_that_changes_its_height_when_its_switch_is_pressed_is_new() -> Fine 
             ("/kept", kept),
             ("/opens", opens),
             ("/menu", menu.clone()),
+            ("/slides", slides),
         ],
         &[("/lower", words)],
     )?;

@@ -780,6 +780,7 @@
     box,
     isClear,
     isMovingNow,
+    isOnScreen,
     isShown,
     judgeWidth,
     least,
