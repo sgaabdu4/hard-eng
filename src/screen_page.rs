@@ -506,7 +506,7 @@ fn page_script(targets: &str, is_listed: bool) -> String {
 }
 
 /// The formatter ends a file with a semicolon and takes brackets away that the file alone does not need.
-fn as_value(script: &str) -> String {
+pub(super) fn as_value(script: &str) -> String {
     format!("({})", script.trim_end().trim_end_matches(';'))
 }
 

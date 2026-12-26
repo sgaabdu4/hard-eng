@@ -76,7 +76,9 @@ impl Browser<'_> {
         &self,
         input: &serde_json::Value,
     ) -> Result<T, Why> {
-        let answer = said(&self.eval(&format!("{VIEWS_SCRIPT}({input})"))?).map_err(Why::Unread)?;
+        let answer =
+            said(&self.eval(&format!("{}({input})", screen_page::as_value(VIEWS_SCRIPT)))?)
+                .map_err(Why::Unread)?;
         serde_json::from_str(&answer).map_err(|_| Why::Unread(screen_page::Unread::AnswerForm))
     }
 
