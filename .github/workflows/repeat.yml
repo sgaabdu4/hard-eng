@@ -1,0 +1,90 @@
+name: repeat
+
+on:
+  push:
+    branches: ["claude/project-thread-zzyhrn"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TARGET_DIR: /home/runner/target
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 68746944432f976c3b75c59f2690b46f17996814
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            /home/runner/target
+          key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Build the programs that the test parts start
+        run: |
+          ./gate.sh build "$RUNNER_TEMP/programs"
+          cp "$CARGO_TARGET_DIR/debug/hard-eng" "$RUNNER_TEMP/programs/hard-eng"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+          retention-days: 2
+
+  tests:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        round: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 68746944432f976c3b75c59f2690b46f17996814
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs
+      - name: Put the program where the tests start it
+        run: |
+          chmod 755 "$RUNNER_TEMP/programs/"*
+          mkdir -p "$CARGO_TARGET_DIR/debug" "$CARGO_TARGET_DIR/tmp"
+          mv "$RUNNER_TEMP/programs/hard-eng" "$CARGO_TARGET_DIR/debug/hard-eng"
+      - name: Install the tools that the tests start
+        run: for tool in bun agent-browser dart-decimate fallow flutter_skill_lints react-doctor ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules click coverage deno deptry iniconfig jscpd packaging pluggy pygments pytest requirements-parser vulture; do "$CARGO_TARGET_DIR/debug/hard-eng" tools install "$tool"; done
+      - name: Install the fixture's locked packages
+        working-directory: tests/fixtures/ts-workspace
+        run: '"$("$CARGO_TARGET_DIR/debug/hard-eng" tools path bun)" install --frozen-lockfile --ignore-scripts'
+      - name: Install the packages of the Python fixture
+        working-directory: tests/fixtures/python
+        run: |
+          python3 -m venv --without-pip .venv
+          python3 -m pip --python .venv install --quiet --require-hashes --only-binary :all: --no-compile -r requirements.txt
+      - name: Print the seconds of each test
+        run: |
+          mv "$RUNNER_TEMP/programs/all" "$RUNNER_TEMP/programs/all.bin"
+          printf '%s\n' '#!/bin/bash' 'if test "$1" = --list; then exec "$0.bin" "$@"; fi' 'RUSTC_BOOTSTRAP=1 exec "$0.bin" "$@" -Z unstable-options --report-time' > "$RUNNER_TEMP/programs/all"
+          chmod 755 "$RUNNER_TEMP/programs/all"
+      - name: Tests of this part
+        env:
+          BASE_SHA: 46b8b1b918f16c1420078f83e244ceb215acf955
+          RULE_CHANGES: ${{ runner.temp }}/rule-changes
+          HARD_ENG_TEST_BROWSER: /opt/google/chrome/chrome
+        run: ./gate.sh tests ${{ matrix.part }}/16 "$RUNNER_TEMP/programs"
