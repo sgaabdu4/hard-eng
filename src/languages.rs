@@ -2,7 +2,7 @@
 
 mod actions;
 mod before;
-mod deno;
+pub(crate) mod deno;
 pub(crate) use deno::is_of_deno;
 mod deno_tests;
 mod python;

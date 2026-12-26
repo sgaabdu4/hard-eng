@@ -88,6 +88,47 @@ pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
 }
 
+/// The names that an import map gives to a package or a file. `text` is that map, or settings of Deno that hold one.
+fn mapped(text: &str) -> BTreeSet<String> {
+    let held = plain::object(text).unwrap_or_default();
+    let scopes = held.get("scopes").and_then(Value::as_object);
+    let maps = scopes.into_iter().flat_map(|scopes| scopes.values());
+    held.get("imports")
+        .into_iter()
+        .chain(maps)
+        .filter_map(Value::as_object)
+        .flat_map(|map| map.keys().cloned())
+        .collect()
+}
+
+/// Deno runs the file, and its settings name the package: those of its folder, the import map that they point to, or
+/// those of the workspace around them.
+pub(crate) fn lists(root: &Path, file: &str, package: &str) -> bool {
+    let Some(folder) = owner_in(root, file) else {
+        return false;
+    };
+    let config = |folder: &str| {
+        let mut all = CONFIGS.iter().map(|name| join(folder, name));
+        all.find_map(|path| git::project_text(root, &path))
+    };
+    let own = config(&folder);
+    let pointed = own.as_deref().and_then(|text| {
+        let held = plain::object(text).ok()?;
+        let path = project_path(&folder, held.get("importMap")?.as_str()?)?;
+        git::project_text(root, &path)
+    });
+    let beside = || git::project_text(root, &join(&folder, IMPORTS));
+    let above = Path::new(&folder).ancestors().skip(1);
+    let around = above.filter_map(Path::to_str).filter_map(config);
+    let around =
+        around.filter(|text| plain::object(text).is_ok_and(|held| held.contains_key("workspace")));
+    let texts = own.or_else(beside).into_iter().chain(pointed).chain(around);
+    let below = format!("{package}/");
+    texts
+        .flat_map(|text| mapped(&text))
+        .any(|name| name == package || name.starts_with(&below))
+}
+
 /// Settings of Deno beside a `package.json` count for functions below and for the parts of a workspace, and for no other code.
 fn runs_code(root: &Path, folder: &str) -> bool {
     let is_there = |name: &str| root.join(folder).join(name).exists();
