@@ -899,6 +899,88 @@ fn a_line_that_runs_in_a_worker_process_counts_as_reached() -> Tested {
 }
 
 #[test]
+fn a_worker_that_loses_the_first_word_to_end_is_told_again() -> Tested {
+    let repo = project("py-lost-stop", &[])?;
+    let work = r#"import signal
+import time
+from multiprocessing import Pipe, Process
+from multiprocessing.connection import Connection
+
+
+def lose_one(*_: object) -> None:
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def worker(ready: Connection) -> None:
+    signal.signal(signal.SIGTERM, lose_one)
+    ready.send(1)
+    while True:
+        time.sleep(0.01)
+
+
+def ended() -> int | None:
+    here, there = Pipe()
+    one = Process(target=worker, args=(there,))
+    one.start()
+    here.recv()
+    one.terminate()
+    one.join()
+    return one.exitcode
+"#;
+    let test = "import sys\n\nfrom work import ended\n\n\ndef test_ended() -> None:\n    sys.modules[\"hard_eng_cover\"].AGAIN_SECONDS = 0.1\n    assert ended() == -15\n";
+    write(&repo.root, "work.py", work)?;
+    write(&repo.root, "test_work.py", test)?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["not-covered"]);
+    assert!(!said.contains("was stopped by the limit"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_worker_that_needs_some_seconds_to_clean_up_is_told_to_end_once() -> Tested {
+    let repo = project("py-slow-end", &[])?;
+    let work = r#"import signal
+import sys
+import time
+from multiprocessing import Pipe, Process
+from multiprocessing.connection import Connection
+
+
+def leave(*_: object) -> None:
+    sys.exit(3)
+
+
+def worker(ready: Connection) -> None:
+    signal.signal(signal.SIGTERM, leave)
+    ready.send(1)
+    try:
+        while True:
+            time.sleep(0.01)
+    finally:
+        time.sleep(2)
+        ready.send(2)
+
+
+def cleaned() -> bool:
+    here, there = Pipe()
+    one = Process(target=worker, args=(there,))
+    one.start()
+    here.recv()
+    one.terminate()
+    one.join()
+    return here.poll() and one.exitcode == 3
+"#;
+    let test = "from work import cleaned\n\n\ndef test_cleaned() -> None:\n    assert cleaned()\n";
+    write(&repo.root, "work.py", work)?;
+    write(&repo.root, "test_work.py", test)?;
+    let said = repo.run("verify")?;
+    let said = format!("{}{}", text(&said.stdout), text(&said.stderr));
+    assert!(!said.contains("test-failed"), "{said}");
+    has(&said, &["passed here"]);
+    Ok(())
+}
+
+#[test]
 fn a_name_with_signs_of_a_pattern_has_its_own_cover() -> Tested {
     let repo = project("py-signs", &[])?;
     write(
