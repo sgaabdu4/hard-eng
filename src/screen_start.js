@@ -587,7 +587,13 @@
   const isLate = (job) => job.isOnce && !job.isAsked && job.age > HORIZON && job.step <= TOLD;
   kept.late = () => [...timers.values()].some(isLate);
   /** The longest delay of the timers that still run one time, or 0. */
-  kept.timer = () => Math.max(0, ...[...timers.values()].filter((job) => job.isOnce && job.step <= TOLD).map((job) => job.step));
+  kept.timer = () =>
+    Math.max(
+      0,
+      ...[...timers.values()]
+        .filter((job) => job.isOnce && job.step <= TOLD)
+        .map((job) => job.step),
+    );
   /** Runs each timer once that is held or would be when it comes. What it sets stays held. */
   kept.flush = () => {
     const late = [...timers].filter(([id, job]) => later.has(id) || isLate(job));
