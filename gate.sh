@@ -15,11 +15,12 @@ fi
 waits=screen_browser
 keep=
 # These hold the program to a time. The parts of GitHub start a program that builds fast, so a part of its own runs these with an optimized one.
-timed='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size
-check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
+timed='check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number
 guard::many_values_do_not_slow_the_guard
 settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
-# The parts use a small build of the browser. That part looks at every kind of page fault, and at sound pages, once more in the whole one.
+# This one waits a minute for a tool, whatever the program is, so it shares a machine only with the whole browser.
+alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
+# The parts use a small build of the browser. One machine looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
 screen_browser::a_planted_fault_of_each_kind_is_a_new_finding'
 
@@ -75,17 +76,32 @@ listed_files() {
     done
 }
 
-# Every test file goes to one part, the longest first, each to the part with the least work.
-files_of_part() {
-    printf '%s\n' $files | awk 'NR == FNR { seconds[$2] = $1; next } { print ($1 in seconds ? seconds[$1] : 3), $1 }' tests/seconds.txt - |
-        LC_ALL=C sort -k1,1nr -k2 |
+# The tests of a part. The longest file goes first, each to the part with the least work. A file that is longer than an
+# even part is cut into pieces, and its tests go to the pieces in turn.
+names_of_part() {
+    printf '%s\n' "$names" | awk -v parts="$2" '
+        NR == FNR { seconds[$2] = $1; next }
+        { file = $1; sub(/::.*/, "", file); if (!count[file]++) all += file in seconds ? seconds[file] : 3 }
+        END {
+            for (file in count) {
+                work = file in seconds ? seconds[file] : 3
+                pieces = 1
+                while (pieces < count[file] && work * parts > all * pieces) pieces++
+                for (piece = 0; piece < pieces; piece++) print work / pieces, file, piece, pieces
+            }
+        }' tests/seconds.txt - |
+        LC_ALL=C sort -k1,1nr -k2,2 -k3,3n |
         awk -v part="$1" -v parts="$2" '
-            {
+            NR == FNR {
                 least = 1
                 for (i = 2; i <= parts; i++) if (load[i] < load[least]) least = i
                 load[least] += $1
-                if (least == part) print $2
-            }'
+                pieces[$2] = $4
+                if (least == part) mine[$2, $3]
+                next
+            }
+            { file = $1; sub(/::.*/, "", file); if ((file, turn[file]++ % pieces[file]) in mine) print }
+        ' - "$listing"
 }
 
 # Prints the program that cargo builds from the test code. That code itself is not optimized: it builds in a third of the
@@ -179,12 +195,13 @@ listed() {
     fi
 }
 
-timed() {
+# The tests that a list of this file names, and no other.
+only() {
     listed "$1"
-    wanted=$(printf '%s\n' "$timed" "$whole_browser" | LC_ALL=C sort)
+    wanted=$(printf '%s\n' "$2" | LC_ALL=C sort)
     names=$(printf '%s\n' "$names" | grep -Fx "$wanted" | LC_ALL=C sort)
     if [ "$names" != "$wanted" ]; then
-        echo "gate: a test that gate.sh names in \`timed\` or \`whole_browser\` is gone." >&2
+        echo "gate: a test that gate.sh names in \`timed\`, \`alone\` or \`whole_browser\` is gone." >&2
         exit 1
     fi
     guarded run_named "$1/all"
@@ -192,16 +209,16 @@ timed() {
 
 tests() {
     listed "$3"
-    files=$(printf '%s\n' "$names" | sed 's/::.*//' | LC_ALL=C sort -u)
-    mine=$(files_of_part "$1" "$2")
-    if [ -z "$mine" ]; then
+    [ "$2" = 1 ] || names=$(printf '%s\n' "$names" | grep -Fxv "$timed
+$alone")
+    listing=$(mktemp)
+    printf '%s\n' "$names" >"$listing"
+    names=$(names_of_part "$1" "$2")
+    rm -f -- "$listing"
+    if [ -z "$names" ]; then
         echo "gate: part $1/$2 holds no test." >&2
         exit 2
     fi
-    names=$(printf '%s\n' "$names" | MINE="$mine" awk -F '::' '
-        BEGIN { split(ENVIRON["MINE"], list, "\n"); for (i in list) mine[list[i]] = 1 }
-        $1 in mine')
-    [ "$2" = 1 ] || names=$(printf '%s\n' "$names" | grep -Fxv "$timed")
     # GitHub throws the machine of a part away, so nothing waits there up to 30 seconds for a removal.
     keep=${GITHUB_ACTIONS:-}
     guarded run_named "$3/all"
@@ -219,7 +236,9 @@ case "$#:${1:-}:${2:-}" in
     1:lint:) lint ;;
     1:library:) library ;;
     2:build:?*) build "$2" ;;
-    2:timed:?*) timed "$2" ;;
+    2:timed:?*) only "$2" "$timed" ;;
+    2:alone:?*) only "$2" "$alone
+$whole_browser" ;;
     3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9])
         part=${2%/*}
         parts=${2#*/}
@@ -230,7 +249,7 @@ case "$#:${1:-}:${2:-}" in
         tests "$part" "$parts" "$3"
         ;;
     *)
-        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | timed <folder>]" >&2
+        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | timed <folder> | alone <folder>]" >&2
         exit 2
         ;;
 esac

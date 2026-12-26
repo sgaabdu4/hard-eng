@@ -1,7 +1,7 @@
 mod scratch;
 
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -49,7 +49,7 @@ esac
 ];
 
 /// The parts that the host runs side by side.
-const PARTS: usize = 16;
+const PARTS: usize = 32;
 
 struct World {
     dir: PathBuf,
@@ -170,9 +170,13 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
     tests.push("a_new_file::works".into());
     tests.push("a_new_file::deep::works_too".into());
     tests.push("new_file::works".into());
+    // The longest files are cut, and the tests of one go to several parts.
+    tests.extend(
+        (0..9).flat_map(|n| ["owed", "screen_apps"].map(|file| format!("{file}::more_{n}"))),
+    );
     let world = world_of("gate-parts", &tests)?;
     tests.sort();
-    for count in [1, 2, 9, 16] {
+    for count in [1, 2, 9, 16, 32] {
         let mut ran: Vec<String> = world.parts(count)?.concat();
         ran.sort();
         assert_eq!(ran, tests, "{count} parts");
@@ -180,48 +184,52 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
     Ok(())
 }
 
-const TIMED: [&str; 4] = [
-    "check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size",
+const TIMED: [&str; 3] = [
     "check::alarms::many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number",
     "guard::many_values_do_not_slow_the_guard",
     "settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files",
 ];
+const ALONE: [&str; 3] = [
+    "check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size",
+    "screen_browser::a_clean_page_of_each_kind_has_no_finding",
+    "screen_browser::a_planted_fault_of_each_kind_is_a_new_finding",
+];
 
 #[test]
 fn a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part() -> Tested {
-    let again = [
-        "screen_browser::a_clean_page_of_each_kind_has_no_finding",
-        "screen_browser::a_planted_fault_of_each_kind_is_a_new_finding",
-    ];
-    let mut tests = [&TIMED[..], &["one::works"], &again].concat();
+    let mut tests = [&TIMED[..], &ALONE, &["one::works"]].concat();
     // The test program lists its tests in this order.
     tests.sort_unstable();
     let world = World::new("gate-timed", &tests)?;
     let programs = hard_eng::git::path_text(&world.dir)?;
-    let ran = world.gate(&["timed", programs], &[])?;
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let mut told = names_of(&ran);
-    told.sort();
-    let mut named = [&TIMED[..], &again].concat();
-    named.sort_unstable();
-    assert_eq!(told, named);
+    for (word, wanted) in [("timed", TIMED), ("alone", ALONE)] {
+        let ran = world.gate(&[word, programs], &[])?;
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let mut told = names_of(&ran);
+        told.sort();
+        assert_eq!(told, wanted);
+        assert_eq!(
+            world.gate(&[word, programs], &[("FILES", "101")])?.code,
+            Some(101)
+        );
+        let kept: Vec<&str> = tests
+            .iter()
+            .copied()
+            .filter(|test| *test != wanted[0])
+            .collect();
+        let gone = World::new("gate-timed-gone", &kept)?;
+        let ran = gone.gate(&[word, hard_eng::git::path_text(&gone.dir)?], &[])?;
+        assert_eq!((ran.code, names_of(&ran)), (Some(1), Vec::new()));
+        assert!(ran.err.contains("is gone"), "{}", ran.err);
+    }
     for (count, wanted) in [
         (1, tests.clone()),
-        (2, [&["one::works"][..], &again].concat()),
+        (2, [&["one::works"][..], &ALONE[1..]].concat()),
     ] {
         let mut told = world.parts(count)?.concat();
         told.sort();
         assert_eq!(told, wanted, "{count} parts");
     }
-    assert_eq!(
-        world.gate(&["timed", programs], &[("FILES", "101")])?.code,
-        Some(101)
-    );
-
-    let world = World::new("gate-timed-gone", &tests[1..])?;
-    let ran = world.gate(&["timed", hard_eng::git::path_text(&world.dir)?], &[])?;
-    assert_eq!((ran.code, names_of(&ran)), (Some(1), Vec::new()));
-    assert!(ran.err.contains("is gone"), "{}", ran.err);
     Ok(())
 }
 
@@ -240,27 +248,24 @@ fn the_one_program_holds_every_test_file() -> Tested {
 
 #[test]
 fn the_work_of_the_parts_is_even() -> Tested {
-    let known = seconds()?;
-    let loads: Vec<u32> = world_of("gate-even", &one_test_of_each(&test_files()?))?
+    const EACH: u32 = 24;
+    let known: BTreeMap<String, u32> = seconds()?.into_iter().collect();
+    let tests: Vec<String> = test_files()?
+        .iter()
+        .flat_map(|file| (0..EACH).map(move |n| format!("{file}::works_{n}")))
+        .collect();
+    let world = world_of("gate-even", &tests)?;
+    let work = |name: &String| name.split("::").next().and_then(|file| known.get(file));
+    let loads: Vec<u32> = world
         .parts(PARTS)?
         .iter()
-        .map(|names| {
-            let of = |name: &String| {
-                let file = name.split("::").next();
-                known.iter().find(|(known, _)| Some(known.as_str()) == file)
-            };
-            names
-                .iter()
-                .map(|name| of(name).map_or(3, |one| one.1))
-                .sum()
-        })
+        .map(|names| names.iter().map(|name| work(name).unwrap_or(&3)).sum())
         .collect();
-    let longest = known.iter().map(|(_, seconds)| *seconds).max();
-    let most = loads.iter().copied().max();
+    let most = loads.iter().copied().max().ok_or("no part")?;
     let even = loads.iter().sum::<u32>() / u32::try_from(PARTS)?;
     assert!(
-        most <= longest.max(Some(even + even / 5)),
-        "{loads:?} seconds"
+        most <= even + even / 5,
+        "{loads:?} seconds, each {EACH} times"
     );
     Ok(())
 }
@@ -535,8 +540,10 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
         PARTS
     );
     assert!(steps("tests").iter().any(|step| step["run"] == json!(run)));
-    let run = json!("./gate.sh timed \"$RUNNER_TEMP/programs\"");
-    assert!(steps("timed").iter().any(|step| step["run"] == run));
+    for part in ["timed", "alone"] {
+        let run = json!(format!("./gate.sh {part} \"$RUNNER_TEMP/programs\""));
+        assert!(steps(part).iter().any(|step| step["run"] == run));
+    }
     for run in ["./gate.sh lint", "./gate.sh library"] {
         assert!(steps("lint").iter().any(|step| step["run"] == json!(run)));
     }
@@ -545,7 +552,8 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     assert_eq!(
         gate["needs"],
         json!([
-            "proved", "stage", "lint", "build", "tests", "timed", "fixture", "check", "verify"
+            "proved", "stage", "lint", "build", "tests", "timed", "alone", "fixture", "check",
+            "verify"
         ])
     );
     assert_eq!(
@@ -555,14 +563,14 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let told = |event: &str, proved: &str, results: [&str; 7], stage: [&str; 3]| {
+    let told = |event: &str, proved: &str, results: [&str; 8], stage: [&str; 3]| {
         Command::new("bash")
             .args(["-e", "-c", script])
             .env("EVENT", event)
             .env("PROVED", proved)
             .envs(
                 [
-                    "LINT", "BUILD", "TESTS", "TIMED", "FIXTURE", "CHECK", "VERIFY",
+                    "LINT", "BUILD", "TESTS", "TIMED", "ALONE", "FIXTURE", "CHECK", "VERIFY",
                 ]
                 .into_iter()
                 .zip(results),
@@ -575,11 +583,11 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
             .output()
             .map(|out| out.status.success())
     };
-    let asked = |event: &str, proved: &str, results: [&str; 7]| {
+    let asked = |event: &str, proved: &str, results: [&str; 8]| {
         told(event, proved, results, ["success", "covered", "nothing"])
     };
     let skipped = [
-        "success", "success", "success", "success", "success", "skipped", "skipped",
+        "success", "success", "success", "success", "success", "success", "skipped", "skipped",
     ];
     for stage in [
         ["success", "run", "covered"],
@@ -590,23 +598,23 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     ] {
         assert!(!told("push", "no", skipped, stage)?, "{stage:?}");
     }
-    let good = ["success"; 7];
+    let good = ["success"; 8];
     for event in ["pull_request", "workflow_dispatch", "push"] {
         assert!(asked(event, "", good)?, "{event}");
-        assert_eq!(asked(event, "yes", ["skipped"; 7])?, event == "push");
-        assert!(!asked(event, "no", ["skipped"; 7])?, "{event}");
-        for place in 0..7 {
+        assert_eq!(asked(event, "yes", ["skipped"; 8])?, event == "push");
+        assert!(!asked(event, "no", ["skipped"; 8])?, "{event}");
+        for place in 0..8 {
             for bad in ["failure", "cancelled", "skipped", ""] {
                 let mut results = good;
                 results[place] = bad;
-                let wanted = event == "push" && place > 4 && bad == "skipped";
+                let wanted = event == "push" && place > 5 && bad == "skipped";
                 assert_eq!(asked(event, "", results)?, wanted, "{event} {results:?}");
             }
         }
     }
-    for place in 0..5 {
+    for place in 0..6 {
         for bad in ["failure", "cancelled", "success", ""] {
-            let mut results = ["skipped"; 7];
+            let mut results = ["skipped"; 8];
             results[place] = bad;
             assert!(!asked("push", "yes", results)?, "{results:?}");
         }

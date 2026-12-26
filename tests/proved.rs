@@ -482,6 +482,7 @@ fn a_job_behind_the_question_starts_also_when_nobody_asked_it() -> Tested {
     assert_eq!(
         behind,
         [
+            "alone",
             "build",
             "fixture",
             "gate",
