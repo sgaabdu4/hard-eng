@@ -260,7 +260,7 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     let Some(there) = at_base(LOCK)?.filter(|_| at_base(PROGRAM).is_ok_and(|it| it.is_some()))
     else {
         return Err(CheckError(format!(
-            "origin/{base} holds no {LOCK} with its {PROGRAM} in this folder, so there is no version to move. Next step: bring the first one as the README says under `The pinned program of a project`"
+            "origin/{base} holds no {LOCK} with its {PROGRAM} in this folder, so there is no version to move. Next step: put the lock file of a release at {LOCK}, run `hard-eng install` and commit both files"
         )));
     };
     let there = String::from_utf8(there)

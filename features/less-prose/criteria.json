@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "The README is one short page, and code, tests and printed words are the one source of what the program does.",
+  "scope": "limits.md, the texts in rules/ and most of README.md go. An agent with only code and tests answered 23 of 24 questions about their content right, and wrote two new rules that passed. No check changes.",
+  "undo": "Revert the commit. The old texts stand at the tag hard-eng-0.1.1.",
+  "criteria": [
+    {
+      "id": "settings",
+      "text": "The example of the settings is valid and holds each setting.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/readme.rs",
+        "test": "the_example_of_the_settings_is_valid_and_holds_each_setting"
+      }
+    },
+    {
+      "id": "commands",
+      "text": "Each command that the README names exists.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/readme.rs",
+        "test": "each_command_of_the_readme_exists"
+      }
+    }
+  ]
+}
