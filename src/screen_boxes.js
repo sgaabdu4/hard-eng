@@ -483,6 +483,8 @@
       const card = above(element);
       const rect = box(element);
       const inner = innerBox(card);
+      // A label, such as a tag in the corner of a price card, stands on the line on purpose.
+      if (rect.width < (inner.right - inner.left) / 2) continue;
       if (!ink.some((item) => item.kind === "text" && holds(element, item.element))) continue;
       const sides = ["left", "right"].filter((side) => drawsSide(card, side));
       const gap = (one, side) => (side === "left" ? one.left - inner.left : inner.right - one.right);
@@ -516,7 +518,8 @@
       return null;
     };
     const isHeld = (element) => {
-      for (let at = element; at; at = above(at)) if (style(at).position === "fixed") return true;
+      // A sticky header stands still too, and so does the menu inside it.
+      for (let at = element; at; at = above(at)) if (["fixed", "sticky"].includes(style(at).position)) return true;
       return false;
     };
     const root = document.documentElement;
