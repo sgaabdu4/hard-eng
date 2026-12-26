@@ -1,20 +1,14 @@
-mod counted;
-mod scratch;
-mod support;
-mod ws;
-
-use counted::Counted;
-use scratch::scratch;
+use super::Tested;
+use super::counted::{Cost, Counted};
+use super::scratch::scratch;
+use super::support::write;
+use super::ws::{git, program, text};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use support::write;
-use ws::{git, program, text};
-
-type Tested = Result<(), Box<dyn Error>>;
 
 const HEAD: &str = "What repeated in the threads of this project in the last 30 days:\n";
 const NONE: &str = "Nothing is recorded for the branch `work`.\n";
@@ -161,7 +155,7 @@ impl Thread {
         Ok(hook)
     }
 
-    fn ends(&self) -> Result<counted::Cost, Box<dyn Error>> {
+    fn ends(&self) -> Result<Cost, Box<dyn Error>> {
         let count = Counted::new(self.data.join("watch"))?;
         let cost = count.run(self.hook()?, &self.input())?;
         assert_eq!(cost.code, Some(0), "{}", cost.out);
@@ -216,14 +210,24 @@ fn a_copy_of_a_thread_is_not_another_thread() -> Tested {
     let world = world("copies")?;
     let mut thread = world.thread("one");
     thread.fails("gh pr view", "unknown field")?;
+    for words in ["No, blue.", "Why red?", "Still red."] {
+        thread.says(words)?;
+    }
     for name in ["one", "two", "three"] {
         let copy = world.thread(name);
         if name != "one" {
             fs::copy(&thread.file, &copy.file)?;
         }
+        copy.says(&format!("Again, not {name}."))?;
         copy.ends()?;
     }
-    assert_eq!(world.told()?, NONE);
+    let told = world.told()?;
+    assert!(!told.contains("threads: "), "{told}");
+    assert_eq!(
+        told.matches("in one thread the person").count(),
+        1,
+        "{told}"
+    );
     Ok(())
 }
 
@@ -250,6 +254,57 @@ fn a_slip_that_comes_back_in_three_threads_is_named_although_its_numbers_and_pat
             "{NONE}{HEAD}- in 3 threads: \"gh pr view 9 --json x\" failed with \"unknown field in /tmp/three/8: x\"\n"
         )
     );
+    Ok(())
+}
+
+#[test]
+fn plain_output_and_a_look_at_what_is_missing_are_no_failure() -> Tested {
+    let world = world("no-fault")?;
+    let mut thread = world.thread("one");
+    for _ in 0..3 {
+        for (command, answer) in [
+            (
+                "grep -n error a.ts; grep b c",
+                "12: throw new Error(\"failed\")",
+            ),
+            ("wc -l a; test -f b", "7"),
+            (
+                "grep -rn cannot src; false",
+                "src/a.ts:3: // cannot be empty",
+            ),
+            ("git diff --exit-code", "diff --git a/error.ts b/error.ts"),
+            ("cat notes.md", "cat: notes.md: No such file or directory"),
+            ("kill 7", "kill: (7) - No such process"),
+            ("curl site", "curl: (28) error: Connection timed out"),
+        ] {
+            thread.fails(command, answer)?;
+        }
+    }
+    thread.ends()?;
+    assert_eq!(world.told()?, NONE);
+    Ok(())
+}
+
+#[test]
+fn a_fault_after_plain_output_is_named() -> Tested {
+    for (at, fault) in [
+        "fatal: not a git repository",
+        "bash: line 1: nope: command not found",
+        "error: unknown option `--x`",
+        "Usage: tool <file>",
+        "Hard Eng: this command is refused",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let world = world(&format!("fault-{at}"))?;
+        let mut thread = world.thread("one");
+        for _ in 0..3 {
+            thread.fails("tool run", &format!("Start\n{fault}\nmore"))?;
+        }
+        thread.ends()?;
+        assert!(world.told()?.contains(&format!("{fault:?}")), "{fault}");
+    }
     Ok(())
 }
 

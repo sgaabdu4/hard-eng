@@ -219,35 +219,63 @@ fn shape(text: &str) -> String {
     words.collect::<Vec<_>>().join(" ")
 }
 
-const FAULTS: [&str; 12] = [
+/// What opens the line of a fault, or stands in one that opens with the name of its program.
+const FAULTS: [&str; 14] = [
     "error",
-    "not found",
-    "no such",
-    "cannot",
-    "denied",
+    "fatal",
+    "failed",
+    "failure",
+    "usage",
     "invalid",
     "unknown",
-    "fatal",
-    "refused",
-    "failed",
     "unexpected",
-    "usage",
+    "unrecognized",
+    "cannot",
+    "can't",
+    "denied",
+    "refused",
+    "not found",
 ];
 
-/// The line of a failure that tells the most.
-fn fault(text: &str) -> &str {
-    let lines = || {
-        let lines = text.lines().map(str::trim);
-        lines.filter(|line| !line.is_empty() && !line.starts_with("Exit code "))
-    };
-    let tells = |line: &&str| {
-        let line = line.to_lowercase();
-        FAULTS.iter().any(|word| line.contains(word))
-    };
-    lines()
-        .find(tells)
-        .or_else(|| lines().next())
-        .unwrap_or_default()
+/// Faults that say how things stand: a look at what may be missing, or a service that does not answer.
+const EXPECTED: [&str; 12] = [
+    "no such file",
+    "no such process",
+    "does not exist",
+    "doesn't exist",
+    "timed out",
+    "timeout",
+    "not ready",
+    "could not resolve",
+    "connection",
+    "unavailable",
+    "temporarily",
+    "rate limit",
+];
+
+/// The line that names the fault. The answer of a command that ended with 1 can be plain output, so there the line has to look like a fault.
+fn fault(text: &str, is_command: bool) -> Option<&str> {
+    let mut lines = text.lines().map(str::trim).filter(|line| {
+        let is_word = line.contains(|c: char| c.is_alphabetic());
+        is_word && !line.starts_with("Exit code ")
+    });
+    let found = lines.find(|line| !is_command || is_fault(line))?;
+    let plain = found.to_lowercase();
+    let is_expected = EXPECTED.iter().any(|word| plain.contains(word));
+    (!is_expected).then_some(found)
+}
+
+fn is_fault(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let start = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let has = |text: &str| FAULTS.iter().any(|word| text.contains(word));
+    // `12: error` and `a.ts:12: error` are lines of a file that was searched.
+    let of_a_program = start.split_once(": ").is_some_and(|(name, rest)| {
+        let is_name = |c: char| c.is_alphanumeric() || "-_./ ".contains(c);
+        !name.starts_with(|c: char| c.is_ascii_digit()) && name.chars().all(is_name) && has(rest)
+    });
+    let opens = FAULTS.iter().any(|word| start.starts_with(word));
+    opens || of_a_program
 }
 
 /// The program that a command starts first, with its subcommand. None for Hard Eng, whose findings have a record of their own.
@@ -305,6 +333,7 @@ struct Call {
     row: u64,
     /// The digest of its command.
     command: String,
+    is_command: bool,
     /// The digest of its program, for a call whose answer is not in the record yet.
     program: Option<String>,
     /// The tool, and the command of a shell.
@@ -353,8 +382,8 @@ pub(crate) struct Seen {
     calls: BTreeMap<String, Call>,
     failures: BTreeMap<String, Failure>,
     steered: u32,
-    /// The rows of the last words against the work.
-    against: Vec<u64>,
+    /// The rows of the last words against the work, with their digest.
+    against: Vec<(u64, String)>,
     /// The last event was a stop, which the client can write in two rows.
     is_stopped: bool,
 }
@@ -402,6 +431,7 @@ impl Seen {
                 let call = Call {
                     row: self.place,
                     command: digest(&[&tool, command.as_deref().unwrap_or_default()]),
+                    is_command: command.is_some(),
                     program: None,
                     text: (tool, command),
                 };
@@ -424,23 +454,22 @@ impl Seen {
                 if self.against.len() == LEAST as usize {
                     self.against.remove(0);
                 }
-                self.against.push(self.place);
+                self.against.push((self.place, digest(&[&words])));
             }
             Event::Said(_) => {}
         }
     }
 
-    /// A search that finds nothing fails with no word, which is no fault.
     fn fail(&mut self, id: &str, call: &Call, text: &str) {
-        if fault(text).is_empty() {
+        let Some(fault) = fault(text, call.is_command) else {
             return;
-        }
+        };
         let Some(program) = call.program() else {
             return;
         };
         let failure = self.failures.entry(key(call, text)).or_insert(Failure {
             times: 0,
-            slip: digest(&[&program, &shape(fault(text))]),
+            slip: digest(&[&program, &shape(fault)]),
             call: String::new(),
             asked: 0,
             answered: 0,
@@ -500,10 +529,11 @@ fn words(seen: &Seen, name: &str, failure: &Failure, rows: Rows) -> Option<Strin
             return None;
         };
         let text = answers(&id)?;
+        let fault = fault(text, command.is_some())?;
         let shown = command.clone().unwrap_or_else(|| tool.clone());
         let command = digest(&[&tool, command.as_deref().unwrap_or_default()]);
         (digest(&[&command, &shape(text)]) == name)
-            .then(|| format!("{:?} failed with {:?}", cut(&shown), cut(fault(text))))
+            .then(|| format!("{:?} failed with {:?}", cut(&shown), cut(fault)))
     })
 }
 
@@ -557,9 +587,18 @@ pub(crate) fn told(all: &[Seen], rows: Rows) -> Vec<String> {
         let words = words(seen, name, one, rows)?;
         Some(format!("- {} times in one thread: {words}", one.times))
     });
-    let steered = all.iter().filter(|seen| seen.steered >= LEAST);
+    let mut steered: Vec<_> = all.iter().filter(|seen| seen.steered >= LEAST).collect();
+    steered.sort_by_key(|seen| std::cmp::Reverse(seen.at));
+    // A thread that goes on in another record holds the same words.
+    let mut heard = BTreeSet::new();
+    let steered = steered.into_iter().filter(|seen| {
+        let words: Vec<_> = seen.against.iter().map(|(_, words)| words).collect();
+        let is_new = !words.iter().any(|words| heard.contains(words));
+        heard.extend(words);
+        is_new
+    });
     let steered = steered.map(|seen| {
-        let said = seen.against.iter().filter_map(|place| {
+        let said = seen.against.iter().filter_map(|(place, _)| {
             let mut found = events(&rows(seen, *place)?).into_iter();
             found.find_map(|event| match event {
                 Event::Said(words) if is_against(&words) => Some(format!("{:?}", cut(&words))),

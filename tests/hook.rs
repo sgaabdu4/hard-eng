@@ -5,6 +5,7 @@ mod faults;
 #[cfg(target_os = "linux")]
 mod hook_work;
 mod learn;
+mod look_back;
 mod scratch;
 mod support;
 mod ws;
