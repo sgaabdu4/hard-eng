@@ -586,7 +586,8 @@
   // A timer past the first second is held when it comes, so it is told also before then.
   const isLate = (job) => job.isOnce && !job.isAsked && job.age > HORIZON && job.step <= TOLD;
   kept.late = () => [...timers.values()].some(isLate);
-  kept.hasTimer = () => [...timers.values()].some((job) => job.isOnce && job.step <= TOLD);
+  /** The longest delay of the timers that still run one time, or 0. */
+  kept.timer = () => Math.max(0, ...[...timers.values()].filter((job) => job.isOnce && job.step <= TOLD).map((job) => job.step));
   /** Runs each timer once that is held or would be when it comes. What it sets stays held. */
   kept.flush = () => {
     const late = [...timers].filter(([id, job]) => later.has(id) || isLate(job));

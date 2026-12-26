@@ -4,6 +4,7 @@ use crate::jobs::WORKFLOW;
 use crate::pin::{Builds, builds};
 use crate::project::{self, Project};
 use crate::tools::{platform, sha256_hex};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
@@ -16,6 +17,8 @@ pub(crate) const PROGRAM: &str = ".he/hard-eng";
 const FETCH: &str = ".he/fetch.sh";
 /// The lock file and what install writes beside it. The settings are left out, because people change them.
 pub(crate) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
+/// The ones that install makes. The lock file is chosen by a person, so it is read in a review.
+pub(crate) const MADE: [&str; 3] = [PROGRAM, FETCH, WORKFLOW];
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
 const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
@@ -215,6 +218,21 @@ pub(crate) fn strange(root: &Path) -> Vec<(String, String)> {
             vec![one(first.unwrap_or(LOCK), &error.to_string())]
         }
     }
+}
+
+/// The text of each file that install makes for the lock file of the project, or none when that names another program.
+pub(crate) fn made(root: &Path) -> BTreeMap<String, String> {
+    let files = plan(root).ok().flatten().map(|pin| pin.files);
+    // A file that is right already owes no new text.
+    let new = |file: Target| {
+        let text = file.new.map(|(text, _)| text);
+        Some((file.name, text.or(file.old.map(|old| old.text))?))
+    };
+    files
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(new)
+        .collect()
 }
 
 /// The first of these files that Git ignores: it would stay in this clone alone.

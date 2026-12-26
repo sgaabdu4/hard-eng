@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::time::Duration;
 
 pub const AUDIT_TAGS: &str = "wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa";
 pub(crate) const PAGE_SCRIPT: &str = include_str!("screen_page.js");
@@ -167,7 +168,7 @@ struct SavedData {
     origin: String,
     open: u32,
     #[serde(default)]
-    has_timer: bool,
+    timer: u64,
     kept: String,
 }
 
@@ -206,7 +207,7 @@ pub(crate) struct Saved {
     /// No work of the page's own database is open.
     pub is_quiet: bool,
     /// A timer that can still save something is set.
-    pub has_timer: bool,
+    pub timer: Duration,
     pub digest: String,
 }
 
@@ -226,7 +227,7 @@ impl Saved {
             status: page.status,
             origin: page.origin,
             is_quiet: page.open == 0,
-            has_timer: page.has_timer,
+            timer: Duration::from_millis(page.timer),
             digest: sha256_hex(all.join("\n").as_bytes()),
         })
     }
