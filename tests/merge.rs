@@ -172,6 +172,8 @@ struct World {
     flaky: bool,
     /// How many reads of the runs still find the run in progress.
     running: usize,
+    /// The file, the number and the end of each run that a clock started.
+    nightly: Vec<(&'static str, u64, &'static str)>,
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -194,6 +196,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         writers: json!([]),
         flaky: false,
         running: 0,
+        nightly: Vec::new(),
     })
 }
 
@@ -286,6 +289,16 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
             "workflow_run": {"id": RUN, "head_sha": world.head},
         })
     };
+    if call.target.contains("event=schedule") {
+        let runs = world.nightly.iter().map(|(file, id, end)| {
+            json!({
+                "id": id, "path": file, "head_sha": world.head, "event": "schedule",
+                "run_attempt": 1, "status": "completed", "conclusion": end,
+            })
+        });
+        let runs: Vec<Value> = runs.collect();
+        return Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}));
+    }
     match rest {
         "/pulls/7" if asked.load(Ordering::SeqCst) => after(world),
         "/pulls/7" => Reply::json(&with(pull(world), &world.extra)),
@@ -417,6 +430,41 @@ fn a_pull_request_that_the_decision_refuses_is_not_merged() -> Tested {
     Ok(())
 }
 
+/// #1402
+#[test]
+fn a_merge_names_each_scheduled_workflow_that_is_red() -> Tested {
+    let case = case("merge-nightly")?;
+    let [safety, links, tools] = [
+        ".github/workflows/safety.yml",
+        ".github/workflows/links.yml",
+        ".github/workflows/tools.yml",
+    ];
+    let world = World {
+        nightly: vec![
+            (safety, 9, "failure"),
+            (links, 8, "success"),
+            (safety, 7, "timed_out"),
+            (links, 6, "failure"),
+            (tools, 5, "cancelled"),
+            (safety, 4, "success"),
+            (safety, 3, "failure"),
+        ],
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    let red: Vec<&str> = answer
+        .out
+        .lines()
+        .filter(|line| line.contains("scheduled"))
+        .collect();
+    let wanted = format!(
+        "The scheduled workflow {safety} is red: its last 2 runs in a row failed, the newest is run 9. Next step: `gh run view 9 --repo {REPO} --log-failed`"
+    );
+    assert_eq!(red, [wanted]);
+    Ok(())
+}
+
 #[test]
 fn a_run_that_ends_while_merge_waits_is_judged_and_then_merged_or_not() -> Tested {
     let case = case("merge-wait")?;
@@ -429,7 +477,7 @@ fn a_run_that_ends_while_merge_waits_is_judged_and_then_merged_or_not() -> Teste
         };
         let answer = ask_with(&case, world, &wait)?;
         let runs = answer.calls.iter();
-        let runs = runs.filter(|call| call.target.contains("/actions/runs?"));
+        let runs = runs.filter(|call| call.target.contains("/actions/runs?head_sha"));
         assert_eq!(runs.count(), 2, "{:?}", answer.calls);
         if conclusion == "success" {
             assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);

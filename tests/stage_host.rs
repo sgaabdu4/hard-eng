@@ -2519,12 +2519,13 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
     Ok(())
 }
 
-/// The calls of `hard-eng delivered`. Its own tests judge their replies.
-const ONLY_AFTER_A_MERGE: [&str; 7] = [
+/// The calls of `hard-eng delivered` and the look at the scheduled runs. Their own tests judge the replies.
+const ONLY_AFTER_A_MERGE: [&str; 8] = [
     "merged_pull",
     "changed_files",
     "pushes_of",
     "branch_pushes",
+    "scheduled",
     "pull_commits",
     "default_branch",
     "issue",
