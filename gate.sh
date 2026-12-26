@@ -236,7 +236,11 @@ case "$#:${1:-}:${2:-}" in
     1:lint:) lint ;;
     1:library:) library ;;
     2:build:?*) build "$2" ;;
-    2:timed:?*) only "$2" "$timed" ;;
+    2:timed:?*)
+        # Two of them at once take each other's time.
+        export RUST_TEST_THREADS=1
+        only "$2" "$timed"
+        ;;
     2:alone:?*) only "$2" "$alone
 $whole_browser" ;;
     3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9])

@@ -35,6 +35,7 @@ const PROGRAMS: [(&str, &str); 2] = [
         "all",
         r#"#!/bin/sh
 echo "all $*" >> "$CALLS"
+[ -z "${RUST_TEST_THREADS:-}" ] || echo "threads $RUST_TEST_THREADS" >> "$CALLS"
 case "$*" in
     *--list*) [ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || echo "GIT_DIR=$GIT_DIR" >> "$CALLS"; cat "$TESTS"; exit "${LISTED:-0}" ;;
     *screen_browser::*) exit "${BROWSER:-0}" ;;
@@ -101,6 +102,7 @@ impl World {
             .env("CALLS", &calls)
             .env("TESTS", self.dir.join("tests"))
             .env_remove("GITHUB_ACTIONS")
+            .env_remove("RUST_TEST_THREADS")
             .envs(more.iter().copied())
             .output()?;
         Ok(Ran {
@@ -208,6 +210,8 @@ fn a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part() -> T
         let mut told = names_of(&ran);
         told.sort();
         assert_eq!(told, wanted);
+        let is_one_by_one = ran.calls.iter().any(|call| call == "threads 1");
+        assert_eq!(is_one_by_one, word == "timed", "{:?}", ran.calls);
         assert_eq!(
             world.gate(&[word, programs], &[("FILES", "101")])?.code,
             Some(101)
