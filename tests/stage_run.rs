@@ -4232,7 +4232,9 @@ const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b
 const UPLOAD: &str = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
 const CACHED: &str = "~/.cargo/registry\n/home/runner/target\n";
 const BUN_INSTALL: &str = "\"$(cargo run --locked --quiet --manifest-path \"$GITHUB_WORKSPACE/Cargo.toml\" -- tools path bun)\" install --frozen-lockfile --ignore-scripts";
-const STAGE_LINE: &str = "cargo run --locked --quiet -- stage --root tests/fixtures/ts-workspace --base \"$BEFORE\" --base-branch rebuild/from-scratch --keep \"$RUNNER_TEMP/stage-replies\"";
+const PACKAGES: &str =
+    "\"$(\"$RUNNER_TEMP/hard-eng\" tools path bun)\" install --frozen-lockfile --ignore-scripts";
+const STAGE_LINE: &str = "\"$RUNNER_TEMP/hard-eng\" stage --root . --base \"$BEFORE\" --base-branch rebuild/from-scratch --keep \"$RUNNER_TEMP/stage-replies\"";
 
 fn workflow() -> Result<Value, Box<dyn Error>> {
     Ok(yaml_serde::from_str(include_str!(
@@ -4247,7 +4249,6 @@ fn base_workflow() -> Value {
         json!({"name": "Install the pinned toolchain", "run": "rustup toolchain install"});
     let tools = json!({
         "name": "Install the pinned tools",
-        "env": {"COMMAND": "${{ github.job }}"},
         "run": "if [ \"$COMMAND\" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser dart-decimate fallow flutter_skill_lints react-doctor; do cargo run --locked -- tools install \"$tool\"; done; fi"
     });
     let download = json!({
@@ -4609,7 +4610,7 @@ fn base_workflow() -> Value {
                 ]
             },
             "gate": {
-                "needs": ["proved", "stage", "lint", "build", "tests", "timed", "check", "verify"],
+                "needs": ["proved", "stage", "lint", "build", "tests", "timed", "fixture", "check", "verify"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4624,6 +4625,7 @@ fn base_workflow() -> Value {
                             "BUILD": "${{ needs.build.result }}",
                             "TESTS": "${{ needs.tests.result }}",
                             "TIMED": "${{ needs.timed.result }}",
+                            "FIXTURE": "${{ needs.fixture.result }}",
                             "CHECK": "${{ needs.check.result }}",
                             "VERIFY": "${{ needs.verify.result }}",
                             "STAGE": "${{ needs.stage.result }}",
@@ -4632,7 +4634,7 @@ fn base_workflow() -> Value {
                             "PROVED": "${{ needs.proved.outputs.proved }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, fixture $FIXTURE, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\ntest \"$FIXTURE\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
                     },
                     {
                         "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
@@ -4664,8 +4666,9 @@ fn base_workflow() -> Value {
                     }
                 ]
             },
-            "check": project_job("check", &toolchain, &cache("tests"), &tools, &keep_always),
-            "verify": project_job("verify", &toolchain, &cache("tests"), &tools, &keep_always)
+            "fixture": fixture_job(&toolchain, &cache("tests"), &tools, &keep_always),
+            "check": own_job("check"),
+            "verify": own_job("verify")
         }
     })
 }
@@ -4711,10 +4714,12 @@ fn no_step_of_a_job_that_keeps_records_is_skipped_in_a_passed_run() -> Result<()
 }
 
 #[test]
-fn the_clean_up_of_a_job_that_keeps_records_removes_the_program_only_without_a_cache_hit()
+fn the_clean_up_of_the_fixture_job_removes_the_program_only_without_a_cache_hit()
 -> Result<(), Box<dyn Error>> {
     let file = workflow()?;
-    let (_, steps) = *record_jobs(&file)?.first().ok_or("no job keeps records")?;
+    let steps = file["jobs"]["fixture"]["steps"]
+        .as_array()
+        .ok_or("no job")?;
     let step = steps.last().ok_or("no steps")?;
     let line = step["run"].as_str().ok_or("no clean-up line")?;
     assert_eq!(
@@ -4803,13 +4808,15 @@ fn only_a_later_run_of_the_same_request_cancels_a_run_and_each_push_has_its_own_
     Ok(())
 }
 
-fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep: &Value) -> Value {
+fn fixture_job(toolchain: &Value, cache: &Value, tools: &Value, keep: &Value) -> Value {
     json!({
-        "needs": "stage",
-        "if": format!("${{{{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.{part} != 'covered' && needs.stage.outputs.{part} != 'nothing')) }}}}"),
+        "needs": "proved",
+        "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}",
         "runs-on": "ubuntu-24.04",
         "timeout-minutes": 30,
+        "strategy": {"fail-fast": false, "matrix": {"command": ["check", "verify"]}},
         "env": {
+            "COMMAND": "${{ matrix.command }}",
             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
             "PROJECT": "tests/fixtures/ts-workspace"
         },
@@ -4851,12 +4858,81 @@ fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep
             },
             {
                 "name": "Fetch the fault list and release times that check needs",
-                "env": {"COMMAND": "${{ github.job }}"},
                 "run": "test \"$COMMAND\" != check || cargo run --locked --quiet -- packages refresh --base \"$BASE_SHA\" --root \"$PROJECT\""
             },
             {
                 "name": "Run the command",
-                "run": "cargo run --locked --quiet -- ${{ github.job }} --base \"$BASE_SHA\" --root \"$PROJECT\" --records \"$RUNNER_TEMP/records\""
+                "run": "cargo run --locked --quiet -- \"$COMMAND\" --base \"$BASE_SHA\" --root \"$PROJECT\" --records \"$RUNNER_TEMP/records\""
+            },
+            {
+                "name": "Keep the records",
+                "if": "success()",
+                "uses": UPLOAD,
+                "with": {
+                    "name": "fixture-${{ matrix.command }}-${{ github.run_attempt }}",
+                    "path": "${{ runner.temp }}/records/**/*.json\n${{ runner.temp }}/records/**/lcov.info\n",
+                    "if-no-files-found": "ignore",
+                    "retention-days": 14
+                }
+            },
+            keep
+        ]
+    })
+}
+
+fn public_program() -> Value {
+    json!({
+        "name": "Fetch the pinned public program",
+        "timeout-minutes": 1,
+        "env": {
+            "PROGRAM": "https://github.com/sgaabdu4/hard-eng/releases/download/hard-eng-0.1.1/hard-eng-0.1.1-linux-x64.gz",
+            "PROGRAM_SHA256": "c629017a98756cbbcd0032f67905be429bdc7a7385941089b880fc912691ff70"
+        },
+        "run": "curl --fail --silent --show-error --location --retry 3 --output \"$RUNNER_TEMP/hard-eng.gz\" \"$PROGRAM\"\necho \"$PROGRAM_SHA256  $RUNNER_TEMP/hard-eng.gz\" | sha256sum -c\ngunzip \"$RUNNER_TEMP/hard-eng.gz\"\nchmod +x \"$RUNNER_TEMP/hard-eng\"\n"
+    })
+}
+
+fn fixture_packages() -> Value {
+    json!({
+        "name": "Install the project's locked packages without lifecycle scripts",
+        "timeout-minutes": 1,
+        "working-directory": "tests/fixtures/ts-workspace",
+        "run": PACKAGES
+    })
+}
+
+fn own_job(part: &str) -> Value {
+    json!({
+        "needs": "stage",
+        "if": format!("${{{{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.{part} != 'covered' && needs.stage.outputs.{part} != 'nothing')) }}}}"),
+        "runs-on": "ubuntu-24.04",
+        "timeout-minutes": 15,
+        "env": {
+            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
+            "COMMAND": "${{ github.job }}"
+        },
+        "steps": [
+            {
+                "uses": CHECKOUT,
+                "with": {
+                    "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+                    "fetch-depth": 0,
+                    "persist-credentials": false
+                }
+            },
+            public_program(),
+            {
+                "name": "Install the pinned tools",
+                "run": "\"$RUNNER_TEMP/hard-eng\" tools install"
+            },
+            fixture_packages(),
+            {
+                "name": "Fetch the fault list and release times that check needs",
+                "run": "test \"$COMMAND\" != check || \"$RUNNER_TEMP/hard-eng\" packages refresh --base \"$BASE_SHA\""
+            },
+            {
+                "name": "Run the command",
+                "run": "\"$RUNNER_TEMP/hard-eng\" \"$COMMAND\" --base \"$BASE_SHA\" --records \"$RUNNER_TEMP/records\""
             },
             {
                 "name": "Keep the records",
@@ -4868,8 +4944,7 @@ fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep
                     "if-no-files-found": "ignore",
                     "retention-days": 14
                 }
-            },
-            keep
+            }
         ]
     })
 }
@@ -5115,7 +5190,7 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_
         json!({
             "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
             "runs-on": "ubuntu-24.04",
-            "timeout-minutes": 16,
+            "timeout-minutes": 12,
             "outputs": {
                 "check": "${{ steps.stage.outputs.check }}",
                 "verify": "${{ steps.stage.outputs.verify }}"
@@ -5127,31 +5202,13 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_
                     "timeout-minutes": 1,
                     "with": {"fetch-depth": 0, "persist-credentials": false}
                 },
-                {
-                    "name": "Install the pinned toolchain",
-                    "timeout-minutes": 2,
-                    "run": "rustup toolchain install"
-                },
-                {
-                    "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
-                    "timeout-minutes": 1,
-                    "with": {
-                        "path": CACHED,
-                        "key": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}",
-                        "restore-keys": "tests-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-"
-                    }
-                },
+                public_program(),
                 {
                     "name": "Install the pinned tools",
-                    "timeout-minutes": 4,
-                    "run": "cargo run --locked -- tools install bun"
+                    "timeout-minutes": 2,
+                    "run": "\"$RUNNER_TEMP/hard-eng\" tools install bun"
                 },
-                {
-                    "name": "Install the project's locked packages without lifecycle scripts",
-                    "timeout-minutes": 1,
-                    "working-directory": "tests/fixtures/ts-workspace",
-                    "run": BUN_INSTALL
-                },
+                fixture_packages(),
                 {
                     "name": "Say which part is covered",
                     "id": "stage",
@@ -5190,10 +5247,10 @@ fn each_stage_step_has_its_own_time_limit_and_the_step_limits_sum_strictly_under
         .iter()
         .map(|step| step["timeout-minutes"].as_u64())
         .collect();
-    assert_eq!(limits, [1, 2, 1, 4, 1, 5, 1].map(Some));
+    assert_eq!(limits, [1, 1, 2, 1, 5, 1].map(Some));
     let sum: u64 = limits.iter().flatten().sum();
     let job_limit = job["timeout-minutes"].as_u64().ok_or("no job limit")?;
-    assert_eq!(job_limit, 16);
+    assert_eq!(job_limit, 12);
     assert!(
         sum < job_limit,
         "the step limits sum to {sum}, which is not strictly under the job limit {job_limit}"
@@ -5209,7 +5266,7 @@ fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn 
         .ok_or("no stage steps")?
         .iter()
         .filter_map(|step| step["run"].as_str())
-        .find(|line| line.contains("-- stage "))
+        .find(|line| line.contains("hard-eng\" stage "))
         .ok_or("no stage line")?;
     let words: Vec<&str> = line.split(' ').map(|word| word.trim_matches('"')).collect();
     let start = words

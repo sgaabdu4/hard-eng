@@ -541,7 +541,7 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     assert_eq!(
         gate["needs"],
         json!([
-            "proved", "stage", "lint", "build", "tests", "timed", "check", "verify"
+            "proved", "stage", "lint", "build", "tests", "timed", "fixture", "check", "verify"
         ])
     );
     assert_eq!(
@@ -551,15 +551,17 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let told = |event: &str, proved: &str, results: [&str; 6], stage: [&str; 3]| {
+    let told = |event: &str, proved: &str, results: [&str; 7], stage: [&str; 3]| {
         Command::new("bash")
             .args(["-e", "-c", script])
             .env("EVENT", event)
             .env("PROVED", proved)
             .envs(
-                ["LINT", "BUILD", "TESTS", "TIMED", "CHECK", "VERIFY"]
-                    .into_iter()
-                    .zip(results),
+                [
+                    "LINT", "BUILD", "TESTS", "TIMED", "FIXTURE", "CHECK", "VERIFY",
+                ]
+                .into_iter()
+                .zip(results),
             )
             .envs(
                 ["STAGE", "STAGE_CHECK", "STAGE_VERIFY"]
@@ -569,11 +571,11 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
             .output()
             .map(|out| out.status.success())
     };
-    let asked = |event: &str, proved: &str, results: [&str; 6]| {
+    let asked = |event: &str, proved: &str, results: [&str; 7]| {
         told(event, proved, results, ["success", "covered", "nothing"])
     };
     let skipped = [
-        "success", "success", "success", "success", "skipped", "skipped",
+        "success", "success", "success", "success", "success", "skipped", "skipped",
     ];
     for stage in [
         ["success", "run", "covered"],
@@ -584,23 +586,23 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     ] {
         assert!(!told("push", "no", skipped, stage)?, "{stage:?}");
     }
-    let good = ["success"; 6];
+    let good = ["success"; 7];
     for event in ["pull_request", "workflow_dispatch", "push"] {
         assert!(asked(event, "", good)?, "{event}");
-        assert_eq!(asked(event, "yes", ["skipped"; 6])?, event == "push");
-        assert!(!asked(event, "no", ["skipped"; 6])?, "{event}");
-        for place in 0..6 {
+        assert_eq!(asked(event, "yes", ["skipped"; 7])?, event == "push");
+        assert!(!asked(event, "no", ["skipped"; 7])?, "{event}");
+        for place in 0..7 {
             for bad in ["failure", "cancelled", "skipped", ""] {
                 let mut results = good;
                 results[place] = bad;
-                let wanted = event == "push" && place > 3 && bad == "skipped";
+                let wanted = event == "push" && place > 4 && bad == "skipped";
                 assert_eq!(asked(event, "", results)?, wanted, "{event} {results:?}");
             }
         }
     }
-    for place in 0..4 {
+    for place in 0..5 {
         for bad in ["failure", "cancelled", "success", ""] {
-            let mut results = ["skipped"; 6];
+            let mut results = ["skipped"; 7];
             results[place] = bad;
             assert!(!asked("push", "yes", results)?, "{results:?}");
         }

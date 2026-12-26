@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng judges its own repository on GitHub with its last released program, as each project does, so that `decide` can judge a merge here too.",
+  "scope": "The jobs check, verify and stage of the workflow. The program of the change still runs on the small project of the tests, in the job fixture. The released program is named by address and SHA-256 in the workflow, so a request cannot change its own judge without a person.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "own-records",
+      "text": "The jobs check and verify run the released program over the whole repository and keep the records under the names that `decide` reads.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_run.rs",
+        "test": "every_job_but_the_stage_job_is_the_base_job_in_every_key"
+      }
+    },
+    {
+      "id": "no-skipped-step",
+      "text": "No step of these two jobs is skipped in a passed run, so the stage job can count them after the merge.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_run.rs",
+        "test": "no_step_of_a_job_that_keeps_records_is_skipped_in_a_passed_run"
+      }
+    },
+    {
+      "id": "gate-needs-fixture",
+      "text": "The job gate fails when the program of the change failed on the small project, was cancelled or was skipped.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them"
+      }
+    }
+  ]
+}
