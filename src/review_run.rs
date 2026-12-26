@@ -1160,6 +1160,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     out.push_str(&hidden_errors::question(top, seen, head)?);
     out.push_str(&model_calls::questions(root, top, seen, head)?);
     out.push_str(&made_images::question(top, seen, head)?);
+    out.push_str(&crate::design::questions(root, seen, head).map_err(|why| GitError(why.0))?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {

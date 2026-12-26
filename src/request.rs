@@ -613,6 +613,13 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         body.push_str("\n\n");
         undos.iter().for_each(|undo| body.push_str(&bullet(undo)));
     }
+    let parts = crate::design::new_parts(root, &from, "HEAD").map_err(|why| why.0)?;
+    if !parts.is_empty() {
+        body.push_str("\nNew in the design library:\n\n");
+        parts
+            .iter()
+            .for_each(|(name, _)| body.push_str(&bullet(name)));
+    }
     body.push_str(&format!("\nNot checked: {FILL} what no check covers\n"));
     let word = if not_default(root, Some(base)).is_none() {
         "Closes"

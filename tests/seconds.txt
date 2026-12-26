@@ -49,7 +49,6 @@
 20 review_run
 19 dart_store
 19 deno
-14 design_yes
 13 recordings_hosts
 12 fold
 12 git

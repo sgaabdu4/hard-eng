@@ -48,10 +48,8 @@ pub fn find(root: &Path, act: &str, scope: &str) -> Result<Answer, String> {
     })
 }
 
-/// An answer that stands, with the act and the scope of its question.
+/// An answer that stands.
 pub(crate) struct Answered {
-    pub act: String,
-    pub scope: String,
     pub is_yes: bool,
     pub given: Given,
 }
@@ -73,13 +71,7 @@ pub(crate) fn answered(
                 Answer::No(given) | Answer::Chosen(given) => (false, given),
                 Answer::NotAsked | Answer::Open(_) => continue,
             };
-            let Question { act, scope, .. } = asked.question;
-            found.push(Answered {
-                act,
-                scope,
-                is_yes,
-                given,
-            });
+            found.push(Answered { is_yes, given });
         }
     }
     found.sort_by_key(|one| one.given.at);

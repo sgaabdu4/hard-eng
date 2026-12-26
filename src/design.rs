@@ -1,21 +1,19 @@
-//! The design library of a project: its parts need the person's yes, and its pages use its templates.
+//! The design library of a project: a new part needs a proof, and its pages use its templates.
 
 use crate::design_imports::Tree;
 pub(crate) use crate::design_library::words_of;
-use crate::design_library::{
-    Delta, Files, Library, RULES_FILE, What, deltas, dropped_pages, new_rules, under,
-};
+use crate::design_library::{Delta, Files, Library, RULES_FILE, deltas, dropped, new_look, under};
 use crate::design_own::{self as own, Owned};
 use crate::design_pages::{self as pages, Page, Reached, Walker};
+use crate::design_proof::{self as proof, Shown};
 use crate::design_styles as styles;
-use crate::design_yes::{Standing, record, said, split, standings};
+use crate::design_yes::{Standing, record, standing};
 use crate::git::{self, Change};
 use crate::jobs;
 use crate::project::{Project, Screens};
 use crate::report::{Location, Outcome};
 use crate::work::{CheckError, Job, identity, io};
 use serde_json::{Value, json};
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -24,6 +22,7 @@ pub(crate) const EVIDENCE: &str = "design.evidence.json";
 const FILE: &str = "hard-eng.json";
 const PART_RULE: &str = "design-part";
 const TEXT_RULE: &str = "design-rules";
+const FOLDER_RULE: &str = "design-folder";
 const PAGE_RULE: &str = "page-template";
 const NAMED: usize = 8;
 
@@ -119,8 +118,8 @@ pub(crate) fn files_now(
     Ok(found.into_iter().collect())
 }
 
-/// The changes that the integration branch took in between the base and the head. A task that starts from this branch has none, and a release has them all.
-fn landed(root: &Path, base: &str, head: &str) -> Result<Vec<Delta>, CheckError> {
+/// Where the integration branch and the head part, when that is after the base. A task that starts from this branch has none, and in a release it holds what landed.
+fn landed(root: &Path, base: &str, head: &str) -> Result<Option<String>, CheckError> {
     // The base names it, so that a request cannot name its own branch.
     let project = project_at(root, base).ok().flatten();
     let integration = match project.and_then(|project| project.base_branch) {
@@ -131,28 +130,7 @@ fn landed(root: &Path, base: &str, head: &str) -> Result<Vec<Delta>, CheckError>
         let tip = git::resolve(root, &format!("refs/remotes/origin/{branch}")).ok()?;
         git::merge_base(root, &tip, head).ok()
     });
-    match point {
-        Some(point) if point != base => between(root, base, &point),
-        _ => Ok(Vec::new()),
-    }
-}
-
-fn message(delta: &Delta, standing: &Standing) -> String {
-    let nearest = match (&delta.closest, delta.what) {
-        (Some(part), _) => format!(". Closest part: {}", part.shown()),
-        (None, What::Variant) => format!(". It has these: {}", delta.more),
-        (None, _) => String::new(),
-    };
-    let answered = answered(standing);
-    format!("{} needs the person's yes{answered}{nearest}", said(delta))
-}
-
-fn answered(standing: &Standing) -> String {
-    match standing {
-        Standing::No(id) => format!(". The person said no (question {id})"),
-        Standing::Open(id) => format!(". Question {id} waits for the answer"),
-        _ => String::new(),
-    }
+    Ok(point.filter(|point| point != base))
 }
 
 /// The path that `DESIGN.md` stands for, when it is a link to a file of the project.
@@ -189,107 +167,97 @@ fn rules_now(root: &Path) -> Option<String> {
     }
 }
 
-/// What changed in the parts. A library that is the same at both states is not read a second time.
-fn library_changes(
-    root: &Path,
-    base: &str,
-    config: &Config,
-    head_files: &Files,
-    head: &Library,
-    has_outside: bool,
-) -> Result<Vec<Delta>, CheckError> {
-    // An old part of a new library folder is no new part, so the base is read there too.
-    let folders = union(&config.base.library, &config.head.library);
-    let mut files = texts_at(root, base, &folders)?;
-    files.sort();
-    let is_same = config.base.library == config.head.library && files == *head_files;
-    if is_same && !has_outside {
-        return Ok(Vec::new());
-    }
-    let before = Library::read(&folders, &files, &|path| read_at(root, base, path));
-    Ok(deltas(&config.base, &config.head, &before, head))
-}
-
-/// The changes of the library from the base to the head, which is the work tree.
-fn library_now(
-    root: &Path,
-    base: &str,
-    config: &Config,
-    notes: &mut Vec<String>,
-) -> Result<(Vec<Delta>, Library), CheckError> {
-    let head_files = files_now(root, &config.head.library, notes)?;
-    let has_outside = Cell::new(false);
-    let head = Library::read(&config.head.library, &head_files, &|path| {
-        has_outside.set(true);
-        read_now(root, path)
-    });
-    // The empty tree, against which the whole project is judged, is no commit, and nothing changed since it.
-    if git::resolve(root, base).is_err() {
-        return Ok((Vec::new(), head));
-    }
-    let mut found = library_changes(root, base, config, &head_files, &head, has_outside.get())?;
-    let is_used = |folder: &str| git::tree_paths(root, folder).is_ok_and(|all| !all.is_empty());
-    found.extend(dropped_pages(&config.base, &config.head, &is_used));
-    found.extend(new_rules(
-        rules_at(root, base)?.as_deref(),
-        rules_now(root).as_deref(),
-    ));
-    Ok((found, head))
+/// The library at the base, read in the folders of both states.
+fn library_at(root: &Path, rev: &str, folders: &[String]) -> Result<Library, CheckError> {
+    let files = texts_at(root, rev, folders)?;
+    Ok(Library::read(folders, &files, &|path| {
+        read_at(root, rev, path)
+    }))
 }
 
 fn project_at(root: &Path, rev: &str) -> Result<Option<Project>, CheckError> {
     project_in(git::file_at(root, rev, FILE)?).map_err(|why| CheckError(format!("{FILE}: {why}")))
 }
 
-/// The changes of the library from one commit to a later one.
-fn between(root: &Path, base: &str, head: &str) -> Result<Vec<Delta>, CheckError> {
-    let screens = |project: Option<Project>| project.and_then(|project| project.screens);
-    let config = Config {
-        base: screens(project_at(root, base).ok().flatten()).unwrap_or_default(),
-        head: screens(project_at(root, head)?).unwrap_or_default(),
-        note: None,
-    };
-    if is_empty(&config.base) && is_empty(&config.head) {
-        return Ok(Vec::new());
-    }
-    let library = |rev: &str, folders: &[String]| {
-        let files = texts_at(root, rev, folders)?;
-        Ok::<_, CheckError>(Library::read(folders, &files, &|path| {
-            read_at(root, rev, path)
-        }))
-    };
-    let folders = union(&config.base.library, &config.head.library);
-    let before = library(base, &folders)?;
-    let after = library(head, &config.head.library)?;
-    let mut found = deltas(&config.base, &config.head, &before, &after);
-    let is_used = |folder: &str| git::files_at(root, head, folder).is_ok_and(|all| !all.is_empty());
-    found.extend(dropped_pages(&config.base, &config.head, &is_used));
-    let [old, new] = [rules_at(root, base)?, rules_at(root, head)?];
-    found.extend(new_rules(old.as_deref(), new.as_deref()));
-    Ok(found)
+fn screens_at(root: &Path, rev: &str) -> Result<Screens, CheckError> {
+    let project = project_at(root, rev)?;
+    Ok(project
+        .and_then(|project| project.screens)
+        .unwrap_or_default())
 }
 
-/// What `hard-eng decide` still needs from the person: the CI run that it reads holds no answer.
+/// The new parts from one commit to a later one, with the library that holds them.
+fn between(root: &Path, base: &str, head: &str) -> Result<(Vec<Delta>, Library), CheckError> {
+    let folders = screens_at(root, head)?.library;
+    if folders.is_empty() {
+        return Ok((Vec::new(), Library::default()));
+    }
+    let named = project_at(root, base).ok().flatten();
+    let named = named.and_then(|project| project.screens);
+    let named = named.unwrap_or_default().library;
+    let before = library_at(root, base, &union(&named, &folders))?;
+    let after = library_at(root, head, &folders)?;
+    let all = deltas(&folders, &before, &after);
+    Ok((proof::owed(all, &[], &before, &after), after))
+}
+
+/// The new parts and variants of a request, each with the sentences of its proof.
+pub(crate) fn new_parts(
+    root: &Path,
+    base: &str,
+    head: &str,
+) -> Result<Vec<(String, Vec<String>)>, CheckError> {
+    let (all, library) = between(root, base, head)?;
+    Ok(all
+        .iter()
+        .map(|delta| proof::told(delta, &library))
+        .collect())
+}
+
+const QUESTION: &str = "This change adds to the design library. For each part or variant below, open the close parts that exist and answer: could one of them, or a small variant of it, do this job? Is its sentence true for the code of the part that it names? Does a screen really draw it? A yes to the first and a no to another one are each a finding at the new part.";
+const RULES_QUESTION: &str = "This change edits DESIGN.md. For each changed rule: do the screens follow it now, and is it better for the product than the old one? A rule that was only loosened so that a screen passes, and one that no screen follows, are each a finding.";
+
+/// The questions of the brief on new parts and changed design rules, or an empty text without one.
+pub(crate) fn questions(root: &Path, from: &str, to: &str) -> Result<String, CheckError> {
+    let mut asked = String::new();
+    let parts = new_parts(root, from, to)?;
+    if !parts.is_empty() {
+        asked.push_str(QUESTION);
+        for (name, said) in parts {
+            asked.push_str(&format!("\n  {name}"));
+            said.iter()
+                .for_each(|one| asked.push_str(&format!("\n    {one}")));
+        }
+        asked.push_str("\n\n");
+    }
+    if rules_at(root, from)? != rules_at(root, to)? {
+        asked.push_str(RULES_QUESTION);
+        asked.push_str("\n\n");
+    }
+    Ok(asked)
+}
+
+/// What `hard-eng decide` still needs from the person: a yes to a plainly new look, which no CI run holds.
 pub(crate) fn unsettled(
     root: &Path,
     base: &str,
     head: &str,
     branch: Option<&str>,
-) -> Result<Vec<String>, CheckError> {
-    let landed = || landed(root, base, head);
-    let all = standings(root, between(root, base, head)?, branch, landed)?;
-    let owed = all
-        .iter()
-        .filter(|(_, standing)| !matches!(standing, Standing::Yes));
-    let (many, single) = split(root, owed.collect(), branch)?;
-    let each = single
-        .iter()
-        .map(|(delta, _)| format!("the {}", said(delta)));
-    let mut said: Vec<String> = each.collect();
-    if let Some(many) = many {
-        said.push(format!("the change of {} parts", many.deltas.len()));
+) -> Result<Option<String>, CheckError> {
+    let look = |from: &str, to: &str| -> Result<Option<String>, CheckError> {
+        let [old, new] = [rules_at(root, from)?, rules_at(root, to)?];
+        Ok(new_look(old.as_deref(), new.as_deref()))
+    };
+    let Some(texts) = look(base, head)? else {
+        return Ok(None);
+    };
+    if let Some(point) = landed(root, base, head)?
+        && look(&point, head)?.is_none()
+    {
+        return Ok(None);
     }
-    Ok(said)
+    let is_yes = matches!(standing(root, &texts, branch)?, Standing::Yes);
+    Ok((!is_yes).then(|| format!("the new look in {RULES_FILE}")))
 }
 
 /// Both lists, each folder one time.
@@ -329,77 +297,105 @@ fn named(list: &[String]) -> String {
 }
 
 impl Judged {
-    fn parts(&mut self, run: &Run<'_>, deltas: Vec<Delta>) -> Result<(), CheckError> {
-        if run.in_ci {
-            let owed: Vec<String> = deltas
+    /// The new parts, and the folders that leave the settings.
+    fn parts(&mut self, run: &Run<'_>, head: &Library, tree: &Tree<'_>) -> Result<(), CheckError> {
+        // The empty tree, against which the whole project is judged, is no commit, and nothing is new since it.
+        if git::resolve(run.root, run.base).is_err() {
+            return Ok(());
+        }
+        let config = run.config;
+        let folders = &config.head.library;
+        // A part of a folder that the settings named before is an old one, also when the folder moved.
+        let all_folders = union(&config.base.library, folders);
+        let old = library_at(run.root, run.base, &all_folders)?;
+        let mut all = deltas(folders, &old, head);
+        if !all.is_empty() {
+            let now = git::resolve(run.root, "HEAD")?;
+            let point = landed(run.root, run.base, &now)?;
+            let before = point
+                .map(|point| between(run.root, run.base, &point))
+                .transpose()?;
+            let before = before.map_or(Vec::new(), |(all, _)| all);
+            all = proof::owed(all, &before, &old, head);
+        }
+        let shown = Shown {
+            old: &old,
+            new: head,
+            folders,
+            files: &tree.files,
+            read: tree.read,
+        };
+        for fault in proof::judge(&all, &shown) {
+            self.findings.push(Location {
+                file: fault.file,
+                line: fault.line,
+                rule: Some(PART_RULE.to_owned()),
+                message: Some(fault.message),
+            });
+        }
+        let is_used = |folder: &str| {
+            tree.files
                 .iter()
-                .map(|delta| format!("{} ({})", said(delta), delta.file))
-                .collect();
-            if !owed.is_empty() {
-                self.notes.push(format!(
-                    "{} changes of the library need the person's yes, which a CI runner does not hold, so `hard-eng decide` and `hard-eng merge` judge them on the person's machine: {}",
-                    owed.len(),
-                    named(&owed)
-                ));
+                .any(|path| under(&[folder.to_owned()], path))
+        };
+        for (name, before, now) in [
+            ("pages", &config.base.pages, &config.head.pages),
+            ("library", &config.base.library, &config.head.library),
+        ] {
+            for folder in dropped(before, now, &is_used) {
+                self.findings.push(Location {
+                    file: FILE.to_owned(),
+                    line: None,
+                    rule: Some(FOLDER_RULE.to_owned()),
+                    message: Some(format!(
+                        "{folder} still holds files, so it stays in `{name}` of `screens`, or folders inside it do"
+                    )),
+                });
             }
+        }
+        Ok(())
+    }
+
+    /// A plainly new look is the choice of the person.
+    fn look(&mut self, run: &Run<'_>) -> Result<(), CheckError> {
+        if !run.changes.iter().any(|change| change.path == RULES_FILE)
+            || git::resolve(run.root, run.base).is_err()
+        {
+            return Ok(());
+        }
+        let now = rules_now(run.root);
+        let old = rules_at(run.root, run.base)?;
+        let Some(texts) = new_look(old.as_deref(), now.as_deref()) else {
+            return Ok(());
+        };
+        if let Some(point) = landed(run.root, run.base, &git::resolve(run.root, "HEAD")?)?
+            && new_look(rules_at(run.root, &point)?.as_deref(), now.as_deref()).is_none()
+        {
+            return Ok(());
+        }
+        if run.in_ci {
+            self.notes.push(format!("{RULES_FILE} gives the product a new look. The person's yes is not on a CI runner, so `hard-eng decide` and `hard-eng merge` judge it on the person's machine"));
             return Ok(());
         }
         let branch = git::branch(run.root)?;
-        let mut asks = Vec::new();
-        let landed = || landed(run.root, run.base, &git::resolve(run.root, "HEAD")?);
-        let mut all = standings(run.root, deltas, branch.as_deref(), landed)?;
-        all.retain(|(_, standing)| !matches!(standing, Standing::Yes));
-        let (many, single) = split(run.root, all.iter().collect(), branch.as_deref())?;
-        if let Some(many) = &many
-            && let Some(first) = many.deltas.first()
-        {
-            self.findings.push(Location {
-                file: first.file.clone(),
-                line: first.line,
-                rule: Some(PART_RULE.to_owned()),
-                message: Some(format!(
-                    "{} changes of parts need the person's yes{}: {}",
-                    many.deltas.len(),
-                    answered(&many.standing),
-                    many.said
-                )),
-            });
-            if !matches!(many.standing, Standing::No(_)) {
-                asks.push(format!(
-                    "take the changes back that the task does not need. For the others ask the person one time:\nhard-eng ask <<'ASK'\n{}\nASK",
-                    many.record
+        let answered = match standing(run.root, &texts, branch.as_deref())? {
+            Standing::Yes => return Ok(()),
+            Standing::No(id) => format!(". The person said no (question {id})"),
+            Standing::Open(id) => format!(". Question {id} waits for the answer"),
+            Standing::NotAsked => {
+                self.notes.push(format!(
+                    "keep the rules that still hold. Only for a new look of the product, ask the person:\nhard-eng ask <<'ASK'\n{}\nASK",
+                    record(&texts, branch.as_deref())
                 ));
+                String::new()
             }
-        }
-        for (delta, standing) in single {
-            let rule = match delta.what {
-                What::Rules => TEXT_RULE,
-                What::Pages => PAGE_RULE,
-                _ => PART_RULE,
-            };
-            self.findings.push(Location {
-                file: delta.file.clone(),
-                line: delta.line,
-                rule: Some(rule.to_owned()),
-                message: Some(message(delta, standing)),
-            });
-            if !matches!(standing, Standing::No(_)) {
-                let exists = match delta.what {
-                    What::Rules => ", or use a value that it already holds",
-                    What::Pages => "",
-                    _ => ", or use a part and a variant that exist",
-                };
-                let change = match delta.what {
-                    What::Rules => format!("change of {RULES_FILE}"),
-                    _ => said(delta),
-                };
-                asks.push(format!(
-                    "take the {change} back when the task does not need it{exists}. Only when that is not enough, ask the person:\nhard-eng ask <<'ASK'\n{}\nASK",
-                    record(delta, branch.as_deref())
-                ));
-            }
-        }
-        self.notes.extend(asks);
+        };
+        self.findings.push(Location {
+            file: RULES_FILE.to_owned(),
+            line: None,
+            rule: Some(TEXT_RULE.to_owned()),
+            message: Some(format!("more than half of the design rules go, which is a new look and needs the person's yes{answered}")),
+        });
         Ok(())
     }
 }
@@ -531,7 +527,10 @@ impl Judged {
 pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let mut judged = Judged::default();
     judged.notes.extend(run.config.note.clone());
-    let (deltas, head) = library_now(run.root, run.base, run.config, &mut judged.notes)?;
+    let read = |path: &str| read_now(run.root, path);
+    let folders = &run.config.head.library;
+    let head_files = files_now(run.root, folders, &mut judged.notes)?;
+    let head = Library::read(folders, &head_files, &read);
     let unread: Vec<String> = head
         .unread
         .iter()
@@ -541,9 +540,9 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     if !unread.is_empty() {
         judged.notes.push(named(&unread));
     }
-    judged.parts(run, deltas)?;
-    let read = |path: &str| read_now(run.root, path);
     let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
+    judged.parts(run, &head, &tree)?;
+    judged.look(run)?;
     judged.styles(run, &tree)?;
     let parts = head.parts.iter();
     let owned = Owned::of(parts.map(|((lang, name), entry)| (*lang, &**name, &*entry.file)));

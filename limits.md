@@ -251,13 +251,18 @@
 
 The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
-**The yes of the person**
+**The proof of a new part**
 
-- A yes lies in the data folder of the person's machine. A CI runner holds none, so its job names the changes of the library and passes them. `hard-eng decide` and `hard-eng merge` then judge them and refuse with `design-yes-missing`. A merge by the button of the host, or by another tool, is not stopped by this. `hard-eng batch` does not judge it.
-- The yes is for one component on one branch name. A later branch with the same name keeps it, and the branch can move the part to another file of the same library folder and language. A component of a whole folder that moves, and a path with a space, are asked for again. A question names at most 300 signs of the pieces of a component and holds the others by a digest, so one more piece of such a component asks for all of them again. The one yes to more than 8 parts holds for each part of the branch, also for one that the person never saw by name, and each later release takes it for each part that landed, from any branch, because it names no parts.
+- Code judges the words of a line, not its truth: a long and exact sentence that is wrong passes `check`. The review reads it against the code of the part that it names.
+- A present part that does the job under a name with no common word, and with other code, is not named as close. The brief of the review asks for it.
+- A part counts as used when its name stands anywhere in a screen, also in a text, in a comment behind code or as a part of another package. The review is asked if a screen draws it.
+- Two parts of one file with the same job word, such as `Chart` and `ChartLegend`, are one part, also when no screen uses the second.
+- A library file that the whole project hands on from a package is not read, so nothing there is close.
+- A new part that is a changed copy under 0.8 of the same code passes. Parts of very few words are compared by their names only.
+- A new part in a file that was not read at the base is not asked for. A part that a page draws for itself outside the library is no part.
+- New library folders and changed `screens` settings are not judged by code. They stand in the diff that the review reads.
+- The yes to a new look lies in the data folder of the person's machine. A merge by the button of the host, or by another tool, is not stopped when it is missing. A rewrite of `DESIGN.md` in steps of less than half each is not asked for.
 - A new dialog or page frame outside the library passes when the same change takes an old one out of another file of that language. A dialog that is drawn by a part of another package, such as `<motion.div role="dialog">`, or whose role is a condition, is not known.
-- Of a question, each fixed word is compared, and the names and paths are compared with the change. The comment of the closest part is not, because another part can be the closest one by now. So an agent can word that comment as it likes, as it can in the code.
-- Two new parts that share a file get one question, also when they have nothing to do with each other.
 - `DESIGN.md` is followed when it is a link to a file of the project. A link that leads out of it is not read, so no change of those rules is seen.
 - A part is found by its name and language. A part that changes its shape or its looks and keeps its name owes nothing.
 
@@ -265,7 +270,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
 - A folder that is called `test`, `tests` or `e2e` outside of `src`, `app`, `pages`, `routes` and `components` counts as one of the tests, also when it is a real feature or package. In Dart, `example` and `widgetbook` outside of `lib` count so too, and a file that a person wrote with a name ending in `.g.dart` or `.config.dart` counts as generated. The rules on parts, dialogs, frames and own styles do not read such a file.
 - A `.ts` file counts only a value that `styled`, `forwardRef`, `memo` or `lazy` makes. CommonJS exports, a Dart function that returns a widget and a widget of a private class are not parts. Kotlin, Java, Python, Go, Rust, Ruby, PHP, Objective-C and C# files are named as not read.
-- Of the variants of a part, only those are seen that a call of `cva` or `tv` in a library file writes out. The first such list of a part owes nothing. A removed variant, a new class in a variant and a variant that a type or an object map allows are not told.
+- Of the variants of a part, only those are seen that a call of `cva` or `tv` in a library file writes out. The first such list of a part owes nothing. A removed variant, a new class in a variant and a variant that a type, a new prop or an object map allows are not told.
 - A `export * from` line that names a package is named as not read.
 
 **Pages**

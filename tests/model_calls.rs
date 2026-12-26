@@ -805,3 +805,34 @@ fn a_name_of_a_loop_an_error_or_an_inner_function_hides_the_value() -> Tested {
         ],
     )
 }
+
+/// The brief is the one place where a reader judges the proof of a new part.
+#[test]
+fn the_brief_names_each_new_part_with_its_sentences_and_a_change_of_the_design_rules() -> Tested {
+    let part = |name: &str| format!("export function {name}() {{\n  return null;\n}}\n");
+    let project = r#"{"schema_version":1,"screens":{"library":["ui"]}}"#;
+    let base = [
+        ("hard-eng.json", project),
+        ("ui/select.tsx", &part("Select")),
+        ("DESIGN.md", "Blue links.\n"),
+    ];
+    let lab = Lab::new("brief-parts", &base)?;
+    lab.commit(&[("app/page.tsx", &part("Page"))])?;
+    assert!(!lab.brief()?.contains("design library"));
+    let said = "Not Select: it holds one value only, and a level needs several.";
+    let more = format!("// {said}\n{}", part("LevelSelect"));
+    lab.commit(&[
+        ("ui/level.tsx", &more),
+        ("DESIGN.md", "Blue links, no line.\n"),
+    ])?;
+    let brief = lab.brief()?;
+    for wanted in [
+        "This change adds to the design library",
+        "  LevelSelect (ui/level.tsx)\n",
+        said,
+        "This change edits DESIGN.md",
+    ] {
+        assert!(brief.contains(wanted), "{wanted}: {brief}");
+    }
+    Ok(())
+}

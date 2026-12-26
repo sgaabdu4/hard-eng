@@ -53,7 +53,7 @@ pub(crate) fn settle(
         Some(review) => settled.review = format!("Review: {review}."),
         None => settled.unsettled.extend(place.refusal(found)?),
     }
-    for what in design::unsettled(root, &start, head, branch)? {
+    if let Some(what) = design::unsettled(root, &start, head, branch)? {
         let next = place.at_head(None, &format!("hard-eng check --base {base}"))?;
         let next = format!("{next}, and ask the person with the record that it prints.");
         settled
@@ -173,7 +173,11 @@ impl Place<'_> {
         let edits = git::edits_between(self.root, start, self.head)?;
         let parts = parts(self.root, self.head, &edits)?;
         let may_be_small = !matches!(found, Stored::Unreadable(_));
-        if may_be_small && let Some(why) = small(&edits, &parts) {
+        if may_be_small
+            && let Some(why) = small(&edits, &parts)
+            // Only a reader can judge the proof of a new part.
+            && design::new_parts(self.root, start, self.head)?.is_empty()
+        {
             return Ok(Some(format!("not needed for {why}")));
         }
         if may_be_small && let Some(why) = self.only_versions(start, edits)? {

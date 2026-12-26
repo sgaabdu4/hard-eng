@@ -92,8 +92,6 @@ mod design_parts;
 mod design_project;
 #[path = "../design_styles.rs"]
 mod design_styles;
-#[path = "../design_yes.rs"]
-mod design_yes;
 #[path = "../environments.rs"]
 mod environments;
 #[path = "../eval_runner.rs"]
