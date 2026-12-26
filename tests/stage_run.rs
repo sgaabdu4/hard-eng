@@ -4278,7 +4278,7 @@ fn base_workflow() -> Value {
             }
         })
     };
-    json!({
+    let mut file = json!({
         "name": "ci",
         "on": {
             "push": {"branches": ["rebuild/from-scratch"]},
@@ -4468,24 +4468,7 @@ fn base_workflow() -> Value {
                 "strategy": {
                     "fail-fast": false,
                     "matrix": {
-                        "part": [
-                            1,
-                            2,
-                            3,
-                            4,
-                            5,
-                            6,
-                            7,
-                            8,
-                            9,
-                            10,
-                            11,
-                            12,
-                            13,
-                            14,
-                            15,
-                            16
-                        ]
+                        "part": (1..=32).collect::<Vec<u8>>()
                     }
                 },
                 "steps": [
@@ -4536,7 +4519,7 @@ fn base_workflow() -> Value {
                             "RULE_CHANGES": "${{ runner.temp }}/rule-changes",
                             "HARD_ENG_TEST_BROWSER": "${{ runner.temp }}/chrome-headless-shell-linux64/chrome-headless-shell"
                         },
-                        "run": "./gate.sh tests ${{ matrix.part }}/16 \"$RUNNER_TEMP/programs\""
+                        "run": "./gate.sh tests ${{ matrix.part }}/32 \"$RUNNER_TEMP/programs\""
                     },
                     {
                         "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
@@ -4600,17 +4583,17 @@ fn base_workflow() -> Value {
                         "run": "python3 -m venv --without-pip .venv\npython3 -m pip --python .venv install --quiet --require-hashes --only-binary :all: --no-compile -r requirements.txt\n"
                     },
                     {
-                        "name": "Tests that hold the program to a time, and the page faults in the whole browser",
+                        "name": "Tests that hold the program to a time",
                         "env": {
-                            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
-                            "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
+                            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}"
                         },
                         "run": "./gate.sh timed \"$RUNNER_TEMP/programs\""
                     }
                 ]
             },
+            "alone": Value::Null,
             "gate": {
-                "needs": ["proved", "stage", "lint", "build", "tests", "timed", "fixture", "check", "verify"],
+                "needs": ["proved", "stage", "lint", "build", "tests", "timed", "alone", "fixture", "check", "verify"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4625,6 +4608,7 @@ fn base_workflow() -> Value {
                             "BUILD": "${{ needs.build.result }}",
                             "TESTS": "${{ needs.tests.result }}",
                             "TIMED": "${{ needs.timed.result }}",
+                            "ALONE": "${{ needs.alone.result }}",
                             "FIXTURE": "${{ needs.fixture.result }}",
                             "CHECK": "${{ needs.check.result }}",
                             "VERIFY": "${{ needs.verify.result }}",
@@ -4634,7 +4618,7 @@ fn base_workflow() -> Value {
                             "PROVED": "${{ needs.proved.outputs.proved }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, fixture $FIXTURE, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\ntest \"$FIXTURE\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, alone $ALONE, fixture $FIXTURE, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\ntest \"$ALONE\" = \"$wanted\"\ntest \"$FIXTURE\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
                     },
                     {
                         "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
@@ -4670,6 +4654,30 @@ fn base_workflow() -> Value {
             "check": own_job("check"),
             "verify": own_job("verify")
         }
+    });
+    file["jobs"]["alone"] = alone_job(&file["jobs"]["timed"]);
+    file
+}
+
+/// The timed job without the optimized program, and with the whole browser.
+fn alone_job(timed: &Value) -> Value {
+    let mut steps = timed["steps"].as_array().cloned().unwrap_or_default();
+    steps.retain(|step| step["with"]["name"] != "optimized");
+    steps.pop();
+    steps.push(json!({
+        "name": "The slowest test, and the page faults in the whole browser",
+        "env": {
+            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
+            "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
+        },
+        "run": "./gate.sh alone \"$RUNNER_TEMP/programs\""
+    }));
+    json!({
+        "needs": ["proved", "build"],
+        "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.result == 'success' }}",
+        "runs-on": "ubuntu-24.04",
+        "timeout-minutes": 10,
+        "steps": steps
     })
 }
 

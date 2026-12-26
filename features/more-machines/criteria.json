@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "outcome": "The whole check on GitHub ends sooner, because 32 machines share the tests in place of 16, and every test still runs one time.",
+  "scope": "How gate.sh shares the tests over the machines and which test runs on a machine of its own. A long test file is cut into pieces. No test is left out and no limit is changed.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "each-test-once",
+      "text": "The parts together run every test one time, also with 32 parts and with a file that is cut.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_parts_together_run_every_test_one_time_also_of_a_new_file"
+      }
+    },
+    {
+      "id": "even-parts",
+      "text": "By the measured times no part has a fifth more work than an even share.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_work_of_the_parts_is_even"
+      }
+    },
+    {
+      "id": "own-machines",
+      "text": "The tests with a time and the slowest test run once, on machines of their own, and a lost name stops the check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part"
+      }
+    },
+    {
+      "id": "gate-needs-all",
+      "text": "The job gate fails when one of these jobs failed, was cancelled or was skipped.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them"
+      }
+    }
+  ]
+}
