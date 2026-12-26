@@ -73,6 +73,13 @@ fn assert_clean(widths: &[&str], rows: Rows<'_>) -> Fine {
     Ok(())
 }
 
+/// Each near miss in a block of its own, so that one page holds them all.
+fn joined(rows: &[&str]) -> String {
+    rows.iter()
+        .map(|row| format!("<div style='margin:24px 0'>{row}</div>"))
+        .collect()
+}
+
 /// A column of fixed height: three notice cards, then a list that scrolls in the room that is left.
 fn list_under_cards(height: u32) -> String {
     let card =
@@ -154,36 +161,21 @@ fn content_against_a_drawn_border_or_divider_is_new() -> Fine {
         &["1280"],
         &[("/close", close, words), ("/field", field, words)],
     )?;
-    assert_clean(
-        &["390", "1280"],
-        &[
-            ("/mail", mail),
-            ("/editor", editor),
-            ("/tabs", tabs),
-            ("/sheet", sheet),
-            ("/stepper", stepper),
-        ],
-    )?;
-    assert_clean(
-        &["1280"],
-        &[
-            ("/padded", &padded),
-            ("/rows", rows),
-            ("/media", media),
-            ("/badge", badge),
-            ("/chip", chip),
-            ("/fieldset", label),
-            ("/ruled", ruled),
-            ("/composer", composer),
-        ],
-    )
+    let panes = joined(&[mail, editor, tabs, sheet, stepper]);
+    assert_clean(&["390", "1280"], &[("/panes", &panes)])?;
+    let near = joined(&[&padded, rows, media, badge, chip, label, ruled, composer]);
+    assert_clean(&["1280"], &[("/near", &near)])
 }
 
 /// A tab bar at the left edge of main, above a card. The margin of each is given.
-fn tabs_over_card(bar: &str, card: u32) -> String {
+fn tabs_and_card(bar: &str, card: u32) -> String {
     format!(
-        "<main><div role=tablist style='display:flex;{bar}'><button role=tab aria-selected=true style='border:0;background:none;padding:0 16px'>Open</button><button role=tab style='border:0;background:none;padding:0 16px'>Done</button></div><div style='margin:0 {card}px;padding:24px;border:1px solid #777'>orders</div></main>"
+        "<div role=tablist style='display:flex;{bar}'><button role=tab aria-selected=true style='border:0;background:none;padding:0 16px'>Open</button><button role=tab style='border:0;background:none;padding:0 16px'>Done</button></div><div style='margin:0 {card}px;padding:24px;border:1px solid #777'>orders</div>"
     )
+}
+
+fn tabs_over_card(bar: &str, card: u32) -> String {
+    format!("<main>{}</main>", tabs_and_card(bar, card))
 }
 
 #[test]
@@ -197,11 +189,11 @@ fn a_bar_that_does_not_start_on_the_edge_of_the_box_below_it_is_new() -> Fine {
             "does not start on the edge of the box below it, 24 px off",
         )],
     )?;
-    let on_edge = tabs_over_card("margin:0 40px", 40);
-    let on_text = tabs_over_card("margin:0 49px", 40);
-    let centred = tabs_over_card("justify-content:center", 40);
-    let at_end = tabs_over_card("justify-content:flex-end", 40);
-    let full = "<main><div role=toolbar style='padding:0 24px'><button>Sort</button></div><div style='background:#eee;padding:16px'>orders</div></main>";
+    let on_edge = tabs_and_card("margin:0 40px", 40);
+    let on_text = tabs_and_card("margin:0 49px", 40);
+    let centred = tabs_and_card("justify-content:center", 40);
+    let at_end = tabs_and_card("justify-content:flex-end", 40);
+    let full = "<div role=toolbar style='padding:0 24px'><button>Sort</button></div><div style='background:#eee;padding:16px'>orders</div>";
     let ends = "<main style='padding:16px'><div role=toolbar style='display:flex;justify-content:flex-end;gap:4px'><button style='border:0;background:none;width:105px;padding:0'>Filter</button><button style='border:0;background:none;width:105px;padding:0'>Sort</button><button style='border:0;background:none;width:100px;padding:0;text-align:right'>Export</button></div><div style='border:1px solid #777;padding:16px;min-height:200px'>orders</div></main>";
     let turned = format!("<div dir=rtl>{}</div>", tabs_over_card("margin:0 40px", 40));
     let turned_off = format!("<div dir=rtl>{off}</div>");
@@ -210,16 +202,9 @@ fn a_bar_that_does_not_start_on_the_edge_of_the_box_below_it_is_new() -> Fine {
         &[("/turned-off", &turned_off, "does not start on the edge")],
     )?;
     assert_clean(&["390"], &[("/ends", ends), ("/turned", &turned)])?;
-    assert_clean(
-        &["1280"],
-        &[
-            ("/edge", &on_edge),
-            ("/text", &on_text),
-            ("/centred", &centred),
-            ("/end", &at_end),
-            ("/full", full),
-        ],
-    )
+    let near = joined(&[&on_edge, &on_text, &centred, &at_end, full]);
+    let near = format!("<main>{near}</main>");
+    assert_clean(&["1280"], &[("/near", &near)])
 }
 
 const ICON: &str = "<svg width=20 height=20 viewBox='0 0 20 20' aria-hidden=true><path d='M2 4h16M2 10h16M2 16h16' stroke='white'/></svg>";
@@ -330,21 +315,18 @@ fn a_bar_with_side_gaps_that_differ_is_new_at_each_width() -> Fine {
     let title = "<header style='height:64px;padding:16px 3px 0 24px;background:#eee'><span>Plots</span></header>";
     let actions = "<header style='display:flex;justify-content:flex-end;height:64px;padding:0 3px;background:#eee'><a href=/ aria-label=Home><svg width=44 height=44 aria-hidden=true></svg></a></header>";
     let words = "<header style='display:flex;align-items:center;justify-content:space-between;height:64px;padding:0 3px 0 24px;background:#eee'><span>Plots</span><span>help and more words</span></header>";
-    assert_clean(
-        &["320", "1280"],
-        &[
-            ("/near", &near),
-            ("/title", title),
-            ("/actions", actions),
-            ("/words", words),
-        ],
-    )
+    let fine = joined(&[&near, title, actions, words]);
+    assert_clean(&["320", "1280"], &[("/near", &fine)])
+}
+
+fn paragraph(style: &str) -> String {
+    let words =
+        "the harvest of the north bed was counted and written down for the next season ".repeat(6);
+    format!("<p style='{style}'>{words}</p>")
 }
 
 fn prose(style: &str) -> String {
-    let words =
-        "the harvest of the north bed was counted and written down for the next season ".repeat(6);
-    format!("<main style='padding:16px'><p style='{style}'>{words}</p></main>")
+    format!("<main style='padding:16px'>{}</main>", paragraph(style))
 }
 
 #[test]
@@ -356,23 +338,16 @@ fn a_very_long_line_of_text_on_a_wide_screen_is_new() -> Fine {
         &["1920"],
         &[("/long", &long, words), ("/other", &other, words)],
     )?;
-    let limited = prose("max-width:70ch");
-    let one_line = "<main style='padding:16px'><p>A short note about the garden and its beds, which wraps on a small screen and stays on one line here.</p></main>";
-    let code =
-        "<main style='padding:16px'><pre>".to_owned() + &"x = 1; ".repeat(20) + "</pre></main>";
+    let limited = paragraph("max-width:70ch");
+    let one_line = "<p>A short note about the garden and its beds, which wraps on a small screen and stays on one line here.</p>";
+    let code = "<pre>".to_owned() + &"x = 1; ".repeat(20) + "</pre>";
     let folded = format!(
-        "<main style='padding:16px'><ul><li>Products of us<ul hidden>{}</ul></li></ul></main>",
+        "<ul><li>Products of us<ul hidden>{}</ul></li></ul>",
         "<li><a href=/p>Product of the north bed</a></li>".repeat(20)
     );
-    assert_clean(
-        &["1920"],
-        &[
-            ("/limited", &limited),
-            ("/code", &code),
-            ("/note", one_line),
-            ("/folded", &folded),
-        ],
-    )?;
+    let near = joined(&[&limited, &code, one_line, &folded]);
+    let near = format!("<main style='padding:16px'>{near}</main>");
+    assert_clean(&["1920"], &[("/near", &near)])?;
     assert_clean(&["1280"], &[("/below", &long)])
 }
 
@@ -557,16 +532,16 @@ fn a_key_frame_rule_that_animates_a_size_or_a_place_is_new() -> Fine {
 fn layouts_that_old_rules_refused_have_no_finding() -> Fine {
     let action = "<button style='margin:0 16px'>New order</button>";
     let header = format!(
-        "<main><header style='padding:16px'><h1>Orders</h1></header><div style='display:flex;justify-content:space-between;padding:0 16px'><span>3 orders</span>{action}</div></main>"
+        "<div><header style='padding:16px'><h1>Orders</h1></header><div style='display:flex;justify-content:space-between;padding:0 16px'><span>3 orders</span>{action}</div></div>"
     );
     let contents = format!(
-        "<main><h1 style='padding:0 16px'>Orders</h1><div style='display:contents'></div><div style='display:grid;grid-template-columns:1fr auto;padding:0 16px'><span style='grid-column:1/3'>all</span><span>3 orders</span>{action}</div></main>"
+        "<div><h1 style='padding:0 16px'>Orders</h1><div style='display:contents'></div><div style='display:grid;grid-template-columns:1fr auto;padding:0 16px'><span style='grid-column:1/3'>all</span><span>3 orders</span>{action}</div></div>"
     );
     let painted = format!(
-        "<main style='background:#fff'><h1 style='padding:0 16px'>Orders</h1><div style='background:#fff'>{action}</div></main>"
+        "<div style='background:#fff'><h1 style='padding:0 16px'>Orders</h1><div style='background:#fff'>{action}</div></div>"
     );
     let toolbar = format!(
-        "<main><h1 style='padding:0 16px'>Orders</h1><div><div role=toolbar style='padding:0 16px'><button>Sort</button></div><div style='display:flex;justify-content:space-between;padding:0 16px'><span>Total</span>{action}</div></div></main>"
+        "<div><h1 style='padding:0 16px'>Orders</h1><div><div role=toolbar style='padding:0 16px'><button>Sort</button></div><div style='display:flex;justify-content:space-between;padding:0 16px'><span>Total</span>{action}</div></div></div>"
     );
     let flat = "display:block;width:100%;padding:0 16px;background:transparent;border:0;text-align:left;border-radius:4px";
     let stacked = format!(
@@ -577,17 +552,9 @@ fn layouts_that_old_rules_refused_have_no_finding() -> Fine {
     let table = format!(
         "<div style='padding:16px'><table style='border-collapse:collapse;border:1px solid #777'><thead style='background:#dde'><tr><th style='padding:8px 16px'>Bed</th><th style='padding:8px 16px'>Kg</th></tr></thead><tbody>{row}{row}</tbody></table></div>"
     );
-    assert_clean(
-        &["390", "768", "1280"],
-        &[
-            ("/header", &header),
-            ("/contents", &contents),
-            ("/painted", &painted),
-            ("/toolbar", &toolbar),
-            ("/stacked", &stacked),
-            ("/table", &table),
-        ],
-    )
+    let titles = joined(&[&header, &contents, &painted, &toolbar]);
+    let near = format!("<main>{titles}</main>{}", joined(&[&stacked, &table]));
+    assert_clean(&["390", "768", "1280"], &[("/near", &near)])
 }
 
 #[test]
@@ -700,58 +667,41 @@ fn text_that_another_thing_is_drawn_over_is_new() -> Fine {
         let hit = |line: &String| line.starts_with(&format!("{route} at ")) && line.contains(words);
         assert!(lines.iter().any(hit), "{route}: {lines:?}");
     }
-    let menu = "<main style='padding:16px'><div style='position:relative'><button aria-expanded=true>More</button><div style='position:absolute;top:44px;left:0;width:240px;background:#fff;border:1px solid #777'><button>Rename</button><button>Delete</button></div></div><p>the last bed was counted</p></main>";
-    let stretched = "<main style='padding:16px'><div style='position:relative;width:300px'><a href=/a class=s>Open</a><p>the last bed was counted</p></div><style>.s::after { content: ''; position: absolute; inset: 0 }</style></main>";
+    let menu = "<div style='padding:16px'><div style='position:relative'><button aria-expanded=true>More</button><div style='position:absolute;top:44px;left:0;width:240px;background:#fff;border:1px solid #777'><button>Rename</button><button>Delete</button></div></div><p>the last bed was counted</p></div>";
+    let stretched = "<div style='padding:16px'><div style='position:relative;width:300px'><a href=/a class=s>Open</a><p>the last bed was counted</p></div><style>.s::after { content: ''; position: absolute; inset: 0 }</style></div>";
     let sticky = format!(
         "<main style='padding:16px'><header style='position:sticky;top:0;height:40px;background:#eee'>Plots</header><div style='margin-top:-20px'><p>{WORDS}</p></div></main>"
     );
-    let caption = "<main style='padding:16px'><div style='position:relative;width:300px'><div style='height:100px;background:#345'></div><p style='position:absolute;bottom:8px;left:8px;color:#fff'>north bed</p></div></main>";
-    let floating = "<main style='padding:16px'><div style='position:relative'><span style='position:absolute;left:8px;top:10px;pointer-events:none'>name of the bed</span><input aria-label=name style='width:300px;height:44px;font-size:16px;background:#fff'></div></main>";
+    let caption = "<div style='padding:16px'><div style='position:relative;width:300px'><div style='height:100px;background:#345'></div><p style='position:absolute;bottom:8px;left:8px;color:#fff'>north bed</p></div></div>";
+    let floating = "<div style='padding:16px'><div style='position:relative'><span style='position:absolute;left:8px;top:10px;pointer-events:none'>name of the bed</span><input aria-label=name style='width:300px;height:44px;font-size:16px;background:#fff'></div></div>";
     let scrolled = format!(
-        "<main style='padding:16px;width:300px'><div style='height:60px;overflow:auto'><p>{WORDS}</p><p>{WORDS}</p></div><p style='position:relative;background:#eee'>{WORDS}</p></main>"
+        "<div style='padding:16px;width:300px'><div style='height:60px;overflow:auto'><p>{WORDS}</p><p>{WORDS}</p></div><p style='position:relative;background:#eee'>{WORDS}</p></div>"
     );
     // Text that its own box cuts, a link that covers its card, the two faces of a card, two layers of the
     // same stars and round pictures that overlap.
     let clamp = format!(
-        "<main style='padding:16px;width:200px'><p style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden'>{WORDS}</p><p style='background:#eee'>{WORDS}</p></main>"
+        "<div style='padding:16px;width:200px'><p style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden'>{WORDS}</p><p style='background:#eee'>{WORDS}</p></div>"
     );
     let short = format!(
-        "<main style='padding:16px;width:200px'><p style='max-height:24px;overflow:hidden'>{WORDS}</p><p style='background:#eee'>north bed</p><ul style='padding:0'><li style='display:flex'><p style='width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis'>{WORDS}</p><span style='background:#fff'>12 March</span></li></ul></main>"
+        "<div style='padding:16px;width:200px'><p style='max-height:24px;overflow:hidden'>{WORDS}</p><p style='background:#eee'>north bed</p><ul style='padding:0'><li style='display:flex'><p style='width:120px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis'>{WORDS}</p><span style='background:#fff'>12 March</span></li></ul></div>"
     );
-    let link = "<main style='padding:16px'><div style='position:relative;border:1px solid #777;padding:16px;width:300px'><h2>the north bed</h2><p>the last bed was counted</p><a href=/a class=s style='display:inline-block;background:#135;color:#fff;padding:12px 16px'>Open</a></div><style>.s::after { content: ''; position: absolute; inset: 0; z-index: 1 }</style></main>";
-    let flip = "<main style='padding:16px'><div style='position:relative;width:300px;height:200px;transform-style:preserve-3d'><div style='position:absolute;inset:0;backface-visibility:hidden;background:#fff;transform:rotateY(180deg)'>the back of the card</div><div style='position:absolute;inset:0;backface-visibility:hidden;background:#fff'>the front of the card</div></div></main>";
-    let stars = "<main style='padding:16px'><div style='position:relative;display:inline-block;color:#666'><span>★★★★★</span><span style='position:absolute;left:0;top:0;width:80%;overflow:hidden;white-space:nowrap;color:#a15c00'>★★★★★</span></div></main>";
+    let link = "<div style='padding:16px'><div style='position:relative;border:1px solid #777;padding:16px;width:300px'><h2>the north bed</h2><p>the last bed was counted</p><a href=/a class=t style='display:inline-block;background:#135;color:#fff;padding:12px 16px'>Open</a></div><style>.t::after { content: ''; position: absolute; inset: 0; z-index: 1 }</style></div>";
+    let flip = "<div style='padding:16px'><div style='position:relative;width:300px;height:200px;transform-style:preserve-3d'><div style='position:absolute;inset:0;backface-visibility:hidden;background:#fff;transform:rotateY(180deg)'>the back of the card</div><div style='position:absolute;inset:0;backface-visibility:hidden;background:#fff'>the front of the card</div></div></div>";
+    let stars = "<div style='padding:16px'><div style='position:relative;display:inline-block;color:#666'><span>★★★★★</span><span style='position:absolute;left:0;top:0;width:80%;overflow:hidden;white-space:nowrap;color:#a15c00'>★★★★★</span></div></div>";
     let round = "width:32px;height:32px;border-radius:50%;color:#fff;font-size:12px;display:flex;align-items:center;justify-content:center;position:relative";
     let faces = format!(
-        "<main style='padding:16px'><div style='display:flex'><span style='{round};background:#135'>MW</span><span style='{round};background:#153;margin-left:-12px'>AL</span></div></main>"
+        "<div style='padding:16px'><div style='display:flex'><span style='{round};background:#135'>MW</span><span style='{round};background:#153;margin-left:-12px'>AL</span></div></div>"
     );
-    let lines = compared(
-        &["390"],
-        &[
-            ("/clamp", &clamp),
-            ("/short", &short),
-            ("/link", link),
-            ("/flip", flip),
-            ("/stars", stars),
-            ("/faces", &faces),
-        ],
-    )?
-    .new_lines();
+    // The menu comes last, with free room below it in which it opens.
+    let near = joined(&[
+        &clamp, &short, link, flip, stars, &faces, stretched, caption, &scrolled, floating, menu,
+    ]);
+    let near = format!("<main>{near}<div style='height:120px'></div></main>");
+    let lines = compared(&["390"], &[("/near", &near), ("/sticky", &sticky)])?.new_lines();
     assert!(!lines.iter().any(|line| line.contains(words)), "{lines:?}");
-    let is_wide = |line: &String| line.starts_with("/stars ") && line.contains("px too wide");
+    let is_wide = |line: &String| line.starts_with("/near ") && line.contains("px too wide");
     assert!(!lines.iter().any(is_wide), "{lines:?}");
-    assert_no_line(
-        &["390"],
-        &[
-            ("/menu", menu),
-            ("/stretched", stretched),
-            ("/sticky", &sticky),
-            ("/caption", caption),
-            ("/scrolled", &scrolled),
-            ("/floating", floating),
-        ],
-        words,
-    )
+    Ok(())
 }
 
 #[test]
@@ -871,25 +821,13 @@ fn an_image_that_shows_nothing_is_new() -> Fine {
             "{route}: {lines:?}"
         );
     }
-    let shown = at(&format!("<img alt=bed src=\"{PIXEL}\">"));
-    let set = at(&format!("<img alt=bed srcset=\"{PIXEL} 1x\">"));
-    let picture = at(&format!(
-        "<picture><source srcset=\"{PIXEL}\"><img alt=bed></picture>"
-    ));
-    let waiting = at("<img alt=bed hidden><p>bed</p>");
-    let lazy = at(
-        "<img alt=bed data-src=/bed.png width=40 height=40><img alt=desk data-original=/desk.png width=40 height=40><img alt=chair data-lazy=chair.webp width=40 height=40>",
-    );
-    assert_clean(
-        &["390"],
-        &[
-            ("/shown", &shown),
-            ("/set", &set),
-            ("/picture", &picture),
-            ("/waiting", &waiting),
-            ("/lazy", &lazy),
-        ],
-    )
+    let shown = format!("<img alt=bed src=\"{PIXEL}\">");
+    let set = format!("<img alt=bed srcset=\"{PIXEL} 1x\">");
+    let picture = format!("<picture><source srcset=\"{PIXEL}\"><img alt=bed></picture>");
+    let waiting = "<img alt=bed hidden><p>bed</p>";
+    let lazy = "<img alt=bed data-src=/bed.png width=40 height=40><img alt=desk data-original=/desk.png width=40 height=40><img alt=chair data-lazy=chair.webp width=40 height=40>";
+    let near = at(&joined(&[&shown, &set, &picture, waiting, lazy]));
+    assert_clean(&["390"], &[("/near", &near)])
 }
 
 /// The base shows the same button in full, so this is content that a change newly cuts.
@@ -897,10 +835,11 @@ fn an_image_that_shows_nothing_is_new() -> Fine {
 fn a_control_that_a_fixed_box_cuts_off_is_new() -> Fine {
     let card = |style: &str, more: &str| {
         format!(
-            "<main style='padding:16px'><div style='{style}'><p style='height:80px'>order</p><button>Send</button></div>{more}</main>"
+            "<div style='{style}'><p style='height:80px'>order</p><button>Send</button></div>{more}"
         )
     };
-    let cut = card("height:100px;overflow:hidden", "");
+    let page_of = |body: &str| format!("<main style='padding:16px'>{body}</main>");
+    let cut = page_of(&card("height:100px;overflow:hidden", ""));
     assert_planted(
         &["390"],
         &[("/cut", &cut, "is cut off by a box that does not scroll")],
@@ -915,27 +854,18 @@ fn a_control_that_a_fixed_box_cuts_off_is_new() -> Fine {
         "max-height:60px;overflow:hidden",
         "<button>Show more</button>",
     );
-    let clamped = "<main style='padding:16px'><p style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;width:200px'>one<br>two<br>three<br><a href=/a>four</a></p></main>";
-    let parked = "<main style='padding:16px'><div style='height:200px;overflow:hidden;position:relative'><p>order</p><div style='position:absolute;bottom:0;left:0;transform:translateY(100%)'><button>Send</button></div></div></main>";
-    let moved = "<main style='padding:16px'><div style='height:200px;overflow:hidden'><p>order</p><div style='translate:0 200px'><button>Send</button></div></div></main>";
+    let clamped = "<div style='padding:16px'><p style='display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;width:200px'>one<br>two<br>three<br><a href=/a>four</a></p></div>";
+    let parked = "<div style='padding:16px'><div style='height:200px;overflow:hidden;position:relative'><p>order</p><div style='position:absolute;bottom:0;left:0;transform:translateY(100%)'><button>Send</button></div></div></div>";
+    let moved = "<div style='padding:16px'><div style='height:200px;overflow:hidden'><p>order</p><div style='translate:0 200px'><button>Send</button></div></div></div>";
     let ticker = "<main style='padding:16px'><div style='height:100px;overflow:hidden'><div style='animation:up 12s linear infinite'><a href=/a style='display:block;height:44px'>one</a><a href=/b style='display:block;height:44px'>two</a><a href=/c style='display:block;height:44px'>three</a><a href=/d style='display:block;height:44px'>four</a></div></div></main><style>@keyframes up { to { transform: translateY(-50%) } } @media (prefers-reduced-motion: reduce) { div { animation: none !important } }</style>";
     let crop = format!(
-        "<main style='padding:16px'><div style='height:60px;overflow:hidden'><a href=/a><img alt=bed width=200 height=120 src=\"{PIXEL}\"></a></div></main>"
+        "<div style='padding:16px'><div style='height:60px;overflow:hidden'><a href=/a><img alt=bed width=200 height=120 src=\"{PIXEL}\"></a></div></div>"
     );
-    assert_clean(
-        &["390"],
-        &[
-            ("/fits", &fits),
-            ("/scrolls", &scrolls),
-            ("/closed", &closed),
-            ("/folded", &folded),
-            ("/crop", &crop),
-            ("/clamped", clamped),
-            ("/parked", parked),
-            ("/moved", moved),
-            ("/ticker", ticker),
-        ],
-    )
+    let near = page_of(&joined(&[
+        &fits, &scrolls, &closed, &folded, &crop, clamped, parked, moved,
+    ]));
+    // The style of the ticker is global, so it stands on a page of its own.
+    assert_clean(&["390"], &[("/near", &near), ("/ticker", ticker)])
 }
 
 /// A card that folds away. `head` is the header row, `script` what answers its clicks.
@@ -979,26 +909,17 @@ fn a_fold_away_header_that_opens_only_from_its_small_button_is_new() -> Fine {
 /// Designs that a person may dislike and that no measure can call wrong.
 #[test]
 fn matters_of_taste_have_no_finding() -> Fine {
-    let nested = "<main style='padding:16px'><div style='border:1px solid #777;border-radius:12px;padding:16px'><p>north bed</p><div style='border:1px solid #777;border-radius:8px;padding:12px'>note of the week</div></div></main>";
-    let corners = "<main style='padding:16px'><div style='border:1px solid #777;border-radius:16px;padding:6px'><div style='background:#dde;border-radius:14px;padding:12px'>tile</div></div></main>";
+    let nested = "<div style='padding:16px'><div style='border:1px solid #777;border-radius:12px;padding:16px'><p>north bed</p><div style='border:1px solid #777;border-radius:8px;padding:12px'>note of the week</div></div></div>";
+    let corners = "<div style='padding:16px'><div style='border:1px solid #777;border-radius:16px;padding:6px'><div style='background:#dde;border-radius:14px;padding:12px'>tile</div></div></div>";
     let chosen = "<ul style='list-style:none;padding:0 16px'><li style='border-top:1px solid #777;display:flex;align-items:center;gap:8px'><input type=checkbox aria-label=north style='width:24px;height:24px'><button aria-pressed=true style='flex:1;border:0;background:#dde'>north bed</button></li><li style='border-top:1px solid #777;display:flex;align-items:center;gap:8px'><input type=checkbox aria-label=south style='width:24px;height:24px'><button style='flex:1;border:0;background:none'>south bed</button></li></ul>";
     let sizes = "<div style='display:flex;gap:16px;padding:16px'><a href=/a style='display:inline-block;padding:4px 16px;border-radius:8px;background:#135;color:#fff;font-size:12px'>Add</a><button style='height:44px;border-radius:12px;border:1px solid #777;background:none'>Skip</button></div>";
     // The whole row is the target of its short link.
     let stretched = "<ul style='list-style:none;padding:0 16px'><li style='position:relative;height:120px'><a class=s href=/a style='font-size:13px;line-height:23px'>north</a></li></ul><style>.s::after { content: ''; position: absolute; inset: 0 }</style>";
-    let lists = "<main style='padding:16px'><ul style='list-style:none;padding:0'><li style='padding:12px'>north</li></ul><ul style='list-style:none;padding:0'><li style='padding:18px'>south</li></ul></main>";
-    let gradient = "<main style='padding:16px'><h2 style='color:transparent;background:linear-gradient(90deg,#1e3a8a,#6d28d9);-webkit-background-clip:text;background-clip:text'>Grow <span>faster</span> today</h2></main>";
-    assert_clean(
-        &["390", "1280"],
-        &[
-            ("/gradient", gradient),
-            ("/nested", nested),
-            ("/corners", corners),
-            ("/chosen", chosen),
-            ("/sizes", sizes),
-            ("/stretched", stretched),
-            ("/lists", lists),
-        ],
-    )
+    let lists = "<div style='padding:16px'><ul style='list-style:none;padding:0'><li style='padding:12px'>north</li></ul><ul style='list-style:none;padding:0'><li style='padding:18px'>south</li></ul></div>";
+    let gradient = "<div style='padding:16px'><h2 style='color:transparent;background:linear-gradient(90deg,#1e3a8a,#6d28d9);-webkit-background-clip:text;background-clip:text'>Grow <span>faster</span> today</h2></div>";
+    let near = joined(&[gradient, nested, corners, chosen, sizes, stretched, lists]);
+    let near = format!("<main>{near}</main>");
+    assert_clean(&["390", "1280"], &[("/near", &near)])
 }
 
 /// A card form of another site: its text is pale and small, it animates its height and one of its requests never ends.
@@ -1600,7 +1521,7 @@ fn usual_pages_that_a_layout_rule_could_take_for_a_fault_are_clean() -> Fine {
     let words = "The north bed was dug over in March and the first beans went in two weeks later, after the last frost.";
     let text = format!("<p style='max-width:640px'>{words}</p>");
     let terms = format!(
-        "<main style='padding:16px'><div tabindex=0 role=region aria-label=Terms style='height:80px;overflow-y:auto'>{}</div></main>",
+        "<div style='padding:16px'><div tabindex=0 role=region aria-label=Terms style='height:80px;overflow-y:auto'>{}</div></div>",
         format!("<p>{words} {words}</p>").repeat(4)
     );
     let links = "<a href=/>Home</a> <a href=/s style='margin-left:24px'>Seeds</a> <a href=/t style='margin-left:24px'>Tools</a> <a href=/p style='margin-left:24px'>Prices</a> <a href=/c style='margin-left:24px'>Contact</a>";
@@ -1613,8 +1534,8 @@ fn usual_pages_that_a_layout_rule_could_take_for_a_fault_are_clean() -> Fine {
     let dark = format!(
         "<style>:root {{ color-scheme: dark }} body {{ background: none }}</style><main style='padding:16px;color:#fff'>{text}</main>"
     );
-    let line = "<main style='padding:16px;max-width:300px'><p>Run <code style='border:1px solid #777'>hard-eng screen with each of the words that the text below this line explains</code> first.</p></main>";
-    let more = "<main style='padding:16px'><div style='height:60px;overflow:hidden'><p>one</p><p><a href=/plan>Zum Plan</a></p><p>drei</p></div><button>Weiterlesen</button></main>";
+    let line = "<div style='padding:16px;max-width:300px'><p>Run <code style='border:1px solid #777'>hard-eng screen with each of the words that the text below this line explains</code> first.</p></div>";
+    let more = "<div style='padding:16px'><div style='height:60px;overflow:hidden'><p>one</p><p><a href=/plan>Zum Plan</a></p><p>drei</p></div><button>Weiterlesen</button></div>";
     let part = format!(
         "<section style='height:300px;margin:16px;opacity:0;transition:opacity .2s'><h2>A year</h2><p>{words}</p></section>"
     );
@@ -1622,15 +1543,14 @@ fn usual_pages_that_a_layout_rule_could_take_for_a_fault_are_clean() -> Fine {
         "<main>{}</main><script>const seen = new IntersectionObserver((all) => all.forEach((one) => {{ if (one.isIntersecting) one.target.style.opacity = 1; }}), {{ threshold: 0.6 }}); document.querySelectorAll('section').forEach((one) => seen.observe(one));</script>",
         part.repeat(8)
     );
+    let near = format!("<main>{}</main>", joined(&[&terms, line, more]));
     assert_clean(
         &["390", "1280"],
         &[
-            ("/terms", &terms),
-            ("/nav", &nav),
+            ("/near", &near),
             ("/hero", &hero),
+            ("/nav", &nav),
             ("/dark", &dark),
-            ("/line", line),
-            ("/more", more),
             ("/reveal", &reveal),
         ],
     )
