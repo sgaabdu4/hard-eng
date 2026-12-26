@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "A sign-in that is saved late is kept, a review does not read what install wrote, and three faults of a screen or an app are findings.",
+  "scope": "The sign-in step of the screen checks, the brief of a review, the page measures and the job risky-code. No other check changes.",
+  "undo": "Revert the commits of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "late-sign-in",
+      "text": "A sign-in that a page saves after a wait is waited for.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_browser.rs",
+        "test": "a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all"
+      }
+    },
+    {
+      "id": "pin-files",
+      "text": "The files that install writes for the pinned program are named in a review and not shown, until one byte differs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "the_files_of_the_pinned_program_are_no_code_of_the_project"
+      }
+    },
+    {
+      "id": "renderer",
+      "text": "A setting that turns the Impeller renderer of a Flutter app off is a finding, and one in a comment is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/languages.rs",
+        "test": "a_flutter_app_with_its_fast_renderer_turned_off_is_a_finding"
+      }
+    },
+    {
+      "id": "block",
+      "text": "A coloured block on the side line of its card is a finding, and a band or an inset block is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "a_coloured_block_on_the_line_of_its_card_is_new"
+      }
+    },
+    {
+      "id": "bar",
+      "text": "A fixed bar that its parent carries away with the page is a finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "a_fixed_bar_that_its_parent_carries_away_is_new"
+      }
+    }
+  ]
+}
