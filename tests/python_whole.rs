@@ -166,6 +166,36 @@ fn a_copy_of_code_is_stopped_and_an_old_copy_is_not() -> Tested {
     passes(&repo)
 }
 
+/// Files that start in the same way hold no code that one place could own.
+#[test]
+fn an_equal_start_an_equal_list_of_parameters_and_an_equal_test_are_no_copies() -> Tested {
+    let start = "\"\"\"Runs once a day.\n\nSample input:\nNONE\n\"\"\"\n\nimport json\nimport os\nimport sys\nfrom datetime import datetime, timedelta, timezone\nfrom json import JSONDecodeError\nfrom pathlib import Path\nfrom typing import Any, Final, Literal, Protocol\n\n";
+    let used = "print(json, os, sys, datetime, timedelta, timezone, JSONDecodeError, Path, Any, Final, Literal, Protocol)\n";
+    let head = "    name: str,\n    street: str,\n    city: str,\n    country: str | None = None,\n    phone: str | None = None,\n    mail: str | None = None,\n    language: str | None = None,\n    size: int | None = None,\n    weight: int | None = None,\n) -> str:\n";
+    let file = |name: &str, body: &str| {
+        format!(
+            "{start}\ndef {name}(\n{head}    return {body}\n\n\n{used}print({name}(\"a\", \"b\", \"c\"))\n"
+        )
+    };
+    let all = "f\"{name}{street}{city}{country}{phone}{mail}{language}{size}{weight}\"";
+    let other =
+        "\" \".join(map(str, [weight, size, language, mail, phone, country, city, street, name]))";
+    let repo = shop(
+        "whole-equal-starts",
+        &[("src/shop/one.py", &file("one", all))],
+    )?;
+    write(&repo.root, "src/shop/two.py", &file("two", other))?;
+    let tests = format!(
+        "\"\"\"Tests.\"\"\"{}",
+        TOTAL.replace("def total", "def test_total")
+    );
+    write(&repo.root, "tests/test_one.py", &tests)?;
+    write(&repo.root, "tests/test_two.py", &tests)?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(!heard.contains("copied-code"), "{heard}");
+    Ok(())
+}
+
 #[test]
 fn files_that_import_each_other_in_a_circle_are_stopped_also_through_two_folders() -> Tested {
     let give = |name: &str| {
