@@ -327,17 +327,21 @@ fn unnamed(files: &Files<'_>, packages: &BTreeSet<String>, scope: &Scope) -> BTr
         let bytes = git::read_project_file(files.root, file)?;
         String::from_utf8(bytes).ok()
     };
+    // A file that gathers test files groups tests that each run by their own file.
     let has_tests = |file: &str| {
         let source = read(file).unwrap_or_default();
+        let uris = graph::dart_uris(&source).unwrap_or_default();
+        let gathers = uris.iter().any(|uri| uri.ends_with("_test.dart"));
         !crate::tool_output::is_generated(file, &source)
-            && graph::dart_uris(&source)
-                .is_some_and(|uris| uris.iter().any(|uri| STARTERS.contains(&uri.as_str())))
+            && uris.iter().any(|uri| STARTERS.contains(&uri.as_str()))
             && source
                 .lines()
                 .any(|line| MAINS.iter().any(|form| line.starts_with(form)))
             && source
                 .lines()
-                .any(|line| CALLS.iter().any(|form| line.trim_start().starts_with(form)))
+                .map(str::trim_start)
+                .filter(|line| !gathers || !line.starts_with("group("))
+                .any(|line| CALLS.iter().any(|form| line.starts_with(form)))
     };
     let changed = files.changes.iter().filter(|change| !change.deleted);
     let mut found: BTreeSet<String> = changed
