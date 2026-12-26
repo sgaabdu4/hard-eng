@@ -874,6 +874,77 @@ fn a_removed_case_runs_with_its_data_file_of_the_base_but_not_with_old_settings(
     Ok(())
 }
 
+/// It passes only in the whole file, and the case beside it fails when `bunfig.toml` changes.
+#[test]
+fn a_removed_case_that_runs_no_code_of_the_project_can_go_also_when_it_needs_its_whole_file() -> Fine
+{
+    if ran_apart()? {
+        return Ok(());
+    }
+    let head = [HEAD, "import { readFileSync } from \"node:fs\";\n"].concat();
+    let whole = "expect(readFileSync(import.meta.path, \"utf8\")).toContain(\"older settings\".slice(0) + \" stand\");";
+    let settings = "test(\"older settings stand\", () => expect(readFileSync(\"bunfig.toml\", \"utf8\")).not.toContain(\"new\"));\n";
+    let set_up = "[test]\npreload = \"./tests/set.ts\"\n";
+    for (name, code, is_judged) in [
+        ("removed-no-code", "", true),
+        ("removed-code", "price(10); ", false),
+    ] {
+        let import = if code.is_empty() { "" } else { USE };
+        let own = format!("test(\"own text\", () => {{ {code}{whole} }});\n");
+        let project = Project::new(
+            name,
+            &[
+                ("src/price.ts", PRICE),
+                ("src/price.test.ts", &file(&[BULK, EDGE])),
+                ("bunfig.toml", set_up),
+                ("tests/set.ts", "const ready = () => true;\nready();\n"),
+                (
+                    "src/flow.test.ts",
+                    &[&head, import, &own, settings].concat(),
+                ),
+            ],
+        )?;
+        project.write("bunfig.toml", &format!("# new\n{set_up}"))?;
+        project.remove("src/flow.test.ts")?;
+        if is_judged {
+            assert_eq!(judged(&project)?, []);
+        } else {
+            let outcome = judge(&project.root, &project.base, &bun()?)?;
+            assert!(matches!(outcome, Outcome::Invalid(_)), "{outcome:?}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removed_case_of_a_file_that_is_also_a_preload_file_is_still_judged() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let preload = "[test]\npreload = [\"./src/price.ts\"]\n";
+    let page = "<script type=\"module\" src=\"/src/price.ts\"></script>\n";
+    for (name, base) in [
+        ("removed-preload-added", ""),
+        ("removed-preload-html", preload),
+    ] {
+        let project = Project::new(
+            name,
+            &[
+                ("src/price.ts", PRICE),
+                ("src/price.test.ts", &file(&[BULK, EDGE])),
+                ("bunfig.toml", base),
+                ("index.html", page),
+            ],
+        )?;
+        project.write("bunfig.toml", preload)?;
+        project.write("src/price.test.ts", &file(&[BULK]))?;
+        let found = judged(&project)?;
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+        assert_eq!(found[0].0, "src/price.test.ts");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_removed_case_of_generated_code_or_of_a_tool_setting_is_not_judged() -> Fine {
     if ran_apart()? {

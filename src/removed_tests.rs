@@ -192,6 +192,8 @@ struct Judge<'a> {
     head: Edges,
     support: Paths,
     beside: Over,
+    /// The files that `preload` loads before each test, and that no code of the project uses.
+    set_up: Paths,
     findings: BTreeMap<(String, u32), String>,
     clean: BTreeMap<Paths, Clean>,
     /// The sets of tests that ran with a fault.
@@ -261,13 +263,25 @@ impl<'a> Judge<'a> {
         };
         let code = changed.filter(|file| !support.contains(*file));
         let arrived = gone::arrived(bench.files(), code, &before, &|file| bench.text(file));
+        let head = bench.edges();
+        let folders = loaded.head_packages.iter().map(String::as_str);
+        let set_up: Paths = folders
+            .chain([""])
+            .filter_map(|folder| crate::key::preloads(&loaded.root, folder).ok())
+            .flatten()
+            .filter(|file| {
+                let mut users = head.imports.iter().filter(|(_, to)| to == file);
+                users.all(|(from, _)| is_test_file(from))
+            })
+            .collect();
         Ok(Judge {
             loaded,
             bench,
-            head: bench.edges(),
+            head,
             base,
             support,
             beside,
+            set_up,
             findings: BTreeMap::new(),
             clean: BTreeMap::new(),
             faulted: BTreeSet::new(),
@@ -385,7 +399,8 @@ impl<'a> Judge<'a> {
                     });
                 }
             }
-            if !kept.is_empty() {
+            // With no line of the project, no fault can be planted for them.
+            if !kept.is_empty() && self.runs_code(file, &tested.lines) {
                 passing.push(Wanted {
                     cases: kept,
                     ..wanted
@@ -504,6 +519,15 @@ impl<'a> Judge<'a> {
         let unread = !used.is_disjoint(&self.base.unknown);
         let is_deleted = |change: &git::Change| change.deleted && is_code(&change.path);
         Ok(gone || unread && self.loaded.changes.iter().any(is_deleted))
+    }
+
+    /// A file of `preload` runs before each test. It counts only for a test that imports it.
+    fn runs_code(&self, file: &str, lines: &Lines) -> bool {
+        let used = self.base.sources(Paths::from([file.to_owned()]));
+        let is_open = !used.is_disjoint(&self.base.unknown);
+        let ran = self.production(lines);
+        ran.keys()
+            .any(|ran| is_open || used.contains(ran) || !self.set_up.contains(ran))
     }
 
     fn production(&self, lines: &Lines) -> Lines {
