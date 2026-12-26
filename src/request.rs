@@ -15,10 +15,8 @@ const USAGE: &str = "usage: hard-eng request write --base <branch> [--root <dir>
 const VISIBLE: usize = 6000;
 const LINE: usize = 600;
 const BULLETS: usize = 5;
-const TEXT: Limits = Limits {
-    words: 20,
-    sentences: 4,
-};
+const WORDS: usize = 20;
+const SENTENCES: usize = 4;
 const FILL: &str = "FILL IN:";
 
 const CLOSING: &str = r"(?i)\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b\s*:?\s*(?:https?://\S+?/(?:issues|pull|merge_requests)/\d+|(?:[\w.-]+/[\w.-]+)?#\d+|GH-\d+)";
@@ -75,12 +73,6 @@ fn found<'t>(pattern: &'static str, text: &'t str) -> Vec<(usize, &'t str)> {
 
 fn is(pattern: &'static str, text: &str) -> bool {
     !found(pattern, text).is_empty()
-}
-
-#[derive(Clone, Copy)]
-pub struct Limits {
-    pub words: usize,
-    pub sentences: usize,
 }
 
 /// `line` counts from 1.
@@ -347,11 +339,7 @@ impl Scan {
 
 /// The sentences and paragraphs of a Markdown text that are longer than the limits. Code, quotes,
 /// tables, lists, headings, links, `<details>` and Mermaid are not measured.
-pub fn measure(markdown: &str, limits: Limits) -> Vec<Fault> {
-    measured(&Scan::read(markdown).paragraphs, limits)
-}
-
-fn measured(paragraphs: &[Lined], limits: Limits) -> Vec<Fault> {
+fn measured(paragraphs: &[Lined]) -> Vec<Fault> {
     let mut faults = Vec::new();
     for paragraph in paragraphs {
         let mut parts = vec![(0, String::new())];
@@ -380,26 +368,24 @@ fn measured(paragraphs: &[Lined], limits: Limits) -> Vec<Fault> {
                 let start = at + sentence.len() - sentence.trim_start().len();
                 at += sentence.len();
                 count += usize::from(!words.is_empty());
-                if words.len() > limits.words {
+                if words.len() > WORDS {
                     let first: Vec<&str> = words.iter().take(6).copied().collect();
                     faults.push(Fault {
                         line: paragraph.line(start),
                         text: format!(
-                            "a sentence has {} words, and {} words is the most: \"{}…\". Next step: make two sentences or a list of it.",
+                            "a sentence has {} words, and {WORDS} words is the most: \"{}…\". Next step: make two sentences or a list of it.",
                             words.len(),
-                            limits.words,
                             first.join(" ")
                         ),
                     });
                 }
             }
         }
-        if count > limits.sentences {
+        if count > SENTENCES {
             faults.push(Fault {
                 line: paragraph.line(0),
                 text: format!(
-                    "a paragraph has {count} sentences, and {} sentences is the most. Next step: split it, or make a list of it.",
-                    limits.sentences
+                    "a paragraph has {count} sentences, and {SENTENCES} sentences is the most. Next step: split it, or make a list of it."
                 ),
             });
         }
@@ -453,7 +439,7 @@ pub(crate) fn faults(
 ) -> Vec<Fault> {
     let body = body.strip_prefix('\u{feff}').unwrap_or(body);
     let scan = Scan::read(body);
-    let mut faults = measured(&scan.paragraphs, TEXT);
+    let mut faults = measured(&scan.paragraphs);
     let mut fault = |line, text: String| faults.push(Fault { line, text });
     let opening = &scan.opening;
     if !(opening.is_heading
@@ -734,8 +720,7 @@ fn bullet(text: &str) -> String {
 /// The outcome and the undo of each criteria file that the branch adds or edits.
 fn criteria_texts(root: &Path, from: &str) -> Result<(Vec<String>, Vec<String>), String> {
     let told = |error: git::GitError| error.0;
-    let facts = Facts::new(BTreeSet::new(), BTreeSet::new(), BTreeSet::new())
-        .map_err(|_| "no facts".to_owned())?;
+    let facts = Facts::default();
     let (mut outcomes, mut undos) = (Vec::new(), Vec::new());
     let head = git::resolve(root, "HEAD").map_err(told)?;
     let changed =

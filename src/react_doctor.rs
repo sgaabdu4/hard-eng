@@ -3,6 +3,7 @@
 use crate::fallow::{Mark, Marked, add};
 use crate::git::{self, Change};
 use crate::graph;
+use crate::graph::DEPENDENCY_SECTIONS;
 use crate::work::{CheckError, TempFolder, has_dot_folder, has_modules_folder, io};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,12 +19,6 @@ pub(crate) const TOOL: &str = "react-doctor";
 const SCORES: &str = "socket";
 const LAUNCHER: &str = include_str!("react_doctor.mjs");
 const MANIFEST: &str = "package.json";
-const TABLES: [&str; 4] = [
-    "dependencies",
-    "devDependencies",
-    "peerDependencies",
-    "optionalDependencies",
-];
 /// The settings files, in the order in which React Doctor takes the first one.
 const SETTINGS: [&str; 3] = [
     "doctor.config.json",
@@ -99,7 +94,7 @@ fn names_react(root: &Path, package: &str) -> bool {
     let manifest: Option<serde_json::Value> =
         manifest.and_then(|bytes| serde_json::from_slice(&bytes).ok());
     manifest.is_some_and(|manifest| {
-        TABLES
+        DEPENDENCY_SECTIONS
             .iter()
             .any(|table| manifest[*table].get("react").is_some())
     })

@@ -141,7 +141,7 @@ fn each_round<'r>(reading: &'r Reading, call: &Call) -> (Vec<(f64, Call)>, Vec<&
 }
 
 /// The text that a shell or `eval` runs.
-fn started(call: &Call) -> Vec<String> {
+pub(super) fn started(call: &Call) -> Vec<String> {
     let Some((first, words)) = call.words.split_first() else {
         return Vec::new();
     };

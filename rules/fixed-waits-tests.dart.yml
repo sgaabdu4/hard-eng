@@ -110,12 +110,6 @@ bad:
       }
     path: integration_test/a.dart
     lines: [2]
-  - source: |-
-      Future<void> f() async {
-        await tester.pump(const Duration(milliseconds: 1));
-      }
-    path: integration_test/a.dart
-    lines: [2]
 good:
   - source: |-
       Future<void> f() async {
@@ -160,19 +154,9 @@ near:
       }
     path: integration_test/a.dart
   - source: |-
-      Future<void> f() async {
-        await Future.delayed(Duration(milliseconds: 0));
-      }
-    path: integration_test/a.dart
-  - source: |-
       import 'package:flutter_test/flutter_test.dart';
       Future<void> f() async { await tester.pump(Duration(seconds: 1)); }
     path: test/view_test.dart
-  - source: |-
-      Future<void> f() async {
-        while (!ready) { await tester.pump(Duration(seconds: 1)); }
-      }
-    path: integration_test/a.dart
   - source: |-
       Future<void> f() async {
         for (var i=0;i<5;i++) { if (ready()) break; await tester.pump(Duration(seconds: 1)); }
@@ -181,10 +165,5 @@ near:
   - source: |-
       Future<void> f() async {
         await tester.pump(const Duration(milliseconds: 0));
-      }
-    path: integration_test/a.dart
-  - source: |-
-      Future<void> f() async {
-        await Future.delayed(const Duration(seconds: 0));
       }
     path: integration_test/a.dart

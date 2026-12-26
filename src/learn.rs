@@ -1,5 +1,6 @@
 //! A failure that comes again: the causes that a report names, when one counts, and what is asked. No input or output.
 
+use crate::covered::walked;
 use crate::jobs;
 use crate::tools::sha256_hex;
 use crate::unjudged;
@@ -90,24 +91,10 @@ impl Report<'_> {
             (path == file || !file.starts_with("file://")).then_some(path)
         };
         inside
-            .and_then(resolved)
+            .and_then(|path| walked("", path))
+            .filter(|path| !path.is_empty())
             .unwrap_or_else(|| path.rsplit('/').next().unwrap_or_default().to_owned())
     }
-}
-
-/// The path without `.` and `..`, when it stays in the folder that it starts in.
-fn resolved(path: &str) -> Option<String> {
-    let mut parts = Vec::new();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 /// A line that jobs write about their own run, such as one that they did not run.
@@ -425,16 +412,9 @@ impl Record {
 
     /// False when the same fault is stored.
     pub(crate) fn escape(&mut self, fault: Escaped) -> bool {
-        let parts = |one: &Escaped| {
-            let project = one.project.clone();
-            (
-                project,
-                one.rule.clone(),
-                one.file.clone(),
-                one.job.clone(),
-                one.now_by.clone(),
-            )
-        };
+        fn parts(one: &Escaped) -> [&String; 5] {
+            [&one.project, &one.rule, &one.file, &one.job, &one.now_by]
+        }
         let is_new = !self.escaped.iter().any(|one| parts(one) == parts(&fault));
         if is_new {
             self.escaped.push(fault);

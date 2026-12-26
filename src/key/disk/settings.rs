@@ -9,46 +9,9 @@ use std::path::Path;
 
 pub(crate) type Verdicts = BTreeMap<String, Option<Unnamed>>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Installed,
-    Jsconfig,
-    OtherSettings,
-    OtherManifest,
-    Main,
-}
-
-const TESTS_RUN_AGAIN: [(Kind, &str); 4] = [
-    (Kind::Installed, "the compiler opens no installed settings"),
-    (Kind::Jsconfig, "the type job starts at tsconfig.json"),
-    (
-        Kind::OtherSettings,
-        "the type job starts at the root of a picked package",
-    ),
-    (
-        Kind::OtherManifest,
-        "the type job uses it as the compiler reads it, and the key holds it",
-    ),
-];
-
 pub(crate) struct Packages<'a> {
     pub picked: &'a BTreeSet<String>,
     pub closure: &'a BTreeSet<String>,
-}
-
-fn kind(file: Option<&str>, path: &str, packages: &Packages<'_>) -> Kind {
-    let (dir, name) = file.map_or((None, path.rsplit('/').next().unwrap_or(path)), |file| {
-        let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
-        (Some(dir), name)
-    });
-    let is_in = |found: &BTreeSet<String>| dir.is_some_and(|dir| found.contains(dir));
-    match name {
-        _ if has_modules_folder(path) => Kind::Installed,
-        "jsconfig.json" => Kind::Jsconfig,
-        "tsconfig.json" if !is_in(packages.picked) => Kind::OtherSettings,
-        "package.json" if dir != Some("") && !is_in(packages.closure) => Kind::OtherManifest,
-        _ => Kind::Main,
-    }
 }
 
 fn in_project<'a>(prefix: &str, path: &'a str) -> Option<&'a str> {
@@ -59,8 +22,23 @@ fn in_project<'a>(prefix: &str, path: &'a str) -> Option<&'a str> {
 }
 
 pub(crate) fn refuses_all(prefix: &str, path: &str, packages: &Packages<'_>) -> bool {
-    let kind = kind(in_project(prefix, path), path, packages);
-    !TESTS_RUN_AGAIN.iter().any(|(only, _)| *only == kind)
+    let file = in_project(prefix, path);
+    let (dir, name) = file.map_or((None, path.rsplit('/').next().unwrap_or(path)), |file| {
+        let (dir, name) = file.rsplit_once('/').unwrap_or(("", file));
+        (Some(dir), name)
+    });
+    let is_in = |found: &BTreeSet<String>| dir.is_some_and(|dir| found.contains(dir));
+    match name {
+        // The tests run again: the compiler opens no installed settings.
+        _ if has_modules_folder(path) => false,
+        // The type job starts at tsconfig.json.
+        "jsconfig.json" => false,
+        // The type job starts at the root of a picked package.
+        "tsconfig.json" if !is_in(packages.picked) => false,
+        // The type job uses it as the compiler reads it, and the key holds it.
+        "package.json" if dir != Some("") && !is_in(packages.closure) => false,
+        _ => true,
+    }
 }
 
 struct Files<'a> {

@@ -6,6 +6,7 @@ use crate::limits::{self, Meter};
 use crate::plain;
 use crate::prepared::Prepared;
 use crate::record::decimal;
+use crate::stack::local_client;
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder, Tool, io};
 use std::collections::BTreeMap;
@@ -168,14 +169,9 @@ pub(crate) fn parse(
         ));
     }
     let start = script("--start", one.get("--start").ok_or("--start is required")?)?;
-    let build = one
-        .get("--build")
-        .map(|text| script("--build", text))
-        .transpose()?;
-    let base_build = one
-        .get("--base-build")
-        .map(|text| script("--base-build", text))
-        .transpose()?;
+    let optional = |flag: &str| one.get(flag).map(|text| script(flag, text)).transpose();
+    let build = optional("--build")?;
+    let base_build = optional("--base-build")?;
     if [&build, &base_build]
         .into_iter()
         .flatten()
@@ -184,10 +180,7 @@ pub(crate) fn parse(
     {
         return Err(format!("--build may not hold {PORT}"));
     }
-    let base_start = one
-        .get("--base-start")
-        .map(|text| script("--base-start", text))
-        .transpose()?;
+    let base_start = optional("--base-start")?;
     if base_build.is_some() && base_start.is_none() {
         return Err("--base-build needs --base-start".into());
     }
@@ -389,30 +382,23 @@ impl Config {
                 if self.app.is_empty() { "." } else { &self.app },
             )?
             .is_empty();
-        if is_new {
+        let (dir, fixed) = if is_new {
             println!(
                 "screen: the base commit {commit} does not have this app, so each fault of it counts as new"
             );
             let file = folder.path().join(NO_PAGE_FILE);
             fs::write(file, NO_PAGE).map_err(io)?;
-            return Ok(Ground {
-                side,
-                commit,
-                dir: prepared.root().to_owned(),
-                prepared,
-                folder,
-                served,
-                fixed: true,
-                is_new,
-            });
-        }
-        let fixed = has_fixed_packages(prepared.root());
-        let dir = plain_folder(prepared.root(), &self.app, false).map_err(|_| {
-            CheckError(format!(
-                "the {side} commit {commit} has no folder {} of its own. Next step: give --app a folder that both commits hold.",
-                self.app
-            ))
-        })?;
+            (prepared.root().to_owned(), true)
+        } else {
+            let fixed = has_fixed_packages(prepared.root());
+            let dir = plain_folder(prepared.root(), &self.app, false).map_err(|_| {
+                CheckError(format!(
+                    "the {side} commit {commit} has no folder {} of its own. Next step: give --app a folder that both commits hold.",
+                    self.app
+                ))
+            })?;
+            (dir, fixed)
+        };
         Ok(Ground {
             side,
             commit,
@@ -728,13 +714,7 @@ fn stopped(error: std::io::Error) -> CheckError {
 }
 
 fn answer(address: &str, time: Duration) -> Result<u16, ureq::Error> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .timeout_global(Some(time.max(STEP)))
-        .build()
-        .into();
+    let agent = local_client(time.max(STEP));
     Ok(agent.get(format!("{address}/")).call()?.status().as_u16())
 }
 
@@ -864,8 +844,7 @@ fn has_fixed_packages(root: &Path) -> bool {
     if git::is_project_file(root, "bun.lock") || !root.join("package.json").exists() {
         return true;
     }
-    git::read_project_file(root, "package.json")
-        .and_then(|bytes| String::from_utf8(bytes).ok())
+    git::project_text(root, "package.json")
         .and_then(|text| plain::object(&text).ok())
         .is_some_and(|manifest| {
             !PACKAGE_LISTS

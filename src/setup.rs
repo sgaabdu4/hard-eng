@@ -50,7 +50,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         let held = changes.get(&file).map_or(&old, |change| &change.new);
         let new = std::str::from_utf8(held)
             .map_err(|_| "it is no UTF-8 text".to_owned())
-            .and_then(|text| with_settings(text, &keys))
+            .and_then(|text| in_object(text, |object| set_flags(object, &keys)))
             .map_err(|why| CheckError(format!("{file} cannot be changed: {why}")))?
             .into_bytes();
         let keys: Vec<String> = keys
@@ -103,7 +103,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         put(&root, &changes)?;
         lines.push(format!(
             "hard-eng setup: {} in one commit.",
-            counted(changes.len(), "file")
+            some(changes.len(), "file")
         ));
     }
     // With no change the types are as the first run of the job found them.
@@ -141,10 +141,6 @@ fn only_line_ends(
     Ok(found)
 }
 
-fn counted(count: usize, one: &str) -> String {
-    some(u64::try_from(count).unwrap_or(u64::MAX), one)
-}
-
 /// Whether the hooks of the project kept the format, and whether no finding of the types is left.
 fn judged(
     options: &Options,
@@ -171,7 +167,7 @@ fn judged(
     if !untidy.is_empty() {
         lines.push(format!(
             "a hook of the project gave {} another format: {}. check wants the format of hard-eng format, so change the hook first.",
-            counted(untidy.len(), "file"),
+            some(untidy.len(), "file"),
             untidy.join(", ")
         ));
     }
@@ -182,7 +178,7 @@ fn judged(
     if !left.is_empty() {
         lines.push(format!(
             "{} of js-types {} left. Each one stops the request that brings new type settings, so repair them first:",
-            counted(left.len(), "finding"),
+            some(left.len(), "finding"),
             if left.len() == 1 { "is" } else { "are" }
         ));
         let named = left.iter().take(NAMED);
@@ -346,11 +342,6 @@ fn wanted(found: &Places) -> BTreeMap<String, Vec<(&'static str, bool)>> {
     wanted
 }
 
-/// The own value of a file wins over each file that it extends, so only this file changes.
-fn with_settings(text: &str, keys: &[(&'static str, bool)]) -> Result<String, String> {
-    in_object(text, |object| set_flags(object, keys))
-}
-
 /// Changes a JSON file in place, so that its comments and layout stay.
 pub(crate) fn in_object(
     text: &str,
@@ -367,6 +358,7 @@ pub(crate) fn in_object(
     Ok(format!("{mark}{root}"))
 }
 
+/// The own value of a file wins over each file that it extends, so only this file changes.
 fn set_flags(object: &CstObject, keys: &[(&'static str, bool)]) -> Result<(), String> {
     let compiler = object
         .object_value_or_create("compilerOptions")

@@ -1,6 +1,7 @@
 //! The code of a test without what a formatter writes in another way: spaces, the last comma of a list, the kind of the
 //! quotes, the end of a statement, brackets around one parameter or an element. Two tests of one form do the same.
 
+use crate::screen_owed::format::shown;
 use tree_sitter::Node;
 
 const END: &str = "\u{1}";
@@ -52,14 +53,7 @@ fn steps<'tree>(source: &str, node: Node<'tree>) -> Vec<Step<'tree>> {
             let inner = text.trim_matches('`');
             return vec![Step::Write(format!("\"{inner}\""))];
         }
-        "jsx_text" => {
-            let shown = shown(text);
-            return if shown.is_empty() {
-                Vec::new()
-            } else {
-                vec![Step::Write(shown)]
-            };
-        }
+        "jsx_text" => return shown(text).map(Step::Write).into_iter().collect(),
         "parenthesized_expression" => {
             if let [_, inner, _] = parts.as_slice()
                 && has_free_brackets(node, inner.kind())
@@ -156,27 +150,6 @@ fn quoted(node: Node<'_>, text: &str) -> String {
     }
     plain.push('"');
     plain
-}
-
-/// The text of an element as a page shows it: a line break with the spaces around it is one space, and none at the ends.
-fn shown(text: &str) -> String {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let last = lines.len() - 1;
-    let blank = [' ', '\t', '\r'];
-    let lines = lines.iter().enumerate().map(|(at, line)| {
-        let line = if at > 0 {
-            line.trim_start_matches(blank)
-        } else {
-            line
-        };
-        if at < last {
-            line.trim_end_matches(blank)
-        } else {
-            line
-        }
-    });
-    let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
-    lines.join(" ")
 }
 
 #[cfg(test)]

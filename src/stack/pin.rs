@@ -1,5 +1,6 @@
 //! The version of a backend CLI that the project itself pins.
-use super::find::{joined, upward};
+use super::find::upward;
+use crate::graph::join;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -86,7 +87,7 @@ fn json(root: &Path, path: &str) -> Result<Option<serde_json::Value>, String> {
 fn mise(root: &Path, folder: &str, wanted: &Wanted) -> Result<Option<(String, String)>, String> {
     for at in upward(folder) {
         for name in MISE_FILES {
-            let path = joined(at, name);
+            let path = join(at, name);
             let Some(text) = text(root, &path) else {
                 continue;
             };
@@ -132,7 +133,7 @@ fn exact(spec: &str) -> Option<&str> {
 fn locked(root: &Path, folder: &str, spec: &str, package: &str) -> Result<Option<String>, String> {
     for at in upward(folder) {
         for name in LOCKS {
-            let path = joined(at, name);
+            let path = join(at, name);
             if !root.join(&path).is_file() {
                 continue;
             }
@@ -163,7 +164,7 @@ fn package(
     wanted: &Wanted,
 ) -> Result<Option<(String, Option<String>)>, String> {
     for at in upward(folder) {
-        let Some(manifest) = json(root, &joined(at, "package.json"))? else {
+        let Some(manifest) = json(root, &join(at, "package.json"))? else {
             continue;
         };
         let spec = ["devDependencies", "dependencies", "optionalDependencies"]
@@ -189,7 +190,7 @@ fn installed(
         package, program, ..
     } = wanted;
     for at in upward(folder) {
-        let manifest = joined(at, &format!("node_modules/{package}/package.json"));
+        let manifest = join(at, &format!("node_modules/{package}/package.json"));
         let Some(manifest) = json(root, &manifest)? else {
             continue;
         };
@@ -201,7 +202,7 @@ fn installed(
                 "the installed {package} is {held}, and the project pins {version}. Next step: install the packages again, for example with bun install."
             ));
         }
-        let path = root.join(joined(at, &format!("node_modules/.bin/{program}")));
+        let path = root.join(join(at, &format!("node_modules/.bin/{program}")));
         if path.is_file() {
             return Ok(Cli::Installed(path));
         }

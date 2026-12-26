@@ -164,11 +164,7 @@ impl Change {
         let again = format!(
             "hard-eng look --base {}{}",
             shell_word(Path::new(&args.base)),
-            if args.root == Path::new(".") {
-                String::new()
-            } else {
-                format!(" --root {}", shell_word(&args.root))
-            }
+            git::root_flag(&args.root)
         );
         let named = args
             .approved
@@ -227,7 +223,7 @@ impl Change {
             let out = crate::booking::Hashing::output(command).map_err(io)?;
             let list = folder.path().join(LIST);
             if !out.status.success() {
-                eprint!("{}", crate::check::escaped_output(&out.stderr));
+                eprint!("{}", crate::git::escaped(&out.stderr));
                 return Err(fault(format!(
                     "the screens of {app} are not ready for a look. Next step: repair what stands above, commit it, and then run {} again. {}",
                     self.again,

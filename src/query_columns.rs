@@ -1,6 +1,7 @@
 //! Queries of the Appwrite kits against the tables of the project's own config, and those of the Supabase client against the generated types. The service refuses a query that names a column it does not hold.
 mod supabase;
 
+use crate::design_parts;
 use crate::foreign;
 use crate::git::{self, Change};
 use crate::plain;
@@ -9,7 +10,7 @@ use crate::work::{CheckError, has_modules_folder};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 pub(crate) const UNKNOWN: &str = "query-unknown-column";
 pub(crate) const LONG: &str = "query-too-long";
@@ -252,15 +253,8 @@ fn line(node: &Node<'_>) -> u32 {
 }
 
 fn names<'t>(root: Node<'t>) -> Vec<Node<'t>> {
-    let mut found = Vec::new();
-    let mut waiting = vec![root];
-    while let Some(node) = waiting.pop() {
-        if node.child_count() == 0 && node.kind().ends_with("identifier") {
-            found.push(node);
-        }
-        waiting.extend(node.children(&mut node.walk()));
-    }
-    found.sort_by_key(Node::start_byte);
+    let mut found = design_parts::nodes(root);
+    found.retain(|node| node.child_count() == 0 && node.kind().ends_with("identifier"));
     found
 }
 
@@ -288,11 +282,8 @@ fn without_comments(root: Node<'_>, text: &str) -> String {
 /// A file that its grammar reads only in part is read too: a comment and a text still hold no name.
 fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
     let mut found = Vec::new();
-    let mut parser = Parser::new();
-    if !text.contains(CLASS) || parser.set_language(&grammar(file)).is_err() {
-        return found;
-    }
-    let Some(tree) = parser.parse(text, None) else {
+    let parse = || design_parts::parse(text, &grammar(file));
+    let Some(tree) = text.contains(CLASS).then(parse).flatten() else {
         return found;
     };
     let clean = without_comments(tree.root_node(), text);
@@ -454,7 +445,7 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
     let mut all = Weighed::default();
     let mut texts = Texts::new();
     for change in changes.iter().filter(|change| is_read(&change.path)) {
-        texts.extend(present(root, &change.path).map(|text| (change.path.clone(), text)));
+        texts.extend(git::project_text(root, &change.path).map(|text| (change.path.clone(), text)));
     }
     for backend in [Backend::Appwrite, Backend::Supabase] {
         let one = weigh_one(backend, root, (base, changes), &texts)
@@ -463,10 +454,6 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
         all.old += one.old;
     }
     Ok(all)
-}
-
-fn present(root: &Path, path: &str) -> Option<String> {
-    String::from_utf8(git::read_project_file(root, path)?).ok()
 }
 
 /// `now` holds the changed files.
@@ -489,13 +476,13 @@ fn weigh_one(
     }
     let mut schemas = Texts::new();
     for path in backend.schemas(root)? {
-        let text = present(root, &path).filter(|text| backend.is_schema(&path, text));
+        let text = git::project_text(root, &path).filter(|text| backend.is_schema(&path, text));
         schemas.extend(text.map(|text| (path, text)));
     }
     if has_schema {
         for path in git::tree_paths(root, ".")? {
             if !changed.contains(path.as_str()) && is_source(root, &path) {
-                let text = present(root, &path).filter(|text| asks(&path, text));
+                let text = git::project_text(root, &path).filter(|text| asks(&path, text));
                 sources.extend(text.map(|text| (path, text)));
             }
         }

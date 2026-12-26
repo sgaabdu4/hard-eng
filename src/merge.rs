@@ -9,7 +9,6 @@ use crate::host_write::{MergePull, Put, WriteHost};
 use crate::settled_review::Settled;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::path::Path;
 use std::process::ExitCode;
 
 const NOTHING: &str = "Nothing was merged.";
@@ -115,11 +114,7 @@ fn still_to_come(config: &decide::Config, branch: &str) -> String {
     let decide::Config {
         repo, pull, root, ..
     } = config;
-    let root = if root == Path::new(".") {
-        String::new()
-    } else {
-        format!(" --root {}", git::shell_word(root))
-    };
+    let root = git::root_flag(root);
     format!(
         "The run of the base branch {} on it is still to come: `hard-eng delivered --repo {repo} --pr {pull}{root}`",
         branch.escape_default()

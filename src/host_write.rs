@@ -1,11 +1,9 @@
 use crate::forms::is_object_id;
-use crate::host::{HostError, PAGE, READ_AGAIN};
+use crate::host::{self, HostError, PAGE, READ_AGAIN};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use std::time::Duration;
 
 const MAX_BODY: u64 = 16 * 1024 * 1024;
-const CALL_TIME: Duration = Duration::from_secs(120);
 
 pub struct WriteHost {
     api: String,
@@ -101,16 +99,7 @@ enum Unread {
 
 impl WriteHost {
     pub fn new(api: String, loopback: bool, token: String) -> WriteHost {
-        let mut config = ureq::Agent::config_builder()
-            .https_only(!loopback)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(CALL_TIME))
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
-        if loopback {
-            config = config.proxy(None);
-        }
-        let agent = config.build().into();
+        let agent = host::client(loopback).build().into();
         WriteHost { api, token, agent }
     }
 

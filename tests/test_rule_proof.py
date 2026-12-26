@@ -3,6 +3,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 import rule_proof as proof
 
 from rule_proof import check_snapshot, compare, snapshot, digest, site_digest, site_key
+from rule_tables import data
 
 
 class Proof(unittest.TestCase):
@@ -19,6 +21,10 @@ class Proof(unittest.TestCase):
         self.reference = [[*self.engine[0][:5], []]]
         self.item = [*self.engine[0][:6], False, []]
         self.row = [*site_key(self.item), '1', site_digest([self.item]), 'any words at all', 'proposed', '-']
+
+    def test_a_table_of_a_hook_is_written_as_plain_data(self) -> None:
+        table = {"one": (re.compile("a"), {"c", "b"})}
+        self.assertEqual(data(table), {"one": [{"pattern": "a", "flags": 32}, ["b", "c"]]})
 
     def test_unruled_and_stale_differences_stop_the_sweep(self):
         self.assertEqual(compare([self.item], [self.row], digest([])), [None])

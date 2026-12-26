@@ -324,7 +324,7 @@ fn a_work_folder_of_an_agent_in_the_project_stops_no_push_and_no_command() -> Fi
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
 /// The last one added reads who made the pushed commits.
 #[cfg(target_os = "linux")]
-const MOST: (usize, u64) = (67, 30);
+const MOST: (usize, u64) = (65, 30);
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -1895,7 +1895,7 @@ fn a_line_that_other_commands_run_before_is_not_taken_for_a_hook() -> Fine {
     );
     assert_eq!(project.read(".git/hooks/pre-push")?, late);
 
-    let older = format!("#!/bin/sh\ncat > refs\ncommand -v hard-eng >/dev/null || exit 1 {MARK}\n");
+    let older = format!("#!/bin/sh\ncat > refs\nhard_eng=older {MARK}\n");
     project.hook(".git/hooks/pre-push", &older)?;
     has(&project.install()?, false, &["below other commands"]);
     assert_eq!(project.read(".git/hooks/pre-push")?, older);
@@ -1905,7 +1905,7 @@ fn a_line_that_other_commands_run_before_is_not_taken_for_a_hook() -> Fine {
 #[test]
 fn an_older_line_of_hard_eng_is_replaced_and_the_rest_stays() -> Fine {
     let project = plain("push-install-older")?;
-    let older = format!("#!/bin/sh\ncommand -v hard-eng >/dev/null || exit 1 {MARK}\necho mine\n");
+    let older = format!("#!/bin/sh\nhard_eng=older {MARK}\necho mine\n");
     project.hook(".git/hooks/pre-push", &older)?;
     has(&project.install()?, true, &[".git/hooks/pre-push"]);
     let written = project.read(".git/hooks/pre-push")?;

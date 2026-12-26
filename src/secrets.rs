@@ -272,21 +272,13 @@ pub fn read(report: &str, exit: Option<i32>, files: &[File], copies: &Path) -> O
 const FOUND: &str = "looks like a secret. Remove it, read it from the environment, and replace the key if it left this machine";
 
 fn outcome(places: Places) -> Outcome {
-    if places.is_empty() {
-        return Outcome::Pass;
-    }
-    Outcome::Findings {
-        count: places.len(),
-        locations: places
-            .into_iter()
-            .map(|(file, line, rule)| Location {
-                file,
-                line,
-                rule: Some(rule),
-                message: Some(FOUND.to_owned()),
-            })
-            .collect(),
-    }
+    let locations = places.into_iter().map(|(file, line, rule)| Location {
+        file,
+        line,
+        rule: Some(rule),
+        message: Some(FOUND.to_owned()),
+    });
+    Outcome::of(locations.collect())
 }
 
 fn judged(
@@ -724,11 +716,6 @@ fn is_snapshot(path: &str) -> bool {
     path.ends_with(".snap") || path.ends_with(".ambr") || path.contains("__snapshots__/")
 }
 
-/// The caller puts it in the key of a stored result, beside the version of the scanner.
-pub fn rules_hash() -> String {
-    sha256_hex(RULES.as_bytes())
-}
-
 /// Enough for the first run on a machine, which compiles the rules.
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
@@ -954,6 +941,15 @@ fn copy_changes(
         }
         let members = members.into_iter().map(|member| member.content);
         let named = !packed && !has_packed_name(path);
+        let part = |added: Option<BTreeSet<u32>>, sent: Arc<str>| File {
+            path: path.to_owned(),
+            size: 0,
+            named: false,
+            added,
+            commit: commit.map(str::to_owned),
+            is_name: false,
+            sent,
+        };
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| unread(why.to_owned()))?;
             here.extend(address_passwords(path, &text, lines.as_ref(), &sent));
@@ -961,80 +957,57 @@ fn copy_changes(
             if commit.is_none() {
                 here.extend(private_texts(path, &text, lines.as_ref()));
             }
-            let copy = read_as_is(&text);
             let file = File {
-                path: path.to_owned(),
-                size: copy.len() as u64,
                 named,
-                added: lines.clone(),
-                commit: commit.map(str::to_owned),
-                is_name: false,
-                sent: sent.clone(),
+                ..part(lines.clone(), sent.clone())
             };
             let name = file.copy_name();
             if named {
                 write(folder, &format!("p/{name}"), &text)?;
             }
-            let number = files.len();
-            write(folder, &format!("n/{number}"), &copy)?;
-            if let Some(old) = lines.as_ref().and_then(|lines| without(&text, lines)) {
-                write(folder, &format!("m/{number}"), &read_as_is(&old))?;
+            let old = lines.as_ref().and_then(|lines| without(&text, lines));
+            if let Some(old) = &old {
+                write(folder, &format!("m/{}", files.len()), &read_as_is(old))?;
                 if named {
-                    write(folder, &format!("q/{name}"), &old)?;
+                    write(folder, &format!("q/{name}"), old)?;
                 }
             }
-            files.push(file);
+            numbered(folder, &mut files, file, &read_as_is(&text))?;
             if let Some(again) = beside_its_name(&text) {
-                let copy = read_as_is(&again);
-                let number = files.len();
-                write(folder, &format!("n/{number}"), &copy)?;
-                let old = lines.as_ref().and_then(|lines| without(&text, lines));
                 if let Some(old) = old {
                     let old = beside_its_name(&old).unwrap_or(old);
-                    write(folder, &format!("m/{number}"), &read_as_is(&old))?;
+                    write(folder, &format!("m/{}", files.len()), &read_as_is(&old))?;
                 }
-                files.push(File {
-                    path: path.to_owned(),
-                    size: copy.len() as u64,
-                    named: false,
-                    added: lines.clone(),
-                    commit: commit.map(str::to_owned),
-                    is_name: false,
-                    sent: sent.clone(),
-                });
+                let file = part(lines.clone(), sent.clone());
+                numbered(folder, &mut files, file, &read_as_is(&again))?;
             }
             if let Some(text) = without_zeros(&text) {
                 here.extend(address_passwords(path, &text, None, &sent));
-                let copy = read_as_is(&text);
-                write(folder, &format!("n/{}", files.len()), &copy)?;
-                files.push(File {
-                    path: path.to_owned(),
-                    size: copy.len() as u64,
-                    named: false,
-                    added: None,
-                    commit: commit.map(str::to_owned),
-                    is_name: false,
-                    sent: sent.clone(),
-                });
+                let file = part(None, sent.clone());
+                numbered(folder, &mut files, file, &read_as_is(&text))?;
             }
         }
         if can_hold_a_key(path) {
-            let copy = read_as_is(name_lines(path).as_bytes());
-            write(folder, &format!("n/{}", files.len()), &copy)?;
-            files.push(File {
-                path: path.to_owned(),
-                size: copy.len() as u64,
-                named: false,
-                added: None,
-                commit: commit.map(str::to_owned),
+            let file = File {
                 is_name: true,
-                sent: Arc::default(),
-            });
+                ..part(None, Arc::default())
+            };
+            let copy = read_as_is(name_lines(path).as_bytes());
+            numbered(folder, &mut files, file, &copy)?;
         }
         let place = |(path, line, rule): (_, _, String)| (path, line, named_in(&rule, commit));
         own.extend(here.into_iter().map(place));
     }
     Ok((files, own))
+}
+
+fn numbered(folder: &Path, files: &mut Vec<File>, file: File, copy: &[u8]) -> Result<(), String> {
+    write(folder, &format!("n/{}", files.len()), copy)?;
+    files.push(File {
+        size: copy.len() as u64,
+        ..file
+    });
+    Ok(())
 }
 
 /// A key has at least 16 letters and digits in one piece. It has a digit, or it is long and mixes

@@ -1,10 +1,11 @@
 //! A criteria row of the kind service: who calls it proved, and what its line says.
 
-use crate::approval::date;
+use crate::approval::{date, now};
 use crate::criteria::{self, Moment, Reading, RowResult, ServiceCall};
 use crate::git::{self, shell_word};
 use crate::plan_run;
 use crate::service_record::{self as record, Found, Inputs, Place, Record};
+use crate::whole::some;
 use crate::work::{CheckError, io};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -29,11 +30,8 @@ impl ServiceRow<'_> {
 }
 
 /// The form of a service row does not depend on the files of a tree or on the rules.
-pub(crate) fn read(text: &str) -> Result<Reading, CheckError> {
-    let none = BTreeSet::new;
-    let facts = criteria::Facts::new(none(), none(), none())
-        .map_err(|_| CheckError("no fact is not in form".into()))?;
-    Ok(criteria::judge(text, Moment::Plan, &facts))
+pub(crate) fn read(text: &str) -> Reading {
+    criteria::judge(text, Moment::Plan, &Default::default())
 }
 
 pub(crate) fn rows<'a>(reading: &'a Reading, text: &str) -> Vec<ServiceRow<'a>> {
@@ -247,7 +245,7 @@ fn no_record(row: &ServiceRow<'_>, target: &str) -> String {
             format!("no call of {tool} with the input of the row is on record"),
         ),
     };
-    let today = date(record::now());
+    let today = date(now());
     match row.due {
         Some(due) if due < today.get(..10).unwrap_or_default() => {
             format!("the {run} was due on {due}, and none is on record")
@@ -280,10 +278,10 @@ fn proved(found: &Record, row: &ServiceRow<'_>, target: &str) -> String {
         ServiceCall::Tool(tool) => format!("proved; a call of {tool} on {on}"),
         ServiceCall::Script(_) => {
             let calls = found.calls.len();
-            let plural = if calls == 1 { "call" } else { "calls" };
             format!(
-                "proved; a run against {target} on {on} at the commit {} made {calls} {plural}, all ok",
-                found.commit
+                "proved; a run against {target} on {on} at the commit {} made {}, all ok",
+                found.commit,
+                some(calls, "call")
             )
         }
     }
@@ -336,10 +334,7 @@ pub(crate) fn owed(
     file: &str,
 ) -> Result<Option<Owed>, CheckError> {
     let root = root.canonicalize().map_err(io)?;
-    let Some(text) = git::name_of(file)
-        .and_then(|name| git::read_project_file(&root, &name))
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-    else {
+    let Some(text) = git::name_of(file).and_then(|name| git::project_text(&root, &name)) else {
         return Ok(None);
     };
     if !has_rows(&text) {
@@ -354,7 +349,7 @@ pub(crate) fn owed(
         base: &start,
         file,
     };
-    let reading = read(&text)?;
+    let reading = read(&text);
     for row in rows(&reading, &text) {
         if let Verdict::Owed(Owed { what, step }) = asked.verdict(&row)? {
             let what = format!("{}: {what}", row.name());

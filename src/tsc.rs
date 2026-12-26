@@ -20,8 +20,6 @@ pub(crate) type Layer = (String, Object);
 
 const CHAIN_LIMIT: usize = 64;
 
-const WRITING_KEYS: [&str; 1] = ["generateTrace"];
-
 const SOURCE_EXTENSIONS: [&str; 8] = ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"];
 
 pub fn is_source(path: &str) -> bool {
@@ -249,7 +247,13 @@ pub(crate) fn layers(root: &Path, file: &str) -> Result<Vec<Layer>, String> {
         root,
         prefix: &prefix,
     };
-    layers_in(&place, file, &mut |file| std::fs::read(root.join(file)))
+    let mut read = |file: &str| {
+        let bytes = std::fs::read(root.join(file))
+            .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
+        layer(file, bytes)
+    };
+    chain(&place, file, crate::git::is_project_file, &mut read)
+        .map_err(|why| format!("{}. {}", why.0, why.1.step()))
 }
 
 /// The folder of the project in its repository.
@@ -258,20 +262,6 @@ pub(crate) fn prefix(root: &Path) -> String {
     top.and_then(|top| Some(root.canonicalize().ok()?.strip_prefix(top).ok()?.to_owned()))
         .and_then(|prefix| prefix.to_str().map(str::to_owned))
         .unwrap_or_default()
-}
-
-fn layers_in(
-    place: &Place<'_>,
-    file: &str,
-    bytes_of: &mut dyn FnMut(&str) -> std::io::Result<Vec<u8>>,
-) -> Result<Vec<Layer>, String> {
-    let mut read = |file: &str| {
-        let bytes = bytes_of(file)
-            .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
-        layer(file, bytes)
-    };
-    chain(place, file, crate::git::is_project_file, &mut read)
-        .map_err(|why| format!("{}. {}", why.0, why.1.step()))
 }
 
 pub fn settings(root: &Path, file: &str) -> Result<String, String> {
@@ -309,10 +299,6 @@ pub fn has_inputs(shown: &str) -> bool {
     })
 }
 
-pub fn major(version: &str) -> Option<u32> {
-    version.split('.').next()?.trim().parse().ok()
-}
-
 pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
     let Ok(value) = serde_json::from_str::<Value>(show_config) else {
         return vec!["the effective settings cannot be read from the compiler".into()];
@@ -344,12 +330,8 @@ pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
     if flag("noCheck") == Some(true) {
         problems.push("noCheck is on".to_owned());
     }
-    for key in WRITING_KEYS {
-        if options.contains_key(key) {
-            problems.push(format!(
-                "{key} is set, so the compiler would write files into the project although no emit is asked"
-            ));
-        }
+    if options.contains_key("generateTrace") {
+        problems.push("generateTrace is set, so the compiler would write files into the project although no emit is asked".to_owned());
     }
     problems
 }

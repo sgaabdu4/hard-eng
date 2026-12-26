@@ -115,10 +115,8 @@ fn refresh(repo: &Repo, args: &[&str]) -> Result<Output, Box<dyn Error>> {
 
 fn count(repo: &Repo, job: &str, field: &str) -> Result<u64, Box<dyn Error>> {
     let records = repo.records(&JOBS)?;
-    let path = match &records.get(job).ok_or("no record")?.evidence {
-        Evidence::ToolReport { path } | Evidence::StoreHit { path, .. } => path,
-        _ => return Err("no report".into()),
-    };
+    let (Evidence::ToolReport { path } | Evidence::StoreHit { path, .. }) =
+        &records.get(job).ok_or("no record")?.evidence;
     let report: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
     Ok(report[field].as_u64().ok_or("no count")?)
 }

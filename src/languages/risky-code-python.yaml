@@ -59,7 +59,8 @@ rules:
       - pattern: markupsafe.escape(...)
       - pattern: flask.escape(...)
       - pattern: flask.url_for(...)
-      - patterns:
+      - &fixed-list
+        patterns:
           - pattern-either:
               - pattern: $LIST[...]
               - pattern: $LIST.get(...)
@@ -128,13 +129,7 @@ rules:
       - pattern: flask.url_for(...)
       - pattern: int(...)
       - pattern: uuid.UUID(...)
-      - patterns:
-          - pattern-either:
-              - pattern: $LIST[...]
-              - pattern: $LIST.get(...)
-          - metavariable-regex:
-              metavariable: $LIST
-              regex: ^[A-Z][A-Z0-9_]*$
+      - *fixed-list
       - patterns:
           - pattern-either:
               - pattern: f"..."

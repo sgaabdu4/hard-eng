@@ -1,8 +1,9 @@
 //! The questions about forms that are often right and sometimes a fault, so no check stops them.
 
 use crate::added_places::{self, children, has, lines};
+use crate::design_parts;
 use crate::git::GitError;
-use ast_grep_language::SupportLang as Language;
+use ast_grep_language::{LanguageExt, SupportLang as Language};
 use std::ops::RangeInclusive;
 use std::path::Path;
 use tree_sitter::Node;
@@ -17,7 +18,7 @@ const LOOPS: &str = "for_statement for_in_statement while_statement do_statement
 /// The questions of the brief with their added places, or an empty text without one.
 pub(crate) fn questions(root: &Path, from: &str, to: &str) -> Result<String, GitError> {
     let [waits, react] = added_places::added(root, from, to, forms)?;
-    Ok(added_places::asked(AWAIT, waits, LISTED) + &added_places::asked(REACT, react, LISTED))
+    Ok(added_places::asked(AWAIT, &waits, LISTED) + &added_places::asked(REACT, &react, LISTED))
 }
 
 /// The waits in a loop, then the index keys and the copied states.
@@ -37,7 +38,7 @@ fn forms(path: &str, text: &str) -> [Vec<RangeInclusive<u32>>; 2] {
     {
         return found;
     }
-    let Some(tree) = added_places::parse(language, text) else {
+    let Some(tree) = design_parts::parse(text, &language.get_ts_language()) else {
         return found;
     };
     let [waits, react] = &mut found;

@@ -1,7 +1,8 @@
 //! What a task runner, a test runner or a runner of package scripts runs.
 use super::commands::Shell;
 use super::paths::{self, join};
-use crate::stack::find::{joined, upward};
+use crate::graph;
+use crate::stack::find::upward;
 
 struct TaskRunner {
     program: &'static str,
@@ -114,7 +115,7 @@ impl Shell<'_> {
                 };
                 let mut all = folders
                     .iter()
-                    .flat_map(|at| one.files.iter().map(move |name| joined(at, name)));
+                    .flat_map(|at| one.files.iter().map(move |name| graph::join(at, name)));
                 all.find(|path| self.has(path))
             }
         };
@@ -161,7 +162,8 @@ impl Shell<'_> {
             return self.unknown(from);
         };
         let defaults = |folder: &str| -> Vec<String> {
-            let names = CONFIG_ENDS.map(|end| joined(folder, &format!("{runner}.config.{end}")));
+            let names =
+                CONFIG_ENDS.map(|end| graph::join(folder, &format!("{runner}.config.{end}")));
             names.into()
         };
         let paths = match flag_value(words, flags) {

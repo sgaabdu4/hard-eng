@@ -36,6 +36,12 @@ pub struct Tool {
     /// A large tool that few projects need: only `tools install <name>` fetches it.
     #[serde(default)]
     pub by_name: bool,
+    #[serde(default)]
+    pub more: Vec<Part>,
+}
+
+fn all_parts<'a>(tool: &'a Tool, found: &'a Artifact) -> impl Iterator<Item = &'a Part> {
+    tool.more.iter().chain(&found.more)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -239,13 +245,13 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
                     "{name} for {platform} is a bare program file, so its address names no archive, its root is empty and its binary is one file name"
                 )));
             }
-            let more = &found.more;
+            let more: Vec<_> = all_parts(tool, found).collect();
             if !more.is_empty() && (found.bare || !tool.only.is_empty()) {
                 return Err(ToolsError::BadLock(format!(
                     "{name} for {platform} has more archives, so it is no bare program file and keeps each file"
                 )));
             }
-            for part in more {
+            for part in &more {
                 archive_kind(&part.url)?;
             }
             let own = [
@@ -373,13 +379,8 @@ fn is_https(url: &str) -> bool {
 
 fn resolve(from: &str, location: &str) -> String {
     if location.starts_with('/') && !location.starts_with("//") {
-        let (scheme, rest) = from
-            .split_once("://")
-            .map_or((String::new(), from), |(scheme, rest)| {
-                (format!("{scheme}://"), rest)
-            });
-        let host = rest.split('/').next().unwrap_or(rest);
-        return format!("{scheme}{host}{location}");
+        let origin: Vec<&str> = from.split('/').take(3).collect();
+        return format!("{}{location}", origin.join("/"));
     }
     location.to_owned()
 }
@@ -623,6 +624,7 @@ fn artifact<'a>(
     let found = tool
         .platforms
         .get(platform)
+        .or_else(|| tool.platforms.get("any"))
         .ok_or_else(|| ToolsError::NoPlatform {
             tool: name.to_owned(),
             platform: platform.to_owned(),
@@ -873,7 +875,7 @@ pub fn install(
     fetch: &dyn Fetch,
 ) -> Result<Installed, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
-    let addresses = found.more.iter().map(|part| &part.url);
+    let addresses = all_parts(tool, found).map(|part| &part.url);
     for url in std::iter::once(&found.url).chain(addresses) {
         if !is_https(url) {
             return Err(ToolsError::NotHttps(url.clone()));
@@ -895,7 +897,7 @@ pub fn install(
     // The content hash alone holds an archive of which only some files are kept.
     let bytes = fetched(fetch, &found.url, &found.sha256, !tool.only.is_empty())?;
     let mut others = Vec::new();
-    for part in &found.more {
+    for part in all_parts(tool, found) {
         others.push(fetched(fetch, &part.url, &part.sha256, false)?);
     }
 
@@ -905,7 +907,11 @@ pub fn install(
         .ok_or_else(|| ToolsError::Io("the install folder has no parent".into()))?;
     fs::create_dir_all(parent).map_err(io_error)?;
     refuse_links(data, name, &tool.version)?;
-    let staging = parent.join(format!(".staging-{}-{}", std::process::id(), unique()));
+    let staging = parent.join(format!(
+        ".staging-{}-{}",
+        std::process::id(),
+        crate::work::unique()
+    ));
     fs::create_dir(&staging).map_err(io_error)?;
     let finished = stage(&staging, (&bytes, &others), (tool, found), name)
         .and_then(|()| publish(&staging, &dir, &found.content_sha256));
@@ -943,12 +949,6 @@ fn fetched(
     Ok(bytes)
 }
 
-fn unique() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos())
-}
-
 fn stage(
     staging: &Path,
     (archive_bytes, others): (&[u8], &[Vec<u8>]),
@@ -963,7 +963,7 @@ fn stage(
         let into = staging.join(&found.into);
         extract(&found.url, archive_bytes, own, &into, &mut budget)?;
     }
-    for (part, bytes) in found.more.iter().zip(others) {
+    for (part, bytes) in all_parts(tool, found).zip(others) {
         let into = staging.join(&part.into);
         let all = BTreeSet::new();
         extract(&part.url, bytes, (&all, &part.root), &into, &mut budget)?;
@@ -1141,15 +1141,9 @@ fn archive_kind(url: &str) -> Result<Kind, ToolsError> {
     }
 }
 
-#[cfg(unix)]
 fn set_executable(path: &Path) -> Result<(), ToolsError> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).map_err(io_error)
-}
-
-#[cfg(not(unix))]
-fn set_executable(_path: &Path) -> Result<(), ToolsError> {
-    Ok(())
 }
 
 fn publish(staging: &Path, dir: &Path, content_sha256: &str) -> Result<(), ToolsError> {

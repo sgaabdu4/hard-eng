@@ -1,8 +1,10 @@
 //! The files of a project that name a changed file by its path, as a test does that reads or starts code of another language. No import tells of it.
 
 use crate::covered::project_path;
+use crate::dart_jobs::is_below;
 use crate::git;
 use crate::graph;
+use crate::graph::folder_of;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -36,16 +38,8 @@ struct Text<'a> {
     is_above: bool,
 }
 
-fn folder_of(file: &str) -> &str {
-    file.rsplit_once('/').map_or("", |(folder, _)| folder)
-}
-
 fn parts(path: &str) -> impl Iterator<Item = &str> {
     path.split('/').filter(|part| !matches!(*part, "" | "."))
-}
-
-fn is_below(folder: &str, path: &str) -> bool {
-    Path::new(path).starts_with(folder)
 }
 
 /// The path up to the first part that only the running program knows, without a start that it alone knows.
@@ -103,7 +97,7 @@ impl Readers<'_> {
     }
 
     fn read<'b>(&self, file: &'b String) -> Option<Text<'b>> {
-        let text = String::from_utf8(git::read_project_file(self.root, file)?).ok()?;
+        let text = git::project_text(self.root, file)?;
         Some(Text {
             is_above: self.leads_above(file, &text),
             file,

@@ -38,10 +38,6 @@ pub(super) struct Scene<'a> {
     matrix: Option<&'a Yaml>,
 }
 
-fn known(value: &str) -> Values {
-    expr::text(value)
-}
-
 impl<'a> Scene<'a> {
     /// A job that runs, outside of its condition.
     pub(super) fn of(run: &'a Run<'a>, inputs: &'a Inputs, job: &'a Yaml) -> Scene<'a> {
@@ -87,40 +83,36 @@ impl Run<'_> {
             start => start,
         };
         match field {
-            "event_name" => known(self.event),
-            "ref" => match start {
-                Start::Push(branch) => known(&format!("refs/heads/{branch}")),
-                Start::Merged(branch) | Start::Closed(branch) | Start::Request(branch)
-                    if is_target =>
-                {
-                    known(&format!("refs/heads/{branch}"))
+            "event_name" => expr::text(self.event),
+            "ref" | "ref_name" => {
+                let (folder, name): (_, String) = match start {
+                    Start::Push(branch) => ("refs/heads/", branch.into()),
+                    Start::Merged(branch) | Start::Closed(branch) | Start::Request(branch)
+                        if is_target =>
+                    {
+                        ("refs/heads/", branch.into())
+                    }
+                    Start::Merged(_) | Start::Closed(_) | Start::Request(_) => {
+                        ("refs/pull/", "1/merge".into())
+                    }
+                    Start::Queue(branch) => {
+                        ("refs/heads/", format!("gh-readonly-queue/{branch}/pr-1"))
+                    }
+                    Start::Event(_) | Start::OnPurpose | Start::Unclear(_) => {
+                        ("refs/heads/", self.default.into())
+                    }
+                };
+                if field == "ref" {
+                    expr::text(&format!("{folder}{name}"))
+                } else {
+                    expr::text(&name)
                 }
-                Start::Merged(_) | Start::Closed(_) | Start::Request(_) => {
-                    known("refs/pull/1/merge")
-                }
-                Start::Queue(branch) => {
-                    known(&format!("refs/heads/gh-readonly-queue/{branch}/pr-1"))
-                }
-                Start::Event(_) | Start::OnPurpose | Start::Unclear(_) => {
-                    known(&format!("refs/heads/{}", self.default))
-                }
-            },
-            "ref_name" => match start {
-                Start::Push(branch) => known(branch),
-                Start::Merged(branch) | Start::Closed(branch) | Start::Request(branch)
-                    if is_target =>
-                {
-                    known(branch)
-                }
-                Start::Merged(_) | Start::Closed(_) | Start::Request(_) => known("1/merge"),
-                Start::Queue(branch) => known(&format!("gh-readonly-queue/{branch}/pr-1")),
-                Start::Event(_) | Start::OnPurpose | Start::Unclear(_) => known(self.default),
-            },
-            "ref_type" => known("branch"),
-            "base_ref" if is_request => known(self.branch),
-            "base_ref" | "head_ref" if !is_request => known(""),
+            }
+            "ref_type" => expr::text("branch"),
+            "base_ref" if is_request => expr::text(self.branch),
+            "base_ref" | "head_ref" if !is_request => expr::text(""),
             "head_ref" | "event.pull_request.head.ref" if is_request => {
-                self.head.map_or_else(|| vec![Value::Free], known)
+                self.head.map_or_else(|| vec![Value::Free], expr::text)
             }
             "ref_protected" => vec![Value::Hidden],
             "event.action" if is_request => self
@@ -131,9 +123,9 @@ impl Run<'_> {
             "event.pull_request.merged" if is_request => {
                 vec![Value::Bool(matches!(start, Start::Merged(_)))]
             }
-            "event.pull_request.base.ref" if is_request => known(self.branch),
+            "event.pull_request.base.ref" if is_request => expr::text(self.branch),
             "event.pull_request.state" if is_request => {
-                known(if matches!(start, Start::Request(_)) {
+                expr::text(if matches!(start, Start::Request(_)) {
                     "open"
                 } else {
                     "closed"
@@ -142,7 +134,7 @@ impl Run<'_> {
             "event.pull_request" if is_request => vec![Value::Truthy],
             "event.pull_request" => vec![Value::Null],
             "event.ref" if self.event == "push" => self.github("ref"),
-            "event.repository.default_branch" => known(self.default),
+            "event.repository.default_branch" => expr::text(self.default),
             _ if field.starts_with("event.workflow_run") && is_after => vec![Value::Hidden],
             _ if field.starts_with("event.workflow_run")
                 || field.starts_with("event.inputs")
@@ -177,10 +169,10 @@ impl World for Scene<'_> {
         if let Some(rest) = name.strip_prefix("needs.")
             && let Some((job, field)) = rest.split_once('.')
         {
-            let skipped = known("skipped");
+            let skipped = expr::text("skipped");
             return match self.needs.get(job) {
                 Some(ends) if field == "result" => ends.clone(),
-                Some(ends) if *ends == skipped => known(""),
+                Some(ends) if *ends == skipped => expr::text(""),
                 _ => vec![Value::Hidden],
             };
         }
@@ -337,11 +329,11 @@ pub(super) fn written(value: &Yaml, scene: &dyn World) -> Values {
         if before.is_empty() && after.is_empty() && pieces.is_empty() {
             return values;
         }
-        pieces.push(known(before));
+        pieces.push(expr::text(before));
         pieces.push(values);
         left = after;
     }
-    pieces.push(known(left));
+    pieces.push(expr::text(left));
     expr::pieced(&pieces)
 }
 
@@ -391,7 +383,7 @@ pub(super) fn step(step: &Yaml, scene: &Scene<'_>) -> Can {
     }
 }
 
-pub(super) fn words(value: Option<&Yaml>) -> Vec<String> {
+pub(crate) fn words(value: Option<&Yaml>) -> Vec<String> {
     match value {
         Some(Yaml::String(one)) => vec![one.clone()],
         Some(Yaml::Sequence(all)) => all
@@ -604,7 +596,7 @@ fn filled(text: &Yaml, given: &Inputs) -> Inputs {
     for (name, input) in stated.into_iter().flatten() {
         let Some(name) = name.as_str() else { continue };
         let default = match input.get("default") {
-            Some(Yaml::String(text)) => known(text),
+            Some(Yaml::String(text)) => expr::text(text),
             Some(Yaml::Bool(is_true)) => vec![Value::Bool(*is_true)],
             None | Some(Yaml::Null) => vec![Value::Null],
             Some(_) => vec![Value::Hidden],
@@ -838,9 +830,9 @@ fn may_reach_production(text: &Yaml) -> bool {
     let jobs = Workflow::of("", text).jobs;
     jobs.values().any(|job| {
         let away = job.get("uses").is_some();
-        let goes = environment(job)
-            .and_then(Yaml::as_str)
-            .is_some_and(|name| name.contains("${{") || is_production(&known(name)) != Can::NO);
+        let goes = environment(job).and_then(Yaml::as_str).is_some_and(|name| {
+            name.contains("${{") || is_production(&expr::text(name)) != Can::NO
+        });
         away || goes
     })
 }

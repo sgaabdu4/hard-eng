@@ -41,7 +41,7 @@ impl History {
     ) -> Result<History, CheckError> {
         let before = holders_at(root, base, names)?;
         let mut commits: Vec<Commit> = Vec::new();
-        for (id, parents) in git::history(root, base, head)? {
+        for (id, parents) in git::commits(root, Some(base), head)? {
             let (changes, holders) = match parents.first() {
                 None => (
                     plain(git::files_at(root, &id, ".")?),

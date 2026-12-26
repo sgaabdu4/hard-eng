@@ -1,7 +1,7 @@
 //! Styling in a file of a screen that is no look of the screen: the stylesheet of the whole app, the parts of a PDF or
 //! a drawn picture, which can read neither classes nor tokens, and paddings in Dart and Swift.
 
-use crate::design_imports::join;
+use crate::covered::walked;
 use crate::design_parts::{self as parts, ending, is_aside, nodes};
 use crate::git;
 use crate::ui_places::{body_of, is_name};
@@ -84,7 +84,7 @@ impl Drawings {
         let known = match self.pdf.get() {
             Some(known) => known,
             None => {
-                let files = git::files_now_holding(&self.root, PDF, &SCRIPTS)?;
+                let files = git::files_now_holding(&self.root, &[PDF], &SCRIPTS)?;
                 self.pdf.get_or_init(|| files.into_iter().collect())
             }
         };
@@ -135,10 +135,7 @@ impl Drawings {
         let known = match self.pictures.get() {
             Some(known) => known,
             None => {
-                let mut files = BTreeSet::new();
-                for name in PICTURES {
-                    files.extend(git::files_now_holding(&self.root, name, &SCRIPTS)?);
-                }
+                let files = git::files_now_holding(&self.root, &PICTURES, &SCRIPTS)?;
                 let read = |file: String| {
                     let text = fs::read_to_string(self.root.join(&file)).unwrap_or_default();
                     (text.contains("ImageResponse") && !is_aside(&file)).then_some((file, text))
@@ -162,7 +159,7 @@ impl Drawings {
             .filter(|word| body_of(text, word).is_some());
         let declared: BTreeSet<&str> = declared.collect();
         for name in names.union(&declared) {
-            let files = git::files_now_holding(&self.root, &format!("<{name}"), &SCRIPTS)?;
+            let files = git::files_now_holding(&self.root, &[&format!("<{name}")], &SCRIPTS)?;
             for file in files.iter().filter(|file| *file != path && !is_aside(file)) {
                 let other = fs::read_to_string(self.root.join(file)).unwrap_or_default();
                 let is_known = known.iter().any(|(one, _)| one == file);
@@ -190,7 +187,7 @@ impl Drawings {
             return Ok(false);
         }
         if let Some(asked) = files_of(from, spec) {
-            for file in git::files_now_holding(&self.root, "", &[&format!("*{name}")])? {
+            for file in git::files_now_holding(&self.root, &[""], &[&format!("*{name}")])? {
                 if !is_file(&file, &asked) {
                     continue;
                 }
@@ -277,7 +274,7 @@ fn files_of(path: &str, spec: &str) -> Option<String> {
         return Some(format!("/{rest}"));
     }
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-    spec.starts_with('.').then(|| join(folder, spec))?
+    spec.starts_with('.').then(|| walked(folder, spec))?
 }
 
 /// Whether `file` is the asked one, with or without its ending.

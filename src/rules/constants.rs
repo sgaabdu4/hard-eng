@@ -13,10 +13,6 @@ pub(super) enum Condition {
     Below(f64),
     /// More than the first and less than the second.
     Between(f64, f64),
-    UnlessText {
-        characters: usize,
-        words: usize,
-    },
 }
 
 enum Literal {
@@ -65,19 +61,7 @@ impl Condition {
             ),
             (Self::Below(limit), Some(Literal::Number(n))) => n < *limit,
             (Self::Between(low, high), Some(Literal::Number(n))) => n > *low && n < *high,
-            (
-                Self::Below(_)
-                | Self::Between(..)
-                | Self::MoveEvent
-                | Self::DartPattern
-                | Self::PythonPattern
-                | Self::LoopIndependent,
-                _,
-            ) => false,
-            (Self::UnlessText { characters, words }, Some(Literal::Text(s))) => {
-                s.chars().count() < *characters || s.split_whitespace().count() < *words
-            }
-            (Self::UnlessText { .. }, _) => true,
+            _ => false,
         }
     }
 }

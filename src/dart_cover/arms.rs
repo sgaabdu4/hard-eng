@@ -1,12 +1,15 @@
-use super::reach::{SKIPPED, children, holds, line_of, start};
+use super::reach::{SKIPPED, holds, line_of, start};
+use crate::code::all_children;
 use tree_sitter::Node;
 
 fn token<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
-    children(node).into_iter().find(|part| part.kind() == kind)
+    all_children(node)
+        .into_iter()
+        .find(|part| part.kind() == kind)
 }
 
 fn named<'t>(node: Node<'t>) -> Option<Node<'t>> {
-    children(node)
+    all_children(node)
         .into_iter()
         .find(|part| part.is_named() && !SKIPPED.contains(&part.kind()))
 }
@@ -29,7 +32,7 @@ pub fn counts_default(cases: &[Node<'_>]) -> bool {
 }
 
 fn ends_with_a_name(holder: Node<'_>, text: &str) -> bool {
-    let parts = children(holder).into_iter();
+    let parts = all_children(holder).into_iter();
     let mut pending: Vec<_> = parts.skip_while(|part| part.kind() != "case").collect();
     if pending.iter().any(|part| part.kind() == "when") {
         return false;
@@ -46,7 +49,7 @@ fn ends_with_a_name(holder: Node<'_>, text: &str) -> bool {
         } else if SKIPPED.contains(&part.kind()) {
             continue;
         } else if part.child_count() > 0 {
-            pending.extend(children(part).into_iter().rev());
+            pending.extend(all_children(part).into_iter().rev());
         } else {
             listed |= part.kind() == ",";
             ends &= match part.kind() {
@@ -93,7 +96,7 @@ pub fn arm_row(holder: Node<'_>, body: Node<'_>, text: &str) -> Option<u32> {
         "for_statement" if holds(body, "in") && !holds(body, "await") && !each => None,
         "try_statement" if !each => None,
         "empty_statement" => None,
-        "labeled_statement" => arm_row(holder, children(body).pop()?, text),
+        "labeled_statement" => arm_row(holder, all_children(body).pop()?, text),
         "expression_statement" if each => Some(line_of(body.end_position().row)),
         "expression_statement" => place(named(body)?),
         "assert_statement" if !each => place(named(named(body)?)?),
@@ -147,7 +150,7 @@ fn placed_by(value: Node<'_>) -> Option<Node<'_>> {
         "assignment_expression" => field("left").filter(|_| !holds(value, "??=")),
         "postfix_expression" => field("argument"),
         "parenthesized_expression" | "cascade" => named(value),
-        "unary_expression" => children(value)
+        "unary_expression" => all_children(value)
             .pop()
             .filter(|_| holds(value, "increment_operator")),
         _ => None,
@@ -173,7 +176,7 @@ fn place(expression: Node<'_>) -> Option<u32> {
         "if_null_expression" => token(value, "??")?,
         "logical_and_expression" => token(value, "&&")?,
         "logical_or_expression" => token(value, "||")?,
-        "type_test_expression" | "type_cast_expression" => children(value).pop()?,
+        "type_test_expression" | "type_cast_expression" => all_children(value).pop()?,
         "new_expression" => field("type")?,
         "string_literal" if value.child_count() > 1 => return None,
         "unary_expression"
