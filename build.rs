@@ -34,9 +34,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .file_name()
             .into_string()
             .map_err(|_| "invalid rule filename")?;
-        if name == "README.md" || name == "CANDIDATES.md" || name == "LIMITS.md" {
-            continue;
-        }
         if !entry.file_type()?.is_file() || !name.ends_with(".yml") {
             return Err(format!("rules/{name}: expected a YAML rule file").into());
         }
