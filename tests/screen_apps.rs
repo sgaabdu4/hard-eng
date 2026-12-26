@@ -1613,8 +1613,9 @@ fn a_long_run_keeps_no_ended_process_of_its_closed_browsers() -> Tested {
         last = last.max(least);
     }
     assert!(child.wait()?.success());
-    // All of its browsers leave about 48. Those of the ones that close at this moment can be there.
-    assert!(last <= 12, "{last} ended processes stay");
+    // Its three browsers leave 16 each. On a slow machine the ones of a browser that closes at this
+    // moment stay for more than a second, until its daemon has ended. Two browsers together are a fault.
+    assert!(last <= 24, "{last} ended processes stay");
     Ok(())
 }
 
