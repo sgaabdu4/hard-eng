@@ -15,6 +15,8 @@ use std::time::SystemTime;
 
 pub const VERSION: &str = "0.17.1";
 pub(crate) const TOOL: &str = "flutter_skill_lints";
+/// The plugins of the analyzer whose rules the program holds.
+pub(crate) const PLUGINS: [&str; 2] = [TOOL, "riverpod_lint"];
 const OPTIONS: &str = "analysis_options.yaml";
 /// An unknown name stops the program, so each new version needs this list again.
 const RULES: &str = include_str!("dart_lints_rules.txt");
@@ -46,20 +48,39 @@ struct Finding {
     message: String,
 }
 
-/// The rules that these settings switch off, or none when they do not name the plugin.
-fn off(text: &[u8]) -> Option<BTreeSet<String>> {
+/// The plugin of a rule. Only those of another plugin have its name in front.
+fn plugin(rule: &str) -> &str {
+    rule.split_once('/').map_or(TOOL, |(plugin, _)| plugin)
+}
+
+fn full_name(rule: &str) -> String {
+    if rule.contains('/') {
+        rule.to_owned()
+    } else {
+        format!("{TOOL}/{rule}")
+    }
+}
+
+/// The plugins that these settings name, each with the rules that they switch off.
+fn named(text: &[u8]) -> Option<BTreeMap<&'static str, BTreeSet<String>>> {
     let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
-    let plugin = settings.get("plugins")?.get(TOOL)?;
-    let rules = plugin.get("diagnostics").and_then(|one| one.as_mapping());
-    let is_off = |value: &yaml_serde::Value| value.as_bool() == Some(false);
-    Some(
-        rules
-            .into_iter()
-            .flatten()
-            .filter(|(_, value)| is_off(value))
-            .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))
-            .collect(),
-    )
+    let plugins = settings.get("plugins")?;
+    let named = PLUGINS.into_iter().filter_map(|name| {
+        let rules = plugins.get(name)?.get("diagnostics");
+        let rules = rules.and_then(|one| one.as_mapping());
+        let off = rules.into_iter().flatten();
+        let off = off.filter(|(_, value)| value.as_bool() == Some(false));
+        let full = |rule: &str| {
+            if name == TOOL {
+                rule.to_owned()
+            } else {
+                format!("{name}/{rule}")
+            }
+        };
+        let off = off.filter_map(|(rule, _)| rule.as_str().map(full));
+        Some((name, off.collect()))
+    });
+    Some(named.collect())
 }
 
 /// The settings file that the analyzer takes for a folder: the nearest one above its files.
@@ -88,17 +109,25 @@ pub(crate) fn judged(
     let mut found = Judged::new();
     for package in packages {
         let now = nearest(package, |file| git::is_project_file(root, file));
-        let now = now.and_then(|file| off(&git::read_project_file(root, &file)?));
-        if let Some(rules) = now {
-            found.insert(package.clone(), rules);
+        let now = now.and_then(|file| named(&git::read_project_file(root, &file)?));
+        let mut plugins = now.unwrap_or_default();
+        if plugins.len() < PLUGINS.len()
+            && let Some(before) = nearest(package, is_changed)
+            && let Some(text) = git::file_at(root, base, &before)?
+        {
+            for (name, off) in named(&text).unwrap_or_default() {
+                plugins.entry(name).or_insert(off);
+            }
+        }
+        if plugins.is_empty() {
             continue;
         }
-        let Some(before) = nearest(package, is_changed) else {
-            continue;
+        let is_off = |rule: &&str| {
+            let own = plugins.get(plugin(rule));
+            own.is_none_or(|off| off.contains(*rule))
         };
-        if let Some(rules) = git::file_at(root, base, &before)?.and_then(|text| off(&text)) {
-            found.insert(package.clone(), rules);
-        }
+        let off = RULES.lines().filter(is_off).map(str::to_owned);
+        found.insert(package.clone(), off.collect());
     }
     Ok(found)
 }
@@ -252,7 +281,7 @@ pub(crate) fn marked(
                 };
                 let own = findings.into_iter().filter(is_own);
                 for (file, one) in own {
-                    let place = (file, Some(one.line), format!("{TOOL}/{}", one.rule));
+                    let place = (file, Some(one.line), full_name(&one.rule));
                     add(
                         &mut marked,
                         place,
