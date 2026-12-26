@@ -36,6 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 pub const LINT_SETTINGS: &str = include_str!("lint-settings.json");
 pub use crate::verify::Tools;
@@ -1584,11 +1585,10 @@ fn format_dart(loaded: &work::Loaded) -> Result<Option<Summary>, CheckError> {
     let read = |file: &String| git::read_project_file(&loaded.root, file);
     let before: Vec<_> = files.iter().map(read).collect();
     let dart = crate::analyzer::dart_sdk(&loaded.root, None)?.dart();
-    let output = work::tool_command(&dart, &loaded.root)
-        .args(["--suppress-analytics", "format"])
-        .args(work::path_args(files))
-        .output()
-        .map_err(io)?;
+    let mut command = work::tool_command(&dart, &loaded.root);
+    command.args(["--suppress-analytics", "format"]);
+    command.args(work::path_args(files));
+    let output = booking::output(&mut command, Stdio::null()).map_err(io)?;
     let changed = files
         .iter()
         .zip(&before)
@@ -1628,11 +1628,7 @@ fn format_scripts(options: &Options, loaded: &work::Loaded) -> Result<Summary, C
         .collect();
     let mut command = work::tool_command(&options.tools.bun.path()?, &loaded.root);
     command.args(format_args("--write", files));
-    let output = command.output().map_err(|error| {
-        CheckError(format!(
-            "bun fmt cannot start: {error}. Next step: {INSTALL_STEPS}."
-        ))
-    })?;
+    let output = booking::output(&mut command, Stdio::null()).map_err(work::bun_error)?;
     let changed = files
         .iter()
         .zip(&before)

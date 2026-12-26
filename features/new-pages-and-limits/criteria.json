@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "Good work is no longer stopped by an old fault of a footer, by a renamed file or by the name of a branch, and a start that hangs ends by itself.",
+  "scope": "The pages that `screen --from` adds, old findings of `js-lint` in a renamed file, the branch name of `pin move --base`, the limits of single starts of a tool, and the time that a rule of the risky-code scan may take. An endless expression now ends that scan after 600 seconds, not after 40 or 120.",
+  "undo": "Revert the commits of this request. No stored format changes.",
+  "criteria": [
+    { "id": "new-page", "text": "A new page passes with an old fault of a footer that the change does not touch, and still stops for its own fault.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_new_page_does_not_pay_for_an_old_fault_of_a_part_that_it_shares" } },
+    { "id": "renamed-and-edited", "text": "A file that is renamed and edited keeps its old findings, and a new finding in it stops.",
+      "proof": { "kind": "test", "file": "tests/old/lint.rs", "test": "a_file_that_is_only_renamed_keeps_its_old_findings_and_a_copy_brings_them_again" } },
+    { "id": "branch-name", "text": "A move into another branch than the base of the project gets a hotfix branch, which the check of the default branch takes.",
+      "proof": { "kind": "test", "file": "tests/pin_arrive.rs", "test": "the_base_is_the_one_that_the_project_names_and_never_a_guess" } },
+    { "id": "hang", "text": "A new version that never answers is stopped with the limit named, and leaves no folder.",
+      "proof": { "kind": "test", "file": "tests/pin_arrive.rs", "test": "a_new_version_that_never_answers_is_stopped_and_leaves_nothing" } }
+  ]
+}

@@ -248,9 +248,8 @@ fn add_faults(root: &Path, asked: &Asked<'_>, names: &mut Names, read: u64) -> R
         list: &list,
     };
     let found = scanner.faults(&text, &lock(root, &text)?, |mut command| {
-        command
-            .output()
-            .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
+        crate::booking::output(&mut command, std::process::Stdio::null())
+            .map_err(|error| crate::packages::cannot_run("the vulnerability scanner", &error))
     })?;
     let wanted: Vec<(String, String, BTreeSet<String>)> = wanted
         .into_iter()

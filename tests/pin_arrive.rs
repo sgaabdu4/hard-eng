@@ -225,6 +225,11 @@ fn the_base_is_the_one_that_the_project_names_and_never_a_guess() -> Fine {
     let (code, said) = world.moved(&["--base", "main"])?;
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("one commit on origin/main"), "{said}");
+    // The default branch takes only the work base and a hotfix branch.
+    let branch = world.git(&world.dir.join("new"), &["branch", "--show-current"])?;
+    assert_eq!(branch, format!("hotfix/{NEW}"));
+    let title = world.git(&world.dir.join("new"), &["log", "-1", "--format=%s"])?;
+    assert_eq!(title, "Move Hard Eng to 1.3.0");
     fs::remove_dir_all(world.dir.join("origin.git"))?;
     let (code, said) = world.moved(&["--base", "main"])?;
     assert_eq!(code, Some(1), "{said}");
@@ -262,6 +267,24 @@ fn a_new_version_that_cannot_install_tells_its_reason_and_leaves_nothing() -> Fi
     world.release("1.3.0", WRITES)?;
     let (code, said) = world.moved(&[])?;
     assert_eq!(code, Some(0), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_new_version_that_never_answers_is_stopped_and_leaves_nothing() -> Fine {
+    let world = World::new("arrive-hang")?;
+    world.release("1.3.0", "#!/bin/sh\nexec sleep 30\n")?;
+    let words = ["pin", "move", "../release.lock", "--into", "../new"];
+    let out = world
+        .command(env!("CARGO_BIN_EXE_hard-eng"), &world.root)
+        .args(words)
+        .env("HARD_ENG_TEST_LIMITS", "60,2,60")
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    let named = "sh .he/hard-eng was stopped by the limit";
+    assert!(said.contains(named), "{said}");
+    assert!(!world.dir.join("new").exists(), "{said}");
     Ok(())
 }
 

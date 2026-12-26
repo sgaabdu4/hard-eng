@@ -1,16 +1,18 @@
 //! Brings the lock file of a release into a project: one commit on the remote base, in a folder
 //! of its own, so no open work is touched. It pushes nothing.
 
+use crate::booking;
 use crate::git::{self, own_git, shell_word, shown};
 use crate::hook;
 use crate::install::pin::{LOCK, PROGRAM};
+use crate::old::HOTFIX_BRANCH;
 use crate::pin::{Builds, TAG, builds, refuse_older, release};
 use crate::plain::one_line;
 use crate::tools::platform;
 use crate::work::{CheckError, io};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Output};
+use std::process::{Command, ExitCode, Output, Stdio};
 
 pub(crate) const USAGE: &str =
     "usage: hard-eng pin move <lock file> --into <new folder> [--base <branch>] [--root <dir>]";
@@ -69,7 +71,9 @@ fn parse(words: &[&str]) -> Option<Asked> {
 }
 
 /// A name of its own for each version and each base, so two of them never meet on one branch.
-fn branch_name(builds: &Builds, base: &str) -> String {
+/// The job `release source` takes only a hotfix branch beside the work base.
+fn branch_name(builds: &Builds, base: &str, is_work_base: bool) -> String {
+    let kind = if is_work_base { "" } else { HOTFIX_BRANCH };
     let version = release(builds).map(|(_, version)| version);
     let named = version.unwrap_or_else(|_| {
         let first = builds.values().next().map(|build| build.program.as_str());
@@ -78,7 +82,7 @@ fn branch_name(builds: &Builds, base: &str) -> String {
             .unwrap_or_default()
             .to_owned()
     });
-    format!("{TAG}{named}-into-{}", base.replace('/', "-"))
+    format!("{kind}{TAG}{named}-into-{}", base.replace('/', "-"))
 }
 
 fn base_of(root: &Path, asked: &Asked) -> Result<String, CheckError> {
@@ -97,7 +101,7 @@ fn fetched(root: &Path, base: &str) -> Result<String, CheckError> {
     let mut fetch = own_git(root)?;
     fetch.args(["fetch", "--quiet", "--no-tags", "origin"]);
     fetch.arg(format!("+refs/heads/{base}:{from}"));
-    let out = fetch.output().map_err(io)?;
+    let out = booking::output(&mut fetch, Stdio::null()).map_err(io)?;
     if !out.status.success() {
         return Err(CheckError(format!(
             "the branch {base} of origin cannot be fetched, so nothing is written. Next step: repair what Git says here, then run this command again.\n{}",
@@ -166,7 +170,7 @@ fn last_lines(out: &Output) -> String {
 }
 
 fn done(mut command: Command) -> Result<Result<Output, String>, CheckError> {
-    let out = command.output().map_err(io)?;
+    let out = booking::output(&mut command, Stdio::null()).map_err(io)?;
     Ok(if out.status.success() {
         Ok(out)
     } else {
@@ -275,7 +279,11 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
         refuse_older(&there, &new)
             .map_err(|why| CheckError(format!("{why}. Nothing is written")))?;
     }
-    let branch = branch_name(&new, &base);
+    let is_work_base = asked.base.is_none()
+        || hook::base_branch(&root)
+            .map_err(CheckError)?
+            .is_none_or(|own| own == base);
+    let branch = branch_name(&new, &base, is_work_base);
     refuse_branch(&root, &branch)?;
     let into = new_folder(&root, &asked.into)?;
     let folder = git::path_text(&into)?;
@@ -313,7 +321,7 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     let title = branch.split_once("-into-").map_or(&*branch, |(one, _)| one);
     let message = format!(
         "Move Hard Eng to {}",
-        title.strip_prefix(TAG).unwrap_or(title)
+        title.rsplit_once(TAG).map_or(title, |(_, version)| version)
     );
     git_done(&into, &["commit", "--quiet", "--message", &message])?.map_err(|why| {
         CheckError(format!(

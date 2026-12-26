@@ -1,18 +1,19 @@
 //! What `tidy` asks Git, with the settings of the person.
+use crate::booking;
 use crate::git;
 use crate::plain::one_line;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Output;
+use std::process::{Output, Stdio};
 
 fn output<A: AsRef<OsStr>>(folder: &Path, args: &[A]) -> Result<Output, String> {
     let mut command = git::plain_command(folder).map_err(|error| error.0)?;
-    command
-        .args(args)
-        .output()
-        .map_err(|error| format!("git cannot start: {error}"))
+    booking::output(command.args(args), Stdio::null()).map_err(|error| {
+        let stopped = booking::stopped_by_limit(&error);
+        stopped.unwrap_or_else(|| format!("git cannot start: {error}"))
+    })
 }
 
 fn failed<A: AsRef<OsStr>>(args: &[A], told: &Output) -> String {

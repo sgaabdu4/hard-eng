@@ -39,7 +39,7 @@ const SMALL: &str = "small";
 const HOTFIX: &str = "hotfix";
 /// The begin of the name of a branch that repairs the live version. The host lets it into the
 /// branch of a release.
-const HOTFIX_BRANCH: &str = "hotfix/";
+pub(crate) const HOTFIX_BRANCH: &str = "hotfix/";
 /// More than this is no urgent repair.
 const HOTFIX_FILES: usize = 6;
 const HOTFIX_LINES: usize = 200;

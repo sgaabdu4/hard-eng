@@ -2,7 +2,7 @@
 //! and told, and they stop nothing.
 pub(crate) mod places;
 
-use crate::git::{self, Change};
+use crate::git::{self, Change, TreeHasher};
 use crate::report::Location;
 use crate::work::{CheckError, TempFolder, io};
 use places::Places;
@@ -56,37 +56,21 @@ fn weigh(now: &[Location], before: &[Location], was: &BTreeMap<String, Was>) -> 
         .collect()
 }
 
-/// The place on the base commit of each file that the change only renames, with the same bytes. One
-/// deleted file stands for one new file, so a copy brings its findings again.
+/// The path on the base commit of each file that Git calls renamed. One deleted file stands for one
+/// new file, so a copy brings its findings again.
 fn renamed(
     root: &Path,
     base: &str,
     changes: &[Change],
     named: &BTreeSet<&str>,
 ) -> Result<BTreeMap<String, String>, CheckError> {
-    let mut found = BTreeMap::new();
     if !changes.iter().any(|change| change.deleted) {
-        return Ok(found);
+        return Ok(BTreeMap::new());
     }
-    let was = git::blobs_at(root, base)?;
-    let is_new = |file: &&&str| !was.contains_key(**file);
-    let new: Vec<String> = named
-        .iter()
-        .filter(is_new)
-        .map(|file| (*file).to_owned())
-        .collect();
-    let mut gone: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for change in changes.iter().filter(|change| change.deleted) {
-        if let Some(blob) = was.get(&change.path) {
-            gone.entry(blob).or_default().push(&change.path);
-        }
-    }
-    for (file, blob) in git::blobs_here(root, &new)? {
-        if let Some(from) = gone.get_mut(blob.as_str()).and_then(Vec::pop) {
-            found.insert(file, from.to_owned());
-        }
-    }
-    Ok(found)
+    let now = TreeHasher::new(root).hash()?;
+    let moved = git::renamed(root, base, &now, named)?;
+    let old = |(file, (from, _))| (file, from);
+    Ok(moved.into_iter().map(old).collect())
 }
 
 /// The files with a finding as they were on the base commit, in a folder of their own.
