@@ -799,6 +799,8 @@ impl<'a> Browser<'a> {
         command
             .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
             .env("AGENT_BROWSER_NO_WEBMCP", "1")
+            // Else the tool itself, past the proxy of the page, reads a list of Chrome versions from Google at each start.
+            .env("AGENT_BROWSER_NO_VERSION_CHECK", "1")
             .env("AGENT_BROWSER_PROXY", NOWHERE)
             .env("AGENT_BROWSER_PROXY_BYPASS", format!("{OWN}{}", self.open))
             .env("AGENT_BROWSER_ARGS", format!("{SITES_APART},{NO_PACKETS}"))

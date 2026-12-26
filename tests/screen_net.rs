@@ -2,9 +2,13 @@
 mod outside;
 mod screen_app;
 
+use hard_eng::git::shown;
 use hard_eng::screen_run::{BadWord, Outcome, Plan, run};
+use hard_eng::work::TempFolder;
 use outside::outside;
 use screen_app::{Reply, browser, serve, tool};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
 
@@ -15,6 +19,14 @@ fn page(script: &str) -> String {
 }
 
 fn opened(script: &str, more: &[&str]) -> Result<Outcome, Box<dyn std::error::Error>> {
+    opened_by(&tool()?, script, more)
+}
+
+fn opened_by(
+    tool: &Path,
+    script: &str,
+    more: &[&str],
+) -> Result<Outcome, Box<dyn std::error::Error>> {
     let app = |body: String| {
         serve(move |path| match path {
             "/" => Reply::ok(&body),
@@ -29,7 +41,7 @@ fn opened(script: &str, more: &[&str]) -> Result<Outcome, Box<dyn std::error::Er
     words.extend(program.iter().map(String::as_str));
     words.extend(more);
     let plan = Plan::read(&words).map_err(|bad| format!("{bad:?}"))?;
-    Ok(run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?)
+    Ok(run(&plan, tool, None).map_err(|why| format!("{why:?}"))?)
 }
 
 #[test]
@@ -46,6 +58,24 @@ fn a_call_that_leaves_the_machine_is_blocked_and_named_and_is_no_fault() -> Fine
     let mut hosts = [host, "169.254.77.77".to_owned()];
     hosts.sort();
     assert_eq!(outcome.blocked.into_iter().collect::<Vec<_>>(), hosts);
+    Ok(())
+}
+
+/// The proxy of the page does not carry a call that the tool beside the browser makes itself.
+#[test]
+fn the_tool_that_steers_the_browser_calls_nobody() -> Fine {
+    let (host, port, asked) = outside()?;
+    let folder = TempFolder::create("screen-steering-tool")?;
+    let watched = folder.path().join("tool");
+    let script = format!(
+        "#!/bin/sh\nexport HTTPS_PROXY=http://{host}:{port} HTTP_PROXY=http://{host}:{port}\nexec '{}' \"$@\"\n",
+        shown(&tool()?)
+    );
+    std::fs::write(&watched, script)?;
+    std::fs::set_permissions(&watched, std::fs::Permissions::from_mode(0o755))?;
+    let outcome = opened_by(&watched, "", &[])?;
+    assert_eq!(outcome.new_lines(), Vec::<String>::new());
+    assert_eq!(asked(), Vec::<String>::new());
     Ok(())
 }
 

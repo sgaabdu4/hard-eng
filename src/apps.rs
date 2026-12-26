@@ -29,9 +29,12 @@ const DIGESTS: [&str; 2] = ["{base-digest}", "{head-digest}"];
 const DEPLOY: [&str; 2] = ["{live-url}", "{deploy-url}"];
 const PROGRAMS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const LOOPBACK: &str = "127.0.0.1";
-const FIXED: [(&str, &str); 3] = [
+const FIXED: [(&str, &str); 5] = [
     ("NEXT_TELEMETRY_DISABLED", "1"),
     ("ASTRO_TELEMETRY_DISABLED", "1"),
+    ("CLOUDFLARE_CF_FETCH_ENABLED", "false"),
+    // The look for a newer wrangler is a part of its banner.
+    ("WRANGLER_HIDE_BANNER", "true"),
     ("BUN_OPTIONS", "--no-install"),
 ];
 const OWN_NAMES: [&str; 3] = ["PORT", "HOST", "HOSTNAME"];
