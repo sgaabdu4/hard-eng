@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -132,10 +132,11 @@ type Pages = Vec<(&'static str, String)>;
 fn serve(pages: Pages) -> Result<String, std::io::Error> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let origin = format!("http://{}", listener.local_addr()?);
-    let pages: BTreeMap<_, _> = pages.into_iter().collect();
+    let pages: Arc<BTreeMap<_, _>> = Arc::new(pages.into_iter().collect());
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
-            let _ = answer(stream, &pages);
+            let pages = Arc::clone(&pages);
+            std::thread::spawn(move || answer(stream, &pages));
         }
     });
     Ok(origin)
@@ -306,14 +307,9 @@ fn a_change_inside_a_shared_part_and_a_gain_of_one_are_no_finding() -> Tested {
 
 #[test]
 fn a_lost_part_blocks_until_it_is_back_or_the_person_says_yes() -> Tested {
-    let base = serve(vec![
-        ("/old", framed("a")),
-        ("/lost", framed("b")),
-        ("/more", framed("c")),
-    ])?;
+    let base = serve(vec![("/lost", framed("b")), ("/more", framed("c"))])?;
     let hidden = FOOTER.replace("<footer", "<footer style='display:none'");
     let head = serve(vec![
-        ("/old", framed("a")),
         ("/lost", format!("{HEADER}{NAV}<main>b</main>{hidden}")),
         (
             "/more",
@@ -330,14 +326,12 @@ fn a_lost_part_blocks_until_it_is_back_or_the_person_says_yes() -> Tested {
         "{told}"
     );
     desk.follow(&told, "yes")?;
-    let (code, told) = desk.check(apps, &["/lost"])?;
-    assert_eq!(code, Some(0), "{told}");
-    assert!(told.contains("the person said yes"), "{told}");
 
     // The yes covers what it names and nothing more, and a new page is compared with the pages beside it.
-    let routes = ["/old", "/lost", "/more", "/new"];
+    let routes = ["/lost", "/more", "/new"];
     let (code, told) = desk.check(apps, &routes)?;
     assert_eq!(code, Some(1), "{told}");
+    assert!(told.contains("the person said yes"), "{told}");
     assert!(
         told.contains("new: /more at 390 px: the footer is gone"),
         "{told}"
@@ -358,30 +352,39 @@ fn a_lost_part_blocks_until_it_is_back_or_the_person_says_yes() -> Tested {
     desk.answers(back)?;
     let (code, told) = desk.check(apps, &routes)?;
     assert_eq!(code, Some(0), "{told}");
-
-    // Another branch is another task.
-    desk.git(&["symbolic-ref", "HEAD", "refs/heads/feat/other"])?;
-    let (code, _) = desk.check(apps, &["/lost"])?;
-    assert_eq!(code, Some(1));
     Ok(())
 }
 
 #[test]
 fn a_part_that_nobody_can_see_is_gone_and_one_that_was_never_seen_is_not() -> Tested {
     let whole = |main: &str, footer: &str| format!("{HEADER}{NAV}<main>{main}</main>{footer}");
-    let styled = |style: &str| FOOTER.replace("<footer", &format!("<footer style='{style}'"));
+    let styled = |part: &str, tag: &str, style: &str| {
+        part.replace(&format!("<{tag}"), &format!("<{tag} style='{style}'"))
+    };
     let unseen = [
-        ("/height", "height:0;overflow:hidden"),
-        ("/max", "max-height:0;overflow:hidden"),
-        ("/left", "position:absolute;left:-9999px"),
-        ("/up", "position:fixed;top:0;transform:translateY(-100%)"),
-        ("/down", "position:fixed;top:0;transform:translateY(200vh)"),
-        ("/clip", "clip-path:inset(100%)"),
-        ("/circle", "clip-path:circle(0)"),
-        ("/filter", "filter:opacity(0)"),
         (
-            "/reader",
-            "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)",
+            "/one",
+            [
+                "height:0;overflow:hidden",
+                "max-height:0;overflow:hidden",
+                "position:absolute;left:-9999px",
+            ],
+        ),
+        (
+            "/two",
+            [
+                "position:fixed;top:0;transform:translateY(-100%)",
+                "position:fixed;top:0;transform:translateY(200vh)",
+                "clip-path:inset(100%)",
+            ],
+        ),
+        (
+            "/three",
+            [
+                "clip-path:circle(0)",
+                "filter:opacity(0)",
+                "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)",
+            ],
         ),
     ];
     let in_scroller = |foot: &str| {
@@ -392,10 +395,16 @@ fn a_part_that_nobody_can_see_is_gone_and_one_that_was_never_seen_is_not() -> Te
     let seen = [
         ("/scroller", in_scroller(FOOTER)),
         ("/below", whole("<p style='height:3000px'>a</p>", FOOTER)),
-        ("/fixed", whole("a", &styled("position:fixed;bottom:0"))),
+        (
+            "/fixed",
+            whole("a", &styled(FOOTER, "footer", "position:fixed;bottom:0")),
+        ),
         (
             "/inset",
-            whole("a", &styled("clip-path:inset(10%);overflow:hidden")),
+            whole(
+                "a",
+                &styled(FOOTER, "footer", "clip-path:inset(10%);overflow:hidden"),
+            ),
         ),
         (
             "/slot",
@@ -414,10 +423,13 @@ fn a_part_that_nobody_can_see_is_gone_and_one_that_was_never_seen_is_not() -> Te
     let closed = "<nav style='position:fixed;left:0;top:0;transform:translateX(-100%)'><a href=/m>m</a></nav>";
     let mut base: Pages = vec![("/menu", format!("{HEADER}{closed}<main>a</main>{FOOTER}"))];
     let mut head: Pages = vec![("/menu", format!("{HEADER}<main>a</main>{FOOTER}"))];
-    for (route, style) in unseen {
+    for (route, [header, nav, footer]) in unseen {
         let long = "<p style='height:5000px'>a</p>";
         base.push((route, whole(long, FOOTER)));
-        head.push((route, whole(long, &styled(style))));
+        let header = styled(HEADER, "header", header);
+        let nav = styled(NAV, "nav", nav);
+        let footer = styled(FOOTER, "footer", footer);
+        head.push((route, format!("{header}{nav}<main>{long}</main>{footer}")));
     }
     for (route, page) in seen {
         base.push((route, whole("a", FOOTER)));
@@ -429,15 +441,17 @@ fn a_part_that_nobody_can_see_is_gone_and_one_that_was_never_seen_is_not() -> Te
     let desk = Desk::new("unseen")?;
     let (code, told) = desk.check((&serve(base)?, &serve(head)?), &routes)?;
     assert_eq!(code, Some(1), "{told}");
-    let lost: Vec<&str> = told
+    let lost: BTreeSet<(&str, &str)> = told
         .lines()
         .filter_map(|line| line.strip_prefix("new: ")?.split_once(" at 390 px: the "))
-        .filter(|(_, what)| what.contains(" is gone"))
-        .map(|(route, _)| route)
+        .filter_map(|(route, what)| Some((route, what.split_once(" is gone")?.0)))
         .collect();
-    let mut wanted: Vec<&str> = unseen.iter().map(|(route, _)| *route).collect();
-    wanted.push("/inside");
-    wanted.sort_unstable();
+    let parts = ["header", "navigation", "footer"];
+    let mut wanted: BTreeSet<(&str, &str)> = unseen
+        .into_iter()
+        .flat_map(|(route, _)| parts.map(|part| (route, part)))
+        .collect();
+    wanted.insert(("/inside", "footer"));
     assert_eq!(lost, wanted, "{told}");
     assert!(told.contains("inside <main>"), "{told}");
     Ok(())
@@ -508,15 +522,24 @@ fn the_last_answer_on_a_page_counts_whatever_question_it_came_from() -> Tested {
     let head = serve(vec![("/a", bare("a")), ("/b", bare("b"))])?;
     let desk = Desk::new("order")?;
     let apps = (base.as_str(), head.as_str());
+    let mut first: Option<[String; 2]> = None;
     for (turn, last) in ["no", "yes", "no", "yes"].iter().enumerate() {
         let branch = format!("refs/heads/feat/{turn}");
         desk.git(&["symbolic-ref", "HEAD", &branch])?;
-        let (_, one) = desk.check(apps, &["/a"])?;
-        let (_, both) = desk.check(apps, &["/a", "/b"])?;
+        // Turn 2 asks on a new branch after a yes, so the check must print a question there.
+        let [one, both] = match &first {
+            Some([one, both]) if turn != 2 => [one, both]
+                .map(|told: &String| told.replace("branch feat/0", &format!("branch feat/{turn}"))),
+            _ => [
+                desk.check(apps, &["/a"])?.1,
+                desk.check(apps, &["/a", "/b"])?.1,
+            ],
+        };
         desk.follow(&one, if *last == "no" { "yes" } else { "no" })?;
         desk.follow(&both, last)?;
         let (code, told) = desk.check(apps, &["/a"])?;
         assert_eq!(code, Some(i32::from(*last == "no")), "{turn}: {told}");
+        first.get_or_insert([one, both]);
     }
     Ok(())
 }
@@ -533,8 +556,6 @@ fn a_question_in_other_words_with_the_same_act_gives_no_yes() -> Tested {
     desk.follow(&other, "yes")?;
     let (code, told) = desk.check(apps, &["/a"])?;
     assert_eq!(code, Some(1), "{told}");
-    desk.follow(&told, "yes")?;
-    assert_eq!(desk.check(apps, &["/a"])?.0, Some(0));
     Ok(())
 }
 

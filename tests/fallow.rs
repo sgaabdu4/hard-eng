@@ -158,10 +158,11 @@ fn a_generated_file_has_no_finding_but_that_it_is_not_used() -> Fine {
         rules.map(|one| one.0).collect::<Vec<_>>()
     };
     let both = ["packages/shared/src/one.ts", "packages/shared/src/two.ts"];
-    assert_eq!(copies(project.named()?), both);
+    let found = project.named()?;
+    assert_eq!(copies(found.clone()), both);
     let own = ["unused-file", "code-duplication", "high-complexity"];
     assert_eq!(
-        of(&project.named()?, both[0]),
+        of(&found, both[0]),
         own.map(|rule| format!("fallow/{rule}"))
     );
     project.generated.insert(both[0].to_owned());

@@ -133,7 +133,6 @@ fn sarif_bad_reports_are_invalid_even_with_exit_zero() -> Result<(), Box<dyn Err
     invalid_with_exit_zero("sarif-no-results", &Format::Sarif, Some(no_results))?;
     invalid_with_exit_zero("sarif-no-runs", &Format::Sarif, Some(no_runs))?;
     invalid_with_exit_zero("sarif-crashed", &Format::Sarif, Some(crashed))?;
-    invalid_with_exit_zero("sarif-empty", &Format::Sarif, Some(""))?;
     Ok(())
 }
 

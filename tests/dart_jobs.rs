@@ -951,7 +951,7 @@ fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> F
             "//ignore:x\n// dart format off\n// coverage:ignore-line\nint c = 1;\n",
         ),
         (
-            "lib/d.g.dart:",
+            "lib/d.g.dart",
             "// GENERATED CODE - DO NOT MODIFY BY HAND\n// ignore_for_file: x\nint d = 1;\n",
         ),
         (

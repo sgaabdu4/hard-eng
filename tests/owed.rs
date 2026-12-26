@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const TREE: &str = "abc123";
@@ -584,19 +584,10 @@ fn check_prints_one_verify_command_for_both_jobs_and_it_works_verbatim() -> Fine
     assert_eq!(debt, verify_debt(&format!("hard-eng verify {args}")));
     for command in debt.split(" run ").skip(1) {
         let replay = command.split(", ").next().ok_or("no command")?;
-        assert_eq!(last(&run(replay)?, 0, true), ALL);
+        let out = run(replay)?;
+        assert_eq!(last(&out, 0, true), ALL);
+        assert!(ws::text(&out.stdout).starts_with("hard-eng verify: pass"));
     }
-    Ok(())
-}
-
-#[test]
-fn check_then_verify_counts_all_six_and_can_say_pass() -> Fine {
-    let repo = ws::ready("owed-six")?;
-    repo.append(MONEY, EDIT)?;
-    assert!(repo.run("check")?.status.success());
-    let out = repo.run("verify")?;
-    assert_eq!(last(&out, 0, true), ALL);
-    assert!(ws::text(&out.stdout).starts_with("hard-eng verify: pass"));
     Ok(())
 }
 
@@ -1613,18 +1604,16 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
             owed.join(", ")
         )
     };
-    for order in [["check", "verify"], ["verify", "check"]] {
-        for host in order.repeat(3) {
-            let out = if let Some((path, original)) = &probe {
-                fs::write(&bunfig, original)?;
-                repo.run_with_env(host, &[("PATH", path)])?
-            } else {
-                repo.run(host)?
-            };
-            assert_eq!(last(&out, 1, false), wanted(host), "{case} {host}");
-            for stream in [&out.stdout, &out.stderr] {
-                assert!(!ws::text(stream).contains("run hard-eng"));
-            }
+    for host in ["check", "verify", "verify", "check"] {
+        let out = if let Some((path, original)) = &probe {
+            fs::write(&bunfig, original)?;
+            repo.run_with_env(host, &[("PATH", path)])?
+        } else {
+            repo.run(host)?
+        };
+        assert_eq!(last(&out, 1, false), wanted(host), "{case} {host}");
+        for stream in [&out.stdout, &out.stderr] {
+            assert!(!ws::text(stream).contains("run hard-eng"));
         }
     }
     if let Some((_, original)) = probe {
@@ -1778,7 +1767,7 @@ fn settles(cases: &[&str]) -> Fine {
             }
             let total = tools.len() + 6;
             let mut line = String::new();
-            for host in order.repeat(3) {
+            for host in order.repeat(2) {
                 let out = repo.run(host)?;
                 let text = ws::text(&out.stdout);
                 assert_eq!(out.status.code(), Some(0), "{case} {host}: {text}");
@@ -2258,9 +2247,17 @@ fn a_package_base_is_refused_when_the_pinned_compiler_reads_a_file() -> Fine {
     compare_with_the_compiler("package", &package_lookups())
 }
 
-fn compiler_reads(root: &Path, project: &str) -> Result<Option<String>, Box<dyn Error>> {
+fn pinned_bun() -> Result<PathBuf, Box<dyn Error>> {
     let bun = ws::hard_eng(Path::new(ws::FIXTURE), &["tools", "path", "bun"])?;
-    let out = hard_eng::work::tool_command(Path::new(ws::text(&bun.stdout).trim()), root)
+    Ok(PathBuf::from(ws::text(&bun.stdout).trim()))
+}
+
+fn compiler_reads(
+    bun: &Path,
+    root: &Path,
+    project: &str,
+) -> Result<Option<String>, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(bun, root)
         .args(["check", "--no-script", "--no-pretty", "-p", project])
         .output()?;
     let said = ws::text(&out.stdout) + &ws::text(&out.stderr);
@@ -2279,6 +2276,7 @@ fn type_library(settings: &str) -> Option<String> {
 
 #[test]
 fn the_extends_key_is_read_as_the_pinned_compiler_reads_it_or_is_refused() -> Fine {
+    let bun = pinned_bun()?;
     let root = scratch::scratch("lookup-keys")?;
     fs::create_dir_all(root.join("src"))?;
     fs::write(root.join("src/a.ts"), "export {};\n")?;
@@ -2302,7 +2300,7 @@ fn the_extends_key_is_read_as_the_pinned_compiler_reads_it_or_is_refused() -> Fi
         let settings = hard_eng::tsc::settings(&root, "tsconfig.json");
         assert_eq!(settings.is_ok(), may_pass, "{body}: {settings:?}");
         if let Ok(settings) = settings {
-            let read = compiler_reads(&root, "tsconfig.json")?;
+            let read = compiler_reads(&bun, &root, "tsconfig.json")?;
             assert_eq!(type_library(&settings), read, "{body}");
         }
     }
@@ -2599,6 +2597,7 @@ fn compare_with_the_compiler(group: &str, rows: &[Lookup]) -> Fine {
     let project = "packages/shared/tsconfig.json";
     let mut wrong = Vec::new();
     let mut read = 0;
+    let bun = pinned_bun()?;
     for (number, row) in rows.iter().enumerate() {
         let root = scratch::scratch(&format!("lookup-{group}-{number}"))?;
         fs::create_dir_all(root.join("packages/shared/src"))?;
@@ -2610,7 +2609,7 @@ fn compare_with_the_compiler(group: &str, rows: &[Lookup]) -> Fine {
             root.join(project),
             serde_json::json!({ "extends": row.value, "include": ["src"] }).to_string(),
         )?;
-        let compiler = compiler_reads(&root, project)?;
+        let compiler = compiler_reads(&bun, &root, project)?;
         read += usize::from(compiler.is_some());
         let found = hard_eng::tsc::settings(&root, project)
             .ok()

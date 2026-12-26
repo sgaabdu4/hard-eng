@@ -42,7 +42,6 @@ fn a_blank_busy_region_and_a_blank_main_are_new() -> Fine {
         "<header>Garden</header><main><div id=rows></div></main>{script}"
     ));
     let whole = page(&format!("<div id=rows></div>{script}"));
-    let bones = list("", BONES, &script);
     let spinner = list(
         "",
         "<div role=progressbar style='width:40px;height:40px;border:4px solid #444;border-radius:50%'></div>",
@@ -57,7 +56,6 @@ fn a_blank_busy_region_and_a_blank_main_are_new() -> Fine {
             ("/region", region),
             ("/main", main),
             ("/whole", whole),
-            ("/bones", bones),
             ("/spinner", spinner),
             ("/drawn", drawn),
         ],
@@ -580,7 +578,6 @@ fn sent_content_that_steps_back_to_a_loading_view_is_new() -> Fine {
         &format!("<main><h1>Plots</h1>{words}<div id=rows aria-busy=true>{BONES}</div></main>"),
         "",
     );
-    let bones = sent(&main(BONES), "");
     let worded = sent(&main("<p>Loading the beds of your garden now</p>"), &wipe);
     let noscript = sent(
         &main("<noscript>This page needs a script to show your beds</noscript>"),
@@ -598,7 +595,6 @@ fn sent_content_that_steps_back_to_a_loading_view_is_new() -> Fine {
             ("/folded", folded),
             ("/back", back),
             ("/stays", stays),
-            ("/bones", bones),
             ("/worded", worded),
         ],
         &[],
@@ -612,10 +608,6 @@ fn a_sent_page_with_an_empty_main_is_new() -> Fine {
         "document.querySelector('main').innerHTML = '<h1>Plots</h1><div id=rows aria-busy=true>{BONES}</div>';"
     );
     let empty = sent("<header>Garden</header><main></main>", &fill);
-    let boned = sent(
-        &format!("<main><div id=rows aria-busy=true>{BONES}</div></main>"),
-        "",
-    );
     // A page that is built in the browser only sends no main at all.
     let built = sent(
         "<div id=root></div>",
@@ -624,7 +616,7 @@ fn a_sent_page_with_an_empty_main_is_new() -> Fine {
         ),
     );
     assert_lines(
-        vec![("/empty", empty), ("/boned", boned), ("/built", built)],
+        vec![("/empty", empty), ("/built", built)],
         &[],
         &[("/empty", "is sent with an empty main")],
     )

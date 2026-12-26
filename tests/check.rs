@@ -1490,19 +1490,20 @@ fn a_focused_or_skipped_each_form_is_refused_by_the_switch_off_rule() -> Result<
         "describe.only.each([[1]])(\"c %d\", () => {});",
         "describe.skip.each([[1]])(\"d %d\", () => {});",
     ];
+    let file = "packages/shared/src/money.test.ts";
+    let repo = ready("check-each-form")?;
+    let before = fs::read_to_string(repo.root.join(file))?.lines().count();
+    for form in forms {
+        repo.append(file, &format!("\n{form}\n"))?;
+    }
+    let out = repo.run("check")?;
+    assert_eq!(out.status.code(), Some(1));
+    let errors = text(&out.stderr);
     for (number, form) in forms.iter().enumerate() {
-        let repo = ready(&format!("check-each-form-{number}"))?;
-        let before = fs::read_to_string(repo.root.join("packages/shared/src/money.test.ts"))?
-            .lines()
-            .count();
-        repo.append("packages/shared/src/money.test.ts", &format!("\n{form}\n"))?;
-        let out = repo.run("check")?;
-        assert_eq!(out.status.code(), Some(1), "{form}");
         let expected = format!(
-            "packages/shared/src/money.test.ts:{} switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
-            before + 2
+            "{file}:{} switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
+            before + 2 * (number + 1)
         );
-        let errors = text(&out.stderr);
         assert!(errors.contains(&expected), "{form}: {errors}");
     }
     Ok(())

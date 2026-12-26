@@ -316,10 +316,11 @@ fn a_file_that_does_not_parse_is_an_error() {
 
 #[test]
 fn a_fault_that_leaves_no_valid_source_is_not_made() -> Fine {
-    let source = "const c = a < b > (d);";
-    for fault in listed("a.ts", source)? {
-        assert!(fault.planted(source).is_some());
-    }
+    let source = "const c = [1+-1, true];";
+    assert_eq!(
+        planted("a.ts", source)?,
+        wanted(&[("`true` becomes `false`", "const c = [1+-1, false];")])
+    );
     Ok(())
 }
 

@@ -24,6 +24,12 @@ fn git(dir: &Path, args: &[&str]) -> Tested {
 
 /// A project whose branch `develop` holds one merged script.
 fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = project_files(name)?;
+    tried(&root)?;
+    Ok(root)
+}
+
+fn project_files(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     let root = scratch::scratch(name)?;
     git(&root, &["init", "-q", "-b", "develop"])?;
     for (file, text) in [
@@ -49,7 +55,6 @@ fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     git(&root, &["update-ref", base, "HEAD"])?;
     support::write(&root, ".env.production", "URL=x\n")?;
     support::write(&root, "local/own.ts", "export {};\n")?;
-    tried(&root)?;
     Ok(root)
 }
 
@@ -336,7 +341,13 @@ fn a_package_script_that_names_the_production_values_itself_is_judged_as_the_com
 
 /// A workspace with one package, and scripts of other kinds, all merged.
 fn workspace(name: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let root = project(name)?;
+    let root = workspace_files(name)?;
+    tried(&root)?;
+    Ok(root)
+}
+
+fn workspace_files(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = project_files(name)?;
     for (file, text) in [
         (
             "packages/api/package.json",
@@ -360,7 +371,6 @@ fn workspace(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         &["update-ref", "refs/remotes/origin/develop", "HEAD"],
     )?;
     support::write(&root, "config/.env.production", "URL=x\n")?;
-    tried(&root)?;
     Ok(root)
 }
 
@@ -404,7 +414,7 @@ fn a_script_of_another_package_is_found_by_the_folder_or_the_filter() -> Tested 
 
 /// The project with these scripts in its package, all merged.
 fn with_scripts(name: &str, scripts: &str) -> Result<PathBuf, Box<dyn Error>> {
-    let root = workspace(name)?;
+    let root = workspace_files(name)?;
     let text = format!("{{\"name\": \"top\", \"scripts\": {{{scripts}}}}}");
     support::write(&root, "package.json", &text)?;
     support::write(&root, "scripts/sitemap.mjs", "export {};\n")?;

@@ -139,7 +139,7 @@ fn a_slow_tap_and_a_control_that_moves_when_pressed_are_new() -> Fine {
     )
     .replace("<button id=go>", "<button id=go aria-expanded=false>");
     let steps = [
-        ("/slow", STEP),
+        ("/busy", STEP),
         ("/jumps", STEP),
         ("/quick", STEP),
         ("/grows", STEP),
@@ -150,7 +150,7 @@ fn a_slow_tap_and_a_control_that_moves_when_pressed_are_new() -> Fine {
     ];
     assert_lines(
         vec![
-            ("/slow", slow),
+            ("/busy", slow),
             ("/jumps", jumps),
             ("/quick", quick),
             ("/grows", grows),
@@ -161,7 +161,7 @@ fn a_slow_tap_and_a_control_that_moves_when_pressed_are_new() -> Fine {
         ],
         &steps,
         &[
-            ("/slow", "a tap takes more than 200 ms"),
+            ("/busy", "a tap takes more than 200 ms"),
             ("/jumps", "moves away under the finger"),
             ("/later", "one task holds a frame for more than 200 ms"),
         ],

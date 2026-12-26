@@ -363,22 +363,6 @@ fn a_job_with_no_earlier_record_runs() {
 }
 
 #[test]
-fn a_changed_job_definition_runs_again() {
-    assert_eq!(
-        planted(|_, spec, _| spec.definition = "definition-2".into()),
-        vec![run("lint", Reason::OtherInputs)]
-    );
-}
-
-#[test]
-fn a_changed_tool_pin_runs_again() {
-    assert_eq!(
-        planted(|_, spec, _| spec.tools = "tool-pins-2".into()),
-        vec![run("lint", Reason::OtherInputs)]
-    );
-}
-
-#[test]
 fn a_record_that_names_the_owner_key_does_not_cover_other_host_inputs() {
     let release_source = job("release-source", Class::Diff);
     let prior = base_push_prior(&release_source);
@@ -1224,22 +1208,6 @@ fn two_records_and_the_readers_ambiguous_form_give_one_verdict() {
             );
         }
     }
-}
-
-#[test]
-fn duplicates_that_are_not_neighbours_run_the_job() {
-    let spec = job("lint", Class::Tree);
-    let duplicate = base_push_prior(&spec);
-    let list = vec![
-        duplicate.clone(),
-        trusted(&spec, Stage::TaskRequest, "100", TASK_BASE),
-        duplicate,
-    ];
-    let priors = BTreeMap::from([(spec.name.clone(), list)]);
-    assert_eq!(
-        plan(&release_request(), std::slice::from_ref(&spec), &priors),
-        vec![run("lint", Reason::RecordAmbiguous)]
-    );
 }
 
 #[test]

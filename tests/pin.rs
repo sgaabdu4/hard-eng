@@ -658,16 +658,16 @@ fn another_version_gives_the_command_to_the_pinned_one() -> Tested {
     executable(&project.root.join(LAUNCHER), b"")?;
     let out = project.command(PROGRAM).args(check).output()?;
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
-    for part in [
-        "names another version",
-        "`.he/hard-eng check --base HEAD --root .`",
-    ] {
-        assert!(
-            said(&out).contains(part) || part.starts_with('`'),
-            "{}",
-            said(&out)
-        );
-    }
+    assert!(
+        said(&out).contains("names another version"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        said(&out).contains("`.he/hard-eng check --base HEAD --root .`"),
+        "{}",
+        said(&out)
+    );
     let program = format!("data/hard-eng/programs/{digest}/hard-eng");
     executable(&project.dir.join(&program), b"")?;
     let out = project.command(PROGRAM).args(check).output()?;

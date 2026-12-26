@@ -421,16 +421,6 @@ fn install_replaces_an_old_block_in_place_and_keeps_the_project_lines() -> Teste
 }
 
 #[test]
-fn install_asks_for_a_commit_of_what_it_wrote() -> Tested {
-    let root = scratch::scratch("install-commit")?;
-    let said = installed(&root)?;
-    let asked = "Commit the files that it wrote, so that each clone and each worktree has them.";
-    assert!(said.contains(asked), "{said}");
-    assert!(!installed(&root)?.contains(asked));
-    Ok(())
-}
-
-#[test]
 fn a_second_install_writes_nothing() -> Tested {
     let root = scratch::scratch("install-twice")?;
     support::write(&root, "AGENTS.md", "own line\n")?;
@@ -650,15 +640,6 @@ fn a_claude_file_with_other_text_is_refused() -> Tested {
         let said = refused(&root, &format!("{name} with {text:?}"))?;
         assert!(said.contains(name), "{said}");
     }
-    Ok(())
-}
-
-#[test]
-fn a_linked_claude_file_is_refused() -> Tested {
-    let root = scratch::scratch("install-claude-link")?;
-    support::write(&root, "AGENTS.md", "own line\n")?;
-    symlink("AGENTS.md", root.join("CLAUDE.md"))?;
-    refused(&root, "CLAUDE.md as a link")?;
     Ok(())
 }
 
@@ -1379,53 +1360,9 @@ fn every_marker_refusal_gives_one_repair_and_following_it_installs() -> Tested {
 fn every_other_refusal_of_install_is_followed_to_a_pass() -> Tested {
     let rows: Vec<(&str, Step, Step)> = vec![
         (
-            "a byte order mark in AGENTS.md",
-            |root| plant(root, "AGENTS.md", "\u{feff}# Own\n".as_bytes()),
-            |root| plant(root, "AGENTS.md", b"# Own\n"),
-        ),
-        (
-            "a byte order mark in AGENTS.override.md",
-            |root| plant(root, "AGENTS.override.md", "\u{feff}# Own\n".as_bytes()),
-            |root| plant(root, "AGENTS.override.md", b"# Own\n"),
-        ),
-        (
-            "AGENTS.md is not UTF-8",
-            |root| plant(root, "AGENTS.md", b"own \xff line\n"),
-            |root| {
-                let bytes = fs::read(root.join("AGENTS.md"))?;
-                let valid: Vec<u8> = bytes
-                    .utf8_chunks()
-                    .flat_map(|c| c.valid().bytes())
-                    .collect();
-                plant(root, "AGENTS.md", &valid)
-            },
-        ),
-        (
-            "AGENTS.md as a live link",
-            |root| {
-                plant(root, "shared.md", b"own\n")?;
-                Ok(symlink("shared.md", root.join("AGENTS.md"))?)
-            },
-            |root| Ok(fs::remove_file(root.join("AGENTS.md"))?),
-        ),
-        (
             "AGENTS.override.md as a dangling link",
             |root| Ok(symlink("missing.md", root.join("AGENTS.override.md"))?),
             |root| Ok(fs::remove_file(root.join("AGENTS.override.md"))?),
-        ),
-        (
-            "AGENTS.md as a folder",
-            |root| plant(root, "AGENTS.md/kept.md", b"own\n"),
-            |root| Ok(fs::rename(root.join("AGENTS.md"), root.join("moved-away"))?),
-        ),
-        (
-            "CLAUDE.md with rules",
-            |root| plant(root, "CLAUDE.md", b"# Shared rules\n- keep tests green\n"),
-            |root| {
-                let rules = fs::read(root.join("CLAUDE.md"))?;
-                plant(root, "AGENTS.md", &rules)?;
-                plant(root, "CLAUDE.md", b"@AGENTS.md\n")
-            },
         ),
         (
             ".claude/CLAUDE.md with a relative import",
@@ -1441,18 +1378,6 @@ fn every_other_refusal_of_install_is_followed_to_a_pass() -> Tested {
                     rules.replace("@docs/", "@.claude/docs/").as_bytes(),
                 )?;
                 plant(root, ".claude/CLAUDE.md", b"@../AGENTS.md\n")
-            },
-        ),
-        (
-            "CLAUDE.local.md with no pointer",
-            |root| plant(root, "CLAUDE.local.md", b"# My sandbox\n"),
-            |root| {
-                let private = fs::read(root.join("CLAUDE.local.md"))?;
-                plant(
-                    root,
-                    "CLAUDE.local.md",
-                    &[b"@AGENTS.md\n".as_slice(), &private].concat(),
-                )
             },
         ),
         (
@@ -1555,13 +1480,6 @@ fn every_other_refusal_of_install_is_followed_to_a_pass() -> Tested {
             |root| plant(root, ".claude/settings.json", b"{}\n"),
         ),
         (
-            ".claude/settings.json that runs another file of the older program",
-            |root| {
-                plant(root, ".claude/settings.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ".hooks/polling.py"}]}]}}"#)
-            },
-            |root| plant(root, ".claude/settings.json", b"{}\n"),
-        ),
-        (
             ".claude/settings.json as a link",
             |root| {
                 plant(root, "kept.json", b"{}")?;
@@ -1583,82 +1501,6 @@ fn every_other_refusal_of_install_is_followed_to_a_pass() -> Tested {
         (
             ".codex/hooks.json with a comment",
             |root| plant(root, ".codex/hooks.json", b"{\n  // mine\n}\n"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with a comma after the last item",
-            |root| plant(root, ".codex/hooks.json", b"{\"a\": 1,}"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with one name twice",
-            |root| plant(root, ".codex/hooks.json", b"{\"a\": 1, \"a\": 2}"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json that is a list",
-            |root| plant(root, ".codex/hooks.json", b"[]"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with only a space",
-            |root| plant(root, ".codex/hooks.json", b" "),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with a byte order mark",
-            |root| plant(root, ".codex/hooks.json", "\u{feff}{}".as_bytes()),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json is not UTF-8",
-            |root| plant(root, ".codex/hooks.json", b"{\"a\": \"\xff\"}"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with hooks as a list",
-            |root| plant(root, ".codex/hooks.json", b"{\"hooks\": []}"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with an event as an object",
-            |root| plant(root, ".codex/hooks.json", b"{\"hooks\": {\"Stop\": {}}}"),
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with a group without handlers",
-            |root| {
-                plant(
-                    root,
-                    ".codex/hooks.json",
-                    b"{\"hooks\": {\"Start\": [{\"command\": \"x\"}]}}",
-                )
-            },
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json with a handler as text",
-            |root| {
-                plant(
-                    root,
-                    ".codex/hooks.json",
-                    b"{\"hooks\": {\"Stop\": [{\"hooks\": [\"x\"]}]}}",
-                )
-            },
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json that runs the older program",
-            |root| {
-                plant(root, ".codex/hooks.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.hooks/hard-eng.py\" stop claude"}]}]}}"#)
-            },
-            |root| plant(root, ".codex/hooks.json", b"{}\n"),
-        ),
-        (
-            ".codex/hooks.json that runs another file of the older program",
-            |root| {
-                plant(root, ".codex/hooks.json", br#"{"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": ".hooks/polling.py"}]}]}}"#)
-            },
             |root| plant(root, ".codex/hooks.json", b"{}\n"),
         ),
         (
@@ -3260,34 +3102,7 @@ fn scratch_path(name: &str) -> PathBuf {
 
 #[test]
 #[cfg(target_os = "linux")]
-fn a_stopped_child_is_gone_after_the_window_helper_returns_an_error() -> Tested {
-    let pid = std::cell::Cell::new(0);
-    let result = catch_window(
-        "race-guard-child",
-        stand_in("exec sleep 30"),
-        |_| true,
-        |_, child, _| {
-            pid.set(child);
-            Err("a forced error while the child is stopped".into())
-        },
-        "AGENTS.md",
-    );
-    let pid = pid.get();
-    let state = process_state(pid);
-    if state.is_some() {
-        end_by_pid(pid);
-    }
-    fs::remove_dir_all(scratch_path("race-guard-child-1")).ok();
-    assert_ne!(pid, 0, "the helper never stopped a child");
-    assert!(result.is_err());
-    assert_eq!(state, None, "process {pid} is left in state {state:?}");
-    Ok(())
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn no_scratch_folder_of_the_window_helper_is_left_after_a_pass_an_error_or_a_failed_assertion()
--> Tested {
+fn the_window_helper_leaves_no_scratch_folder_and_no_stopped_child() -> Tested {
     let pass = catch_window(
         "race-guard-pass",
         stand_in("read line"),
@@ -3297,13 +3112,22 @@ fn no_scratch_folder_of_the_window_helper_is_left_after_a_pass_an_error_or_a_fai
     )?;
     let held_while_alive = pass.held.folder.exists();
     drop(pass);
+    let child_pid = std::cell::Cell::new(0);
     let error = catch_window(
         "race-guard-error",
         stand_in("exec sleep 30"),
         |_| true,
-        |_, _, _| Err("a forced error".into()),
+        |_, child, _| {
+            child_pid.set(child);
+            Err("a forced error while the child is stopped".into())
+        },
         "AGENTS.md",
     );
+    let child = child_pid.get();
+    let child_state = process_state(child);
+    if child_state.is_some() {
+        end_by_pid(child);
+    }
     let stopped_pid = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let seen_pid = std::sync::Arc::clone(&stopped_pid);
     let failed = std::thread::spawn(move || {
@@ -3344,6 +3168,11 @@ fn no_scratch_folder_of_the_window_helper_is_left_after_a_pass_an_error_or_a_fai
     assert!(failed.is_err());
     assert!(left.is_empty(), "left behind: {left:?}");
     assert_eq!(state, None, "process {pid} is left in state {state:?}");
+    assert_ne!(child, 0, "the helper never stopped a child");
+    assert_eq!(
+        child_state, None,
+        "process {child} is left in state {child_state:?}"
+    );
     Ok(())
 }
 

@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
 use std::time::Duration;
@@ -579,7 +580,7 @@ fn a_commit_that_the_sealed_git_writes_with_no_identity_logs_the_sealed_identity
     );
     let mut child = sealed::own_git(&dir)
         .args(["fast-import", "--quiet"])
-        .stdin(std::process::Stdio::piped())
+        .stdin(Stdio::piped())
         .spawn()?;
     child
         .stdin
@@ -1566,18 +1567,33 @@ fn the_archive_print_says_not_read_for_a_failed_download_and_counts_json_records
     Ok(())
 }
 
+/// Commits one on the other above `before`, the oldest first. One process makes all of them.
+fn chain(repo: &Repo, count: usize) -> Result<Vec<String>, Box<dyn Error>> {
+    let step =
+        "commit refs/heads/chain\ncommitter fixture <fixture@example.invalid> now\ndata 4\nstep\n";
+    let first = format!("{step}from {}\nM 040000 {} \"\"\n", repo.before, repo.tree);
+    let stream = first + &step.repeat(count - 1);
+    let mut child = sealed::own_git(&repo.root)
+        .args(["fast-import", "--quiet", "--date-format=now"])
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let mut to = child.stdin.take().ok_or("no input of git")?;
+    to.write_all(stream.as_bytes())?;
+    drop(to);
+    let status = child.wait()?;
+    if !status.success() {
+        return Err(format!("git fast-import: {status}").into());
+    }
+    let span = format!("{}..refs/heads/chain", repo.before);
+    let made = git(&repo.root, &["rev-list", "--reverse", &span])?;
+    git(&repo.root, &["update-ref", "-d", "refs/heads/chain"])?;
+    Ok(made.lines().map(str::to_owned).collect())
+}
+
 #[test]
 fn a_push_of_more_than_1000_commits_says_more_than_1000() -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-walk")?;
-    let mut tip = repo.before.clone();
-    let mut tips = Vec::new();
-    for _ in 0..1001 {
-        tip = git(
-            &repo.root,
-            &["commit-tree", &repo.tree, "-p", &tip, "-m", "step"],
-        )?;
-        tips.push(tip.clone());
-    }
+    let tips = chain(&repo, 1001)?;
     let mut world = whole_world(&repo)?;
     world.pulls = None;
     for (count, line) in [

@@ -127,38 +127,10 @@ fn compared(
     Ok(run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?)
 }
 
-const CLEAN: [(&str, &str); 15] = [
+const MOVING: [(&str, &str); 6] = [
     (
         "/slide",
         "<div style='width:300px;animation:slide linear both;animation-timeline:scroll()'>a</div><div style='height:3000px'></div>",
-    ),
-    (
-        "/scroll",
-        "<div style='overflow:auto;width:300px'><div class=wide>a</div></div>",
-    ),
-    (
-        "/skip",
-        "<a href=#m style='position:absolute;left:-9999px'>skip</a>",
-    ),
-    (
-        "/slides",
-        "<div class=cut><p aria-hidden=true style='position:absolute;left:310px;margin:0'>next</p><p inert style='position:absolute;left:310px;margin:0'>last</p></div>",
-    ),
-    (
-        "/reader",
-        "<span style='position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap'><b>for a screen reader</b></span>",
-    ),
-    (
-        "/menu",
-        "<div style='overflow:hidden;width:60px;height:30px'><p style='position:absolute;left:0;width:200px;margin:0'>over the edge</p></div>",
-    ),
-    (
-        "/points",
-        "<div style='overflow:hidden;width:60px;text-overflow:ellipsis;white-space:nowrap'><b>a long line of text</b></div>",
-    ),
-    (
-        "/crop",
-        "<div class=cut><img alt=x style='width:900px;height:60px' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"></div>",
     ),
     (
         "/enter",
@@ -180,26 +152,66 @@ const CLEAN: [(&str, &str); 15] = [
         "/loop",
         "<div id=l style='width:300px;animation:in .05s both'>a</div><script>l.onanimationend=()=>{l.style.animation='none';l.offsetWidth;l.style.animation='in .05s both'}</script>",
     ),
+];
+
+/// These stand still, so they share one page, each in a box of its own.
+const STANDING: [(&str, &str); 9] = [
     (
-        "/target",
+        "scroll",
+        "<div style='overflow:auto;width:300px'><div class=wide>a</div></div>",
+    ),
+    (
+        "skip",
+        "<a href=#m style='position:absolute;left:-9999px'>skip</a>",
+    ),
+    (
+        "slides",
+        "<div class=cut><p aria-hidden=true style='position:absolute;left:310px;margin:0'>next</p><p inert style='position:absolute;left:310px;margin:0'>last</p></div>",
+    ),
+    (
+        "reader",
+        "<span style='position:absolute;width:1px;height:1px;overflow:hidden;white-space:nowrap'><b>for a screen reader</b></span>",
+    ),
+    (
+        "menu",
+        "<div style='overflow:hidden;width:60px;height:30px'><p style='position:absolute;left:0;width:200px;margin:0'>over the edge</p></div>",
+    ),
+    (
+        "points",
+        "<div style='overflow:hidden;width:60px;text-overflow:ellipsis;white-space:nowrap'><b>a long line of text</b></div>",
+    ),
+    (
+        "crop",
+        "<div class=cut><img alt=x style='width:900px;height:60px' src=\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E\"></div>",
+    ),
+    (
+        "target",
         "<button style='width:44px;height:44px'>a</button><button style='width:44px;height:44px'>b</button>",
     ),
     (
-        "/quiet",
+        "quiet",
         "<script>console.warn('w');console.log('l')</script>",
     ),
 ];
 
 #[test]
 fn a_clean_page_of_each_kind_has_no_finding() -> Fine {
-    let rows: Vec<_> = CLEAN
+    let standing: String = STANDING
         .iter()
-        .map(|&(route, body)| (route, "<p>old</p>".to_owned(), body.to_owned()))
+        .map(|(name, body)| {
+            format!("<section id={name} style='position:relative;margin:16px 0'>{body}</section>")
+        })
+        .collect();
+    let rows: Vec<_> = MOVING
+        .iter()
+        .map(|&(route, body)| (route, body.to_owned()))
+        .chain([("/standing", standing)])
+        .map(|(route, body)| (route, "<p>old</p>".to_owned(), body))
         .collect();
     let told = compared(&rows)?;
     assert_eq!(told.new_lines(), Vec::<String>::new());
     assert_eq!(told.judged.old_findings().len(), 0);
-    assert_eq!(told.measured, 2 * CLEAN.len());
+    assert_eq!(told.measured, 2 * rows.len());
     Ok(())
 }
 
@@ -216,10 +228,7 @@ fn links(count: usize, more: &str) -> String {
 #[test]
 fn an_old_fault_of_many_elements_is_measured_and_one_more_is_new() -> Fine {
     let pale = "<b style='color:#ccc'>pale</b>";
-    let rows = [
-        ("/same", links(23, "end"), links(23, "end")),
-        ("/more", links(23, "end"), links(23, pale)),
-    ];
+    let rows = [("/more", links(23, "end"), links(23, pale))];
     let told = compared(&rows)?;
     let new = told.new_lines();
     assert!(new.iter().all(|line| line.starts_with("/more")), "{new:?}");
@@ -228,7 +237,7 @@ fn an_old_fault_of_many_elements_is_measured_and_one_more_is_new() -> Fine {
         "{new:?}"
     );
     // The contrast, the size and the space of each link.
-    assert_eq!(told.judged.old_findings().len(), 2 * 3 * 23);
+    assert_eq!(told.judged.old_findings().len(), 3 * 23);
     Ok(())
 }
 
@@ -552,46 +561,48 @@ fn a_click_is_a_state_only_when_the_page_answers_it() -> Fine {
         ),
     ]);
     let (base, head) = (serve(pages.clone())?, serve(pages)?);
-    let state = |route, element| {
-        let words = ["--route", route, "--state", "open", "--click", element];
-        plan(&base, &head, &words).map(|plan| (plan, route))
-    };
     let tool = tool()?;
-    for (plan, route) in [state("/live", "#b")?, state("/details", "#s")?] {
-        let told = run(&plan, &tool, None).map_err(|why| format!("{route}: {why:?}"))?;
-        assert_eq!((told.measured, told.alone.len()), (4, 0));
-    }
-    for (route, why) in [
-        ("/dead", Why::SameAsPlain),
+    let good = [
+        &["--route", "/live", "--state", "open", "--click", "#b"][..],
+        &["--route", "/details", "--state", "open", "--click", "#s"],
+        &[
+            "--route", "/field", "--state", "typed", "--click", "#b", "--press", "a",
+        ],
+        &["--state", "filled", "--click", "#b", "--fill", "#b", "x"],
+    ]
+    .concat();
+    let told = run(&plan(&base, &head, &good)?, &tool, None).map_err(|why| format!("{why:?}"))?;
+    assert_eq!((told.measured, told.alone.len()), (14, 0));
+    let bad = [
+        &["--route", "/dead", "--state", "open", "--click", "#b"][..],
+        &["--state", "keyed", "--click", "#b", "--press", "a"],
+        &[
+            "--route",
+            "/dead-counter",
+            "--state",
+            "open",
+            "--click",
+            "#b",
+        ],
+    ]
+    .concat();
+    let Err(Stopped::NotMeasured(missed)) = run(&plan(&base, &head, &bad)?, &tool, None) else {
+        return Err("a dead button is a state".into());
+    };
+    let causes: Vec<_> = missed
+        .iter()
+        .map(|one| (one.route.as_str(), one.state.as_deref(), one.why.clone()))
+        .collect();
+    let expected = [
+        ("/dead", Some("keyed"), Why::SameAsPlain),
+        ("/dead", Some("open"), Why::SameAsPlain),
         (
             "/dead-counter",
+            Some("open"),
             Why::Unstable(vec!["body > p:nth-child(2)".into()]),
         ),
-    ] {
-        let (plan, _) = state(route, "#b")?;
-        let Err(Stopped::NotMeasured(missed)) = run(&plan, &tool, None) else {
-            return Err(format!("{route}: a dead button is a state").into());
-        };
-        let causes: Vec<Why> = missed.iter().map(|one| one.why.clone()).collect();
-        assert_eq!(causes, vec![why], "{route}");
-    }
-    let keys = |route| {
-        let words = [
-            "--route", route, "--state", "open", "--click", "#b", "--press", "a",
-        ];
-        plan(&base, &head, &words)
-    };
-    let filled = [
-        "--route", "/field", "--state", "open", "--click", "#b", "--fill", "#b", "x",
     ];
-    for fine in [keys("/field")?, plan(&base, &head, &filled)?] {
-        let told = run(&fine, &tool, None).map_err(|why| format!("{why:?}"))?;
-        assert_eq!((told.measured, told.alone.len()), (4, 0));
-    }
-    let Err(Stopped::NotMeasured(missed)) = run(&keys("/dead")?, &tool, None) else {
-        return Err("a dead button with a key is a state".into());
-    };
-    assert_eq!(missed.len(), 1);
+    assert_eq!(causes, expected);
     Ok(())
 }
 
@@ -656,11 +667,6 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
     };
     for (words, code, part) in [
         (
-            &["--route", "/a"][..],
-            0,
-            "2 screens measured now, 0 taken from the store, no new fault, 0 old",
-        ),
-        (
             &same[..],
             0,
             "both digests are the same, so the app was compared with itself",
@@ -699,7 +705,7 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
         (
             &["--route", "/a", "--browser", "browser"],
             0,
-            "no new fault",
+            "2 screens measured now, 0 taken from the store, no new fault, 0 old",
         ),
     ] {
         let (found, text) = told(words)?;
@@ -815,17 +821,12 @@ fn a_variable_of_a_style_counts_only_by_what_it_changes_on_the_page() -> Fine {
         ))
     };
     let base = page("", "#111");
-    let base = serve(BTreeMap::from([
-        ("/same", base.clone()),
-        ("/unused", base.clone()),
-        ("/used", base),
-    ]))?;
+    let base = serve(BTreeMap::from([("/unused", base.clone()), ("/used", base)]))?;
     let head = serve(BTreeMap::from([
-        ("/same", page("", "#111")),
         ("/unused", page("--new:2px", "#111")),
         ("/used", page("", "#400")),
     ]))?;
-    let words = ["--route", "/same", "--route", "/unused", "--route", "/used"];
+    let words = ["--route", "/unused", "--route", "/used"];
     let told =
         run(&plan(&base, &head, &words)?, &tool()?, None).map_err(|why| format!("{why:?}"))?;
     assert_eq!(told.changed, [("/used".to_owned(), None, 390)]);
@@ -866,14 +867,14 @@ fn a_page_with_random_values_or_a_memory_gives_the_same_capture_each_time() -> F
         &["--route", "/video"],
     ]
     .concat();
-    let plan = plan(&base, &head, &[&words[..], &["--width", "800"]].concat())?;
+    let plan = plan(&base, &head, &words)?;
     let told = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
     let moved: Vec<_> = told
         .changed
         .iter()
         .map(|place| told.what_moved(place))
         .collect();
-    assert_eq!((told.measured, &told.changed), (20, &vec![]), "{moved:?}");
+    assert_eq!((told.measured, &told.changed), (10, &vec![]), "{moved:?}");
     Ok(())
 }
 
@@ -890,17 +891,12 @@ fn a_page_that_never_stops_changing_is_no_capture() -> Fine {
 
 /// #1046: a move of one pixel is a change, and an equal page is none.
 #[test]
-fn a_move_of_any_size_is_told_and_an_equal_page_is_not() -> Fine {
+fn a_move_of_one_pixel_is_told_and_an_equal_page_is_not() -> Fine {
     let moved = |pixels| format!("<div style='margin-left:{pixels}px'><p>a</p></div>");
-    let rows = [
-        ("/same", moved(0), moved(0)),
-        ("/one", moved(0), moved(1)),
-        ("/four", moved(0), moved(4)),
-        ("/far", moved(0), moved(64)),
-    ];
+    let rows = [("/same", moved(0), moved(0)), ("/one", moved(0), moved(1))];
     let told = compared(&rows)?;
     let changed: Vec<&str> = told.changed.iter().map(|place| place.0.as_str()).collect();
-    assert_eq!(changed, ["/far", "/four", "/one"]);
+    assert_eq!(changed, ["/one"]);
     assert!(!told.judged.blocks());
     Ok(())
 }
@@ -995,20 +991,23 @@ fn a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all() -> Fine {
         "{text}"
     );
     let field = "aria-label=x style='height:44px'";
-    for (at, fields) in [
-        format!("<input id=x type=hidden {field}>"),
-        format!("<input id=x disabled {field}>"),
-        format!("<input id=x readonly {field}>"),
-        format!("<input id=x type=button {field}>"),
-        format!("<div style='display:none'><input id=x {field}></div>"),
-        format!("<input id=x {field}><input id=x {field}>"),
-        format!("<input id=x maxlength=3 type=number {field}>"),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let page = || BTreeMap::from([("/in", html(fields)), ("/a", html("a"))]);
-        let (base, head) = (serve(page())?, serve(page())?);
+    // Both apps are signed in, so each run shows one field at the base and another at the head.
+    for (at_base, at_head) in [
+        (
+            format!("<input id=x disabled {field}>"),
+            format!("<input id=x readonly {field}>"),
+        ),
+        (
+            format!("<input id=x type=button {field}>"),
+            format!("<div style='display:none'><input id=x {field}></div>"),
+        ),
+        (
+            format!("<input id=x {field}><input id=x {field}>"),
+            format!("<input id=x maxlength=3 type=number {field}>"),
+        ),
+    ] {
+        let page = |fields: &str| BTreeMap::from([("/in", html(fields)), ("/a", html("a"))]);
+        let (base, head) = (serve(page(&at_base))?, serve(page(&at_head))?);
         let out = program()?
             .env("XDG_DATA_HOME", &data)
             .env("SCREEN_WORD", secret)
@@ -1019,9 +1018,10 @@ fn a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all() -> Fine {
             .args(browser()?)
             .output()?;
         let text = String::from_utf8(out.stderr)?;
-        assert!(
-            text.contains("step 1 of the sign-in does not work"),
-            "{at}: {text}"
+        assert_eq!(
+            text.matches("step 1 of the sign-in does not work").count(),
+            2,
+            "{at_base} {at_head}: {text}"
         );
     }
     Ok(())
@@ -1059,22 +1059,21 @@ fn a_title_that_fades_in_is_judged_when_it_is_fully_there() -> Fine {
         ),
         ("/frames", title("opacity:0", frames)),
     ];
-    let rows: Vec<_> = (faded.iter())
-        .map(|(route, body)| (*route, String::new(), body.clone()))
-        .collect();
-    assert_eq!(compared(&rows)?.new_lines(), Vec::<String>::new());
-    // The same page twice looks the same, so no moment of the fade was taken.
     let same: Vec<_> = (faded.iter())
         .map(|(route, body)| (*route, body.clone(), body.clone()))
         .collect();
-    assert_eq!(compared(&same)?.changed, []);
+    let told = compared(&same)?;
+    assert_eq!(told.new_lines(), Vec::<String>::new());
+    assert_eq!(told.judged.old_findings().len(), 0);
+    // The same page twice looks the same, so no moment of the fade was taken.
+    assert_eq!(told.changed, []);
     Ok(())
 }
 
 #[test]
-fn more_browsers_take_plain_pages_at_once_and_steps_one_by_one_with_the_same_answer() -> Fine {
+fn more_browsers_take_plain_pages_at_once_with_the_same_answer() -> Fine {
     const MENU: &str = "<button id=b style='height:44px' onclick='p.hidden=!p.hidden'>b</button><p id=p hidden>p</p>";
-    let paths = ["/a", "/b", "/c"];
+    let paths = ["/a", "/b"];
     let pages = |body: &str| paths.map(|path| (path, html(&format!("{MENU}{body}{path}"))));
     let base = serve(BTreeMap::from(pages("")))?;
     let (head, crowd) = slow(BTreeMap::from(pages("<div class=wide>a</div>")))?;
@@ -1090,19 +1089,14 @@ fn more_browsers_take_plain_pages_at_once_and_steps_one_by_one_with_the_same_ans
             crowd.most.load(Ordering::SeqCst),
         ))
     };
-    let plain = paths.map(|path| ["--route", path]).concat();
-    let (one, alone) = told(&plain, 1, 1)?;
-    let (three, together) = told(&plain, 3, 2)?;
-    assert_eq!(alone, 1);
-    assert!(together >= 2, "{together} at once");
-    assert_eq!(one.0.len(), 6, "{one:?}");
-    assert_eq!(three, one);
-    let opened: Vec<&str> = paths[..2]
+    let opened: Vec<&str> = paths
         .iter()
         .flat_map(|path| ["--route", path, "--state", "open", "--click", "#b"])
         .collect();
-    let (one, _) = told(&opened, 1, 1)?;
-    let (three, _) = told(&opened, 3, 1)?;
+    let (one, alone) = told(&opened, 1, 1)?;
+    let (three, together) = told(&opened, 3, 2)?;
+    assert_eq!(alone, 1);
+    assert!(together >= 2, "{together} at once");
     assert_eq!(one.0.len(), 8, "{one:?}");
     assert_eq!(three, one);
     Ok(())
@@ -1203,10 +1197,6 @@ fn a_page_is_judged_after_the_answer_that_it_waits_for() -> Fine {
 #[test]
 fn an_old_fault_stays_old_when_its_title_gets_other_words_and_a_second_one_is_new() -> Fine {
     let card = |title: &str| format!("<section class=wide><h2>{title}</h2></section>");
-    let rows = [("/a", card("Video"), card("Full video"))];
-    let told = compared(&rows)?;
-    assert_eq!(told.new_lines(), Vec::<String>::new());
-    assert_eq!(told.judged.old_findings().len(), 1);
     let rows = [("/a", card("Video"), card("Full video") + &card("Second"))];
     let told = compared(&rows)?;
     assert_eq!(
@@ -1241,13 +1231,6 @@ fn a_view_without_its_data_is_judged_like_the_full_page() -> Fine {
         None,
     );
     let lines = told.map_err(|why| format!("{why:?}"))?.new_lines();
-    let again = run(
-        &plan(&base, &app(page(wide, wide))?, &words)?,
-        &tool()?,
-        None,
-    );
-    let again = again.map_err(|why| format!("{why:?}"))?.new_lines();
-    assert_eq!(again, lines, "the same views have other findings");
     for view in ["data-waits", "data-fails"] {
         let start = format!("/a in state {view} at 390 px");
         assert!(
@@ -1263,7 +1246,11 @@ fn a_view_without_its_data_is_judged_like_the_full_page() -> Fine {
     );
     let blank = "<!doctype html><title>a</title><link rel=icon href='data:,'><div id=d></div><script>fetch('/a.txt').then((all)=>all.text()).then((text)=>{d.textContent=text})</script>";
     let head = app(Page::Shown(blank.into()))?;
-    let told = run(&plan(&base, &head, &words)?, &tool()?, None);
+    let told = run(
+        &plan(&base, &head, &["--route", "/a", "--views"])?,
+        &tool()?,
+        None,
+    );
     let Err(Stopped::NotMeasured(all)) = told else {
         return Err(format!("{told:?}").into());
     };

@@ -1716,7 +1716,7 @@ fn starts(ran: &Path) -> usize {
 }
 
 #[test]
-fn a_check_that_was_out_of_time_is_not_started_again_for_the_same_files() -> Tested {
+fn a_check_that_was_out_of_time_is_started_again_only_for_changed_files() -> Tested {
     let (root, mut session, ran, flag) = slow_app("hook-again")?;
     let told = session.told()?;
     assert!(told.starts_with(OUT_OF_TIME), "{told}");
@@ -1730,6 +1730,14 @@ fn a_check_that_was_out_of_time_is_not_started_again_for_the_same_files() -> Tes
     assert_eq!(starts(&ran), 1, "no tool started again");
 
     fs::write(&flag, "")?;
+    assert!(session.told()?.starts_with(NOT_AGAIN));
+    let file = root.join("test/main.dart");
+    let old = fs::read(&file)?;
+    write(&root, "test/main.dart", "void main() {  }\n")?;
+    assert!(session.told()?.starts_with(ONLY_OWED));
+    assert_eq!(starts(&ran), 2, "a changed file starts it");
+    fs::write(&file, old)?;
+    assert!(session.told()?.starts_with(NOT_AGAIN));
     let base = git(&root, &["rev-parse", "HEAD"])?;
     let path = session.env.first().ok_or("no PATH")?.1.clone();
     let checked = program()?
@@ -1744,18 +1752,6 @@ fn a_check_that_was_out_of_time_is_not_started_again_for_the_same_files() -> Tes
         Value::Null,
         "a finished run by hand lets it go on"
     );
-    Ok(())
-}
-
-#[test]
-fn a_changed_file_starts_a_check_that_was_out_of_time_again() -> Tested {
-    let (root, session, ran, flag) = slow_app("hook-again-changed")?;
-    assert!(session.told()?.starts_with(OUT_OF_TIME));
-    fs::write(&flag, "")?;
-    assert!(session.told()?.starts_with(NOT_AGAIN));
-    write(&root, "test/main.dart", "void main() {  }\n")?;
-    assert!(session.told()?.starts_with(ONLY_OWED));
-    assert_eq!(starts(&ran), 2);
     Ok(())
 }
 
@@ -2912,23 +2908,6 @@ fn antigravity_gets_the_line_at_a_session_start_and_is_not_judged_by_older_chang
     assert_eq!(send("Stop")?, Value::Null);
     write(&root, "note.txt", "a")?;
     assert_eq!(send("Stop")?["decision"], "continue");
-    Ok(())
-}
-
-#[test]
-fn the_words_of_the_last_message_never_block_a_turn_end() -> Tested {
-    let (root, data) = plain("hook-said")?;
-    let session = Session::new(Client::Claude, &root, &data);
-    session.start("startup")?;
-    for message in [
-        "CI runs. I'll check it when it ends.",
-        "Standup note:\n\n- Today: I'm watching the import and will report when it's done.",
-        "The cause is the cache. Want me to repair it?",
-    ] {
-        let mut input = session.stop(false);
-        input["last_assistant_message"] = json!(message);
-        assert_eq!(session.reply(&input)?["decision"], Value::Null, "{message}");
-    }
     Ok(())
 }
 
