@@ -34,6 +34,64 @@ pub(crate) fn names_app(text: &str) -> bool {
     quoted("react-dom") || quoted("vue") || APPS.iter().any(|(_, needs, _)| quoted(needs))
 }
 
+/// If a file can be the start page of an app.
+pub(crate) fn is_start(path: &str) -> bool {
+    path.rsplit('/').next() == Some("index.html") && !crate::design_parts::is_aside(path)
+}
+
+/// A page that loads the script of an app and shows no word and no picture before that runs.
+pub(crate) fn is_blank(text: &str) -> bool {
+    let low = text.to_ascii_lowercase();
+    let Some((_, body)) = low.split_once("<body") else {
+        return false;
+    };
+    let loads = body.contains("<script") && low.contains("type=\"module\"");
+    let shown = ["<img", "<svg", "<canvas", "<picture", "<video", "<iframe"];
+    let mut rest = body.split_once('>').map_or("", |(_, rest)| rest);
+    let mut words = String::new();
+    // What stands in these is no part of the first picture.
+    let quiet = [
+        ("<!--", "-->"),
+        ("<script", "</script>"),
+        ("<style", "</style>"),
+        ("<noscript", "</noscript>"),
+        ("<template", "</template>"),
+        ("<", ">"),
+    ];
+    while let Some(at) = rest.find('<') {
+        words.push_str(rest.get(..at).unwrap_or_default());
+        rest = rest.get(at..).unwrap_or_default();
+        if shown.iter().any(|tag| rest.starts_with(tag)) {
+            return false;
+        }
+        let end = quiet.iter().find(|(start, _)| rest.starts_with(start));
+        let end = end.and_then(|(_, end)| rest.split_once(end));
+        rest = end.map_or("", |(_, rest)| rest);
+    }
+    words.push_str(rest);
+    loads && words.trim().is_empty()
+}
+
+/// If the app of a start page has a step of its build that writes the pages.
+pub(crate) fn is_drawn_by_the_build(tree: &Tree<'_>, path: &str) -> bool {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let names = [
+        "package.json",
+        "vite.config.ts",
+        "vite.config.js",
+        "vite.config.mts",
+        "vite.config.mjs",
+    ];
+    names.iter().any(|name| {
+        let text = join(folder, name).and_then(|file| (tree.read)(&file));
+        text.is_some_and(|text| {
+            ["prerender", "react-snap", "vike", "-ssg"]
+                .iter()
+                .any(|word| text.contains(word))
+        })
+    })
+}
+
 /// The app that holds a file, with its folder.
 fn app_of<'p>(tree: &Tree<'_>, path: &'p str) -> Option<(App, &'p str)> {
     folders_of(path).into_iter().find_map(|folder| {
