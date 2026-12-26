@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "outcome": "A page that holds a frame of another site, such as a payment form, is measured with the pinned small Chrome too.",
+  "scope": "How the screen checks start the browser. Each site gets a process of its own, as in the whole Chrome. The browser is used for the measuring only.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "frame-of-another-site",
+      "text": "With the small Chrome a page with a frame of another site is measured, and what stands in the frame is not judged.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_layout.rs",
+        "test": "a_frame_of_another_site_is_not_judged_and_does_not_stop_the_measure"
+      }
+    }
+  ]
+}
