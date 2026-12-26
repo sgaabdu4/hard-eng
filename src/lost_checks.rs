@@ -5,6 +5,7 @@ use crate::code::{self, ancestors, field};
 use crate::design_parts;
 use crate::fallow::plain;
 use crate::git::{self, Change, GitError};
+use crate::gone_parts::{self, Gone, Parts, holds};
 use crate::tool_output::is_generated;
 use crate::{added_places, foreign, work};
 use serde_json::Value;
@@ -77,6 +78,8 @@ struct Unit {
     /// Whether a loop makes more than one test of it.
     is_table: bool,
     checks: Vec<Check>,
+    /// The names that it and the set-up of its file use in Dart.
+    used: BTreeSet<String>,
 }
 
 #[derive(Default)]
@@ -137,15 +140,17 @@ pub(crate) fn findings(
     let was = OnceCell::new();
     let is = OnceCell::new();
     let failed = OnceCell::new();
-    let is_gone = |word: &str| {
-        let was = was.get_or_init(|| {
+    let was = || {
+        was.get_or_init(|| {
             let code: Vec<&str> = paths(changes).filter(|file| is_product(file)).collect();
             old_texts(root, base, &code).unwrap_or_else(|error| {
                 drop(failed.set(error));
                 BTreeMap::new()
             })
-        });
-        was.values().any(|text| holds(text, word)) && {
+        })
+    };
+    let is_gone = |word: &str| {
+        was().values().any(|text| holds(text, word)) && {
             let is = is.get_or_init(|| {
                 let code = listed.iter().filter(|file| is_product(file));
                 code.map(|file| now(file)).collect::<Vec<String>>()
@@ -153,7 +158,26 @@ pub(crate) fn findings(
             !is.iter().any(|text| holds(text, word))
         }
     };
-    let found = lost(&texts, &is_gone);
+    let gone = OnceCell::new();
+    let is_taken_out = |used: &BTreeSet<String>| {
+        let gone = gone.get_or_init(|| {
+            let is_dart = |file: &&str| file.ends_with(".dart");
+            let is_part = |file: &&str| is_dart(file) && is_product(file);
+            let changed: BTreeSet<&str> = paths(changes).filter(is_part).collect();
+            let old = was().iter().filter(|(file, _)| is_dart(&file.as_str()));
+            let all = || listed.iter().map(String::as_str);
+            let other = all().filter(is_part).filter(|file| !changed.contains(file));
+            let tests = all().filter(|file| is_dart(file) && is_test(file));
+            Gone::new(Parts {
+                was: old.map(|(_, text)| text.clone()).collect(),
+                now: changed.iter().map(|file| now(file)).collect(),
+                still: other.map(now).collect(),
+                tests: tests.map(now).collect(),
+            })
+        });
+        gone.is_taken_out(used)
+    };
+    let found = lost(&texts, &is_gone, &is_taken_out);
     if let Some(error) = failed.into_inner() {
         return Err(error);
     }
@@ -211,23 +235,17 @@ fn is_product(file: &str) -> bool {
     (is_text || added_places::is_code(file)) && !added_places::is_test(file)
 }
 
-/// Whether the text has the word, not as a part of a longer one.
-fn holds(text: &str, word: &str) -> bool {
-    let is_part =
-        |sign: Option<char>| sign.is_some_and(|sign| sign.is_alphanumeric() || sign == '_');
-    text.match_indices(word).any(|(at, _)| {
-        let (before, after) = (text.get(..at), text.get(at + word.len()..));
-        !is_part(before.and_then(|text| text.chars().next_back()))
-            && !is_part(after.and_then(|text| text.chars().next()))
-    })
-}
-
 /// A file and a test in it.
 type At = (usize, usize);
 type IsPair<'a> = dyn Fn(&At, &At) -> bool + 'a;
 
 /// `is_gone`: whether a word stood in the changed code of the product and stands nowhere in it now.
-pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost> {
+/// `is_taken_out`: whether what a Dart test used went with its code.
+pub(crate) fn lost(
+    texts: &[Texts],
+    is_gone: &dyn Fn(&str) -> bool,
+    is_taken_out: &dyn Fn(&BTreeSet<String>) -> bool,
+) -> Vec<Lost> {
     let mut names = Vec::new();
     let (mut olds, mut news) = (Vec::new(), Vec::new());
     for text in texts {
@@ -273,7 +291,7 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
     for (file, read) in olds.iter().enumerate() {
         let units = read.units.iter().enumerate();
         for (number, unit) in units.filter(|_| names[file].ends_with(".dart")) {
-            if is_kept(&(file, number)) {
+            if is_kept(&(file, number)) || is_taken_out(&unit.used) {
                 continue;
             }
             let mut gone: Vec<&Check> = unit.checks.iter().collect();
@@ -474,6 +492,8 @@ fn read(file: &str, text: &str) -> Option<Read> {
     let said = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
     let mut found = Read::default();
     let mut units: BTreeMap<usize, Unit> = BTreeMap::new();
+    let is_dart = file.ends_with(".dart");
+    let mut set_up = BTreeSet::new();
     for node in design_parts::nodes(tree.root_node())
         .into_iter()
         .filter(Node::is_named)
@@ -486,7 +506,19 @@ fn read(file: &str, text: &str) -> Option<Read> {
                 line,
                 is_table: ancestors(node).any(|one| is_loop(one, &said)),
                 checks: Vec::new(),
+                used: if is_dart {
+                    gone_parts::used(node, &said)
+                } else {
+                    BTreeSet::new()
+                },
             });
+        }
+        let is_set_up = node.kind() == "local_variable_declaration"
+            || ["setUp(", "setUpAll("]
+                .iter()
+                .any(|word| said(node).starts_with(word));
+        if is_dart && is_set_up && !ancestors(node).any(|one| units.contains_key(&one.id())) {
+            set_up.extend(gone_parts::used(node, &said));
         }
         let is_behind_if =
             |one: Node<'_>| ancestors(one).take(2).any(|up| up.kind() == "if_statement");
@@ -506,6 +538,9 @@ fn read(file: &str, text: &str) -> Option<Read> {
         }
     }
     found.units = units.into_values().collect();
+    for unit in &mut found.units {
+        unit.used.extend(set_up.iter().cloned());
+    }
     found.units.sort_by_key(|unit| unit.line);
     Some(found)
 }
@@ -717,7 +752,7 @@ mod tests {
     }
 
     fn count(texts: &[Texts]) -> usize {
-        lost(texts, &|word| word == "gone").len()
+        lost(texts, &|word| word == "gone", &|used| used.contains("Gone")).len()
     }
 
     const SCRIPT: &str = "a.test.ts";
@@ -926,6 +961,31 @@ mod tests {
         for (file, old, new) in cases {
             assert_eq!(count(&[text(file, &old, &new)]), 0, "{old}{new}");
         }
+    }
+
+    #[test]
+    fn a_dart_test_goes_with_the_type_that_it_builds() {
+        let empty = "void main() {}\n";
+        for built in ["Gone(a)", "const Gone(a)", "Gone.wide(a)", "[Gone<int>(a)]"] {
+            let old = dart(&format!("show({built}); expect(size, 4);"));
+            assert_eq!(count(&[text(DART, &old, empty)]), 0, "{built}");
+        }
+        for named in ["Stays(a)", "/* Gone(a) */ b", "'Gone(a)'", "NotGone(a)"] {
+            let old = dart(&format!("show({named}); expect(size, 4);"));
+            assert_eq!(count(&[text(DART, &old, empty)]), 1, "{named}");
+        }
+        for before in [
+            "setUp(() { a = Gone(1); });",
+            "setUpAll(() { a = Gone(1); });",
+            "final a = Gone(1);",
+        ] {
+            let old =
+                dart("show(a); expect(size, 4);").replace("{ test", &format!("{{ {before} test"));
+            assert_eq!(count(&[text(DART, &old, empty)]), 0, "{before}");
+        }
+        let old = dart("show(Gone(a)); expect(size, 4); expect(b, 1);");
+        let new = dart("show(Stays(a)); expect(size, 4);");
+        assert_eq!(count(&[text(DART, &old, &new)]), 1);
     }
 
     #[test]
