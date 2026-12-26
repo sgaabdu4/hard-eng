@@ -194,8 +194,9 @@ fn a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part() -> T
         "screen_browser::a_planted_fault_of_each_kind_is_a_new_finding",
     ];
     let mut tests = [&TIMED[..], &["one::works"], &again].concat();
-    let world = World::new("gate-timed", &tests)?;
+    // The test program lists its tests in this order.
     tests.sort_unstable();
+    let world = World::new("gate-timed", &tests)?;
     let programs = hard_eng::git::path_text(&world.dir)?;
     let ran = world.gate(&["timed", programs], &[])?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);

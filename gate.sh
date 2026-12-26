@@ -181,8 +181,8 @@ listed() {
 
 timed() {
     listed "$1"
-    wanted=$(printf '%s\n' "$timed" "$whole_browser")
-    names=$(printf '%s\n' "$names" | grep -Fx "$wanted" || true)
+    wanted=$(printf '%s\n' "$timed" "$whole_browser" | LC_ALL=C sort)
+    names=$(printf '%s\n' "$names" | grep -Fx "$wanted" | LC_ALL=C sort)
     if [ "$names" != "$wanted" ]; then
         echo "gate: a test that gate.sh names in \`timed\` or \`whole_browser\` is gone." >&2
         exit 1
