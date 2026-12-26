@@ -1,0 +1,22 @@
+name: mac-trial
+on:
+  push:
+    branches: ["claude/project-thread-ci81pa"]
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Try the block
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"; gh release download hard-eng-0.1.9 -R "$GITHUB_REPOSITORY" -p '*darwin-arm64.gz'
+          gunzip hard-eng-*.gz; mv hard-eng-0.1.9-darwin-arm64 he; chmod +x he
+          ./he tools install agent-browser chrome-headless-shell || ./he tools install
+          bash "$GITHUB_WORKSPACE/trial/mac.sh"
