@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "outcome": "Old pages that use no shared frame fall due by a tenth with each request, also in a project that names no library or only has a DESIGN.md.",
+  "scope": "The job design and its settings. The rules on styling in screens are not changed here.",
+  "undo": "Revert the commit of this branch. A project that has `alone` in its settings takes it out first.",
+  "criteria": [
+    {
+      "id": "a-tenth",
+      "text": "An old page with no template falls due by a tenth, and DESIGN.md settles none. A page with a reason in the settings stands alone.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_pages.rs",
+        "test": "old_pages_fall_due_by_a_tenth_and_a_design_file_settles_none"
+      }
+    },
+    {
+      "id": "usual-name",
+      "text": "It holds with a library that no setting names.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_pages.rs",
+        "test": "old_pages_fall_due_with_a_library_that_only_has_a_usual_name"
+      }
+    },
+    {
+      "id": "no-library",
+      "text": "It holds with no library, and the finding says what to make.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_pages.rs",
+        "test": "old_pages_fall_due_with_no_library"
+      }
+    },
+    {
+      "id": "part-too",
+      "text": "A new part in a library that no setting names needs its line too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_parts.rs",
+        "test": "a_library_that_only_has_a_usual_name_asks_for_the_line_too"
+      }
+    },
+    {
+      "id": "flutter-frame",
+      "text": "A Flutter app with no frame makes one when two pages draw their own.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_own.rs",
+        "test": "a_flutter_app_with_no_library_makes_one_frame_when_two_pages_draw_it"
+      }
+    },
+    {
+      "id": "next-step",
+      "text": "A web app with no shared parts is told the next step and is not stopped.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_pages.rs",
+        "test": "an_app_with_no_shared_parts_gets_a_next_step_that_does_not_block"
+      }
+    }
+  ]
+}
