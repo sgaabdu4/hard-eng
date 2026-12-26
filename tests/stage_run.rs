@@ -1766,6 +1766,13 @@ fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<
             true,
         ),
     ];
+    // `check` keeps the run over the whole project there, for the old findings.
+    rows.push((
+        "the same names in the folder of the whole project",
+        with_whole(&padded_archive(&repo, 0, 0)?)?,
+        "read, 4 files, 2 records".to_owned(),
+        true,
+    ));
     for (case, blob, word) in archives::broken(&good, failed.as_bytes())? {
         rows.push((case, blob, format!("not read, {word}"), false));
     }
@@ -1803,6 +1810,20 @@ fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
+}
+
+fn with_whole(archive: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut read = zip::ZipArchive::new(Cursor::new(archive))?;
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for place in ["", "whole/"] {
+        for index in 0..read.len() {
+            let mut entry = read.by_index(index)?;
+            writer.start_file(format!("{place}{}", entry.name()?), options)?;
+            std::io::copy(&mut entry, &mut writer)?;
+        }
+    }
+    Ok(writer.finish()?.into_inner())
 }
 
 fn judged_lines(lines: Vec<String>) -> Vec<String> {

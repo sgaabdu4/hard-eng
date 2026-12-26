@@ -902,3 +902,21 @@ fn a_coverage_report_is_read_by_its_exact_name_and_any_other_entry_is_only_count
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
 }
+
+#[test]
+fn the_records_of_the_run_over_the_whole_project_beside_those_of_a_check_are_only_counted()
+-> Result<(), Box<dyn Error>> {
+    let tree = "a".repeat(40);
+    let own = format!("{tree}/js-lint.json");
+    let whole = format!("whole/{tree}/js-lint.json");
+    // An archive of GitLab holds the path from the top of the project.
+    let deeper = format!("out/whole/{tree}/js-lint.json");
+    // A project can hold the word in a name of its own, and only the folder of the tree counts.
+    let named = "whole/js-lint.json".to_owned();
+    let entries = [&own, &whole, &deeper, &named].map(|name| (name.as_str(), FIRST, Stored));
+    let archive = read_archive(&written(&entries)?).map_err(Unread::word)?;
+    let text = String::from_utf8(FIRST.into())?;
+    assert_eq!(archive.files, 4);
+    assert_eq!(archive.records, [(own, text.clone()), (named, text)]);
+    Ok(())
+}

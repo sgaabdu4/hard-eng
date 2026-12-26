@@ -102,7 +102,7 @@ fn command(args: &[String]) -> ExitCode {
                         store: None,
                         ..bun_tools(&asked.tools)
                     };
-                    let records = asked.records.join("whole");
+                    let records = asked.records.join(crate::record::WHOLE);
                     options(root, crate::git::EMPTY_TREE, records, tools)
                 })?;
                 told(summary)
