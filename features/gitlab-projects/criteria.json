@@ -77,6 +77,15 @@
       }
     },
     {
+      "id": "start-by-hand",
+      "text": "A pipeline started by hand judges what came after the last commit that passed, and says so when there is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gitlab_install.rs",
+        "test": "a_start_by_hand_judges_what_came_after_the_last_commit_that_passed"
+      }
+    },
+    {
       "id": "branch-rules",
       "text": "Each way around a merge request is named with its repair.",
       "proof": {

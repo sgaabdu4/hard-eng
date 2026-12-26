@@ -210,7 +210,9 @@ fn each_written_job_has_a_time_limit_and_only_one_of_a_request_stops_for_a_newer
             })
             .collect();
         let pushed = |branch: &str| {
-            format!("$CI_PIPELINE_SOURCE == \"push\" && $CI_COMMIT_BRANCH == \"{branch}\"")
+            format!(
+                "$CI_PIPELINE_SOURCE =~ /^(push|web|schedule|api|trigger)$/ && $CI_COMMIT_BRANCH == \"{branch}\""
+            )
         };
         let (main, develop) = (pushed("main"), pushed("develop"));
         assert_eq!(
@@ -380,6 +382,7 @@ impl Project {
             .env("TOOLS", data.join("hard-eng/tools"))
             .env("CI_MERGE_REQUEST_DIFF_BASE_SHA", "asked")
             .env("CI_COMMIT_BEFORE_SHA", "before")
+            .env("CI_COMMIT_SHA", "pushed")
             .env("CI_COMMIT_BRANCH", "develop")
             .env("CI_PIPELINE_SOURCE", "merge_request_event")
             .envs(env.iter().copied())
@@ -486,6 +489,64 @@ fn the_first_push_of_a_branch_is_told_as_not_judged_and_never_as_passed() -> Tes
         assert_eq!(ran.code, Some(1), "{}", ran.said);
         assert!(ran.said.contains("nothing was judged"), "{}", ran.said);
         assert_eq!(ran.calls, [""; 0], "{name}");
+    }
+    Ok(())
+}
+
+/// Such a start names no commit before it. What the branch holds since the last commit that passed is judged,
+/// because a push that failed can lie between the two.
+#[test]
+fn a_start_by_hand_judges_what_came_after_the_last_commit_that_passed() -> Tested {
+    let project = Project::with_job("job-by-hand", "")?;
+    project.git(&["add", "-A"])?;
+    project.commit()?;
+    let passed = project.git(&["rev-parse", "HEAD"])?.trim().to_owned();
+    project.write("one.txt", "one\n")?;
+    project.commit()?;
+    let head = project.git(&["rev-parse", "HEAD"])?.trim().to_owned();
+    let other = project.git(&["commit-tree", "-m", "other", "HEAD^{tree}"])?;
+    let api = project.root.with_file_name("api");
+    let place = "projects/7/jobs/artifacts/develop/raw/hard-eng-records";
+    fs::create_dir_all(api.join(place))?;
+    let address = format!("file://{}", api.to_str().ok_or("the path is no text")?);
+    for source in ["web", "schedule", "api", "trigger"] {
+        for name in ["check", "verify"] {
+            let run = |said: Option<&str>| -> Result<Ran, Box<dyn Error>> {
+                let file = api.join(place).join("commit");
+                match said {
+                    Some(said) => fs::write(&file, said)?,
+                    None if file.exists() => fs::remove_file(&file)?,
+                    None => {}
+                }
+                project.job(
+                    name,
+                    &[
+                        ("CI_PIPELINE_SOURCE", source),
+                        ("CI_COMMIT_BEFORE_SHA", &"0".repeat(40)),
+                        ("CI_COMMIT_SHA", &head),
+                        ("CI_COMMIT_REF_NAME", "develop"),
+                        ("CI_API_V4_URL", &address),
+                        ("CI_PROJECT_ID", "7"),
+                        ("CI_JOB_TOKEN", "token"),
+                    ],
+                )
+            };
+            let ran = run(Some(&format!("{passed}\n")))?;
+            assert_eq!(ran.code, Some(0), "{}", ran.said);
+            let command = format!("{name} --base {passed}");
+            assert!(ran.calls.contains(&command), "{:?}", ran.calls);
+            assert_eq!(project.read("hard-eng-records/commit")?.trim(), head);
+            let ran = run(Some(&head))?;
+            assert_eq!(ran.code, Some(0), "{}", ran.said);
+            assert_eq!(ran.calls, [""; 0]);
+            assert_eq!(project.read("hard-eng-records/commit")?.trim(), head);
+            for said in [None, Some(""), Some("--help"), Some(other.as_str())] {
+                let ran = run(said)?;
+                assert_eq!(ran.code, Some(1), "{said:?}: {}", ran.said);
+                assert!(ran.said.contains("nothing was judged"), "{}", ran.said);
+                assert_eq!(ran.calls, [""; 0], "{said:?}");
+            }
+        }
     }
     Ok(())
 }
