@@ -1128,6 +1128,54 @@ fn a_removed_python_test_that_the_new_code_breaks_is_a_finding() -> Tested {
     Ok(())
 }
 
+/// The old text of a helper goes into a copy of the project, and never through a link that the helper is now.
+#[test]
+fn a_test_helper_that_is_a_link_now_keeps_the_file_that_it_leads_to() -> Tested {
+    let old = MINUS.replace(
+        "import add\n",
+        "import add\nfrom tests.samples import SMALL\n",
+    );
+    let old = old.replace("-1, -1", "SMALL, SMALL");
+    let repo = project(
+        "py-removed-link",
+        &[
+            ("tests/samples.py", "SMALL = -1\n"),
+            ("test_minus.py", &old),
+        ],
+    )?;
+    // The same way leads out of the copy, because both folders stand in one folder for temporary files.
+    let shared = scratch::scratch("py-shared")?;
+    let mine = "SMALL = -1\nMINE = \"written by hand, in no commit\"\n";
+    fs::write(shared.join("samples.py"), mine)?;
+    let name = shared
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("no name")?;
+    let top = repo
+        .root
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("no folder above")?;
+    assert_eq!(Some(top), shared.parent());
+    let helper = repo.root.join("tests/samples.py");
+    fs::remove_file(&helper)?;
+    std::os::unix::fs::symlink(format!("../../{name}/samples.py"), &helper)?;
+    change(
+        &repo,
+        &[("test_minus.py", None), ("money.py", Some(BROKEN))],
+    )?;
+    let top = top.to_str().ok_or("the folder is no text")?;
+    let out = repo.run_with_env("verify", &[("TMPDIR", top)])?;
+    assert_eq!(
+        fs::read_to_string(shared.join("samples.py"))?,
+        mine,
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
 #[test]
 fn a_deleted_name_in_the_imports_frees_only_the_python_tests_that_use_it() -> Tested {
     let more = format!("{MONEY}{SUBTRACT}");
