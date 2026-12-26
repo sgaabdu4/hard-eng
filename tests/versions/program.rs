@@ -227,6 +227,8 @@ fn a_session_start_names_a_newer_release_that_is_out_for_a_week() -> Fine {
     let before = start(READ)?;
     assert!(before.contains("the base branch"), "{before}");
     assert!(!before.contains("This project is on"), "{before}");
+    let step = "hard-eng versions refresh`.";
+    assert!(before.contains(step), "{before}");
     told(&ground, two)?;
     let late = start(READ)?;
     assert!(late.contains(line), "{late}");
@@ -238,5 +240,9 @@ fn a_session_start_names_a_newer_release_that_is_out_for_a_week() -> Fine {
     ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
     let newest = start(READ)?;
     assert!(!newest.contains("This project is on"), "{newest}");
+    assert!(!newest.contains(step), "{newest}");
+    ground.write(".he/hard-eng.lock", &of("1.3.0"))?;
+    let later = start(READ + 31 * DAY)?;
+    assert!(later.contains(step), "{later}");
     Ok(())
 }

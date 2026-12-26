@@ -67,6 +67,10 @@ fn judged_places(source: &str, test: &str, held: Option<u32>) -> Result<Found, B
         root.join("package.json"),
         r#"{"name":"one","private":true}"#,
     )?;
+    fs::write(
+        root.join("tsconfig.json"),
+        r#"{ "compilerOptions": { "experimentalDecorators": true } }"#,
+    )?;
     fs::write(root.join(SOURCE), source)?;
     let start = "import { expect, test } from \"bun:test\";\nimport * as all from \"./[id].ts\";\n";
     let test = format!("{start}test(\"one\", () => {{\n  expect(all).toBeDefined();\n{test}}});\n");
@@ -154,6 +158,20 @@ fn a_function_value_that_is_only_made_and_never_called_has_no_tested_line() -> F
     assert_eq!(places(&source, &all_calls("pick"))?, []);
     let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
     assert_eq!(places(&source, "")?, [(Some(1), none.to_owned())]);
+    Ok(())
+}
+
+/// #1616
+#[test]
+fn a_parameter_that_runs_when_the_file_is_loaded_is_no_tested_line() -> Fine {
+    let source = format!(
+        "const Of = (_name: string) => (_of: object, _key: unknown, _at: number): void => undefined;\nexport class Orders {{\n  pick(\n    @Of(\"a\") a: number,\n    @Of(\"b\") _b?: string,\n  ): string {{\n{}}}\n",
+        body("  }")
+    );
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
+    assert_eq!(places(&source, "")?, [(Some(3), none.to_owned())]);
+    let calls = all_calls("pick").replace("all.pick", "new all.Orders().pick");
+    assert_eq!(places(&source, &calls)?, []);
     Ok(())
 }
 

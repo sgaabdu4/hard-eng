@@ -1,6 +1,7 @@
 //! The brief for the reader of the pictures, and the check of the reply.
 use super::shelf::{Shelf, State};
 use super::{Change, Look, MOST_LOOKS, Point, Seen, Stand, Stands, Taken, WITHOUT_LOOK};
+use crate::git::shown;
 use crate::screen_moved::{Shapes, moved};
 use crate::tools::sha256_hex;
 use serde::Deserialize;
@@ -333,8 +334,16 @@ Rules:
             format!("{} screens", owed.len())
         },
         change.head,
-        crate::git::shown(&change.root),
+        shown(&change.root),
     );
+    if !change.approved.is_empty() {
+        let files: Vec<String> = change.approved.iter().map(|one| shown(one)).collect();
+        let _ = writeln!(
+            out,
+            "The person approved this design: {}. What it shows is decided, also against a rule above, and is no fault. A screen that shows it in another way is a point of the rule `one look`.",
+            files.join(" ")
+        );
+    }
     for (at, one) in owed.iter().enumerate() {
         let Owed {
             seen,
@@ -344,9 +353,7 @@ Rules:
         } = one;
         let folder = |seen: &Seen, files: &[String]| {
             let folder = shelf.path(&seen.files);
-            let files = files
-                .iter()
-                .map(|file| crate::git::shown(&folder.join(file)));
+            let files = files.iter().map(|file| shown(&folder.join(file)));
             files.collect::<Vec<_>>().join(" ")
         };
         let _ = writeln!(out, "Screen {}: {}", at + 1, seen.name.text());
