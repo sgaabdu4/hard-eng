@@ -278,5 +278,9 @@ fn a_tag_that_could_change_the_address_is_not_sent() -> Fine {
         own.tag_commit("o/young", "v1.0.0")?.as_deref(),
         Some(IN_USE)
     );
+    let asked = fake.targets();
+    let each: std::collections::BTreeSet<&str> =
+        asked.iter().map(|call| call.target.as_str()).collect();
+    assert_eq!(asked.len(), each.len(), "one address was asked twice");
     Ok(())
 }

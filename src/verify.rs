@@ -617,8 +617,9 @@ fn no_package(
         .chain(left)
         .chain(screens.findings)
         .collect();
-    let passed = lines.is_empty() && refusal.is_none();
-    if lines.is_empty() {
+    let is_quiet = lines.is_empty();
+    let passed = is_quiet && refusal.is_none();
+    if is_quiet {
         let tests: usize = loaded.dart.tests.values().map(BTreeSet::len).sum();
         let jobs = finished.len() + others.len() + screens.jobs;
         let what = if finished.is_empty() {
@@ -649,7 +650,7 @@ fn no_package(
     lines.splice(at..at, loaded.unjudged().into_iter().chain(screens.notes));
     lines.splice(at..at, ledger.told.clone());
     lines.push(end);
-    if let Some(cause) = &refusal {
+    if let Some(cause) = refusal.as_ref().filter(|_| is_quiet) {
         lines.insert(0, cause.unsettled("verify"));
     }
     Ok(Summary {

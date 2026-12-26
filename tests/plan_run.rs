@@ -1176,6 +1176,7 @@ fn wrong_words_print_the_usage_of_plan_and_exit_with_2() -> Tested {
     for (at, word, wanted) in [
         (0, "--bases", "--bases is not a flag of plan"),
         (2, "--base", "--base is given twice"),
+        (1, "--file", "--base has no value"),
         (
             3,
             "../c.json",
@@ -1820,6 +1821,11 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
             )],
         );
     }
+    project.commit(&[
+        (CRITERIA, &with("production-deploy-by-branch")),
+        (".gitlab-ci.yml", "ship:\n  script: [make]\n"),
+    ])?;
+    project.plan("verify")?.says(0, &["verified 1 rows"]);
     let deploy = "on:\n  push:\n    branches: [main]\njobs:\n  ship: { runs-on: ubuntu-latest, steps: [{ run: ./deploy.sh }] }\n";
     project.commit(&[
         (".github/workflows/deploy.yml", deploy),

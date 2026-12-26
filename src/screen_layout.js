@@ -867,7 +867,7 @@
         let isParked = false;
         if (cut >= rect.height) {
           for (let at = control; at && at !== holder; at = above(at)) {
-            if (style(at).transform !== "none" || ["absolute", "fixed"].includes(style(at).position)) isParked = true;
+            if (style(at).transform !== "none" || style(at).translate !== "none" || ["absolute", "fixed"].includes(style(at).position)) isParked = true;
           }
         }
         const isMeant = isClamped || isParked || referred.has(holder.id) || opensMore(holder, control);

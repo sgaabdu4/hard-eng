@@ -743,6 +743,9 @@ fn the_command_refuses_what_it_cannot_run() -> Tested {
     project
         .ask(&["service", "--row", "pay"])?
         .says(2, &["usage: hard-eng service "]);
+    project
+        .ask(&["service", "--row", "--base", "HEAD", "--file", CRITERIA])?
+        .says(2, &["--row has no value"]);
     assert!(project.service.requests().is_empty());
     assert!(project.records()?.is_empty());
     Ok(())

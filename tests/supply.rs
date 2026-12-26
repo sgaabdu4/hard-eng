@@ -596,6 +596,21 @@ fn an_earlier_commit_answers_only_for_the_secrets_that_it_brought() -> Fine {
 }
 
 #[test]
+fn a_file_that_took_the_place_of_a_submodule_is_read_in_each_commit() -> Fine {
+    let mut repo = project("supply-submodule")?;
+    let link = format!("160000,{},vendor", "1".repeat(40));
+    git(&repo.root, &["update-index", "--add", "--cacheinfo", &link])?;
+    git(&repo.root, &["commit", "-qm", "submodule"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    git(&repo.root, &["rm", "-q", "--cached", "vendor"])?;
+    let brought = commit(&repo, "vendor", Some(&format!("{PLANTED}\n")))?;
+    commit(&repo, "vendor", Some("b\n"))?;
+    let short = brought.get(..12).unwrap_or_default();
+    has(&check(&repo)?, false, &[&format!("in commit {short}")]);
+    Ok(())
+}
+
+#[test]
 fn a_missing_scanner_is_owed_with_its_step_and_never_a_pass() -> Fine {
     let repo = project("supply-no-tool")?;
     let none = scratch("supply-no-tool-scanners")?;

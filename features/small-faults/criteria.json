@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "outcome": "Small faults that a reading of the whole source found are gone, each with a test.",
+  "scope": "The named places only. No check is added or taken away.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "no-flag-as-value", "text": "A flag is never taken as the value of the flag before it.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "wrong_words_print_the_usage_of_plan_and_exit_with_2" } },
+    { "id": "gitlab-deploy-rule", "text": "A plan can name a deploy rule in a project with GitLab only.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project" } },
+    { "id": "file-for-submodule", "text": "A file in the place of a submodule is checked.",
+      "proof": { "kind": "test", "file": "tests/supply.rs", "test": "a_file_that_took_the_place_of_a_submodule_is_read_in_each_commit" } },
+    { "id": "calls-end", "text": "A workflow that calls itself is read to an end.",
+      "proof": { "kind": "test", "file": "tests/deploy_together.rs", "test": "a_workflow_that_calls_itself_with_a_longer_input_each_time_comes_to_an_end" } },
+    { "id": "column-named-key", "text": "An access rule on a column named key or index is judged.",
+      "proof": { "kind": "test", "file": "tests/schema/open_tables.rs", "test": "a_column_with_the_name_key_or_index_is_known_to_an_access_rule" } },
+    { "id": "findings-told-right", "text": "A run with findings does not say that it found nothing.",
+      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_python_test_that_fails_or_cannot_be_read_is_a_finding_at_its_place" } }
+  ]
+}

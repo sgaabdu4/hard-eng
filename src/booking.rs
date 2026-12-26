@@ -701,7 +701,7 @@ pub(crate) fn holder(data: &Path, folder: &Path) -> sys::Result<Option<String>> 
         if lease.folder.starts_with(folder)
             && (!lease.finished && lease.owner.alive()?
                 || linux::group_alive(&lease.groups, &lease.starts)?
-                || inherited(&dir, token)?)
+                || idle::is_held(&store::child_guard(&dir, token)))
         {
             return Ok(Some(lease.job.clone()));
         }

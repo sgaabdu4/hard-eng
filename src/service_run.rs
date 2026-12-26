@@ -36,7 +36,7 @@ fn parse(words: &[&str]) -> Result<Config, String> {
     let (mut root, mut base, mut file, mut row) = (None, None, None, None);
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
-        let value = *rest.next().ok_or_else(|| format!("{flag} has no value"))?;
+        let value = cli::value_of(&mut rest).ok_or_else(|| format!("{flag} has no value"))?;
         let slot = match *flag {
             "--root" => &mut root,
             "--base" => &mut base,

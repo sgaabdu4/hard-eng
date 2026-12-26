@@ -198,6 +198,14 @@ fn a_group_of_the_job_a_caller_or_a_called_workflow_counts() {
 }
 
 #[test]
+fn a_workflow_that_calls_itself_with_a_longer_input_each_time_comes_to_an_end() {
+    let again = format!(
+        "on: {{push: {{branches: [develop]}}, workflow_call: {{inputs: {{place: {{type: string}}}}}}}}\njobs:\n  ship: {{environment: staging}}\n  again:\n    uses: ./{WORKFLOW}\n    with: {{place: \"${{{{ inputs.place }}}}x\"}}\n"
+    );
+    assert_eq!(said(&[(WORKFLOW, &again)], None), [MIX, MIX]);
+}
+
+#[test]
 fn a_job_that_shows_no_deploy_is_not_refused() {
     let ask = |triggers: &str, head: &str, job: &str| {
         let text =

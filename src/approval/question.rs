@@ -1,6 +1,7 @@
 use super::reader;
 use crate::tools::sha256_hex;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -30,10 +31,45 @@ pub(super) struct Question {
     pub kind: Kind,
 }
 
-/// Characters that change what a terminal or a person sees around them.
+/// Default_Ignorable_Code_Point and the general category Cf of Unicode 17.0.0
+/// (DerivedCoreProperties.txt, DerivedGeneralCategory.txt), with U+2028 and U+2029.
+const SHOWS_NOTHING: [RangeInclusive<char>; 25] = [
+    '\u{ad}'..='\u{ad}',
+    '\u{34f}'..='\u{34f}',
+    '\u{600}'..='\u{605}',
+    '\u{61c}'..='\u{61c}',
+    '\u{6dd}'..='\u{6dd}',
+    '\u{70f}'..='\u{70f}',
+    '\u{890}'..='\u{891}',
+    '\u{8e2}'..='\u{8e2}',
+    '\u{115f}'..='\u{1160}',
+    '\u{17b4}'..='\u{17b5}',
+    '\u{180b}'..='\u{180f}',
+    '\u{200b}'..='\u{200f}',
+    '\u{2028}'..='\u{202e}',
+    '\u{2060}'..='\u{206f}',
+    '\u{3164}'..='\u{3164}',
+    '\u{fe00}'..='\u{fe0f}',
+    '\u{feff}'..='\u{feff}',
+    '\u{ffa0}'..='\u{ffa0}',
+    '\u{fff0}'..='\u{fffb}',
+    '\u{110bd}'..='\u{110bd}',
+    '\u{110cd}'..='\u{110cd}',
+    '\u{13430}'..='\u{1343f}',
+    '\u{1bca0}'..='\u{1bca3}',
+    '\u{1d173}'..='\u{1d17a}',
+    '\u{e0000}'..='\u{e0fff}',
+];
+
+/// Whether a person sees nothing at the place of this character.
+pub(crate) fn shows_nothing(c: char) -> bool {
+    SHOWS_NOTHING.iter().any(|range| range.contains(&c))
+}
+
+/// Characters that change what a terminal or a person sees around them. The sign that only asks for
+/// the coloured form of an emoji is none.
 pub(crate) fn is_hidden(c: char) -> bool {
-    c.is_control()
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
+    c.is_control() || c != '\u{fe0f}' && shows_nothing(c)
 }
 
 impl Question {

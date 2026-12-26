@@ -6,6 +6,7 @@ use crate::git;
 use crate::gitlab;
 use crate::host::Host;
 use crate::host_write::{MergePull, Put, WriteHost};
+use crate::settled_review::Settled;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -62,18 +63,36 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     let commit = landing.merged_commit()?;
     let told = landing.read_back(&commit, &tree)?;
     let told = format!("{told}. {}", still_to_come(config, &branch));
-    let settled = judged.settled;
-    let review = if settled.is_read {
-        String::new()
-    } else {
-        format!(". {}", settled.review)
+    let line = told + &stood_in(&judged.settled);
+    Ok((line, judged.head, judged.base))
+}
+
+/// What stood in for a review or for an eval of this head.
+pub(crate) fn stood_in(settled: &Settled) -> String {
+    let review = (!settled.is_read).then_some(settled.review.as_str());
+    let eval = settled.is_eval_waived.then_some(settled.eval.trim());
+    let said: Vec<&str> = review.into_iter().chain(eval).collect();
+    if said.is_empty() {
+        return String::new();
+    }
+    format!(". {}", said.join(" "))
+}
+
+#[test]
+fn a_yes_that_stood_in_for_a_review_or_an_eval_is_told() {
+    let told = |is_read, is_eval_waived| {
+        stood_in(&Settled {
+            is_read,
+            is_eval_waived,
+            review: "Review: none.".into(),
+            eval: " Eval: stale.".into(),
+            ..Settled::default()
+        })
     };
-    let eval = if settled.is_eval_waived {
-        settled.eval
-    } else {
-        String::new()
-    };
-    Ok((format!("{told}{review}{eval}"), judged.head, judged.base))
+    assert_eq!(told(true, false), "");
+    assert_eq!(told(false, false), ". Review: none.");
+    assert_eq!(told(true, true), ". Eval: stale.");
+    assert_eq!(told(false, true), ". Review: none. Eval: stale.");
 }
 
 pub(crate) fn passed(decision: &Decision) -> Result<(), Vec<String>> {

@@ -389,3 +389,20 @@ fn a_command_that_only_lists_or_names_the_suite_runs_nothing() -> Fine {
     assert_eq!(said.places(), [at.as_str()], "{}", said.0);
     Ok(())
 }
+
+#[test]
+fn a_condition_with_very_many_brackets_is_read_to_an_end() -> Fine {
+    let repo = ready("recording-deep")?;
+    put(&repo, "playwright.config.ts", &settings(""))?;
+    let deep = format!("{}failure()", "(".repeat(100_000));
+    let text = workflow(&job(
+        "deep",
+        "npx playwright test",
+        &upload(&deep, "test-results"),
+    ));
+    put(&repo, ".github/workflows/e2e.yml", &text)?;
+    let said = check(&repo)?;
+    let told = "job deep: only a run can tell whether the upload keeps the recording";
+    assert!(said.0.contains(told));
+    Ok(())
+}

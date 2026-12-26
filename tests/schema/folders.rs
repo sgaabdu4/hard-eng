@@ -32,6 +32,22 @@ fn rollback_files_run_after_the_others_and_in_falling_order() -> Fine {
     }
     assert_found(&repo, &[])?;
 
+    // A column that no migration made keeps what is known of it under its new name.
+    put(
+        &repo,
+        "migrations/3.up.sql",
+        "ALTER TABLE a ADD d int; ALTER TABLE carts ALTER total DROP NOT NULL; ALTER TABLE carts RENAME total TO amount;",
+    )?;
+    put(
+        &repo,
+        "migrations/3.down.sql",
+        "ALTER TABLE a DROP COLUMN d; ALTER TABLE carts ALTER amount SET NOT NULL;",
+    )?;
+    let renamed = "migrations/3.up.sql:1 schema-breaks-old-code";
+    assert_found(&repo, &[renamed])?;
+    fs::remove_file(repo.root.join("migrations/3.up.sql"))?;
+    fs::remove_file(repo.root.join("migrations/3.down.sql"))?;
+
     let bad = "ALTER TABLE users DROP COLUMN name;";
     put(&repo, "migrations/2.down.sql", bad)?;
     assert_found(&repo, &["migrations/2.down.sql:1 schema-removes-data"])?;

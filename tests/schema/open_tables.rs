@@ -235,6 +235,20 @@ fn an_access_rule_that_runs_for_each_row_fails_and_one_that_runs_once_passes() -
     )
 }
 
+/// `key` and `index` begin no constraint in Postgres, so they are columns.
+#[test]
+fn a_column_with_the_name_key_or_index_is_known_to_an_access_rule() -> Fine {
+    let old = "create table notes (id uuid primary key, index int, key uuid);\n".to_owned()
+        + &on("notes")
+        + "create table members (member uuid primary key, team uuid);\n"
+        + &on("members");
+    let repo = supabase("policy-key", &old)?;
+    let policy = "create policy p on notes for select using (exists (select 1 from members where team = key and member = auth.uid()));\n";
+    let slow: &[&str] = &["1 database-slow-policy"];
+    let named = policy.replace("= key", "= id");
+    assert_each(&repo, &[(&named, slow), (policy, slow)])
+}
+
 #[test]
 fn a_block_that_closes_or_opens_a_table_counts() -> Fine {
     let repo = supabase("table-blocks", "select 1;\n")?;
