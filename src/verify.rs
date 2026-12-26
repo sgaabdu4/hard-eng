@@ -974,16 +974,18 @@ fn verify_changed(
     expected.extend(jobs::screens_job(screens.is_some()));
     ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
-    let rules = match &ran {
+    let inputs = ran.as_ref().map(|ran| {
+        let bun = &options.tools.bun;
+        reuse.rule_inputs(loaded, &dir, &scope, ran, changed.as_deref(), bun)
+    });
+    let mut rules_note = None;
+    let rules = match (&inputs, &tested.outcome) {
         // A refused digest refuses this job too, whatever it says.
-        Some(ran) if tested.outcome == Outcome::Pass && !reuse.is_refused() => Some(reuse.rules(
-            loaded,
-            &dir,
-            &scope,
-            ran,
-            changed.as_deref(),
-            &options.tools.bun,
-        )?),
+        (Some(inputs), Outcome::Pass) if !reuse.is_refused() => Some(test_rules::run(inputs)?),
+        (Some(inputs), Outcome::Findings { .. }) => {
+            rules_note = test_rules::as_it_stands(inputs)?;
+            None
+        }
         _ => None,
     };
     let rules_ran = matches!(&rules, Some(test_rules::Answer::Done { hit: false, .. }));
@@ -1072,7 +1074,6 @@ fn verify_changed(
         is_told
     });
     let mut finished = vec![(tested, reuse.hit), (covered, coverage_hit)];
-    let mut rules_note = None;
     let mut has_rules = true;
     match rules {
         Some(test_rules::Answer::Done { job, hit, note }) => {
@@ -1554,16 +1555,16 @@ impl Reuse {
         }
     }
 
-    fn rules(
-        &self,
-        loaded: &work::Loaded,
-        dir: &Path,
-        scope: &Scope,
-        ran: &Ran,
-        changed: Option<&[covered::Changed]>,
-        bun: &work::Tool,
-    ) -> Result<test_rules::Answer, CheckError> {
-        test_rules::run(&test_rules::Inputs {
+    fn rule_inputs<'a>(
+        &'a self,
+        loaded: &'a work::Loaded,
+        dir: &'a Path,
+        scope: &'a Scope,
+        ran: &'a Ran,
+        changed: Option<&'a [covered::Changed]>,
+        bun: &'a work::Tool,
+    ) -> test_rules::Inputs<'a> {
+        test_rules::Inputs {
             loaded,
             dir,
             tests: &scope.tests,
@@ -1574,7 +1575,7 @@ impl Reuse {
             is_stored: self.hit,
             changed,
             bun,
-        })
+        }
     }
 
     fn obtain(

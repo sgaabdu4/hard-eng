@@ -119,6 +119,39 @@ fn seventy_percent_of_the_lines_pass_and_one_line_more_is_named_with_the_figures
     Ok(())
 }
 
+/// The repair of a test that failed is no reason for one more round.
+#[test]
+fn a_failed_test_does_not_hide_that_too_few_lines_run() -> Fine {
+    let failing = "\ntest(\"fails\", () => {\n  expect(1).toBe(2);\n});\n";
+    let said = |name: &str, rest: usize, more: &str| {
+        let files = [
+            ("run.ts", lines(6)),
+            ("run.test.ts", format!("{}{more}", test_of("run"))),
+            ("rest.ts", lines(rest)),
+        ];
+        let repo = app_two(name, &files)?;
+        touch(&repo, "packages/app-two/src/run.test.ts")?;
+        let out = repo.run("verify")?;
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
+        Ok::<String, Box<dyn Error>>(text(&out.stderr))
+    };
+    const STANDS: &str = "cover-floor would fail as it stands";
+    let low = said("rules-floor-red", 14, failing)?;
+    let wanted = format!(
+        "test-rules: {STANDS}, and it is judged once the tests pass. packages/app-two/package.json: the tests run 6 of 20 production lines (30%), and at least 70% is needed: 8 more lines. No test loads: src/rest.ts"
+    );
+    assert!(low.lines().any(|line| line == wanted), "{low}");
+    let enough = said("rules-floor-red-enough", 2, failing)?;
+    assert!(!enough.contains(STANDS), "{enough}");
+    let unknown = said(
+        "rules-floor-red-unknown",
+        14,
+        "\nthrow new Error(\"early\");\n",
+    )?;
+    assert!(!unknown.contains(STANDS), "{unknown}");
+    Ok(())
+}
+
 #[test]
 fn a_generated_file_a_file_of_types_and_a_tool_settings_file_are_not_counted() -> Fine {
     let types = "import { a1 } from \"./run\";\nimport type { Held } from \"./held\";\n\nexport type One = typeof a1;\nexport interface Two {\n  held: Held;\n}\ndeclare const three: string;\nexport type { One as Four };\nexport {};\n";
