@@ -158,7 +158,7 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
         },
     };
     for (job, guesses, workers) in [
-        (jobs::TEST, true, 2),
+        (jobs::TEST, true, 4),
         (jobs::DART_TEST, true, 4),
         // An install books under the name of the tests too, and is never measured as one.
         (jobs::PY_TEST, false, 1),
@@ -170,7 +170,7 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
         }
         // The guess is booked, so another job sees the memory as taken.
         if job == jobs::TEST {
-            assert_eq!(first.booked, 8 * 1024 * 1024 + 384 * 1024);
+            assert_eq!(first.booked, 7 * 1024 * 1024 + 128 * 1024);
             let beside = s.acquire("two", jobs::TEST, false)?;
             assert_eq!((beside.workers, beside.booked), (1, 512 * 1024));
             beside.finish(Cost::default())?;
@@ -199,8 +199,8 @@ fn a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker() {
         hard: hard * 1024 * 1024,
         cpus,
     };
-    let started = |job, facts, used| {
-        let (cost, workers) = first_run(facts, job, true, used);
+    let workers = |facts, used| {
+        let (cost, workers) = first_run(facts, true, used);
         assert_eq!(
             cost.worker > 0,
             workers > 1,
@@ -208,17 +208,15 @@ fn a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker() {
         );
         workers
     };
-    let workers = |facts, used| started(jobs::TEST, facts, used);
-    // The machine of GitHub, and one that is too small.
-    assert_eq!(started(jobs::DART_TEST, gib(15, 4), 0), 4);
-    assert_eq!(started(jobs::DART_TEST, gib(7, 4), 0), 1);
-    // A small machine, one processor, and a machine where another job holds 1 GiB.
-    assert_eq!(workers(gib(12, 4), 0), 1);
+    // The machine of GitHub, and one where another job holds 3 GiB.
+    assert_eq!(workers(gib(15, 4), 0), 4);
+    assert_eq!(workers(gib(15, 4), 3 * 1024 * 1024), 2);
+    // One processor, and small machines.
     assert_eq!(workers(gib(15, 1), 0), 1);
-    assert_eq!(workers(gib(15, 4), 1024 * 1024), 1);
-    assert_eq!(workers(gib(15, 4), 0), 2);
-    // 44.8 GiB are shared. Ten such workers need 40.875 GiB and 2 GiB stay free, eleven do not fit.
-    assert_eq!(workers(gib(64, 32), 0), 10);
+    assert_eq!(workers(gib(12, 4), 0), 3);
+    assert_eq!(workers(gib(7, 4), 0), 1);
+    // The shared memory holds 32 by the guess, but only 19 workers as large as the largest measured.
+    assert_eq!(workers(gib(64, 32), 0), 19);
 }
 
 #[test]
