@@ -258,7 +258,8 @@ pub(crate) fn strange(root: &Path) -> Vec<(String, String)> {
                 new.is_some_and(|new| Some(new) != file.old.as_ref().map(|old| &old.text))
             };
             let files = pin.files.iter().filter(is_other);
-            let files = files.filter(|file| FILES.contains(&file.name.as_str()));
+            let files = files
+                .filter(|file| FILES.contains(&file.name.as_str()) || file.name == gitlab::TOP);
             let mut found: Vec<_> = files
                 .map(|file| match file.old {
                     Some(_) => one(&file.name, "its text is another one"),

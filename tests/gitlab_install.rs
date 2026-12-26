@@ -612,6 +612,105 @@ fn the_files_of_a_second_host_are_a_finding_and_hide_no_change() -> Tested {
     Ok(())
 }
 
+/// GitLab then starts no job of Hard Eng, or none whose answer counts.
+#[test]
+fn a_pipeline_that_starts_neither_job_any_more_is_a_finding() -> Tested {
+    const OTHER: &str = "https://code.example.invalid/one/app.git";
+    let project = Project::new("gone", ADDRESS)?;
+    project.installed()?;
+    project.commit()?;
+    let of = |name: &str| format!("{name}:1 {STRANGE}");
+    for address in [ADDRESS, OTHER] {
+        project.git(&["remote", "set-url", "origin", address])?;
+        for (gone, named) in [
+            (&[TOP][..], TOP),
+            (&[PIPELINE, SCRIPT], PIPELINE),
+            (&[TOP, PIPELINE], PIPELINE),
+            (&[TOP, PIPELINE, SCRIPT], PIPELINE),
+        ] {
+            project.git(&[&["rm", "-q", "--"], gone].concat())?;
+            let told = project.checked()?;
+            assert!(told.contains(&of(named)), "{address} {gone:?}: {told}");
+            project.git(&["reset", "-q", "--hard"])?;
+        }
+        project.write(TOP, "")?;
+        let told = project.checked()?;
+        assert!(told.contains(&of(TOP)), "{address}: {told}");
+        project.git(&["mv", "-f", TOP, "other.yml"])?;
+        let told = project.checked()?;
+        assert!(told.contains(&of(TOP)), "{address}: {told}");
+        project.git(&["reset", "-q", "--hard"])?;
+    }
+    // Taking Hard Eng out as a whole, or moving to the other host, is no finding of this kind.
+    project.git(&["rm", "-q", "-r", "--", TOP, PIPELINE, SCRIPT])?;
+    project.installed()?;
+    let told = project.checked()?;
+    assert!(!told.contains(STRANGE), "{told}");
+    project.git(&["reset", "-q", "--hard"])?;
+    project.git(&["clean", "-q", "-f", "-d"])?;
+    project.git(&["rm", "-q", "-r", "--", TOP, ".he"])?;
+    let told = project.checked()?;
+    assert!(!told.contains(&of(PIPELINE)), "{told}");
+    assert!(!told.contains(&of(TOP)), "{told}");
+    Ok(())
+}
+
+#[test]
+fn an_own_line_that_can_leave_a_job_out_is_a_finding() -> Tested {
+    let project = Project::new("left-out", ADDRESS)?;
+    project.installed()?;
+    project.commit()?;
+    let bad = [
+        "include:\n  - local: .he/gitlab-ci.yml\n    rules:\n      - when: never\n".to_owned(),
+        format!("{INCLUDED}check:\n  allow_failure: true\n"),
+        format!("{INCLUDED}verify:\n  rules: [{{when: never}}]\n"),
+        format!("{INCLUDED}check:\n  before_script: [exit 0]\n"),
+        format!("{INCLUDED}.a: &a\n  only: [tags]\nverify:\n  <<: *a\n"),
+        format!("{INCLUDED}check:\n"),
+    ];
+    for own in bad {
+        project.write(TOP, &own)?;
+        let told = project.checked()?;
+        assert!(
+            told.contains(&format!("{TOP}:1 {STRANGE}")),
+            "{own}: {told}"
+        );
+    }
+    let good = "check:\n  tags: [big]\n  timeout: 2 hours\n  variables: {SIZE: \"1\"}\nbuild:\n  script: [make]\n  allow_failure: true\n";
+    project.write(TOP, &format!("{INCLUDED}{good}"))?;
+    let told = project.checked()?;
+    assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
+
+/// The address decides the host where the files name none, or name two.
+#[test]
+fn a_stored_answer_does_not_outlive_a_change_of_the_address() -> Tested {
+    let project = Project::new("moved", "https://code.example.invalid/one/app.git")?;
+    project.installed()?;
+    let workflow = project.read(WORKFLOW)?;
+    project.git(&["remote", "set-url", "origin", ADDRESS])?;
+    fs::remove_file(project.root.join(WORKFLOW))?;
+    project.installed()?;
+    fs::remove_file(project.root.join(TOP))?;
+    project.write(WORKFLOW, &workflow)?;
+    let told = project.checked()?;
+    let of_github = format!("{WORKFLOW}:1 {STRANGE}");
+    let of_gitlab = format!("{SCRIPT}:1 {STRANGE}");
+    assert!(told.contains(&of_github), "{told}");
+    assert!(!told.contains(&of_gitlab), "{told}");
+    project.git(&[
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/one/app.git",
+    ])?;
+    let told = project.checked()?;
+    assert!(told.contains(&of_gitlab), "{told}");
+    assert!(!told.contains(&of_github), "{told}");
+    Ok(())
+}
+
 #[test]
 fn the_tools_of_a_job_are_cached_only_when_one_was_new() -> Tested {
     let project = Project::with_job("job-cache", "")?;

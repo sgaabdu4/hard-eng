@@ -8,6 +8,7 @@ use crate::design_parts;
 use crate::foreign;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::{self, Pick};
+use crate::install::gitlab;
 use crate::jobs;
 use crate::key;
 use crate::languages;
@@ -2044,7 +2045,15 @@ pub(crate) fn diff_key(
     disk: &key::Disk,
 ) -> String {
     // The rules for documents ask Git what it ignores, and this file of the clone is one answer.
-    let local = (job == jobs::OWN_RULES).then(|| git::local_ignores(root));
+    // The files of the pin fit one host, and the address of the remote can be what names it.
+    let local = (job == jobs::OWN_RULES).then(|| {
+        let ignored = git::local_ignores(root);
+        if gitlab::is_by_address(root) {
+            ignored + " gitlab"
+        } else {
+            ignored
+        }
+    });
     let key = tools::sha256_hex(
         format!(
             "{job} {} {tree} {base} {diff} {} {}",

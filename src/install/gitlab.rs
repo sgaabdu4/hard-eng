@@ -32,15 +32,30 @@ const SCRIPTS: &str =
 /// The programs beside Git and curl that a step can call and a small image lacks.
 const CALLED: [&str; 3] = ["jq", "unzip", "xz"];
 const END: &str = "HARD_ENG_STEP";
+/// An own job with one of these runs something else.
+const REPLACES: [&str; 4] = ["script", "extends", "run", "trigger"];
+/// What a project may set for a job of install: where and how long it runs, and what it gets.
+const HARMLESS: [&str; 11] = [
+    "stage",
+    "tags",
+    "image",
+    "services",
+    "timeout",
+    "retry",
+    "variables",
+    "secrets",
+    "id_tokens",
+    "cache",
+    "resource_group",
+];
 
 /// Whether the project runs its jobs on GitLab: install wrote them for it, or its remote is one, or it has a pipeline.
 pub(super) fn is_host(root: &Path) -> Result<bool, InstallError> {
     if git::repository(root).is_err() {
         return Ok(false);
     }
-    let has_workflow = super::pin::is_written(root);
-    if has_workflow != is_written(root) {
-        return Ok(!has_workflow);
+    if let Some(is_gitlab) = of_files(root) {
+        return Ok(is_gitlab);
     }
     let addresses = git::remote_addresses(root).map_err(failed)?;
     let hosts: Vec<String> = addresses.iter().map(|address| host(address)).collect();
@@ -50,6 +65,20 @@ pub(super) fn is_host(root: &Path) -> Result<bool, InstallError> {
         return Ok(true);
     }
     Ok(fs::symlink_metadata(root.join(TOP)).is_ok())
+}
+
+/// The host of the only jobs that install wrote. None where it wrote none, or some for both hosts.
+fn of_files(root: &Path) -> Option<bool> {
+    let has_workflow = super::pin::is_written(root);
+    (has_workflow != is_written(root)).then_some(!has_workflow)
+}
+
+/// Whether the address of the remote makes this a project on GitLab. No file of the project says that then,
+/// so a stored answer has to name it.
+pub(crate) fn is_by_address(root: &Path) -> bool {
+    fs::symlink_metadata(root.join(super::pin::LOCK)).is_ok()
+        && of_files(root).is_none()
+        && is_host(root).unwrap_or_default()
 }
 
 /// The host of `https://user@host:port/path` and of `user@host:path`.
@@ -92,25 +121,47 @@ pub(crate) fn gap(root: &Path) -> Result<Option<String>, InstallError> {
     };
     if !is_taken {
         return Ok(Some(format!(
-            "{TOP} does not include {PIPELINE}, which holds the jobs of Hard Eng for GitLab. It needs this entry:\n\ninclude:\n  - local: {PIPELINE}\n\nNext step: put it at the top of {TOP}, and keep each other entry below the same `include:`. Jobs `check` and `verify` that an older version wrote there go out"
+            "{TOP} does not include {PIPELINE}, which holds the jobs of Hard Eng for GitLab. It needs this entry:\n\ninclude:\n  - local: {PIPELINE}\n\nNext step: put it at the top of {TOP}, and keep each other entry below the same `include:`. It holds no `rules` or other key, because these can leave the jobs out. Jobs `check` and `verify` that an older version wrote there go out"
         )));
     }
-    let own = ["check", "verify"].into_iter().find(|name| {
-        let job = top.get(*name);
-        job.is_some_and(|job| {
-            ["script", "extends", "run", "trigger"]
-                .iter()
-                .any(|key| job.get(key).is_some())
-        })
-    });
-    Ok(own.map(|name| {
-        format!("{TOP} has an own job `{name}`, which takes the place of the one that Hard Eng needs. Next step: take it out when an older version of Hard Eng wrote it, else give it another name")
-    }))
+    let own = ["check", "verify"]
+        .into_iter()
+        .filter_map(|name| Some((name, top.get(name)?)));
+    Ok(own.into_iter().find_map(|(name, job)| over(name, job)))
 }
 
-/// `local: x`, `x` alone, and both with a slash in front name the same file.
+/// What the project puts over a job of install, when that can take its place or leave it out.
+fn over(name: &str, job: &Value) -> Option<String> {
+    let Value::Mapping(job) = job else {
+        return Some(format!(
+            "{TOP} empties the job `{name}`, which Hard Eng needs. Next step: take the key `{name}` out"
+        ));
+    };
+    if REPLACES.iter().any(|key| job.contains_key(*key)) {
+        return Some(format!(
+            "{TOP} has an own job `{name}`, which takes the place of the one that Hard Eng needs. Next step: take it out when an older version of Hard Eng wrote it, else give it another name"
+        ));
+    }
+    let is_harmless = |key: &&Value| key.as_str().is_some_and(|key| HARMLESS.contains(&key));
+    let key = job.keys().find(|key| !is_harmless(key))?;
+    let key = key.as_str().unwrap_or("a key that is no text");
+    Some(format!(
+        "{TOP} sets `{key}` in the job `{name}`, which can leave out what Hard Eng runs there or its answer. Next step: take it out. That job may hold only these keys: {}",
+        HARMLESS.join(", ")
+    ))
+}
+
+/// `local: x`, `x` alone, and both with a slash in front name the same file. Another key, such as
+/// `rules`, can keep GitLab from taking it.
 pub(crate) fn is_ours(entry: &Value) -> bool {
-    let path = entry.as_str().or_else(|| entry.get("local")?.as_str());
+    let alone = || {
+        entry
+            .as_mapping()
+            .filter(|entry| entry.len() == 1)?
+            .get("local")?
+            .as_str()
+    };
+    let path = entry.as_str().or_else(alone);
     path.is_some_and(|path| path.trim_start_matches('/') == PIPELINE)
 }
 
