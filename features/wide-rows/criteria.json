@@ -12,6 +12,15 @@
         "file": "tests/screen_boxes.rs",
         "test": "rows_whose_ends_are_far_apart_on_a_wide_screen_are_new"
       }
+    },
+    {
+      "id": "bars",
+      "text": "The bars above and below a table are no rows of one list.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "bars_with_two_ends_around_the_main_part_are_no_list"
+      }
     }
   ]
 }

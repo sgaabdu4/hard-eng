@@ -517,16 +517,34 @@
   /** Rows of a list whose ends stand so far apart that the eye loses the line between them. */
   const farEnds = () => {
     if (innerWidth <= FAR) return;
-    const lists = new Map();
+    // The bars above and below a table are no rows of one list: they are not alike, or the table parts them.
+    const form = (row) =>
+      row.matches("tr, li, [role=row], [role=listitem]")
+        ? row.localName
+        : [row.localName, row.className, ...[...row.children].map((one) => one.localName)].join(
+            " ",
+          );
+    const lists = [];
+    const open = new Map();
     for (const row of shown) {
       const rect = box(row);
-      if (rect.width <= FAR || rect.height >= 160) continue;
-      const list = lists.get(above(row)) ?? new Map();
-      lists.set(above(row), list.set(row, []));
+      if (rect.width <= FAR) continue;
+      const holder = above(row);
+      if (rect.height >= 160) {
+        open.delete(holder);
+        continue;
+      }
+      const forms = open.get(holder) ?? new Map();
+      open.set(holder, forms);
+      if (!forms.has(form(row))) {
+        const list = { holder, rows: new Map() };
+        forms.set(form(row), list);
+        lists.push(list);
+      }
+      forms.get(form(row)).rows.set(row, []);
     }
-    const rows = new Map(
-      [...lists.values()].filter((list) => list.size >= 3).flatMap((list) => [...list]),
-    );
+    const long = lists.filter((list) => list.holder && list.rows.size >= 3);
+    const rows = new Map(long.flatMap((list) => [...list.rows]));
     if (rows.size === 0) return;
     const put = (element, rect) => {
       for (let at = element; at; at = above(at))
@@ -546,8 +564,7 @@
       }
       return most;
     };
-    for (const [holder, list] of lists) {
-      if (list.size < 3 || !holder) continue;
+    for (const { holder, rows: list } of long) {
       const tops = new Set([...list.keys()].map((row) => Math.round(box(row).top)));
       const gaps = [...list.values()].map(widest).filter((gap) => gap >= FAR);
       if (tops.size === list.size && gaps.length >= 3 && gaps.length >= list.size * 0.6)
