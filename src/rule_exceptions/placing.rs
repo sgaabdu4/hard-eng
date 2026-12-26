@@ -187,7 +187,9 @@ fn places(word: &str) -> bool {
     if let Some(kind) = name.strip_prefix("text-") {
         return TEXT.contains(&kind);
     }
-    is_of(&CLASSES, name) || name == "z-index"
+    // An inner shadow and an inner ring begin with the word of a place.
+    let is_drawn = is_of(&["inset-shadow", "inset-ring"], name);
+    !is_drawn && (is_of(&CLASSES, name) || name == "z-index")
 }
 
 /// Whether `name` is one of the list, or one of it with `-` and more behind it.

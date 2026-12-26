@@ -121,7 +121,12 @@ impl Drawings {
         };
         let is_of_page =
             |tag: &&str| tag.starts_with(|c: char| c.is_ascii_lowercase()) && !tag.contains('.');
-        Ok(!tags.iter().any(is_of_page)
+        // No part of a PDF reads a class, so a file with one draws for a browser too.
+        let has_class = all.iter().any(|node| {
+            node.kind() == "property_identifier" && parts::text(text, *node) == "className"
+        });
+        Ok(!has_class
+            && !tags.iter().any(is_of_page)
             && (tags.iter().any(is_part) || (tags.is_empty() && ending(path) == "ts")))
     }
 
@@ -150,7 +155,13 @@ impl Drawings {
             .flat_map(|(_, other)| drawn_parts(other))
             .filter(|name| body_of(text, name).is_some())
             .collect();
-        for name in &names {
+        // Each part of the file must be free of pages, not only the one of the picture.
+        let words = text.split(|c| !is_name(c));
+        let declared = words
+            .filter(|word| word.starts_with(|c: char| c.is_ascii_uppercase()))
+            .filter(|word| body_of(text, word).is_some());
+        let declared: BTreeSet<&str> = declared.collect();
+        for name in names.union(&declared) {
             let files = git::files_now_holding(&self.root, &format!("<{name}"), &SCRIPTS)?;
             for file in files.iter().filter(|file| *file != path && !is_aside(file)) {
                 let other = fs::read_to_string(self.root.join(file)).unwrap_or_default();
