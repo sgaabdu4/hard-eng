@@ -38,7 +38,7 @@ fn write(root: &Path) -> Result<String, String> {
         .collect();
     if !missing.is_empty() {
         return Err(format!(
-            "the jobs take the program through the script and lock file of the project, and it has no file {}. Next step: put the lock file of a release at .he/hard-eng.lock, run `hard-eng install`, which writes .he/fetch.sh, and commit both (README, \"The pinned program of a project\"), then run this again.",
+            "the jobs take the program through the script and lock file of the project, and it has no file {}. Next step: put the lock file of a release at .he/hard-eng.lock, run `hard-eng install`, which writes .he/fetch.sh, and commit both, then run this again.",
             missing.join(" and no file ")
         ));
     }
