@@ -8,6 +8,7 @@ The pinned Bun comes from HARD_ENG_EVALS_BUN, or `bun` on PATH.
 from __future__ import annotations
 
 import fcntl
+import importlib
 import json
 import os
 import re
@@ -42,6 +43,7 @@ from tasks import MODEL, Flawed, Task, all_tasks  # noqa: E402
 BUN = os.environ.get("HARD_ENG_EVALS_BUN") or shutil.which("bun")
 if not BUN:
     sys.exit("bun is not installed: name it in HARD_ENG_EVALS_BUN, or put it on PATH")
+RUNNER = importlib.import_module("run")
 YES = "--yes-this-costs-money"
 # Ends a test that hangs. A busy machine never reaches it.
 FAR = 900
@@ -109,6 +111,11 @@ class Bench:
     def start(self, *words: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return self.run(*self.words(*words), env=env)
 
+    def start_here(self, *words: str) -> int:
+        """The same start in this process, so that its lines count as reached."""
+        with mock.patch.dict(os.environ, XDG_DATA_HOME=str(self.top / "data")):
+            return RUNNER.command(RUNNER.arguments().parse_args(self.words(*words)))
+
     def words(self, *words: str) -> list[str]:
         return [
             "start",
@@ -147,6 +154,10 @@ class Money(BenchCase):
         self.assertEqual(self.bench.seen(), [])
         self.assertFalse(self.bench.work.exists())
 
+    def test_an_arm_that_is_named_twice_is_refused(self) -> None:
+        with self.assertRaisesRegex(schedule.Refused, "named twice"):
+            RUNNER.chosen_arms("plain,plain", False)
+
     def test_start_refuses_without_a_cap(self) -> None:
         for words in ((YES,), (YES, "--max-usd", "0"), (YES, "--max-usd", "nan")):
             done = self.bench.start(*words, "--tasks", "t10-wording", "--arms", "plain")
@@ -170,12 +181,19 @@ class Money(BenchCase):
     def test_more_runs_of_one_task_stay_owed_until_they_are_done(self) -> None:
         self.bench.control(cost=1.0)
         words = (YES, "--arms", "plain", "--max-usd")
-        self.good(self.bench.start(*words, "9", "--runs", "1", "--tasks", "t10-wording,t03-rename"))
-        self.good(self.bench.start(*words, "3", "--runs", "4", "--tasks", "t10-wording"))
+        self.assertEqual(
+            0,
+            self.bench.start_here(*words, "9", "--runs", "1", "--tasks", "t10-wording,t03-rename"),
+        )
+        self.assertEqual(
+            0, self.bench.start_here(*words, "3", "--runs", "4", "--tasks", "t10-wording")
+        )
         self.assertEqual(len(self.bench.seen()), 3)
         _, _, book = report.load(self.bench.work)
         self.assertEqual(book.reps_of, {"t10-wording": 4, "t03-rename": 1})
-        self.good(self.bench.start(*words, "3", "--runs", "1", "--tasks", "t10-wording"))
+        self.assertEqual(
+            0, self.bench.start_here(*words, "3", "--runs", "1", "--tasks", "t10-wording")
+        )
         _, _, book = report.load(self.bench.work)
         self.assertEqual(book.reps_of["t10-wording"], 4)
 
