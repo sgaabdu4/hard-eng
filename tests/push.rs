@@ -14,6 +14,7 @@ use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime};
 use support::write;
 use ws::command::{SCANNERS, link_tools};
 use ws::{Repo, git, ready, text};
@@ -2509,10 +2510,17 @@ fn older_settings_that_the_pushed_commits_alone_hold_or_change_are_no_base() -> 
 }
 
 /// A filter in the settings of the person, where `git lfs install` writes it. It stores `stored` for
-/// `logo.png`, whatever the file on the disk holds. Gives the settings file.
-fn filtered_change(name: &str, stored: &str) -> Result<(Project, PathBuf), Box<dyn Error>> {
+/// `logo.png`, whatever the file on the disk holds. The base has `older`. Gives the settings file.
+fn filtered_change(
+    name: &str,
+    older: Option<&str>,
+    stored: &str,
+) -> Result<(Project, PathBuf), Box<dyn Error>> {
     let mut project = plain(name)?;
     project.compiled_rules()?;
+    if let Some(older) = older {
+        project.commit("logo.png", older)?;
+    }
     project.publish_main()?;
     write(&project.root, ".gitattributes", "logo.png filter=held\n")?;
     project.commit("logo.png", stored)?;
@@ -2525,8 +2533,12 @@ fn filtered_change(name: &str, stored: &str) -> Result<(Project, PathBuf), Box<d
         format!("[filter \"held\"]\n\tclean = \"cat >/dev/null; cat {at}\"\n"),
     )?;
     write(&project.root, "logo.png", "the picture itself\n")?;
-    // As after a checkout with the filter: the index knows the size of the file on the disk.
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    // As after a checkout with the filter: the index knows the size and the time of the file on the disk.
+    // Git reads a file again that is as new as the index, so this one is older.
+    fs::File::options()
+        .write(true)
+        .open(project.root.join("logo.png"))?
+        .set_modified(SystemTime::now() - Duration::from_secs(10))?;
     let clean = format!("filter.held.clean=cat >/dev/null; cat {at}");
     git(&project.root, &["-c", &clean, "add", "logo.png"])?;
     Ok((project, settings))
@@ -2550,7 +2562,7 @@ fn push_as_the_person(project: &Project, settings: &Path) -> Result<Output, Box<
 
 #[test]
 fn a_file_that_only_a_filter_of_the_person_changes_stops_no_push() -> Fine {
-    let (project, settings) = filtered_change("push-filter", "A PICTURE\n")?;
+    let (project, settings) = filtered_change("push-filter", None, "A PICTURE\n")?;
     project.passed("check")?;
     has(
         &push_as_the_person(&project, &settings)?,
@@ -2575,7 +2587,7 @@ fn a_file_that_only_a_filter_of_the_person_changes_stops_no_push() -> Fine {
 
 #[test]
 fn a_secret_that_only_the_commit_holds_behind_a_filter_is_refused() -> Fine {
-    let (project, settings) = filtered_change("push-filter-secret", PLANTED)?;
+    let (project, settings) = filtered_change("push-filter-secret", None, PLANTED)?;
     has(
         &push_as_the_person(&project, &settings)?,
         false,
@@ -2587,6 +2599,20 @@ fn a_secret_that_only_the_commit_holds_behind_a_filter_is_refused() -> Fine {
         false,
         &["1 failed: secrets"],
     );
+    Ok(())
+}
+
+#[test]
+fn a_secret_below_the_changed_lines_of_the_file_on_the_disk_is_refused_behind_a_filter() -> Fine {
+    let rows = "a row\n".repeat(20);
+    let stored = format!("{rows}{PLANTED}");
+    for (name, older) in [
+        ("push-filter-line", None),
+        ("push-filter-older", Some("a row\n")),
+    ] {
+        let (project, _) = filtered_change(name, older, &stored)?;
+        has(&project.run("check")?, false, &["logo.png:21"]);
+    }
     Ok(())
 }
 
