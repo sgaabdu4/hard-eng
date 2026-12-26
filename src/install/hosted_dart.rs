@@ -95,7 +95,8 @@ pub(super) fn steps(
     dart_jobs::keep_used(root, &mut packages, &mut data);
     let mut gets = Vec::new();
     let mut has_flutter = false;
-    for dir in with_own_list(root, &packages) {
+    let outer: BTreeSet<&String> = dart_jobs::outermost(&packages).collect();
+    for dir in with_own_list(root, &packages, &outer) {
         if dir.contains("${{") || dir.contains(char::is_control) {
             return Ok(Err(format!(
                 "the folder {dir:?} of a Dart package cannot be written into a workflow. Next step: rename it"
@@ -110,7 +111,13 @@ pub(super) fn steps(
         let place = shell_word(Path::new(if dir.is_empty() { "." } else { dir }));
         let is_locked = files.contains(&graph::join(dir, LOCK));
         let enforce = if is_locked { " --enforce-lockfile" } else { "" };
-        gets.push(format!("(cd -- {place} && {tool} pub get{enforce})"));
+        let get = format!("(cd -- {place} && {tool} pub get{enforce})");
+        // A package copied into an app can need what was not copied along. The Dart jobs stop a change there by themselves.
+        gets.push(if outer.contains(dir) {
+            get
+        } else {
+            format!("{get} || echo {place}': its packages cannot be fetched, so the Dart jobs stop a change there'")
+        });
     }
     if gets.is_empty() {
         return Ok(Ok(Steps::default()));
@@ -135,8 +142,11 @@ pub(super) fn steps(
 }
 
 /// The folders whose `pub get` no other one does. That of a workspace gets the packages of its members, and that of a package those of its `example` folder.
-fn with_own_list<'a>(root: &Path, packages: &'a BTreeSet<String>) -> Vec<&'a String> {
-    let outer: BTreeSet<&String> = dart_jobs::outermost(packages).collect();
+fn with_own_list<'a>(
+    root: &Path,
+    packages: &'a BTreeSet<String>,
+    outer: &BTreeSet<&String>,
+) -> Vec<&'a String> {
     let is_example = |dir: &str| {
         let above = dir
             .strip_suffix("example")
