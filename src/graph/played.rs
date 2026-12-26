@@ -2,7 +2,9 @@
 
 use super::impact::{literal, relative, script_grammar, visit};
 use crate::work::has_modules_folder;
+use fancy_regex::{Match, Regex};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 use tree_sitter::Node;
 
 const PLAYWRIGHT: &str = "@playwright/test";
@@ -41,7 +43,8 @@ pub(crate) fn played<'a>(
     read: impl Fn(&str) -> Option<String>,
 ) -> BTreeSet<String> {
     let tests: BTreeSet<&String> = tests.collect();
-    let mut todo: Vec<String> = tests.iter().map(|file| (*file).clone()).collect();
+    let worth = worth_parsing(files, &tests, &read);
+    let mut todo: Vec<String> = worth.keys().cloned().collect();
     let mut seen = BTreeSet::new();
     let mut takers: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut reached = Vec::new();
@@ -49,7 +52,7 @@ pub(crate) fn played<'a>(
         if !seen.insert(file.clone()) {
             continue;
         }
-        let Some(found) = read(&file).and_then(|text| sources(&file, &text)) else {
+        let Some(found) = worth.get(&file).and_then(|text| sources(&file, text)) else {
             continue;
         };
         if found.has_other_runner {
@@ -73,6 +76,75 @@ pub(crate) fn played<'a>(
     }
     played.retain(|file| tests.contains(file));
     played
+}
+
+/// The files, with their texts, from which quoted relative paths lead to a file that holds the name of Playwright. A search of the text finds each path that a parser finds with a `test`, so no other file can take it from Playwright.
+fn worth_parsing(
+    files: &BTreeSet<String>,
+    tests: &BTreeSet<&String>,
+    read: impl Fn(&str) -> Option<String>,
+) -> BTreeMap<String, String> {
+    let mut todo: Vec<String> = tests.iter().map(|file| (*file).clone()).collect();
+    let mut texts: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut takers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut reached = Vec::new();
+    while let Some(file) = todo.pop() {
+        if texts.contains_key(&file) {
+            continue;
+        }
+        let text = read(&file);
+        if let Some(text) = &text {
+            if text.contains(PLAYWRIGHT) {
+                reached.push(file.clone());
+            }
+            for spec in quoted_paths(text) {
+                for helper in relative(files, &file, spec).into_iter().flatten() {
+                    takers.entry(helper.clone()).or_default().push(file.clone());
+                    todo.push(helper);
+                }
+            }
+        }
+        texts.insert(file, text);
+    }
+    let mut worth = BTreeMap::new();
+    while let Some(file) = reached.pop() {
+        if let Some(text) = texts.remove(&file).flatten() {
+            worth.insert(file.clone(), text);
+            reached.extend(takers.remove(&file).into_iter().flatten());
+        }
+    }
+    worth
+}
+
+/// A whole import or export up to the quote of its path. No comment fits in, so its names are the ones that a parser reads.
+static PLAIN: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    let names = r"[\w$]+\s*,?\s*";
+    let list = r"\{([\w$\s,]*)\}\s*";
+    let whole =
+        format!(r#"(?m)^[ \t]*(?:import|export)\s+(?:type\s+)?({names})?(?:{list})?from\s*['"]"#);
+    Regex::new(&whole).ok()
+});
+
+/// What stands after each quote that a dot follows, up to the next quote of the same kind. An import that plainly takes other names than `test` is left out.
+fn quoted_paths(text: &str) -> BTreeSet<&str> {
+    let brings_test =
+        |part: Option<Match<'_>>| part.is_some_and(|part| part.as_str().contains("test"));
+    let others: BTreeSet<usize> = PLAIN
+        .iter()
+        .flat_map(|plain| plain.captures_iter(text).flatten())
+        .filter(|found| !brings_test(found.get(1)) && !brings_test(found.get(2)))
+        .filter_map(|found| found.get(0).map(|whole| whole.end()))
+        .collect();
+    let others = &others;
+    let after = |quote: char| {
+        text.match_indices(quote).filter_map(move |(at, _)| {
+            let start = at + quote.len_utf8();
+            let rest = text.get(start..)?;
+            (rest.starts_with('.') && !others.contains(&start)).then_some(())?;
+            rest.split_once(quote).map(|(path, _)| path)
+        })
+    };
+    after('\'').chain(after('"')).collect()
 }
 
 fn sources(file: &str, text: &str) -> Option<Sources> {
@@ -171,7 +243,7 @@ fn takes_test(node: Node<'_>, text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::played;
+    use super::{played, worth_parsing};
     use std::collections::{BTreeMap, BTreeSet};
 
     #[test]
@@ -268,6 +340,59 @@ mod tests {
                     true,
                 ),
             ),
+            (
+                "e2e/f.spec.ts",
+                (
+                    "import { test, // don't stop; import c from\n  expect } from './again';\n",
+                    true,
+                ),
+            ),
+            (
+                "e2e/g.spec.ts",
+                (
+                    "import { test } from /*\nimport c from\n*/ './again';\n",
+                    true,
+                ),
+            ),
+            (
+                "e2e/h.spec.ts",
+                (
+                    "import { expect } from './again'; import { test } from './again';\n",
+                    true,
+                ),
+            ),
+            (
+                "e2e/i.spec.ts",
+                ("import {\n  test,\nimport as c } from './again';\n", true),
+            ),
+            (
+                "e2e/j.spec.ts",
+                (
+                    "import * as pw from './again';\npw.test(\"x\", () => {});\n",
+                    true,
+                ),
+            ),
+            (
+                "e2e/k.spec.ts",
+                (
+                    "import\n  { expect }\nfrom './again';\nexport { test } from './again';\n",
+                    true,
+                ),
+            ),
+            (
+                "src/i.test.ts",
+                (
+                    "import { expect } from \"../e2e/again\";\ntest(\"x\", () => {});\n",
+                    false,
+                ),
+            ),
+            (
+                "src/j.test.ts",
+                (
+                    "const name = './again'; // import { test } from '../e2e/again'\ntest(name, () => {});\n",
+                    false,
+                ),
+            ),
             ("loop/b.ts", ("export * from \"./a\";\n", true)),
             ("loop/a.spec.ts", ("import { test } from \"./a\";\n", true)),
             ("loop/b.spec.ts", ("import { test } from \"./b\";\n", true)),
@@ -283,5 +408,28 @@ mod tests {
         for (file, (_, wanted)) in &all {
             assert_eq!(found.contains(*file), *wanted, "{file}");
         }
+    }
+
+    #[test]
+    fn a_test_that_cannot_lead_to_playwright_is_not_parsed() {
+        let all: BTreeMap<&str, &str> = BTreeMap::from([
+            (
+                "src/a.ts",
+                "import type { Page } from \"@playwright/test\";\nexport const a = 1;\n",
+            ),
+            (
+                "src/a.test.ts",
+                "import { a } from \"./a\";\ntest(\"x\", () => a);\n",
+            ),
+            (
+                "src/b.test.ts",
+                "import { b as test } from \"./a\";\ntest(\"x\", () => {});\n",
+            ),
+        ]);
+        let files: BTreeSet<String> = all.keys().map(|file| (*file).to_owned()).collect();
+        let read = |file: &str| all.get(file).map(|text| (*text).to_owned());
+        let parsed = worth_parsing(&files, &files.iter().collect(), read);
+        let parsed: Vec<&str> = parsed.keys().map(String::as_str).collect();
+        assert_eq!(parsed, ["src/a.ts", "src/b.test.ts"]);
     }
 }
