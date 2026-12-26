@@ -722,7 +722,11 @@ fn graphql(program: &str, texts: &[&Word]) -> Option<Refusal> {
         {
             return Some(rule_refusal());
         }
-        let refusal = plain_write::mutation(program, |name| names.contains(&name) && calls(&&name));
+        let refusal = plain_write::mutation(
+            program,
+            |name| names.contains(&name) && calls(&&name),
+            texts,
+        );
         if refusal.is_some() {
             return refusal;
         }
