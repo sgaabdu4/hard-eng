@@ -214,6 +214,8 @@ export function walk(texts) {
   return new RegExp(\"d+\").test(texts[0]);
 }
 export const all = (texts) => Array.from(texts, (text) => new RegExp(\"e+\").test(text));
+export const few = (list) => list.filter((one) => one < 3).map((one) => new RegExp(\"e+\").test(one));
+export const once = (list) => new Set(list).forEach((one) => new RegExp(\"f+\").test(one));
 ";
     let dart = "bool one(String text) => RegExp('a+').hasMatch(text);
 void walk(String text) {
@@ -223,6 +225,9 @@ void walk(String text) {
 }
 final all = List.generate(3, (at) => RegExp('c+').hasMatch('$at'));
 final typed = all.map<bool>((one) => RegExp('d+').hasMatch('$one'));
+final few = all.where((one) => 1 < 3).map((one) => RegExp('e+').hasMatch('$one'));
+final made = <String>['a'].map((one) => RegExp('f+').hasMatch(one));
+final pairs = all.map<Map<String, List<int>>>((one) => {RegExp('g+').pattern: []});
 ";
     let python = "import re
 
@@ -240,6 +245,7 @@ def walk(text):
     pairs += [part.strip() for part in re.findall(\"g+\", text)]
     pairs += names.apply(lambda one: re.sub(\"h+\", \"\", one))
     pairs += sorted(names, key=lambda one: re.sub(\"i+\", \"\", one))
+    pairs += names[names.size < 3].apply(lambda one: re.sub(\"k+\", \"\", one))
     pairs += map((lambda one: re.sub(\"j+\", \"\", one)), names)
     return [re.sub(\"d+\", \"\", name) for name in names]
 ";
@@ -260,17 +266,23 @@ pub fn one(text: &str) -> bool {
         regex_at("app/lib/loops.dart", 4),
         regex_at("app/lib/loops.dart", 7),
         regex_at("app/lib/loops.dart", 8),
+        regex_at("app/lib/loops.dart", 9),
+        regex_at("app/lib/loops.dart", 10),
+        regex_at("app/lib/loops.dart", 11),
         regex_at("native/src/loops.rs", 3),
         regex_at("packages/shared/src/loops.mjs", 2),
         regex_at("packages/shared/src/loops.mjs", 5),
         regex_at("packages/shared/src/loops.mjs", 7),
         regex_at("packages/shared/src/loops.mjs", 10),
+        regex_at("packages/shared/src/loops.mjs", 11),
+        regex_at("packages/shared/src/loops.mjs", 12),
         regex_at("tools/loops.py", 10),
         regex_at("tools/loops.py", 12),
         regex_at("tools/loops.py", 15),
         regex_at("tools/loops.py", 16),
         regex_at("tools/loops.py", 17),
         regex_at("tools/loops.py", 18),
+        regex_at("tools/loops.py", 19),
     ];
     assert_own(&repo, &wanted, false)
 }
