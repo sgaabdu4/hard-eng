@@ -55,7 +55,7 @@ fn flags<'a>(words: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
         let flag = *rest.first()?;
         let values = match flag {
             "--closed" | "--steps-keep-data" | "--old" | "--views" => 0,
-            "--fill" | "--fill-secret" | "--sign-in" => 2,
+            "--drag" | "--fill" | "--fill-secret" | "--sign-in" => 2,
             _ if [&OWN[..], &GIVEN, &SHARED]
                 .iter()
                 .any(|all| all.contains(&flag)) =>
