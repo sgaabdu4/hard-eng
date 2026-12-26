@@ -12,7 +12,10 @@ use std::sync::OnceLock;
 type Paths = BTreeSet<String>;
 
 /// A file with one of these can run code that no import of it names.
-const LOADS: [&str; 9] = [
+const LOADS: [&str; 12] = [
+    "entrypoints",
+    "entryPoints",
+    "= Worker",
     "Bun.build",
     "Bun.$",
     "await $`",
@@ -23,7 +26,7 @@ const LOADS: [&str; 9] = [
     "import.meta.glob",
     "require.context",
 ];
-const STARTS: [&str; 3] = ["child_process", "Bun.spawn", "execa"];
+const STARTS: [&str; 4] = ["child_process", "Bun.spawn", "execa", "spawn"];
 const CALLS: [&str; 9] = [
     "spawn(",
     "spawnSync(",
@@ -135,6 +138,9 @@ pub(crate) fn reached(loaded: &work::Loaded, tests: &Paths) -> Result<Paths, Str
         }
         changed.insert(change.path.clone());
     }
+    if loaded.own_names.is_none() {
+        return Err("a package from outside can load one of the project".to_owned());
+    }
     Project::read(loaded).reached(tests, &changed)
 }
 
@@ -148,7 +154,11 @@ struct Project<'a> {
 impl<'a> Project<'a> {
     fn read(loaded: &'a work::Loaded) -> Self {
         let files = loaded.listed.iter().filter(|file| documents::is_code(file));
-        let texts = files.filter_map(|file| Some((file, loaded.text(file)?)));
+        let read = |file: &String| match loaded.texts.get(file) {
+            Some(text) => text.clone(),
+            None => loaded.text(file),
+        };
+        let texts = files.filter_map(|file| Some((file, read(file)?)));
         Self {
             loaded,
             texts: texts.collect(),
@@ -178,7 +188,13 @@ impl<'a> Project<'a> {
     /// The imports. An import of any file of a folder is one of each file in it.
     fn edges(&self) -> Edges {
         let loaded = self.loaded;
-        let mut edges = graph::named_edges(&loaded.root, &loaded.listed);
+        let settings = self
+            .texts
+            .iter()
+            .filter(|(file, _)| file.ends_with(".json"));
+        let settings = settings.map(|(file, text)| ((*file).clone(), Some(text.clone())));
+        let own = loaded.own_names.clone().unwrap_or_default();
+        let mut edges = graph::named_edges(&loaded.root, &loaded.listed, &own, settings.collect());
         for file in std::mem::take(&mut edges.unknown) {
             let text = loaded.text(&file).unwrap_or_default();
             let (text, folders) = folders(&file, &text);

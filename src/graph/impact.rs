@@ -1,5 +1,5 @@
 use super::loaders::hands_on_a_loader;
-use super::{Cause, Names, join, manifest_dependencies, owner, packages, pick_with};
+use super::{Cause, Names, Texts, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
 use crate::test_calls;
@@ -521,13 +521,14 @@ pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
 }
 
 /// The same with the names that the settings files of the compiler give to paths.
-pub(crate) fn named_edges(root: &Path, files: &Paths) -> Edges {
+pub(crate) fn named_edges(root: &Path, files: &Paths, own: &Paths, texts: Texts) -> Edges {
     let mut resolver = Resolver::new(root, files);
+    resolver.own.extend(own.iter().cloned());
     let parts = files.iter().flat_map(|file| file.split('/'));
     resolver.parts = parts
         .map(|part| part.split('.').next().unwrap_or(part))
         .collect();
-    resolver.names = Some(Names::of(root, &packages(root), files));
+    resolver.names = Some(Names::of(root, &packages(root), files, texts));
     Edges::read(&resolver, root, &BTreeSet::from([Language::Script]))
 }
 
@@ -651,6 +652,7 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
             causes,
             super::ByPath::new(),
         )
+        .0
     };
     let floor = select(&changed, &missing);
     let mut files = affected(&before, &after, changed, &mut unknown);

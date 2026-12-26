@@ -6,7 +6,7 @@ mod impact;
 mod installed;
 mod loaders;
 mod played;
-pub(crate) use by_path::{ByPath, Names, by_path, parted, quoted};
+pub(crate) use by_path::{ByPath, Names, Texts, by_path, parted, quoted};
 pub(crate) use closure::{closure, is_script};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{
@@ -145,10 +145,14 @@ struct State {
     packages: BTreeMap<String, Package>,
     edges: BTreeMap<String, BTreeSet<String>>,
     problems: Vec<Cause>,
+    names: Option<BTreeSet<String>>,
 }
 
+/// The names under which a package or the root takes another package of the project. None when a package from outside can lead to one.
+pub(crate) type OwnNames = Option<BTreeSet<String>>;
+
 pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pick {
-    pick_with(base, head, links, changed, Vec::new(), ByPath::new())
+    pick_with(base, head, links, changed, Vec::new(), ByPath::new()).0
 }
 
 pub(crate) fn pick_with(
@@ -158,13 +162,14 @@ pub(crate) fn pick_with(
     changed: &[String],
     forced: Vec<Cause>,
     by_path: ByPath,
-) -> Pick {
+) -> (Pick, OwnNames) {
     let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
     let lock = installed::lock(head);
     let states = [
         load(base, &real_root, Side::Base, lock.as_ref()),
         load(head, &real_root, Side::Head, lock.as_ref()),
     ];
+    let names = states[1].names.clone();
     let mut causes: BTreeSet<Cause> = states
         .iter()
         .flat_map(|state| state.problems.iter().cloned())
@@ -244,7 +249,7 @@ pub(crate) fn pick_with(
         }
     }
 
-    if causes.is_empty() {
+    let pick = if causes.is_empty() {
         let removed = entries
             .keys()
             .filter(|dir| !at_head.contains(*dir))
@@ -259,7 +264,8 @@ pub(crate) fn pick_with(
             known: all,
             removed,
         }
-    }
+    };
+    (pick, names)
 }
 
 fn dirs_named(states: &[State], name: &str) -> BTreeSet<String> {
@@ -361,6 +367,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         packages: BTreeMap::new(),
         edges: BTreeMap::new(),
         problems: Vec::new(),
+        names: None,
     };
     let Some(manifest) = read_json(root, "package.json").filter(Value::is_object) else {
         state.problems.push(unreadable(side, "package.json"));
@@ -421,12 +428,18 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         by_name: &by_name,
     };
     let mut forced = reader.forced();
+    let mut names = reader.is_apart(&forced, lock).then(|| reader.root_names());
     forced.extend(reader.reached(lock));
     let is_read = state.problems.is_empty();
     for (dir, deps) in &dependencies {
         let mut targets = forced.clone();
         for dependency in deps {
             let (links, is_unmapped) = reader.links(dir, dependency);
+            if !links.is_empty() || is_unmapped {
+                names.iter_mut().for_each(|names| {
+                    names.insert(dependency.name.clone());
+                });
+            }
             targets.extend(links);
             if is_unmapped {
                 state.problems.push(Cause::UnknownWorkspaceDependency {
@@ -438,6 +451,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         }
         state.edges.insert(dir.clone(), targets);
     }
+    state.names = names;
     if side == Side::Head && is_read {
         let own = manifests.iter().map(|(dir, held)| (dir.as_str(), held));
         let every: Vec<_> = [("", &manifest)].into_iter().chain(own).collect();

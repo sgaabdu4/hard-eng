@@ -6,7 +6,16 @@ use crate::{git, graph, tsc};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const WALKS: [&str; 6] = ["readdir", "opendir", "Glob(", "glob(", "fg(", "globSync("];
+const WALKS: [&str; 8] = [
+    "readdir",
+    "opendir",
+    "Glob(",
+    "glob(",
+    "fg(",
+    "globSync(",
+    "globby(",
+    "globbySync(",
+];
 /// The working folder of a test start, and the top of the repository.
 const TOPS: [&str; 3] = ["cwd(", "rev-parse", "--show-toplevel"];
 const ENDINGS: [&str; 14] = [
@@ -84,6 +93,26 @@ fn contains(text: &str, name: &str) -> bool {
     text.contains(name) || text.to_lowercase().contains(&name.to_lowercase())
 }
 
+/// Settings of a tool that makes a website of the Markdown files. It finds them by a rule of its own, which no text names.
+const SITES: [&str; 8] = [
+    "docusaurus.config.",
+    "mkdocs.y",
+    "_config.yml",
+    "book.toml",
+    "source.config.",
+    "theme.config.",
+    "astro.config.",
+    "_sidebar.md",
+];
+
+fn is_of_a_site(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    SITES.iter().any(|start| name.starts_with(start))
+        || file
+            .split('/')
+            .any(|part| [".vitepress", ".vuepress"].contains(&part))
+}
+
 /// The changed paths, where the files that can read a document stand for it when it lies in no package.
 pub(crate) fn as_read(
     root: &Path,
@@ -103,7 +132,7 @@ pub(crate) fn as_read(
     };
     let is_document = |path: &&String| is_text_for_people(path) && is_free(path);
     let (documents, mut kept): (Vec<&String>, Vec<&String>) = changed.iter().partition(is_document);
-    if packages.iter().all(|dirs| dirs.is_empty()) {
+    if packages.iter().all(|dirs| dirs.is_empty()) || listed.iter().any(|file| is_of_a_site(file)) {
         return changed.to_vec();
     }
     if !documents.is_empty() {

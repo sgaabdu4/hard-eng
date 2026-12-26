@@ -192,6 +192,9 @@ pub struct Loaded {
     pub base: String,
     pub changes: Vec<Change>,
     pub pick: Pick,
+    pub(crate) own_names: graph::OwnNames,
+    /// The `.json` files that the pick read.
+    pub(crate) texts: graph::Texts,
     pub head_packages: BTreeSet<String>,
     pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
@@ -342,8 +345,13 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     refuse_nested_settings(&head_packages, &bunfigs)?;
     let test_settings = supported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
-    let (pick, base_packages, base_files) =
-        pick_packages(&root, &base, &paths, forced, (&head_packages, &listed))?;
+    let Picked {
+        pick,
+        base_packages,
+        base_files,
+        own_names,
+        texts,
+    } = pick_packages(&root, &base, &paths, forced, (&head_packages, &listed))?;
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
     let dart = crate::dart_jobs::Scope::of(&crate::dart_jobs::Files {
         root: &root,
@@ -362,6 +370,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             asked_base,
             base,
             changes,
+            own_names: None,
+            texts,
             pick: Pick::All {
                 causes: vec![Cause::NoPackage],
                 known: BTreeSet::new(),
@@ -410,6 +420,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base,
         changes,
         pick,
+        own_names,
+        texts,
         head_packages,
         listed,
         base_packages,
@@ -869,23 +881,34 @@ pub fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
     git::is_project_file(root, &target).then_some(target)
 }
 
+struct Picked {
+    pick: Pick,
+    base_packages: BTreeSet<String>,
+    base_files: Vec<String>,
+    own_names: graph::OwnNames,
+    texts: graph::Texts,
+}
+
 fn pick_packages(
     root: &Path,
     base: &str,
     paths: &[String],
     forced: Vec<Cause>,
     (packages, listed): (&BTreeSet<String>, &BTreeSet<String>),
-) -> Result<(Pick, BTreeSet<String>, Vec<String>), CheckError> {
+) -> Result<Picked, CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
     let files = git::write_base_manifests(root, base, folder.path())?;
     let at_base = graph::packages(folder.path());
-    let by_path = graph::by_path(root, &[packages, &at_base], listed);
+    let (by_path, texts) = graph::by_path(root, &[packages, &at_base], listed);
     let paths = documents::as_read(root, paths, [packages, &at_base], listed);
-    Ok((
-        graph::pick_with(folder.path(), root, &[], &paths, forced, by_path),
-        at_base,
-        files,
-    ))
+    let (pick, own_names) = graph::pick_with(folder.path(), root, &[], &paths, forced, by_path);
+    Ok(Picked {
+        pick,
+        base_packages: at_base,
+        base_files: files,
+        own_names,
+        texts,
+    })
 }
 
 pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), CheckError> {

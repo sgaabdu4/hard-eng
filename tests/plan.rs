@@ -269,6 +269,33 @@ fn a_document_that_no_file_reads_expects_no_job_of_a_package() -> Result<(), Box
 }
 
 #[test]
+fn a_document_of_a_website_gives_every_unit() -> Result<(), Box<dyn Error>> {
+    let sites = [
+        ("docs", "docs/.vitepress/config.ts", "export default {};\n"),
+        ("top", "mkdocs.yml", "site_name: Guide\n"),
+        (
+            "beside",
+            "website/docusaurus.config.js",
+            "export default { presets: [[\"classic\", { docs: { path: \"../docs\" } }]] };\n",
+        ),
+    ];
+    for (name, settings, body) in sites {
+        let mut repo = repo(&format!("units-site-{name}"), false)?;
+        for (file, body) in [(settings, body), ("docs/guide.md", "# Guide\n")] {
+            let path = repo.root.join(file);
+            fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+            fs::write(path, body)?;
+        }
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "a website"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        repo.append("docs/guide.md", "One more line.\n")?;
+        assert_eq!(reached(&repo)?, set(&["app-one", "app-two"]), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_widened_pick_gives_every_unit() -> Result<(), Box<dyn Error>> {
     let repo = repo("units-widened", false)?;
     fs::write(

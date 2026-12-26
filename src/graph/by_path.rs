@@ -9,6 +9,9 @@ use std::sync::Arc;
 /// Each package that names a file of another one by its path, with that other one.
 pub(crate) type ByPath = BTreeSet<(String, String)>;
 
+/// The `.json` files that were read, with their texts.
+pub(crate) type Texts = HashMap<String, Option<String>>;
+
 /// What stands after the `*` of a name, or none for a name without it, and the places that the name means.
 type Entry = (Option<String>, Vec<String>);
 
@@ -181,7 +184,7 @@ struct Settings<'a> {
     files: &'a BTreeSet<String>,
     by_layer: HashMap<(String, String), Arc<Aliases>>,
     /// Several settings files take their layers from the same file, which is read one time.
-    texts: HashMap<String, Option<String>>,
+    texts: Texts,
     named: Option<HashMap<String, String>>,
 }
 
@@ -214,9 +217,16 @@ impl Held {
 pub(crate) struct Names(BTreeMap<String, Given>);
 
 impl Names {
-    pub(crate) fn of(root: &Path, packages: &BTreeSet<String>, files: &BTreeSet<String>) -> Self {
+    pub(crate) fn of(
+        root: &Path,
+        packages: &BTreeSet<String>,
+        files: &BTreeSet<String>,
+        texts: Texts,
+    ) -> Self {
         let dirs: HashSet<&str> = packages.iter().map(String::as_str).collect();
-        let held = Settings::new(root, &dirs, files).held();
+        let mut settings = Settings::new(root, &dirs, files);
+        settings.texts = texts;
+        let held = settings.held();
         let given = packages
             .iter()
             .map(|dir| (dir.clone(), held.to(dir, files)));
@@ -373,11 +383,11 @@ pub(crate) fn by_path(
     root: &Path,
     packages: &[&BTreeSet<String>],
     files: &BTreeSet<String>,
-) -> ByPath {
+) -> (ByPath, Texts) {
     let dirs = packages.iter().copied().flatten().map(String::as_str);
     let dirs: HashSet<&str> = dirs.collect();
     if dirs.len() < 2 {
-        return ByPath::new();
+        return (ByPath::new(), Texts::new());
     }
     let mut settings = Settings::new(root, &dirs, files);
     let place = |file: &'_ str| holder(&dirs, file).map(str::to_owned);
@@ -467,7 +477,7 @@ pub(crate) fn by_path(
             }
         }
     }
-    found
+    (found, settings.texts)
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
