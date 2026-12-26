@@ -1026,6 +1026,73 @@ fn a_script_outside_the_named_test_folders_is_not_started_and_a_test_there_is() 
     Ok(())
 }
 
+/// #1967
+#[test]
+fn a_test_file_with_a_name_of_the_projects_own_runs() -> Tested {
+    let settings = "[pytest]\npython_files = test_*.py spec_*.py\n";
+    let good =
+        "from money import double\n\n\ndef test_four() -> None:\n    assert double(4) == 8\n";
+    let code = "\n\ndef double(number: int) -> int:\n    return number + number\n";
+    let repo = project(
+        "py-own-names",
+        &[("pytest.ini", settings), ("specs/spec_more.py", good)],
+    )?;
+    repo.append("money.py", code)?;
+    verify(&repo, 0)?;
+    repo.append(
+        "money.py",
+        "\n\ndef same(number: int) -> int:\n    return double(number) - number\n",
+    )?;
+    write(
+        &repo.root,
+        "specs/spec_more.py",
+        &good.replace("== 8", "== 9"),
+    )?;
+    has(&verify(&repo, 1)?, &["specs/spec_more.py:4 test-failed"]);
+    Ok(())
+}
+
+/// Many projects name each file, and pytest then looks for tests in all of them.
+#[test]
+fn a_pattern_for_each_file_makes_no_test_of_the_code() -> Tested {
+    let settings = "[pytest]\npython_files = *.py\n";
+    let cart =
+        "def test_link(host: str) -> str:\n    return host\n\n\ndef more() -> int:\n    return 2\n";
+    let used = "from cart import test_link as link\n\n\ndef test_cart() -> None:\n    assert link(\"a\") == \"a\"\n";
+    let repo = project(
+        "py-each-name",
+        &[("pytest.ini", settings), ("tests/cart_cases.py", used)],
+    )?;
+    write(&repo.root, "cart.py", cart)?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["cart.py:6 not-covered"]);
+    assert!(!said.contains("test-failed"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn code_with_the_name_of_a_test_file_still_needs_a_test() -> Tested {
+    let asks = "def test_client(app: str) -> str:\n    return app\n";
+    let settings = "[pytest]\ntestpaths = tests\npython_files = *.py\n";
+    let repo = project(
+        "py-outside",
+        &[("pytest.ini", settings), ("tests/test_more.py", TEST)],
+    )?;
+    write(&repo.root, "app/testing/client.py", asks)?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["app/testing/client.py:1 not-covered"]);
+    assert!(!said.contains("test-failed"), "{said}");
+    let settings = "[pytest]\npython_files = test_*.py check_*.py\n";
+    let repo = project("py-code-name", &[("pytest.ini", settings)])?;
+    write(
+        &repo.root,
+        "check_age.py",
+        "def is_old(age: int) -> bool:\n    return age > 9\n",
+    )?;
+    has(&verify(&repo, 1)?, &["check_age.py:1 not-covered"]);
+    Ok(())
+}
+
 #[test]
 fn a_test_class_that_pytest_does_not_collect_is_a_finding_and_a_shared_one_is_none() -> Tested {
     let class = |name: &str, more: &str| {

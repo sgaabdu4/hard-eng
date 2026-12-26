@@ -3,7 +3,7 @@
 use super::{Collected, Python, Tests, is_own, lines_of, python, read};
 use crate::booking::Booking;
 use crate::git::{self, Change};
-use crate::languages::python_code::{code_of, is_code, is_test_file};
+use crate::languages::python_code::{code_of, is_code, is_named_test, is_test_file};
 use crate::languages::text_of;
 use crate::removed_tests::{Block, Broken, ENDLESS, Lines, RULE, blocks, judge_broken};
 use crate::report::{self, LcovError, Location};
@@ -934,7 +934,8 @@ pub(super) fn judge(
     let own: Vec<&Change> = changes
         .filter(|one| Path::new(&one.path).starts_with(wide) && is_own(&one.path))
         .collect();
-    let is_test = |change: &&&Change| is_test_file(&change.path) && is_mine(&change.path);
+    let is_test =
+        |change: &&&Change| is_named_test(&loaded.root, &change.path) && is_mine(&change.path);
     if !own.iter().any(|one| is_test(&one)) || own.iter().all(|one| is_help(&one.path)) {
         return Ok(Removed::default());
     }
