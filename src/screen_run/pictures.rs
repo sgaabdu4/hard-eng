@@ -48,6 +48,10 @@ struct Page {
     text: String,
     names: BTreeMap<String, String>,
     left_out: usize,
+    /// A picture of the page from its top to its end.
+    whole: String,
+    /// The changed elements inside a scroll area that no picture shows from end to end.
+    cut: usize,
 }
 
 fn shown<'a>(plan: &'a Plan, (route, state, width): &'a Place) -> Option<Shown<'a>> {
@@ -100,21 +104,29 @@ impl Browser<'_> {
         let all: Vec<&String> = all.keys().collect();
         let names = self.view_script(&serde_json::json!({ "names": all }))?;
         let mut files: Vec<String> = Vec::new();
+        let mut cut = ways.clone();
         loop {
             let file = format!("{name}-{}.png", files.len() + 1);
             let place = folder.join(&file);
             self.act(&["screenshot", place.to_str().ok_or(Why::NoStart)?])?;
             files.push(file);
+            cut = self.view_script(&serde_json::json!({ "cut": cut }))?;
             ways = self.view_script(&serde_json::json!({ "ways": ways }))?;
             if files.len() == MOST_VIEWS || !self.next_view(&mut ways)? {
                 break;
             }
         }
+        let whole = format!("{name}-whole.png");
+        let place = folder.join(&whole);
+        let place = place.to_str().ok_or(Why::NoStart)?;
+        self.act(&["screenshot", "--full", place])?;
         Ok(Page {
             files,
             text,
             names,
             left_out: ways.len(),
+            whole,
+            cut: cut.len(),
         })
     }
 
@@ -130,6 +142,23 @@ impl Browser<'_> {
         }
         Ok(false)
     }
+}
+
+/// Whether a person could see no difference: the words, each picture and the picture of the whole page are the same, and no changed element is without one. An animation that a script draws changes a value of its element by less than a point.
+fn shows_the_same(old: &Page, new: &Page, folder: &Path) -> std::io::Result<bool> {
+    if old.text != new.text
+        || old.files.len() != new.files.len()
+        || old.left_out + new.left_out + old.cut + new.cut > 0
+    {
+        return Ok(false);
+    }
+    let whole = std::iter::once((&old.whole, &new.whole));
+    for (one, other) in old.files.iter().zip(&new.files).chain(whole) {
+        if fs::read(folder.join(one))? != fs::read(folder.join(other))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Takes the pictures of `changed` in both apps, which still run, and writes the list of them.
@@ -189,6 +218,15 @@ pub(super) fn take(
         let (Some(new), Some(look)) = (new, head.looks.get(place)) else {
             continue;
         };
+        if let Some(old) = &old
+            && shows_the_same(old, &new, &folder).map_err(io)?
+        {
+            println!(
+                "told: {}: it differs from the base only in what no picture shows",
+                super::screen_text(&place.0, place.1.as_deref(), place.2)
+            );
+            continue;
+        }
         let (route, state, width) = place.clone();
         let shapes = head.shapes.get(place).cloned().unwrap_or_default();
         let before = base.shapes.get(place);
