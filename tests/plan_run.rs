@@ -447,7 +447,7 @@ fn a_test_that_still_fails_on_the_head_is_not_proved() -> Tested {
 }
 
 #[test]
-fn every_fault_of_the_rows_is_told_in_one_run_and_no_test_starts() -> Tested {
+fn every_fault_of_the_rows_is_told_in_one_run_and_the_good_row_is_proved() -> Tested {
     let project = Project::new("plan-all-faults")?;
     let twice = "import { test } from \"bun:test\";\ntest(\"two\", () => {});\ntest(\"two\", () => {});\ntest.failing(\"wrong\", () => {});\n";
     let rows = [
@@ -481,10 +481,10 @@ fn every_fault_of_the_rows_is_told_in_one_run_and_no_test_starts() -> Tested {
             "row 7 (late): no commit since the base changes bun.lock",
             "row 7 (late): no commit after the one that adds the test changes a file of proof.fixes",
             "row 8 (was): the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test",
-            "owed: the run of row 1 (total-is-kept)",
+            "row 1 (total-is-kept): proved;",
         ],
     );
-    told.lacks(&["proved;", "row 1 (total-is-kept): "]);
+    told.lacks(&["owed: "]);
     Ok(())
 }
 
@@ -776,10 +776,9 @@ fn a_test_that_changes_after_it_failed_is_not_proved() -> Tested {
     let told = project.plan("verify")?;
     told.says(
         1,
-        &[
-            &format!("the test in {TEST} has another text than at the commit {old}"),
-            "owed: the run of row 1 (total-is-kept)",
-        ],
+        &[&format!(
+            "the test in {TEST} has another text than at the commit {old}"
+        )],
     );
     told.lacks(&["proved;"]);
     Ok(())
@@ -1344,7 +1343,7 @@ fn a_test_file_that_is_no_text_hides_no_other_fault() -> Tested {
             &format!("row 2 (odd): {odd} is not UTF-8 text. Next step: save it as UTF-8."),
             "row 3 (absent): packages/app/old.test.ts holds no test of this name",
             "row 4: proof.file names packages/app/gone.test.ts",
-            "owed: the run of row 1 (total-is-kept)",
+            "row 1 (total-is-kept): proved;",
         ],
     );
     fs::write(project.root.join(CRITERIA), [b'{', 0xff, b'}'])?;
