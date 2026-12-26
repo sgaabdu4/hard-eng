@@ -383,9 +383,13 @@ fn a_phone_column_that_scrolls_on_a_wide_screen_is_new() -> Fine {
 #[test]
 fn a_page_that_scrolls_a_little_with_nothing_there_is_new() -> Fine {
     let dead = "<div style='height:900px'><p>all</p></div><div style='height:20px'></div>";
+    let below = "<header style='position:sticky;top:0;height:40px'>Shop</header><main style='height:100vh'><p>all</p></main>";
     assert_planted(
         &["1280"],
-        &[("/dead", dead, "scrolls 20 px with nothing there")],
+        &[
+            ("/dead", dead, "scrolls 20 px with nothing there"),
+            ("/below", below, "scrolls 40 px with nothing there"),
+        ],
     )?;
     let still = "<div style='height:900px'><p>all</p></div>";
     let last = "<div style='height:900px'></div><p>the last line</p>";
@@ -394,9 +398,11 @@ fn a_page_that_scrolls_a_little_with_nothing_there_is_new() -> Fine {
     // A page of its own height ends below the fold by its end padding, and a fixed bar needs its room.
     let padded = "<div style='min-height:100vh'><div style='padding:16px 16px 60px'><div style='height:870px'><p>terms</p></div></div></div>";
     let room = "<div style='height:100vh'><p>bread</p></div><div style='height:56px'></div><nav style='position:fixed;left:0;right:0;bottom:0;height:56px;background:#eee'><a href=/>Home</a></nav>";
+    let rail = "<div style='display:grid;grid-template-columns:200px 1fr;align-items:start'><aside style='position:sticky;top:0;height:100vh'>Menu</aside><main style='padding-bottom:112px'><div style='height:830px'><p>rows</p></div></main></div>";
     assert_clean(
         &["1280"],
         &[
+            ("/rail", rail),
             ("/still", still),
             ("/last", last),
             ("/long", long),
@@ -1306,9 +1312,13 @@ fn what_runs_past_a_box_and_hides_nothing_is_no_overflow() -> Fine {
     let free = card(
         "<h2 style='font-size:40px;white-space:nowrap;width:120px'>Tall oakwood</h2><p>Words below.</p>",
     );
+    let ringed = card(
+        "<style>.day{position:relative;width:48px;height:48px;border:0;background:none}.day::after{content:'';position:absolute;inset:-6px;border:2px solid transparent}</style><button class=day>1</button>",
+    );
     assert_clean(
         &["390"],
         &[
+            ("/ringed", &ringed),
             ("/strip", strip),
             ("/clipped", clipped),
             ("/skip", skip),
@@ -1322,8 +1332,16 @@ fn what_runs_past_a_box_and_hides_nothing_is_no_overflow() -> Fine {
     let neighbour = card(
         "<div style='display:flex'><p style='width:120px;white-space:nowrap'>Rowan of the northern hills</p><p>12 trees</p></div>",
     );
-    let lines = compared(&["390"], &[("/name", &name), ("/neighbour", &neighbour)])?.new_lines();
-    for route in ["/name ", "/neighbour "] {
+    let inline = card(
+        "<div style='display:flex'><p style='width:120px;white-space:nowrap'>Rowan <b>of the northern hills</b></p><p>12 trees</p></div>",
+    );
+    let pages = [
+        ("/name", &*name),
+        ("/neighbour", &neighbour),
+        ("/inline", &inline),
+    ];
+    let lines = compared(&["390"], &pages)?.new_lines();
+    for route in ["/name ", "/neighbour ", "/inline "] {
         assert!(
             lines
                 .iter()

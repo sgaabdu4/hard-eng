@@ -7,6 +7,7 @@ use crate::project::{Project, Screens};
 use crate::report::Location;
 use crate::rules::{Context, Engine};
 use crate::ui_loading;
+use crate::ui_styling::{self, Drawings, Drawn};
 use crate::work::CheckError;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,6 +43,9 @@ const SCREENS: [&str; 7] = [
 const SETTINGS: [&str; 2] = ["tailwind.config.*", "*/tailwind.config.*"];
 const COLOURS: &str = "ui-typed-values";
 const LOADING: &str = "ui-loading-states";
+const STYLING: &str = "ui-screen-styling";
+/// Words in the name of a part that shows that something loads.
+const WAITING: [&str; 4] = ["Spin", "Load", "Progress", "Skeleton"];
 
 /// The screen folders of a project, without the files that only a finding needs.
 #[derive(Default)]
@@ -127,6 +131,8 @@ pub(crate) struct Beyond {
     root: PathBuf,
     colours: OnceCell<BTreeSet<String>>,
     declared: RefCell<BTreeMap<String, Vec<String>>>,
+    agreed: OnceCell<BTreeSet<String>>,
+    drawings: Drawings,
 }
 
 impl Beyond {
@@ -135,6 +141,8 @@ impl Beyond {
             root: root.to_path_buf(),
             colours: OnceCell::new(),
             declared: RefCell::default(),
+            agreed: OnceCell::new(),
+            drawings: Drawings::new(root),
         }
     }
 
@@ -149,10 +157,20 @@ impl Beyond {
     ) -> Result<Vec<Location>, CheckError> {
         let has = |rule: &str| found.iter().any(|it| it.rule.as_deref() == Some(rule));
         let is_script = parts::script(path).is_some();
-        let typed = if is_script && has(COLOURS) {
+        let drawn = if has(COLOURS) || has(STYLING) {
+            self.drawings.drawn(path, text)?
+        } else {
+            None
+        };
+        let typed = if drawn == Some(Drawn::Pdf) {
+            Some(BTreeSet::new())
+        } else if is_script && has(COLOURS) {
             let mut known = with_tokens(text, self.colours()?);
-            if holds_copies(text) {
+            if drawn.is_some() || holds_copies(text) {
                 known = without_copies(&known, &self.values()?);
+            }
+            if drawn.is_some() {
+                known = without_lengths(&known);
             }
             let scan = engine
                 .scan_with_context([(path, known.as_str(), places.context(path, text))])
@@ -185,6 +203,13 @@ impl Beyond {
             let is_free = match place.rule.as_deref() {
                 Some(COLOURS) => typed.as_ref().is_some_and(|lines| !lines.contains(&line)),
                 Some(LOADING) if waiting.is_some() => true,
+                Some(STYLING) => {
+                    let at = usize::try_from(line).unwrap_or(1).saturating_sub(1);
+                    let row = text.lines().nth(at).unwrap_or_default();
+                    drawn.is_some()
+                        || ui_styling::is_padding(path, text, at)
+                        || (is_script && self.drawings.loads_whole_sheet(path, row)?)
+                }
                 _ => false,
             };
             if !is_free {
@@ -233,6 +258,27 @@ impl Beyond {
             found.extend(values(&self.read(&file)));
         }
         Ok(found)
+    }
+
+    /// The parts for waiting that the design of the project names, such as `SpinnerStatus`.
+    pub(crate) fn agreed(&self) -> Result<&BTreeSet<String>, CheckError> {
+        if let Some(known) = self.agreed.get() {
+            return Ok(known);
+        }
+        let mut names = BTreeSet::new();
+        for file in git::files_now_holding(&self.root, "`", &["DESIGN.md", "*/DESIGN.md"])? {
+            let text = self.read(&file);
+            let quoted = text
+                .lines()
+                .flat_map(|line| line.split('`').skip(1).step_by(2));
+            let parts = quoted.filter(|name| {
+                name.starts_with(|c: char| c.is_ascii_uppercase())
+                    && name.chars().all(is_name)
+                    && WAITING.iter().any(|word| name.contains(word))
+            });
+            names.extend(parts.map(str::to_owned));
+        }
+        Ok(self.agreed.get_or_init(|| names))
     }
 
     /// The text of each script that declares a part of this name.
@@ -397,6 +443,18 @@ fn without_copies(text: &str, known: &BTreeSet<String>) -> String {
             }
             _ => plain.push_str(part),
         }
+    }
+    plain
+}
+
+/// The text with a `0` in the place of each length. A drawn picture has a fixed size in pixels, so no token fits it.
+fn without_lengths(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    for part in text.split_inclusive(|c| !is_part_of_value(c)) {
+        let word = part.trim_end_matches(|c| !is_part_of_value(c));
+        let is_length = word.trim_end_matches("px").parse::<f64>().is_ok();
+        plain.push_str(if is_length { "0" } else { word });
+        plain.push_str(part.get(word.len()..).unwrap_or_default());
     }
     plain
 }
