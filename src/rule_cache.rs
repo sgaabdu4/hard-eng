@@ -149,6 +149,12 @@ mod tests {
         assert!(compiled(temp.path(), other)?.is_empty());
         assert!(is_private(temp.path(), own));
         assert!(!is_private(temp.path(), other));
+
+        // Another account can change the file after the folder was read, so its copy is refused too.
+        let (file, open) = (temp.path().join("one.vscdb"), 0o620);
+        fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(open))?;
+        copy(&file, &temp.path().join("two.vscdb"))?;
+        assert!(!temp.path().join("two.vscdb").exists());
         Ok(())
     }
 }

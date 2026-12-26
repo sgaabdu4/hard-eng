@@ -5,7 +5,7 @@ use super::tell::Said;
 use super::tools::{self, Source};
 use super::tree::{From, Held, Tree};
 use super::words::safe;
-use super::{actions, bun, packages};
+use super::{actions, bun, dart, packages};
 use crate::cli;
 use crate::git;
 use crate::host::Host;
@@ -103,7 +103,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
             From::Bun { folder, .. } => {
                 let elsewhere = all.iter().find_map(|one| match &one.from {
                     From::Bun { elsewhere, .. } => elsewhere.as_deref(),
-                    From::Host { .. } | From::Tool(_) => None,
+                    From::Host { .. } | From::Tool(_) | From::Pub(_) => None,
                 });
                 let registry = registries
                     .get(&(folder.as_str(), registry::scope(&first.name)))
@@ -115,6 +115,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
                     registry,
                 )
             }
+            From::Pub(_) => dart::ask(root, &first.name, all),
             From::Host { .. } => {
                 let host = host.as_ref().map_err(Clone::clone)?;
                 actions::ask(host, &first.name, all, read)
@@ -185,7 +186,7 @@ fn registries<'a>(bun: &Path, root: &Path, asked: &Asked<'a>) -> Registries<'a> 
     for held in asked.values().flatten() {
         let own: Vec<(&str, &str)> = match &held.from {
             From::Bun { folder, .. } => vec![(folder, &held.name)],
-            From::Host { .. } => Vec::new(),
+            From::Host { .. } | From::Pub(_) => Vec::new(),
             From::Tool(sources) => {
                 let names = sources.iter().filter_map(Source::package);
                 names.map(|name| ("", name)).collect()

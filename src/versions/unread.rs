@@ -10,7 +10,6 @@ fn kind(file: &str) -> Option<&'static str> {
     let name = split(file).1;
     let is_requirements = name.starts_with("requirements") && name.ends_with(".txt");
     Some(match name {
-        "pubspec.yaml" => "Dart",
         "Cargo.toml" => "Rust",
         "pyproject.toml" => "Python",
         _ if is_requirements => "Python",
@@ -28,12 +27,16 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
         }
     }
     for (kind, files) in kinds {
-        let more = files.len().saturating_sub(NAMED);
-        let shown = files.into_iter().take(NAMED).collect::<Vec<_>>().join(", ");
-        let end = match more {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
-        found.leave(format!("{shown}{end}: no reader for {kind}"));
+        found.leave(format!("{}: no reader for {kind}", named(&files)));
     }
+}
+
+/// The first of these files, and how many more there are.
+pub(super) fn named(files: &[&str]) -> String {
+    let (shown, more) = files.split_at(files.len().min(NAMED));
+    let end = match more.len() {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    format!("{}{end}", shown.join(", "))
 }

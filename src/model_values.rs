@@ -1,6 +1,6 @@
 //! Which values of a file a call uses, such as `const MODEL = "x"`. It follows plain names from the nearest block outwards.
 
-use crate::hidden_errors::{children, lines};
+use crate::added_places::{children, lines};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use tree_sitter::Node;
@@ -73,7 +73,7 @@ struct Scope<'t, 's> {
 
 pub(crate) struct Values<'t, 's> {
     text: &'s str,
-    /// In Python only a function or a class has names of its own.
+    /// In Python only a function, a class or a comprehension has names of its own.
     has_blocks: bool,
     scopes: Vec<Scope<'t, 's>>,
     /// Later writes to a name, such as `model = "b"`, which belong where the name is declared.
@@ -104,10 +104,16 @@ impl<'t, 's> Values<'t, 's> {
         let is_block = kind.ends_with("block") || kind.ends_with("body");
         let is_loop = matches!(kind, "for_statement" | "for_in_statement" | "catch_clause");
         // Its parameters name nothing in the body around it.
-        let is_type = kind == "function_type"
-            || kind == "call_signature"
-            || (kind == "method_signature" && node.child_by_field_name("parameters").is_some());
-        let has_own = is_function(node) || self.has_blocks && (is_block || is_loop || is_type);
+        let is_type = matches!(
+            kind,
+            "function_type" | "call_signature" | "constructor_type" | "construct_signature"
+        ) || (kind == "method_signature"
+            && node.child_by_field_name("parameters").is_some());
+        let is_python_list = !self.has_blocks
+            && (kind.ends_with("_comprehension") || kind == "generator_expression");
+        let has_own = is_function(node)
+            || is_python_list
+            || self.has_blocks && (is_block || is_loop || is_type);
         let depth = self.scopes.get(scope).map_or(0, |own| own.depth) + 1;
         if !has_own || depth > DEEPEST {
             return scope;

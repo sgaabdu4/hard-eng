@@ -92,6 +92,8 @@ struct State {
     last: Duration,
     /// When the tools last did real work, and the reading then.
     moved: (Duration, Duration),
+    /// The part of the job that counts now, and when it began.
+    part: Option<(String, Duration)>,
 }
 
 impl Meter {
@@ -117,6 +119,20 @@ impl Meter {
         state.moved = (passed, Duration::ZERO);
     }
 
+    /// A job with one start for each part, such as a package, has its limits for each of them. So its bound grows with the project.
+    pub(crate) fn begin_part(&self, part: &str) {
+        self.begin_part_at(self.begun.elapsed(), part);
+    }
+
+    fn begin_part_at(&self, passed: Duration, part: &str) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        *state = State {
+            moved: (passed, Duration::ZERO),
+            part: Some((part.to_owned(), passed)),
+            ..State::default()
+        };
+    }
+
     /// The tool shows life in another way than by processor time.
     pub(crate) fn stir(&self) {
         self.stir_at(self.begun.elapsed());
@@ -131,27 +147,31 @@ impl Meter {
         self.reached_at(self.begun.elapsed(), used)
     }
 
-    fn reached_at(&self, passed: Duration, used: Option<Duration>) -> Option<Reached> {
+    fn reached_at(&self, at: Duration, used: Option<Duration>) -> Option<Reached> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = used.unwrap_or_default();
         state.current = state.current.max(now);
         let total = state.ended + state.current;
         // A lower reading means that a process ended and took its time with it.
         if now < state.last || now.saturating_sub(state.moved.1) >= STILL {
-            state.moved = (passed, now);
+            state.moved = (at, now);
         }
         state.last = now;
+        let (job, passed) = match &state.part {
+            Some((part, from)) => (format!("{} of {part}", self.job), at.saturating_sub(*from)),
+            None => (self.job.clone(), at),
+        };
         let limit = if total >= self.limits.work {
             Limit::Work
         } else if passed >= self.limits.whole {
             Limit::Whole
-        } else if used.is_some() && passed.saturating_sub(state.moved.0) >= self.limits.silence {
+        } else if used.is_some() && at.saturating_sub(state.moved.0) >= self.limits.silence {
             Limit::Silence
         } else {
             return None;
         };
         Some(Reached {
-            job: self.job.clone(),
+            job,
             limit,
             limits: self.limits,
             used: used.map(|_| total),
@@ -250,6 +270,28 @@ mod tests {
             assert_eq!(limit(&job, step * 20 + 19, Some(0)), None, "{step}");
         }
         assert_eq!(limit(&job, 230, Some(0)), Some(Limit::Silence));
+    }
+
+    #[test]
+    fn each_part_of_a_job_has_the_limits_and_the_message_names_it() {
+        let job = meter();
+        job.start_at(S(0));
+        assert_eq!(limit(&job, 990, Some(90)), None);
+        job.begin_part_at(S(991), "packages/web");
+        job.start_at(S(991));
+        assert_eq!(limit(&job, 1500, Some(90)), None);
+        let told = job
+            .reached_at(S(1501), Some(S(100)))
+            .map(|reached| reached.to_string())
+            .unwrap_or_default();
+        for text in [
+            "js-test of packages/web was stopped by the limit of 100 s of processor time",
+            "It used 100 s of processor time in 510 s",
+        ] {
+            assert!(told.contains(text), "{told}");
+        }
+        job.begin_part_at(S(1600), "packages/api");
+        assert_eq!(limit(&job, 1601, Some(1)), None);
     }
 
     #[test]

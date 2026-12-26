@@ -11,7 +11,12 @@ pub(super) enum Condition {
     MoveEvent,
     LoopIndependent,
     Below(f64),
-    UnlessText { characters: usize, words: usize },
+    /// More than the first and less than the second.
+    Between(f64, f64),
+    UnlessText {
+        characters: usize,
+        words: usize,
+    },
 }
 
 enum Literal {
@@ -59,8 +64,10 @@ impl Condition {
                 "mousemove" | "pointermove" | "touchmove"
             ),
             (Self::Below(limit), Some(Literal::Number(n))) => n < *limit,
+            (Self::Between(low, high), Some(Literal::Number(n))) => n > *low && n < *high,
             (
                 Self::Below(_)
+                | Self::Between(..)
                 | Self::MoveEvent
                 | Self::DartPattern
                 | Self::PythonPattern

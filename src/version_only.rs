@@ -16,7 +16,7 @@ mod requirements;
 mod sets;
 mod tables;
 mod toml_file;
-mod yaml;
+pub(crate) mod yaml;
 
 use crate::git::{self, Edit, TreeHasher};
 use crate::plain::{self, Object};
@@ -476,14 +476,32 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
 
 /// Tells which lock files of iOS and macOS stayed behind `pubspec.lock`. No exit code follows it.
 pub(crate) fn tell_native_locks(asked: &Path, base: &str, is_project: bool) {
-    let lines = native_locks::told(asked, base, is_project).unwrap_or_else(|error| {
+    for line in said(native_locks::told(asked, base, is_project)) {
+        println!("{line}");
+    }
+}
+
+/// The same lines for what a push brings from `base` to `commit` in the project folder `root`.
+/// `changed` are the paths of that change. With no `pubspec.lock` among them nothing is read.
+pub(crate) fn pushed_native_locks<'a>(
+    asked: &Path,
+    root: &Path,
+    between: (&str, &str),
+    changed: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    if !changed.into_iter().any(native_locks::is_lock) {
+        return Vec::new();
+    }
+    said(native_locks::between(asked, root, between, true))
+}
+
+fn said(found: Result<Vec<String>, CheckError>) -> Vec<String> {
+    let lines = found.unwrap_or_else(|error| {
         vec![format!(
             "it is not known if a {PODS} or a {SWIFT} stayed behind: {error}",
             PODS = native_locks::PODS,
             SWIFT = native_locks::SWIFT
         )]
     });
-    for line in lines {
-        println!("{}", plain::one_line(&line));
-    }
+    lines.iter().map(|line| plain::one_line(line)).collect()
 }

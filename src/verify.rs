@@ -507,10 +507,10 @@ fn run_jobs(
         }
         return Ok(Summary {
             passed: true,
-            lines: vec![
-                "hard-eng verify: pass, no file changed".into(),
-                crate::owed::end_line(&[]),
-            ],
+            lines: std::iter::once("hard-eng verify: pass, no file changed".into())
+                .chain(loaded.unheld())
+                .chain([crate::owed::end_line(&[])])
+                .collect(),
         });
     }
     let mut ledger = work::RunLedger::default();
@@ -1146,13 +1146,14 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(loaded.unowned());
+    lines.extend(loaded.unheld());
     lines.extend(scope.said.clone());
     lines.extend(loaded.freed());
     lines.extend(scope.unjudged(&loaded.changes));

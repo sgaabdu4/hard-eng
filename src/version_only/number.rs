@@ -61,6 +61,12 @@ impl Version {
         self.pre.is_empty()
     }
 
+    /// The part that stays while a version moves inside the sign `^`, by the rule of Dart.
+    pub(crate) fn stays_in_caret(&self) -> [u64; 2] {
+        let [major, minor, _] = self.core;
+        [major, if major == 0 { minor } else { 0 }]
+    }
+
     pub fn read(text: &str) -> Option<Self> {
         let (core, pre) = match text.split_once('-') {
             Some((core, pre)) => (core, pre_release(pre)?),

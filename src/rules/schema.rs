@@ -132,7 +132,7 @@ pub fn documents<'a>(name: &str, text: &'a str) -> Result<(Value, &'a str, Scope
             ) {
                 continue;
             }
-            keys(condition, &["below", "unlessText"])?;
+            keys(condition, &["below", "between", "unlessText"])?;
             if let Some(text) = condition.get("unlessText") {
                 keys(text, &["characters", "words"])?;
             }

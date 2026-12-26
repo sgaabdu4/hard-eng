@@ -42,11 +42,18 @@ pub(crate) fn old_files(
             .any(|(name, text, _)| name == file && had_none(file, text))
     });
     let now = tidy(&now)?;
+    let count = |text: &str| u32::try_from(text.split_inclusive('\n').count()).unwrap_or(u32::MAX);
     let is_old = |file: &str, text: &str, present: &str| -> Option<bool> {
         let form = |of: &Texts| String::from_utf8(of.get(file)?.clone()).ok();
         let (was, now) = (form(&was)?, form(&now)?);
-        let lines = git::other_lines(present, &now);
-        let had = git::other_lines(text, &was);
+        let (mut lines, gaps) = git::other_lines(present, &now);
+        let (mut had, old_gaps) = git::other_lines(text, &was);
+        // A line that the format misses is a matter of the two lines on its sides. When these two
+        // stood so on the base commit, the change has no part in it.
+        let of_change = gaps.iter().filter(|gap| !before.has_pair(file, **gap));
+        lines.extend(of_change.flat_map(|gap| [*gap, gap + 1]));
+        had.extend(old_gaps.iter().flat_map(|gap| [*gap, gap + 1]));
+        lines.retain(|line| (1..=count(present)).contains(line));
         let has_new_ends = present.contains("\r\n") && !text.contains("\r\n");
         // The tool can stop at a file that it cannot read, and then it gives the same text back.
         let is_read = now != present;

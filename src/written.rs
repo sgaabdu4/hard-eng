@@ -17,6 +17,15 @@ impl Moved {
     pub(crate) fn refusal(&self) -> Option<Vec<String>> {
         let first = match self {
             Self::Nothing | Self::Output(_) => return None,
+            Self::Input(what) if what.split('/').any(|part| part == "__snapshots__") => {
+                return Some(vec![
+                    format!(
+                        "a test asks for a snapshot that is not in the project yet, and its run made {}, so nothing was stored, no record was written and no result is given",
+                        plain::one_line(what)
+                    ),
+                    "Next step: write the snapshot with `bun test <the test file>`, read it, and keep it with the test. Then run hard-eng verify again.".to_owned(),
+                ]);
+            }
             Self::Input(what) => format!(
                 "{} changed during the run, and verify reads it, so nothing was stored, no record was written and no result is given",
                 plain::one_line(what)

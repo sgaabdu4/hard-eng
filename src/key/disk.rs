@@ -15,6 +15,7 @@ pub(crate) use settings::{Packages, Verdicts, refuses_all};
 
 const FILE_BATCH: usize = 256;
 const READS: usize = 20;
+const FEW: usize = 32;
 
 /// The checkout that `Disk::start` read, and its digest.
 static FIRST: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
@@ -166,7 +167,10 @@ impl Index {
                 read = entry.hash(root, prior, i, when);
             }
             read.map(|_| ())
-        })?;
+        })
+    }
+
+    fn seal(&mut self) {
         let mut body = format!("project {:?}\n", self.prefix);
         for entry in &self.entries {
             body.push_str(&format!(
@@ -177,7 +181,17 @@ impl Index {
             ));
         }
         self.digest = sha256_hex(body.as_bytes());
-        Ok(())
+    }
+
+    /// The same files as `last`, of which too few are read again each time to be worth a new index.
+    fn is_as(&self, last: &Self) -> bool {
+        let is_new = |entry: &&Entry| {
+            let stat = entry.stat.as_ref();
+            stat.is_some_and(|stat| !stat.stable(last.written))
+        };
+        self.prefix == last.prefix
+            && self.entries == last.entries
+            && last.entries.iter().filter(is_new).count() <= FEW
     }
 
     fn load(path: &Path) -> Option<Self> {
@@ -408,6 +422,7 @@ impl Disk {
         .ok()?;
         Some(std::thread::spawn(move || {
             current.hash(&place.root, &none, When::BesideJobs)?;
+            current.seal();
             current.save(&path);
             let _ = FIRST.set((place.root.clone(), current.digest.clone()));
             Self::of(current, None, started).with_verdicts(&place.scope())
@@ -622,9 +637,14 @@ impl Disk {
             let empty = Index::default();
             let prior = old.as_ref().unwrap_or(&empty);
             current.hash(root, prior, When::Alone)?;
-            changed = old.as_ref().and_then(|last| current.changed(last));
-            if let Some(path) = path {
-                current.save(&path);
+            if let Some(last) = old.as_ref().filter(|last| current.is_as(last)) {
+                current.digest.clone_from(&last.digest);
+            } else {
+                current.seal();
+                changed = old.as_ref().and_then(|last| current.changed(last));
+                if let Some(path) = path {
+                    current.save(&path);
+                }
             }
         }
         Ok(Self::of(current, changed, started))
@@ -1169,6 +1189,39 @@ mod tests {
         index.save(&path);
         assert_eq!(digest()?, initial);
         assert_eq!(calls.get(), 2, "stable pin reread");
+        Ok(())
+    }
+
+    #[test]
+    fn an_index_is_written_again_only_when_an_entry_changed_or_many_files_are_new()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("index-kept")?;
+        let root = folder.path().canonicalize()?.join("project");
+        fs::create_dir(&root)?;
+        let store = super::Store::new(folder.path().join("store"));
+        let path = store.stats(&root);
+        let read = || super::Disk::directory(&root, Some(&store), &|_| false, |_, _| Ok(()));
+        fs::write(root.join("one"), "one")?;
+        let first = read().map_err(|e| e.0)?;
+        let kept = fs::read(&path)?;
+        assert_eq!(read().map_err(|e| e.0)?, first);
+        assert_eq!(fs::read(&path)?, kept, "the same file wrote a new index");
+
+        fs::write(root.join("one"), "two")?;
+        let second = read().map_err(|e| e.0)?;
+        assert_ne!(second, first, "new bytes of the same length");
+        assert_ne!(fs::read(&path)?, kept);
+
+        for number in 0..=super::FEW {
+            fs::write(root.join(number.to_string()), "x")?;
+        }
+        let third = read().map_err(|e| e.0)?;
+        let mut index = Index::load(&path).ok_or("no index")?;
+        index.written -= 1;
+        index.save(&path);
+        let kept = fs::read(&path)?;
+        assert_eq!(read().map_err(|e| e.0)?, third);
+        assert_ne!(fs::read(&path)?, kept, "many new files are read each time");
         Ok(())
     }
 

@@ -474,7 +474,7 @@ fn above_root(root: &Path) -> Result<(), Unnamed> {
                     };
                     let Some(package) = lacked else { continue };
                     return Err(Repair::Install.refuse(format!(
-                        "{package} is named in this worktree and not installed in it, so Bun would take the one of {}",
+                        "{package} is named in this worktree and not installed in it, so Bun would take the one of {}. When no package.json of this worktree lists it, add it there first",
                         git::shown(dir)
                     )));
                 }
@@ -532,24 +532,45 @@ fn lacked(root: &Path, main: &Path) -> Result<Option<String>, Unnamed> {
     }
     let kept = fs::read_dir(root.join(MODULES).join(".bun"));
     let kept = kept.into_iter().flatten().flatten();
-    let kept = kept.flat_map(|entry| modules(&entry.path().join(MODULES)).into_values());
+    let kept: Vec<(String, PathBuf)> = kept
+        .flat_map(|entry| modules(&entry.path().join(MODULES)))
+        .collect();
+    let is_kept = |name: &str| kept.iter().any(|(one, _)| one == name);
     let manifest = |folder: PathBuf| -> Option<serde_json::Value> {
         serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()
     };
-    for manifest in own.into_values().chain(kept).filter_map(manifest) {
+    let folders = kept.iter().map(|(_, folder)| folder.clone());
+    for manifest in own.into_values().chain(folders).filter_map(manifest) {
+        let is_optional = |name: &str| {
+            let about = manifest
+                .get("peerDependenciesMeta")
+                .and_then(|all| all.get(name));
+            about.and_then(|one| one.get("optional")) == Some(&serde_json::Value::Bool(true))
+        };
         let stated = ["dependencies", "optionalDependencies", "peerDependencies"]
             .into_iter()
             .filter_map(|section| manifest.get(section)?.as_object());
         if let Some(name) = stated
             .flat_map(|section| section.keys())
-            .find(|name| extra.contains(*name))
+            .find(|name| extra.contains(*name) && !is_kept(name) && !is_optional(name))
         {
             return Ok(Some(name.clone()));
         }
     }
     let files = git::tree_files(root, ".").map_err(|error| unnamed(error.to_string()))?;
     for file in files {
-        if !crate::tsc::is_source(&file) && !file.ends_with(".json") {
+        let is_script = crate::tsc::is_source(&file);
+        if !is_script && !file.ends_with(".json") {
+            continue;
+        }
+        // A tool takes a plug-in by its bare name from its settings.
+        let name = file.rsplit('/').next().unwrap_or(&file);
+        let is_settings = [".config.", "config.", "rc."]
+            .iter()
+            .any(|part| name.contains(part))
+            || name == "package.json"
+            || crate::tsc::is_settings(&file);
+        if !is_script && !is_settings {
             continue;
         }
         let Some(bytes) = git::read_project_file(root, &file) else {
@@ -562,8 +583,12 @@ fn lacked(root: &Path, main: &Path) -> Result<Option<String>, Unnamed> {
                 let after = text
                     .get(at + name.len()..)
                     .and_then(|text| text.chars().next());
-                matches!(before, Some('"' | '\'' | '`'))
-                    && matches!(after, Some('"' | '\'' | '`' | '/'))
+                let is_quoted = matches!(before, Some('"' | '\'' | '`'))
+                    && matches!(after, Some('"' | '\'' | '`' | '/'));
+                let ahead = text.get(..at.saturating_sub(1)).unwrap_or_default();
+                is_quoted
+                    && (after == Some('/') || !graph::is_built_in(name))
+                    && (is_settings || is_import(ahead))
             })
         };
         if let Some(name) = extra.iter().find(is_named) {
@@ -571,6 +596,36 @@ fn lacked(root: &Path, main: &Path) -> Result<Option<String>, Unnamed> {
         }
     }
     Ok(None)
+}
+
+/// Whether the quoted text after `ahead` is the name of a module: after `from` or `import`, or in a call such as `import(`, `require(`, `mock.module(` or `import.meta.resolve(`.
+fn is_import(ahead: &str) -> bool {
+    let ahead = ahead.trim_end();
+    let is_word = |text: &str, word: &str| {
+        text.strip_suffix(word).is_some_and(|rest| {
+            !rest.ends_with(|last: char| last.is_alphanumeric() || matches!(last, '_' | '$'))
+        })
+    };
+    if is_word(ahead, "from")
+        || is_word(ahead, "import")
+        || ahead.ends_with("*/")
+        || ahead.ends_with(" types=")
+    {
+        return true;
+    }
+    ahead.strip_suffix('(').is_some_and(|call| {
+        [
+            "import",
+            "require",
+            "resolve",
+            "resolveSync",
+            "module",
+            "mock",
+            "importActual",
+        ]
+        .iter()
+        .any(|word| is_word(call.trim_end(), word))
+    })
 }
 
 fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {

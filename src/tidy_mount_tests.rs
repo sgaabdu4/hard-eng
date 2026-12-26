@@ -1,4 +1,5 @@
 use super::{after_merge_with, open};
+use crate::work::TempFolder;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,15 +15,21 @@ fn git(folder: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
 }
 
 /// A main checkout with one linked worktree, and a place for a planted mount table.
-fn repository() -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn Error>> {
-    let top = std::env::temp_dir().join(format!("tidy-mount-{}", crate::work::unique()));
+fn repository() -> Result<(TempFolder, PathBuf, PathBuf, PathBuf), Box<dyn Error>> {
+    let folder = TempFolder::create("tidy-mount-test")?;
+    let top = folder.path().to_owned();
     let main = top.join("main");
     fs::create_dir_all(&main)?;
     git(&main, &["init", "-q", "-b", "main"])?;
     git(&main, &["commit", "-q", "--allow-empty", "-m", "first"])?;
     git(&main, &["worktree", "add", "-q", "-b", "side", "../wt two"])?;
     let top = top.canonicalize()?;
-    Ok((top.join("main"), top.join("wt two"), top.join("table")))
+    Ok((
+        folder,
+        top.join("main"),
+        top.join("wt two"),
+        top.join("table"),
+    ))
 }
 
 fn mounted_at(table: &Path, point: &Path) -> Result<(), Box<dyn Error>> {
@@ -34,7 +41,7 @@ fn mounted_at(table: &Path, point: &Path) -> Result<(), Box<dyn Error>> {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_mount_in_a_worktree_keeps_it_and_a_mount_beside_it_does_not() -> Result<(), Box<dyn Error>> {
-    let (main, tree, table) = repository()?;
+    let (_folder, main, tree, table) = repository()?;
     let mut found = open(&main).map_err(|why| why.what)?;
     found.mounts.clone_from(&table);
     let linked = found.trees.get(1).ok_or("no worktree")?.clone();

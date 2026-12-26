@@ -6,19 +6,52 @@ use crate::tsc::is_settings;
 use crate::work::{CheckError, has_modules_folder};
 use std::collections::BTreeMap;
 use std::path::Path;
+use tree_sitter::Parser;
 
 const TEXT: &str = include_str!("../text/untrusted-input.d.ts");
 const OLD: &str = ".hooks/untrusted-input.d.ts";
 const NEW: &str = "untrusted-input.d.ts";
 
-/// The file as the program or its old version wrote it. A formatter of the project changes only its spaces.
+/// The file as the program or its old version wrote it, also after a formatter of the project.
 pub(crate) fn is_own(path: &str, text: &str) -> bool {
-    let plain = |text: &str| {
-        text.split_ascii_whitespace()
-            .flat_map(str::chars)
-            .collect::<String>()
-    };
-    path == OLD || path == NEW && plain(text) == plain(TEXT)
+    [OLD, NEW].contains(&path) && said(text).is_some_and(|said_now| Some(said_now) == said(TEXT))
+}
+
+/// The syntax tree without what a formatter chooses: separators, quotes, parentheses around a type and
+/// a first `|` or `&`. Each node has its depth. `None` for a text that the parser cannot read in full.
+fn said(text: &str) -> Option<Vec<(usize, u16, &str)>> {
+    const CHOSEN: [&str; 8] = [";", ",", "|", "&", "(", ")", "\"", "'"];
+    const JOINED: [&str; 2] = ["union_type", "intersection_type"];
+    let mut parser = Parser::new();
+    let grammar = tree_sitter_typescript::LANGUAGE_TYPESCRIPT;
+    parser.set_language(&grammar.into()).ok()?;
+    let tree = parser.parse(text, None)?;
+    if tree.root_node().has_error() {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut open = vec![(tree.root_node(), 0, "")];
+    while let Some((node, depth, above)) = open.pop() {
+        let kind = node.kind();
+        if !node.is_named() && CHOSEN.contains(&kind) {
+            continue;
+        }
+        let is_left = kind == "parenthesized_type" || kind == above && JOINED.contains(&kind);
+        let (below, of) = if is_left {
+            (depth, above)
+        } else {
+            let leaf = match node.child_count() {
+                0 => text.get(node.byte_range())?,
+                _ => "",
+            };
+            found.push((depth, node.kind_id(), leaf));
+            (depth + 1, kind)
+        };
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        open.extend(children.into_iter().rev().map(|child| (child, below, of)));
+    }
+    Some(found)
 }
 
 /// The place of the file, when it lies there as the program wrote it.

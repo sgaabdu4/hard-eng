@@ -14,14 +14,26 @@ rule:
     - pattern: $PAGE?.mouse.click($X, $Y)
     - pattern: mouse.click($X, $Y)
     - kind: string_fragment
-      regex: ':nth-(?:last-)?(?:child|of-type)\(|(?:xpath=|\.?//).*\[\s*(?:\d+|last\(\))\s*\]|\.[A-Za-z][\w-]*_[\w-]+___?[\w-]{5,}|\._[A-Za-z][\w-]*_[A-Za-z0-9]{5,}_\d+'
+      regex: &position ':nth-(?:last-)?(?:child|of-type)\(|(?:xpath[=:/]|\.?//|^/html/).*\[\s*(?:\d+|last\(\)(?:\s*-\s*\d+)?|position\(\)\s*[<>=!]+\s*\d+)\s*\]|\.[A-Za-z][\w-]*_[\w-]+___?[\w-]{5,}|\._[A-Za-z][\w-]*_[A-Za-z0-9]{5,}_\d+'
       inside:
         stopBy: end
         kind: call_expression
         any:
-          - regex: '\.(?:locator|frameLocator|querySelector(?:All)?|waitForSelector|findElements?|click|hover|evaluate)\s*\(|\b(?:By\.(?:css|xpath|className)|cy\.get)\s*\('
-          - regex: '\.(?:closest|matches|find)\s*\('
+          - regex: '\.(?:locator|frameLocator|querySelector(?:All)?|waitForSelector|findElements?|click|hover|evaluate|xpath|\$x|\$\$?(?:eval)?)\s*\(|\b(?:By\.(?:css|xpath|XPath|className)|cy\.get)\s*\('
+          - regex: '\.(?:closest|matches|find|contains)\s*\('
             pattern: $LOOKUP
+    - kind: string_fragment
+      pattern: $WDIO
+      regex: *position
+      inside:
+        stopBy: end
+        kind: call_expression
+        has: {field: function, regex: '^\$\$?$'}
+fileRule:
+  capture: WDIO
+  rule:
+    kind: program
+    regex: '(?:\bfrom|\bimport|\brequire\()\s*\(?\s*[''"](?:@wdio/|webdriverio[''"/])|types\s*=\s*[''"]@wdio/|\bWebdriverIO\.|\bbrowser\.url\('
 when:
   LOOKUP: uiSelector
 ---
