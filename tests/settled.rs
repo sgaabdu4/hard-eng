@@ -866,7 +866,7 @@ fn a_refused_check_reads_the_disk_one_time_as_no_job_gets_a_key() -> Fine {
 fn the_first_check_starts_its_jobs_before_it_has_read_the_installed_files() -> Fine {
     let repo = ws::ready("settled-first-reading")?;
     let large = fs::File::create(repo.root.join("node_modules/large.bin"))?;
-    large.set_len(400 << 20)?;
+    large.set_len(1_600 << 20)?;
     repo.append(INVOICE, "\nexport const touched = 1;\n")?;
     let run = || {
         Ok::<_, Box<dyn Error>>(said(
