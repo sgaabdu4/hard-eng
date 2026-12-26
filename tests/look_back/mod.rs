@@ -447,11 +447,19 @@ fn a_long_record_is_read_in_pieces_and_costs_no_git() -> Tested {
     let first = thread.ends()?;
     assert_eq!(world.told()?, NONE);
     assert_eq!(first.git.len(), without.git.len());
-    assert!(first.ticks <= without.ticks + 60, "{}", first.ticks);
+    // Each run starts to read where the one before it ended.
+    let read_up_to = || -> Result<u64, Box<dyn Error>> {
+        let seen: Value = serde_json::from_str(&world.stored()?)?;
+        Ok(seen["place"].as_u64().ok_or("no place")?)
+    };
+    let half = read_up_to()?;
+    assert!(half > PIECE / 2 && half <= PIECE, "{half}");
     thread.ends()?;
     assert!(world.told()?.contains(HEAD));
-    let last = thread.ends()?;
-    assert!(last.ticks <= without.ticks + 3, "{}", last.ticks);
+    let whole = fs::metadata(&thread.file)?.len();
+    assert_eq!(read_up_to()?, whole);
+    assert_eq!(thread.ends()?.git.len(), without.git.len());
+    assert_eq!(read_up_to()?, whole);
     Ok(())
 }
 
