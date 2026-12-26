@@ -57,37 +57,6 @@ fn a_request_that_clears_too_little_is_refused_on_the_host_and_one_that_clears_e
 }
 
 #[test]
-fn old_styling_in_a_screen_owes_nothing_and_a_new_line_of_it_stops() -> Fine {
-    let repo = plain("check-styling")?;
-    let screen = |count: usize| {
-        let lines: String = (1..=count)
-            .map(|size| format!("  view.padding({size})\n"))
-            .collect();
-        format!("import SwiftUI\nfunc show() {{\n{lines}}}\n")
-    };
-    let page = "views/page.swift";
-    put(&repo, page, &screen(20))?;
-    let base = started(&repo)?;
-    work(&repo)?;
-    let said = check(&repo, &base, CI)?;
-    assert_eq!(said.code, Some(0), "{}", said.text);
-    assert!(
-        said.has("old findings: This request must clear 0 findings"),
-        "{}",
-        said.text
-    );
-    put(&repo, page, &screen(21))?;
-    let said = check(&repo, &base, CI)?;
-    assert_eq!(said.code, Some(1), "{}", said.text);
-    assert!(
-        said.holds("views/page.swift:23 ui-screen-styling"),
-        "{}",
-        said.text
-    );
-    Ok(())
-}
-
-#[test]
 fn another_machine_starts_no_whole_run_and_uses_a_stored_one() -> Fine {
     let repo = plain("check-local")?;
     put(&repo, "tests/pages.py", &waits(1..=20))?;

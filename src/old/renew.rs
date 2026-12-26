@@ -1,7 +1,7 @@
 //! The first counts of a request that moves the program to another version.
 use super::first;
 use super::set::Set;
-use crate::debt::Cohort;
+use crate::debt::{self, Cohort};
 use crate::jobs;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,7 +94,7 @@ pub(crate) fn judge(
         let now = count(&counts, rule);
         let present = present.as_ref().map(|counts| count(counts, rule));
         let allowed = match &held {
-            Some(one) => one.allowed_after(one.counted).map_err(|_| {
+            Some(one) => debt::allowed(one.first, one.counted).map_err(|_| {
                 format!(
                     "the first count of {} is too large to take a tenth of it",
                     crate::plain::one_line(rule)
