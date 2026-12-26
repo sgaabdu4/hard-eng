@@ -3958,6 +3958,7 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
 /// The objects of a tree, to tell whether bytes are the ones of a file in it.
 pub(crate) struct Held<'a> {
     root: &'a Path,
+    tree: String,
     ids: BTreeMap<Vec<u8>, String>,
 }
 
@@ -3972,7 +3973,11 @@ impl<'a> Held<'a> {
                 ids.insert(name.to_owned(), id.to_owned());
             }
         }
-        Ok(Held { root, ids })
+        Ok(Held {
+            root,
+            tree: tree.to_owned(),
+            ids,
+        })
     }
 
     /// A file that the tree lacks counts as the same. A filter or `core.autocrlf` can stand between
@@ -3988,7 +3993,29 @@ impl<'a> Held<'a> {
         }
         let args = ["hash-object", "--stdin", "--path", path];
         let now = succeeded(&args, fed(self.root, &args, bytes)?)?;
-        Ok(utf8(&now)?.trim() == id)
+        if utf8(&now)?.trim() == id {
+            return Ok(true);
+        }
+        self.is_untouched(path)
+    }
+
+    /// The filter of a person, such as that of Git LFS, never runs here, so the object of its bytes is not known.
+    /// Git then tells by the times and the size in the index whether the file is still the one of the tree.
+    fn is_untouched(&self, path: &str) -> Result<bool, GitError> {
+        let args = [
+            "--literal-pathspecs",
+            "diff-index",
+            "--quiet",
+            &self.tree,
+            "--",
+            path,
+        ];
+        let told = git_output(self.root, &args, None)?;
+        match told.status.code() {
+            Some(0) => Ok(true),
+            Some(1) => Ok(false),
+            _ => Err(git_failed(&args, &told)),
+        }
     }
 }
 
