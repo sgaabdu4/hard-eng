@@ -68,6 +68,8 @@ pub enum Rule {
     ContrastUnchecked,
     BarMoved,
     WidthJump,
+    BarResized,
+    OldGround,
     NotAtTop,
     TapLost,
     ListBlanked,
@@ -214,7 +216,13 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         ),
         Rule::ContrastUnchecked => format!("contrast not checked for {element}"),
         Rule::BarMoved => format!("{element} moves by {amount} px when the view changes"),
-        Rule::WidthJump => "the page changes its width when the view changes, because one view has a scroll bar and the other has none; set scrollbar-gutter: stable on the root element".to_owned(),
+        Rule::WidthJump => "the page changes its width with the step, because it has a scroll bar only before or only after it; set scrollbar-gutter: stable on the root element".to_owned(),
+        Rule::BarResized => format!(
+            "{element} changes its height by {amount} px when its switch is pressed"
+        ),
+        Rule::OldGround => format!(
+            "the page keeps its old colour below its content, for {amount} px, after a step changes the colour of the body; set the colour on the root element"
+        ),
         Rule::NotAtTop => format!("{element} opens a page that does not open at its top"),
         Rule::TapLost => format!(
             "the page takes no tap while the view changes, for {amount} ms; give the root no view-transition-name and ::view-transition no pointer events"

@@ -2,13 +2,14 @@
 //! read again. A state is also read step by step.
 use crate::screen_drag::drag;
 use crate::screen_layout::Rule;
-use crate::screen_page::{Found, LAST_TRY_SCRIPT, Unread, data, names_script, said};
+use crate::screen_page::{Found, LAST_TRY_SCRIPT, Unread, as_value, data, names_script, said};
 use crate::screen_run::{Flow, Why};
 use crate::screen_state::Step;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 pub(crate) const HOLD_SCRIPT: &str = include_str!("screen_hold.js");
+pub(crate) const SWITCH_SCRIPT: &str = include_str!("screen_switch.js");
 const FLOW_SCRIPT: &str = include_str!("screen_flow.js");
 /// The loading views of one page that are judged, one after the other.
 const VIEWS: u32 = 3;
@@ -43,7 +44,10 @@ fn eval(page: &Flow<'_>, script: &str) -> Result<String, Why> {
 /// Reads one moment of the open page.
 fn read(page: &Flow<'_>, moment: &str, target: Option<&str>) -> Result<Moment, Why> {
     let asked = serde_json::json!({"moment": moment, "target": target}).to_string();
-    let told = eval(page, &FLOW_SCRIPT.replace("ASKED", &asked))?;
+    let script = FLOW_SCRIPT
+        .replace("SWITCH_RULES", &as_value(SWITCH_SCRIPT))
+        .replace("ASKED", &asked);
+    let told = eval(page, &script)?;
     Ok(serde_json::from_str(&told).map_err(|_| Unread::AnswerForm)?)
 }
 
