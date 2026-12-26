@@ -128,15 +128,23 @@ fn is_first_list(clause: Node<'_>) -> bool {
     first == Some(clause)
 }
 
+/// A function as an argument, also in brackets or as `key=lambda ...`.
 fn is_any_function(node: Node<'_>) -> bool {
-    is_function(node) || matches!(node.kind(), "lambda" | "function_literal")
+    match node.kind() {
+        "lambda" => true,
+        "keyword_argument" => field(node, "value").is_some_and(is_any_function),
+        "parenthesized_expression" => node.named_child(0).is_some_and(is_any_function),
+        _ => is_function(node),
+    }
 }
 
 /// `list.map(...)` and `map(..., list)`, seen from the arguments.
 fn is_for_each(code: Code<'_>, call: Node<'_>, arguments: Node<'_>) -> bool {
     field(call, "arguments") == Some(arguments)
         && field(call, "function").is_some_and(|called| {
-            let word = code.said(called).rsplit(['.', '?']).next();
+            let said = code.said(called);
+            let bare = said.split('<').next().unwrap_or(said);
+            let word = bare.rsplit(['.', '?']).next();
             word.is_some_and(|word| EACH.contains(&word))
         })
 }

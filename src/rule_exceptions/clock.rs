@@ -235,16 +235,23 @@ fn is_compared<'t>(code: Code<'t>, node: Node<'t>, depth: usize) -> bool {
     for outer in ancestors(node) {
         if field(outer, "arguments") == Some(inner) {
             let called = field(outer, "function").map_or("", |called| code.said(called));
+            // `expect(got).toHaveBeenCalledWith(record)` and each other matcher.
+            let is_matcher = called.starts_with("expect") && called != "expect";
             let word = called.rsplit(['.', '?']).next().unwrap_or(called);
             let word = word.to_lowercase();
             // `expect(show(record))` judges the answer of `show`, and `toEqual(show(record))` the record too.
-            if word == "is"
+            if is_matcher
+                || word == "is"
                 || COMPARES.iter().any(|part| word.contains(part))
                 || !is_input && word == "expect"
             {
                 return true;
             }
-            is_input = true;
+            // An object made of the record is the record too.
+            is_input |= outer.kind() != "new_expression" && !makes_object(code, outer);
+        }
+        if outer.kind().contains("assignment") && field(outer, "left") != Some(inner) {
+            return true;
         }
         inner = outer;
         if is_function(outer) {
