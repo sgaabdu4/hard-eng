@@ -1,5 +1,5 @@
-use super::Scope;
 use super::starts::{Next, Package, Plan, Way};
+use super::{Scope, copies};
 use crate::analyzer::{self, Sdk};
 use crate::booking;
 use crate::dart_added::{self, Narrowed};
@@ -598,7 +598,8 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
     let has_source = ran.scope.has_source(ran.added);
     let owed = has_source
         .then(|| dart_added::narrowed(ran.root, ran.base, ran.changes, ran.added))
-        .transpose()?;
+        .transpose()?
+        .map(|owed| copies::moved(owed, &ran.scope.originals));
     if !ran.scope.tests.is_empty() {
         let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
         let stale = ran.scope.stale(ran.root, &sdk, ran.store)?;
