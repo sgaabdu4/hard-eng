@@ -319,7 +319,7 @@ pub(crate) fn marked(
     (changes, near): (&[Change], &BTreeSet<String>),
     files: &BTreeSet<String>,
     (generated, left): (&BTreeSet<String>, &mut Vec<String>),
-    mut output: impl FnMut(Command) -> std::io::Result<Output>,
+    output: impl Fn(Command) -> std::io::Result<Output> + Sync,
 ) -> Result<Result<Marked, String>, CheckError> {
     let packages = packages(root, files.iter());
     let mut touched: BTreeMap<&String, Vec<&str>> = BTreeMap::new();
@@ -356,6 +356,7 @@ pub(crate) fn marked(
         let has_new_packages = changed
             .iter()
             .any(|file| file.rsplit('/').next() == Some(MANIFEST));
+        let mut due = Vec::new();
         for scan in [Scan::Lint, Scan::Security] {
             if scan == Scan::Lint && linted.is_empty() {
                 continue;
@@ -403,7 +404,29 @@ pub(crate) fn marked(
                 .env("HOME", own.path())
                 .env("TMPDIR", own.path())
                 .env("REACT_DOCTOR_PARALLEL", "1");
-            let done = output(command).map_err(io)?;
+            due.push((scan, report, command, own));
+        }
+        // Each scan has one thread and folders of its own, so both run at once.
+        let run = |(scan, report, command, own)| {
+            let done = output(command);
+            (scan, report, done, own)
+        };
+        let ended: Vec<_> = std::thread::scope(|scope| {
+            let started: Vec<_> = due
+                .into_iter()
+                .map(|one| {
+                    scope.spawn({
+                        let run = &run;
+                        move || run(one)
+                    })
+                })
+                .collect();
+            started.into_iter().map(|one| one.join()).collect()
+        });
+        for one in ended {
+            let stopped = |_| CheckError(format!("a scan of {TOOL} stopped"));
+            let (scan, report, done, _own) = one.map_err(stopped)?;
+            let done = done.map_err(io)?;
             let found = match read(&report, &done, (scan, &linted)) {
                 Ok((found, large)) => {
                     let shown = |why: String| format!("{} ({why})", graph::shown(package));
