@@ -241,7 +241,9 @@
     if (words.length >= 4 && !WAITING.test(text) && gone.length * 2 > words.length) screen("stepBack", 1);
   };
 
+  const state = window[Symbol.for("hard-eng")];
   const held = async () => {
+    state.view();
     kept.href = location.href;
     kept.headings = all()
       .filter((element) => element.matches(HEADINGS) && isShown(element))
@@ -325,6 +327,9 @@
       for (const control of controlsInSight()) {
         if (!kept.controls.has(control) && !isRepeated(control)) judgeLate(control);
       }
+    }
+    for (const one of state.jumps()) {
+      if (names.has(one.element)) add(names.get(one.element), "openJump", one.far, state.wayOfJump(one));
     }
     return answer({ signs: loadingSigns(), view: view() });
   };
