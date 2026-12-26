@@ -119,7 +119,7 @@ pub(super) fn refuse_large(
     let mut parts = parts(change, objects, &from, &read)?;
     let count = parts.len();
     let mut left = Vec::new();
-    let mut open = BTreeSet::new();
+    let mut open = open_in_head(change, &records)?;
     for part in parts {
         if !part.sizes.keys().any(|path| unread.contains(path)) {
             continue;
@@ -131,10 +131,12 @@ pub(super) fn refuse_large(
                 .is_settled() => {}
             None => left.push(part),
             Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
-            Some((branch, _)) if git::resolve(top, &format!("refs/heads/{branch}")).is_ok() => {
-                open.insert(branch);
-            }
-            Some(_) => left.push(part),
+            Some((branch, life)) => match life.rounds.last() {
+                Some(round) if git::resolve(top, &round.head).is_ok() => {
+                    open.insert(branch, round);
+                }
+                _ => left.push(part),
+            },
         }
     }
     parts = left;
@@ -143,6 +145,14 @@ pub(super) fn refuse_large(
         let tree = objects.tree_with(start, read.nearest().iter())?;
         let from = git::unnamed_commit(top, &tree, Some(start))?;
         parts = by_files(objects, top, &from, head)?;
+        parts.retain(|part| {
+            let is_read = |(_, life)| open_points(life) == Ok(0);
+            !part.sizes.is_empty() && !reader_of(&records, part).is_some_and(is_read)
+        });
+        if parts.is_empty() {
+            // Each part was read, so only a round of the branch itself can end what is open.
+            return Ok(());
+        }
     }
     let mut out = format!(
         "this change has {} new lines of code, and one review reads at most {MOST_NEW}, because a reviewer misses more in a larger one. Tests, generated files and lines that only moved do not count",
@@ -156,14 +166,24 @@ pub(super) fn refuse_large(
         steps.push_str("give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n");
     }
     let place = place_of(change)?;
-    for branch in open {
-        line(
-            &mut steps,
-            &format!(
-                "The review of the branch {} has an open must-fix point. Finish it there first.",
-                git::escaped(branch.as_bytes())
-            ),
+    for (branch, round) in &open {
+        let name = git::escaped(branch.as_bytes());
+        let mut told = format!(
+            "The review of the branch {name} has an open must-fix point. Finish it there first."
         );
+        if git::resolve(top, &format!("refs/heads/{branch}")).is_err() {
+            let word = shell_word(Path::new(branch));
+            told.push_str(&format!(
+                " The branch is gone: make it again with `git branch {word} {}`.",
+                round.head
+            ));
+        }
+        told.push_str(&format!(
+            " Its command there is `hard-eng review --base {}`. A repair that {} has already goes there with `git cherry-pick <commit>`.",
+            round.start,
+            git::escaped(change.branch.as_bytes())
+        ));
+        line(&mut steps, &told);
     }
     let mut number = 0;
     for part in &parts {
@@ -171,8 +191,9 @@ pub(super) fn refuse_large(
             number += 1;
             let name = format!("{}-part-{number}", change.branch);
             let tip = git::resolve(top, &format!("refs/heads/{name}")).ok();
-            // A branch of an earlier call is this part. Another commit there is another part.
-            if tip.as_ref().is_none_or(|tip| *tip == part.to) {
+            // A branch of an earlier call is this part. Another commit there is another part, and a branch that is
+            // gone keeps its name while its point is open.
+            if tip.as_ref().is_none_or(|tip| *tip == part.to) && !open.contains_key(&*name) {
                 break (name, tip);
             }
         };
@@ -217,6 +238,27 @@ pub(super) fn refuse_large(
         super::again(args, &args.base)
     ));
     refuse(out, &steps)
+}
+
+/// The other branches with an open must-fix point in a commit that HEAD holds, also when the parts are cut in another
+/// way since then. Each one blocks the whole.
+fn open_in_head<'a>(
+    change: &Change,
+    records: &'a [Record],
+) -> Result<BTreeMap<&'a str, &'a Round>, Refusal> {
+    let own = git::commits_outside(&change.top, &change.start, &[&change.head])?;
+    let mut open = BTreeMap::new();
+    for record in records.iter().filter(|other| other.branch != change.branch) {
+        for life in &record.lives {
+            if let Some(round) = life.rounds.last()
+                && own.contains(&round.head)
+                && open_points(life).map_err(Refusal)? > 0
+            {
+                open.insert(record.branch.as_str(), round);
+            }
+        }
+    }
+    Ok(open)
 }
 
 /// The branch and the rounds that read this part, also when its repair came after that.
