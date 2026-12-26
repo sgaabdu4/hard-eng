@@ -584,6 +584,96 @@ export const read = (t) => {
 }
 
 #[test]
+fn what_another_file_makes_is_read_with_the_names_of_that_file() -> Fine {
+    let address = |table: &str| {
+        format!(
+            "const TABLE = '{table}';\nexport const {table}Url = (id) => `/v1/tablesdb/main/tables/${{TABLE}}/rows/${{id}}`;\n"
+        )
+    };
+    let main = "import { logUrl } from './log.js';
+import { postsUrl, POSTS } from './lib/index.js';
+import { again } from './lib/index.js';
+const TABLE = 'posts';
+export default async (t, id) => {
+  await fetch(logUrl(id), { method: 'PATCH' });
+  await fetch(postsUrl(id), { method: 'PATCH' });
+  await fetch(again(id), { method: 'PATCH' });
+  await t.updateRow('main', POSTS, id, {});
+  return t.listRows('main', TABLE);
+};
+";
+    let short = "import { url } from './short.js';\nexport default (id) => fetch(url(id), { method: 'PATCH' });\n";
+    let python =
+        "from lib import POSTS\n\n\ndef main(t):\n    t.update_row('main', POSTS, 'a', {})\n";
+    let repo = feed(
+        "self-other-names",
+        &[
+            ("log.js", &address("log")),
+            ("lib/posts.js", &address("posts")),
+            ("lib/ids.js", "export const POSTS = 'posts';\n"),
+            (
+                "lib/index.js",
+                "export * from './posts.js';\nexport { postsUrl as again } from './posts.js';\nexport * from './ids.js';\n",
+            ),
+            ("main.js", main),
+            (
+                "short.js",
+                "export const url = (id) => '/tablesdb/main/tables/posts/rows/' + encodeURIComponent(id);\n",
+            ),
+            ("start.js", short),
+            ("lib/__init__.py", "from .ids import POSTS\n"),
+            ("lib/ids.py", "POSTS = 'posts'\n"),
+            ("main.py", python),
+        ],
+    )?;
+    let own = [
+        "main.js:7",
+        "main.js:8",
+        "main.js:9",
+        "main.py:5",
+        "start.js:2",
+    ];
+    let wanted: Vec<String> = own
+        .iter()
+        .map(|place| found(&format!("functions/a/{place}")))
+        .collect();
+    let (lines, notes, _) = said(&repo)?;
+    assert_eq!(lines, wanted, "{notes:?}");
+    Ok(())
+}
+
+#[test]
+fn a_named_argument_that_the_server_does_not_know_makes_no_write() -> Fine {
+    let repo = project("self-other-service")?;
+    let event = "buckets.*.files.*.create";
+    put(&repo, CONFIG, &config(&[("a", &[event])]))?;
+    let code = "def main(repo, storage, name, body):
+    repo.create_file(f'files/{name}.json', message='Add', content=body)
+    storage.create_file('media', file_id=name, file=body)
+";
+    put(&repo, "functions/a/main.py", code)?;
+    let (lines, notes, _) = said(&repo)?;
+    assert_eq!(lines, [found("functions/a/main.py:3")], "{notes:?}");
+    Ok(())
+}
+
+#[test]
+fn a_new_loop_beside_a_removed_one_is_new() -> Fine {
+    let mut repo = project("self-new-beside-old")?;
+    put(&repo, CONFIG, &config(&[("a", &[ON_ROWS])]))?;
+    let old = "export default async ({ req, t }) => {\n  const name = req.body.name;\n  await t.updateRow('main', 'posts', name, { seen: true });\n};\n";
+    put(&repo, "functions/a/main.js", old)?;
+    commit(&mut repo)?;
+    fs::remove_dir_all(repo.root.join("functions/a"))?;
+    put(&repo, CONFIG, &config(&[("b", &[ON_ROWS])]))?;
+    let new = "import { count } from './count.js';\nexport default async (context) => {\n  const total = await count(context);\n  const change = { total };\n  return context.tables.updateRow('main', 'posts', 'sum', change);\n};\n";
+    put(&repo, "functions/b/main.js", new)?;
+    let (lines, notes, _) = said(&repo)?;
+    assert_eq!(lines, [found("functions/b/main.js:5")], "{notes:?}");
+    Ok(())
+}
+
+#[test]
 fn an_old_write_of_a_function_that_only_the_project_file_names_stays_old_when_it_moves() -> Fine {
     let mut repo = project("self-moved-named")?;
     let settings = |folder: &str| {
@@ -718,6 +808,15 @@ fn a_project_names_the_tables_that_its_code_gets_from_outside() -> Fine {
     let (lines, _, _) = said(&repo)?;
     let circle = |name: &str| format!("functions/{name}/main.js:1 {CIRCLE}");
     assert_eq!(lines, [circle("a"), circle("b")]);
+    // One table beside others is a guess, so it is named and stops nothing.
+    let more = format!("{log}, \"tablesdb.main.tables.state\"");
+    put(&repo, "hard-eng.json", &settings(&more))?;
+    let hidden = unsure("functions/a/main.js", "a", "updateRow");
+    let (lines, notes, _) = said(&repo)?;
+    assert!(
+        lines.is_empty() && notes.contains(&hidden),
+        "{lines:?} {notes:?}"
+    );
     for wrong in ["\"databases.main.tables.*\"", "\"log\""] {
         put(&repo, "hard-eng.json", &settings(wrong))?;
         let out = repo.run("check")?;
