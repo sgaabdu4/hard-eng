@@ -163,9 +163,10 @@ impl Project {
     /// The program with the stand-in for the SDK, and a home and data folder of its own.
     fn program(&self) -> Result<Command, Box<dyn Error>> {
         let sdk = self.root.with_file_name("sdk");
-        let path = format!("{}/bin:/usr/bin:/bin", hard_eng::git::path_text(&sdk)?);
         let home = self.home();
         let home = hard_eng::git::path_text(&home)?;
+        let sdk = hard_eng::git::path_text(&sdk)?;
+        let path = format!("{sdk}/bin:{home}/bin:/usr/bin:/bin");
         let xdg = self.root.with_file_name("xdg");
         if !xdg.exists() {
             command::link_tree(&command::bun_dir()?, &xdg.join("hard-eng/tools/bun"))?;
@@ -988,6 +989,13 @@ fn a_stored_pass_of_the_dart_tests_ends_with_each_file_that_they_can_read() -> F
     run("the same again", 0)?;
     write(&outside, "lib/dep.dart", "int dep = 2;\n")?;
     run("a package outside the repository", 1)?;
+    write(&project.home(), "bin/node", "one")?;
+    let node = project.home().join("bin/node");
+    fs::set_permissions(node, fs::Permissions::from_mode(0o755))?;
+    run("a first node", 1)?;
+    run("the same node", 0)?;
+    write(&project.home(), "bin/node", "two")?;
+    run("another node at the same path", 1)?;
     let dart = root.with_file_name("sdk/bin/dart");
     dart_sdk::dart(&dart, &format!("{SDK}\ndate +%N >> local.env\n"))?;
     run("a test that writes an ignored file", 1)?;
