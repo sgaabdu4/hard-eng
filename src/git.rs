@@ -1118,9 +1118,9 @@ fn present(root: &Path, paths: impl Iterator<Item = String>) -> Vec<String> {
     paths
 }
 
-/// The files of the project, tracked or new, that hold this text.
-pub(crate) fn paths_with(root: &Path, text: &str) -> Result<Vec<String>, GitError> {
-    let args = [
+/// The files of the project, tracked or new, that hold one of these texts.
+pub(crate) fn paths_with(root: &Path, texts: &[&str]) -> Result<Vec<String>, GitError> {
+    let mut args = vec![
         "grep",
         "--untracked",
         "-l",
@@ -1128,11 +1128,9 @@ pub(crate) fn paths_with(root: &Path, text: &str) -> Result<Vec<String>, GitErro
         "--no-color",
         "--no-full-name",
         "--fixed-strings",
-        "-e",
-        text,
-        "--",
-        ".",
     ];
+    args.extend(texts.iter().flat_map(|text| ["-e", text]));
+    args.extend(["--", "."]);
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {
         return Ok(Vec::new());
@@ -4446,6 +4444,6 @@ fn a_setting_of_git_does_not_change_the_paths_that_hold_a_text()
         .status()?;
     assert!(made.success());
     git(top, &["config", "grep.fullName", "true"], None)?;
-    assert_eq!(paths_with(&top.join("app"), "a word")?, ["a.ts"]);
+    assert_eq!(paths_with(&top.join("app"), &["a word"])?, ["a.ts"]);
     Ok(())
 }
