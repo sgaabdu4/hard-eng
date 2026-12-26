@@ -68,6 +68,15 @@ pub(crate) fn parse(source: &str, grammar: &tree_sitter::Language) -> Option<Tre
     parser.parse(source, None)
 }
 
+/// The tree of a script, read once more when only its grammar can be wrong about it.
+pub(crate) fn parse_script(source: &str, grammar: &tree_sitter::Language) -> Option<Tree> {
+    let tree = parse(source, grammar)?;
+    if !tree.root_node().has_error() {
+        return Some(tree);
+    }
+    Some(crate::test_calls::reread(grammar, source).unwrap_or(tree))
+}
+
 pub(crate) fn grammar(language: SupportLang) -> tree_sitter::Language {
     language.get_ts_language()
 }
@@ -712,7 +721,7 @@ fn variants_of(source: &str, node: Node<'_>) -> BTreeSet<String> {
 }
 
 fn web(path: &str, source: &str, grammar: &tree_sitter::Language) -> Read {
-    let Some(tree) = parse(source, grammar) else {
+    let Some(tree) = parse_script(source, grammar) else {
         return Read {
             unread: Some(BROKEN),
             ..Read::default()

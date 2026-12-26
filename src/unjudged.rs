@@ -22,23 +22,39 @@ const NO_OWN_JOB: &str = "any job for its language";
 const SHELL: &str = "Shell";
 const TYPED: [&str; 4] = ["ts", "tsx", "mts", "cts"];
 
-const LANGUAGES: [(&str, &[&str]); 16] = [
+const LANGUAGES: [(&str, &[&str]); 29] = [
     ("Astro", &["astro"]),
     ("C and C++", &["c", "h", "cc", "cpp", "cxx", "hh", "hpp"]),
     ("C#", &["cs"]),
     ("Dart", &["dart"]),
     ("Elixir", &["ex", "exs"]),
     ("Go", &["go"]),
+    ("GraphQL", &["gql", "graphql"]),
+    ("Groovy", &["groovy"]),
     ("Java", &["java"]),
     ("Kotlin", &["kt", "kts"]),
+    ("Lua", &["lua"]),
+    ("MDX", &["mdx"]),
+    ("Objective-C", &["m", "mm"]),
+    ("Perl", &["pl", "pm"]),
     ("PHP", &["php"]),
+    ("PowerShell", &["ps1", "psm1"]),
     ("Python", &["py", "pyi", "pyw"]),
+    ("R", &["r"]),
     ("Ruby", &["rb"]),
     ("Rust", &["rs"]),
+    ("Scala", &["scala", "sc"]),
+    (
+        "Script with an ending in capital letters",
+        &["CJS", "CTS", "JS", "JSX", "MJS", "MTS", "TS", "TSX"],
+    ),
     (SHELL, &["bash", "sh", "zsh"]),
+    ("Solidity", &["sol"]),
     ("Svelte", &["svelte"]),
     ("Swift", &["swift"]),
+    ("Terraform", &["tf"]),
     ("Vue", &["vue"]),
+    ("Zig", &["zig"]),
 ];
 
 pub(crate) fn language(ending: &str) -> Option<&'static str> {
@@ -316,8 +332,9 @@ pub(crate) fn lines(
     let mut lines = Vec::new();
     for (name, endings) in LANGUAGES {
         let is_one = |path: &str| {
-            let ending = ending(path).to_ascii_lowercase();
-            endings.contains(&ending.as_str()) && !dart.owns(path) && !on_mac.contains(path)
+            let end = ending(path);
+            let has_one = endings.contains(&end) || endings.contains(&&*end.to_ascii_lowercase());
+            has_one && !dart.owns(path) && !on_mac.contains(path)
                 || name == SHELL && languages::is_shell(root, path)
         };
         let (own, files): (Vec<_>, Vec<_>) = changed(&is_one)

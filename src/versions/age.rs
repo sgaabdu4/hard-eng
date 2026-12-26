@@ -16,7 +16,7 @@ pub(super) struct Ages<'a>(BTreeMap<&'a str, Setting>);
 fn folder(held: &Held) -> Option<&str> {
     match &held.from {
         From::Bun { folder, .. } => Some(folder),
-        From::Host { .. } | From::Tool(_) => None,
+        From::Host { .. } | From::Tool(_) | From::Pub(_) => None,
     }
 }
 

@@ -1,7 +1,7 @@
 //! Rule `same-list`: a fixed list of words, such as the states of an order, stands in one file of a package.
 
+use crate::added_places::language;
 use crate::git::{self, Change, GitError};
-use crate::hidden_errors::{is_read, language};
 use crate::recordings::{Finding, Found};
 use crate::{foreign, tool_output};
 use ast_grep_language::LanguageExt;
@@ -170,7 +170,9 @@ fn package<'p>(root: &Path, path: &'p str) -> &'p str {
 }
 
 fn is_judged(root: &Path, path: &str, text: &str) -> bool {
-    is_read(path) && !foreign::is_foreign(root, path) && !tool_output::is_generated(path, text)
+    language(path).is_some()
+        && !foreign::is_foreign(root, path)
+        && !tool_output::is_generated(path, text)
 }
 
 /// TypeScript and JavaScript can use a list of each other.
@@ -201,7 +203,7 @@ fn written(root: &Path, changes: &[Change], is_new: impl Fn(&str, u32) -> bool) 
     let mut found = Vec::new();
     let paths = changes.iter().rev().filter(|change| !change.deleted);
     for path in paths.map(|change| change.path.as_str()) {
-        if !is_read(path) {
+        if language(path).is_none() {
             continue;
         }
         for list in present(root, path) {
@@ -225,7 +227,7 @@ fn holders(root: &Path, new: &[New]) -> Result<BTreeMap<String, Vec<List>>, GitE
         return Ok(found);
     }
     for path in git::paths_with(root, &words)? {
-        if is_read(&path) {
+        if language(&path).is_some() {
             let lists = present(root, &path);
             found.insert(path, lists);
         }
@@ -240,7 +242,10 @@ fn before(
     changes: &[Change],
 ) -> Result<BTreeMap<String, Vec<List>>, GitError> {
     let mut held = BTreeMap::new();
-    for change in changes.iter().filter(|change| is_read(&change.path)) {
+    for change in changes
+        .iter()
+        .filter(|change| language(&change.path).is_some())
+    {
         let bytes = git::file_at(root, base, &change.path)?;
         if let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
             held.insert(change.path.clone(), lists(&change.path, &text));

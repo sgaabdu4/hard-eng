@@ -23,7 +23,15 @@ pub(crate) enum Stored {
         points: usize,
     },
     Missing,
+    /// HEAD holds nothing but commits of this remote branch and Git's own merges of them.
+    Landed(String),
     Unreadable(Vec<PathBuf>),
+}
+
+impl Stored {
+    pub(crate) fn is_settled(&self) -> bool {
+        matches!(self, Stored::Clean | Stored::Landed(_))
+    }
 }
 
 /// A stored round that read the same change on another base commit or in other commits.
@@ -89,6 +97,7 @@ pub(super) enum Elsewhere {
     /// A clean round read all but documents, which came later.
     Documents(Life, String),
     Open(Vec<Held>),
+    Landed(String),
     Nothing,
 }
 
@@ -123,8 +132,43 @@ pub(super) fn elsewhere(change: &Change) -> Result<Elsewhere, Refusal> {
                 Elsewhere::Documents(life.clone(), read)
             })
         }
+        Stored::Landed(branch) => Elsewhere::Landed(branch),
         _ => Elsewhere::Nothing,
     })
+}
+
+/// The default branch of the remote, when each commit after `start` is on it or is a merge that Git
+/// makes in the same way with no hand.
+fn landed(root: &Path, start: &str, head: &str) -> Result<Option<String>, GitError> {
+    let Some(name) = git::origin_default(root)? else {
+        return Ok(None);
+    };
+    let name = format!("origin/{name}");
+    let Ok(tip) = git::resolve(root, &format!("refs/remotes/{name}")) else {
+        return Ok(None);
+    };
+    let outside = git::commits_outside(root, &tip, &[head])?;
+    let mut own = git::history(root, start, head)?;
+    own.retain(|(id, _)| outside.contains(id));
+    // A HEAD on the branch itself is no join: a clone can take the branch under review as its default.
+    if own.is_empty() || own.iter().any(|(_, parents)| parents.len() != 2) {
+        return Ok(None);
+    }
+    let Ok(objects) = ObjectGit::open(root) else {
+        return Ok(None);
+    };
+    let empty = git::empty_tree(root)?;
+    for (id, parents) in &own {
+        let [ours, theirs] = &**parents else {
+            return Ok(None);
+        };
+        let tree = git::tree_of(root, id)?;
+        let made = objects.join_parents(&empty, [ours, theirs]);
+        if !matches!(made, Ok(TreeJoin::Tree(made)) if made == tree) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(name))
 }
 
 /// A round counts for the diff that starts at `start` and ends in the tree of `head`. A clean one also counts when it holds there.
@@ -206,6 +250,13 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                 points,
             },
         });
+    }
+    if !clean
+        && open.is_none()
+        && outdated.is_none_or(|(.., points)| points == 0)
+        && let Some(branch) = landed(root, start, head).map_err(fault)?
+    {
+        return Ok(Stored::Landed(branch));
     }
     Ok(match (clean, open, outdated) {
         (true, ..) => Stored::Clean,

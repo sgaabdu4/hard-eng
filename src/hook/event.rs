@@ -19,6 +19,8 @@ pub(super) enum Kind {
     /// `is_new` is false when the session goes on with work of its own.
     Start {
         is_new: bool,
+        /// A helper does not hear of a newer version: the move is not its to decide.
+        is_helper: bool,
     },
     TurnEnd {
         has_helper: bool,
@@ -201,6 +203,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
+            is_helper: input.agent_id.is_some(),
         },
         "Stop" => Kind::TurnEnd {
             has_helper: input
@@ -236,7 +239,10 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
             )?,
             in_background: true,
         },
-        "SessionStart" if is_main => Kind::Start { is_new: true },
+        "SessionStart" if is_main => Kind::Start {
+            is_new: true,
+            is_helper: false,
+        },
         "Stop" if is_main && is_own_end => Kind::TurnEnd { has_helper: false },
         _ => return Ok(None),
     };

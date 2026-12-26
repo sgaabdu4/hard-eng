@@ -6,7 +6,7 @@ use crate::install::pin::LOCK as PROGRAM_LOCK;
 use crate::jobs;
 use crate::other_locks;
 use crate::owed::Why;
-use crate::packages::{self, Advisory, List, Lock, Package, Scanner, Stored};
+use crate::packages::{self, Advisory, List, Lock, Package, Scanner, Stored, Young};
 use crate::reformatted::Reformatted;
 use crate::registry;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
@@ -16,14 +16,14 @@ use crate::store::{Lookup, Store};
 use crate::tools::{self, Proof, sha256_hex};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Error;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::thread::JoinHandle;
+use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
 const SECRETS_TOOL: &str = "kingfisher";
@@ -37,58 +37,17 @@ pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
     pub(crate) base: &'a str,
+    /// The state that is judged.
+    pub(crate) tree: &'a str,
     pub(crate) added: &'a Added,
     pub(crate) store: Option<&'a Store>,
     /// The key of the record of the secrets job, when it can be named before the job.
     pub(crate) key: Option<String>,
     pub(crate) changes: &'a [Change],
     pub(crate) passed: &'a [Passed],
-    pub(crate) expected: &'a [jobs::Expected],
     /// The project folder as it was named, for the commands that are shown.
     pub(crate) named_root: &'a Path,
     pub(crate) is_turn_end: bool,
-}
-
-type Scan = JoinHandle<Result<Option<Scanned>, CheckError>>;
-type Scanned = (Vec<git::Earlier>, (Outcome, usize, secrets::Texts));
-
-/// The scan for secrets of the change, which runs beside the other jobs, because it reads nothing that they make.
-pub(crate) struct Early(Cell<Option<Scan>>);
-
-impl Early {
-    pub(crate) fn none() -> Early {
-        Early(Cell::new(None))
-    }
-
-    pub(crate) fn start(
-        root: PathBuf,
-        base: String,
-        added: Arc<Added>,
-        (changes, passed): (Vec<Change>, Vec<Passed>),
-        is_turn_end: bool,
-    ) -> Early {
-        Early(Cell::new(Some(std::thread::spawn(move || {
-            let found = SecretScanner::find(is_turn_end, Proof::of(is_turn_end))?;
-            let Ok(scanner) = found else {
-                return Ok(None);
-            };
-            let earlier = git::earlier(&root, &base, &passed, &changes)?;
-            let scanned = scanner.scan(&root, &root, (&added, &earlier))?;
-            Ok(Some((earlier, scanned)))
-        }))))
-    }
-
-    fn answer(&self) -> Result<Option<Scanned>, CheckError> {
-        let stopped = |_| CheckError("the scan for secrets stopped".to_owned());
-        let job = self.0.take();
-        job.map_or(Ok(None), |job| job.join().map_err(stopped)?)
-    }
-}
-
-impl Drop for Early {
-    fn drop(&mut self) {
-        let _ = self.answer();
-    }
 }
 
 pub(crate) enum Answer {
@@ -412,46 +371,137 @@ impl Start<'_> {
     }
 }
 
-type Judge<'a> = &'a (dyn Fn(&Run<'_>) -> Result<Result<Answer, Owed>, CheckError> + 'a);
+/// What the jobs read, held by their own threads.
+pub(crate) struct Own {
+    pub(crate) root: PathBuf,
+    pub(crate) dir: PathBuf,
+    pub(crate) base: String,
+    pub(crate) tree: String,
+    pub(crate) added: Arc<Added>,
+    pub(crate) store: Option<Store>,
+    pub(crate) key: Option<String>,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) passed: Vec<Passed>,
+    pub(crate) expected: Vec<jobs::Expected>,
+    pub(crate) named_root: PathBuf,
+    pub(crate) is_turn_end: bool,
+}
 
-/// `keep` stores the report of the secrets job.
-pub(crate) fn run(
-    run: &Run<'_>,
-    reformatted: &Reformatted<'_>,
-    keep: &dyn Fn(&[u8]),
-    early: &Early,
-) -> Result<Vec<Answer>, CheckError> {
-    let answer = |name: &'static str, start: Judge<'_>| {
-        let is_expected = run.expected.iter().any(|item| item.job == name);
-        is_expected.then(|| {
-            let answer: Result<_, CheckError> = start(run);
-            answer.map(|answer| {
-                answer.unwrap_or_else(|owed| Answer::Owed {
+impl Own {
+    fn run(&self) -> Run<'_> {
+        Run {
+            root: &self.root,
+            dir: &self.dir,
+            base: &self.base,
+            tree: &self.tree,
+            added: &self.added,
+            store: self.store.as_ref(),
+            key: self.key.clone(),
+            changes: &self.changes,
+            passed: &self.passed,
+            named_root: &self.named_root,
+            is_turn_end: self.is_turn_end,
+        }
+    }
+}
+
+type Given<T> = Result<Result<T, Owed>, CheckError>;
+
+/// A job beside the other ones. No return leaves it behind.
+struct Beside<T>(Option<JoinHandle<Given<T>>>);
+
+impl<T: Send + 'static> Beside<T> {
+    fn start(own: &Arc<Own>, name: &str, job: fn(&Run<'_>) -> Given<T>) -> Self {
+        let is_expected = own.expected.iter().any(|item| item.job == name);
+        Beside(is_expected.then(|| {
+            let own = Arc::clone(own);
+            thread::spawn(move || job(&own.run()))
+        }))
+    }
+}
+
+impl<T> Beside<T> {
+    fn ended(&mut self, name: &str) -> Option<Given<T>> {
+        let stopped = |_| Err(CheckError(format!("{name}: the job stopped")));
+        self.0.take().map(|job| job.join().unwrap_or_else(stopped))
+    }
+}
+
+impl<T> Drop for Beside<T> {
+    fn drop(&mut self) {
+        if let Some(job) = self.0.take() {
+            let _ = job.join();
+        }
+    }
+}
+
+/// The jobs `secrets` and `packages` beside the other ones.
+pub(crate) struct Started {
+    own: Arc<Own>,
+    secrets: Beside<Secrets>,
+    packages: Beside<Answer>,
+}
+
+impl Started {
+    pub(crate) fn new(own: Own) -> Started {
+        let own = Arc::new(own);
+        Started {
+            secrets: Beside::start(&own, jobs::SECRETS, first_scan_of_secrets),
+            packages: Beside::start(&own, jobs::PACKAGES, packages_job),
+            own,
+        }
+    }
+
+    pub(crate) fn has_packages(&self) -> bool {
+        self.packages.0.is_some()
+    }
+
+    /// `keep` stores the report of the secrets job.
+    pub(crate) fn ended(
+        mut self,
+        reformatted: &Reformatted<'_>,
+        keep: &dyn Fn(&Started, &[u8]),
+    ) -> Result<Vec<Answer>, CheckError> {
+        let answer = |name, given: Given<Answer>| {
+            given.map(|given| {
+                given.unwrap_or_else(|owed| Answer::Owed {
                     name,
                     why: owed.why,
                     said: owed.said,
                     command: owed.command,
                 })
             })
-        })
-    };
-    let (secrets, packages) = std::thread::scope(|scope| {
-        let packages = scope.spawn(|| answer(jobs::PACKAGES, &packages_job));
-        let secrets = answer(jobs::SECRETS, &|run| {
-            secrets_job(run, reformatted, keep, early)
+        };
+        let secrets = self.secrets.ended(jobs::SECRETS).map(|given| {
+            let given = given.and_then(|given| match given {
+                Ok(Secrets::Stored(answer)) => Ok(Ok(answer)),
+                Ok(Secrets::Read(scan)) => {
+                    let keep = |report: &[u8]| keep(&self, report);
+                    judged(&self.own.run(), scan, reformatted, &keep).map(Ok)
+                }
+                Err(owed) => Ok(Err(owed)),
+            });
+            answer(jobs::SECRETS, given)
         });
-        let stopped = |_| Some(Err(CheckError("the check of the packages stopped".into())));
-        (secrets, packages.join().unwrap_or_else(stopped))
-    });
-    secrets.into_iter().chain(packages).collect()
+        let packages = self.packages.ended(jobs::PACKAGES);
+        let packages = packages.map(|given| answer(jobs::PACKAGES, given));
+        secrets.into_iter().chain(packages).collect()
+    }
 }
 
-fn secrets_job(
-    run: &Run<'_>,
-    reformatted: &Reformatted<'_>,
-    keep: &dyn Fn(&[u8]),
-    early: &Early,
-) -> Result<Result<Answer, Owed>, CheckError> {
+enum Secrets {
+    Stored(Answer),
+    Read(Scan),
+}
+
+struct Scan {
+    scanner: SecretScanner,
+    earlier: Vec<git::Earlier>,
+    outcome: Outcome,
+    files: usize,
+}
+
+fn first_scan_of_secrets(run: &Run<'_>) -> Given<Secrets> {
     let name = jobs::SECRETS;
     if let (Some(store), Some(key)) = (run.store, &run.key)
         && let Lookup::Report(report) = store.lookup(key)
@@ -459,24 +509,37 @@ fn secrets_job(
         let job = placed(run, name, SECRETS_REPORT, &report)?;
         if !matches!(job.outcome, Outcome::Invalid(_)) {
             let (hit, note) = (true, None);
-            return Ok(Ok(Answer::Done { job, hit, note }));
+            return Ok(Ok(Secrets::Stored(Answer::Done { job, hit, note })));
         }
     }
     let scanner = match SecretScanner::find(run.is_turn_end, Proof::of(run.is_turn_end))? {
         Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
-    let scan = |added: &Added, earlier: &[git::Earlier]| {
-        scanner.scan(run.root, run.root, (added, earlier))
-    };
-    let (earlier, (mut outcome, mut files, _)) = match early.answer()? {
-        Some(scanned) => scanned,
-        None => {
-            let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
-            let scanned = scan(run.added, &earlier)?;
-            (earlier, scanned)
-        }
-    };
+    let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
+    let (outcome, files, _) =
+        scanner.scan(run.root, (run.root, Some(run.tree)), (run.added, &earlier))?;
+    Ok(Ok(Secrets::Read(Scan {
+        scanner,
+        earlier,
+        outcome,
+        files,
+    })))
+}
+
+fn judged(
+    run: &Run<'_>,
+    scan: Scan,
+    reformatted: &Reformatted<'_>,
+    keep: &dyn Fn(&[u8]),
+) -> Result<Answer, CheckError> {
+    let name = jobs::SECRETS;
+    let Scan {
+        scanner,
+        earlier,
+        mut outcome,
+        mut files,
+    } = scan;
     // A line that only the format changed brings no secret, so those files are read once more.
     if let Outcome::Findings { locations, .. } = &outcome {
         let placed = locations.iter().filter(|place| place.line.is_some());
@@ -484,7 +547,11 @@ fn secrets_job(
         if let Some(narrowed) = reformatted.narrowed(run.added, &named)?
             && narrowed.added != *run.added
         {
-            (outcome, files, _) = scan(&narrowed.added, &earlier)?;
+            (outcome, files, _) = scanner.scan(
+                run.root,
+                (run.root, Some(run.tree)),
+                (&narrowed.added, &earlier),
+            )?;
         }
     }
     let (note, hit) = (None, false);
@@ -514,7 +581,7 @@ fn secrets_job(
             job
         }
     };
-    Ok(Ok(Answer::Done { job, hit, note }))
+    Ok(Answer::Done { job, hit, note })
 }
 
 /// The pinned secret scanner with the folder of its compiled rules.
@@ -547,7 +614,7 @@ impl SecretScanner {
     pub(crate) fn scan(
         &self,
         booked: &Path,
-        files: &Path,
+        state: (&Path, Option<&str>),
         changes: (&Added, &[git::Earlier]),
     ) -> Result<(Outcome, usize, secrets::Texts), CheckError> {
         let stopped = RefCell::new(None);
@@ -557,7 +624,7 @@ impl SecretScanner {
                 done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
             };
             Ok(secrets::scan_by(
-                files,
+                state,
                 changes,
                 || first_scan::rules(&self.program, Some(&self.rules), output),
                 |folder, args| {
@@ -971,25 +1038,23 @@ impl Judged {
     }
 
     /// A young version that ends a known fault of the base passes.
-    fn young(&mut self, young: Young<'_>, fixes: &BTreeSet<(String, String)>) {
-        for (package, why) in young {
-            if !fixes.contains(&(package.name.clone(), package.version.clone())) {
-                let id = format!("{}@{}", package.name, package.version);
-                self.found.insert((id, why));
-            }
+    fn young(&mut self, young: Vec<Young>, fixes: &BTreeSet<(String, String)>) {
+        let is_fix = |one: &Young| fixes.contains(&(one.package.clone(), one.version.clone()));
+        let held = young.into_iter().filter(|one| !is_fix(one)).collect();
+        for one in Young::joined(held) {
+            let id = format!("{}@{}", one.package, one.version);
+            self.found.insert((id, one.to_string()));
         }
     }
 }
 
-type Young<'a> = Vec<(&'a Package, String)>;
-
 /// The new packages that are too young, and those whose release time is not stored.
-fn young<'a>(
+fn young(
     run: &Run<'_>,
     root: &Path,
-    head: &'a Lock,
-    base: &'a Lock,
-) -> Result<(Young<'a>, Vec<String>), String> {
+    head: &Lock,
+    base: &Lock,
+) -> Result<(Vec<Young>, Vec<String>), String> {
     let (mut found, mut unknown) = (Vec::new(), Vec::new());
     // The age is a condition for a new package. A run over a whole project has none.
     if is_whole(run) {
@@ -1009,7 +1074,7 @@ fn young<'a>(
         let required = packages::required(age.as_ref(), package);
         let now = SystemTime::now();
         if let Some(young) = packages::judge_age(package, &published, required, now)? {
-            found.push((package, young.to_string()));
+            found.push(young);
         }
     }
     Ok((found, unknown))

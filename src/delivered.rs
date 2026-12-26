@@ -181,7 +181,7 @@ impl Judge<'_> {
             return Ok((
                 State::Waiting,
                 format!(
-                    "on {base} there is no push run of {} for the merge commit {commit} yet. If none comes, check that the push trigger of the workflow names {base}",
+                    "on {base} there is no push run of {} for the merge commit {commit} yet. If none comes, check that the push trigger of the workflow names {base}, which hard-eng install writes when origin/HEAD names it",
                     jobs::WORKFLOW
                 ),
             ));

@@ -478,6 +478,13 @@ pub(crate) fn format_summary(count: usize, expected: usize) -> String {
 }
 
 fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
+    // The report then holds only the names of the files that a tool wrote.
+    if expected == 0 {
+        return Ok(Parsed {
+            count: 0,
+            locations: Vec::new(),
+        });
+    }
     let mut lines = crate::old_format::of_tool(text).lines();
     let summary = lines.next_back().ok_or("missing format summary")?;
     let locations: Vec<_> = lines
@@ -632,7 +639,8 @@ fn parse_check(text: &str) -> Result<Parsed, String> {
     let mut errors = 0;
     let mut complete = false;
     let mut has_breakdown = false;
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+    let said = crate::old_types::of_tool(text).lines();
+    for line in said.filter(|line| !line.trim().is_empty()) {
         if let Some((true, location)) = tsc_diagnostic(line)? {
             errors += 1;
             complete = false;
@@ -666,6 +674,66 @@ fn parse_check(text: &str) -> Result<Parsed, String> {
         return Err("the type check has no complete summary".into());
     }
     Ok(parsed)
+}
+
+/// The error that begins at this line of a report of the type check, with the lines that explain it.
+fn whole_error(lines: &[&str], start: usize) -> String {
+    let all = lines.get(start..).unwrap_or_default();
+    let more = all
+        .iter()
+        .skip(1)
+        .take_while(|line| line.starts_with(char::is_whitespace));
+    let all: Vec<&str> = all.iter().take(1).chain(more).copied().collect();
+    all.join("\n")
+}
+
+/// The errors of the type check that name a line, each as it stands in the report. The words of
+/// the place are all that is behind the number of its line: the column, the error and its reasons.
+pub(crate) fn type_errors(text: &str) -> Vec<(String, Location)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let one = |(index, line): (usize, &&str)| {
+        let Ok(Some((true, Some(mut at)))) = tsc_diagnostic(line) else {
+            return None;
+        };
+        let whole = whole_error(&lines, index);
+        let place = format!("{}({},", at.file, at.line?);
+        at.message = Some(whole.strip_prefix(&place)?.to_owned());
+        Some((whole, at))
+    };
+    lines.iter().enumerate().filter_map(one).collect()
+}
+
+/// The report of one run of the type check without these errors, with a summary that fits the rest.
+pub(crate) fn without_type_errors(text: &str, gone: &BTreeSet<&str>) -> String {
+    let (mut errors, mut left) = (0, 0);
+    let (mut is_gone, mut is_over) = (false, false);
+    let mut kept = String::new();
+    let lines: Vec<&str> = text.lines().collect();
+    for (index, line) in lines.iter().copied().enumerate() {
+        if let Ok(Some((is_error, _))) = tsc_diagnostic(line) {
+            is_gone = is_error && gone.contains(whole_error(&lines, index).as_str());
+            errors += usize::from(is_error);
+            left += usize::from(is_error && !is_gone);
+        } else if check_summary(line, errors) {
+            is_over = true;
+            let checked = line.split_once(", checked ").map(|(_, checked)| checked);
+            let own = checked.map(|checked| match left {
+                0 => format!("✓ No type errors in {checked}\n"),
+                1 => format!("Found 1 error, checked {checked}\n"),
+                _ => format!("Found {left} errors, checked {checked}\n"),
+            });
+            kept.push_str(&own.unwrap_or_else(|| format!("{line}\n")));
+            continue;
+        } else if !line.starts_with(char::is_whitespace) {
+            // A note of the compiler about its errors.
+            is_gone = left == 0;
+        }
+        if !is_gone && !is_over {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
 }
 
 #[derive(Default)]
@@ -980,6 +1048,18 @@ fn junit_state(text: &str) -> Result<JunitState, String> {
     Ok(state)
 }
 
+/// The advice of Bun switches the rule off, and a snapshot that nobody read proves nothing.
+fn said(case: &Case, file: &str) -> Option<String> {
+    let said = case.said.as_ref().or(case.kind.as_ref())?;
+    // "Snapshot creation" of a file, "Inline snapshot creation" of a text in the test.
+    if !said.contains("napshot creation is disabled") {
+        return Some(said.clone());
+    }
+    Some(format!(
+        "this snapshot is not in the project yet, and verify writes none. Write it with `bun test {file}`, read it, and keep it with the test"
+    ))
+}
+
 fn parse_junit(cases: &[Case], folder: &str, needed: &BTreeSet<String>) -> Result<Parsed, String> {
     let mut missing = needed.clone();
     let mut parsed = Parsed {
@@ -1006,7 +1086,7 @@ fn parse_junit(cases: &[Case], folder: &str, needed: &BTreeSet<String>) -> Resul
                     } else {
                         format!("failed test: {}", case.name)
                     }),
-                    message: case.said.clone().or_else(|| case.kind.clone()),
+                    message: said(case, file),
                 });
             }
         }

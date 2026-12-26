@@ -129,6 +129,40 @@ fn table<'t, D: ast_grep_core::Doc>(mark: &Node<'t, D>) -> (String, Vec<Node<'t,
     (words.join(" "), vec![rows])
 }
 
+/// The rows of `zip(names, costs)`, when each list is in this file and all have the same length.
+fn zipped<D: ast_grep_core::Doc>(
+    value: &Node<'_, D>,
+    lists: &BTreeMap<String, Node<'_, D>>,
+    depth: u8,
+) -> Option<Vec<String>> {
+    let called = value.field("function")?;
+    if value.kind() != "call" || called.text() != "zip" {
+        return None;
+    }
+    let mut rows: Vec<String> = Vec::new();
+    let mut is_first = true;
+    let given = value.field("arguments")?;
+    for one in given.children().filter(|one| one.is_named()) {
+        if ["comment", "keyword_argument"].contains(&one.kind().as_ref()) {
+            continue;
+        }
+        let mut column = Vec::new();
+        put_rows(&one, lists, depth, &mut column);
+        if is_first {
+            rows = column;
+            is_first = false;
+        } else if rows.len() == column.len() {
+            for (row, value) in rows.iter_mut().zip(column) {
+                row.push_str(" , ");
+                row.push_str(&value);
+            }
+        } else {
+            return None;
+        }
+    }
+    Some(rows).filter(|rows| !rows.is_empty())
+}
+
 /// The rows of each list in a value. What stands inside a row is no row.
 fn put_rows<D: ast_grep_core::Doc>(
     value: &Node<'_, D>,
@@ -141,6 +175,21 @@ fn put_rows<D: ast_grep_core::Doc>(
         if let (Some(list), Some(depth)) = (lists.get(value.text().as_ref()), depth.checked_sub(1))
         {
             put_rows(list, lists, depth, found);
+        }
+        return;
+    }
+    if let Some(rows) = zipped(value, lists, depth) {
+        found.extend(rows);
+        return;
+    }
+    // An entry of a dict is one row, and a list in it holds rows of its own.
+    if kind == "pair"
+        && let Some(entry) = value.field("value")
+    {
+        if ["list", "set", "dictionary"].contains(&entry.kind().as_ref()) {
+            put_rows(&entry, lists, depth, found);
+        } else {
+            found.push(plain(value));
         }
         return;
     }
@@ -616,20 +665,46 @@ struct Lost {
     words: BTreeSet<String>,
     /// The functions that take other values now.
     changed: BTreeSet<String>,
-    /// All words of the test files and their helpers at the base. A name that none of them says is missed by the code itself.
+    /// All words of the helpers of the tests. A name that neither they nor the test's own file says is missed by the code itself.
     said: BTreeSet<String>,
+    /// The words of each test file, at the base when it changed.
+    tests: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl Lost {
+    fn put(&mut self, path: &str, text: &str) {
+        let words = words(path, text);
+        if is_test_file(path) {
+            self.tests.entry(path.to_owned()).or_insert(words);
+        } else {
+            self.said.extend(words);
+        }
+    }
+
+    /// Whether the file of a removed test says a name, or a helper, or another test file that it names.
+    fn is_said(&self, case: &Case, name: &str) -> bool {
+        let own = self.tests.get(&case.file);
+        let is_near = |path: &str| {
+            let file = path.rsplit('/').next().unwrap_or(path);
+            let module = file.strip_suffix(".py").unwrap_or(file);
+            path == case.file || own.is_some_and(|own| own.contains(module))
+        };
+        let mut tests = self.tests.iter().filter(|(path, _)| is_near(path));
+        self.said.contains(name) || tests.any(|(_, words)| words.contains(name))
+    }
 }
 
 fn lost(loaded: &Loaded, before: &BTreeMap<String, Vec<u8>>) -> Lost {
     let mut lost = Lost::default();
     let help = before.iter().filter(|(path, _)| is_help(path));
-    let help = help.filter_map(|(path, text)| Some((path, std::str::from_utf8(text).ok()?)));
-    lost.said
-        .extend(help.flat_map(|(path, text)| words(path, text)));
-    let still = loaded.listed.iter().filter(|path| is_help(path));
-    let still = still.filter_map(|path| Some((path, text_of(&loaded.root, path)?)));
-    lost.said
-        .extend(still.flat_map(|(path, text)| words(path, &text)));
+    for (path, text) in help {
+        lost.put(path, std::str::from_utf8(text).unwrap_or_default());
+    }
+    for path in loaded.listed.iter().filter(|path| is_help(path)) {
+        if let Some(text) = text_of(&loaded.root, path) {
+            lost.put(path, &text);
+        }
+    }
     for (path, old) in before.iter().filter(|(path, _)| !is_help(path)) {
         let Ok(old) = std::str::from_utf8(old) else {
             continue;
@@ -778,12 +853,12 @@ fn lost_helps<'a>(loaded: &Loaded, before: &'a BTreeMap<String, Vec<u8>>) -> BTr
 }
 
 /// Whether a test failed only because it names what the change took away.
-fn names_lost(said: &str, lost: &Lost) -> bool {
+fn names_lost(said: &str, case: &Case, lost: &Lost) -> bool {
     // The code gives nothing now, so the name after it says nothing about what is gone.
     if said.contains("'NoneType' object has no attribute") {
         return false;
     }
-    let is_lost = |part: &str| lost.words.contains(part) && lost.said.contains(part);
+    let is_lost = |part: &str| lost.words.contains(part) && lost.is_said(case, part);
     let names_one = GONE.iter().any(|(start, end)| {
         let name = said.split_once(start);
         let name = name.and_then(|(_, rest)| rest.split(*end).next());
@@ -792,7 +867,9 @@ fn names_lost(said: &str, lost: &Lost) -> bool {
     let takes_other = TAKES.iter().any(|end| {
         let name = said.split_once(end);
         let name = name.and_then(|(name, _)| name.rsplit([' ', '.']).next());
-        name.is_some_and(|name| lost.changed.contains(name))
+        // A test says the name of a class and not of its `__init__`.
+        let is_own = |name: &str| name.starts_with("__") || lost.is_said(case, name);
+        name.is_some_and(|name| lost.changed.contains(name) && is_own(name))
     });
     names_one || takes_other
 }
@@ -965,7 +1042,7 @@ pub(super) fn judge(
     };
     let is_broken = |said: &Said, case: &Case| {
         let said = said.failed.get(&case.key());
-        said.is_some_and(|said| !names_lost(said, &lost))
+        said.is_some_and(|said| !names_lost(said, case, &lost))
     };
     let mut failing = tested.removed.clone();
     failing.retain(|case| is_broken(&head, case));
@@ -1083,7 +1160,9 @@ pub(super) fn judge(
             Err(_) => return Ok(all),
         };
         if case.iter().any(|case| is_broken(&said, case)) {
-            told.join(tell(case, &said.lines));
+            let mut ran = said.lines;
+            ran.retain(|file, _| !lost_helps.contains(file));
+            told.join(tell(case, &ran));
         }
     }
     Ok(told)

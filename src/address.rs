@@ -7,8 +7,8 @@ pub(crate) fn is_local(line: &str, start: u32, end: u32) -> Option<bool> {
     is_local_at(line, offset(line, start)?, offset(line, end)?)
 }
 
-/// Whether the line holds the address of a database on another host with a password.
-pub(crate) fn opens_database(line: &str) -> bool {
+/// Whether the line holds an address with one of these schemes, with a password, on another host.
+pub(crate) fn opens(line: &str, schemes: &[&str]) -> bool {
     line.match_indices("://").any(|(at, mark)| {
         let start = at + mark.len();
         let (Some(front), Some(rest)) = (line.get(..at), line.get(start..)) else {
@@ -23,45 +23,50 @@ pub(crate) fn opens_database(line: &str) -> bool {
             let (login, _) = host.rsplit_once('@')?;
             login.split_once(':')
         });
-        DATABASES
-            .iter()
-            .any(|name| scheme.eq_ignore_ascii_case(name))
+        schemes.iter().any(|name| scheme.eq_ignore_ascii_case(name))
             && password.is_some_and(|(user, password)| {
                 let first = start + rest.find(':').unwrap_or_default() + 1;
-                !is_example(user, password)
+                let after = line.get(first + password.len()..).unwrap_or_default();
+                let is_weak = is_example(user, password) && is_example_for_words(after);
+                !is_no_password(password)
+                    && !is_weak
                     && !is_filled_in(password)
-                    && !line
-                        .get(first + password.len()..)
-                        .is_some_and(is_example_host)
+                    && !is_example_host(after)
                     && is_local_at(line, first, first + password.len()) != Some(true)
             })
     })
 }
 
-const EXAMPLES: [&str; 16] = [
+/// They are passwords all the same on a host that is no example.
+const EXAMPLES: [&str; 12] = [
     "changeme",
     "changethis",
     "dbpass",
     "dbpassword",
-    "example",
     "mypassword",
     "pass",
     "passwd",
     "password",
-    "placeholder",
     "pw",
     "pwd",
-    "redacted",
     "secret",
     "test",
-    "yourpassword",
 ];
 
-fn is_example(user: &str, password: &str) -> bool {
+/// They ask for a password.
+const REQUESTS: [&str; 4] = ["example", "placeholder", "redacted", "yourpassword"];
+
+fn word(password: &str) -> String {
     let letters = password.chars().filter(|one| one.is_alphanumeric());
-    let word = letters.collect::<String>().to_lowercase();
-    password == user
-        || EXAMPLES.contains(&word.as_str())
+    letters.collect::<String>().to_lowercase()
+}
+
+fn is_example(user: &str, password: &str) -> bool {
+    password == user || EXAMPLES.contains(&word(password).as_str())
+}
+
+fn is_no_password(password: &str) -> bool {
+    REQUESTS.contains(&word(password).as_str())
         || password.chars().all(|one| "xX*.-".contains(one))
         || names_a_value(password)
 }
@@ -119,7 +124,7 @@ fn is_filled_in(password: &str) -> bool {
         || !format.starts_with(|one: char| one.is_ascii_hexdigit())
 }
 
-const DATABASES: [&str; 6] = [
+pub(crate) const DATABASES: [&str; 6] = [
     "postgres",
     "postgresql",
     "mysql",
@@ -128,15 +133,31 @@ const DATABASES: [&str; 6] = [
     "mongodb",
 ];
 
+pub(crate) const SERVICES: [&str; 13] = [
+    "http", "https", "redis", "rediss", "amqp", "amqps", "ldap", "ldaps", "smtp", "smtps", "ftp",
+    "ftps", "ssh",
+];
+
 /// Hosts that no database can have, because they are reserved for examples.
 const EXAMPLE_HOSTS: [&str; 3] = ["example.com", "example.net", "example.org"];
 
+/// Endings of hosts where a weak password is an example too.
+const EXAMPLE_ENDINGS: [&str; 3] = ["example.test", "example", "invalid"];
+
 fn is_example_host(after: &str) -> bool {
+    ends_in(after, &EXAMPLE_HOSTS)
+}
+
+fn is_example_for_words(after: &str) -> bool {
+    is_example_host(after) || ends_in(after, &EXAMPLE_ENDINGS)
+}
+
+fn ends_in(after: &str, names: &[&str]) -> bool {
     let host = after.strip_prefix('@').unwrap_or(after);
     let ends = |one: char| !one.is_ascii_alphanumeric() && !".-,".contains(one);
     let host = host.split(ends).next().unwrap_or_default();
     !names_a_host(whole(after))
-        && EXAMPLE_HOSTS.iter().any(|name| {
+        && names.iter().any(|name| {
             let front = host.strip_suffix(name);
             front.is_some_and(|front| {
                 !front.contains(',') && (front.is_empty() || front.ends_with('.'))

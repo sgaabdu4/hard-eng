@@ -30,7 +30,7 @@ pub(crate) struct OldTexts(Mutex<Option<Arc<Texts>>>);
 
 pub(super) struct Texts {
     pub(super) held: BTreeMap<String, Vec<u8>>,
-    /// Each new file that a deleted one became, with the path and the text of that one.
+    /// Each new file that took the text of one that left its place, with the path and the text of that one.
     pub(super) moved: BTreeMap<String, (String, Option<String>)>,
 }
 
@@ -47,11 +47,15 @@ pub(super) fn old_texts(run: &Run<'_>) -> Result<Arc<Texts>, CheckError> {
     let is_new = |path: &&String| !held_there.contains_key(*path);
     let fresh: BTreeSet<&str> = paths.iter().filter(is_new).map(String::as_str).collect();
     let is_moved = !fresh.is_empty() && run.changes.iter().any(|change| change.deleted);
-    let moved = if is_moved {
+    let mut moved = if is_moved {
         git::renamed(run.root, run.base, run.tree, &fresh)?
     } else {
         BTreeMap::new()
     };
+    let is_left = |path: &&&str| !moved.contains_key(**path);
+    let left: BTreeSet<&str> = fresh.iter().filter(is_left).copied().collect();
+    let aside = git::moved_aside(run.root, run.base, &held_there, &left)?;
+    moved.extend(aside);
     let texts = Arc::new(Texts {
         held: held_there,
         moved,
@@ -168,7 +172,9 @@ impl Before {
     }
 
     pub(super) fn paths(&self) -> Vec<String> {
-        self.files.values().map(|was| was.path.clone()).collect()
+        // A file that was split has its old place in two files.
+        let paths: BTreeSet<&String> = self.files.values().map(|was| &was.path).collect();
+        paths.into_iter().cloned().collect()
     }
 
     /// The same run in the copy.
@@ -183,7 +189,9 @@ impl Before {
         put(&self.root, path, text.as_bytes())
     }
 
-    /// Takes each finding out of `found` that `known` has on the line where its own line stood.
+    /// Takes each finding out of `found` that `known` has on the line where its own line stood. When
+    /// a file took lines of another one, each old finding counts for one of the two, first for the
+    /// one that took the lines.
     pub(super) fn take_old(&self, found: &mut Vec<Location>, known: &[Location]) -> Vec<Location> {
         let mut had: BTreeMap<(&str, u32), Vec<&Location>> = BTreeMap::new();
         let texts: BTreeMap<&str, &str> = self
@@ -199,10 +207,14 @@ impl Before {
         }
         let mut places: BTreeMap<&str, Places> = BTreeMap::new();
         let mut seen: Vec<(usize, u32)> = Vec::new();
+        let mut used: Vec<(usize, &str, u32)> = Vec::new();
         let mut old = BTreeSet::new();
+        let is_own_place = |file: &str| self.files.get(file).is_some_and(|was| was.path == file);
+        let mut order: Vec<(usize, &Location)> = found.iter().enumerate().collect();
+        order.sort_by_key(|(_, one)| is_own_place(&one.file));
         // The words that did not change go first, so that the new one of two is the one that stays.
         for is_exact in [true, false] {
-            for (at, one) in found.iter().enumerate() {
+            for &(at, one) in &order {
                 let Some(was) = self.files.get(&one.file).filter(|_| !old.contains(&at)) else {
                     continue;
                 };
@@ -210,7 +222,7 @@ impl Before {
                     continue;
                 };
                 let lines = places
-                    .entry(&was.path)
+                    .entry(&one.file)
                     .or_insert_with(|| Places::new(&was.text, &was.now))
                     .of(line);
                 let is_like = |other: &Location| {
@@ -231,10 +243,18 @@ impl Before {
                 let has = |line: &u32| {
                     let all = had.get(&(was.path.as_str(), *line));
                     let like = all.into_iter().flatten().filter(|other| is_like(other));
-                    like.count() > taken
+                    let is_used = |(other, path, on): &&(usize, &str, u32)| {
+                        *path == was.path
+                            && on == line
+                            && found.get(*other).is_some_and(|other| {
+                                other.file != one.file && is_same_fault(other, one)
+                            })
+                    };
+                    like.count() > taken + used.iter().filter(is_used).count()
                 };
                 if !lines.is_empty() && lines.iter().all(has) {
                     seen.push((at, line));
+                    used.extend(lines.iter().map(|line| (at, was.path.as_str(), *line)));
                     old.insert(at);
                 }
             }

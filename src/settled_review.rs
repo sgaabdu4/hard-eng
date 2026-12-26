@@ -156,6 +156,11 @@ impl Place<'_> {
                     "the stored review of this tree has no open must-fix point".into(),
                 ));
             }
+            Stored::Landed(name) => {
+                return Ok(Some(format!(
+                    "not needed, because each commit of this change is on {name} or is Git's own merge"
+                )));
+            }
             Stored::Open { .. } => return Ok(None),
             Stored::Outdated { points, .. } if *points > 0 => return Ok(None),
             Stored::Outdated {
@@ -221,7 +226,7 @@ impl Place<'_> {
 
     fn refusal(&self, found: Stored) -> Result<Option<Reason>, CheckError> {
         Ok(Some(match found {
-            Stored::Clean => return Ok(None),
+            Stored::Clean | Stored::Landed(_) => return Ok(None),
             Stored::Missing => Reason::ReviewMissing {
                 next: self.review(None)?,
             },
