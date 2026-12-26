@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "outcome": "The next verify runs the tests again when another Node or Python stands at the same path.",
+  "scope": "The stored results of the JavaScript, TypeScript, Dart and Flutter tests on the computer of a person. The tests of Python run anew each time, and a run in CI reads no stored result. The push hook and the end of a turn take the record of the last verify of the same files as before.",
+  "undo": "Revert the commits of this branch. The keys of before come back, so a stored pass of before can count again.",
+  "criteria": [
+    {
+      "id": "same-path",
+      "text": "After another Node or Python at the same path the tests run again, and then the result is stored.",
+      "proof": { "kind": "test", "file": "tests/store.rs", "test": "a_miss_after_another_node_or_python_at_the_same_path" }
+    },
+    {
+      "id": "version-manager",
+      "text": "The same holds when a version manager starts another version behind one file.",
+      "proof": { "kind": "test", "file": "tests/store.rs", "test": "a_miss_after_a_version_manager_starts_another_node_behind_one_file" }
+    },
+    {
+      "id": "dart",
+      "text": "The tests of a Dart package run again too.",
+      "proof": { "kind": "test", "file": "tests/dart_jobs.rs", "test": "a_stored_pass_of_the_dart_tests_ends_with_each_file_that_they_can_read" }
+    },
+    {
+      "id": "ci",
+      "text": "Two machines in CI give one key, so the job after a merge still knows the result.",
+      "proof": { "kind": "test", "file": "tests/store.rs", "test": "a_run_in_ci_has_one_key_on_two_machines_with_another_node" }
+    }
+  ]
+}
