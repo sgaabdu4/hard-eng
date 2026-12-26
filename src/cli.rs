@@ -212,7 +212,7 @@ fn command(args: &[String]) -> ExitCode {
             rest,
             Owners {
                 check: &check_keys,
-                verify: &verify_keys,
+                verify: &verify_keys_here,
             },
         ),
         ["install"] => run_install(None, false),
@@ -535,6 +535,18 @@ fn verify_keys(
     reports: &verify::Reports,
 ) -> Result<check::Keys, String> {
     verify::keys(&job_options(project, base)?, reports).map_err(|error| error.to_string())
+}
+
+/// The keys that `verify` writes where this command runs.
+fn verify_keys_here(
+    project: &Path,
+    base: &str,
+    reports: &verify::Reports,
+) -> Result<check::Keys, String> {
+    let writer = crate::origin::current().map_err(|error| error.to_string())?;
+    let in_ci = crate::origin::in_ci(&writer, std::env::var_os("CI"));
+    let options = job_options(project, base)?;
+    verify::keys_of(&options, reports, in_ci).map_err(|error| error.to_string())
 }
 
 fn pinned_bun() -> Result<work::Tool, String> {

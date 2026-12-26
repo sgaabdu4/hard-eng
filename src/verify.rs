@@ -838,6 +838,31 @@ fn next_step(is_settled: bool, dir: &Path) -> String {
 /// The job for the changed lines, whether the store answered it, the files that a test must load, and the changed lines when they were read.
 type Coverage = (Job, bool, BTreeSet<String>, Option<Vec<covered::Changed>>);
 
+/// The starts of the scope with what is known of their results. When the settings of the tests are refused, the scope takes `all` tests back.
+fn opened(
+    options: &Options,
+    ci: bool,
+    loaded: &work::Loaded,
+    (scope, all): (&mut Scope, BTreeSet<String>),
+    records: &Path,
+    hasher: &TreeHasher,
+) -> Result<(Started, String, Reuse), CheckError> {
+    let open = |started: &Started| {
+        let naming = Naming::of(options, loaded, started, records);
+        Reuse::open(options, ci, &naming, hasher)
+    };
+    let mut started = plan_starts(loaded, scope);
+    let (mut tree, mut reuse) = open(&started)?;
+    if scope.tests.len() < all.len() && reuse.is_unsure() {
+        scope.widen(all);
+        started = plan_starts(loaded, scope);
+        if matches!(reuse.named, Some(Ok(_))) {
+            (tree, reuse) = open(&started)?;
+        }
+    }
+    Ok((started, tree, reuse))
+}
+
 fn verify_changed(
     options: &Options,
     writer: Writer,
@@ -862,24 +887,13 @@ fn verify_changed(
         scope.narrow(loaded);
     }
     scope.leave_out_format(loaded, &options.tools.bun)?;
-    let mut started = plan_starts(loaded, &scope);
-    if !started.0.is_empty()
+    if !plan_starts(loaded, &scope).0.is_empty()
         && let Some(why) = bun_pin::refusal(&loaded.root)?
     {
         return Err(CheckError(why));
     }
-    let open = |started: &Started| {
-        let naming = Naming::of(options, loaded, started, &records);
-        Reuse::open(options, in_ci, &naming, &hasher)
-    };
-    let (mut tree, mut reuse) = open(&started)?;
-    if scope.tests.len() < all.len() && reuse.is_unsure() {
-        scope.widen(all);
-        started = plan_starts(loaded, &scope);
-        if matches!(reuse.named, Some(Ok(_))) {
-            (tree, reuse) = open(&started)?;
-        }
-    }
+    let narrowed = (&mut scope, all);
+    let (started, tree, mut reuse) = opened(options, in_ci, loaded, narrowed, &records, &hasher)?;
     let naming = Naming::of(options, loaded, &started, &records);
     let plans = naming.plans;
     let dir = records.join(&tree);
@@ -1207,6 +1221,15 @@ pub type Reports = BTreeMap<usize, Vec<u8>>;
 
 /// The keys that a CI run of `verify` writes for this tree when its tests wrote these reports.
 pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
+    keys_of(options, reports, true)
+}
+
+/// The same for a run in CI, or for one on the computer of a person, which starts fewer tests.
+pub(crate) fn keys_of(
+    options: &Options,
+    reports: &Reports,
+    in_ci: bool,
+) -> Result<Keys, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let hasher = TreeHasher::new(&loaded.root);
     let others = other_keys(options, &loaded, &hasher)?;
@@ -1237,16 +1260,14 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
             refused: Some(cause.to_owned()),
         });
     }
-    let scope = scope(&loaded)?;
-    let (plans, owners) = plan_starts(&loaded, &scope);
-    let naming = Naming {
-        options,
-        loaded: &loaded,
-        plans: &plans,
-        owners: &owners,
-        left_out: left_out(options, &work::absolute(&options.records)?),
-    };
-    let (tree, reuse) = Reuse::open(options, true, &naming, &hasher)?;
+    let mut scope = scope(&loaded)?;
+    let all = scope.tests.clone();
+    if !in_ci {
+        scope.narrow(&loaded);
+    }
+    let records = work::absolute(&options.records)?;
+    let narrowed = (&mut scope, all);
+    let ((plans, _), tree, reuse) = opened(options, true, &loaded, narrowed, &records, &hasher)?;
     let (test, [coverage, rules]) = match &reuse.named {
         None => (
             Ok(test_identity(&loaded, &scope.tests)),
