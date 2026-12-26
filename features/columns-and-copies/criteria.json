@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "The program counts columns as the secret scanner does, and a copy of a project for removed Python tests holds its own files only.",
+  "scope": "Only the text that a finding of the secret scanner names, and the files that the job for removed Python tests writes into its copy.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "columns-as-the-scanner", "text": "The push hook compares the whole key with the base.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_key_is_compared_whole_with_the_base" } },
+    { "id": "copy-holds-its-files", "text": "A test helper that is a link now keeps the file that it leads to.",
+      "proof": { "kind": "test", "file": "tests/python_tests.rs", "test": "a_test_helper_that_is_a_link_now_keeps_the_file_that_it_leads_to" } }
+  ]
+}
