@@ -62,6 +62,7 @@ pub enum Rule {
     OpenJump,
     FlushBlock,
     FarEnds,
+    DragJump,
     FixedLost,
     /// Neither the audit nor the page script can tell the contrast of the text.
     ContrastUnchecked,
@@ -199,6 +200,9 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
             "{element} has no size of its own, so what stands around it moves by up to {amount} px when it comes"
         ),
         Rule::OpenJump => format!("{element} jumps by {amount} px while the page opens"),
+        Rule::DragJump => format!(
+            "a drag makes the page or its list jump by {amount} px while the pointer is far from an edge"
+        ),
         Rule::FarEnds => format!(
             "the rows of {element} have {amount} px of empty space between their first and last content; give the list a width limit, or put the cells next to each other"
         ),

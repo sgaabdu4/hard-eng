@@ -9,6 +9,8 @@ use url::form_urlencoded;
 pub enum Step {
     Click(String),
     Hover(String),
+    /// The element that is taken and the one that it is dropped on.
+    Drag(String, String),
     Press(String),
     Fill(String, String),
     /// The element, the name of the environment variable and its value.
@@ -68,6 +70,7 @@ impl Step {
         match self {
             Step::Click(element) => vec!["click", element],
             Step::Hover(element) => vec!["hover", element],
+            Step::Drag(from, to) => vec!["drag", from, to],
             Step::Press(key) => vec!["press", key],
             Step::Fill(element, text) => vec!["fill", element, text],
             Step::FillSecret(element, name, _) => vec!["fill-secret", element, name],

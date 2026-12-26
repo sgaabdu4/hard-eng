@@ -29,12 +29,14 @@ const OTHERS: [&str; 8] = [
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 19] = [
+const SOURCES: [(&str, &str); 21] = [
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_boxes.js", BOXES_SCRIPT),
     ("screen_browser.rs", include_str!("screen_browser.rs")),
     ("screen_fill.js", include_str!("screen_fill.js")),
+    ("screen_drag.js", include_str!("screen_drag.js")),
+    ("screen_drag.rs", include_str!("screen_drag.rs")),
     ("screen_flow.js", include_str!("screen_flow.js")),
     ("screen_flow.rs", include_str!("screen_flow.rs")),
     ("screen_hold.js", HOLD_SCRIPT),
