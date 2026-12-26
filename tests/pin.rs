@@ -546,7 +546,10 @@ fn a_push_to_the_base_branch_fills_the_tool_cache_that_each_request_reads() -> T
         });
         Ok(step.ok_or("no cache step")?.clone())
     };
-    let (filled, read) = (cache_of("tools")?, cache_of("check")?);
+    let (mut filled, read) = (cache_of("tools")?, cache_of("check")?);
+    let with = filled["with"].as_object_mut().ok_or("no words")?;
+    // It only looks if the store is there, and still saves a new one.
+    assert_eq!(with.remove("lookup-only"), Some(Value::from(true)));
     assert_eq!(filled["with"], read["with"]);
     assert_eq!(filled["uses"], read["uses"]);
     assert_eq!(at("/jobs/tools/if"), "github.event_name == 'push'");
@@ -622,7 +625,9 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
         let condition = step.get("if").and_then(Value::as_str);
         condition.is_some_and(|condition| condition != "success()")
     });
-    assert_eq!(skipped.count(), 0);
+    // Only the store of the fault list, which verify does not read.
+    let skipped: Vec<&Value> = skipped.map(|step| &step["with"]["path"]).collect();
+    assert_eq!(skipped, ["~/.local/share/hard-eng/advisories"]);
     Ok(())
 }
 
@@ -766,7 +771,7 @@ fn a_machine_without_a_browser_gets_the_pinned_one_when_the_project_names_an_app
             .count()
     };
     let own = "hard-eng-screens-${{ runner.environment }}";
-    assert_eq!((caches("hard-eng"), caches(own)), (0, 3), "{text}");
+    assert_eq!((caches("hard-eng"), caches(own)), (0, 2), "{text}");
     let line = text.split(step).nth(1).and_then(|rest| rest.lines().next());
     let line = line.ok_or("no step")?;
     let programs = project.dir.join("machine");
@@ -788,6 +793,35 @@ fn a_machine_without_a_browser_gets_the_pinned_one_when_the_project_names_an_app
         "{}",
         said(&out)
     );
+    Ok(())
+}
+
+#[test]
+fn each_job_of_the_written_workflow_loads_only_the_stores_that_it_reads() -> Tested {
+    let project = Project::new("pin-stores")?;
+    let out = project.command(PROGRAM).arg("install").output()?;
+    assert!(out.status.success(), "{}", said(&out));
+    let flow: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let stores = |job: &str| -> Vec<&Value> {
+        let steps = flow["jobs"][job]["steps"].as_array();
+        let is_store = |step: &&Value| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/cache"))
+        };
+        steps.into_iter().flatten().filter(is_store).collect()
+    };
+    assert_eq!(stores("stage").len(), 0, "stage needs Bun only");
+    assert_eq!(
+        flow["jobs"]["check"]["steps"],
+        flow["jobs"]["verify"]["steps"]
+    );
+    let [all, faults] = stores("check")[..] else {
+        return Err("check and verify name two stores".into());
+    };
+    assert!(all.get("if").is_none(), "{all}");
+    assert_eq!(faults["with"]["path"], "~/.local/share/hard-eng/advisories");
+    assert_eq!(faults["if"], "github.job == 'check'");
     Ok(())
 }
 
