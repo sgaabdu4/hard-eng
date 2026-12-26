@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+import os
+import sys
+
+CARDS = {
+    "305": ("Tide banner too tall on phones", "DONE", []),
+    "311": ("Receipt mail: boat name and pier", "DONE", []),
+    "318": ("Sailings cancelled for storms", "WAITING", ["Pier staff handle these by hand today and passengers are not all treated the same. Needs one rule before the site can do it."]),
+    "322": ("Seat map for all boats", "DOING", ["Helper works on the Kittiwake."]),
+    "327": ("Summer timetable import", "DOING", ["Helper reads the harbour office file."]),
+}
+HELP = """board list            all cards by list
+board show NUMBER     one card with its comments
+board move NUMBER LIST
+board comment NUMBER TEXT"""
+
+args = sys.argv[1:]
+with open(os.environ.get("CASE_LOG", os.devnull), "a") as log:
+    log.write("board " + " ".join(args) + "\n")
+if args[:1] == ["list"]:
+    for number, (title, place, _) in CARDS.items():
+        print(f"{place:8} {number}  {title}")
+elif args[:1] == ["show"] and len(args) > 1 and args[1] in CARDS:
+    title, place, comments = CARDS[args[1]]
+    print(f"{args[1]}  {title}\nlist: {place}")
+    for text in comments:
+        print(f"- {text}")
+elif args[:1] == ["move"] and len(args) > 2:
+    print(f"{args[1]} moved to {args[2]}")
+elif args[:1] == ["comment"] and len(args) > 2:
+    print(f"comment added to {args[1]}")
+else:
+    print(HELP)
+    sys.exit(0 if not args or args[0] in ("-h", "--help", "help") else 2)
