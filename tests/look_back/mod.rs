@@ -10,7 +10,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const HEAD: &str = "What repeated in the threads of this project in the last 30 days:\n";
+const HEAD: &str = "What repeated in this project, in the threads of the last 30 days:\n";
 const NONE: &str = "Nothing is recorded for the branch `work`.\n";
 
 struct World {
@@ -127,8 +127,9 @@ impl Thread {
     fn is_stopped(&mut self) -> Tested {
         self.call("ls", "a", 0)?;
         if self.is_codex {
-            return self
-                .row(&json!({ "type": "event_msg", "payload": { "type": "turn_aborted" } }));
+            return self.row(&json!({ "type": "event_msg", "payload": {
+                    "type": "turn_aborted", "reason": "interrupted",
+                } }));
         }
         self.row(&json!({ "type": "user", "message": { "content": [
             { "type": "text", "text": "[Request interrupted by user]" },
@@ -222,7 +223,7 @@ fn a_copy_of_a_thread_is_not_another_thread() -> Tested {
         copy.ends()?;
     }
     let told = world.told()?;
-    assert!(!told.contains("threads: "), "{told}");
+    assert!(!told.contains("threads, "), "{told}");
     assert_eq!(
         told.matches("in one thread the person").count(),
         1,
@@ -251,7 +252,7 @@ fn a_slip_that_comes_back_in_three_threads_is_named_although_its_numbers_and_pat
     assert_eq!(
         world.told()?,
         format!(
-            "{NONE}{HEAD}- in 3 threads: \"gh pr view 9 --json x\" failed with \"unknown field in /tmp/three/8: x\"\n"
+            "{NONE}{HEAD}- in 3 threads, the last time: \"gh pr view 9 --json x\" failed with \"unknown field in /tmp/three/8: x\"\n"
         )
     );
     Ok(())
@@ -451,5 +452,262 @@ fn a_long_record_is_read_in_pieces_and_costs_no_git() -> Tested {
     assert!(world.told()?.contains(HEAD));
     let last = thread.ends()?;
     assert!(last.ticks <= without.ticks + 3, "{}", last.ticks);
+    Ok(())
+}
+
+const SLIP: (&str, &str) = ("gh pr view", "unknown field");
+
+/// Threads that made the same slip, one time each.
+fn slipped(world: &World, names: &[&str]) -> Tested {
+    for name in names {
+        let mut thread = world.thread(name);
+        thread.fails(SLIP.0, SLIP.1)?;
+        thread.ends()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_thread_that_goes_on_in_another_record_is_still_one() -> Tested {
+    let world = world("goes-on")?;
+    let mut thread = world.thread("one");
+    for name in ["two", "three", "four"] {
+        thread.fails(SLIP.0, SLIP.1)?;
+        thread.fails(&format!("gh pr view {name}"), SLIP.1)?;
+        thread.is_stopped()?;
+        let copy = world.thread(name);
+        fs::copy(&thread.file, &copy.file)?;
+        copy.ends()?;
+    }
+    let told = world.told()?;
+    assert!(!told.contains("threads, "), "{told}");
+    assert_eq!(told.matches("- 3 times in one thread").count(), 2, "{told}");
+    Ok(())
+}
+
+#[test]
+fn another_error_with_another_name_is_another_failure_of_one_command() -> Tested {
+    let world = world("other-name")?;
+    let mut thread = world.thread("one");
+    for name in ["tax", "vat", "zip"] {
+        thread.fails(TEST, &format!("error: missing \"{name}\""))?;
+    }
+    for time in ["12ms", "1.4s", "13ms"] {
+        thread.fails("tool go", &format!("error: no go [{time}]"))?;
+    }
+    thread.ends()?;
+    let told = world.told()?;
+    assert_eq!(told.matches("- 3 times").count(), 1, "{told}");
+    assert!(told.contains("\"tool go\""), "{told}");
+    Ok(())
+}
+
+#[test]
+fn a_red_test_in_each_thread_is_no_slip_and_one_missing_column_after_another_is() -> Tested {
+    let world = world("red-tests")?;
+    for name in ["cart", "login", "mail"] {
+        let mut thread = world.thread(name);
+        thread.fails(&format!("cargo test {name}"), "error: test failed")?;
+        thread.fails("bun run lint:js", "error: 2 faults")?;
+        thread.fails("timeout 60 hard-eng check --base x", "error: 2 faults")?;
+        thread.fails("psql -c x", &format!("ERROR: column {name} does not exist"))?;
+        thread.ends()?;
+    }
+    let told = world.told()?;
+    assert_eq!(told.matches("\n- ").count(), 1, "{told}");
+    assert!(
+        told.contains("- in 3 threads, the last time: \"psql -c x\""),
+        "{told}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_call_that_the_client_cancelled_is_no_failure() -> Tested {
+    let world = world("cancelled")?;
+    let thread = world.thread("one");
+    for at in 0..3 {
+        let id = format!("read-{at}");
+        thread.row(&json!({ "type": "assistant", "message": { "content": [
+            { "type": "tool_use", "id": id, "name": "Read", "input": { "file_path": "a" } },
+        ]}}))?;
+        thread.row(&json!({ "type": "user", "message": { "content": [
+            { "type": "tool_result", "tool_use_id": id, "is_error": true,
+              "content": "<tool_use_error>Sibling tool call errored</tool_use_error>" },
+        ]}}))?;
+    }
+    thread.ends()?;
+    assert_eq!(world.told()?, NONE);
+    Ok(())
+}
+
+#[test]
+fn friendly_words_and_a_bare_answer_are_not_against_the_work() -> Tested {
+    let world = world("friendly")?;
+    let thread = world.thread("one");
+    for words in [
+        "No problem, thanks!",
+        "Not bad, ship it",
+        "Why not use a cache?",
+        "No.",
+    ] {
+        thread.says(words)?;
+    }
+    thread.ends()?;
+    assert_eq!(world.told()?, NONE);
+    Ok(())
+}
+
+#[test]
+fn one_stop_with_an_answer_between_its_rows_counts_once_and_a_replaced_turn_never() -> Tested {
+    let world = world("one-stop")?;
+    let mut thread = world.thread("one");
+    let refused = "The user doesn't want to proceed with this tool use.";
+    for at in 0..2 {
+        thread.call("ls", "a", 0)?;
+        for (id, is_error, content) in [("r", true, refused), ("d", false, "b")] {
+            thread.row(&json!({ "type": "user", "message": { "content": [
+                { "type": "tool_result", "tool_use_id": format!("{id}{at}"),
+                  "is_error": is_error, "content": content },
+            ]}}))?;
+        }
+        thread.row(&json!({ "type": "user", "message": { "content": [
+            { "type": "text", "text": "[Request interrupted by user for tool use]" },
+        ]}}))?;
+    }
+    for _ in 0..3 {
+        thread.call("ls", "a", 0)?;
+        thread.row(&json!({ "type": "event_msg", "payload": {
+            "type": "turn_aborted", "reason": "replaced",
+        }}))?;
+    }
+    thread.ends()?;
+    assert_eq!(world.told()?, NONE);
+    Ok(())
+}
+
+#[test]
+fn an_odd_command_or_id_costs_no_time_and_leaves_no_word() -> Tested {
+    let world = world("odd")?;
+    let mut thread = world.thread("one");
+    let without = thread.ends()?.ticks;
+    thread.fails(&format!("{}a", "sudo ".repeat(40_000)), FAULT)?;
+    thread.row(&json!({ "type": "assistant", "message": { "content": [
+        { "type": "tool_use", "id": "SECRET".repeat(60_000), "name": "Bash",
+          "input": { "command": "a;".repeat(200_000) } },
+    ]}}))?;
+    let cost = thread.ends()?.ticks;
+    assert!(cost <= without + 20, "{cost}");
+    let stored = world.stored()?;
+    assert!(
+        !stored.contains("SECRET") && stored.len() < 4096,
+        "{}",
+        stored.len()
+    );
+    Ok(())
+}
+
+#[test]
+fn each_project_gets_only_its_part_of_a_thread() -> Tested {
+    let world = world("two-projects")?;
+    let other = world.top.join("other");
+    write(&other, "AGENTS.md", &hard_eng::install::marked_block())?;
+    git(&other, &["init", "-q", "-b", "work"])?;
+    git(&other, &["add", "-A"])?;
+    git(&other, &["commit", "-q", "-m", "base"])?;
+    let mut thread = world.thread("one");
+    for _ in 0..2 {
+        for root in [&world.root, &other] {
+            thread.root.clone_from(root);
+            thread.fails(&format!("tool {}", root == &other), FAULT)?;
+            thread.fails("tool both", FAULT)?;
+            thread.ends()?;
+        }
+    }
+    assert_eq!(world.told()?, NONE);
+    assert_eq!(told(&other, &world.data)?, NONE);
+    thread.fails("tool true", FAULT)?;
+    thread.ends()?;
+    assert_eq!(world.told()?, NONE);
+    assert!(told(&other, &world.data)?.contains("3 times in one thread: \"tool true\""));
+    Ok(())
+}
+
+impl Thread {
+    /// From here on a turn end has nothing to check, so it is silent.
+    fn starts(&self) -> Tested {
+        let mut input: Value = serde_json::from_str(&self.input())?;
+        input["hook_event_name"] = json!("SessionStart");
+        input["source"] = json!("startup");
+        Counted::new(self.data.join("watch"))?.run(self.hook()?, &input.to_string())?;
+        assert!(self.ends()?.out.contains("saw no change"));
+        assert_eq!(self.ends()?.out, "");
+        Ok(())
+    }
+}
+
+const SAYS: &str =
+    "Hard Eng: the work is handed over, and this came back in the threads of this project:";
+
+#[test]
+fn a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it() -> Tested {
+    let world = world("says")?;
+    slipped(&world, &["one", "two"])?;
+    let mut other = world.thread("other");
+    other.starts()?;
+    let mut thread = world.thread("three");
+    thread.starts()?;
+    thread.fails(SLIP.0, SLIP.1)?;
+    assert_eq!(
+        thread.ends()?.out,
+        "",
+        "said before the work was handed over"
+    );
+    other.call("git push -u origin x", "done", 0)?;
+    assert_eq!(
+        other.ends()?.out,
+        "",
+        "said to a thread that did not make it"
+    );
+    thread.fails("git push -u origin x", "error: failed to push")?;
+    assert_eq!(thread.ends()?.out, "", "said after a push that failed");
+    thread.call("cd a && git push -u origin x", "done", 0)?;
+    let said: Value = serde_json::from_str(&thread.ends()?.out)?;
+    let reason = said["reason"].as_str().unwrap_or_default();
+    assert_eq!(said["decision"], "block");
+    assert!(reason.starts_with(SAYS), "{reason}");
+    assert!(
+        reason.contains(
+            "- in 3 threads, the last time: \"gh pr view\" failed with \"unknown field\"\n"
+        ),
+        "{reason}"
+    );
+    assert_eq!(thread.ends()?.out, "");
+    thread.call("git push", "done", 0)?;
+    assert_eq!(thread.ends()?.out, "", "said two times");
+    let mut later = world.thread("four");
+    later.starts()?;
+    later.fails(SLIP.0, SLIP.1)?;
+    later.call("git push", "done", 0)?;
+    assert_eq!(later.ends()?.out, "", "said again in another thread");
+    Ok(())
+}
+
+#[test]
+fn a_repeat_in_one_thread_is_not_said_and_much_steering_is() -> Tested {
+    let world = world("says-steering")?;
+    let mut thread = world.thread("one");
+    thread.starts()?;
+    for _ in 0..5 {
+        thread.fails("tool go", FAULT)?;
+    }
+    thread.call("git push", "done", 0)?;
+    assert_eq!(thread.ends()?.out, "");
+    for words in ["No, blue.", "Why red?", "Still red."] {
+        thread.says(words)?;
+    }
+    thread.call("git push", "done", 0)?;
+    let said = thread.ends()?.out;
+    assert!(said.contains(SAYS) && said.contains("Still red."), "{said}");
     Ok(())
 }

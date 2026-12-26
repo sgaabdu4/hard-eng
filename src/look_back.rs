@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 use std::borrow::Cow;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 
 const FORMAT: u32 = 1;
@@ -15,7 +16,9 @@ const LEAST: u32 = 3;
 const MOST_FAILURES: usize = 300;
 const MOST_CALLS: usize = 200;
 const MOST_TOLD: usize = 10;
+const MOST_AT_ONCE: usize = 3;
 const LONGEST: usize = 120;
+const LONGEST_COMMAND: usize = 4096;
 /// A longer message is a brief and no word against the last work.
 const LONGEST_WORD: usize = 200;
 
@@ -64,6 +67,8 @@ struct Part<'a> {
 struct Payload<'a> {
     #[serde(borrow, rename = "type")]
     kind: Cow<'a, str>,
+    #[serde(borrow)]
+    reason: Cow<'a, str>,
     #[serde(borrow)]
     item: Option<&'a RawValue>,
 }
@@ -119,7 +124,13 @@ fn events(line: &[u8]) -> Vec<Event> {
             }
             parts.into_iter().filter_map(of_claude).collect()
         }
-        ("attachment", ..) if row.attachment.is_some() => said(line).into_iter().collect(),
+        ("attachment", ..)
+            if row
+                .attachment
+                .is_some_and(|raw| raw.get().contains("queued_command")) =>
+        {
+            said(line).into_iter().collect()
+        }
         ("event_msg", _, Some(payload)) => of_codex(&payload),
         _ => Vec::new(),
     }
@@ -156,7 +167,14 @@ fn of_claude(part: Part) -> Option<Event> {
                 return Some(Event::Stopped);
             }
             let id = part.tool_use_id.into_owned();
-            Some(Event::Failed { id, text })
+            // The client ends the calls beside one that failed.
+            let is_cancelled = text.contains("Sibling tool call errored")
+                || text.contains("Cancelled: parallel tool call");
+            Some(if is_cancelled {
+                Event::Done { id }
+            } else {
+                Event::Failed { id, text }
+            })
         }
         "tool_result" => Some(Event::Done {
             id: part.tool_use_id.into_owned(),
@@ -179,7 +197,8 @@ fn text_of(raw: &RawValue) -> String {
 
 fn of_codex(payload: &Payload) -> Vec<Event> {
     if payload.kind == "turn_aborted" {
-        return vec![Event::Stopped];
+        let is_stop = payload.reason == "interrupted";
+        return is_stop.then_some(Event::Stopped).into_iter().collect();
     }
     let item = payload.item.filter(|_| payload.kind == "item_completed");
     match item.and_then(|item| serde_json::from_str(item.get()).ok()) {
@@ -209,13 +228,31 @@ fn of_codex(payload: &Payload) -> Vec<Event> {
     }
 }
 
-/// The words of a failure without what differs from one time to the next: numbers, paths and names in quotes.
-fn shape(text: &str) -> String {
-    let varies = |word: &str| {
-        word.contains(['/', '"', '\'', '`']) || word.contains(|c: char| c.is_ascii_digit())
-    };
+/// A name stands after one of these.
+const KINDS: [&str; 10] = [
+    "column", "table", "relation", "field", "function", "argument", "option", "property", "tool",
+    "method",
+];
+
+/// The kind of a fault: its line without numbers, paths and names.
+fn shape(line: &str) -> String {
+    let mut follows_kind = false;
+    let words = line.split_whitespace().map(|word| {
+        let inner = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let is_name = word.contains(['/', '"', '\'', '`', '_'])
+            || inner.contains('.')
+            || word.contains(|c: char| c.is_ascii_digit());
+        let is_masked = is_name || follows_kind;
+        follows_kind = KINDS.contains(&word.to_lowercase().as_str());
+        if is_masked { "*" } else { word }
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// The whole answer of a call without its times.
+fn answer(text: &str) -> String {
     let words = text.split_whitespace();
-    let words = words.map(|word| if varies(word) { "*" } else { word });
+    let words = words.map(|word| if hook::is_time(word) { "*" } else { word });
     words.collect::<Vec<_>>().join(" ")
 }
 
@@ -238,11 +275,12 @@ const FAULTS: [&str; 14] = [
 ];
 
 /// Faults that say how things stand: a look at what may be missing, or a service that does not answer.
-const EXPECTED: [&str; 12] = [
+const EXPECTED: [&str; 13] = [
     "no such file",
     "no such process",
-    "does not exist",
-    "doesn't exist",
+    "file does not exist",
+    "path does not exist",
+    "already",
     "timed out",
     "timeout",
     "not ready",
@@ -266,6 +304,10 @@ fn fault(text: &str, is_command: bool) -> Option<&str> {
 }
 
 fn is_fault(line: &str) -> bool {
+    // A point of a list, as in a guide.
+    if line.starts_with(['-', '*', '\u{2022}']) {
+        return false;
+    }
     let line = line.to_lowercase();
     let start = line.trim_start_matches(|c: char| !c.is_alphanumeric());
     let has = |text: &str| FAULTS.iter().any(|word| text.contains(word));
@@ -278,19 +320,68 @@ fn is_fault(line: &str) -> bool {
     opens || of_a_program
 }
 
-/// The program that a command starts first, with its subcommand. None for Hard Eng, whose findings have a record of their own.
-fn program(command: &str) -> Option<String> {
-    let programs = guard::programs(command);
-    let mut programs = programs.iter().filter(|words| {
+/// The words of the first program that a command starts, without one that only starts it.
+fn first_program(command: &str) -> Option<Vec<String>> {
+    // The reader of commands takes long for a very long one.
+    if command.len() > LONGEST_COMMAND {
+        return None;
+    }
+    let mut programs = guard::programs(command).into_iter().skip_while(|words| {
         let first = words.first().map_or("", String::as_str);
-        !first.is_empty() && !first.contains('=') && first != "cd"
+        first.is_empty() || first.contains('=') || first == "cd"
     });
-    let words = programs.next()?;
+    let mut words = programs.next()?;
+    for inner in programs {
+        if inner.is_empty() || !words.ends_with(&inner) {
+            break;
+        }
+        words = inner;
+    }
+    Some(words)
+}
+
+/// Runs that fail while the work goes on as it should.
+const RUNS: [&str; 12] = [
+    "test",
+    "check",
+    "build",
+    "lint",
+    "analyze",
+    "clippy",
+    "tsc",
+    "pytest",
+    "jest",
+    "vitest",
+    "playwright",
+    "typecheck",
+];
+
+/// A program with its subcommand. None where a failure in many threads is no slip, and for Hard Eng, whose findings have a record of their own.
+fn program(command: &str) -> Option<String> {
+    let words = first_program(command)?;
     let name = words.first()?.rsplit('/').next()?;
+    let is_run = |word: &String| {
+        RUNS.iter()
+            .any(|run| word.split([':', '-']).any(|one| one == *run))
+    };
+    if name == "hard-eng" || words.iter().take(4).any(is_run) || RUNS.contains(&name) {
+        return None;
+    }
     let is_plain = |word: &&String| word.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
     let next = words.get(1).filter(is_plain);
     let next = next.filter(|word| !word.starts_with('-'));
-    (name != "hard-eng").then(|| format!("{name} {}", next.map_or("", String::as_str)))
+    Some(format!("{name} {}", next.map_or("", String::as_str)))
+}
+
+/// Whether the command hands work over: a push.
+fn delivers(command: &str) -> bool {
+    let is_push = |words: &Vec<String>| {
+        let is_git = words.first().is_some_and(|name| name.ends_with("git"));
+        is_git && words.iter().any(|word| word == "push")
+    };
+    command.contains("push")
+        && command.len() <= LONGEST_COMMAND
+        && guard::programs(command).iter().any(is_push)
 }
 
 /// Words that open a message against the last work. In a labelled sample 4 of 5 hits were one.
@@ -312,6 +403,16 @@ const AGAINST: [&str; 15] = [
     "what the",
 ];
 
+/// Friendly words that open the same way.
+const FRIENDLY: [&str; 6] = [
+    "no problem",
+    "no worries",
+    "no thanks",
+    "no need",
+    "not bad",
+    "why not",
+];
+
 fn is_against(message: &str) -> bool {
     let message = message.trim().to_lowercase().replace('\u{2019}', "'");
     let is_part = |c: char| c.is_alphanumeric() || c == '_';
@@ -320,10 +421,25 @@ fn is_against(message: &str) -> bool {
         let rest = start.strip_prefix(word);
         rest.is_some_and(|rest| !rest.starts_with(is_part))
     };
+    // A bare `no` answers a question.
+    let is_bare = start.trim_end_matches(|c| !is_part(c)) == "no";
     message.chars().count() <= LONGEST_WORD
+        && !is_bare
+        && !FRIENDLY.iter().any(|words| opens(words))
         && AGAINST
             .iter()
             .any(|word| opens(word) || opens(&word.replace('\'', "")))
+}
+
+/// What a call is, without its words.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kind {
+    /// The digest of its program, where a failure in many threads is a slip.
+    program: Option<String>,
+    /// It starts Hard Eng.
+    is_own: bool,
+    delivers: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -331,26 +447,32 @@ fn is_against(message: &str) -> bool {
 struct Call {
     /// Where its row starts in the record.
     row: u64,
-    /// The digest of its command.
+    /// The digest of its tool and command.
     command: String,
     is_command: bool,
-    /// The digest of its program, for a call whose answer is not in the record yet.
-    program: Option<String>,
-    /// The tool, and the command of a shell.
+    /// Kept for a call whose answer is not in the record yet.
+    kind: Option<Kind>,
     #[serde(skip)]
     text: (String, Option<String>),
 }
 
 impl Call {
-    /// None for a call that has a record of its own.
-    fn program(&self) -> Option<String> {
-        let (tool, command) = &self.text;
-        self.program.clone().or_else(|| {
-            let name = match command {
-                Some(command) => program(command)?,
-                None => tool.clone(),
-            };
-            Some(digest(&[&name]))
+    fn kind(&self) -> Kind {
+        self.kind.clone().unwrap_or_else(|| match &self.text {
+            (tool, None) => Kind {
+                program: Some(digest(&[tool])),
+                is_own: false,
+                delivers: false,
+            },
+            (_, Some(command)) => {
+                let first = first_program(command);
+                let first = first.as_ref().and_then(|words| words.first());
+                Kind {
+                    program: program(command).map(|name| digest(&[&name])),
+                    is_own: first.is_some_and(|name| name.ends_with("hard-eng")),
+                    delivers: delivers(command),
+                }
+            }
         })
     }
 }
@@ -360,10 +482,8 @@ impl Call {
 #[serde(deny_unknown_fields)]
 struct Failure {
     times: u32,
-    /// The digest of its program and of the line that names the fault.
-    slip: String,
-    /// The digest of the id of its last call. A copy of a thread holds the same calls.
-    call: String,
+    /// The digest of its program and of the kind of its fault.
+    slip: Option<String>,
     asked: u64,
     answered: u64,
 }
@@ -379,13 +499,18 @@ pub(crate) struct Seen {
     pub place: u64,
     /// When it was read last.
     pub at: u64,
+    /// The digest of the id of its first call. A copy, or a thread that goes on in another record, has the same.
+    origin: Option<String>,
+    /// By the digest of their id.
     calls: BTreeMap<String, Call>,
     failures: BTreeMap<String, Failure>,
     steered: u32,
-    /// The rows of the last words against the work, with their digest.
-    against: Vec<(u64, String)>,
+    /// The rows of the last words against the work.
+    against: Vec<u64>,
     /// The last event was a stop, which the client can write in two rows.
     is_stopped: bool,
+    /// Work was handed over since the last look at all threads.
+    pub is_delivered: bool,
 }
 
 fn digest(parts: &[&str]) -> String {
@@ -394,23 +519,30 @@ fn digest(parts: &[&str]) -> String {
 }
 
 impl Seen {
-    pub(crate) fn new(project: &str, record: &str) -> Seen {
+    /// The counts of one project from a place of the record on.
+    pub(crate) fn new(project: &str, record: &str, place: u64) -> Seen {
         Seen {
             format: FORMAT,
             project: project.to_owned(),
             record: record.to_owned(),
-            place: 0,
+            place,
             at: 0,
+            origin: None,
             calls: BTreeMap::new(),
             failures: BTreeMap::new(),
             steered: 0,
             against: Vec::new(),
             is_stopped: false,
+            is_delivered: false,
         }
     }
 
     pub(crate) fn is_of(&self, record: &str) -> bool {
         self.format == FORMAT && self.record == record
+    }
+
+    fn origin(&self) -> &str {
+        self.origin.as_ref().unwrap_or(&self.record)
     }
 
     /// Whole rows that follow `place`.
@@ -425,57 +557,65 @@ impl Seen {
     }
 
     fn see(&mut self, event: Event) {
-        let was_stopped = std::mem::take(&mut self.is_stopped);
         match event {
             Event::Call { id, tool, command } => {
+                self.is_stopped = false;
+                let id = digest(&[&id]);
+                self.origin.get_or_insert_with(|| id.clone());
                 let call = Call {
                     row: self.place,
                     command: digest(&[&tool, command.as_deref().unwrap_or_default()]),
                     is_command: command.is_some(),
-                    program: None,
+                    kind: None,
                     text: (tool, command),
                 };
                 self.calls.insert(id, call);
             }
             Event::Done { id } => {
-                self.calls.remove(&id);
+                let call = self.calls.remove(&digest(&[&id]));
+                self.is_delivered |= call.is_some_and(|call| call.kind().delivers);
             }
             Event::Failed { id, text } => {
-                if let Some(call) = self.calls.remove(&id) {
-                    self.fail(&id, &call, &text);
+                if let Some(call) = self.calls.remove(&digest(&[&id])) {
+                    self.fail(&call, &text);
                 }
             }
             Event::Stopped => {
-                self.steered += u32::from(!was_stopped);
+                self.steered += u32::from(!self.is_stopped);
                 self.is_stopped = true;
             }
-            Event::Said(words) if is_against(&words) => {
-                self.steered += u32::from(!was_stopped);
-                if self.against.len() == LEAST as usize {
-                    self.against.remove(0);
+            Event::Said(words) => {
+                if is_against(&words) {
+                    self.steered += u32::from(!self.is_stopped);
+                    if self.against.len() == LEAST as usize {
+                        self.against.remove(0);
+                    }
+                    self.against.push(self.place);
                 }
-                self.against.push((self.place, digest(&[&words])));
+                self.is_stopped = false;
             }
-            Event::Said(_) => {}
         }
     }
 
-    fn fail(&mut self, id: &str, call: &Call, text: &str) {
+    fn fail(&mut self, call: &Call, text: &str) {
         let Some(fault) = fault(text, call.is_command) else {
             return;
         };
-        let Some(program) = call.program() else {
+        let kind = call.kind();
+        if kind.is_own {
             return;
-        };
-        let failure = self.failures.entry(key(call, text)).or_insert(Failure {
-            times: 0,
-            slip: digest(&[&program, &shape(fault)]),
-            call: String::new(),
-            asked: 0,
-            answered: 0,
-        });
+        }
+        let slip = |program: String| digest(&[&program, &shape(fault)]);
+        let failure = self
+            .failures
+            .entry(key(&call.command, text))
+            .or_insert(Failure {
+                times: 0,
+                slip: kind.program.map(slip),
+                asked: 0,
+                answered: 0,
+            });
         failure.times += 1;
-        failure.call = digest(&[id]);
         failure.asked = call.row;
         failure.answered = self.place;
     }
@@ -488,10 +628,9 @@ impl Seen {
         let from = from.and_then(|at| calls.get(at)).copied();
         self.calls
             .retain(|_, call| from.is_none_or(|from| call.row >= from));
-        self.calls.retain(|_, call| {
-            call.program = call.program();
-            call.program.is_some()
-        });
+        for call in self.calls.values_mut() {
+            call.kind = Some(call.kind());
+        }
         let mut ages: Vec<_> = self.failures.values().map(Failure::age).collect();
         ages.sort_unstable();
         let from = ages.len().checked_sub(MOST_FAILURES);
@@ -507,35 +646,12 @@ impl Failure {
     }
 }
 
-fn key(call: &Call, text: &str) -> String {
-    digest(&[&call.command, &shape(text)])
+fn key(command: &str, text: &str) -> String {
+    digest(&[command, &answer(text)])
 }
 
 /// The rows of a record that start at a place.
 pub(crate) type Rows<'a> = &'a dyn Fn(&Seen, u64) -> Option<Vec<u8>>;
-
-/// The command and the error of a failure, in the words of the record. None when the record is gone or another one.
-fn words(seen: &Seen, name: &str, failure: &Failure, rows: Rows) -> Option<String> {
-    let asked = events(&rows(seen, failure.asked)?);
-    let answered = events(&rows(seen, failure.answered)?);
-    let answers = |wanted: &str| {
-        answered.iter().find_map(|event| match event {
-            Event::Failed { id, text } if id == wanted => Some(text.as_str()),
-            _ => None,
-        })
-    };
-    asked.into_iter().find_map(|event| {
-        let Event::Call { id, tool, command } = event else {
-            return None;
-        };
-        let text = answers(&id)?;
-        let fault = fault(text, command.is_some())?;
-        let shown = command.clone().unwrap_or_else(|| tool.clone());
-        let command = digest(&[&tool, command.as_deref().unwrap_or_default()]);
-        (digest(&[&command, &shape(text)]) == name)
-            .then(|| format!("{:?} failed with {:?}", cut(&shown), cut(fault)))
-    })
-}
 
 fn cut(text: &str) -> String {
     let mut short: String = text.chars().take(LONGEST).collect();
@@ -545,86 +661,170 @@ fn cut(text: &str) -> String {
     short
 }
 
-/// What repeated in the threads of one project: what came back in more threads first.
-pub(crate) fn told(all: &[Seen], rows: Rows) -> Vec<String> {
-    type One<'a> = (&'a Seen, &'a String, &'a Failure);
-    let each = || {
-        all.iter().flat_map(|seen| {
-            seen.failures
-                .iter()
-                .map(move |(name, one)| (seen, name, one))
-        })
-    };
-    let mut slips: BTreeMap<&str, Vec<One>> = BTreeMap::new();
-    for one in each() {
-        slips.entry(&one.2.slip).or_default().push(one);
-    }
-    let threads = |found: &[One]| {
-        let records = found.iter().map(|(seen, ..)| &seen.record);
-        let calls = found.iter().map(|(.., one)| &one.call);
-        let records = records.collect::<BTreeSet<_>>().len();
-        records.min(calls.collect::<BTreeSet<_>>().len())
-    };
-    slips.retain(|_, found| threads(found) >= LEAST as usize);
-    let mut across: Vec<_> = slips
-        .values()
-        .map(|found| (threads(found), found))
-        .collect();
-    across.sort_by_key(|(threads, _)| std::cmp::Reverse(*threads));
-    let across = across.into_iter().filter_map(|(threads, found)| {
-        let mut newest = found.clone();
-        newest.sort_by_key(|(seen, ..)| std::cmp::Reverse(seen.at));
-        let words = newest
-            .into_iter()
-            .find_map(|(seen, name, one)| words(seen, name, one, rows))?;
-        Some(format!("- in {threads} threads: {words}"))
-    });
-    let mut within: Vec<_> = each()
-        .filter(|(.., one)| one.times >= LEAST && !slips.contains_key(one.slip.as_str()))
-        .collect();
-    within.sort_by_key(|(.., one)| std::cmp::Reverse(one.times));
-    let within = within.into_iter().filter_map(|(seen, name, one)| {
-        let words = words(seen, name, one, rows)?;
-        Some(format!("- {} times in one thread: {words}", one.times))
-    });
-    let mut steered: Vec<_> = all.iter().filter(|seen| seen.steered >= LEAST).collect();
-    steered.sort_by_key(|seen| std::cmp::Reverse(seen.at));
-    // A thread that goes on in another record holds the same words.
-    let mut heard = BTreeSet::new();
-    let steered = steered.into_iter().filter(|seen| {
-        let words: Vec<_> = seen.against.iter().map(|(_, words)| words).collect();
-        let is_new = !words.iter().any(|words| heard.contains(words));
-        heard.extend(words);
-        is_new
-    });
-    let steered = steered.map(|seen| {
-        let said = seen.against.iter().filter_map(|(place, _)| {
-            let mut found = events(&rows(seen, *place)?).into_iter();
-            found.find_map(|event| match event {
-                Event::Said(words) if is_against(&words) => Some(format!("{:?}", cut(&words))),
+struct One<'a> {
+    seen: &'a Seen,
+    key: &'a str,
+    failure: &'a Failure,
+}
+
+impl One<'_> {
+    /// The command and the error in the words of the record. None when the record is gone or another one.
+    fn words(&self, rows: Rows) -> Option<String> {
+        let asked = events(&rows(self.seen, self.failure.asked)?);
+        let answered = events(&rows(self.seen, self.failure.answered)?);
+        let answers = |wanted: &str| {
+            answered.iter().find_map(|event| match event {
+                Event::Failed { id, text } if id == wanted => Some(text.as_str()),
                 _ => None,
             })
-        });
-        let said = said.collect::<Vec<_>>().join(", ");
-        let said = if said.is_empty() {
-            said
-        } else {
-            format!(": {said}")
         };
-        format!(
-            "- {} times in one thread the person stopped the agent or spoke against its work{said}",
-            seen.steered
-        )
-    });
-    // A copy of a thread gives the same line.
-    let mut lines = Vec::new();
-    for line in across.chain(within).chain(steered) {
-        if !lines.contains(&line) {
-            lines.push(line);
-        }
-        if lines.len() == MOST_TOLD {
-            break;
+        asked.into_iter().find_map(|event| {
+            let Event::Call { id, tool, command } = event else {
+                return None;
+            };
+            let text = answers(&id)?;
+            let fault = fault(text, command.is_some())?;
+            let name = digest(&[&tool, command.as_deref().unwrap_or_default()]);
+            let shown = command.unwrap_or(tool);
+            (key(&name, text) == self.key)
+                .then(|| format!("{:?} failed with {:?}", cut(&shown), cut(fault)))
+        })
+    }
+}
+
+/// What repeated in the threads of one project.
+enum Repeat<'a> {
+    /// One kind of failure in more than one thread, the newest first.
+    Across {
+        threads: usize,
+        all: Vec<One<'a>>,
+    },
+    Within(One<'a>),
+    Steered(&'a Seen),
+}
+
+impl Repeat<'_> {
+    /// None when no record has the words any more.
+    fn line(&self, rows: Rows) -> Option<String> {
+        Some(match self {
+            Repeat::Across { threads, all } => {
+                let words = all.iter().find_map(|one| one.words(rows))?;
+                format!("- in {threads} threads, the last time: {words}")
+            }
+            Repeat::Within(one) => {
+                format!(
+                    "- {} times in one thread: {}",
+                    one.failure.times,
+                    one.words(rows)?
+                )
+            }
+            Repeat::Steered(seen) => {
+                let said = seen.against.iter().filter_map(|place| {
+                    let mut found = events(&rows(seen, *place)?).into_iter();
+                    found.find_map(|event| match event {
+                        Event::Said(words) if is_against(&words) => {
+                            Some(format!("{:?}", cut(&words)))
+                        }
+                        _ => None,
+                    })
+                });
+                let said = said.collect::<Vec<_>>().join(", ");
+                let gap = if said.is_empty() { "" } else { ": " };
+                format!(
+                    "- {} times in one thread the person stopped the agent or spoke against its work{gap}{said}",
+                    seen.steered
+                )
+            }
+        })
+    }
+
+    /// What a turn end may tell of the thread that it ends, by a name that holds no word. A repeat in one thread is right work too often.
+    fn name(&self, origin: &str) -> Option<String> {
+        match self {
+            Repeat::Across { all, .. } => {
+                let is_here = all.iter().any(|one| one.seen.origin() == origin);
+                let slip = all.first()?.failure.slip.clone();
+                slip.filter(|_| is_here)
+            }
+            Repeat::Within(_) => None,
+            Repeat::Steered(seen) => {
+                (seen.origin() == origin).then(|| digest(&["steered", origin]))
+            }
         }
     }
-    lines
+}
+
+/// What came back in more threads stands first.
+fn repeats<'a>(all: &[&'a Seen]) -> Vec<Repeat<'a>> {
+    let mut slips: BTreeMap<&str, Vec<One>> = BTreeMap::new();
+    // A copy, or a thread that goes on in another record, holds the same failures: the largest count stands for all.
+    let mut single: BTreeMap<(&str, &str), One> = BTreeMap::new();
+    let mut steered: BTreeMap<&str, &Seen> = BTreeMap::new();
+    for seen in all.iter().copied() {
+        for (key, failure) in &seen.failures {
+            let one = || One { seen, key, failure };
+            if let Some(slip) = &failure.slip {
+                slips.entry(slip).or_default().push(one());
+            }
+            let known = single.entry((seen.origin(), key)).or_insert_with(one);
+            if failure.times > known.failure.times {
+                *known = one();
+            }
+        }
+        let known = steered.entry(seen.origin()).or_insert(seen);
+        if seen.steered > known.steered {
+            *known = seen;
+        }
+    }
+    let threads = |found: &[One]| {
+        let origins = found.iter().map(|one| one.seen.origin());
+        origins.collect::<BTreeSet<_>>().len()
+    };
+    slips.retain(|_, found| threads(found) >= LEAST as usize);
+    let mut within: Vec<_> = single.into_values().collect();
+    within.retain(|one| {
+        let is_slip = |slip: &String| slips.contains_key(slip.as_str());
+        one.failure.times >= LEAST && !one.failure.slip.as_ref().is_some_and(is_slip)
+    });
+    within.sort_by_key(|one| Reverse(one.failure.times));
+    let mut across: Vec<_> = slips
+        .into_values()
+        .map(|mut all| {
+            all.sort_by_key(|one| Reverse(one.seen.at));
+            (threads(&all), all)
+        })
+        .collect();
+    across.sort_by_key(|(threads, _)| Reverse(*threads));
+    let across = across
+        .into_iter()
+        .map(|(threads, all)| Repeat::Across { threads, all });
+    let mut steered: Vec<_> = steered.into_values().collect();
+    steered.retain(|seen| seen.steered >= LEAST);
+    steered.sort_by_key(|seen| Reverse(seen.at));
+    let steered = steered.into_iter().map(Repeat::Steered);
+    across
+        .chain(steered)
+        .chain(within.into_iter().map(Repeat::Within))
+        .collect()
+}
+
+pub(crate) fn told(all: &[&Seen], rows: Rows) -> Vec<String> {
+    let lines = repeats(all);
+    let lines = lines.iter().filter_map(|repeat| repeat.line(rows));
+    lines.take(MOST_TOLD).collect()
+}
+
+/// The lines on the thread `of`, each with its name, without those that were told before.
+pub(crate) fn untold(
+    all: &[&Seen],
+    of: &Seen,
+    is_told: &dyn Fn(&str) -> bool,
+    rows: Rows,
+) -> Vec<(String, String)> {
+    let lines = repeats(all);
+    let lines = lines.iter().filter_map(|repeat| {
+        let name = repeat.name(of.origin()).filter(|name| !is_told(name))?;
+        Some((name, repeat.line(rows)?))
+    });
+    lines.take(MOST_AT_ONCE).collect()
 }

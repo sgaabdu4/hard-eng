@@ -131,7 +131,7 @@ fn tell(root: &Path) -> Result<(String, u8), String> {
     let (mut text, code) = of_the_branch(root)?;
     let repeated = look_back_store::told(root);
     if !repeated.is_empty() {
-        text.push_str("What repeated in the threads of this project in the last 30 days:\n");
+        text.push_str("What repeated in this project, in the threads of the last 30 days:\n");
         text.extend(repeated.into_iter().map(|line| line + "\n"));
     }
     Ok((text, code))

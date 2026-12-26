@@ -186,11 +186,13 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             transcript,
         } => {
             let (has_helper, transcript) = (*has_helper, transcript.clone());
-            let look = std::thread::spawn(move || look_back_store::look(&transcript?));
             let progress = Progress::default();
             let reply = turn_end(event, has_helper, check, &progress);
-            if let (Some(root), Ok(Some(look))) = (progress.root(), look.join()) {
-                look.keep(&root);
+            if let (Some(record), Some(root)) = (transcript, progress.root()) {
+                let may_tell = reply.is_none() && !has_helper;
+                if let Some(lines) = look_back_store::turn_end(&record, &root, may_tell) {
+                    return Some(Reply::Block(came_back(&lines)));
+                }
             }
             reply
         }
@@ -582,7 +584,7 @@ fn digest(lines: &[String], is_report: bool) -> String {
     sha256_hex(kept.join("\n").as_bytes())
 }
 
-fn is_time(word: &str) -> bool {
+pub(crate) fn is_time(word: &str) -> bool {
     let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
     let number = word.strip_suffix("ms").or_else(|| word.strip_suffix('s'));
     number.is_some_and(|number| number.parse::<f64>().is_ok())
@@ -920,6 +922,13 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
 
 /// Without it the last message tells of the repair only, and the answer with its questions is lost.
 const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
+
+fn came_back(lines: &[String]) -> String {
+    format!(
+        "Hard Eng: the work is handed over, and this came back in the threads of this project:\n{}\nNext step: run `hard-eng read learn`, and make each of them impossible with a check. Where code cannot decide it, write a line for a guide. Leave out what was right work.\n{WHOLE_ANSWER}",
+        lines.join("\n")
+    )
+}
 
 fn turn_end(event: Event, has_helper: bool, check: Check, progress: &Progress) -> Option<Reply> {
     let blocks = Slot::block(&event.session);
