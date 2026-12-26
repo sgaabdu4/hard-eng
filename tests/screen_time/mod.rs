@@ -3,6 +3,7 @@ use super::browser_file::browser_file;
 use super::screen_app::{Reply, browser, serve, tool};
 use hard_eng::git::path_text;
 use hard_eng::screen_run::{Outcome, Plan, run};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 pub type Fine = Result<(), Box<dyn std::error::Error>>;
@@ -102,6 +103,30 @@ pub fn of<'a>(lines: &'a [String], route: &str) -> Vec<&'a String> {
     lines.iter().filter(start).collect()
 }
 
+/// One of the four pages that the tests of a file open at the same time: with more, a slow machine shows no page at rest.
+struct Place;
+
+static TAKEN: Mutex<usize> = Mutex::new(0);
+static IS_FREE: Condvar = Condvar::new();
+
+impl Place {
+    fn take() -> Self {
+        let taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut taken = IS_FREE
+            .wait_while(taken, |taken| *taken >= 4)
+            .unwrap_or_else(PoisonError::into_inner);
+        *taken += 1;
+        Self
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *TAKEN.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        IS_FREE.notify_one();
+    }
+}
+
 /// Each planted route has a line with its words and no line with other words. Each other route has none.
 pub fn assert_lines(
     pages: Vec<(&'static str, String)>,
@@ -119,11 +144,12 @@ pub fn assert_lines_at(
 ) -> Fine {
     let routes = routes_of(&pages);
     let (base, head) = served(pages)?;
-    // A page mostly waits for its own timers, so the pages are open side by side.
+    // A page mostly waits for its own timers, so some pages are open side by side.
     let told: Vec<Result<Vec<String>, String>> = std::thread::scope(|scope| {
         let runs = routes.iter().map(|route| {
             let apps = (base.as_str(), head.as_str());
             scope.spawn(move || {
+                let _place = Place::take();
                 let outcome = compared(width, apps, &[*route], steps);
                 outcome.map_or_else(|why| Err(why.to_string()), |told| Ok(told.new_lines()))
             })
