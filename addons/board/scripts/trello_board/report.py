@@ -490,8 +490,6 @@ def view_of(ctx: Context, card: Obj) -> View:
 
 def build(ctx: Context) -> dict[str, list[Item]]:
     views = [view_of(ctx, card) for card in ctx.snapshot.cards]
-    found = {
-        field: [i for v in views for i in CHECKS[field](ctx, v)] for field in CHECKS
-    }
+    found = {field: [i for v in views for i in CHECKS[field](ctx, v)] for field in CHECKS}
     found["testQueue"] = queues(found["testQueue"])
     return found

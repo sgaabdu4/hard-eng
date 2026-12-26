@@ -113,9 +113,7 @@ def fetch_cards(client: Client, board: str) -> list[Obj]:
     )
 
 
-def fetch_all_cards(
-    client: Client, board: str, fields: str = ALL_CARD_FIELDS
-) -> list[Obj]:
+def fetch_all_cards(client: Client, board: str, fields: str = ALL_CARD_FIELDS) -> list[Obj]:
     return objs(client.request("GET", f"/boards/{board}/cards/all", {"fields": fields}))
 
 

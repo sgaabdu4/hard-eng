@@ -1,5 +1,16 @@
 (page) => {
-  const { everyElement, places, way, above, isShown, isUndrawn, ownText, textRects, pageWidth, moving } = page;
+  const {
+    everyElement,
+    places,
+    way,
+    above,
+    isShown,
+    isUndrawn,
+    ownText,
+    textRects,
+    pageWidth,
+    moving,
+  } = page;
   const NEAR = 4;
   const PANE = { width: 120, height: 60 };
   const SIDES = ["left", "right", "top", "bottom"];
@@ -17,7 +28,13 @@
       found.set(key, { ...place, way: element ? way(element) : "body", rule, amount: whole });
     }
   };
-  const add = (element, rule, amount) => note(element ? places.get(element) : { part: "page", element: "screen" }, element, rule, amount);
+  const add = (element, rule, amount) =>
+    note(
+      element ? places.get(element) : { part: "page", element: "screen" },
+      element,
+      rule,
+      amount,
+    );
   /** A fault of a whole part, with the way to the element that shows it. */
   const addToPart = (element, rule, amount) =>
     note({ part: places.get(element).part, element: "screen" }, element, rule, amount);
@@ -113,7 +130,12 @@
 
   const isParked = (element, holder) => {
     for (let at = element; at && at !== holder; at = above(at)) {
-      if (style(at).transform !== "none" || style(at).translate !== "none" || ["absolute", "fixed"].includes(style(at).position)) return true;
+      if (
+        style(at).transform !== "none" ||
+        style(at).translate !== "none" ||
+        ["absolute", "fixed"].includes(style(at).position)
+      )
+        return true;
     }
     return false;
   };

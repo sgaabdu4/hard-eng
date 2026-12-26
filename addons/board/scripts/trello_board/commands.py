@@ -534,8 +534,7 @@ def add_members(session: Session, card: Obj, asked: list[str]) -> list[Json]:
     return [
         name
         for name in asked
-        if (ident := ids.get(name, ""))
-        and toggle_on_card(session, card, "idMembers", ident, "add")
+        if (ident := ids.get(name, "")) and toggle_on_card(session, card, "idMembers", ident, "add")
     ]
 
 

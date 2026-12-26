@@ -63,7 +63,7 @@ class Project:
             (folder / name).symlink_to(f"../../../{name}")
 
     def git(self, *words: str) -> str:
-        return sandbox.checked(["git", *words], self.root, self.env)
+        return sandbox.git(self.root, self.env, *words)
 
     def commit(self, message: str) -> None:
         self.git("add", "-A")
