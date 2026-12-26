@@ -5,6 +5,7 @@ use crate::bunfig;
 use crate::git;
 use crate::graph::{self, DEPENDENCY_SECTIONS};
 use crate::jobs;
+use crate::machine_programs;
 use crate::store::Store;
 use crate::tools::sha256_hex;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
@@ -445,6 +446,9 @@ fn tool_header(text: &mut Text, bun: &str, flags: &[&str], extra: &[(&str, &str)
 fn header(inputs: &Inputs<'_>, text: &mut Text) {
     text.line(&[FORMAT, "job", jobs::TEST]);
     tool_header(text, inputs.bun, inputs.flags, &TEST_ENV);
+    for program in machine_programs::named(inputs.root) {
+        text.line(&["machine", &program]);
+    }
     text.line(&["base", inputs.base]);
     for (number, start) in inputs.starts.iter().enumerate() {
         text.line(&["start", &number.to_string(), start.folder]);

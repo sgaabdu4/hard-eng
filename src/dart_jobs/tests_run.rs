@@ -9,6 +9,7 @@ use crate::git::{Added, Change};
 use crate::graph;
 use crate::jobs;
 use crate::key::Disk;
+use crate::machine_programs;
 use crate::report::{Location, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
@@ -162,6 +163,7 @@ impl Ran<'_> {
             (package, self.tree, disk, is_flutter),
             work::KEPT_ENV.map(std::env::var_os),
             (std::env::var_os("PUB_CACHE"), files),
+            machine_programs::named(self.root),
             outside,
         );
         Ok(sha256_hex(format!("{parts:?}").as_bytes()))
