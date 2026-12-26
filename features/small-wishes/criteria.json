@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "outcome": "Six things that nobody was told are told: browser tests that nothing starts, good rows of a plan beside a bad one, a red scheduled workflow, a small change of a model call that no eval lists, an old pin in the files for new projects, and a missing work branch.",
+  "scope": "Lines of verify, plan, merge, decide and branch-rules. The one new stop: a small change of a model call that no eval lists needs a review.",
+  "undo": "Revert the commits of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "journeys",
+      "text": "Browser tests that no job starts are named, also when another package changed, and the ones that a workflow or the hosted run starts are not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/verify.rs",
+        "test": "browser_tests_that_nothing_starts_are_named_also_when_another_package_changed"
+      }
+    },
+    {
+      "id": "rows",
+      "text": "A row of a plan with no fault is proved in the run that tells the faults of the others.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "every_fault_of_the_rows_is_told_in_one_run_and_the_good_row_is_proved"
+      }
+    },
+    {
+      "id": "nightly",
+      "text": "After a merge each scheduled workflow whose newest run failed is named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/merge.rs",
+        "test": "a_merge_names_each_scheduled_workflow_that_is_red"
+      }
+    },
+    {
+      "id": "model",
+      "text": "A small change of a model call that no eval lists needs a review, and one beside the call does not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_small_change_of_a_model_call_that_no_eval_lists_needs_a_review"
+      }
+    },
+    {
+      "id": "pins",
+      "text": "The workflows for new projects pin the same actions as our own.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_workflows_for_new_projects_pin_the_same_actions_as_our_own"
+      }
+    },
+    {
+      "id": "work-branch",
+      "text": "A repository with no work branch is told that each merge can be a release.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/branch_rules.rs",
+        "test": "the_work_base_is_develop_when_the_host_has_it_or_the_named_branch"
+      }
+    }
+  ]
+}
