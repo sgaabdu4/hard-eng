@@ -101,6 +101,10 @@ pub(crate) fn run_and_name_copies(
     }
 }
 
+/// A plan with more rows is told to give away what can stand alone. A large request took 17 hours and
+/// 23 review rounds, a small one of the same project 1.4 hours (#1916).
+const MOST_ROWS: usize = 8;
+
 /// The compile of the rules takes most of the time of a run, and only a row of the kind rule asks for them.
 fn rules_named(text: &str) -> BTreeSet<String> {
     let rows = rows_of(text);
@@ -371,6 +375,9 @@ impl Verifying<'_> {
             lines.push(plan_text::limits());
         }
         let rows = reading.rows().len();
+        if rows > MOST_ROWS {
+            lines.push(plan_text::large(rows));
+        }
         let services = service::rows(&reading, self.text);
         lines.extend(outside::lines(self.root, self.base, self.file, &services));
         lines.push(if is_blocked {

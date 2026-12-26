@@ -110,6 +110,12 @@ pub(crate) fn limits() -> String {
     )
 }
 
+pub(crate) fn large(rows: usize) -> String {
+    format!(
+        "large plan: {rows} rows, and each repair makes the reviews of all of them old. Next step: give each result that works alone a request and a criteria file of its own, or keep them together when none works alone."
+    )
+}
+
 pub(crate) fn missing(missing: &Missing) -> String {
     let tree = match missing.not_in {
         NotIn::Head => "this tree does not hold it yet",
