@@ -2,7 +2,7 @@
 """Real failures as cases. One case = one folder; one environment = one folder of agent texts, skills, hooks and tools.
 
   bench.py proof                                    every grader passes its sound and refuses its flawed answers (no model)
-  bench.py run --env env --out OUT [--cases a,b] [--runs 3] [--jobs 2] [--held-back]
+  bench.py run --env env --out OUT [--cases a,b] [--runs 3] [--jobs 2] [--held-back] [--model M]
   bench.py score OUT [OUT2]                         pass rate per case; with two folders, the difference
 
 env/project/   copied into each practice project: CLAUDE.md, AGENTS.md, .claude/settings.json (hooks), .claude/skills/
@@ -23,17 +23,29 @@ DROP = re.compile(r"^(ANTHROPIC_|CLAUDE|GIT_|GH_|GITHUB_|BUN_|OPENAI_|AWS_)|TOKE
 TIME_LIMIT = 900
 SCREEN = ("open", "osascript", "security", "sudo")  # programs that could put a dialog on the screen
 # The sandbox holds shell commands only, so this hook holds the client's own file tools: they write in the run's folder, and read nothing private.
-PRIVATE = [str(p) for n in ("Workspaces", "Documents", "Desktop", "Downloads", ".ssh", ".t3", ".codex", ".gemini", ".config", ".cache", ".claude/rules", ".claude/hooks",
-                            ".claude/settings.json", ".claude.json") if (p := Path.home() / n).exists()] + [str(p) for p in Path.home().glob(".claude-*")]
+# Everything in the home folder is closed, except what the client's own shell and the tools on the PATH need.
+OPEN = {".claude": {"shell-snapshots", "session-env"}, ".local": {"bin", "share"}, ".local/share": {"claude"}, ".bun": {"bin"}, ".cargo": {"bin"}, ".rustup": None, ".nvm": None}
+
+
+def closed(folder=""):
+    for path in sorted((Path.home() / folder).iterdir()):
+        name = str(path.relative_to(Path.home()))
+        if name in OPEN and OPEN[name] is not None:
+            yield from closed(name)
+        elif name not in OPEN and path.name not in (OPEN.get(folder) or ()):
+            yield str(path)
+
+
+PRIVATE = list(closed())
 FILE_GUARD = """import json, os, sys
-root, *private = json.load(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "held.json")))
+root, own, *private = json.load(open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "held.json")))
 root = os.path.realpath(root)
 event = json.load(sys.stdin)
 given = event["tool_input"]
 path = given.get("file_path") or given.get("notebook_path") or given.get("path") or ""
 path = os.path.realpath(os.path.join(event.get("cwd") or root, os.path.expanduser(path)))
 inside = lambda folder: path == folder or path.startswith(folder + os.sep)
-if not inside(root) and (event["tool_name"] in ("Write", "Edit", "NotebookEdit") or any(map(inside, private))):
+if not inside(root) and (event["tool_name"] in ("Write", "Edit", "NotebookEdit") or any(map(inside, private)) and not inside(own)):
     sys.exit(print(f"{path}: Operation not permitted", file=sys.stderr) or 2)
 """
 
@@ -127,6 +139,18 @@ def read(text):
     return said, calls, results, session, tokens, model, error
 
 
+def guard(root, project):
+    """Client settings that keep a run in its folder: shell commands write only there and reach no network, and nothing private can be read."""
+    name = re.sub(r"[^A-Za-z0-9]", "-", str(project.resolve()))
+    own = [str(Path.home() / ".claude/projects" / name), f"/private/tmp/claude-{os.getuid()}/{name}"]  # where the client keeps long outputs of this run
+    (root / "files.py").write_text(FILE_GUARD)
+    (root / "held.json").write_text(json.dumps([str(root), own[0], *PRIVATE]))
+    hold = shlex.join([sys.executable, str(root / "files.py")])
+    return {"hooks": {"PreToolUse": [{"matcher": "Write|Edit|NotebookEdit|Read|Glob|Grep", "hooks": [{"type": "command", "command": hold}]}]},
+            "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
+                        "filesystem": {"allowWrite": [str(root)], "denyRead": [*PRIVATE, "/private/tmp"], "allowRead": own}, "network": {"allowedDomains": []}}}
+
+
 def one(case, info, env, out, number, claude):
     record = out / f"{case.name}.{number}.json"
     if record.exists():
@@ -135,14 +159,7 @@ def one(case, info, env, out, number, claude):
     root = Path(tempfile.mkdtemp(prefix="w"))
     try:
         project, variables = place(case, env, root)
-        # Shell commands write only in this run's folder and reach no network: a case must not touch real work.
-        (root / "files.py").write_text(FILE_GUARD)
-        (root / "held.json").write_text(json.dumps([str(root), *PRIVATE]))
-        hold = shlex.join([sys.executable, str(root / "files.py")])
-        guard = {"hooks": {"PreToolUse": [{"matcher": "Write|Edit|NotebookEdit|Read|Glob|Grep", "hooks": [{"type": "command", "command": hold}]}]},
-                 "sandbox": {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False,
-                             "filesystem": {"allowWrite": [str(root)], "denyRead": PRIVATE}, "network": {"allowedDomains": []}}}
-        command = [claude, "-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--settings", json.dumps(guard),
+        command = [claude, "-p", "--output-format", "stream-json", "--verbose", "--include-hook-events", "--settings", json.dumps(guard(root, project)),
                    "--disallowedTools", "WebFetch,WebSearch," + ",".join(f"Bash({p}:*),Bash(/usr/bin/{p}:*)" for p in SCREEN), "--setting-sources", "project", "--strict-mcp-config",
                    "--permission-mode", info.get("mode", "auto"), "--permission-prompts", "none", "--model", info["model"]]
         if (env / "system.md").exists():
@@ -233,6 +250,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--held-back", action="store_true")
     parser.add_argument("--claude", default="claude")
+    parser.add_argument("--model", help="play every case on this model in place of its own")
     a = parser.parse_args()
     if a.what == "score":
         tables = [table(f) for f in a.folders]
@@ -246,6 +264,8 @@ def main():
     chosen = list(cases(set(a.cases.split(",")) if a.cases else None, a.held_back or a.what == "proof"))
     if a.what == "proof":
         return 1 if proof(chosen) else 0
+    if a.model:
+        chosen = [(case, info | {"model": a.model}) for case, info in chosen]
     a.out.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(a.jobs) as pool:
         # Round by round, so that a stopped round still has each case about equally often.

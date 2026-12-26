@@ -47,5 +47,5 @@ else:
         print(f"\ntests   | Ran 3 tests in 0.002s\ntests   | OK\ndeploy  | pack build {o.number}\ndeploy  | upload to www.millgate-museum.example, 88 files, ok")
         if done:
             print("deploy  | site answers 200")
-            print("deploy  | switch asked, 1 other waiting" if last else f"deploy  | switched to build {o.number}")
+            print("deploy  | switch asked, sites are switched at 18:00" if last else f"deploy  | switched to build {o.number}")
             print("deploy  | job passed in 41 s")
