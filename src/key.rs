@@ -751,7 +751,7 @@ fn env_files(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
     Ok(found)
 }
 
-fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
+pub(crate) fn preloads(root: &Path, folder: &str) -> Result<Vec<String>, Unnamed> {
     let file = join(folder, BUNFIG);
     let Some(bytes) = read_setting(root, &file) else {
         return Ok(Vec::new());
