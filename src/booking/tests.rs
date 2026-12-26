@@ -201,6 +201,63 @@ fn a_first_test_run_gets_the_workers_that_free_memory_surely_holds() -> Test {
 }
 
 #[test]
+fn a_first_test_run_tries_each_processor_and_goes_back_when_the_booked_memory_is_too_small() -> Test
+{
+    let s = Scheduler {
+        dir: temp(),
+        facts: || {
+            Ok(Facts {
+                hard: 14 * 1024 * 1024,
+                cpus: 8,
+            })
+        },
+    };
+    let started = std::cell::RefCell::new(Vec::new());
+    let command = |script: &'static str| {
+        let started = &started;
+        move |workers: u64| {
+            started.borrow_mut().push(workers);
+            let mut command = Command::new("sh");
+            command
+                .args(["-c", script])
+                .env("WORKERS", workers.to_string());
+            Ok(command)
+        }
+    };
+    let light = s.acquire("light", jobs::TEST, true)?;
+    assert_eq!(light.workers, 4);
+    let out = light.output_of_tests(command("echo $WORKERS; exit 3"))??;
+    assert_eq!((out.stdout, out.status.code()), (b"8\n".to_vec(), Some(3)));
+    assert_eq!(started.take(), [8], "a failure of the tests is an answer");
+    light.finish(Cost::default())?;
+
+    let killed = s.acquire("killed", jobs::TEST, true)?;
+    let out =
+        killed.output_of_tests(command("test $WORKERS = 4 || kill -9 $$; echo $WORKERS"))??;
+    assert_eq!(out.stdout, b"4\n");
+    assert_eq!(started.take(), [8, 4]);
+    killed.finish(Cost::default())?;
+
+    let mut heavy = s.acquire("heavy", jobs::TEST, true)?;
+    heavy.booked = 32 * 1024;
+    // `tail` holds all that it has to print.
+    let script = "test $WORKERS = 4 || head -c 200000000 /dev/zero | tail -c 200000000 | { sleep 20; cat; } | wc -c; echo $WORKERS";
+    let out = heavy.output_of_tests(command(script))??;
+    assert_eq!(out.stdout, b"4\n");
+    let next = heavy.output_of_tests(command("echo $WORKERS"))??;
+    assert_eq!(next.stdout, b"4\n");
+    assert_eq!(started.take(), [8, 4, 4], "it was tried a second time");
+    heavy.finish(Cost::default())?;
+
+    let measured = s.acquire("light", jobs::TEST, true)?;
+    let most = measured.most.load(Ordering::Relaxed);
+    assert_eq!(most, measured.workers, "what was measured is no guess");
+    measured.finish(Cost::default())?;
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
+
+#[test]
 fn a_first_test_run_leaves_room_for_small_jobs_or_starts_with_one_worker() {
     let gib = |hard: u64, cpus| Facts {
         hard: hard * 1024 * 1024,
