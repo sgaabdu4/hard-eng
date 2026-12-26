@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "The checks and the builds of this repository run for the branch main as they do for the present branch.",
+  "scope": "When ci.yml and build.yml start, and which pushes may leave out a proved part. No check is added or taken away.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "same-start", "text": "Requests into main and pushes on main start the same jobs.",
+      "proof": { "kind": "test", "file": "tests/stage_run.rs", "test": "every_job_but_the_stage_job_is_the_base_job_in_every_key" } },
+    { "id": "only-base-pushes", "text": "A part is left out only on a push to one of the two branches whose stage job passed.",
+      "proof": { "kind": "test", "file": "tests/stage_run.rs", "test": "a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said_covered_or_nothing" } }
+  ]
+}
