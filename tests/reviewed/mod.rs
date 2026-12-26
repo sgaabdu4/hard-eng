@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output};
 
 /// A reply that repeats the two texts of its brief.
 pub fn reply_to(diff: &str, findings: &str) -> String {
@@ -10,9 +10,34 @@ pub fn reply_to(diff: &str, findings: &str) -> String {
     format!(r#"{{"diff":"{diff}","end":"{end}","findings":{findings}}}"#)
 }
 
+/// Hands in the stored reply. A round after the one of another branch reads only what came since:
+/// the program then names that diff, and the reply repeats it.
+pub fn handed_in(
+    mut program: Command,
+    root: &Path,
+    base: &str,
+    reply: &Path,
+    findings: &str,
+) -> Result<Output, Box<dyn Error>> {
+    program
+        .args(["review", "--base", base, "--reply"])
+        .arg(reply)
+        .current_dir(root);
+    let out = program.output()?;
+    let told = String::from_utf8(out.stderr.clone())?;
+    let Some((_, asked)) = told.split_once("and the diff to review is ") else {
+        return Ok(out);
+    };
+    let (diff, _) = asked
+        .split_once(". Next step")
+        .ok_or("no end of the diff")?;
+    fs::write(reply, reply_to(diff, findings))?;
+    Ok(program.output()?)
+}
+
 /// Stores one review round of `head` on a branch of its own, and leaves HEAD where it was.
 pub fn reviewed(
-    mut program: Command,
+    program: Command,
     root: &Path,
     base: &str,
     head: &str,
@@ -30,11 +55,7 @@ pub fn reviewed(
     let start = git(&["merge-base", base, head])?;
     let reply = Path::new(&git(&["rev-parse", "--absolute-git-dir"])?).join("reply.json");
     fs::write(&reply, reply_to(&format!("{start}..{head}"), findings))?;
-    let out = program
-        .args(["review", "--base", base, "--reply"])
-        .arg(&reply)
-        .current_dir(root)
-        .output()?;
+    let out = handed_in(program, root, base, &reply, findings)?;
     assert!(out.stdout.starts_with(b"hard-eng review: "), "{out:?}");
     git(&["checkout", "-q", "--detach", &was])?;
     Ok(())
