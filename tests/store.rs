@@ -1358,6 +1358,7 @@ fn each_named_value_changes_the_key() -> Fine {
                     expected: &expected,
                 }],
                 left_out: &[],
+                programs: Vec::new(),
             };
             snapshot(&inputs, None).map(|found| found.finish(tree).key)
         };

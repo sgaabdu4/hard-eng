@@ -1,8 +1,8 @@
 //! The programs of the machine that a test can start by name. `PATH` says where they are, and an update can put
 //! another version at the same place.
 
+use crate::git;
 use crate::tools::sha256_hex;
-use crate::{git, origin};
 use std::ffi::OsStr;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -37,13 +37,9 @@ const ABOVE: [&str; 7] = [
     ".python-version",
 ];
 
-/// Names each program by its file and starts none. A run in CI has no names: it reads no stored result, and a
-/// job on another machine asks for its key.
+/// Names each program by its file and starts none. The key of a run in CI holds no names: such a run reads no stored
+/// result, and a job on another machine asks for its key.
 pub(crate) fn named(root: &Path) -> Vec<String> {
-    let is_ci = |writer| origin::in_ci(&writer, std::env::var_os("CI"));
-    if origin::current().is_ok_and(is_ci) {
-        return Vec::new();
-    }
     NAMES.iter().map(|name| of(name, root)).collect()
 }
 

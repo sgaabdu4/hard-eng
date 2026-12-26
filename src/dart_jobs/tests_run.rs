@@ -166,7 +166,7 @@ impl Ran<'_> {
             (package, self.tree, disk, is_flutter),
             work::KEPT_ENV.map(std::env::var_os),
             (std::env::var_os("PUB_CACHE"), files),
-            machine_programs::named(self.root),
+            self.store.map(|_| machine_programs::named(self.root)),
             outside,
         );
         Ok(sha256_hex(format!("{parts:?}").as_bytes()))
