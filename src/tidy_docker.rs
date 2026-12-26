@@ -5,7 +5,7 @@ use crate::tidy_git::Tree;
 use crate::tidy_name::Names;
 use crate::tidy_work::{Why, why};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -442,6 +442,33 @@ impl Docker {
             }
         }
         Ok(stacks)
+    }
+
+    /// The compose projects whose folder is gone, each with that folder. No worktree leads to them any more.
+    pub(crate) fn lost(
+        &self,
+        removed: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, String>, String> {
+        let ids = self.lines(&["ps", "--all", "--quiet", "--no-trunc"])?;
+        let all: Vec<Container> = self.inspect(&["inspect", "--type", "container"], &ids)?;
+        let is_gone = |folder: &str| {
+            let found = std::fs::symlink_metadata(folder);
+            found.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        };
+        let mut lost = BTreeMap::new();
+        let mut held = BTreeSet::new();
+        for one in all.iter().filter(|one| !removed.contains(&one.id)) {
+            let (Some(project), Some(folder)) = (one.label(PROJECT), one.label(FOLDER)) else {
+                continue;
+            };
+            if is_gone(folder) {
+                lost.insert(project.to_owned(), folder.to_owned());
+            } else {
+                held.insert(project);
+            }
+        }
+        lost.retain(|project, _| !held.contains(project.as_str()));
+        Ok(lost)
     }
 
     fn act(&self, verbs: &[&str], names: &[String]) -> Result<(), String> {

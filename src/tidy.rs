@@ -483,6 +483,15 @@ impl Run {
         })
     }
 
+    /// A compose project whose folder somebody deleted: a session, a person or another tool.
+    fn lost_stacks(&self) -> BTreeMap<String, String> {
+        let asked = self.docker.as_ref().filter(|_| self.silent.is_none());
+        let asked = asked.filter(|docker| docker.refuse_elsewhere().is_ok());
+        asked
+            .and_then(|docker| docker.lost(&self.gone).ok())
+            .unwrap_or_default()
+    }
+
     /// Images are never removed. This counts those that no container needs after the run.
     fn unused_images(&self) -> usize {
         let used: BTreeSet<&String> = self
@@ -560,6 +569,13 @@ fn run(asked: &Asked) -> Result<bool, Why> {
         println!(
             "hard-eng tidy: kept {shown}: {}. Next step: {}.",
             kept.what, kept.next
+        );
+    }
+    for (project, folder) in run.lost_stacks() {
+        println!(
+            "hard-eng tidy: the containers of the compose project {project} stay, and the folder {} that started them is gone. Next step: `docker compose --project-name {} down` removes them and keeps their volumes.",
+            shell_word(Path::new(&folder)),
+            shell_word(Path::new(&project))
         );
     }
     let unused = run.unused_images();

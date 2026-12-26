@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "Six things that nobody was told are told: browser tests that nothing starts, good rows of a plan beside a bad one, a red scheduled workflow, a small change of a model call that no eval lists, an old pin in the files for new projects, and a missing work branch.",
-  "scope": "Lines of verify, plan, merge, decide and branch-rules. The one new stop: a small change of a model call that no eval lists needs a review.",
+  "outcome": "Eight things that nobody was told are told: browser tests that nothing starts, good rows of a plan beside a bad one, a red scheduled workflow, a small change of a model call that no eval lists, an old pin in the files for new projects, a missing work branch, a plan with too many results, and containers whose folder is gone.",
+  "scope": "Lines of verify, plan, merge, decide, tidy and branch-rules, and a place for the own lines of a project in the board add-on. The one new stop: a small change of a model call that no eval lists needs a review.",
   "undo": "Revert the commits of this request. No stored format changes.",
   "criteria": [
     {
@@ -56,6 +56,24 @@
         "kind": "test",
         "file": "tests/branch_rules.rs",
         "test": "the_work_base_is_develop_when_the_host_has_it_or_the_named_branch"
+      }
+    },
+    {
+      "id": "many-rows",
+      "text": "A plan with more than 8 rows is told to give away what works alone, and stays in form.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_plan_with_many_rows_is_told_to_give_away_what_works_alone_and_stays_in_form"
+      }
+    },
+    {
+      "id": "lost-stacks",
+      "text": "tidy names a compose project whose folder is gone, with the command that removes it and keeps its data.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tidy/rest.rs",
+        "test": "a_compose_project_whose_folder_is_gone_is_named_and_stays"
       }
     }
   ]
