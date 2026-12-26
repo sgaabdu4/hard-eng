@@ -1,5 +1,5 @@
 use super::{
-    Existing, InstallError, Target, changed_by, failed, hosted_dart, read, refuse_no_folder,
+    Existing, InstallError, Target, changed_by, failed, gitlab, hosted_dart, read, refuse_no_folder,
 };
 use crate::git::{self, GitError, shell_word, shown};
 use crate::jobs::WORKFLOW;
@@ -18,9 +18,16 @@ pub(crate) const LOCK: &str = ".he/hard-eng.lock";
 pub(crate) const PROGRAM: &str = ".he/hard-eng";
 const FETCH: &str = ".he/fetch.sh";
 /// The lock file and what install writes beside it. The settings are left out, because people change them.
-pub(crate) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
+pub(crate) const FILES: [&str; 6] = [
+    LOCK,
+    PROGRAM,
+    FETCH,
+    WORKFLOW,
+    gitlab::PIPELINE,
+    gitlab::SCRIPT,
+];
 /// The ones that install makes. The lock file is chosen by a person, so it is read in a review.
-pub(crate) const MADE: [&str; 3] = [PROGRAM, FETCH, WORKFLOW];
+pub(crate) const MADE: [&str; 5] = [PROGRAM, FETCH, WORKFLOW, gitlab::PIPELINE, gitlab::SCRIPT];
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
 /// Each mark stands where YAML allows it, so the checks of this repository can read the file.
@@ -30,9 +37,8 @@ const APPLE_TEXT: &str = include_str!("../../text/apple.yml");
 const APPLE_ENV: &str = "
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
       HARD_ENG_APPLE: ${{ needs.apple.result }}";
-const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
-        run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
-"#;
+const PACKAGES: &str =
+    r#""$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts"#;
 /// Each job asks, because the jobs share one cache of the tools and the first to end fills it.
 /// A Chrome of the machine comes first: on GitHub's machines AppArmor gives the pinned one no sandbox.
 const BROWSER: &str = "      - name: Install the pinned browser where the machine has none
@@ -67,7 +73,6 @@ const UV: [&str; 3] = [
 ];
 const BUN_ON_PATH: &str = r#"PATH="$(dirname "$(.he/hard-eng tools path bun)"):$PATH""#;
 const HOSTED: &str = "linux-x64";
-const GITLAB: &str = ".gitlab-ci.yml";
 
 /// These commands are about the pin itself, or run in no project.
 const FREE: [&str; 7] = [
@@ -149,9 +154,8 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
         own_file(root, FETCH, FETCH_TEXT, 0o644)?,
         own_file(root, PROGRAM, LAUNCH_TEXT, 0o755)?,
     ];
-    let (more, why) = workflow(root, &builds)?;
+    let (more, open) = hosted(root, &builds)?;
     files.extend(more);
-    let open = why.map(|why| format!("{WORKFLOW} is not written: {why}"));
     // Install itself sets the bit on the disk.
     let is_own = git::repository(root).is_err() || git::reads_modes(root).map_err(failed)?;
     let mode = if is_own {
@@ -192,8 +196,9 @@ pub(crate) fn without_execute_bit(root: &Path) -> Result<Option<String>, GitErro
 
 /// The files that the workflow is written from, so a change of one of them can leave it old.
 pub(crate) fn is_input(path: &str) -> bool {
-    const TOP_ONLY: [&str; 5] = [
+    const TOP_ONLY: [&str; 6] = [
         project::FILE,
+        gitlab::TOP,
         "package.json",
         ".fvmrc",
         ".fvm/fvm_config.json",
@@ -214,25 +219,36 @@ pub(crate) fn is_input(path: &str) -> bool {
 
 /// Whether a project with a lock file holds a workflow that install wrote.
 pub(crate) fn has_workflow(root: &Path) -> bool {
-    root.join(LOCK).is_file()
-        && fs::read_to_string(root.join(WORKFLOW)).is_ok_and(|text| text.starts_with(STAMP))
+    root.join(LOCK).is_file() && (is_written(root) || gitlab::is_written(root))
 }
 
-/// Why install cannot write the SDK steps of the workflow any more.
-pub(crate) fn unwritable(root: &Path) -> Option<String> {
+/// Why the hosted jobs cannot be as install writes them any more, with the file that it is about.
+pub(crate) fn unwritable(root: &Path) -> Option<(&'static str, String)> {
+    let on_gitlab = gitlab::is_written(root);
+    if on_gitlab && let Some(why) = gitlab::gap(root).ok().flatten() {
+        return Some((gitlab::TOP, why));
+    }
     let project = Project::optional(root).ok()?;
     let place = root.canonicalize().ok()?;
-    hosted_dart::steps(&place, project.as_ref()).ok()?.err()
+    let why = hosted_dart::steps(&place, project.as_ref()).ok()?.err()?;
+    Some((
+        if on_gitlab {
+            gitlab::PIPELINE
+        } else {
+            WORKFLOW
+        },
+        why,
+    ))
 }
 
 /// Each file of the pin that is not as install writes it, with the reason.
 pub(crate) fn strange(root: &Path) -> Vec<(String, String)> {
     let text = |name: &str| fs::read_to_string(root.join(name)).ok();
-    let is_edited = || {
-        text(WORKFLOW).is_some_and(|text| {
-            let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
-            first.starts_with(STAMP) && first.trim_end() != stamp(rest)
-        })
+    let edited = || {
+        let edited = |name: &&str| {
+            text(name).is_some_and(|text| text.starts_with(STAMP) && is_changed(&text))
+        };
+        [WORKFLOW, gitlab::PIPELINE].into_iter().find(edited)
     };
     let one = |name: &str, why: &str| (name.to_owned(), why.to_owned());
     match plan(root) {
@@ -249,8 +265,31 @@ pub(crate) fn strange(root: &Path) -> Vec<(String, String)> {
                     None => one(&file.name, "it is not there"),
                 })
                 .collect();
-            if pin.open.is_some() && is_edited() {
-                found.push(one(WORKFLOW, "it was changed after install wrote it"));
+            // The files of the other host would stay unjudged, and a project could lean on them.
+            let others: &[&str] = if gitlab::is_host(root).unwrap_or_default() {
+                if is_written(root) { &[WORKFLOW] } else { &[] }
+            } else {
+                &[gitlab::PIPELINE, gitlab::SCRIPT]
+            };
+            let is_there = |name: &&&str| fs::symlink_metadata(root.join(name)).is_ok();
+            found.extend(others.iter().filter(is_there).map(|name| {
+                one(name, "it is for another host than the one of the project; take out the files of the host that you do not use")
+            }));
+            // Where install cannot make the script, its text has no other to stand beside.
+            if let Some(why) = &pin.open
+                && fs::symlink_metadata(root.join(gitlab::SCRIPT)).is_ok()
+                && pin.files.iter().all(|file| file.name != gitlab::SCRIPT)
+            {
+                found.push(one(
+                    gitlab::SCRIPT,
+                    &format!("it cannot be compared, because {why}"),
+                ));
+            }
+            if pin.open.is_some()
+                && let Some(name) = edited()
+                && found.iter().all(|(told, _)| told != name)
+            {
+                found.push(one(name, "it was changed after install wrote it"));
             }
             found
         }
@@ -258,14 +297,28 @@ pub(crate) fn strange(root: &Path) -> Vec<(String, String)> {
             let is_left = [PROGRAM, FETCH]
                 .into_iter()
                 .any(|name| text(name).is_some())
-                || text(WORKFLOW).is_some_and(|text| text.starts_with(STAMP));
+                || is_written(root)
+                || gitlab::is_written(root);
             let gone = one(LOCK, "it is not there, and the files that need it are");
             is_left.then_some(gone).into_iter().collect()
         }
         Err(error) => {
-            let named = FILES.into_iter().filter(|name| error.reason.contains(name));
+            let read = FILES.into_iter().chain([gitlab::TOP]);
+            let named = read.filter(|name| error.reason.contains(name));
             let first = named.min_by_key(|name| error.reason.find(name));
-            vec![one(first.unwrap_or(LOCK), &error.to_string())]
+            let first = first.unwrap_or(LOCK);
+            let mut found = vec![one(first, &error.to_string())];
+            // It stays unread until a person repairs it, and each change of the pin until then would pass.
+            if first == gitlab::TOP {
+                let there = FILES.into_iter().filter(|name| text(name).is_some());
+                found.extend(there.map(|name| {
+                    one(
+                        name,
+                        &format!("it cannot be compared, because {}", error.reason),
+                    )
+                }));
+            }
+            found
         }
     }
 }
@@ -355,7 +408,12 @@ fn is_this_program(builds: &Builds) -> Result<(), InstallError> {
 }
 
 /// A file that only install writes, so its text always becomes the text of this version.
-fn own_file(root: &Path, name: &str, text: &str, mode: u32) -> Result<Target, InstallError> {
+pub(super) fn own_file(
+    root: &Path,
+    name: &str,
+    text: &str,
+    mode: u32,
+) -> Result<Target, InstallError> {
     let path = root.join(name);
     let old = read(&path, name)?;
     let is_right =
@@ -370,21 +428,23 @@ fn own_file(root: &Path, name: &str, text: &str, mode: u32) -> Result<Target, In
     })
 }
 
-/// The files of the workflow with the settings that it needs, and why this project gets no workflow.
-fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>), InstallError> {
-    let none = |why: String| Ok((Vec::new(), Some(why)));
+/// The files of the hosted jobs with the settings that they need, and why this project gets none.
+fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>), InstallError> {
+    let on_gitlab = gitlab::is_host(root)?;
+    let main = if on_gitlab {
+        gitlab::PIPELINE
+    } else {
+        WORKFLOW
+    };
+    let left_out = |why: String| Some(format!("{main} is not written: {why}"));
+    let none = |why: String| Ok((Vec::new(), left_out(why)));
     let Ok(place) = root.canonicalize() else {
         return none("the project folder cannot be read".into());
     };
     if git::repository(&place).ok().as_deref() != Some(place.as_path()) {
         return none(
-            "the project folder is not the top of its Git repository, and GitHub reads workflows only there".into(),
+            "the project folder is not the top of its Git repository, and the host reads its jobs only there".into(),
         );
-    }
-    if fs::symlink_metadata(root.join(GITLAB)).is_ok() {
-        return none(format!(
-            "this project runs its checks on GitLab, by {GITLAB}"
-        ));
     }
     if !builds.contains_key(HOSTED) {
         return none(format!(
@@ -392,7 +452,12 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
         ));
     }
     let is_there = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
-    if let Some(name) = ignored(root, &[WORKFLOW, project::FILE])? {
+    let made: &[&str] = if on_gitlab {
+        &[gitlab::PIPELINE, gitlab::SCRIPT, gitlab::TOP, project::FILE]
+    } else {
+        &[WORKFLOW, project::FILE]
+    };
+    if let Some(name) = ignored(root, made)? {
         return none(format!(
             "{}. Next step: {}, then run install again",
             why_ignored(name),
@@ -405,7 +470,9 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     let base = match named {
         Some(base) => base,
         None => {
-            let Some(base) = git::origin_default(root).map_err(failed)? else {
+            let known = git::origin_default(root).map_err(failed)?;
+            let in_job = || on_gitlab.then(crate::origin::default_branch).flatten();
+            let Some(base) = known.or_else(in_job) else {
                 return none(format!(
                     "the base branch is not known. Next step: name it in {}: {{\"schema_version\": 1, \"base_branch\": \"<branch>\"}}. Then run install again",
                     project::FILE
@@ -422,16 +489,20 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     let dart = hosted_dart::steps(&place, own.as_ref())?;
     let (mut steps, mut on_mac) = match dart {
         Ok(steps) => (steps.linux, steps.mac),
-        Err(why) => return Ok((files, Some(why))),
+        Err(why) => return Ok((files, left_out(why))),
     };
-    if is_there("package.json") {
-        steps.push_str(PACKAGES);
-        on_mac.push_str(PACKAGES);
+    let has_packages = is_there("package.json");
+    if has_packages {
+        steps.push(Step::packages());
+        on_mac.push(Step::packages());
     }
     let python = crate::languages::hosted_installs(root);
     if !python.is_empty() {
         let lines = UV.map(str::to_owned).into_iter().chain(python);
-        steps.push_str(&step("Install the Python packages of the project", lines));
+        steps.push(Step::new(
+            "Install the Python packages of the project".to_owned(),
+            lines,
+        ));
     }
     let has_screens = own.as_ref().is_some_and(Project::has_screened_app);
     // One step for each command, so that each starts in the top folder and none hides the failure of another.
@@ -440,19 +511,43 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     });
     for command in commands {
         let lines = [BUN_ON_PATH.to_owned(), command];
-        let prepare = step_with("Prepare the project", &variables, lines.into_iter());
-        steps.push_str(&prepare);
-        on_mac.push_str(&prepare);
+        let prepare = Step {
+            variables: variables.clone(),
+            ..Step::new("Prepare the project".to_owned(), lines.into_iter())
+        };
+        steps.push(prepare.clone());
+        on_mac.push(prepare);
     }
-    let scripts = if is_there("package.json") {
+    if on_gitlab {
+        let branches = pushed_branches(root, &base, gitlab::pushed(root, &base))?;
+        let needs = gitlab::Needs {
+            branches: &branches,
+            steps: &steps,
+            has_packages,
+            has_screens,
+        };
+        let (made, open) = gitlab::files(root, &needs)?;
+        files.extend(made);
+        return Ok((files, open));
+    }
+    let scripts = if has_packages {
         SCRIPTS.replace("@VARIABLES@", &passed_on(&variables))
     } else {
         String::new()
     };
     let listed = git::tree_files(&place, ".").map_err(failed)?;
     let is_apple = crate::apple::has_code(&place, &listed.into_iter().collect());
-    let steps = (steps.as_str(), is_apple.then_some(on_mac.as_str()));
-    let workflow = hosted_text(&pushed_branches(root, &base)?, steps, &scripts, has_screens);
+    let yaml = |steps: &[Step]| steps.iter().map(Step::yaml).collect::<String>();
+    let (steps, on_mac) = (yaml(&steps), is_apple.then(|| yaml(&on_mac)));
+    let old = read(&root.join(WORKFLOW), WORKFLOW)?;
+    let pushed = old.and_then(|old| released(&old.text, &base));
+    let branches = serde_json::Value::from(pushed_branches(root, &base, pushed)?).to_string();
+    let workflow = hosted_text(
+        &branches.replace("\",\"", "\", \""),
+        (&steps, on_mac.as_deref()),
+        &scripts,
+        has_screens,
+    );
     files.push(owned_workflow(root, &workflow)?);
     Ok((files, None))
 }
@@ -485,22 +580,50 @@ pub(super) fn settings_with(
     format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}{more}\n}}\n")
 }
 
-/// One step of the workflow. A line that fails ends it.
-pub(super) fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
-    step_with(name, &[], lines)
+/// One step before the checks. A line that fails ends it.
+#[derive(Clone)]
+pub(super) struct Step {
+    pub(super) name: String,
+    /// The repository variables that it gets in its environment.
+    pub(super) variables: Vec<String>,
+    pub(super) lines: Vec<String>,
+    is_plain: bool,
 }
 
-/// A step that gets these repository variables in its environment.
-fn step_with(name: &str, variables: &[String], lines: impl Iterator<Item = String>) -> String {
-    let lines = lines.map(|line| format!("          {line}\n"));
-    let mut env = passed_on(variables);
-    if !env.is_empty() {
-        env.insert_str(0, "        env:\n");
+impl Step {
+    pub(super) fn new(name: String, lines: impl Iterator<Item = String>) -> Step {
+        Step {
+            name,
+            variables: Vec::new(),
+            lines: lines.collect(),
+            is_plain: false,
+        }
     }
-    format!(
-        "      - name: {name}\n        shell: bash\n{env}        run: |\n{}",
-        lines.collect::<String>()
-    )
+
+    fn packages() -> Step {
+        let name = "Install the project's locked packages without lifecycle scripts".to_owned();
+        Step {
+            is_plain: true,
+            ..Step::new(name, [PACKAGES.to_owned()].into_iter())
+        }
+    }
+
+    fn yaml(&self) -> String {
+        let name = &self.name;
+        if self.is_plain {
+            let line = self.lines.concat();
+            return format!("      - name: {name}\n        run: '{line}'\n");
+        }
+        let lines = self.lines.iter().map(|line| format!("          {line}\n"));
+        let mut env = passed_on(&self.variables);
+        if !env.is_empty() {
+            env.insert_str(0, "        env:\n");
+        }
+        format!(
+            "      - name: {name}\n        shell: bash\n{env}        run: |\n{}",
+            lines.collect::<String>()
+        )
+    }
 }
 
 fn passed_on(variables: &[String]) -> String {
@@ -589,18 +712,20 @@ fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {
     })
 }
 
-/// The branches whose pushes start the workflow: the one that work lands on, and the default branch, which releases go to.
-fn pushed_branches(root: &Path, base: &str) -> Result<String, InstallError> {
+/// The branches whose pushes start the hosted jobs: the one that work lands on, and the default branch, which releases go to.
+/// `kept`: the second one that the older file names. A clone can know no default branch, or an old one.
+fn pushed_branches(
+    root: &Path,
+    base: &str,
+    kept: Option<String>,
+) -> Result<Vec<String>, InstallError> {
     let default = git::origin_default(root).map_err(failed)?;
-    let old = read(&root.join(WORKFLOW), WORKFLOW)?;
-    let kept = || released(&old.as_ref()?.text, base);
     let mut branches = vec![base.to_owned()];
-    branches.extend(default.filter(|branch| branch != base).or_else(kept));
-    let branches = serde_json::Value::from(branches).to_string();
-    Ok(branches.replace("\",\"", "\", \""))
+    branches.extend(default.filter(|branch| branch != base).or(kept));
+    Ok(branches)
 }
 
-/// The second branch of the push trigger that install wrote. A clone can know no default branch, or an old one.
+/// The second branch of the push trigger that install wrote.
 fn released(workflow: &str, base: &str) -> Option<String> {
     let said: serde_json::Value = yaml_serde::from_str(workflow).ok()?;
     match said.pointer("/on/push/branches")?.as_array()?.as_slice() {
@@ -610,12 +735,12 @@ fn released(workflow: &str, base: &str) -> Option<String> {
 }
 
 /// Whether the workflow says another thing than its first line was written for.
-fn is_changed(text: &str) -> bool {
+pub(super) fn is_changed(text: &str) -> bool {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     first.trim_end() != stamp(rest)
 }
 
-const STAMP: &str = "# Written by `hard-eng install`, sha256:";
+pub(super) const STAMP: &str = "# Written by `hard-eng install`, sha256:";
 
 /// Whether install wrote the workflow of this project.
 pub(crate) fn is_written(root: &Path) -> bool {
@@ -623,7 +748,7 @@ pub(crate) fn is_written(root: &Path) -> bool {
 }
 
 /// The first line, with a digest of what the YAML says, so a formatter may change blank lines, quotes, indents and comments.
-fn stamp(body: &str) -> String {
+pub(super) fn stamp(body: &str) -> String {
     let value = yaml_serde::from_str::<serde_json::Value>(body);
     let said = value.map_or_else(|_| body.to_owned(), |value| value.to_string());
     let digest = sha256_hex(said.as_bytes());

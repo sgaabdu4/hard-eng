@@ -922,6 +922,7 @@ fn oracle_prior(commits: &Commits, name: &str, earlier: Earlier) -> Result<Prior
             workflow: WORKFLOW.into(),
             run_id: RUN.to_string(),
             job: name.into(),
+            job_id: None,
             tree: head_tree.clone(),
             inputs_read: true,
             head_holds_base: true,
@@ -1815,7 +1816,11 @@ const RUN_REQUESTS: &str = "the stage step prints how many requests the run list
 
 const VERSIONS: &str = "only `hard-eng versions refresh` asks for the releases and tags of an action or a tool; no stage step does";
 
-const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 24] = [
+const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 25] = [
+    (
+        "jobs.jobs[].id",
+        "a record of GitHub names the run and its attempt; only one of GitLab names the number of its job",
+    ),
     (
         "pulls[].base.sha",
         "the base of a push is the commit before it, so the reader does not use the base that the request names; the host still needs the field to read the reply, as the fact row of a request with no base commit shows",
@@ -2351,7 +2356,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 83);
+    assert_eq!(declared.len(), 84);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))

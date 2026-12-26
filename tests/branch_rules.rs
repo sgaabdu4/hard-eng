@@ -1,5 +1,7 @@
 mod command;
 mod fake_host;
+#[path = "branch_rules/gitlab.rs"]
+mod gitlab;
 mod scratch;
 
 use command::program;

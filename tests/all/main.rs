@@ -120,6 +120,8 @@ mod gate_push;
 mod git;
 #[path = "../git_between.rs"]
 mod git_between;
+#[path = "../gitlab_install.rs"]
+mod gitlab_install;
 #[path = "../graph.rs"]
 mod graph;
 #[path = "../guard.rs"]
@@ -184,8 +186,6 @@ mod pin_arrive;
 mod pin_moves;
 #[path = "../pipeline.rs"]
 mod pipeline;
-#[path = "../pipeline_write.rs"]
-mod pipeline_write;
 #[path = "../plain_http.rs"]
 mod plain_http;
 #[path = "../plan.rs"]
@@ -324,6 +324,8 @@ mod small_change;
 mod stack;
 #[path = "../stage.rs"]
 mod stage;
+#[path = "../stage_gitlab.rs"]
+mod stage_gitlab;
 #[path = "../stage_host.rs"]
 mod stage_host;
 #[path = "../stage_run.rs"]

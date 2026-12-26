@@ -323,6 +323,7 @@ struct Runs {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Job {
+    pub id: Option<u64>,
     pub name: String,
     pub head_sha: String,
     pub run_attempt: Option<u32>,

@@ -4,6 +4,36 @@ use crate::work::tool_command;
 use std::path::Path;
 use std::process::Stdio;
 
+const REACH: [&str; 6] = [
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "GIT_SSL_CAINFO",
+];
+
+/// Brings one name of `origin` into the clone, with the access that the clone itself has.
+pub(crate) fn fetched(root: &Path, name: &str) -> Result<(), String> {
+    let mut command = tool_command(Path::new("git"), root);
+    command
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .args(["fetch", "--quiet", "--no-tags", "origin", name]);
+    // `tool_command` gives no program the way out of this machine.
+    for name in REACH {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let out = booking::output(&mut command, Stdio::null())
+        .map_err(|error| format!("git cannot start: {}", error.kind()))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err("git fetch failed".to_owned())
+    }
+}
+
 /// What Git prints for a question about the clone, with no setting from outside it.
 pub(crate) fn told(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     // It refuses a Git that stands in the project folder, so the name alone is safe below.

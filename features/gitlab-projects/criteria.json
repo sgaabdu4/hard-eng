@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "outcome": "A project on GitLab gets the same checks before a merge as one on GitHub.",
+  "scope": "install writes the pipeline, stage leaves out what the merge request proved, branch-rules reads GitLab. Tried on a GitLab 19.7 of our own. Not for GitLab: delivered, request closes, batch, the jobs on a Mac.",
+  "undo": "Revert the commit. A project then keeps the files that install wrote until it removes them.",
+  "criteria": [
+    {
+      "id": "written",
+      "text": "A project on GitLab gets a pipeline that the judge of the program passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gitlab_install.rs",
+        "test": "a_project_whose_remote_is_a_gitlab_gets_a_pipeline_that_its_judge_passes"
+      }
+    },
+    {
+      "id": "own-pipeline",
+      "text": "An own pipeline stays as it is, and install names the lines that it needs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gitlab_install.rs",
+        "test": "an_own_pipeline_is_kept_and_told_which_lines_it_needs"
+      }
+    },
+    {
+      "id": "changed-file",
+      "text": "A changed file of the pipeline is a finding of check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gitlab_install.rs",
+        "test": "check_stops_a_changed_file_of_the_pipeline_and_a_pipeline_that_drops_it"
+      }
+    },
+    {
+      "id": "records",
+      "text": "The written jobs leave records that decide accepts.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide_gitlab.rs",
+        "test": "the_written_jobs_of_a_change_of_documents_leave_records_that_pass"
+      }
+    },
+    {
+      "id": "after-merge",
+      "text": "After a merge only what the request did not prove runs again.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gitlab_install.rs",
+        "test": "a_job_after_a_merge_runs_only_what_the_request_did_not_prove"
+      }
+    },
+    {
+      "id": "squash",
+      "text": "That holds after a squash too, when the clone lacks the head of the request.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_gitlab.rs",
+        "test": "the_head_of_a_squashed_request_comes_from_the_name_that_gitlab_keeps"
+      }
+    },
+    {
+      "id": "first-push",
+      "text": "The first push of a branch has no commit to compare with, and says so instead of passing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gitlab_install.rs",
+        "test": "the_first_push_of_a_branch_is_told_as_not_judged_and_never_as_passed"
+      }
+    },
+    {
+      "id": "token",
+      "text": "The token of the job reaches GitLab alone.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_gitlab.rs",
+        "test": "the_token_of_the_job_never_reaches_the_host_that_holds_the_archives"
+      }
+    },
+    {
+      "id": "branch-rules",
+      "text": "Each way around a merge request is named with its repair.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/branch_rules/gitlab.rs",
+        "test": "each_way_around_a_merge_request_is_named_with_its_repair"
+      }
+    }
+  ]
+}

@@ -7,7 +7,7 @@ The task ends at the delivery that the person named, not at the merge. Say the e
 3. Repair all must-fix points in one go, each at its cause and in every place. Then test and review again. When the same file fails twice, change the approach. Decline a wrong point: `hard-eng review --base <commit> --decline <point> --reason <text>`.
 4. Push, and open one pull request; `hard-eng request write --base <branch>` drafts its body.
 5. Wait without a loop: a monitor of the host, or one background command that ends when the checks end.
-6. `hard-eng decide --repo <owner>/<name> --pr <number>` says what is still missing. `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>` merges when it allows it.
+6. `hard-eng decide --repo <owner>/<name> --pr <number>` says what is missing. `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>` merges if allowed. On GitLab add `--gitlab <address>`.
 7. Look at the result itself: the page, the job, the store entry with its build number. A green job is not that look.
 8. Close the issue, stop what you started, and remove your branch and worktree: `git fetch origin`, then `hard-eng tidy` from the main checkout. A branch without a worktree is left for you.
 

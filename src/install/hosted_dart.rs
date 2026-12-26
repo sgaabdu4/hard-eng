@@ -1,6 +1,6 @@
 //! The steps that give the hosted machine the Dart or Flutter SDK and the packages of each Dart package.
 
-use super::pin::step;
+use super::pin::Step;
 use super::{InstallError, failed};
 use crate::covered::project_path;
 use crate::dart_jobs::{self, SECTIONS, is_below, read_manifest};
@@ -75,8 +75,8 @@ echo "$place/dart-sdk/bin" >>"$GITHUB_PATH"
 /// The steps for the machine of `check` and `verify`, and those for a Mac.
 #[derive(Default)]
 pub(super) struct Steps {
-    pub(super) linux: String,
-    pub(super) mac: String,
+    pub(super) linux: Vec<Step>,
+    pub(super) mac: Vec<Step>,
 }
 
 /// Nothing for a project with no Dart package, or why the steps cannot be written.
@@ -128,16 +128,16 @@ pub(super) fn steps(
     };
     let install = |text: &str| {
         let lines = text.lines().map(|line| line.replace("@VERSION@", &version));
-        step(&format!("Install {name} {version}"), lines)
+        Step::new(format!("Install {name} {version}"), lines)
     };
-    let get = step(GET, gets.into_iter());
+    let get = Step::new(GET.to_owned(), gets.into_iter());
     // A project with Dart packages alone has no app for a Mac.
     let mac = if has_flutter {
-        install(FLUTTER_MAC) + &get
+        vec![install(FLUTTER_MAC), get.clone()]
     } else {
-        String::new()
+        Vec::new()
     };
-    let linux = install(text) + &get;
+    let linux = vec![install(text), get];
     Ok(Ok(Steps { linux, mac }))
 }
 

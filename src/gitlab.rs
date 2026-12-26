@@ -25,6 +25,8 @@ const MAX_BODY: u64 = 64 * 1024 * 1024;
 /// The address of a GitLab instance. Plain http counts only for this machine.
 pub struct Address {
     api: String,
+    /// The host without its port, because `glab` takes no port.
+    pub(crate) host: String,
     loopback: bool,
 }
 
@@ -46,6 +48,7 @@ pub fn address(given: &str) -> Result<Address, String> {
     }
     Ok(Address {
         api: format!("{}/api/v4", url.as_str().trim_end_matches('/')),
+        host: url.host_str().unwrap_or_default().to_owned(),
         loopback,
     })
 }
@@ -64,6 +67,8 @@ pub fn is_project_path(path: &str) -> bool {
 pub struct Gitlab {
     address: Address,
     token: String,
+    /// The header that takes this kind of token.
+    header: &'static str,
     agent: ureq::Agent,
     project: OnceLock<u64>,
 }
@@ -180,8 +185,22 @@ impl Gitlab {
         Ok(Gitlab {
             address,
             token,
+            header: "PRIVATE-TOKEN",
             agent: config.build().into(),
             project: OnceLock::new(),
+        })
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.address.host
+    }
+
+    /// With the token that a job gets. It reads less than the one of a person.
+    pub(crate) fn of_job(address: Address, token: String) -> Result<Gitlab, CheckError> {
+        let host = Gitlab::new(address, token)?;
+        Ok(Gitlab {
+            header: "JOB-TOKEN",
+            ..host
         })
     }
 
@@ -190,7 +209,7 @@ impl Gitlab {
             |why: String| CheckError(format!("GET {shown}: no whole answer was read ({why})."));
         let mut request = self.agent.get(url);
         if token {
-            request = request.header("PRIVATE-TOKEN", &self.token);
+            request = request.header(self.header, &self.token);
         }
         let mut response = request.call().map_err(|error| failed(error.to_string()))?;
         let headers = response.headers();
@@ -232,11 +251,11 @@ impl Gitlab {
         Ok((parsed(path, &answer.body)?, answer.next))
     }
 
-    fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, CheckError> {
+    pub(crate) fn json<T: DeserializeOwned>(&self, path: &str) -> Result<T, CheckError> {
         self.page(path).map(|(value, _)| value)
     }
 
-    fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, CheckError> {
+    pub(crate) fn all<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, CheckError> {
         let mut all = Vec::new();
         for page in 1..=PAGES {
             let path = format!("{path}?per_page={}&page={page}", host::PAGE);
@@ -283,7 +302,7 @@ impl Gitlab {
         }
     }
 
-    fn redirected(&self, path: &str) -> Result<Option<Vec<u8>>, CheckError> {
+    pub(crate) fn redirected(&self, path: &str) -> Result<Option<Vec<u8>>, CheckError> {
         let first = self.api(path)?;
         let location = match first.status {
             200 => return Ok(Some(first.body)),
@@ -422,6 +441,7 @@ fn job_of(found: PipelineJob) -> Job {
         other => (other, None),
     };
     Job {
+        id: Some(found.id),
         name: found.name,
         head_sha: found.commit.map(|commit| commit.id).unwrap_or_default(),
         run_attempt: None,

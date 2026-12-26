@@ -1,4 +1,5 @@
 mod changed_by;
+pub(crate) mod gitlab;
 mod hooks;
 mod hosted_dart;
 pub(crate) mod old_version;

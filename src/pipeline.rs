@@ -1,5 +1,6 @@
 use crate::git;
 use crate::guard;
+use crate::install::gitlab;
 use crate::jobs;
 use serde::de::{DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, Visitor};
 use std::fmt;
@@ -87,11 +88,16 @@ pub(crate) fn is_forbidden(name: &str) -> bool {
 }
 
 pub(crate) fn command(root: &Path) -> ExitCode {
-    let text = git::is_project_file(root, FILE)
-        .then(|| std::fs::read_to_string(root.join(FILE)).ok())
-        .flatten();
-    let faults = match text {
-        Some(text) => judge(&text, &HOSTS),
+    let text = |name: &str| {
+        let is_there = git::is_project_file(root, name);
+        is_there.then(|| std::fs::read_to_string(root.join(name)).ok())?
+    };
+    let faults = match text(FILE) {
+        Some(own) => {
+            let written = text(gitlab::PIPELINE);
+            let both = written.and_then(|written| with_included(&own, &written));
+            judge(both.as_deref().unwrap_or(&own), &HOSTS)
+        }
         None => vec![unread(format!("{FILE} is no file that can be read"))],
     };
     if faults.is_empty() {
@@ -102,6 +108,33 @@ pub(crate) fn command(root: &Path) -> ExitCode {
         eprintln!("{fault}");
     }
     ExitCode::FAILURE
+}
+
+/// The pipeline of the project with the file of install that it includes, when it includes nothing else.
+/// GitLab puts its keys over those of the included file, and joins only mappings.
+fn with_included(own: &str, written: &str) -> Option<String> {
+    let mut own = parse(own).ok()?;
+    let entries = match own.remove("include")? {
+        Value::Sequence(entries) => entries,
+        entry => vec![entry],
+    };
+    if entries.is_empty() || !entries.iter().all(gitlab::is_ours) {
+        return None;
+    }
+    let mut both = parse(written).ok()?;
+    put_over(&mut both, own);
+    yaml_serde::to_string(&both).ok()
+}
+
+fn put_over(below: &mut Mapping, above: Mapping) {
+    for (key, value) in above {
+        match (below.get_mut(&key), value) {
+            (Some(Value::Mapping(below)), Value::Mapping(above)) => put_over(below, above),
+            (_, value) => {
+                below.insert(key, value);
+            }
+        }
+    }
 }
 
 /// GitLab takes a key with an empty value as one that is not there.

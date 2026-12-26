@@ -775,11 +775,19 @@ struct Runner<'a> {
 }
 
 /// Stands for the fetched program: it installs Bun alone, because no test downloads the other tools.
-const PROGRAM: &str = "#!/bin/sh\nif [ \"$1 $2\" = \"tools install\" ]; then exec \"$REAL\" tools install bun; fi\nexec \"$REAL\" \"$@\"\n";
+/// What `downloaded` left comes in with that install, as from a download.
+const PROGRAM: &str = r#"#!/bin/sh
+if [ "$1 $2" = "tools install" ]; then
+  tools="$HOME/.local/share/hard-eng/tools"
+  if [ -d "$HOME/download" ]; then mkdir -p "$tools" && cp -R "$HOME/download/." "$tools" && rm -rf "$HOME/download"; fi
+  exec "$REAL" tools install bun
+fi
+exec "$REAL" "$@"
+"#;
 
-/// The pipeline that `--write` gives a project that keeps the real fetch script and a lock file.
+/// The jobs that install gives a project with a lock file. The test program stands for each build.
 fn written(repo: &Repo) -> Result<String, Box<dyn Error>> {
-    let sha = hard_eng::tools::sha256_hex(PROGRAM.as_bytes());
+    let sha = program_sha()?;
     let lines: String = ["linux-x64", "darwin-arm64"]
         .map(|name| format!("{name} {sha} {sha} https://example.invalid/hard-eng.gz\n"))
         .concat();
@@ -788,17 +796,26 @@ fn written(repo: &Repo) -> Result<String, Box<dyn Error>> {
         repo.root.join(".he/hard-eng.lock"),
         format!("hard-eng-lock 1\n{lines}"),
     )?;
-    let fetch = Path::new(env!("CARGO_MANIFEST_DIR")).join("release/fetch.sh");
-    fs::copy(fetch, repo.root.join(".he/fetch.sh"))?;
-    let out = hard_eng(&repo.root, &["pipeline", "--write"])?;
+    fs::write(repo.root.join(".gitlab-ci.yml"), "")?;
+    fs::write(
+        repo.root.join("hard-eng.json"),
+        "{\"schema_version\": 1, \"base_branch\": \"main\"}\n",
+    )?;
+    let out = hard_eng(&repo.root, &["install"])?;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    Ok(fs::read_to_string(repo.root.join(".gitlab-ci.yml"))?)
+    Ok(fs::read_to_string(repo.root.join(".he/gitlab-ci.yml"))?)
+}
+
+fn program_sha() -> Result<String, Box<dyn Error>> {
+    let bytes = fs::read(env!("CARGO_BIN_EXE_hard-eng"))?;
+    Ok(hard_eng::tools::sha256_hex(&bytes))
 }
 
 fn job_case(name: &str) -> Result<(Case, String), Box<dyn Error>> {
     let repo = ready(name)?;
     let pipeline_text = written(&repo)?;
-    let case = case_from(repo, &pipeline_text, |repo| {
+    let own = fs::read_to_string(repo.root.join(".gitlab-ci.yml"))?;
+    let case = case_from(repo, &own, |repo| {
         Ok(fs::write(
             repo.root.join("SUPPORT.md"),
             "words, not code\n",
@@ -811,14 +828,17 @@ fn job_case(name: &str) -> Result<(Case, String), Box<dyn Error>> {
 impl Runner<'_> {
     fn new<'a>(case: &'a Case, name: &str) -> Result<Runner<'a>, Box<dyn Error>> {
         let home = case.repo.root.with_file_name(name);
-        fs::create_dir_all(home.join(".hard-eng"))?;
-        let program = home.join(".hard-eng/hard-eng");
+        let folder = home
+            .join(".local/share/hard-eng/programs")
+            .join(program_sha()?);
+        fs::create_dir_all(&folder)?;
+        let program = folder.join("hard-eng");
         fs::write(&program, PROGRAM)?;
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
         Ok(Runner { case, home })
     }
 
-    /// Runs the lines of the job as a GitLab runner does: `after_script` in a shell of its own.
+    /// Runs the lines of the job as a GitLab runner does.
     fn job(&self, pipeline_text: &str, name: &str, id: u64) -> Result<Answer, Box<dyn Error>> {
         let mut top: yaml_serde::Value = yaml_serde::from_str(pipeline_text)?;
         top.apply_merge()?;
@@ -829,7 +849,7 @@ impl Runner<'_> {
             Ok(lines.join("\n"))
         };
         let shell = |script: String| -> Result<Answer, Box<dyn Error>> {
-            let mut command = std::process::Command::new("sh");
+            let mut command = std::process::Command::new("bash");
             command
                 .args(["-e", "-c", &script])
                 .current_dir(&self.case.repo.root)
@@ -841,6 +861,7 @@ impl Runner<'_> {
                 .env("HTTPS_PROXY", "http://127.0.0.1:1")
                 .env("CI", "true")
                 .env("CI_PROJECT_DIR", &self.case.repo.root)
+                .env("CI_PIPELINE_SOURCE", "merge_request_event")
                 .env("CI_MERGE_REQUEST_DIFF_BASE_SHA", &self.case.repo.base)
                 .envs(gitlab_env(&self.case.head, &id.to_string()));
             output(command)
@@ -850,24 +871,46 @@ impl Runner<'_> {
         if records.exists() {
             fs::remove_dir_all(records)?;
         }
-        let script = format!("{}\n{}", lines("before_script")?, lines("script")?);
-        let answer = shell(script)?;
-        let after = shell(lines("after_script")?)?;
-        assert_eq!(after.code, Some(0), "{}{}", after.out, after.err);
+        for key in ["before_script", "after_script"] {
+            assert_eq!(lines(key)?, "");
+        }
+        // The host stores the folder of a job that has one, and gives it to the next job.
+        let (cache, store) = (
+            self.case.repo.root.join(".hard-eng-cache"),
+            store_of(self.case),
+        );
+        if store.exists() {
+            copied(&store, &cache)?;
+        }
+        let answer = shell(lines("script")?)?;
+        if cache.exists() {
+            if store.exists() {
+                fs::remove_dir_all(&store)?;
+            }
+            fs::rename(&cache, &store)?;
+        }
         Ok(answer)
     }
 
-    /// What a download would have left in the data folder of this runner.
+    /// What the first install of this runner finds on the network.
     fn downloaded(&self) -> Tested {
-        let tools = self.home.join(".local/share/hard-eng/tools");
+        let tools = self.home.join("download");
         fs::create_dir_all(&tools)?;
         // No hard links: the job copies its cache over these files, and would write into the shared ones.
-        let mut copy = std::process::Command::new("cp");
-        copy.arg("-R").arg(command::bun_dir()?).arg(&tools);
-        let copied = output(copy)?;
-        assert_eq!(copied.code, Some(0), "{}", copied.err);
-        Ok(())
+        copied(&command::bun_dir()?, &tools)
     }
+}
+
+fn store_of(case: &Case) -> PathBuf {
+    case.repo.root.with_file_name("cache")
+}
+
+fn copied(from: &Path, to: &Path) -> Tested {
+    let mut copy = std::process::Command::new("cp");
+    copy.arg("-R").arg(from).arg(to);
+    let copied = output(copy)?;
+    assert_eq!(copied.code, Some(0), "{}", copied.err);
+    Ok(())
 }
 
 /// The records that the job left in the project, as GitLab packs them.
@@ -910,7 +953,7 @@ fn the_written_jobs_of_a_change_of_documents_leave_records_that_pass() -> Tested
 #[test]
 fn a_second_job_takes_the_tools_from_the_cache_and_no_changed_byte_is_started() -> Tested {
     let (case, pipeline_text) = job_case("gitlab-cache")?;
-    let cache = case.repo.root.join(".hard-eng-cache");
+    let cache = store_of(&case);
     let first = Runner::new(&case, "first")?;
     first.downloaded()?;
     let answer = first.job(&pipeline_text, "check", CHECK_JOB)?;
@@ -938,7 +981,7 @@ fn a_second_job_takes_the_tools_from_the_cache_and_no_changed_byte_is_started() 
     let answer = third.job(&pipeline_text, "check", CHECK_JOB)?;
     assert_ne!(answer.code, Some(0), "{}{}", answer.out, answer.err);
     told_of(&answer, "the download of https://github.com/");
-    for name in ["first", "second", "third"] {
+    for name in ["first", "second", "third", "cache"] {
         fs::remove_dir_all(case.repo.root.with_file_name(name))?;
     }
     Ok(())
