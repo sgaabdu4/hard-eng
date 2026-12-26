@@ -67,7 +67,10 @@ fn live(root: &Path, words: &[&str]) -> Result<(Option<i32>, String), Box<dyn Er
 
 /// Stores a trial for each script that the project has now, so that only the merge is judged.
 fn tried(root: &Path) -> Tested {
-    let backup = scratch::scratch("live-backup")?.join("rows.json");
+    // Beside the project and with its name: the tests run at the same time.
+    let mut name = root.file_name().ok_or("name")?.to_owned();
+    name.push("-rows.json");
+    let backup = root.with_file_name(name);
     std::fs::write(&backup, "[]\n")?;
     let backup = backup.to_str().ok_or("path")?;
     for script in [
