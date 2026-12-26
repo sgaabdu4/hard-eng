@@ -778,3 +778,17 @@ fn a_listed_file_outside_of_a_sparse_checkout_is_measured() -> Tested {
     }
     lab.measure(cases(9, &[]))
 }
+
+#[test]
+fn a_changed_listed_file_that_the_index_hides_is_refused_by_name() -> Tested {
+    for mark in ["skip-worktree", "assume-unchanged"] {
+        let lab = Lab::new(&format!("evals-{mark}"))?;
+        lab.git(&["update-index", &format!("--{mark}"), PROMPT])?;
+        lab.change_prompt()?;
+        let said = lab.eval(&["--feature", "reply"])?;
+        assert_eq!(said.code, Some(1), "{}{}", said.out, said.err);
+        let told = format!("The first is {PROMPT}, marked {mark}. Next step: ");
+        assert!(said.err.contains(&told), "{}", said.err);
+    }
+    Ok(())
+}

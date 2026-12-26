@@ -70,7 +70,7 @@ const WIDE: &str = "export const one  =  1;\nexport const two = 2;\nexport const
 const LEFT: &str = "js-format: 1 file without the standard format on the base commit, and the lines of this change have it: packages/shared/src/count.ts";
 
 /// The case, the file on the base commit, the file of now and if the check passes.
-const FORMATS: [(&str, &str, &str, bool); 9] = [
+const FORMATS: [(&str, &str, &str, bool); 11] = [
     (
         "another line",
         WIDE,
@@ -125,7 +125,47 @@ const FORMATS: [(&str, &str, &str, bool); 9] = [
         "export const one  =  1;\r\nexport const two = 22;\r\nexport const three  =  3;\r\n",
         false,
     ),
+    (
+        "the same line ends as before",
+        "export const one  =  1;\r\nexport const two = 2;\r\n",
+        "export const one  =  1;\r\nexport const two = 22;\r\n",
+        true,
+    ),
+    (
+        "a file that the tool cannot read",
+        WIDE,
+        "export const one  =  1;\nexport const two = ;\nexport const three  =  3;\n",
+        false,
+    ),
 ];
+
+const DEEP: &str = "declare function f(size: number): boolean;\n\nexport function one(): void {\n    f(1);\n    if (f(3)) {\n        f(1);\n        f(3);\n    }\n    f(3);\n}\n";
+
+/// A line with an indent of 2 is right, also when each old line has 4 for each step.
+#[test]
+fn a_new_line_in_a_file_with_another_indent_is_judged_by_its_own_depth() -> Fine {
+    let repo = project("lint-indent", DEEP)?;
+    let last = "    f(3);\n}\n";
+    for (line, passes) in [
+        ("  f(1);\n", true),
+        ("    f(1);\n", false),
+        ("  f(3);\n", true),
+        ("        f(3);\n", false),
+    ] {
+        fs::write(
+            repo.root.join(FILE),
+            DEEP.replace(last, &format!("{line}{last}")),
+        )?;
+        let (passed, said) = check(&repo)?;
+        assert_eq!(passed, passes, "{line}: {said}");
+    }
+    let base = "declare function f(size: number): void;\n\nf(2)  ;\nf(2);\nf(3);\n";
+    let repo = project("lint-equal", base)?;
+    repo.append(FILE, "f(3);\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed, "{said}");
+    Ok(())
+}
 
 #[test]
 fn a_file_with_no_good_format_on_the_base_commit_stops_only_for_the_lines_of_the_change() -> Fine {
@@ -171,6 +211,22 @@ fn the_same_rule_on_an_added_line_stops_and_only_that_line_is_named() -> Fine {
     Ok(())
 }
 
+/// One finding is of the change and two were there: the check names the one and counts the two.
+#[test]
+fn the_findings_of_the_change_are_parted_from_the_old_ones() -> Fine {
+    let two = format!("{OLD}\n{}", OLD.replace("one", "two"));
+    let repo = project("lint-parted", &two)?;
+    repo.append(FILE, "export var size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    let named = said.matches(" eslint(no-var): ").count();
+    assert!(
+        !passed && named == 1 && said.contains("count.ts:10"),
+        "{said}"
+    );
+    assert!(said.contains("js-lint: 2 old findings on lines"), "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_second_copy_of_the_old_line_stops() -> Fine {
     let repo = project("lint-copy", OLD)?;
@@ -209,7 +265,9 @@ fn a_file_that_is_only_renamed_keeps_its_old_findings_and_a_copy_brings_them_aga
     // Beside the renamed file a second one with the same text is of this change.
     fs::write(repo.root.join("packages/shared/src/other.ts"), OLD)?;
     let (passed, said) = check(&repo)?;
-    assert!(!passed && said.contains("other.ts:2"), "{said}");
+    let is_named = |line: &str| line.starts_with("packages/shared/src/other.ts:2 eslint(no-var): ");
+    assert!(!passed && said.lines().any(is_named), "{said}");
+    assert!(said.contains(NOTE), "the renamed one stays old: {said}");
     fs::remove_file(repo.root.join("packages/shared/src/other.ts"))?;
     repo.append(NEW, "export const size = 8;\n")?;
     let (passed, said) = check(&repo)?;
@@ -275,5 +333,29 @@ fn a_hook_finding_that_comes_with_react_is_not_old() -> Fine {
     let is_named = said.contains("count.ts:5 ") && said.contains("rules-of-hooks");
     assert!(!passed && is_named, "{said}");
     assert!(!said.contains("old finding"), "{said}");
+    Ok(())
+}
+
+/// The lint left this finding out on the base commit, where the default was sure. The change also
+/// brings the file into the format, so the base text stands at other places.
+#[test]
+fn a_finding_that_the_base_had_no_right_to_is_no_old_one() -> Fine {
+    const BUTTON: &str = "packages/shared/src/button.tsx";
+    let mut repo = project("lint-sure", OLD)?;
+    let tidy = "export function Save({ type = \"button\" }: { type?: \"button\" | \"submit\" }) {\n  return <button type={type}>Save</button>;\n}\n";
+    fs::write(
+        repo.root.join(BUTTON),
+        format!("\n\n\n{}", tidy.replace("  return", "          return")),
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "button"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let place = "button.tsx:2 react(button-has-type)";
+    fs::write(repo.root.join(BUTTON), tidy)?;
+    let (_, said) = check(&repo)?;
+    assert!(!said.contains(place), "sure: {said}");
+    fs::write(repo.root.join(BUTTON), tidy.replace(" = \"button\"", ""))?;
+    let (passed, said) = check(&repo)?;
+    assert!(!passed && said.contains(place), "{said}");
     Ok(())
 }

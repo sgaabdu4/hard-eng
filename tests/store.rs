@@ -1148,6 +1148,41 @@ fn a_stopped_check_keeps_its_finished_jobs_and_not_the_one_that_was_stopped() ->
     Ok(())
 }
 
+/// The types of four packages take longer together than the limit, and each one alone is far below it.
+#[test]
+fn the_time_limit_of_the_type_job_counts_for_each_package() -> Fine {
+    if isolated::ran_in_child_with(&[("HARD_ENG_TEST_LIMITS", "600,600,8")])? {
+        return Ok(());
+    }
+    let repo = ready("store-types-limit")?;
+    let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+    let dir = scratch("store-types-limit-stub")?;
+    let stub = dir.join("bun");
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\ncase \"$*\" in *\" --listFiles\"*) sleep 3;; esac\nexec {} \"$@\"\n",
+            real.trim()
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let options = hard_eng::check::Options {
+        root: repo.root.clone(),
+        base: "4b825dc642cb6eb9a060e54bf8d69288fbee4904".into(),
+        records: repo.records.clone(),
+        tools: hard_eng::check::Tools {
+            bun: stub.into(),
+            store: None,
+            is_turn_end: false,
+        },
+    };
+    let told = hard_eng::check::run_as(&options, Writer::DeveloperMachine {}, None)?;
+    let said = told.lines.join("\n");
+    assert!(!said.contains("was stopped by"), "{said}");
+    assert_eq!(repo.records(&["js-types"])?.len(), 1, "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_different_tool_binary_is_a_miss() -> Fine {
     if isolated::ran_in_child()? {

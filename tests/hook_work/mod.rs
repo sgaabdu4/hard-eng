@@ -27,9 +27,12 @@ const MOST: [(Event, usize, u64); 7] = [
     (Event::Guard, 0, 10),
     (Event::Start, 8, 10),
     (Event::CleanEnd, 6, 10),
-    (Event::NewFault, 60, 110),
+    (Event::NewFault, 45, 110),
     (Event::SameFault, 17, 12),
 ];
+
+/// How often a new fault hashes the tree depends on which job ends first, so those Git starts have this limit of their own.
+const MOST_HASHES: usize = 7;
 
 /// What a hook says when its time is over.
 const LATE: &str = "did not finish";
@@ -137,9 +140,31 @@ impl Watched {
     }
 }
 
+/// One of the three Git starts that hash the tree.
+fn hashes_tree(line: &str) -> bool {
+    [" add -A -- .", " ls-files -v -z", " write-tree"]
+        .iter()
+        .any(|end| line.ends_with(end))
+}
+
+/// The Git starts of an event that are the same in each run.
+fn steady(event: Event, work: &Work) -> Vec<String> {
+    let is_left_out = |line: &str| event == Event::NewFault && hashes_tree(line);
+    let lines = work.git.iter().filter(|line| !is_left_out(line));
+    lines.cloned().collect()
+}
+
 fn slower(event: Event, work: &Work) -> Option<String> {
     let (_, git, ticks) = MOST.into_iter().find(|(of, ..)| *of == event)?;
-    counted::slower(&format!("{event:?}"), &work.git, work.ticks, (git, ticks))
+    let hashes = work.git.iter().filter(|line| line.ends_with(" write-tree"));
+    let hashes = hashes.count();
+    if event == Event::NewFault && hashes > MOST_HASHES {
+        return Some(format!(
+            "{event:?} hashes the tree {hashes} times, and {MOST_HASHES} is the most"
+        ));
+    }
+    let name = format!("{event:?}");
+    counted::slower(&name, &steady(event, work), work.ticks, (git, ticks))
 }
 
 #[test]
@@ -164,7 +189,9 @@ fn each_hook_event_does_the_work_of_its_limit_and_equal_runs_count_the_same() ->
         };
         let (first, second) = (again(1)?, again(2)?);
         assert_eq!(slower(event, &first), None);
-        assert_eq!(first.git.len(), second.git.len(), "{first:?}\n{second:?}");
+        assert_eq!(slower(event, &second), None);
+        let counts = [&first, &second].map(|work| steady(event, work).len());
+        assert_eq!(counts[0], counts[1], "{first:?}\n{second:?}");
     }
     Ok(())
 }
@@ -228,6 +255,18 @@ fn a_guard_that_ends_at_once_gives_no_count() -> Tested {
     let said = said.unwrap_or_default();
     assert!(said.contains("Refusal did not reach its work"), "{said}");
     Ok(())
+}
+
+#[test]
+fn a_new_fault_that_hashes_the_tree_once_more_is_refused() {
+    let hashes = |times: usize| Work {
+        git: vec!["-c a write-tree".to_owned(); times],
+        ticks: 0,
+        reply: Value::Null,
+    };
+    let said = |times| slower(Event::NewFault, &hashes(times)).unwrap_or_default();
+    assert!(!said(MOST_HASHES).contains("hashes the tree"));
+    assert!(said(MOST_HASHES + 1).contains("hashes the tree 8 times, and 7 is the most"));
 }
 
 #[test]

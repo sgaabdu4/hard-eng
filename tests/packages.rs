@@ -630,9 +630,44 @@ fn a_version_younger_than_the_setting_is_named_and_an_older_one_passes()
     assert_eq!(
         young.to_string(),
         format!(
-            "left-pad@1.3.0: published {PUBLISHED}, 259199 seconds ago; the check asks for 259200"
+            "left-pad@1.3.0: published {PUBLISHED}, 2 days and 23 hours ago; the check asks for 3 days. Next step: wait 1 minute, or take an older version."
         )
     );
+    for (age, required, said) in [
+        (
+            0,
+            3 * DAY,
+            "0 minutes ago; the check asks for 3 days. Next step: wait 3 days,",
+        ),
+        (
+            59 * 60,
+            7 * DAY,
+            "59 minutes ago; the check asks for 7 days. Next step: wait 7 days,",
+        ),
+        (
+            DAY + 1,
+            3 * DAY,
+            " 1 day ago; the check asks for 3 days. Next step: wait 2 days,",
+        ),
+        (
+            3 * DAY - 2 * 3600,
+            3 * DAY,
+            "2 days and 22 hours ago; the check asks for 3 days. Next step: wait 2 hours,",
+        ),
+        (
+            3 * DAY,
+            3 * DAY + 5400,
+            " 3 days ago; the check asks for 3 days and 1 hour. Next step: wait 2 hours,",
+        ),
+    ] {
+        let young =
+            read_release(&report, Some(0), &pad, required, after(age))?.ok_or("not young")?;
+        assert!(young.to_string().contains(said), "{young}");
+    }
+    // A time that is still to come is waited for too.
+    let before = UNIX_EPOCH + Duration::from_secs(PUBLISHED_SECONDS - 10 * DAY);
+    let early = read_release(&report, Some(0), &pad, 3 * DAY, before)?.ok_or("not young")?;
+    assert!(early.to_string().contains("wait 13 days,"), "{early}");
     let offset = info("left-pad", "1.3.0", "2018-04-09T03:10:45+02:00");
     assert_eq!(
         read_release(&offset, Some(0), &pad, 10, after(9))?.map(|young| young.age),

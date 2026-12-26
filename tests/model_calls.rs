@@ -761,6 +761,16 @@ fn a_name_in_a_type_hides_no_value_and_a_plain_name_is_followed() -> Tested {
     );
     let python = "from openai import OpenAI\n\nmodel = \"near\"\n\n\ndef f(model=model):\n    c.responses.create(model=model)\n";
     let own = "from openai import OpenAI\n\nM = \"near\"\n\n\ndef f():\n    model = M\n    c.responses.create(model=model)\n";
+    let make = web(&format!(
+        "function f(done: new (model: string) => X, o: {{ new (model: string): X }}) {{\n  {call}\n}}"
+    ));
+    let all = |names: &str| {
+        format!(
+            "from openai import OpenAI\n\nmodel = \"near\"\n\n\ndef f(xs):\n    names = {names}\n    c.responses.create(model=model)\n"
+        )
+    };
+    let list = all("[model for model in xs]");
+    let table = all("{model: 1 for model in xs}");
     changes(
         "model-type",
         &[
@@ -771,6 +781,9 @@ fn a_name_in_a_type_hides_no_value_and_a_plain_name_is_followed() -> Tested {
             ("src/e.ts", &default, "= A,", "= B,", 6, VALUE),
             ("app/a.py", python, "near", "far", 3, VALUE),
             ("app/b.py", own, "near", "far", 3, VALUE),
+            ("src/f.ts", &make, "near", "far", 2, VALUE),
+            ("app/c.py", &list, "near", "far", 3, VALUE),
+            ("app/d.py", &table, "near", "far", 3, VALUE),
         ],
     )
 }
@@ -793,6 +806,7 @@ fn a_name_of_a_loop_an_error_or_an_inner_function_hides_the_value() -> Tested {
     let read = "import OpenAI from \"openai\";\nexport function f(all: string, more: string) {\n  const input = all as string;\n  c.responses.create({ input });\n}\n";
     let row = python("    for text in all:\n        c.responses.create(input=text)");
     let opened = python("    with open(all) as text:\n        c.responses.create(input=text)");
+    let each_row = python("    return [c.responses.create(input=text) for text in all]");
     changes(
         "model-loops",
         &[
@@ -802,6 +816,7 @@ fn a_name_of_a_loop_an_error_or_an_inner_function_hides_the_value() -> Tested {
             ("src/d.ts", read, "= all", "= more", 0, ""),
             ("app/a.py", &row, "near", "far", 0, ""),
             ("app/b.py", &opened, "near", "far", 0, ""),
+            ("app/c.py", &each_row, "near", "far", 0, ""),
         ],
     )
 }
