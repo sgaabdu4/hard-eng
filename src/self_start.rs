@@ -40,7 +40,7 @@ pub(crate) struct Found {
 #[derive(Default)]
 pub(crate) struct Weighed {
     pub(crate) new: Vec<Found>,
-    pub(crate) old: usize,
+    pub(crate) old: Vec<Found>,
     /// The file and the function.
     unknown: Vec<(String, String)>,
     /// The config, the function and the event.
@@ -324,7 +324,7 @@ impl Before {
             match old {
                 Some(at) => {
                     was.new.swap_remove(at);
-                    now.old += 1;
+                    now.old.push(one);
                 }
                 None => now.new.push(one),
             }
@@ -337,10 +337,18 @@ impl Before {
 
 impl Weighed {
     pub(crate) fn notes(&self) -> Vec<String> {
-        let refused = self.new.iter().map(|one| {
+        let told = |one: &Found| {
             format!(
                 "{}: function `{}` writes with `{}` and runs on `{}`",
                 one.file, one.function, one.method, one.event
+            )
+        };
+        let refused = self.new.iter().map(told);
+        // Such a function can start itself thousands of times, so a count alone says too little.
+        let old = self.old.iter().map(|one| {
+            format!(
+                "{}, so each write starts it again. It does not stop this change",
+                told(one)
             )
         });
         let unknown = self.unknown.iter().map(|(file, function)| {
@@ -357,7 +365,12 @@ impl Weighed {
             .unread
             .iter()
             .map(|(path, why)| format!("{path}: not judged for self-starting functions, {why}"));
-        let mut all: Vec<String> = refused.chain(unknown).chain(forms).chain(unread).collect();
+        let mut all: Vec<String> = refused
+            .chain(old)
+            .chain(unknown)
+            .chain(forms)
+            .chain(unread)
+            .collect();
         let more = all.len().saturating_sub(SHOWN);
         if more > 0 {
             all.drain(SHOWN..);
@@ -371,6 +384,7 @@ impl Weighed {
     pub(crate) fn body(&self) -> Value {
         json!({
             "refused": self.new,
+            "old": self.old,
             "not_known": self.unknown,
             "events_not_understood": self.forms,
             "unread": self.unread,

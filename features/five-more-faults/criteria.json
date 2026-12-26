@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "A constructor with decorators is no tested code, a function that starts itself is named with its place, an approved design is no fault, and old versions and an open merge button are told.",
+  "scope": "The risk score, the rule self-starting-function, the brief of `look`, the lines of a session start and the last lines of `setup`. Nothing new stops a change but the first.",
+  "undo": "Revert the commits of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "loaded",
+      "text": "A parameter that runs when its file is loaded proves no call.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/risk.rs",
+        "test": "a_parameter_that_runs_when_the_file_is_loaded_is_no_tested_line"
+      }
+    },
+    {
+      "id": "old-write",
+      "text": "An old write that starts its own function is named with its place and does not stop the change.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/self_start.rs",
+        "test": "an_old_write_is_named_and_a_new_event_makes_it_new"
+      }
+    },
+    {
+      "id": "approved",
+      "text": "The brief says that an approved picture is decided, and a file that is not there is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed"
+      }
+    },
+    {
+      "id": "button",
+      "text": "Setup in a project with a .github folder names the command that shows what the merge button lets through.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/setup.rs",
+        "test": "setup_changes_nothing_with_open_work_or_on_the_default_branch"
+      }
+    },
+    {
+      "id": "stale-list",
+      "text": "A session start says when nobody asked for newer versions for 30 days.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/program.rs",
+        "test": "a_session_start_names_a_newer_release_that_is_out_for_a_week"
+      }
+    }
+  ]
+}
