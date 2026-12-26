@@ -33,6 +33,9 @@ fn commit(repo: Repo, paths: &[&str], message: &str) -> Result<Repo, Box<dyn Err
 }
 
 fn change(repo: &Repo) -> Fine {
+    if repo.root.join(READER).exists() {
+        repo.append(READER, "\nexport const again = 1;\n")?;
+    }
     repo.append(MONEY, "\nexport const touched = 1;\n")
 }
 
