@@ -1,14 +1,13 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.10
+## New in 0.1.11
 
-- **Flowcharts that stay whole:** the text of a request is refused when GitHub can cut off a line of its flowcharts. The message names the line and how to break it.
-- **Python repairs on GitHub:** `verify` proves there too that a repair has a test that failed before, with the packages of the project. Before, only a run on your own machine could.
-- **No calls to the outside while it looks at screens:** the browser tool, a local Cloudflare worker and `wrangler` no longer look for a newer version, or for the place of your machine, at each start.
-- **Packages of Deno:** a package that a `deno.json` names is no longer counted as unlisted.
-- **Functions that start themselves:** a file with very deep nesting is judged at once. Before, it took 20 seconds.
+- **GitLab:** a merge request that is set to merge by itself is left to a person.
+- **Live values stay apart:** an agent can no longer copy production values into a file that local programs read, such as `.env.local`.
+- **Emptied scripts:** a build or test script that a change leaves with nothing that can fail is named and stops the check.
+- **Browser tests taken out:** a change of `playwright.config` that takes a file with browser tests out of every run is named with the file and stops the check.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.10/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.11/text/pages/update.md).
 
 ## What it does
 
@@ -47,7 +46,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.10-linux-x64.gz` and `hard-eng-0.1.10-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.11-linux-x64.gz` and `hard-eng-0.1.11-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
