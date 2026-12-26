@@ -1,3 +1,4 @@
+use crate::booking;
 use crate::fault_index;
 use crate::git::{self, Between};
 use crate::plain;
@@ -14,7 +15,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Output};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 use toml::value::{Datetime, Offset};
 
@@ -639,9 +640,9 @@ impl Scanner<'_> {
     }
 
     fn run(&self, folder: &Path, list: &Path, of: List, mode: &[&str]) -> Result<Output, String> {
-        self.command(folder, list, of, mode)
-            .output()
-            .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
+        let mut command = self.command(folder, list, of, mode);
+        booking::output(&mut command, Stdio::null())
+            .map_err(|error| cannot_run("the vulnerability scanner", &error))
     }
 
     fn read(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Checked<Advisory>, String> {
@@ -1220,11 +1221,16 @@ pub(crate) fn ask(
             "{id}: {LOCK} takes it from {host}, and the Bun settings here name no registry for it, so its name would go to registry.npmjs.org. Next step: name its registry in .npmrc or bunfig.toml, then run the command again"
         ));
     }
-    let run = tool(bun, root, &work::os(&["info", &id, "--json"]))
-        .output()
-        .map_err(|error| format!("Bun cannot start: {}", error.kind()))?;
+    let mut command = tool(bun, root, &work::os(&["info", &id, "--json"]));
+    let run =
+        booking::output(&mut command, Stdio::null()).map_err(|error| cannot_run("Bun", &error))?;
     let report = String::from_utf8(run.stdout).unwrap_or_default();
     read_published(&report, run.status.code(), package)
+}
+
+pub(crate) fn cannot_run(program: &str, error: &std::io::Error) -> String {
+    let stopped = booking::stopped_by_limit(error);
+    stopped.unwrap_or_else(|| format!("{program} cannot start: {}", error.kind()))
 }
 
 // The versions of the package that only the first lock holds.

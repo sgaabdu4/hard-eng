@@ -436,6 +436,25 @@ fn a_change_of_three_pages_with_one_route_measures_all_three_from_the_commit() -
     Ok(())
 }
 
+/// #1479
+#[test]
+fn a_new_page_does_not_pay_for_an_old_fault_of_a_part_that_it_shares() -> Tested {
+    let project = Project::plain("sa-new")?;
+    let wide = "<footer><div style='width:900px;height:20px;background:#ddd'>foot</div></footer>";
+    let shared = |body: &str| page("", &format!("{body}</main>{wide}<main hidden>"));
+    let base = project.commit(&[("index.html", &shared("home"))])?;
+    project.commit(&[("offer.html", &shared("offer"))])?;
+    let words = form(&base, &["--setting", "MARK", "--width", "390"]);
+    let said = ["added --route /offer.html", "added --route /,"];
+    project.run(&words)?.says(0, &said, &[]);
+    let own = "<div style='width:800px;height:20px;background:#eee'>own</div>";
+    project.commit(&[("offer.html", &shared(own))])?;
+    let told = project.run(&words)?;
+    told.says(1, &["added --route /,"], &["new: /offer.html at 390 px"]);
+    assert!(!told.err.contains("footer"), "{}", told.err);
+    Ok(())
+}
+
 /// #1046 and #1516
 #[test]
 fn a_commit_of_the_same_bytes_takes_no_base_capture_and_another_base_commit_does() -> Tested {

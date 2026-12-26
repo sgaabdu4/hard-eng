@@ -97,11 +97,13 @@ pub struct Owed {
     pub drawn: Option<String>,
     /// Each page of the app at HEAD: a route that one of these fits better covers no other page.
     pub every: BTreeSet<String>,
+    /// Those of them that the base has too.
+    pub old: BTreeSet<String>,
 }
 
 impl Owed {
-    pub fn missing(&self, routes: &BTreeSet<String>) -> Vec<&OwedPage> {
-        let covered: Paths = routes
+    fn covered(&self, routes: &BTreeSet<String>) -> Paths {
+        routes
             .iter()
             .flat_map(|route| {
                 let path = segments(route.split(['?', '#']).next().unwrap_or_default());
@@ -113,7 +115,27 @@ impl Owed {
                 fitting.filter(move |page| Some(rank(page)) == best)
             })
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    /// An old page to measure when each of `routes` is new: only a page of the base can show that a
+    /// fault of a part that the pages share is old. The nearest address has the most parts in common.
+    pub fn beside(&self, routes: &BTreeSet<String>) -> Option<&String> {
+        let first = routes.first()?;
+        if !self.covered(routes).is_disjoint(&self.old) {
+            return None;
+        }
+        let near = |page: &&String| {
+            let same = page.chars().zip(first.chars());
+            let same = same.take_while(|(one, other)| one == other).count();
+            (same, std::cmp::Reverse(page.len()))
+        };
+        let plain = self.old.iter().filter(|page| !page.contains('['));
+        plain.max_by_key(near)
+    }
+
+    pub fn missing(&self, routes: &BTreeSet<String>) -> Vec<&OwedPage> {
+        let covered = self.covered(routes);
         self.pages
             .iter()
             .filter(|page| !covered.contains(&page.route))
@@ -1394,6 +1416,10 @@ pub(crate) fn owed_since(
         return Ok(owed);
     }
     owed.every = head.entries.keys().cloned().collect();
+    let old_files: Paths = git::files_at(&root, &from, ".")?.into_iter().collect();
+    let mut before = pages(framework, app, &old_files);
+    let is_old = |route: &&String| before.entries.contains_key(*route);
+    owed.old = owed.every.iter().filter(is_old).cloned().collect();
 
     let manifest = join(app, "package.json");
     let new = json(git::read_project_file(&root, &manifest));
@@ -1455,8 +1481,6 @@ pub(crate) fn owed_since(
             }
         };
         let old = held.path().to_owned();
-        let old_files: Paths = git::files_at(&root, &from, ".")?.into_iter().collect();
-        let mut before = pages(framework, app, &old_files);
         before.wide.extend(started_before(&old_files).files);
         states.push((old, old_files, before));
     }

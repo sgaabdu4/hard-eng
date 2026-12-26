@@ -688,7 +688,7 @@ pub(super) fn write_format(
 ) -> Result<Result<String, String>, CheckError> {
     let ruff = |folder: &Path, args: Vec<OsString>| {
         let mut command = work::tool_command(program, folder);
-        command.args(args).output().map_err(io)
+        crate::booking::output(command.args(args), std::process::Stdio::null()).map_err(io)
     };
     let read = |file: &String| git::read_project_file(run.root, file);
     let texts: Vec<_> = files.iter().map(read).collect();

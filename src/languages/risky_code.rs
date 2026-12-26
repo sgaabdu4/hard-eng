@@ -110,10 +110,9 @@ const DROPPED: &str = "Duplicated rule id";
 const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
 const DART_TEST_FOLDERS: [&str; 2] = ["integration_test", "test_driver"];
 const LONGEST: usize = 300;
-/// For one rule and one file, in seconds.
-const TIME_LIMIT: &str = "--timeout=120";
-/// Judged function by function, 600 kB take 6 seconds, so only an endless expression needs more.
-const LONG_LIMIT: &str = "--timeout=40";
+/// For one rule and one file, in seconds. The scanner counts the time of the clock, and 600 kB take
+/// 6 seconds, so only an endless expression needs more, also on a machine with much other work.
+const TIME_LIMIT: u32 = 600;
 /// The time of a rule that follows a value from one function into another one grows with the square of the functions.
 const LONG: usize = 100_000;
 const FOLLOWS: &str = "taint_intrafile: true";
@@ -272,7 +271,7 @@ impl Fault {
             && let (Some(path), Some(rule)) = (&self.path, &self.rule_id)
         {
             return format!(
-                "the rule {rule} did not end in time for {path}, so this file is not judged. Next step: run the same command again when the machine has less to do"
+                "the rule {rule} did not end in {TIME_LIMIT} s for {path}, so this file is not judged. Next step: look in this file for a long expression that the rule reads without an end, and split it"
             );
         }
         let message = self.message.split_whitespace().collect::<Vec<_>>();
@@ -590,7 +589,7 @@ fn scan(
             "--scan-unknown-extensions",
         ])
         .args(["--no-exclude-minified-files", "--max-target-bytes=0"])
-        .arg(if is_long { LONG_LIMIT } else { TIME_LIMIT })
+        .arg(format!("--timeout={TIME_LIMIT}"))
         .arg("--timeout-threshold=1")
         .arg(format!("--jobs={}", tools.lease.workers));
     for name in group.rules {
