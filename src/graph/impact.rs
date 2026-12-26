@@ -479,6 +479,16 @@ pub(crate) struct Edges {
 
 impl Edges {
     fn read(resolver: &Resolver<'_>, root: &Path, languages: &BTreeSet<Language>) -> Self {
+        Self::read_when(resolver, root, languages, |_| true)
+    }
+
+    /// The imports of only the files whose text `is_asked` accepts.
+    fn read_when(
+        resolver: &Resolver<'_>,
+        root: &Path,
+        languages: &BTreeSet<Language>,
+        is_asked: impl Fn(&str) -> bool + Sync,
+    ) -> Self {
         let files = resolver.files;
         let known: Vec<_> = files
             .iter()
@@ -486,9 +496,12 @@ impl Edges {
             .filter(|(_, kind)| languages.contains(kind))
             .collect();
         let read = |(file, kind): &(&String, Language)| {
-            git::read_project_file(root, file)
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .and_then(|source| resolver.imports(file, &source, *kind))
+            let source = String::from_utf8(git::read_project_file(root, file)?).ok()?;
+            if is_asked(&source) {
+                resolver.imports(file, &source, *kind)
+            } else {
+                Some(Paths::new())
+            }
         };
         let mut edges = Self::default();
         let workers = std::thread::available_parallelism().map_or(1, usize::from);
@@ -513,6 +526,40 @@ impl Edges {
         }
         edges
     }
+}
+
+/// The imports of `targets` alone. An import names its file as `/stem`, or by the folder of an index file, or by a package, so a script whose text holds none of these has no such import.
+pub(crate) fn script_imports_of(
+    root: &Path,
+    files: &Paths,
+    targets: &BTreeSet<&str>,
+) -> BTreeSet<(String, String)> {
+    let resolver = Resolver::new(root, files);
+    let stem = |file: &str| {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
+        format!("/{stem}")
+    };
+    let mut stems: BTreeSet<String> = targets.iter().map(|file| stem(file)).collect();
+    let is_any = stems.remove("/index");
+    let is_target = |(_, path): &(&String, &String)| targets.contains(path.as_str());
+    let packages = resolver.workspace.iter().filter(is_target);
+    let packages: Vec<&String> = packages.map(|(name, _)| name).collect();
+    let is_named = |source: &str, stem: &String| {
+        source.match_indices(stem.as_str()).any(|(at, _)| {
+            let rest = source.get(at + stem.len()..).unwrap_or_default();
+            rest.starts_with(['\'', '"', '`', '.', '/'])
+        })
+    };
+    let is_asked = |source: &str| {
+        is_any
+            || stems.iter().any(|stem| is_named(source, stem))
+            || packages.iter().any(|name| source.contains(*name))
+    };
+    let scripts = BTreeSet::from([Language::Script]);
+    let mut found = Edges::read_when(&resolver, root, &scripts, is_asked).imports;
+    found.retain(|(_, to)| targets.contains(to.as_str()));
+    found
 }
 
 pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
@@ -726,6 +773,54 @@ mod tests {
             }
         }
         assert_eq!(read("const a = & 1;\nimport(\"./e\");"), ["not read"]);
+    }
+
+    #[test]
+    fn the_imports_of_a_few_files_are_the_ones_that_all_files_show() -> Result<(), CheckError> {
+        let folder = work::TempFolder::create("hard-eng-imports-of")?;
+        let texts = [
+            (
+                "package.json",
+                r#"{"name":"top","workspaces":["shared"],"dependencies":{"@x/shared":"*"}}"#,
+            ),
+            (
+                "shared/package.json",
+                r#"{"name":"@x/shared","exports":{".":"./src/entry.ts"}}"#,
+            ),
+            ("shared/src/entry.ts", "export const entry = 1;"),
+            ("src/plain.tsx", "export const plain = 1;"),
+            ("src/deep/index.ts", "export const deep = 1;"),
+            ("src/by_name.ts", "import { plain } from './plain';"),
+            (
+                "src/by_other_ending.ts",
+                "const plain = require('./plain.js');",
+            ),
+            ("src/by_way_round.ts", "import '../src//./plain/';"),
+            ("src/by_folder.ts", "export * from './deep';"),
+            ("src/deep/by_dot.ts", "import { deep } from '.';"),
+            ("src/by_package.ts", "import { entry } from '@x/shared';"),
+            ("src/again.ts", "export { plain as other } from './plain';"),
+            ("src/by_second_name.ts", "import { other } from './again';"),
+            ("src/by_parts.ts", "await import('./pl' + 'ain');"),
+            ("src/by_alias.ts", "import { plain } from '#plain';"),
+            ("src/none.ts", "// plain\nexport const none = './plain';"),
+        ];
+        for (file, text) in texts {
+            let place = folder.path().join(file);
+            std::fs::create_dir_all(place.parent().unwrap_or(folder.path())).map_err(work::io)?;
+            std::fs::write(place, text).map_err(work::io)?;
+        }
+        let files: Paths = texts.iter().map(|(file, _)| (*file).to_owned()).collect();
+        let all = script_edges(folder.path(), &files).imports;
+        let mut counts = Vec::new();
+        for target in ["src/plain.tsx", "src/deep/index.ts", "shared/src/entry.ts"] {
+            let wanted: BTreeSet<_> = all.iter().filter(|(_, to)| to == target).cloned().collect();
+            let found = script_imports_of(folder.path(), &files, &BTreeSet::from([target]));
+            assert_eq!(found, wanted, "{target}");
+            counts.push(found.len());
+        }
+        assert_eq!(counts, [4, 2, 1]);
+        Ok(())
     }
 
     #[test]

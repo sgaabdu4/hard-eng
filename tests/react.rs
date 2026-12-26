@@ -1,6 +1,8 @@
 //! The job `react` through the real `check`, with the pinned React Doctor.
 
 mod command;
+#[cfg(target_os = "linux")]
+mod counted;
 mod dart_project;
 mod dart_sdk;
 mod scratch;
@@ -494,5 +496,55 @@ fn the_start_of_react_doctor_is_held_by_the_lock() -> Fine {
             assert!(Path::new(&part.into).starts_with("node_modules"));
         }
     }
+    Ok(())
+}
+
+/// The scripts and tests that the change does not touch: the program must not parse them all.
+#[cfg(target_os = "linux")]
+fn grow(project: &mut Project) -> Fine {
+    for number in 0..500 {
+        let line = |at: usize| {
+            format!(
+                "export const v{number}x{at} = (a: number) => [a, {{ b: a * {number} }}, [{at}, a - {at}]];\n"
+            )
+        };
+        let body: String = (0..120).map(line).collect();
+        let (file, start) = if number % 2 == 0 {
+            (format!("src/part{number}.ts"), "")
+        } else {
+            let start = "import { expect, test } from \"bun:test\";\n";
+            (format!("src/part{number}.test.ts"), start)
+        };
+        project.edit(&[(&file, &format!("{start}{body}"))])?;
+    }
+    project.edit(&[("src/a.tsx", GOOD)])?;
+    project.commit()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_own_work_of_a_check_follows_the_change_and_not_the_size_of_the_project() -> Fine {
+    use counted::{BUSY, Cost, Counted, slower};
+    let mut project = project("react-own-work", &[MANIFEST, ("src/a.tsx", GOOD)], &[])?;
+    let watch = Counted::new(project.root.with_file_name("watch"))?;
+    let check = |project: &Project, turn: u8, first: &str| -> Result<Cost, Box<dyn Error>> {
+        project.edit(&[("src/a.tsx", &format!("{KEYED}// {turn}\n"))])?;
+        let mut command = watch.after(&project.program()?, &format!("exec 2>&1\n{first}"))?;
+        command.args(["check", "--base", &project.base]);
+        command.current_dir(&project.root);
+        let cost = watch.run(command, "")?;
+        let named = places(&cost.out);
+        assert_eq!(named, [format!("src/a.tsx:4 {KEY}")], "{}", cost.out);
+        Ok(cost)
+    };
+    check(&project, 0, "")?;
+    let small = check(&project, 1, "")?;
+    let most = (small.git.len(), small.ticks + 100);
+    grow(&mut project)?;
+    let say = |cost: &Cost| slower("a check", &cost.git, cost.ticks, most);
+    let large = check(&project, 2, "")?;
+    assert_eq!((say(&large), large.code), (None, small.code));
+    let said = say(&check(&project, 3, &BUSY.repeat(9))?).unwrap_or_default();
+    assert!(said.contains("processor time"), "{said}");
     Ok(())
 }
