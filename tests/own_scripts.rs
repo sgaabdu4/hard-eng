@@ -201,7 +201,21 @@ fn a_browser_test_under_another_name_is_named_as_not_run() -> Tested {
     let (_, told, _) = scripts(&repo)?;
     assert!(!told.contains("not run"), "{told}");
 
-    for starts in ["echo e2e", "true || vitest run e2e"] {
+    write(
+        json!({
+            "e2e": "playwright test",
+            "test:ui": "true || concurrently 'bun run e2e' 'bun run dev'",
+        }),
+        &mut text,
+    )?;
+    let (_, told, _) = scripts(&repo)?;
+    assert!(!told.contains("not run"), "{told}");
+
+    for starts in [
+        "echo e2e",
+        "true || vitest run e2e",
+        "true || bunx vitest run e2e",
+    ] {
         write(
             json!({"e2e": "playwright test", "test:ui": starts}),
             &mut text,

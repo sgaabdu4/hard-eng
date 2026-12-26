@@ -366,7 +366,7 @@ fn a_target_that_the_code_does_not_tell_is_named_and_stops_nothing() -> Fine {
 
 fn unsure(file: &str, function: &str, method: &str) -> String {
     format!(
-        "own-rules: {file}: not judged whether function `{function}` starts itself with `{method}`, because the code does not show which table it writes. Name the table in `functions` of hard-eng.json"
+        "own-rules: {file}: not judged whether function `{function}` starts itself with `{method}`, because neither the code nor `functions` of hard-eng.json shows the one table that it writes"
     )
 }
 
@@ -531,6 +531,78 @@ def main(t):
 }
 
 #[test]
+fn an_import_counts_where_it_stands_and_only_for_the_file_that_it_names() -> Fine {
+    let python = "from config import TABLE_ID
+from shared.audit.config import TABLE_ID as AUDIT_ID
+
+
+def audit(t):
+    from log import TABLE
+    t.update_row('main', TABLE, 'a', {})
+    t.update_row('main', AUDIT_ID, 'a', {})
+    t.update_row('main', TABLE_ID, row_id='a', data={})
+
+
+def read(t):
+    from posts import TABLE
+    t.update_row('main', TABLE, 'a', {})
+";
+    let main = "import { TABLE_ID as AUDIT_ID } from '@acme/audit/config';
+import { TABLE_ID as OWN } from '@/config';
+export const audit = (t) => {
+  const { TABLE } = require('./log');
+  t.updateRow('main', TABLE, 'a', {});
+  t.updateRow('main', AUDIT_ID, 'a', {});
+  t.updateRow('main', OWN, 'a', {});
+};
+export const read = (t) => {
+  const { TABLE } = require('./posts');
+  return t.listRows('main', TABLE);
+};
+";
+    let repo = feed(
+        "self-import-scope",
+        &[
+            ("config.py", "TABLE_ID = 'posts'\n"),
+            ("log.py", "TABLE = 'log'\n"),
+            ("posts.py", "TABLE = 'posts'\n"),
+            ("main.py", python),
+            ("config.js", "export const TABLE_ID = 'posts';\n"),
+            ("log.js", "export const TABLE = 'log';\n"),
+            ("posts.js", "export const TABLE = 'posts';\n"),
+            ("main.js", main),
+        ],
+    )?;
+    let own = ["main.js:7", "main.py:14", "main.py:9"];
+    let wanted: Vec<String> = own
+        .iter()
+        .map(|place| found(&format!("functions/a/{place}")))
+        .collect();
+    let (lines, notes, _) = said(&repo)?;
+    assert_eq!(lines, wanted, "{notes:?}");
+    Ok(())
+}
+
+#[test]
+fn an_old_write_of_a_function_that_only_the_project_file_names_stays_old_when_it_moves() -> Fine {
+    let mut repo = project("self-moved-named")?;
+    let settings = |folder: &str| {
+        format!(
+            "{{\"schema_version\": 1, \"base_branch\": \"main\", \"environments\": [\"local\", \"staging\", \"production\"], \"functions\": [{{\"folder\": \"{folder}\", \"events\": [\"{ON_ROWS}\"]}}], \"deploy_units\": []}}\n"
+        )
+    };
+    put(&repo, "hard-eng.json", &settings("functions/a"))?;
+    let code = "export default (t) => t.updateRow('main', 'posts', 'a');\n";
+    put(&repo, "functions/a/main.js", code)?;
+    commit(&mut repo)?;
+    git(&repo.root, &["mv", "functions/a", "functions/sync"])?;
+    put(&repo, "hard-eng.json", &settings("functions/sync"))?;
+    let name = "functions/sync";
+    let note = old("functions/sync/main.js", name, "updateRow", ON_ROWS);
+    assert_said(&repo, &[], &[OLD.to_owned(), note])
+}
+
+#[test]
 fn an_old_write_stays_old_when_its_folder_moves_or_the_project_file_repeats_its_event() -> Fine {
     let mut repo = project("self-moved")?;
     put(&repo, CONFIG, &config(&[("a", &[ON_ROWS])]))?;
@@ -622,10 +694,15 @@ fn a_project_names_the_tables_that_its_code_gets_from_outside() -> Fine {
         &settings("\"databases.main.tables.log\""),
     )?;
     assert_said(&repo, &[], &[])?;
-    let both = "\"databases.main.tables.log\", \"tablesdb.main.tables.posts\"";
-    put(&repo, "hard-eng.json", &settings(both))?;
+    let posts = "\"tablesdb.main.tables.posts\"";
+    put(&repo, "hard-eng.json", &settings(posts))?;
     let note = writes("functions/a/main.js", "a", "updateRow", ON_ROWS);
     assert_said(&repo, &[place], &[note])?;
+    // With two tables it is not known which call writes which one.
+    let both = format!("\"databases.main.tables.log\", {posts}");
+    put(&repo, "hard-eng.json", &settings(&both))?;
+    let hidden = unsure("functions/a/main.js", "a", "updateRow");
+    assert_said(&repo, &[], &[hidden])?;
 
     // The named table can also start another function that leads back to this one.
     let on_log = "tablesdb.main.tables.log.rows.*.update";

@@ -13,7 +13,7 @@ const FAKE: &str = "packages/shared/test/fake.ts";
 const SPEC: &str = "packages/shared/e2e/save.spec.ts";
 const HELPER: &str = "export function rowOf(name: string) {\n  return { name };\n}\n\nexport function pageAnswer(name: string) {\n  return `${name} is saved`;\n}\n";
 const BROWSER_TEST: &str = "import { expect, test } from \"@playwright/test\";\nimport { pageAnswer } from \"../test/fake\";\n\ntest(\"saved\", async ({ page }) => {\n  await expect(page.getByText(pageAnswer(\"Ann\"))).toBeVisible();\n});\n";
-const FREED: &str = "not judged by tests: browser tests use these helpers, and no job starts them, 1 changed file, first packages/shared/";
+const FREED: &str = "not judged by tests: browser tests use these helpers, and no report shows them, 1 changed file, first packages/shared/";
 
 /// One helper for a unit test and a browser test. The files of `more` stand at the base too.
 fn project(name: &str, more: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
