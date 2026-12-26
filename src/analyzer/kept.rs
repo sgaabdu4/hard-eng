@@ -6,9 +6,11 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const FOLDER: &str = "analyzer";
+pub(crate) const FOLDER: &str = "analyzer";
 /// Written at each use.
 const USED: &str = "used";
+/// One mark for each set of packages.
+const KNOWS: &str = "knows-";
 const OLD: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub(super) struct Folder {
@@ -52,7 +54,7 @@ impl Folder {
         let packages = names
             .iter()
             .find_map(|name| fs::read(root.join(name)).ok())?;
-        Some(self.path.join(format!("knows-{}", sha256_hex(&packages))))
+        Some(self.path.join(format!("{KNOWS}{}", sha256_hex(&packages))))
     }
 
     /// None while another run fills it.
@@ -65,6 +67,21 @@ impl Folder {
     pub(super) fn remove(self) {
         let _ = fs::remove_dir_all(self.path);
     }
+}
+
+/// Takes the marks of what an SDK's folder knows, so `fill` looks again.
+pub(crate) fn forget(sdk: &Path) -> std::io::Result<()> {
+    for entry in fs::read_dir(sdk)? {
+        let entry = entry?;
+        if entry
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(KNOWS.as_bytes())
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 /// The folders of other SDKs that no run used for a month.

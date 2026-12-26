@@ -1,4 +1,5 @@
 //! Old files in the data folder: stored results, unused tool versions and what a cut-off write left.
+use crate::analyzer::kept;
 use crate::store::{self, Store};
 use crate::{booking, git, origin, tools, work};
 use std::fs::{self, File, Metadata};
@@ -14,6 +15,8 @@ const TOOL_KEPT: Duration = DAY.saturating_mul(30);
 /// A use is marked once a day, so a result that a run uses now was marked less than this ago.
 const IN_USE: Duration = DAY.saturating_mul(2);
 const STORE_SIZE: u64 = 5_000_000_000;
+/// What Dart's own editor server keeps. `dart analyze` by itself removes nothing.
+const ANALYZER_SIZE: u64 = 1_000_000_000;
 const TOLD_ABOVE: u64 = 100_000_000;
 const LOCK: &str = "clean.lock";
 /// The folders of the data folder in which the program writes a file under another name first.
@@ -31,8 +34,9 @@ const WRITTEN: [&[&str]; 8] = [
 type Kind = fn(&mut Sweep) -> io::Result<()>;
 
 /// Each kind with the name of the stamp of its last cleaning.
-const KINDS: [(&str, Kind); 3] = [
+const KINDS: [(&str, Kind); 4] = [
     ("cleaned-results", results),
+    ("cleaned-analyzer", analyzer),
     ("cleaned-tools", tool_versions),
     ("cleaned-leftovers", leftovers),
 ];
@@ -260,6 +264,54 @@ fn results(sweep: &mut Sweep) -> io::Result<()> {
         total -= size;
     }
     done
+}
+
+/// The longest unused files of the Dart analyzer and its compiled plugins, while they are too large.
+fn analyzer(sweep: &mut Sweep) -> io::Result<()> {
+    let mut kept = Vec::new();
+    let mut sdks = sweep.below(&[kept::FOLDER])?;
+    sdks.retain(|sdk| sdk.found.is_dir());
+    for sdk in &sdks {
+        for part in sweep.entries(&sdk.path.join(".analysis-driver"))? {
+            let files = sweep.entries(&part.path)?.into_iter();
+            let files = files.filter(|file| file.found.is_file());
+            kept.extend(files.map(|file| (last_use(&file.found), file.found.len(), file)));
+        }
+        for plugin in sweep.entries(&sdk.path.join(".plugin_manager"))? {
+            let program = fs::symlink_metadata(plugin.path.join("bin/plugin.aot"));
+            let used = last_use(program.as_ref().unwrap_or(&plugin.found));
+            kept.push((used, size(&plugin.path), plugin));
+        }
+    }
+    let mut total: u64 = kept.iter().map(|(_, size, _)| size).sum();
+    if total <= ANALYZER_SIZE {
+        return Ok(());
+    }
+    // The next session start then fills in beside the session what is missing.
+    for sdk in &sdks {
+        kept::forget(&sdk.path)?;
+    }
+    kept.sort_by_key(|one| one.0);
+    let mut done = Ok(());
+    for (_, size, entry) in kept {
+        if total <= ANALYZER_SIZE {
+            break;
+        }
+        done = done.and(if entry.found.is_dir() {
+            sweep.remove_whole(&entry.path, "incoming")
+        } else {
+            fs::remove_file(&entry.path).map(|()| sweep.removed += size)
+        });
+        total -= size;
+    }
+    done
+}
+
+/// Some disks note no read, so a write counts too.
+fn last_use(found: &Metadata) -> SystemTime {
+    let times = [found.accessed(), found.modified()];
+    let latest = times.into_iter().flatten().max();
+    latest.unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// Tool versions that no program used for 30 days. The pin of this program stays.

@@ -3,7 +3,7 @@ mod command;
 mod scratch;
 
 use std::error::Error;
-use std::fs::{self, File};
+use std::fs::{self, File, FileTimes};
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
@@ -97,7 +97,7 @@ impl World {
 
     /// Makes each kind due again.
     fn forget_last(&self) -> Tested {
-        for kind in ["results", "tools", "leftovers"] {
+        for kind in ["results", "analyzer", "tools", "leftovers"] {
             match fs::remove_file(self.data.join(format!("cleaned-{kind}"))) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(error.into());
@@ -181,6 +181,57 @@ fn a_store_above_5_gb_loses_the_longest_unused_first_and_never_one_in_use() -> T
     let ran = world.check()?;
     assert_eq!(gone(&used.each_ref()), Vec::<PathBuf>::new());
     assert!(!ran.said.contains("removed"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn an_analyzer_folder_above_1_gb_loses_the_longest_unused_first() -> Tested {
+    const MB: u64 = 1000 * 1000;
+    let world = World::new("analyzer-full")?;
+    let sdk = |name: char| format!("analyzer/{}", name.to_string().repeat(64));
+    let put = |at: String, written: u64, read: u64, size: u64| {
+        let file = world.file(&at, 0)?;
+        let opened = File::options().write(true).open(&file)?;
+        opened.set_len(size)?;
+        let ago = |days| SystemTime::now() - Duration::from_secs(days * DAY);
+        let times = FileTimes::new().set_modified(ago(written));
+        opened.set_times(times.set_accessed(ago(read)))?;
+        Ok::<_, Box<dyn Error>>(file)
+    };
+    let entry = |name: char, part: &str| format!("{}/.analysis-driver/{part}", sdk(name));
+    let read_again = put(entry('a', "0f/old"), 90, 1, 300 * MB)?;
+    let written_again = put(entry('b', "0f/young"), 1, 90, 300 * MB)?;
+    let plugin = format!("{}/.plugin_manager/one", sdk('a'));
+    let program = put(format!("{plugin}/bin/plugin.aot"), 9, 9, 200 * MB)?;
+    let settings = world.file(&format!("{plugin}/pubspec.yaml"), 0)?;
+    let mark = world.file(&format!("{}/knows-packages", sdk('a')), DAY)?;
+    let used = world.file(&format!("{}/used", sdk('a')), DAY)?;
+    let outside = world.top.join("outside");
+    fs::create_dir_all(&outside)?;
+    fs::write(outside.join("knows-more"), "not ours")?;
+    symlink(&outside, world.data.join("analyzer/link"))?;
+    world.check()?;
+    let all = [
+        &read_again,
+        &written_again,
+        &program,
+        &settings,
+        &mark,
+        &used,
+    ];
+    assert_eq!(gone(&all), Vec::<PathBuf>::new(), "below the limit");
+
+    let older = put(entry('b', "0f/older"), 8, 8, 200 * MB)?;
+    let longest = put(entry('a', "1e/longest"), 20, 20, 50 * MB)?;
+    world.forget_last()?;
+    let ran = world.check()?;
+    assert_eq!(gone(&[&longest, &older]), [longest], "{}", ran.said);
+    assert_eq!(
+        gone(&all),
+        [program, settings, mark],
+        "a plugin goes whole, and the next session start fills in again"
+    );
+    assert!(outside.join("knows-more").exists());
     Ok(())
 }
 
