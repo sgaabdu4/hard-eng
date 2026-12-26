@@ -1307,6 +1307,7 @@ fn the_flutter_step_takes_only_a_listed_archive_with_its_checksum() -> Tested {
         fs::write(&list, entry.to_string())?;
         let name = format!("temp-{version}-{}", sum.get(..4).unwrap_or(sum));
         let temp = project.dir.join(name);
+        let kept = temp.join("kept");
         fs::create_dir_all(&temp)?;
         let added = temp.join("path");
         let path = format!("{}:{PATH}", path_text(&project.dir.join("bin"))?);
@@ -1316,15 +1317,27 @@ fn the_flutter_step_takes_only_a_listed_archive_with_its_checksum() -> Tested {
             .env("PATH", path)
             .env("HOME", &temp)
             .env("RUNNER_TEMP", &temp)
+            .env("RUNNER_TOOL_CACHE", &kept)
             .env("GITHUB_PATH", &added)
             .output()?;
         let added = fs::read_to_string(added).unwrap_or_default();
-        let wanted = format!("{}/flutter/bin\n", path_text(&temp)?);
-        assert!(added.is_empty() || added == wanted, "{added}");
+        let wanted = format!(
+            "{}/hard-eng-flutter-3.47.9/flutter/bin\n",
+            path_text(&kept)?
+        );
+        assert!(added.is_empty() || added.ends_with(&wanted), "{added}");
         Ok((out.status.success(), said(&out), added))
     };
     let (passed, told, added) = run("3.47.9", &sum)?;
     assert!(passed && !added.is_empty(), "{told}");
+    // The machine kept it: the list and the archive can be gone.
+    let curl = project.dir.join("bin/curl");
+    let held = project.dir.join("bin/curl-held");
+    fs::rename(&curl, &held)?;
+    executable(&curl, b"#!/bin/sh\nexit 22\n")?;
+    let (passed, told, again) = run("3.47.9", &sum)?;
+    assert!(passed && again == added.repeat(2), "{told}");
+    fs::rename(&held, &curl)?;
     let (passed, told, added) = run("3.47.8", &sum)?;
     assert!(!passed && added.is_empty(), "{told}");
     assert!(
@@ -1334,6 +1347,73 @@ fn the_flutter_step_takes_only_a_listed_archive_with_its_checksum() -> Tested {
     let (passed, told, added) = run("3.47.9", &"0".repeat(64))?;
     assert!(!passed && added.is_empty(), "{told}");
     assert!(told.contains("FAILED"), "{told}");
+    Ok(())
+}
+
+/// The same for Dart: a wrong sum leaves nothing behind that the next job would take.
+#[test]
+fn the_dart_step_keeps_only_an_archive_with_its_checksum() -> Tested {
+    let project = Project::new("pin-dart-step")?;
+    write(
+        &project.root,
+        "pubspec.yaml",
+        "name: one\nenvironment:\n  sdk: ^3.13.0\n",
+    )?;
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"dart\": \"3.13.1\""),
+    )?;
+    project.installed()?;
+    let step = run_of(&project, "Install Dart 3.13.1")?;
+    let made = project.dir.join("made");
+    executable(&made.join("dart-sdk/bin/dart"), b"#!/bin/sh\n")?;
+    let packed = project.dir.join("sdk.zip");
+    let zip = Command::new("python3")
+        .args([
+            "-I",
+            "-c",
+            "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', sys.argv[2])",
+        ])
+        .args([path_text(&project.dir.join("sdk"))?, path_text(&made)?])
+        .status()?;
+    assert!(zip.success());
+    let dir = path_text(&project.dir)?;
+    let curl = format!(
+        "#!/bin/sh\nwhile [ $# -gt 1 ]; do if [ \"$1\" = -o ]; then to=$2; fi; shift; done\necho \"$1\" >>'{dir}/asked'\ncase $1 in *.sha256sum) cp '{dir}/sum' \"$to\" ;; *) cp '{dir}/sdk.zip' \"$to\" ;; esac\n"
+    );
+    executable(&project.dir.join("bin/curl"), curl.as_bytes())?;
+    let kept = project.dir.join("kept");
+    let run = |sum: &str| -> Result<(bool, usize), Box<dyn Error>> {
+        fs::write(
+            project.dir.join("sum"),
+            format!("{sum}  dartsdk-linux-x64-release.zip\n"),
+        )?;
+        fs::write(project.dir.join("asked"), "")?;
+        let temp = project.dir.join("temp");
+        fs::create_dir_all(&temp)?;
+        let path = format!("{}:{PATH}", path_text(&project.dir.join("bin"))?);
+        let out = project
+            .command("bash")
+            .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &step])
+            .env("PATH", path)
+            .env("RUNNER_TEMP", &temp)
+            .env("RUNNER_TOOL_CACHE", &kept)
+            .env("GITHUB_PATH", temp.join("path"))
+            .output()?;
+        let asked = fs::read_to_string(project.dir.join("asked"))?;
+        Ok((out.status.success(), asked.lines().count()))
+    };
+    let place = kept.join("hard-eng-dart-3.13.1");
+    assert_eq!(run(&"0".repeat(64))?, (false, 2));
+    assert!(!place.exists());
+    assert_eq!(run(&sha256(&fs::read(&packed)?))?, (true, 2));
+    assert!(place.join("dart-sdk/bin/dart").is_file());
+    assert_eq!(
+        run(&"0".repeat(64))?,
+        (true, 0),
+        "the kept one needs no download"
+    );
     Ok(())
 }
 
