@@ -899,7 +899,7 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
 }
 
 /// Without it the last message tells of the repair only, and the answer with its questions is lost.
-const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question.";
+const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
 fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
     let blocks = Slot::block(&event.session);

@@ -167,7 +167,7 @@ impl Session {
 }
 
 /// The end of each block, so that the last message keeps the answer and its questions.
-const WHOLE_ANSWER: &str = "\nThe person reads only your last message. After the repair, give your whole answer again, with each open question.";
+const WHOLE_ANSWER: &str = "\nThe person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
 fn name_the_base(root: &Path) -> Tested {
     git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
