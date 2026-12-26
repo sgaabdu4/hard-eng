@@ -4,7 +4,7 @@ use crate::{git, tsc};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Each package that names a file of another one by its path, with that other one.
 pub(crate) type ByPath = BTreeSet<(String, String)>;
@@ -23,7 +23,7 @@ const RUNTIMES: [&str; 2] = ["jsx-runtime", "jsx-dev-runtime"];
 /// The names that the settings of one folder give: paths, and the modules of its JSX.
 #[derive(Default)]
 struct Given {
-    aliases: Vec<Rc<Aliases>>,
+    aliases: Vec<Arc<Aliases>>,
     runtimes: BTreeSet<String>,
 }
 
@@ -83,7 +83,7 @@ fn runtimes(source: &str) -> impl Iterator<Item = String> {
 }
 
 /// A path in parts, such as `"..", "..", "one"`. `end` is the place of the closing quote of the first part.
-fn parted(text: &str, end: usize) -> String {
+pub(crate) fn parted(text: &str, end: usize) -> String {
     let mut path = String::from("..");
     let mut rest = text.get(end + 1..).unwrap_or_default();
     while let Some(next) = rest.trim_start().strip_prefix(',').map(str::trim_start) {
@@ -179,13 +179,82 @@ struct Settings<'a> {
     root: &'a Path,
     dirs: &'a HashSet<&'a str>,
     files: &'a BTreeSet<String>,
-    by_layer: HashMap<(String, String), Rc<Aliases>>,
+    by_layer: HashMap<(String, String), Arc<Aliases>>,
     /// Several settings files take their layers from the same file, which is read one time.
     texts: HashMap<String, Option<String>>,
     named: Option<HashMap<String, String>>,
 }
 
-impl Settings<'_> {
+/// What the settings files of each folder give.
+struct Held(BTreeMap<String, Given>);
+
+impl Held {
+    /// What a file of the package `dir` can use.
+    fn to(&self, dir: &str, files: &BTreeSet<String>) -> Given {
+        let mut folder = dir;
+        while !files.contains(&join(folder, "tsconfig.json")) && !folder.is_empty() {
+            folder = folder_of(folder);
+        }
+        let above = self.0.get(folder).filter(|_| folder != dir);
+        let mut seen = HashSet::new();
+        let mut given = Given::default();
+        for one in self.0.get(dir).into_iter().chain(above) {
+            let new = one
+                .aliases
+                .iter()
+                .filter(|one| seen.insert(Arc::as_ptr(one)));
+            given.aliases.extend(new.cloned());
+            given.runtimes.extend(one.runtimes.iter().cloned());
+        }
+        given
+    }
+}
+
+/// The places that the names of settings files mean, for the scripts of each package.
+pub(crate) struct Names(BTreeMap<String, Given>);
+
+impl Names {
+    pub(crate) fn of(root: &Path, packages: &BTreeSet<String>, files: &BTreeSet<String>) -> Self {
+        let dirs: HashSet<&str> = packages.iter().map(String::as_str).collect();
+        let held = Settings::new(root, &dirs, files).held();
+        let given = packages
+            .iter()
+            .map(|dir| (dir.clone(), held.to(dir, files)));
+        Self(given.collect())
+    }
+
+    /// The places that `named` can mean in the package `dir`, with no ending when it has none.
+    pub(crate) fn places(&self, dir: &str, named: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for one in self.0.get(dir).into_iter().flat_map(|given| &given.aliases) {
+            one.places(named, &mut found);
+        }
+        found
+    }
+}
+
+impl<'a> Settings<'a> {
+    fn new(root: &'a Path, dirs: &'a HashSet<&'a str>, files: &'a BTreeSet<String>) -> Self {
+        Self {
+            root,
+            dirs,
+            files,
+            by_layer: HashMap::new(),
+            texts: HashMap::new(),
+            named: None,
+        }
+    }
+
+    fn held(&mut self) -> Held {
+        let mut held: BTreeMap<String, Given> = BTreeMap::new();
+        let files = self.files;
+        for file in files.iter().filter(|file| tsc::is_settings(file)) {
+            let dir = holder(self.dirs, file).unwrap_or_else(|| folder_of(file));
+            self.give(file, held.entry(dir.to_owned()).or_default());
+        }
+        Held(held)
+    }
+
     /// Only the texts of settings files and of `package.json` are kept, which all end in `.json`.
     fn text(&mut self, file: &str) -> Option<String> {
         let root = self.root;
@@ -282,7 +351,7 @@ impl Settings<'_> {
             let bases = if bases.is_empty() { &own[..] } else { &bases };
             for base in bases {
                 let held = self.by_layer.entry((from.clone(), base.clone()));
-                let new = || Rc::new(Aliases::of(base, entries));
+                let new = || Arc::new(Aliases::of(base, entries));
                 given.aliases.push(held.or_insert_with(new).clone());
             }
         }
@@ -310,38 +379,9 @@ pub(crate) fn by_path(
     if dirs.len() < 2 {
         return ByPath::new();
     }
-    let mut settings = Settings {
-        root,
-        dirs: &dirs,
-        files,
-        by_layer: HashMap::new(),
-        texts: HashMap::new(),
-        named: None,
-    };
+    let mut settings = Settings::new(root, &dirs, files);
     let place = |file: &'_ str| holder(&dirs, file).map(str::to_owned);
-    let mut held: BTreeMap<String, Given> = BTreeMap::new();
-    for file in files.iter().filter(|file| tsc::is_settings(file)) {
-        let dir = place(file).unwrap_or_else(|| folder_of(file).to_owned());
-        settings.give(file, held.entry(dir).or_default());
-    }
-    let given_to = |dir: &str| {
-        let mut folder = dir;
-        while !files.contains(&join(folder, "tsconfig.json")) && !folder.is_empty() {
-            folder = folder_of(folder);
-        }
-        let above = held.get(folder).filter(|_| folder != dir);
-        let mut seen = HashSet::new();
-        let mut given = Given::default();
-        for one in held.get(dir).into_iter().chain(above) {
-            let new = one
-                .aliases
-                .iter()
-                .filter(|one| seen.insert(Rc::as_ptr(one)));
-            given.aliases.extend(new.cloned());
-            given.runtimes.extend(one.runtimes.iter().cloned());
-        }
-        given
-    };
+    let held = settings.held();
     let is_naming = |file: &str| {
         let ending = file.rsplit_once('.').map(|(_, ending)| ending);
         ending.is_some_and(|ending| NAMING.contains(&ending))
@@ -361,7 +401,9 @@ pub(crate) fn by_path(
         };
         let package = place(file);
         let dir = package.as_deref().unwrap_or(folder_of(file));
-        let given = own.entry(dir.to_owned()).or_insert_with(|| given_to(dir));
+        let given = own
+            .entry(dir.to_owned())
+            .or_insert_with(|| held.to(dir, files));
         // A settings file that cannot be parsed is read like a script, which picks more.
         if tsc::is_settings(file)
             && let Some(config) = object(&text)

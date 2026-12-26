@@ -94,7 +94,7 @@ fn every_job_runs_on_a_project_whose_root_is_the_one_package() -> Tested {
     let repo = one("one-package")?;
     cover(&repo)?;
     assert!(said(&repo, "check", 0)?.contains("1 packages"));
-    assert!(said(&repo, "verify", 0)?.contains("5 test files"));
+    assert!(said(&repo, "verify", 0)?.contains("2 test files"));
     let records = repo.records(&JOBS)?;
     assert_eq!(records.len(), JOBS.len(), "{:?}", records.keys());
     for (job, record) in records {

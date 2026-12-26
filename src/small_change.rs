@@ -74,6 +74,11 @@ impl Parts {
     }
 }
 
+/// Markdown that neither an agent nor a program takes as instructions, by its name and its folders.
+pub(crate) fn is_text_for_people(path: &str) -> bool {
+    is_markdown(path) && !is_protected(path)
+}
+
 fn is_markdown(path: &str) -> bool {
     path.to_lowercase().ends_with(".md")
 }
