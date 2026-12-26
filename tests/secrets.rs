@@ -16,7 +16,7 @@ use std::fs;
 use std::io::{Cursor, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -2374,6 +2374,28 @@ fn judged_bytes(objects: &str) -> Result<(), Box<dyn Error>> {
         project.write(path, content)?;
         says(&judged(path), "cannot start");
     }
+    // Git stores this file through a filter of the person, which the check never runs.
+    project.write(".gitattributes", b"*.held filter=held\n")?;
+    project.write("src/logo.held", b"one\n")?;
+    let file = fs::File::options()
+        .write(true)
+        .open(project.root.join("src/logo.held"))?;
+    file.set_modified(SystemTime::now() - Duration::from_secs(10))?;
+    run(&[
+        "-c",
+        "filter.held.clean=cat >/dev/null; echo stored",
+        "add",
+        ".",
+    ])?;
+    let stored = hard_eng::git::TreeHasher::new(&project.root).hash()?;
+    let judged_stored = || {
+        let added = added(&[("src/logo.held", 1)], &[]);
+        let none = project.root.join("no-scanner");
+        scan(&none, &project.root, (&added, Some(&stored)), TIME_LIMIT)
+    };
+    says(&judged_stored(), "cannot start");
+    project.write("src/logo.held", b"key\n")?;
+    says(&judged_stored(), "changed while the secret check read it");
     let inner = project.root.join("src");
     says(&judged_in(&inner, "plain.ts"), "cannot start");
     project.write("src/plain.ts", b"key\n")?;
