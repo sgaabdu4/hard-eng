@@ -1850,6 +1850,16 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
         }
     }
 
+    // #1917
+    let design = project.top.path().join("design.png");
+    fs::write(&design, "a picture")?;
+    let design = hard_eng::git::path_text(&design)?;
+    let approved = project.look(&base, &["--approved", design])?;
+    let line = format!("The person approved this design: {design}. What it shows is decided");
+    approved.says(0, &["1 screen of HEAD", &line], &[]);
+    let none = project.look(&base, &["--approved", "none.png"])?;
+    none.says(1, &[], &["--approved none.png is no file"]);
+
     let unseen = project.reads(&base, &brief, "words that are not there", "")?;
     unseen.says(1, &[], &["\"shows\" of screen 1 must be 4 words or more"]);
     let shows = "Your order for the week";

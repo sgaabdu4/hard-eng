@@ -101,7 +101,13 @@ fn one_commit_formats_the_files_and_sets_the_types_so_that_a_first_change_passes
     let (code, said) = setup(&repo)?;
     assert_eq!(code, Some(0), "{said}");
     assert!(said.contains("nothing to change"), "{said}");
+    assert!(!said.contains("hard-eng branch-rules"), "{said}");
     assert_eq!(made(&repo)?, "0");
+    // The merge button of GitHub goes around this machine, and setup says so without a question.
+    fs::create_dir_all(repo.root.join(".github"))?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("hard-eng branch-rules --repo"), "{said}");
     Ok(())
 }
 

@@ -891,7 +891,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     starts
         .unread
         .retain(|(path, _)| !partial.contains_key(path));
-    judged.old += starts.old;
+    judged.old += starts.old.len();
     for found in &starts.new {
         judged.block(&found.file, found.line, self_start::RULE);
     }
