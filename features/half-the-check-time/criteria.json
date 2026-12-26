@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "outcome": "The whole check on GitHub answers in about half the time, and every test still runs. The release build ends some minutes sooner.",
+  "scope": "How GitHub builds the program for the tests, which build of Chrome opens the pages of the tests, how often the tests read the installed tools, how the parts are filled, and which store of built packages a job starts from. The release build leaves out one joining pass, which made the program no quicker. No test is left out and no limit is changed.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "each-test-once",
+      "text": "The parts together run every test one time, also with 16 parts and with a new test file.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_parts_together_run_every_test_one_time_also_of_a_new_file"
+      }
+    },
+    {
+      "id": "timed-tests-optimized",
+      "text": "A test that holds the program to a time runs in a part of its own, and a gate of one part runs it too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "a_test_with_a_time_runs_once_in_its_own_part_and_in_a_gate_of_one_part"
+      }
+    },
+    {
+      "id": "gate-needs-timed",
+      "text": "The job gate fails when the part with the timed tests failed, was cancelled or was skipped.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them"
+      }
+    },
+    {
+      "id": "a-changed-tool-is-read",
+      "text": "A changed file of an installed tool is still found, although the tests share one reading of the tools.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tools.rs",
+        "test": "a_changed_added_or_removed_file_makes_the_tool_refused_until_tools_install_repairs_it"
+      }
+    },
+    {
+      "id": "a-changed-browser-is-read",
+      "text": "One changed byte beside the browser is still found while size and time stay the same.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_browser.rs",
+        "test": "one_changed_byte_beside_the_browser_voids_each_stored_capture"
+      }
+    },
+    {
+      "id": "another-site-stays-apart",
+      "text": "The small browser keeps a frame of another site apart, as the whole one does.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_layout.rs",
+        "test": "a_frame_of_another_site_is_not_judged_and_does_not_stop_the_measure"
+      }
+    },
+    {
+      "id": "even-parts",
+      "text": "By the measured times no part has much more work than another, unless one file alone is that long.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_work_of_the_parts_is_even"
+      }
+    }
+  ]
+}

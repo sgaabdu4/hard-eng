@@ -72,11 +72,15 @@ path = "tests/all/main.rs"
 test = false
 
 [profile.release]
+lto = "off"
 strip = true
 
 [profile.dev]
 opt-level = 1
 debug = false
+
+[profile.dev.package."*"]
+opt-level = 1
 
 [profile.dev.package.sha2]
 opt-level = 3

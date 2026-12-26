@@ -79,6 +79,8 @@ const QUIET_TIME: Duration = Duration::from_millis(500);
 /// The same for a page that has set a timer, which can save more.
 const TIMER_TIME: Duration = Duration::from_millis(2500);
 const POLL_TIME: Duration = Duration::from_millis(100);
+/// The whole Chrome gives each site a process of its own. The small one does so only when it is told, and else a frame of another site counts as part of the page.
+const SITES_APART: &str = "--site-per-process";
 const SETTINGS_FILE: &str = "settings.json";
 const START_FILE: &str = "start.js";
 const HOLD_FILE: &str = "hold.js";
@@ -713,6 +715,7 @@ impl<'a> Browser<'a> {
         command
             .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
             .env("AGENT_BROWSER_NO_WEBMCP", "1")
+            .env("AGENT_BROWSER_ARGS", SITES_APART)
             .env(
                 "AGENT_BROWSER_CONFIG",
                 self.folder.path().join(SETTINGS_FILE),
@@ -1030,12 +1033,13 @@ impl<'a> Browser<'a> {
             .map_err(Why::Unread)
     }
 
-    /// A page that is not the same each time it opens also looks different after a dead click. So `is_proved` takes the look with the dead click two times.
+    /// A page that is not the same each time it opens also looks different after a dead click. So the look with the dead click is taken two times: here, or with `is_compared` in the second capture.
     fn measure(
         &self,
         origin: &str,
         shown: &Shown<'_>,
         is_proved: bool,
+        is_compared: bool,
     ) -> Result<Capture, Vec<Why>> {
         let path = browser_path(origin, shown.route);
         let (asked, steps) = &asked(origin, &path, shown);
@@ -1044,7 +1048,10 @@ impl<'a> Browser<'a> {
         self.first.take();
         let dead_look = if is_proved && !steps.is_empty() {
             let first = self.dead_look(asked, steps, entry).map_err(one)?;
-            if first.is_some() && self.dead_look(asked, steps, entry).map_err(one)? != first {
+            if !is_compared
+                && first.is_some()
+                && self.dead_look(asked, steps, entry).map_err(one)? != first
+            {
                 return Err(one(self.unstable(asked, steps, entry)));
             }
             first
@@ -1121,7 +1128,7 @@ impl<'a> Browser<'a> {
         }
         if !steps.is_empty() {
             if may_step {
-                found.extend(screen_flow::stepped(&page, steps)?);
+                found.extend(screen_flow::stepped(&page, steps, is_loaded)?);
             } else {
                 unchecked(format!(
                     "{screen}: not checked: the steps were not judged in time, because they would run again and can change data of the app; --steps-keep-data says that no step does"
@@ -2128,8 +2135,12 @@ impl Taker<'_> {
         let is_compared =
             kept.is_some() || self.plan.digests.is_some() && (is_plain || self.plan.is_data_kept);
         let may_repeat = is_plain || self.plan.is_data_kept;
+        let take = || {
+            self.browser
+                .measure(self.origin, shown, is_proved, is_compared)
+        };
         let measure = || {
-            let first = self.browser.measure(self.origin, shown, is_proved);
+            let first = take();
             let is_lost =
                 matches!(&first, Err(all) if all[..] == [Why::Unread(Unread::AnswerLost)]);
             if !is_lost || !may_repeat {
@@ -2140,7 +2151,7 @@ impl Taker<'_> {
                 "{} {name}: the answer of the browser tool was lost, so this screen is taken again",
                 self.app.word()
             );
-            self.browser.measure(self.origin, shown, is_proved)
+            take()
         };
         let filled = [
             shown.state.map_or(&[][..], |(_, steps)| steps),

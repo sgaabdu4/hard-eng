@@ -711,9 +711,37 @@ pub(crate) fn content_hash_with(
     list_files(dir, "", &mut files)?;
     files.sort();
     match store {
-        Some(store) => crate::key::Disk::pin(dir, store, &files, || hash_files(&files)),
-        None => hash_files(&files),
+        Some(store) => crate::key::Disk::pin(dir, store, &files, || read_files(&files)),
+        None => read_files(&files),
     }
+}
+
+/// The data folder of each test holds hard links to the same tools, so the tests share one reading of them. A file of the test's own has one name and is read.
+fn read_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {
+    #[cfg(debug_assertions)]
+    if let Some(kept) = std::env::var_os("HARD_ENG_TEST_DIGESTS") {
+        use std::os::unix::fs::MetadataExt;
+        let mut words = String::new();
+        let mut is_shared = !files.is_empty();
+        for (name, path) in files {
+            let found = fs::symlink_metadata(path).map_err(io_error)?;
+            let place = [found.dev(), found.ino(), found.size()];
+            let time = [found.mtime(), found.mtime_nsec()];
+            words.push_str(&format!("{name:?} {place:?} {time:?}\n"));
+            is_shared &= found.nlink() > 1;
+        }
+        if !is_shared {
+            return hash_files(files);
+        }
+        let place = Path::new(&kept).join(sha256_hex(words.as_bytes()));
+        if let Ok(digest) = fs::read_to_string(&place) {
+            return Ok(digest);
+        }
+        let digest = hash_files(files)?;
+        crate::store::Store::save_stats(&place, digest.as_bytes()).map_err(io_error)?;
+        return Ok(digest);
+    }
+    hash_files(files)
 }
 
 fn hash_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {

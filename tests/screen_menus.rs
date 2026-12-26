@@ -1,8 +1,10 @@
 //! What a step does to the menus, lists and entrances of a page, in a real browser. For each measure a planted page that fails and near-miss pages that pass.
 mod browser_file;
 mod screen_app;
+mod screen_pages;
 mod screen_time;
 
+use screen_pages::compared_at;
 use screen_time::*;
 
 const LONG: &str = "<div style='height:3000px'>long</div>";

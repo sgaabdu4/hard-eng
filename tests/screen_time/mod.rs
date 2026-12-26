@@ -3,6 +3,7 @@ use super::browser_file::browser_file;
 use super::screen_app::{Reply, browser, serve, tool};
 use hard_eng::git::path_text;
 use hard_eng::screen_run::{Outcome, Plan, run};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 pub type Fine = Result<(), Box<dyn std::error::Error>>;
@@ -52,30 +53,39 @@ pub fn kept_data() -> Result<Vec<String>, Box<dyn std::error::Error>> {
     Ok(words.map(String::from).to_vec())
 }
 
-/// The base shows one plain line on each route. `steps` belong to the route before them.
-/// `/inner` is only the content of a frame, so it is no route of its own.
-pub fn compared_at(
+/// The routes of the pages. A script is none, and `/inner` is only the content of a frame.
+pub fn routes_of(pages: &[(&'static str, String)]) -> Vec<&'static str> {
+    let routes = pages.iter().map(|one| one.0);
+    routes
+        .filter(|route| !route.ends_with(".js") && *route != "/inner")
+        .collect()
+}
+
+/// The base shows one plain line on each route.
+pub fn served(pages: Vec<(&'static str, String)>) -> Result<(String, String), std::io::Error> {
+    let old = page("<p style='padding:16px'>old</p>");
+    let base = routes_of(&pages).into_iter();
+    Ok((
+        app(base.map(|route| (route, old.clone())).collect())?,
+        app(pages)?,
+    ))
+}
+
+/// `steps` belong to the route before them.
+pub fn compared(
     width: &str,
-    pages: Vec<(&'static str, String)>,
+    (base, head): (&str, &str),
+    routes: &[&'static str],
     steps: &[(&'static str, &[&str])],
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    let routes = pages.iter().map(|one| one.0);
-    let routes: Vec<&'static str> = routes
-        .filter(|route| !route.ends_with(".js") && *route != "/inner")
-        .collect();
-    let base = routes
-        .iter()
-        .map(|route| (*route, page("<p style='padding:16px'>old</p>")));
-    let base = app(base.collect())?;
-    let head = app(pages)?;
     let more = if steps.is_empty() {
         browser()?
     } else {
         kept_data()?
     };
-    let mut words = vec!["--base", &base, "--head", &head, "--width", width];
+    let mut words = vec!["--base", base, "--head", head, "--width", width];
     words.extend(more.iter().map(String::as_str));
-    for route in &routes {
+    for route in routes {
         words.extend(["--route", route]);
         for (_, state) in steps.iter().filter(|one| one.0 == *route) {
             words.extend(["--state", "used"]);
@@ -93,6 +103,30 @@ pub fn of<'a>(lines: &'a [String], route: &str) -> Vec<&'a String> {
     lines.iter().filter(start).collect()
 }
 
+/// One of the four pages that the tests of a file open at the same time: with more, a slow machine shows no page at rest.
+struct Place;
+
+static TAKEN: Mutex<usize> = Mutex::new(0);
+static IS_FREE: Condvar = Condvar::new();
+
+impl Place {
+    fn take() -> Self {
+        let taken = TAKEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut taken = IS_FREE
+            .wait_while(taken, |taken| *taken >= 4)
+            .unwrap_or_else(PoisonError::into_inner);
+        *taken += 1;
+        Self
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        *TAKEN.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        IS_FREE.notify_one();
+    }
+}
+
 /// Each planted route has a line with its words and no line with other words. Each other route has none.
 pub fn assert_lines(
     pages: Vec<(&'static str, String)>,
@@ -108,14 +142,28 @@ pub fn assert_lines_at(
     steps: &[(&'static str, &[&str])],
     planted: &[(&str, &str)],
 ) -> Fine {
-    let routes = pages.iter().map(|one| one.0);
-    let routes: Vec<&str> = routes
-        .filter(|route| !route.ends_with(".js") && *route != "/inner")
-        .collect();
-    let lines = compared_at(width, pages, steps)?.new_lines();
-    for route in routes {
+    let routes = routes_of(&pages);
+    let (base, head) = served(pages)?;
+    // A page mostly waits for its own timers, so some pages are open side by side.
+    let told: Vec<Result<Vec<String>, String>> = std::thread::scope(|scope| {
+        let runs = routes.iter().map(|route| {
+            let apps = (base.as_str(), head.as_str());
+            scope.spawn(move || {
+                let _place = Place::take();
+                let outcome = compared(width, apps, &[*route], steps);
+                outcome.map_or_else(|why| Err(why.to_string()), |told| Ok(told.new_lines()))
+            })
+        });
+        let runs: Vec<_> = runs.collect();
+        let ended = runs.into_iter().map(|run| run.join());
+        ended
+            .map(|told| told.unwrap_or_else(|_| Err("a page ended the test".into())))
+            .collect()
+    });
+    for (route, lines) in routes.iter().zip(told) {
+        let lines = lines?;
         let own = of(&lines, route);
-        match planted.iter().find(|one| one.0 == route) {
+        match planted.iter().find(|one| one.0 == *route) {
             Some((_, words)) => {
                 assert!(!own.is_empty(), "{route}: no finding in {lines:?}");
                 assert!(own.iter().all(|line| line.contains(words)), "{own:?}");
