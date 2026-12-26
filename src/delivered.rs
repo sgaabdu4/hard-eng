@@ -173,7 +173,7 @@ impl Judge<'_> {
         let repo = &self.config.repo;
         let newest = self
             .host
-            .pushes_of(repo, &commit)?
+            .runs(repo, &commit, "push")?
             .into_iter()
             .filter(|run| counts(run, repo, &base) && run.head_sha == commit)
             .max_by_key(|run| run.id);

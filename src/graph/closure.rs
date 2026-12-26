@@ -1,12 +1,11 @@
 use super::impact::{local, relative, script_grammar, script_spec, visit};
 use super::{DEPENDENCY_SECTIONS, join, packages, read_json};
+use crate::tsc;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 type Paths = BTreeSet<String>;
-
-const SCRIPTS: [&str; 8] = ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs"];
 
 /// The modules of Node.js that a script can name with no `node:` before them.
 const BUILT_IN: [&str; 40] = [
@@ -57,11 +56,6 @@ pub(crate) fn is_built_in(name: &str) -> bool {
     BUILT_IN.contains(&name)
 }
 
-pub(crate) fn is_script(file: &str) -> bool {
-    file.rsplit_once('.')
-        .is_some_and(|(_, ending)| SCRIPTS.contains(&ending))
-}
-
 pub(crate) struct Closure {
     /// `start` and each file of the project that it imports, directly or through others.
     pub(crate) files: Paths,
@@ -96,7 +90,7 @@ pub(crate) fn closure(
     let mut queue = vec![start.to_owned()];
     let mut unread = None;
     while let Some(file) = queue.pop() {
-        if !is_script(&file) {
+        if !tsc::is_source(&file) {
             continue;
         }
         let mut found = Paths::new();
@@ -135,8 +129,7 @@ impl Project<'_> {
 
     /// Adds what `file` imports to `found`. None when one of its imports cannot be followed.
     fn imports(&self, file: &str, found: &mut Paths) -> Option<()> {
-        let bytes = crate::git::read_project_file(self.folder_of(file), file)?;
-        let source = String::from_utf8(bytes).ok()?;
+        let source = crate::git::project_text(self.folder_of(file), file)?;
         let mut is_whole = true;
         visit(&source, script_grammar(file), |node| {
             match script_spec(&source, node) {

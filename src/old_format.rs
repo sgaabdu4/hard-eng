@@ -2,6 +2,7 @@
 use crate::git::{self, Change};
 use crate::jobs;
 use crate::old_lines::Before;
+use crate::plain::first_of;
 use crate::reformatted::Texts;
 use crate::report::Location;
 use crate::work::CheckError;
@@ -89,18 +90,10 @@ pub(crate) fn of_tool(report: &str) -> &str {
 pub(crate) fn note(report: &Path) -> Option<String> {
     let text = std::fs::read_to_string(report).ok()?;
     let files: Vec<&str> = text.split_once(OLD)?.1.lines().collect();
-    let more = files.len().saturating_sub(NAMED);
-    let named: Vec<&str> = files.iter().copied().take(NAMED).collect();
-    let count = u64::try_from(files.len()).unwrap_or(u64::MAX);
     Some(crate::plain::one_line(&format!(
-        "{}: {} without the standard format on the base commit, and the lines of this change have it: {}{}",
+        "{}: {} without the standard format on the base commit, and the lines of this change have it: {}",
         jobs::FORMAT,
-        crate::whole::some(count, "file"),
-        named.join(", "),
-        if more > 0 {
-            format!(" and {more} more")
-        } else {
-            String::new()
-        }
+        crate::whole::some(files.len(), "file"),
+        first_of(&files, NAMED)
     )))
 }

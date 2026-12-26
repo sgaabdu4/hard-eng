@@ -2,6 +2,7 @@ use super::options::{Argument, Form, scan};
 use super::program;
 use super::shell::Call;
 use super::wait::{UNKNOWN_ROUNDS, UNKNOWN_SECONDS};
+use crate::code::all_children;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
 use std::collections::HashMap;
@@ -172,12 +173,8 @@ const CLOCKS: [&str; 9] = [
 /// How deep a value is followed through names and arithmetic.
 const DEPTH: usize = 12;
 
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    node.children(&mut node.walk()).collect()
-}
-
 fn named(node: Node<'_>) -> Vec<Node<'_>> {
-    let mut all = children(node);
+    let mut all = all_children(node);
     all.retain(|node| node.is_named() && node.kind() != "comment");
     all
 }
@@ -209,7 +206,7 @@ fn read(text: &str, language: SupportLang) -> Vec<Wait> {
     let mut open = vec![doc.tree.root_node()];
     while let Some(node) = open.pop() {
         reader.note(node);
-        open.extend(children(node));
+        open.extend(all_children(node));
     }
     let mut found = Vec::new();
     let mut open = vec![(doc.tree.root_node(), Around::NONE, None)];
@@ -219,7 +216,7 @@ fn read(text: &str, language: SupportLang) -> Vec<Wait> {
         }
         let resolve = reader.resolve(node).or(resolve);
         let around = around.with(reader.rounds(node));
-        let inside = children(node).into_iter();
+        let inside = all_children(node).into_iter();
         open.extend(inside.map(|node| (node, around, resolve)));
     }
     found

@@ -1,6 +1,6 @@
 //! The releases that the project does not take yet, each for some days and with its reason.
 use super::age::Ages;
-use super::rule::{Known, Verdict, judge_by};
+use super::rule::{DAY, Known, Verdict, judge_by};
 use super::tell::date;
 use super::tree::{Held, Kind};
 use crate::git;
@@ -15,7 +15,6 @@ use std::path::Path;
 const FILE: &str = "hard-eng.holds.json";
 /// In days, from the day of the commit that added the entry.
 const LONGEST: u64 = 14;
-const DAY: u64 = 86_400;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

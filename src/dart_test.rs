@@ -13,18 +13,6 @@ use url::Url;
 
 pub(crate) mod together;
 
-const KINDS: [&str; 10] = [
-    "start",
-    "allSuites",
-    "suite",
-    "debug",
-    "group",
-    "testStart",
-    "print",
-    "error",
-    "testDone",
-    "done",
-];
 const CUT: &str = "the report has no final done event, so the run did not finish";
 const STATES_RETRY: u32 = 2;
 const NO_RETRY_FIELD: &str =
@@ -333,6 +321,8 @@ enum Event {
         id: u64,
         message: String,
     },
+    #[serde(other)]
+    Unknown,
 }
 
 struct End {
@@ -382,13 +372,13 @@ fn event(line: &str, lines: Lines) -> Result<Option<Event>, String> {
             Lines::EventsAndText => Ok(None),
         };
     };
-    if !KINDS.contains(&kind) {
-        return Err(format!("has an unknown event type {kind}"));
-    }
     let kind = kind.to_owned();
-    serde_json::from_value(value)
-        .map(Some)
-        .map_err(|error| format!("holds a {kind} event that cannot be read: {error}"))
+    match serde_json::from_value(value) {
+        Ok(Event::Unknown) => Err(format!("has an unknown event type {kind}")),
+        read => read
+            .map(Some)
+            .map_err(|error| format!("holds a {kind} event that cannot be read: {error}")),
+    }
 }
 
 impl Run {
@@ -525,7 +515,7 @@ impl Run {
                     .printed
                     .extend(message.lines().filter_map(printed_exception));
             }
-            Event::Debug {} => {}
+            Event::Debug {} | Event::Unknown => {}
         }
         Ok(())
     }
@@ -754,10 +744,7 @@ fn judge(
         return Err("the test run ended with no exit code".into());
     };
     if !findings.is_empty() {
-        return Ok(Outcome::Findings {
-            count: findings.len(),
-            locations: findings,
-        });
+        return Ok(Outcome::of(findings));
     }
     if code != 0 && !fails_aside {
         return Err(format!(

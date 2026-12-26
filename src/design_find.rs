@@ -200,7 +200,7 @@ fn told(parts: &[&Listed]) -> Vec<String> {
 /// The list, and the lines on the files that are not read.
 fn listed(root: &Path, job: &str) -> Result<Vec<String>, String> {
     let screens = Project::screens(root).map_err(|why| why.to_string())?;
-    let read = |path: &str| design::read_now(root, path);
+    let read = |path: &str| git::project_text(root, path);
     let paths = git::tree_paths(root, ".").map_err(|why| why.to_string())?;
     let tree = Tree::new(paths.into_iter().collect(), &read);
     let library = design::library_of(&screens.unwrap_or_default(), &tree.files);

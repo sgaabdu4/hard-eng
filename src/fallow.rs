@@ -6,7 +6,6 @@ use crate::foreign;
 use crate::git;
 use crate::graph::{self, DEPENDENCY_SECTIONS};
 use crate::layers::Layers;
-use crate::report::{Location, Outcome};
 use crate::tools::sha256_hex;
 use crate::tsc;
 use crate::work::{self, CheckError, TempFolder, io};
@@ -273,28 +272,8 @@ pub fn read(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-) -> Outcome {
-    judged(answers, sources, generated, None).map_or_else(Outcome::Invalid, |judged| {
-        outcome(judged.places.into_keys().collect())
-    })
-}
-
-pub(crate) fn outcome(places: Places) -> Outcome {
-    if places.is_empty() {
-        return Outcome::Pass;
-    }
-    Outcome::Findings {
-        count: places.len(),
-        locations: places
-            .into_iter()
-            .map(|(file, line, rule)| Location {
-                file,
-                line,
-                rule: Some(rule),
-                message: None,
-            })
-            .collect(),
-    }
+) -> Result<Places, String> {
+    judged(answers, sources, generated, None).map(|judged| judged.places.into_keys().collect())
 }
 
 /// The findings of one start of Fallow, the files that it should read and did not, and those that it did.
@@ -682,6 +661,7 @@ pub(crate) fn settings(
         .collect();
     if let Some(patterns) = settings["ignorePatterns"].as_array_mut() {
         patterns.extend(folders.iter().map(|name| format!("!{name}/*").into()));
+        patterns.extend(foreign::unread_by_fallow(root).map(Value::from));
     }
     // A text that Fallow does not read starts the scripts of such a folder.
     let folders = folders.iter().map(|name| format!("{name}/*"));
@@ -771,7 +751,7 @@ pub fn run(
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
     output: impl FnMut(Command) -> std::io::Result<Output>,
-) -> Result<Outcome, CheckError> {
+) -> Result<Result<Places, String>, CheckError> {
     let layers = Layers::read(root, sources);
     Ok(marked(
         fallow,
@@ -780,9 +760,7 @@ pub fn run(
         (&layers, &BTreeSet::new()),
         output,
     )?
-    .map_or_else(Outcome::Invalid, |(marked, _)| {
-        outcome(marked.into_keys().collect())
-    }))
+    .map(|(marked, _)| marked.into_keys().collect()))
 }
 
 /// The findings with what a comparison needs. The inner error is a run that is not proved.
@@ -822,7 +800,7 @@ pub(crate) fn marked(
     let mut unbuilt = Unbuilt::new();
     let done = loop {
         let read = self::settings(root, &own_settings, &sources, &starts)?;
-        fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
+        fs::write(&settings, read).map_err(io)?;
         let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
         if !listed.status.success() {
             let said = serde_json::from_slice::<Value>(&listed.stdout).ok();

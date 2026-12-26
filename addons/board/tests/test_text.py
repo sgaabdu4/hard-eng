@@ -40,6 +40,10 @@ def oversize(path, limit):
 
 
 class Text(Case):
+    def test_a_text_file_that_is_not_there_is_named(self) -> None:
+        with self.assertRaisesRegex(commands.TrelloError, "Cannot read .*none.txt"):
+            commands.read_file(str(self.tmp / "none.txt"))
+
     def test_the_main_text_and_each_reference_stay_within_their_byte_limits(self):
         self.assertFalse(oversize(SKILL, 4000), len(SKILL.read_bytes()))
         files = sorted(REFERENCES.glob("*.md"))
@@ -91,7 +95,7 @@ class Text(Case):
         acted = set()
         for cell in first_cells(sections(reference("lists"))["Report lists"]):
             acted |= set(re.findall(r"\w+", cell))
-        self.assertEqual(acted, {*report.FIELDS, "mergedInDoing", "unresolvedErrors"})
+        self.assertEqual(acted, {*report.CHECKS, "mergedInDoing", "unresolvedErrors"})
         health = sections(reference("lists"))["Health fields"]
         self.assertEqual(first_cells(health), HEALTH_FIELDS)
 

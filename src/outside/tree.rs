@@ -1,5 +1,6 @@
 //! The walks of a syntax tree. Each one is a loop, so deep source cannot overflow the stack.
 
+use crate::code::WRAPPERS;
 use crate::graph::literal;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -44,18 +45,16 @@ pub(super) fn field<'a>(source: &'a str, node: Node<'_>, name: &str) -> Option<&
     node.child_by_field_name(name).map(|one| text(source, one))
 }
 
+/// Whether the node has the value of its first child.
+pub(super) fn is_wrapper(kind: &str) -> bool {
+    WRAPPERS.contains(&kind) || kind == "await_expression"
+}
+
 /// The value with the wrappers that change no value taken off, and whether something waits for it.
 pub(super) fn bare(mut node: Node<'_>) -> (Node<'_>, bool) {
     let mut is_awaited = false;
     for _ in 0..LINKS {
-        if !matches!(
-            node.kind(),
-            "parenthesized_expression"
-                | "non_null_expression"
-                | "as_expression"
-                | "satisfies_expression"
-                | "await_expression"
-        ) {
+        if !is_wrapper(node.kind()) {
             break;
         }
         is_awaited |= node.kind() == "await_expression";
@@ -180,11 +179,7 @@ pub(super) fn chain(source: &str, mut node: Node<'_>) -> Walked {
                 node.child_by_field_name("constructor")
             }
             "subscript_expression" => node.child_by_field_name("object"),
-            "parenthesized_expression"
-            | "non_null_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "await_expression" => node.named_child(0),
+            kind if is_wrapper(kind) => node.named_child(0),
             _ => return Walked::Other,
         };
         match down {
@@ -218,11 +213,7 @@ fn below(node: Node<'_>) -> Option<Node<'_>> {
         "member_expression" | "subscript_expression" => node.child_by_field_name("object"),
         "call_expression" => node.child_by_field_name("function"),
         "new_expression" => node.child_by_field_name("constructor"),
-        "parenthesized_expression"
-        | "non_null_expression"
-        | "as_expression"
-        | "satisfies_expression"
-        | "await_expression" => node.named_child(0),
+        kind if is_wrapper(kind) => node.named_child(0),
         _ => None,
     }
 }
@@ -253,11 +244,7 @@ pub(super) fn is_inner<'a>(source: &str, nodes: &Nodes<'a>, mut node: Node<'a>) 
                 }
             }
             "subscript_expression" if is_of("object") => {}
-            "parenthesized_expression"
-            | "non_null_expression"
-            | "as_expression"
-            | "satisfies_expression"
-            | "await_expression" => {}
+            kind if is_wrapper(kind) => {}
             "call_expression" => return is_of("function"),
             _ => return false,
         }

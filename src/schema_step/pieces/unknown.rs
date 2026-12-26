@@ -15,10 +15,7 @@ pub(super) fn changes_no_data(solid: &[&TokenWithSpan]) -> bool {
             _ => {}
         }
     }
-    let words: Vec<String> = solid
-        .iter()
-        .map(|token| word(token).unwrap_or_default())
-        .collect();
+    let words = words(solid);
     let at = |place: usize| words.get(place).map_or("", String::as_str);
     let has = |one: &str, next: &str| words.windows(2).any(|two| two == [one, next]);
     let gives_owner = words.len() > 3

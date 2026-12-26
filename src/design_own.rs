@@ -1,6 +1,7 @@
 //! A page uses the dialog and the frame that the library holds, and draws none itself.
 
 use crate::design_imports::Tree;
+use crate::design_library::under;
 use crate::design_parts::{self as parts, Lang, ending, grammar, line, nodes, parse, script, text};
 use crate::git::{self, Change};
 use crate::report::Location;
@@ -184,18 +185,12 @@ pub(crate) fn judge(
     tree: &Tree<'_>,
 ) -> Result<Vec<Location>, CheckError> {
     let read = tree.read;
-    let is_inside = |path: &str| {
-        library.iter().any(|folder| {
-            path.strip_prefix(folder.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
-        })
-    };
     let is_dart = |path: &str| ending(path) == "dart";
     let is_judged = |path: &str| {
         let is_wanted = is_dart(path)
             || owned.web_dialog.is_some()
                 && (matches!(ending(path), "tsx" | "jsx" | "js") || MARKUP.contains(&ending(path)));
-        is_wanted && !alone.contains_key(path) && !is_inside(path) && !parts::is_aside(path)
+        is_wanted && !alone.contains_key(path) && !under(library, path) && !parts::is_aside(path)
     };
     let drawn = |path: &str, source: &str| -> [Vec<Drawn>; 2] {
         if !is_dart(path) {

@@ -4,9 +4,9 @@
 //! The SQL files of a project run in their order, once as they were at the base and once as they are
 //! now. Only what the change brings is a finding.
 
-use super::definitions::read::{Code, Lines, is_blank};
+use super::definitions::read::{Code, Lines};
 use super::folders::{is_in, is_rollback, is_schema, is_sql, natural};
-use super::pieces::{self, Dialect};
+use super::pieces::{self, Dialect, is_blank};
 use super::{Judged, UNREAD, dumps, files, foreign, texts_at};
 use crate::git::{self, Change};
 use crate::work::CheckError;
@@ -195,8 +195,7 @@ impl Sides<'_> {
             before.insert(path, text);
         }
         for path in paths.iter().filter(|path| self.changed.contains(*path)) {
-            let bytes = git::read_project_file(self.root, path);
-            if let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) {
+            if let Some(text) = git::project_text(self.root, path) {
                 now.insert((*path).to_owned(), text);
             }
         }
@@ -229,8 +228,7 @@ impl Sides<'_> {
             return Ok(said);
         }
         for path in project::settings_of(scope) {
-            let text = git::read_project_file(self.root, &path);
-            let text = text.and_then(|bytes| String::from_utf8(bytes).ok());
+            let text = git::project_text(self.root, &path);
             if let Some(told) = text.and_then(|text| project::is_sqlite(&path, &text, scope)) {
                 return Ok(if told { Some(Dialect::Sqlite) } else { said });
             }

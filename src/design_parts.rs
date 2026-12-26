@@ -639,11 +639,7 @@ impl<'a> Script<'a> {
             }
             match default_of(source, value) {
                 Default::Named(name) if self.locals.contains_key(name) => {
-                    let holds = self.locals.get(name).map(|local| local.value);
-                    let is_imported = self.locals.get(name).is_some_and(|it| it.is_imported);
-                    if is_imported || holds.is_some_and(|value| is_part(name, value)) {
-                        self.add_local(name, name, at);
-                    }
+                    self.add_local(name, name, at);
                 }
                 Default::Named(name) => {
                     if is_mixed(name) && !self.is_plain {

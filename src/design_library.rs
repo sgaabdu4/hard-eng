@@ -1,5 +1,6 @@
 //! The parts of the design library at one state, and what a change does to them.
 
+use crate::covered::walked;
 use crate::design_parts::{self as parts, Lang};
 use crate::tools::sha256_hex;
 use std::cell::OnceCell;
@@ -62,18 +63,7 @@ fn without_platform(path: &str) -> String {
 
 /// The files that a relative import can mean.
 fn beside(file: &str, spec: &str) -> Option<Vec<String>> {
-    let mut parts: Vec<&str> = file.split('/').collect();
-    parts.pop();
-    for part in spec.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    let path = parts.join("/");
+    let path = walked(crate::graph::folder_of(file), spec)?;
     let endings = ["tsx", "ts", "jsx", "js"];
     let mut found = vec![path.clone()];
     found.extend(endings.iter().map(|end| format!("{path}.{end}")));

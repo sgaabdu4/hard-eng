@@ -75,12 +75,8 @@ impl Can {
         can
     }
 
-    fn is_only_no(self) -> bool {
-        self == Can::NO
-    }
-
     pub(super) fn and(self, other: Can) -> Can {
-        if self.is_only_no() || other.is_only_no() {
+        if self == Can::NO || other == Can::NO {
             return Can::NO;
         }
         Can {
@@ -493,7 +489,7 @@ pub(super) fn worked(expr: &Expr, world: &dyn World) -> Values {
 fn joined(left: Values, right: &Values, is_and: bool) -> Values {
     let mut found = Values::new();
     let passes = |can: Can| if is_and { can } else { can.not() };
-    let settles = passes(Can::of(right)).is_only_no();
+    let settles = passes(Can::of(right)) == Can::NO;
     for value in left {
         let can = passes(Can::of(std::slice::from_ref(&value)));
         if can.hidden {
@@ -549,7 +545,7 @@ fn is(answer: bool) -> Can {
 }
 
 /// The answers for each pair of values, in one.
-fn across(one: &[Value], two: &[Value], ask: impl Fn(&Value, &Value) -> Can) -> Can {
+pub(super) fn across(one: &[Value], two: &[Value], ask: impl Fn(&Value, &Value) -> Can) -> Can {
     let mut all = Can::default();
     for left in one {
         for right in two {

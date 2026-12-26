@@ -2,32 +2,17 @@ use crate::forms;
 use crate::git::{self, Between, GitError, MergeBaseError};
 use crate::review::{Changed, FileState};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::num::NonZeroU32;
 use std::path::Path;
 
 /// The files of the newest read head, in the form that `review::Loop` takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoundLines {
-    files: BTreeMap<String, FileState>,
-    unknown: BTreeSet<String>,
-    rebased: bool,
-}
-
-impl RoundLines {
-    pub fn files(&self) -> &BTreeMap<String, FileState> {
-        &self.files
-    }
-
+    pub files: BTreeMap<String, FileState>,
     /// Files whose lines Git cannot show; `review::decide` would count a line of such a file as base.
-    pub fn unknown(&self) -> &BTreeSet<String> {
-        &self.unknown
-    }
-
+    pub unknown: BTreeSet<String>,
     /// Whether the newest read head has another merge base with the base commit than the first one; then each branch line is a repair line.
-    pub fn rebased(&self) -> bool {
-        self.rebased
-    }
+    pub rebased: bool,
 }
 
 /// The read heads count from 1, the oldest first.
@@ -47,45 +32,6 @@ pub enum Fault {
     SeveralMergeBases(Commit),
     Unread(Commit),
 }
-
-impl fmt::Display for Commit {
-    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Commit::Base => out.write_str("the base commit"),
-            Commit::Head(place) => write!(out, "read head {place}"),
-        }
-    }
-}
-
-impl fmt::Display for Fault {
-    fn fmt(&self, out: &mut fmt::Formatter) -> fmt::Result {
-        match self {
-            Fault::NoRepository => out.write_str("git cannot read a repository in this folder"),
-            Fault::NoHead => out.write_str("no read head is given"),
-            Fault::BadName(commit) => {
-                write!(
-                    out,
-                    "{commit} is not named by 40 or 64 lower-case hex digits"
-                )
-            }
-            Fault::NotLocal(commit) => {
-                write!(out, "the local store gives no commit for {commit}")
-            }
-            Fault::NoMergeBase(commit) => {
-                write!(out, "{commit} and the base commit share no commit")
-            }
-            Fault::SeveralMergeBases(commit) => {
-                write!(
-                    out,
-                    "{commit} and the base commit have more than one merge base"
-                )
-            }
-            Fault::Unread(commit) => write!(out, "git cannot show the change of {commit}"),
-        }
-    }
-}
-
-impl std::error::Error for Fault {}
 
 /// `heads` are the commits that the read rounds saw, the oldest first; a carried round gives none.
 pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines, Vec<Fault>> {

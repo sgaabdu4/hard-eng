@@ -221,7 +221,7 @@ impl<'a> Shell<'a> {
     }
 
     pub(super) fn read(&self, path: &str) -> Option<String> {
-        String::from_utf8(git::read_project_file(self.top, path)?).ok()
+        git::project_text(self.top, path)
     }
 
     /// Reads a shell text that runs in the folder `dir`.

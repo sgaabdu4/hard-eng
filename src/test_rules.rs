@@ -10,13 +10,14 @@ use crate::graph;
 use crate::jobs;
 use crate::own_format::Split;
 use crate::removed_tests;
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::report::{self, Format, JsonType, Location, Outcome};
 use crate::risk::{self, Cover};
 use crate::store::{Lookup, Store};
 use crate::supply;
 use crate::test_calls;
 use crate::tools::{self, sha256_hex};
 use crate::verify;
+use crate::verify::Start;
 use crate::work::{self, CheckError, Job, Loaded, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,13 +49,6 @@ const TYPES_ONLY: [&str; 4] = [
     "ambient_declaration",
     "function_signature",
 ];
-
-/// One start of the tests: its folder, its `JUnit` report and its LCOV report.
-pub(crate) struct Start {
-    pub(crate) folder: String,
-    pub(crate) junit: PathBuf,
-    pub(crate) lcov: PathBuf,
-}
 
 pub(crate) struct Inputs<'a> {
     pub(crate) loaded: &'a Loaded,
@@ -220,15 +214,6 @@ fn said(evidence: &Path) -> Option<String> {
     let left = (left > 0).then(|| {
         format!("the removed tests run much code, so {left} of its faults were not planted")
     });
-    let named = |(key, words): (&str, &str)| {
-        let names = body.get(key).and_then(Value::as_array);
-        let names: Vec<&str> = names
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        (!names.is_empty()).then(|| format!("{words}: {}", names.join(", ")))
-    };
     let lists = [
         (
             BROKEN,
@@ -243,6 +228,7 @@ fn said(evidence: &Path) -> Option<String> {
             "the base text of these test files cannot be read, so no test that left them is judged",
         ),
     ];
+    let named = |(key, words)| report::listed(&body, key, words);
     let lists = lists.into_iter().filter_map(named);
     let parts: Vec<String> = left.into_iter().chain(lists).collect();
     (!parts.is_empty()).then(|| format!("{}: {}", jobs::TEST_RULES, parts.join("; ")))
@@ -259,15 +245,7 @@ fn slow_files(starts: &[Start]) -> Result<Vec<Location>, String> {
 }
 
 fn read_evidence(evidence: &Path) -> Outcome {
-    let spec = Format::Json(JsonSpec {
-        required: vec![("judged_packages".into(), JsonType::Number)],
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    });
+    let spec = Format::Json(&[("judged_packages", JsonType::Number)]);
     report::read(&spec, Some(0), evidence)
 }
 

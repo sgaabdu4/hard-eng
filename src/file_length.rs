@@ -1,5 +1,6 @@
 //! A file written by hand that a change makes too long to be read whole.
 
+use crate::design_parts::ending;
 use crate::foreign;
 use crate::git::{self, Change};
 use crate::own_format::Split;
@@ -15,8 +16,7 @@ const ENDINGS: [&str; 12] = [
 ];
 
 pub(crate) fn is_sized(root: &Path, path: &str) -> bool {
-    let ending = path.rsplit_once('.').map_or("", |(_, ending)| ending);
-    ENDINGS.contains(&ending) && !has_modules_folder(path) && !foreign::is_foreign(root, path)
+    ENDINGS.contains(&ending(path)) && !has_modules_folder(path) && !foreign::is_foreign(root, path)
 }
 
 /// How often the text is longer than the limit. A long file of the base is old, but it cannot grow without end.

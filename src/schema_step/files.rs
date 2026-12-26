@@ -78,9 +78,7 @@ fn source(path: &str, text: String, mut read: impl FnMut(&str) -> Option<String>
 }
 
 pub(super) fn source_now(root: &Path, path: &str, text: String) -> Source {
-    source(path, text, |at| {
-        String::from_utf8(git::read_project_file(root, at)?).ok()
-    })
+    source(path, text, |at| git::project_text(root, at))
 }
 
 pub(super) fn source_at(
@@ -122,8 +120,7 @@ pub(super) fn including(root: &Path, changes: &[Change]) -> BTreeSet<String> {
         for folder in folders.flatten().chain([""]) {
             for name in configs_in(root, folder) {
                 let config = format!("{folder}{name}");
-                let text = git::read_project_file(root, &config);
-                let text = text.and_then(|bytes| String::from_utf8(bytes).ok());
+                let text = git::project_text(root, &config);
                 let takes = text.is_some_and(|text| {
                     let mut parts = includes(&config, &text).into_iter();
                     parts.any(|(_, at)| at.is_ok_and(|at| at == path))
@@ -149,7 +146,7 @@ pub(super) fn d1_folders(root: &Path) -> Result<BTreeSet<String>, CheckError> {
         let Ok(text) = String::from_utf8(fs::read(root.join(&path)).map_err(io)?) else {
             continue;
         };
-        if let Some(settings) = settings(name, &text) {
+        if let Ok(settings) = settings(name, &text) {
             found.extend(
                 named_folders(&settings)
                     .iter()
@@ -160,15 +157,16 @@ pub(super) fn d1_folders(root: &Path) -> Result<BTreeSet<String>, CheckError> {
     Ok(found)
 }
 
-fn settings(name: &str, text: &str) -> Option<Object> {
+pub(super) fn settings(name: &str, text: &str) -> Result<Object, String> {
     if name.ends_with(".toml") {
-        let table: toml::Table = toml::from_str(text).ok()?;
-        match serde_json::to_value(table).ok()? {
-            Value::Object(object) => Some(object),
-            _ => None,
+        let table: toml::Table =
+            toml::from_str(text).map_err(|error| error.message().to_owned())?;
+        match serde_json::to_value(table).map_err(|error| error.to_string())? {
+            Value::Object(object) => Ok(object),
+            _ => Ok(Object::new()),
         }
     } else {
-        plain::object(text).ok()
+        plain::object(text)
     }
 }
 
@@ -270,7 +268,8 @@ mod tests {
 
     #[test]
     fn a_d1_binding_names_its_folder_and_another_binding_names_none() {
-        let folders = |name: &str, text: &str| settings(name, text).map(|one| named_folders(&one));
+        let folders =
+            |name: &str, text: &str| settings(name, text).ok().map(|one| named_folders(&one));
         let toml = "[[d1_databases]]\nbinding = \"DB\"\n[[env.live.d1_databases]]\nbinding = \"DB\"\nmigrations_dir = \"sql\"\n";
         let mut found = folders("wrangler.toml", toml).unwrap_or_default();
         found.sort();

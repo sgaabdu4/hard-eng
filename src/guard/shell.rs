@@ -1,5 +1,6 @@
 use super::braces::{self, Sign};
 use super::program;
+use crate::code::all_children;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
 use std::cell::{Cell, RefCell};
@@ -417,7 +418,11 @@ pub(super) fn whole(source: &str) -> Option<String> {
             }
             _ => {}
         }
-        open.extend(children(node).into_iter().map(|next| (next, node.kind())));
+        open.extend(
+            all_children(node)
+                .into_iter()
+                .map(|next| (next, node.kind())),
+        );
     }
     names.sort_by_key(|name| name.start);
     let mut text = String::new();
@@ -466,7 +471,7 @@ fn past_its_end(doc: &StrDoc<SupportLang>, source: &str) -> Option<Range<usize>>
         {
             return Some(node.start_byte()..end);
         }
-        open.extend(children(node).into_iter().rev());
+        open.extend(all_children(node).into_iter().rev());
     }
     None
 }
@@ -505,7 +510,7 @@ pub(super) fn read(source: &str) -> Result<Reading, String> {
             reader.reading.functions.push((node.byte_range(), name));
         }
         let from = open.len();
-        open.extend(children(node));
+        open.extend(all_children(node));
         open.get_mut(from..).unwrap_or_default().reverse();
     }
     nodes.into_iter().for_each(|node| reader.visit(node));
@@ -519,7 +524,7 @@ pub(super) fn read(source: &str) -> Result<Reading, String> {
 pub(crate) fn is_pair(source: &str) -> bool {
     let doc = StrDoc::try_new(source, SupportLang::Bash);
     doc.is_ok_and(|doc| {
-        let parts = children(doc.tree.root_node());
+        let parts = all_children(doc.tree.root_node());
         matches!(&*parts, [only] if only.kind() == "command" && only.child_count() == 2)
     })
 }
@@ -587,10 +592,6 @@ fn lists(parts: &[(bool, Word)]) -> bool {
         && (has('p') || rest.iter().all(|word| word.starts_with('-')))
 }
 
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
-    node.children(&mut node.walk()).collect()
-}
-
 struct Reader<'s> {
     source: &'s str,
     reading: Reading,
@@ -610,16 +611,19 @@ impl Reader<'_> {
                 self.reading.subshells.push(node.byte_range());
             }
             "pipeline" => {
-                let piped = children(node).into_iter().filter(Node::is_named);
+                let piped = all_children(node).into_iter().filter(Node::is_named);
                 let own = piped.map(|part| {
                     let list = listed(part);
-                    let last = list.and_then(|list| children(list).pop());
+                    let last = list.and_then(|list| all_children(list).pop());
                     last.unwrap_or(part)
                 });
                 self.reading
                     .subshells
                     .extend(own.map(|part| part.byte_range()));
-                let parts = children(node).into_iter().filter(Node::is_named).skip(1);
+                let parts = all_children(node)
+                    .into_iter()
+                    .filter(Node::is_named)
+                    .skip(1);
                 let pipes =
                     parts.map(|part| (node.start_byte()..part.start_byte(), part.byte_range()));
                 self.reading.pipes.extend(pipes);
@@ -627,14 +631,14 @@ impl Reader<'_> {
             "command" => self.command(node),
             "redirected_statement" => self.redirected(node),
             "function_definition" => {
-                for part in children(node) {
+                for part in all_children(node) {
                     if part.kind() == "file_redirect" {
                         self.redirect(part, &mut Call::default());
                     }
                 }
             }
             "for_statement" => {
-                let mut parts = children(node);
+                let mut parts = all_children(node);
                 let is_list = node.child(0).is_some_and(|word| word.kind() == "for")
                     && parts.iter().any(|part| part.kind() == "in");
                 parts.retain(|part| LITERALS.contains(&part.kind()));
@@ -686,7 +690,7 @@ impl Reader<'_> {
                     let compares = ["==", "!=", "<=", ">="].contains(&sign);
                     sign.ends_with('=') && !compares || ["++", "--"].contains(&sign)
                 };
-                let parts = children(node);
+                let parts = all_children(node);
                 let name = parts.iter().find(|part| part.is_named()).copied();
                 let is_name =
                     |name: &Node<'_>| ["variable_name", "word", "subscript"].contains(&name.kind());
@@ -762,7 +766,7 @@ impl Reader<'_> {
             "heredoc_redirect" => {
                 self.backticks(node);
                 // The grammar puts the rest of a pipe behind `<<EOF` into the redirect.
-                let rest = children(node).into_iter();
+                let rest = all_children(node).into_iter();
                 let rest = rest.filter(|part| part.kind() == "pipeline");
                 let from = node
                     .parent()
@@ -799,7 +803,7 @@ impl Reader<'_> {
     fn glued(&self, node: Node<'_>) -> Vec<(bool, Word)> {
         let mut found: Vec<(bool, Word)> = Vec::new();
         let (mut from, mut to) = (0, None);
-        for part in children(node) {
+        for part in all_children(node) {
             let is_word = LITERALS.contains(&part.kind());
             let word = self.word(part);
             match found.last_mut() {
@@ -861,7 +865,7 @@ impl Reader<'_> {
             ..Call::default()
         };
         let mut torn = false;
-        let parts = children(node);
+        let parts = all_children(node);
         if let [name, left, sign, right] = parts[..]
             && self.slice(name.start_byte(), name.end_byte()) == "test"
         {
@@ -916,7 +920,7 @@ impl Reader<'_> {
             ..Call::default()
         };
         let mut body = None;
-        for part in children(node) {
+        for part in all_children(node) {
             self.dropped(at, part.start_byte(), &mut added);
             at = part.end_byte();
             match part.kind() {
@@ -935,7 +939,7 @@ impl Reader<'_> {
         };
         let mut last = body;
         while matches!(last.kind(), "list" | "pipeline" | "negated_command") {
-            let Some(next) = children(last).into_iter().rfind(|part| part.is_named()) else {
+            let Some(next) = all_children(last).into_iter().rfind(|part| part.is_named()) else {
                 break;
             };
             last = next;
@@ -944,7 +948,7 @@ impl Reader<'_> {
     }
 
     fn backticks(&mut self, node: Node<'_>) {
-        let parts = children(node);
+        let parts = all_children(node);
         let find = |kind: &str| parts.iter().find(|part| part.kind() == kind);
         let (Some(start), Some(body)) = (find("heredoc_start"), find("heredoc_body")) else {
             return;
@@ -957,7 +961,7 @@ impl Reader<'_> {
         }
         let mut text = String::new();
         let mut at = body.start_byte();
-        for part in children(*body) {
+        for part in all_children(*body) {
             if part.kind() == "command_substitution" {
                 text.push_str(self.slice(at, part.start_byte()));
                 text.push_str("$_");
@@ -994,10 +998,12 @@ impl Reader<'_> {
 
     /// The grammar puts the words after a redirect's target into the redirect.
     fn redirect(&mut self, node: Node<'_>, call: &mut Call) {
-        let has = |sign: &str| children(node).iter().any(|part| part.kind() == sign);
-        let is_output = children(node).iter().any(|part| part.kind().contains('>'));
+        let has = |sign: &str| all_children(node).iter().any(|part| part.kind() == sign);
+        let is_output = all_children(node)
+            .iter()
+            .any(|part| part.kind().contains('>'));
         let mut targets = 0;
-        for part in children(node) {
+        for part in all_children(node) {
             match part.kind() {
                 "file_redirect" => self.redirect(part, call),
                 "heredoc_body" => call.input.push(self.word(part)),
@@ -1025,7 +1031,7 @@ impl Reader<'_> {
 
     fn assignment(&self, node: Node<'_>) -> Word {
         let mut word = Word::default();
-        for part in children(node) {
+        for part in all_children(node) {
             word.add(self.word(part));
         }
         word.source = self.slice(node.start_byte(), node.end_byte()).to_owned();
@@ -1034,7 +1040,7 @@ impl Reader<'_> {
 
     fn unread(&mut self, node: Node<'_>) {
         let mut at = node.start_byte();
-        for part in children(node) {
+        for part in all_children(node) {
             self.loose(at, part.start_byte());
             if LITERALS.contains(&part.kind()) {
                 let words = self.words(part).into_iter().map(|word| word.text);
@@ -1112,7 +1118,7 @@ impl Reader<'_> {
         if inner.is_some() && from > 0 && self.slice(from - 1, from) == "{" {
             signs.push(Sign::Open);
         }
-        for part in children(whole) {
+        for part in all_children(whole) {
             match (part.kind(), self.slice(part.start_byte(), part.end_byte())) {
                 ("word", "{") => signs.push(Sign::Open),
                 ("word", "}") => signs.push(Sign::Close),
@@ -1179,7 +1185,7 @@ impl Reader<'_> {
                 word.add(Word::plain(&unescaped(self.slice(from, to), quoted)));
             }
         };
-        for part in children(node) {
+        for part in all_children(node) {
             plain(at, part.start_byte(), &mut word);
             at = part.end_byte();
             match part.kind() {

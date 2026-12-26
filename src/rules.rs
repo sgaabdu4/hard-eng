@@ -133,12 +133,10 @@ impl Engine {
         &self,
         files: &std::collections::BTreeMap<String, String>,
     ) -> Result<Scan, String> {
-        let mut run = facts::Run::new(files)?;
         let mut scan = Scan::default();
         for rule in &self.rules {
             if let Some(input) = rule.input {
-                scan.findings
-                    .extend(project_matches(rule, input, &mut run)?);
+                scan.findings.extend(project_matches(rule, input, files)?);
             }
         }
         Ok(scan)
@@ -341,10 +339,10 @@ fn rule_ending(language: Language) -> String {
 fn project_matches(
     rule: &Rule,
     input: facts::Input,
-    run: &mut facts::Run,
+    files: &facts::Files,
 ) -> Result<Vec<Location>, String> {
     let mut hits = Vec::new();
-    for record in run.records(input)? {
+    for record in facts::records(files, input)? {
         if !lines(&record.tree, rule, None)?.is_empty() {
             hits.push(Location {
                 file: record.file.clone(),
@@ -357,6 +355,31 @@ fn project_matches(
     Ok(hits)
 }
 
+fn taken<T: serde::de::DeserializeOwned>(
+    yaml: &mut serde_json::Value,
+    key: &str,
+) -> Result<Option<T>, String> {
+    yaml.as_object_mut()
+        .and_then(|obj| obj.remove(key))
+        .map(serde_json::from_value::<T>)
+        .transpose()
+        .map_err(|e| e.to_string())
+}
+
+fn outside_rust_tests(rule: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({"all": [rule], "not": {"inside": {
+        "any": [{"kind": "mod_item"}, {"kind": "function_item"}],
+        "stopBy": "end",
+        "follows": {
+            "kind": "attribute_item",
+            "regex": r"^#\s*\[\s*(?:cfg\s*\(\s*test\s*\)|test)\s*\]",
+            "stopBy": {"not": {"any": [
+                {"kind": "attribute_item"}, {"kind": "line_comment"}, {"kind": "block_comment"}
+            ]}}
+        }
+    }}})
+}
+
 fn compile(
     name: &str,
     text: &str,
@@ -364,26 +387,17 @@ fn compile(
     rules: &mut Vec<Rule>,
 ) -> Result<(), String> {
     let (mut yaml, examples, scope) = schema::documents(name, text)?;
-    let input = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("facts"))
-        .map(serde_json::from_value::<facts::Input>)
-        .transpose()
-        .map_err(|e| e.to_string())?;
+    let input = taken::<facts::Input>(&mut yaml, "facts")?;
     tokens::expand(&mut yaml)?;
-    let through = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("through"))
-        .map(serde_json::from_value::<String>)
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    let once_per_line = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("oncePerLine"))
-        .map(serde_json::from_value::<OncePerLine>)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or(OncePerLine::Enabled(false));
+    if scope == Scope::Production
+        && yaml["language"]
+            .as_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case("rust"))
+    {
+        yaml["rule"] = outside_rust_tests(yaml["rule"].take());
+    }
+    let through = taken::<String>(&mut yaml, "through")?;
+    let once_per_line = taken(&mut yaml, "oncePerLine")?.unwrap_or(OncePerLine::Enabled(false));
     let mut pattern = |key: &str| {
         yaml.as_object_mut()
             .and_then(|obj| obj.remove(key))
@@ -400,40 +414,16 @@ fn compile(
     let unread_context = pattern("unreadContext")?;
     let requires_import = pattern("requiresImport")?;
     let requires_text = pattern("requiresText")?;
-    let tokens = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("tokens"))
-        .map(serde_json::from_value::<tokens::Tokens>)
-        .transpose()
-        .map_err(|e| e.to_string())?;
-    let syntax = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("syntax"))
-        .map(serde_json::from_value::<Syntax>)
-        .transpose()
-        .map_err(|e| e.to_string())?
+    let tokens = taken::<tokens::Tokens>(&mut yaml, "tokens")?;
+    let syntax = taken::<Syntax>(&mut yaml, "syntax")?.unwrap_or_default();
+    let imports =
+        taken::<std::collections::BTreeMap<String, imports::Targets>>(&mut yaml, "imports")?
+            .unwrap_or_default();
+    let when = taken::<std::collections::BTreeMap<String, scope::Condition>>(&mut yaml, "when")?
         .unwrap_or_default();
-    let imports = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("imports"))
-        .map(serde_json::from_value::<std::collections::BTreeMap<String, imports::Targets>>)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    let when = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("when"))
-        .map(serde_json::from_value::<std::collections::BTreeMap<String, scope::Condition>>)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
-    let constants = yaml
-        .as_object_mut()
-        .and_then(|obj| obj.remove("constants"))
-        .map(serde_json::from_value::<std::collections::BTreeMap<String, constants::Condition>>)
-        .transpose()
-        .map_err(|e| e.to_string())?
-        .unwrap_or_default();
+    let constants =
+        taken::<std::collections::BTreeMap<String, constants::Condition>>(&mut yaml, "constants")?
+            .unwrap_or_default();
     let file_rule = yaml.as_object_mut().and_then(|obj| obj.remove("fileRule"));
     let mut config: SerializableRuleConfig<Language> =
         serde_json::from_value(yaml).map_err(|e| e.to_string())?;
@@ -465,15 +455,17 @@ fn compile(
                 let patterns = text.split_once("\n---\n").map_or(text, |(rule, _)| rule);
                 format!("rule {} ({lang}): {e:?}\n{patterns}", config.id)
             })?;
-        if let Some(name) = &through
-            && !compiled.matcher.defined_vars().contains(name.as_str())
-        {
-            return Err(format!("unbound end capture {name}"));
+        let bound = |noun: &str, name: &str| {
+            let found = compiled.matcher.defined_vars().contains(name);
+            found
+                .then_some(())
+                .ok_or_else(|| format!("unbound {noun} capture {name}"))
+        };
+        if let Some(name) = &through {
+            bound("end", name)?;
         }
-        if let OncePerLine::Capture(name) = &once_per_line
-            && !compiled.matcher.defined_vars().contains(name.as_str())
-        {
-            return Err(format!("unbound line capture {name}"));
+        if let OncePerLine::Capture(name) = &once_per_line {
+            bound("line", name)?;
         }
         for (name, targets) in &imports {
             if targets.names().is_empty()
@@ -484,22 +476,16 @@ fn compile(
             }
         }
         for var in when.keys() {
-            if !compiled.matcher.defined_vars().contains(var.as_str()) {
-                return Err(format!("unbound scope capture {var}"));
-            }
+            bound("scope", var)?;
         }
         for var in constants.keys() {
-            if !compiled.matcher.defined_vars().contains(var.as_str()) {
-                return Err(format!("unbound constant capture {var}"));
-            }
+            bound("constant", var)?;
         }
         let file_rule = if let Some(guard) = &file_rule {
             let capture = guard["capture"]
                 .as_str()
                 .ok_or("fileRule requires a capture")?;
-            if !compiled.matcher.defined_vars().contains(capture) {
-                return Err(format!("unbound fileRule capture {capture}"));
-            }
+            bound("fileRule", capture)?;
             let raw: SerializableRuleConfig<Language> = serde_json::from_value(serde_json::json!({
                 "id":config.id, "language":lang, "rule":guard["rule"]
             }))
@@ -613,7 +599,7 @@ fn check_example(
     if let Some(input) = rule.input {
         let files = serde_json::from_str(source).map_err(|e| format!("{kind} input files: {e}"))?;
         let path = path.ok_or_else(|| format!("{kind} project example needs a path"))?;
-        let hits = project_matches(rule, input, &mut facts::Run::new(&files)?)?;
+        let hits = project_matches(rule, input, &files)?;
         if hits.iter().any(|hit| hit.file != path)
             || hits
                 .iter()

@@ -12,7 +12,6 @@ use crate::work::{self, CheckError, Loaded};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expected {
-    pub workflow: String,
     pub job: String,
 }
 
@@ -148,7 +147,6 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
 /// `check` leaves this job to `verify`, because its look at the pages would slow each check.
 pub(crate) fn screens_job(is_due: bool) -> Option<Expected> {
     is_due.then(|| Expected {
-        workflow: WORKFLOW.to_owned(),
         job: SCREENS.to_owned(),
     })
 }
@@ -205,7 +203,6 @@ pub(crate) fn planned(
         .into_iter()
         .filter(|(_, needed)| *needed)
         .map(|(job, _)| Expected {
-            workflow: WORKFLOW.to_owned(),
             job: job.to_owned(),
         })
         .collect()

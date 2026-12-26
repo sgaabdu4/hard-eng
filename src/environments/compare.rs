@@ -90,8 +90,6 @@ fn beside(key: &Key, all: &Beside<'_>, found: &mut Vec<Found>) {
         return;
     }
     if known.contains("a list") {
-        let mut inner = key.clone();
-        inner.push("[]".to_owned());
         let entries: Beside<'_> = all
             .iter()
             .map(|(name, values)| {
@@ -101,7 +99,7 @@ fn beside(key: &Key, all: &Beside<'_>, found: &mut Vec<Found>) {
             .filter(|(_, entries)| !entries.is_empty())
             .collect();
         if !entries.is_empty() {
-            beside(&inner, &entries, found);
+            beside(&text::below(key, "[]"), &entries, found);
         }
         return;
     }
@@ -123,8 +121,7 @@ fn beside(key: &Key, all: &Beside<'_>, found: &mut Vec<Found>) {
         .flat_map(|object| object.keys())
         .collect();
     for setting in every {
-        let mut inner = key.clone();
-        inner.push(setting.clone());
+        let inner = text::below(key, setting);
         let mut there = Beside::new();
         let mut lacking = Vec::new();
         for (name, objects) in &objects {
@@ -244,22 +241,16 @@ fn ids(object: &Map<String, Value>) -> Ids {
 }
 
 fn marks(value: &Value, key: &Key, ids_here: &Ids, all: &mut BTreeMap<String, Vec<Mark>>) {
-    let below = |name: &str| {
-        key.iter()
-            .cloned()
-            .chain([name.to_owned()])
-            .collect::<Key>()
-    };
     match value {
         Value::Object(inner) => {
             let own = ids(inner);
             for (name, value) in inner {
-                marks(value, &below(name), &own, all);
+                marks(value, &text::below(key, name), &own, all);
             }
         }
         Value::Array(items) => {
             for item in items {
-                marks(item, &below("[]"), ids_here, all);
+                marks(item, &text::below(key, "[]"), ids_here, all);
             }
         }
         value => {

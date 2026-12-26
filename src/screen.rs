@@ -31,7 +31,7 @@ pub struct Part {
 
 /// What tells whether a part is the same in two captures of one page.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub enum Print {
     /// The digest of all that the page shows of the part: its elements, texts, styles and sizes.
     Digest(String),
@@ -479,10 +479,6 @@ impl Judged {
 
     pub fn told(&self) -> &[Seen] {
         &self.told
-    }
-
-    pub fn blocks(&self) -> bool {
-        !self.new.is_empty()
     }
 }
 

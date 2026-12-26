@@ -21,6 +21,22 @@ pub(crate) fn one_line(text: &str) -> String {
     text.replace(|sign: char| sign.is_control() || turns(sign), " ")
 }
 
+pub(crate) fn first_of<S: AsRef<str>>(names: &[S], shown: usize) -> String {
+    let first: Vec<&str> = names.iter().take(shown).map(AsRef::as_ref).collect();
+    match names.len().saturating_sub(shown) {
+        0 => first.join(", "),
+        more => format!("{} and {more} more", first.join(", ")),
+    }
+}
+
+pub(crate) fn first_lines(lines: &[String], listed: usize) -> String {
+    let shown: String = lines.iter().take(listed).map(String::as_str).collect();
+    match lines.len().saturating_sub(listed) {
+        0 => shown,
+        more => format!("{shown}  and {more} more\n"),
+    }
+}
+
 /// A sign that shows the text after it in another order.
 fn turns(sign: char) -> bool {
     matches!(sign, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')

@@ -14,12 +14,12 @@ use crate::layers;
 use crate::owed::Why;
 use crate::own_format::Split;
 use crate::react_doctor;
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::report::{self, JsonType, Outcome};
 use crate::store::{Lookup, Store};
 use crate::supply::{self, Answer};
 use crate::tools::{Proof, sha256_hex};
 use crate::tsc;
-use crate::work::{CheckError, Job, TempFolder, has_modules_folder, identity, io};
+use crate::work::{self, CheckError, Job, Joined, TempFolder, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -27,7 +27,6 @@ use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::thread::JoinHandle;
 
 /// The languages, each with its own tool and its own job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,31 +97,8 @@ pub(crate) struct Run {
     pub(crate) is_stored_only: bool,
 }
 
-/// The job beside the other ones. It is never left behind: the end of the value waits for it.
-pub(crate) struct Beside(Option<JoinHandle<Result<Option<Answer>, CheckError>>>);
-
-impl Beside {
-    pub(crate) fn start(due: Run) -> Beside {
-        Beside(Some(std::thread::spawn(move || stored_or_run(&due))))
-    }
-
-    pub(crate) fn is_over(&self) -> bool {
-        self.0.as_ref().is_none_or(JoinHandle::is_finished)
-    }
-
-    pub(crate) fn answer(mut self) -> Result<Option<Answer>, CheckError> {
-        let failed = |_| CheckError("the job for dead code stopped".to_owned());
-        let job = self.0.take();
-        job.map_or(Ok(None), |job| job.join().map_err(failed)?)
-    }
-}
-
-impl Drop for Beside {
-    fn drop(&mut self) {
-        if let Some(job) = self.0.take() {
-            let _ = job.join();
-        }
-    }
+pub(crate) fn beside(due: Run) -> Joined<Option<Answer>> {
+    Joined::start(move || stored_or_run(&due))
 }
 
 /// A new export has a finding far from the change, so each file that Fallow can read counts.
@@ -351,8 +327,20 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .map(|place| shown(&now, place))
         .collect();
     let layers_changed = match run.language {
-        Language::Script => layers::changed(&run.root, &run.base, &run.changes)?,
-        Language::Dart => dart_layers::changed(&run.root, &run.base, &run.changes)?,
+        Language::Script => layers::changed(
+            &run.root,
+            &run.base,
+            &run.changes,
+            layers::is_settings,
+            layers::stated,
+        )?,
+        Language::Dart => layers::changed(
+            &run.root,
+            &run.base,
+            &run.changes,
+            dart_layers::is_settings,
+            dart_layers::stated_in,
+        )?,
         Language::React | Language::DartRules => Vec::new(),
     };
     let settings = match run.language {
@@ -421,13 +409,7 @@ fn shown(all: &Marked, place: &Place) -> Value {
 fn note_of(name: &str, report: &[u8]) -> Option<String> {
     let body: Value = serde_json::from_slice(report).ok()?;
     let of_files = |key: &str, words: &str| {
-        let files = body.get(key).and_then(Value::as_array);
-        let files: Vec<&str> = files
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        (!files.is_empty()).then(|| format!("{name}: {words}: {}", files.join(", ")))
+        report::listed(&body, key, words).map(|said| format!("{name}: {said}"))
     };
     let changed = of_files(
         LAYERS,
@@ -602,43 +584,21 @@ pub(crate) fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
 
 fn placed(run: &Run, report: &[u8]) -> Result<Job, CheckError> {
     let name = run.language.job();
-    let evidence = run.dir.join(format!("{name}.evidence.json"));
-    fs::write(&evidence, report).map_err(io)?;
-    let spec = Format::Json(JsonSpec {
-        required: vec![
-            ("old".into(), JsonType::Number),
-            ("old_findings".into(), JsonType::Array),
-        ],
-        findings: "findings".into(),
-        places: Some(JsonPlaces {
-            file: "file".into(),
-            line: "line".into(),
-            rule: Some("rule".into()),
-        }),
-    });
-    Ok(Job {
+    work::placed_job(
+        run.dir.join(format!("{name}.evidence.json")),
         name,
-        outcome: report::read(&spec, Some(0), &evidence),
-        skipped: false,
-        inputs: identity(&run.root, name, &[sha256_hex(report)], &[]),
-        evidence,
-    })
+        &[("old", JsonType::Number), ("old_findings", JsonType::Array)],
+        report,
+        identity(&run.root, name, &[sha256_hex(report)], &[]),
+    )
 }
 
 /// A job with no answer that can be trusted.
 fn refused(run: &Run, why: String) -> Result<Answer, CheckError> {
     let name = run.language.job();
     let evidence = run.dir.join(format!("{name}.evidence.json"));
-    fs::write(&evidence, json!({ "refused": why }).to_string()).map_err(io)?;
-    let job = Job {
-        name,
-        inputs: identity(&run.root, name, std::slice::from_ref(&why), &[]),
-        outcome: Outcome::Invalid(why),
-        skipped: false,
-        evidence,
-    };
     Ok(Answer::Done {
-        job,
+        job: work::refused_job(&run.root, name, evidence, why)?,
         hit: false,
         note: None,
     })

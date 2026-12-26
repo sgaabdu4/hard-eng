@@ -40,11 +40,6 @@ pub(crate) const FILES: [&str; 5] = [
 
 pub(crate) const HOOK_FILES: [&str; 3] = [hooks::CLAUDE, hooks::CODEX, hooks::ANTIGRAVITY];
 
-/// If the project takes this file of its folder with a new program.
-pub(crate) fn is_of_pin(name: &str) -> bool {
-    pin::FILES.contains(&name)
-}
-
 /// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.
 /// `pinned` is the project folder when the project holds a lock file.
 pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>) -> Option<String> {

@@ -1,8 +1,7 @@
 //! Which SQL files run on one database, and what the project says about that database.
 
-use super::files::joined;
+use super::files::{joined, settings};
 use super::is_in;
-use crate::plain::{self, Object};
 use serde_json::Value;
 use sqlparser::tokenizer::Token;
 use std::collections::BTreeSet;
@@ -51,16 +50,7 @@ pub(crate) fn is_supabase_config(path: &str) -> bool {
 
 /// The schemas that the config file opens to the web, or why it cannot be read.
 pub(super) fn exposed(path: &str, text: &str) -> Result<BTreeSet<String>, String> {
-    let settings: Object = if path.ends_with(".toml") {
-        let table: toml::Table =
-            toml::from_str(text).map_err(|error| error.message().to_owned())?;
-        match serde_json::to_value(table).map_err(|error| error.to_string())? {
-            Value::Object(object) => object,
-            _ => Object::new(),
-        }
-    } else {
-        plain::object(text)?
-    };
+    let settings = settings(path, text)?;
     let of_api = settings.get("api").and_then(|api| api.get("schemas"));
     let named = of_api.or_else(|| settings.get("schemas"));
     let named = named.and_then(Value::as_array).into_iter().flatten();

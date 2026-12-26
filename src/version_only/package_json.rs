@@ -1,13 +1,8 @@
 use super::tables::{Moved, fields, versions};
+use crate::graph::DEPENDENCY_SECTIONS;
 use crate::plain::Object;
 use serde_json::{Map, Value};
 
-pub(super) const SECTIONS: [&str; 4] = [
-    "dependencies",
-    "devDependencies",
-    "optionalDependencies",
-    "peerDependencies",
-];
 const TABLES: [&str; 8] = [
     "dependencies",
     "devDependencies",
@@ -69,7 +64,7 @@ fn peers(file: &Object) -> Object {
 
 /// The first section where the lock does not hold what the package file says.
 pub(super) fn differs(manifest: &Object, held: &Object) -> Option<&'static str> {
-    SECTIONS.into_iter().find(|section| {
+    DEPENDENCY_SECTIONS.into_iter().find(|section| {
         if *section == "peerDependencies" {
             peers(manifest) != peers(held)
         } else {
@@ -107,7 +102,7 @@ pub(super) fn root_differs(manifest: &Object, lock: &Object) -> Option<&'static 
     for value in forced.values_mut() {
         let named = value.as_str().and_then(|text| text.strip_prefix('$'));
         let range = named.and_then(|name| {
-            let mut sections = SECTIONS.iter();
+            let mut sections = DEPENDENCY_SECTIONS.iter();
             sections.find_map(|section| manifest.get(*section)?.get(name).cloned())
         });
         if let Some(range) = range {

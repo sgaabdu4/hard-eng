@@ -1,5 +1,6 @@
 use crate::by_tool::ByTool;
 use crate::git::{self, GitError};
+use crate::plain::first_of;
 use crate::{jobs, own_rules, tool_output};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -20,9 +21,7 @@ impl Split {
     pub(crate) fn of(root: &Path, base: &str, files: &[String]) -> Result<Split, GitError> {
         let marked = git::marked(root, files, &MARKS)?;
         let has_words = |file: &&String| {
-            git::read_project_file(root, file)
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .is_some_and(|text| tool_output::is_generated(file, &text))
+            git::project_text(root, file).is_some_and(|text| tool_output::is_generated(file, &text))
         };
         let named: BTreeSet<String> = files.iter().filter(has_words).cloned().collect();
         let by_tool = ByTool::of(root, base, named)?;
@@ -71,16 +70,11 @@ impl Split {
         const NAMED: usize = 10;
         let count = self.left.len();
         let word = if count == 1 { "file" } else { "files" };
-        let named: Vec<&str> = self.left.iter().take(NAMED).map(String::as_str).collect();
-        let more = match count.saturating_sub(NAMED) {
-            0 => String::new(),
-            more => format!(" and {more} more"),
-        };
         (count > 0).then(|| {
             format!(
-                "{}: {count} {word} not formatted, written by a tool or marked as generated or vendored: {}{more}",
+                "{}: {count} {word} not formatted, written by a tool or marked as generated or vendored: {}",
                 jobs::FORMAT,
-                named.join(", ")
+                first_of(&Vec::from_iter(&self.left), NAMED)
             )
         })
     }

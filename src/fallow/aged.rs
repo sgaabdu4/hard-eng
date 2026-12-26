@@ -1,6 +1,7 @@
 //! Which findings the base has too.
 
 use super::{COMPLEX, Mark, Marked, Place, Places, UNUSED_FILE, is_of_package, plain};
+use crate::design_parts;
 use crate::git::{self, Change, GitError};
 use crate::removed_tests::exported_names;
 use crate::test_calls::parsed;
@@ -196,9 +197,7 @@ impl<'a> Ages<'a> {
 
     /// Whether the changed files lost the code of the function that starts at this place.
     fn has_left(&mut self, place: &Place) -> Result<bool, GitError> {
-        let text = git::read_project_file(self.root, &place.0);
-        let code = text
-            .and_then(|bytes| String::from_utf8(bytes).ok())
+        let code = git::project_text(self.root, &place.0)
             .and_then(|text| function_at(&place.0, &text, place.1?));
         match code {
             Some(code) => Ok(self.lost(&code)? > 0),
@@ -230,16 +229,12 @@ fn is_nameless(mark: &Mark) -> bool {
 /// The plain code of the outermost function that starts on this line.
 fn function_at(file: &str, source: &str, line: u32) -> Option<String> {
     let tree = parsed(file, source).ok()?;
-    let mut waiting = vec![tree.root_node()];
-    while let Some(node) = waiting.pop() {
+    for node in design_parts::nodes(tree.root_node()) {
         let is_function = node.kind().contains("function") || node.kind() == "method_definition";
         let row = u32::try_from(node.start_position().row).ok()?;
         if node.is_named() && is_function && row + 1 == line {
             return source.get(node.byte_range()).map(plain);
         }
-        let mut cursor = node.walk();
-        let inner: Vec<_> = node.named_children(&mut cursor).collect();
-        waiting.extend(inner.into_iter().rev());
     }
     None
 }

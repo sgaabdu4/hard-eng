@@ -2,7 +2,9 @@
 use super::actions;
 use super::commands::{Shell, Started};
 use super::paths::{self, join};
+use crate::deploy_start::github::words;
 use crate::git;
+use crate::work::is_yaml;
 use std::path::Path;
 use yaml_serde::Value;
 
@@ -23,10 +25,6 @@ const NOT_JOBS: [&str; 9] = [
 ];
 /// How deep `extends`, `include` and `!reference` are followed.
 const DEPTH: u32 = 10;
-
-fn is_yaml(path: &str) -> bool {
-    path.ends_with(".yml") || path.ends_with(".yaml")
-}
 
 pub(crate) fn is_ci_file(path: &str) -> bool {
     is_yaml(path) && (path.starts_with(WORKFLOWS) || path.starts_with(ACTIONS)) || path == PIPELINE
@@ -58,10 +56,6 @@ pub(super) struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn unknown(&mut self, what: &str) {
-        self.shell.started.unknown.insert(what.to_owned());
-    }
-
     fn steps(&mut self, steps: Option<&Value>, inherited: &Option<String>, file: &str, depth: u32) {
         for step in steps.and_then(Value::as_sequence).into_iter().flatten() {
             if let Some(run) = step.get("run").and_then(Value::as_str) {
@@ -85,7 +79,7 @@ impl Reader<'_> {
 
     fn action(&mut self, folder: &str, depth: u32) {
         if depth > DEPTH {
-            return self.unknown(folder);
+            return self.shell.unknown(folder);
         }
         for name in ["action.yml", "action.yaml"] {
             let path = format!("{folder}/{name}");
@@ -93,12 +87,12 @@ impl Reader<'_> {
                 continue;
             }
             let Some(action) = parsed(self.top, &path) else {
-                return self.unknown(&path);
+                return self.shell.unknown(&path);
             };
             let runs = action.get("runs");
             let using = runs.and_then(|runs| runs.get("using")?.as_str());
             if using != Some("composite") {
-                return self.unknown(&path);
+                return self.shell.unknown(&path);
             }
             let steps = runs.and_then(|runs| runs.get("steps"));
             return self.steps(steps, &Some(String::new()), &path, depth);
@@ -107,7 +101,7 @@ impl Reader<'_> {
 
     fn workflow(&mut self, path: &str) {
         let Some(workflow) = parsed(self.top, path) else {
-            return self.unknown(path);
+            return self.shell.unknown(path);
         };
         let shared = run_default(&workflow, &Some(String::new()));
         let jobs = workflow.get("jobs").and_then(Value::as_mapping);
@@ -116,7 +110,7 @@ impl Reader<'_> {
             let called = job.get("uses").and_then(Value::as_str);
             // A workflow of this repository is read as a file of its own.
             if called.is_some_and(|called| !called.starts_with("./")) {
-                self.unknown(path);
+                self.shell.unknown(path);
             }
             let dir = run_default(job, &shared);
             self.steps(job.get("steps"), &dir, path, 0);
@@ -127,7 +121,7 @@ impl Reader<'_> {
     /// The pipeline file with each local file that it includes; the file itself wins.
     fn included(&mut self, path: &str, depth: u32, all: &mut yaml_serde::Mapping) {
         let Some(file) = parsed(self.top, path) else {
-            return self.unknown(path);
+            return self.shell.unknown(path);
         };
         self.shell.started.pipeline.insert(path.to_owned());
         let include = file.get("include").cloned();
@@ -146,7 +140,7 @@ impl Reader<'_> {
                 }
                 // A template of GitLab itself starts no backend of a project.
                 None if entry.get("template").is_some() => {}
-                _ => self.unknown(path),
+                _ => self.shell.unknown(path),
             }
         }
         for (key, value) in file.as_mapping().into_iter().flatten() {
@@ -165,18 +159,10 @@ impl Reader<'_> {
     fn extended(&mut self, all: &Value, name: &str, depth: u32) -> yaml_serde::Mapping {
         let mut keys = yaml_serde::Mapping::new();
         let Some(job) = all.get(name).and_then(Value::as_mapping) else {
-            self.unknown(PIPELINE);
+            self.shell.unknown(PIPELINE);
             return keys;
         };
-        let parents = match job.get("extends") {
-            Some(Value::String(one)) => vec![one.clone()],
-            Some(Value::Sequence(many)) => many
-                .iter()
-                .filter_map(|one| one.as_str().map(str::to_owned))
-                .collect(),
-            _ => Vec::new(),
-        };
-        for parent in parents {
+        for parent in words(job.get("extends")) {
             if depth < DEPTH {
                 keys.extend(self.extended(all, &parent, depth + 1));
             }
@@ -188,7 +174,7 @@ impl Reader<'_> {
     /// The lines of a script, with each `!reference` in them filled in.
     fn lines(&mut self, all: &Value, value: &Value, depth: u32, lines: &mut Vec<String>) {
         if depth > DEPTH {
-            return self.unknown(PIPELINE);
+            return self.shell.unknown(PIPELINE);
         }
         match value {
             Value::String(line) => lines.push(line.clone()),
@@ -204,7 +190,7 @@ impl Reader<'_> {
                     .try_fold(all, |at, key| at.get(key?));
                 match held {
                     Some(held) => self.lines(all, held, depth + 1, lines),
-                    None => self.unknown(PIPELINE),
+                    None => self.shell.unknown(PIPELINE),
                 }
             }
             _ => {}
@@ -227,7 +213,7 @@ impl Reader<'_> {
             let job = self.extended(&all, &name, 0);
             // A child or a downstream pipeline, which is not read.
             if job.contains_key("trigger") {
-                self.unknown(PIPELINE);
+                self.shell.unknown(PIPELINE);
             }
             let Some(script) = job.get("script") else {
                 continue;

@@ -1,7 +1,7 @@
-use super::host::{API, segments};
+use super::host::{API, BEFORE, segments};
 use super::options::{Argument, Form, is_off, scan};
 use super::shell::{self, Call, RUN_TIME, Word};
-use super::{SHELLS, program, shell_texts, starts_elsewhere, unwrap, values};
+use super::{starts_elsewhere, unwrap, values, wait};
 use crate::git;
 use std::path::{Component, Path, PathBuf};
 
@@ -154,15 +154,7 @@ fn carried_texts(call: &Call) -> Vec<String> {
     let mut call = call.clone();
     let mut texts = Vec::new();
     unwrap(&mut call, &mut texts);
-    if let Some((first, rest)) = call.words.split_first() {
-        let name = program(&first.text);
-        if SHELLS.contains(&name) {
-            texts.extend(shell_texts(rest, &call));
-        } else if name == "eval" {
-            let words: Vec<&str> = rest.iter().map(|word| word.text.as_str()).collect();
-            texts.push(words.join(" "));
-        }
-    }
+    texts.extend(wait::started(&call));
     texts
 }
 
@@ -469,12 +461,6 @@ fn is_own(repo: &str, remotes: &[String]) -> bool {
 }
 
 fn asked(program: &str, words: &[Word]) -> Option<Asked> {
-    const BEFORE: Form = Form {
-        values: "R",
-        attached: "",
-        long: &["repo", "hostname", "group"],
-        short_forms: false,
-    };
     let mut asked = Asked::default();
     let (first, at) = scan(words, BEFORE, true);
     note_repo(&mut asked, &first);

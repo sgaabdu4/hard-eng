@@ -53,11 +53,7 @@ pub fn run(
     let ready: Vec<Ready> = approved
         .heads
         .iter()
-        .map(|(name, head)| Ready {
-            name,
-            head,
-            passed_alone: true,
-        })
+        .map(|(name, head)| Ready { name, head })
         .collect();
     let root = config.root.canonicalize().map_err(|_| {
         vec!["no-root: the folder of --root cannot be read. Next step: give the folder of the project, then run the command again.".to_owned()]
@@ -87,10 +83,7 @@ fn approved(config: &Config, reader: &Host, host: &WriteHost) -> Result<Approved
     let mut told = Vec::new();
     let mut shared: Option<(u64, String)> = None;
     let mut heads = Vec::new();
-    let at = match config.root.as_path() {
-        root if root == Path::new(".") => String::new(),
-        root => format!(" --root {}", git::shell_word(root)),
-    };
+    let at = git::root_flag(&config.root);
     for number in &config.pulls {
         let name = format!("pull request {number}");
         let Ok(found) = host.pull(repo, *number) else {
@@ -267,9 +260,7 @@ impl Judging<'_> {
                 continue;
             }
             return match answer {
-                Answer::Review {
-                    tree, kept, aside, ..
-                } => Ok(self.stays(&tree, &kept, &aside)),
+                Answer::Review { tree, kept, aside } => Ok(self.stays(&tree, &kept, &aside)),
                 Answer::Nothing { aside } => {
                     let mut lines: Vec<String> = aside.iter().map(set_aside).collect();
                     lines.push("nothing-stays: every pull request is set aside.".to_owned());
@@ -290,7 +281,7 @@ impl Judging<'_> {
     /// A tree that this answer rests on and that no run of every package has judged yet.
     fn unproved(&self, answer: &Answer) -> Option<String> {
         let (whole, aside) = match answer {
-            Answer::Check { tree, .. } => return Some(tree.clone()),
+            Answer::Check { tree } => return Some(tree.clone()),
             Answer::Review { tree, aside, .. } => (Some(tree), aside),
             Answer::Nothing { aside } => (None, aside),
             _ => return None,
@@ -408,10 +399,10 @@ fn set_aside(aside: &Aside) -> String {
     let with = match &aside.with {
         With::Base => "the base branch".to_owned(),
         With::Member(other) => format!("pull request {other}"),
-        With::Each(proved) => listed(proved.members(), proved.base()).join(" and "),
-        With::OneOf(possible) => format!(
+        With::Each(causes) => listed(&causes.members, causes.base).join(" and "),
+        With::OneOf(causes) => format!(
             "one or more of these, which is possible and not proved: {}",
-            listed(possible.members(), possible.base()).join(", ")
+            listed(&causes.members, causes.base).join(", ")
         ),
     };
     match &aside.cause {
