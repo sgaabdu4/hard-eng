@@ -232,6 +232,8 @@ fn address(owed: &Owed, page: &str) -> Option<String> {
 struct Asked {
     /// Each route that the change adds, with the changed file.
     routes: BTreeMap<String, String>,
+    /// The route of an old page, when each other one is new.
+    beside: Option<String>,
     problems: Vec<String>,
     add: Vec<String>,
     is_dirty: bool,
@@ -259,6 +261,7 @@ impl Asked {
                 }
             }
         }
+        self.beside = owed.beside(&all).and_then(|page| written(page));
         for page in owed.missing(&all).into_iter().filter(|one| one.is_pattern) {
             let of = format!(
                 "the page {} can show the change of {}, and no --route is an address of it.",
@@ -458,6 +461,11 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     for (route, because) in &asked.routes {
         println!("screen: added --route {route}, because of the change of {because}");
     }
+    if let Some(route) = &asked.beside {
+        println!(
+            "screen: added --route {route}, because each other page is new, and only an old page shows which faults of a shared part are old"
+        );
+    }
     if is_unkept {
         println!(
             "screen: --closed keeps a capture only with --browser <file> or the pinned browser, so each capture is taken anew. Next step: run hard-eng tools install chrome-headless-shell one time"
@@ -477,7 +485,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         .canonicalize()
         .unwrap_or_else(|_| config.root.clone());
     let app = config.app.clone();
-    let added: Vec<String> = asked.routes.into_keys().collect();
+    let added: Vec<String> = asked.routes.into_keys().chain(asked.beside).collect();
     let ended = bun().map_err(CheckError).and_then(|bun| {
         config.run(&bun, |ready: Ready| {
             let plan = words

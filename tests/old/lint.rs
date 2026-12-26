@@ -211,7 +211,10 @@ fn a_file_that_is_only_renamed_keeps_its_old_findings_and_a_copy_brings_them_aga
     let (passed, said) = check(&repo)?;
     assert!(!passed && said.contains("other.ts:2"), "{said}");
     fs::remove_file(repo.root.join("packages/shared/src/other.ts"))?;
-    repo.append(NEW, "export var size = 8;\n")?;
+    repo.append(NEW, "export const size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed && said.contains(NOTE), "{said}");
+    repo.append(NEW, "export var width = 8;\n")?;
     let (passed, said) = check(&repo)?;
     assert!(!passed && said.contains("number.ts:2 "), "{said}");
     Ok(())
