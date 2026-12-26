@@ -1,20 +1,21 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.3
+## New in 0.1.4
 
-- **Less work for your computer:** the type check, React Doctor and the search for the tests of a change start from what the last run already knows. The scan for secrets starts first.
-- **Fewer false alarms in pages:** seven kinds are gone, such as very small initials in a round picture, a choice whose words break over two lines, and classes that only place a part.
-- **Pages that jump:** a part of the first screen that moves while the page opens is named, with both places and the width.
-- **Frames of other sites:** a page with such a frame, for example a payment form, is measured with the small browser too.
-- **One list in one place:** a fixed list of four or more words that stands in a second file of the same package is named. Copied Python code is named only when the lines do real work.
-- **Dart and Flutter:** a test file with a wrong name is named, two runs at once keep their own reports, and code that only the phone side of an app starts is no longer called unused. A `retry` that belongs to a class inside a test no longer counts as a retry of that test.
-- **Moving to a new version:** a request that moves the program can repair what the new version cannot judge on the old state. A Dart lock file that does not fit on the old state no longer stops such a request.
-- **Old findings:** each part of a line counts, so a formatter that splits a line adds no finding. The first counts of your project can rise with this version: run `hard-eng pin --base <commit> --write` once in the request that moves it.
-- **Python on your own build machine:** the check on GitHub gets `uv` from Hard Eng with a checksum, so the machine needs no `pipx`.
-- **End of a turn:** after a stop the agent gives its whole answer again, not only the repair.
-- **README:** it has 95 lines now. Everything else stands in `hard-eng help` and in the messages of the program.
+- **Faster tests at a push:** the changed pages are compared while the Bun tests run, a first run uses each processor, and a copied or restored machine reads the project once and not at each step.
+- **Workflow on GitHub:** the list of known faults is fetched once a day, and a machine of your own can keep it.
+- **Large reviews:** a change that is too large for one review is read in parts that count together. A point that must be repaired needs a test that shows it, or a reason. The rounds go on when the branch gets a new name.
+- **Documents and skills:** a file, a command or a link that leads nowhere is named, and texts for agents have a length that they can read whole.
+- **Guides:** seven short ones are left. What `check` says itself stands in no guide any more.
+- **Checks that are back:** real clocks in Python tests, keys of an error service in the code, Flutter apps that turn the Impeller renderer off, and browser tests that no job starts.
+- **Pages:** a start page that is blank until its script runs, a block that covers the line of its card, and rows whose ends stand far apart on a wide screen are named. `hard-eng screen --drag` tries a drag.
+- **Less to look at:** a page that looks and reads as before asks for no look. The browser that measures your pages calls nothing outside your machine.
+- **Old pages:** pages without a shared frame are old findings now, and a change to one pays a part of them. The first counts of your project can rise: run `hard-eng pin --base <commit> --write` once in the request that moves it.
+- **Dart and Flutter:** the tests of a package count for an exact copy of it, and the workflow gets the packages of each package below an app.
+- **Plans:** good rows are proved also when another row has a fault, and a plan with many rows says what can stand alone.
+- **Fewer false alarms:** renamed files, tables of numbers that looked like a list of packages, frames around all pages, and a Python worker that hung at its end.
 
-**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.3/README.md#a-new-version).
+**Do you have an earlier 0.1 version?** The README says how to [take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#a-new-version).
 
 ## What it does
 
@@ -38,9 +39,9 @@ sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
 /tmp/hard-eng-first/hard-eng install
 ```
 
-The script compares the program with its checksum before it starts it. The [README](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.3/README.md#first-steps) has the steps after that.
+The script compares the program with its checksum before it starts it. The [README](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#first-steps) has the steps after that.
 
-**Do you have the older version?** Follow [Move from the old version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.3/README.md#move-from-the-old-version). Projects that stay on the older version keep working as before.
+**Do you have the older version?** Follow [Move from the old version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.4/README.md#move-from-the-old-version). Projects that stay on the older version keep working as before.
 
 ## What it does not do yet
 
@@ -53,7 +54,7 @@ The script compares the program with its checksum before it starts it. The [READ
 
 ## Files
 
-- `hard-eng-0.1.3-linux-x64.gz` and `hard-eng-0.1.3-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.4-linux-x64.gz` and `hard-eng-0.1.4-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
