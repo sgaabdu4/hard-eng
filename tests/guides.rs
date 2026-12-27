@@ -262,12 +262,13 @@ fn the_block_and_the_guide_plan_name_the_same_changes_that_need_a_plan() -> Test
             "3 files",
             "20 ",
             "added, deleted or renamed",
-            "test line",
+            "test file,",
             "settings",
             "script",
             "lock file",
             "migration",
             "agent instruction",
+            "Test files that only gain lines do not count, new ones too",
         ] {
             assert!(line.contains(case), "{case}: {line}");
         }

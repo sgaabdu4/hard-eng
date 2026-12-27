@@ -35,7 +35,7 @@ macro_rules! guides {
 }
 
 guides! {
-    "plan", 1770, "before a change that is more than small";
+    "plan", 1820, "before a change that is more than small";
     "build", 850, "before the first edit";
     "screens", 720, "before you build or change a page, a pop-up or a card";
     "ai-calls", 350, "when a change adds or edits a call to a model or another paid service";
