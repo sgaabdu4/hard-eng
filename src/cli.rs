@@ -90,9 +90,22 @@ fn command(args: &[String]) -> ExitCode {
                 let own = options(&asked.root, &asked.base, records, bun_tools(&asked.tools));
                 let mut ledger = work::RunLedger::default();
                 let writer = crate::origin::current()?;
-                let mut summary =
-                    check::run_checks(&own, writer, std::env::var_os("CI"), &mut ledger)
-                        .or_else(|error| ledger.stopped(&own, error))?;
+                let is_here =
+                    !crate::origin::is_hosted(&writer) && crate::git::may_know_origin(&own.root);
+                // The two read different things, so the check does not get longer.
+                let (ran, plan) = std::thread::scope(|scope| {
+                    let plan = scope.spawn(|| match is_here {
+                        true => crate::plan_owed::told_here(&own.root, &own.base),
+                        false => Ok(Vec::new()),
+                    });
+                    let ran = check::run_checks(&own, writer, std::env::var_os("CI"), &mut ledger);
+                    (ran, plan.join())
+                });
+                let mut summary = ran.or_else(|error| ledger.stopped(&own, error))?;
+                let plan = plan
+                    .map_err(|_| work::CheckError("the reader of the plan stopped".into()))
+                    .flatten()
+                    .unwrap_or_else(|error| vec![format!("no plan is looked for: {error}")]);
                 if ledger.asks_old {
                     summary = crate::old::checked(&own, summary, |root| {
                         let tools = verify::Tools {
@@ -103,7 +116,10 @@ fn command(args: &[String]) -> ExitCode {
                         options(root, crate::git::EMPTY_TREE, records, tools)
                     })?;
                 }
-                let summary = crate::plan_owed::with_refusal(summary, &asked.root, &asked.base)?;
+                let mut summary =
+                    crate::plan_owed::with_refusal(summary, &asked.root, &asked.base)?;
+                let before_end = summary.lines.len().saturating_sub(1);
+                summary.lines.splice(before_end..before_end, plan);
                 let summary = crate::beside::told("check", &own.root, &own.base, summary)?;
                 Ok(crate::codex::told(&own.root, summary))
             }))
@@ -115,6 +131,7 @@ fn command(args: &[String]) -> ExitCode {
             bun_tools,
             |options| {
                 let summary = verify::run(options)?;
+                let summary = verify::with_gone_tests(summary, &options.root, &options.base)?;
                 let summary = crate::beside::told("verify", &options.root, &options.base, summary)?;
                 Ok(crate::codex::told(&options.root, summary))
             },

@@ -394,6 +394,23 @@ pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, GitError> {
     Ok(accepted(&trusted_git(root)?, root)?.common)
 }
 
+/// Whether the clone can know a branch of the remote `origin`. It starts no Git beyond the first one of a run.
+pub(crate) fn may_know_origin(root: &Path) -> bool {
+    let Ok(common) = common_dir(root) else {
+        return false;
+    };
+    let is_packed = || {
+        fs::read(common.join("packed-refs")).is_ok_and(|text| {
+            let name = b"refs/remotes/origin/";
+            text.windows(name.len()).any(|one| one == name)
+        })
+    };
+    ["refs/remotes/origin", "reftable"]
+        .iter()
+        .any(|folder| common.join(folder).is_dir())
+        || is_packed()
+}
+
 pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
     Ok(accepted(&trusted_git(root)?, root)?.top)
 }

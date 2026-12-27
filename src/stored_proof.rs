@@ -3,6 +3,7 @@ use crate::criteria::Moment;
 use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::named_commits;
+use crate::plan_owed;
 use crate::plan_run;
 use crate::prepared::Copied;
 use crate::regression_run;
@@ -212,6 +213,25 @@ pub(crate) fn judge_on_host(
         ));
     }
     Ok((holds, lines))
+}
+
+/// Each landed criteria file that names a test which the work takes away, also before a commit. The host refuses it
+/// too, and no test is needed to know it.
+pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
+    let Ok(id) = git::resolve(root, base) else {
+        return Ok(Vec::new());
+    };
+    let Some((start, head)) = plan_owed::before_commit(root, &id)? else {
+        return Ok(Vec::new());
+    };
+    let changed = regression_run::changed(root, &start, &head)?;
+    let gone = plans_with_a_gone_test(root, &start, &head, &changed)?;
+    let line = |(file, why): (String, String)| {
+        format!(
+            "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
+        )
+    };
+    Ok(gone.into_iter().map(line).collect())
 }
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
