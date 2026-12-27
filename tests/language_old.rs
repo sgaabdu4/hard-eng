@@ -163,7 +163,7 @@ fn a_new_file_and_a_file_that_was_in_the_format_get_no_old_faults() -> Tested {
     Ok(())
 }
 
-const WORKFLOW: &str = "name: tests\non: pull_request_target\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          echo one\n          cat $HOME/a b\n          echo two\n";
+const WORKFLOW: &str = "name: tests\non: pull_request_target\njobs:\n  tests:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          echo one\n          cat $HOME/a b\n          echo two\n    timeout-minutes: 10\n";
 
 #[test]
 fn old_faults_of_a_workflow_stop_no_edit_and_a_new_one_does() -> Tested {
