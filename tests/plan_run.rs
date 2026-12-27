@@ -814,7 +814,7 @@ fn a_file_that_does_not_parse_holds_no_test() -> Tested {
 #[test]
 fn a_test_that_needs_no_fix_file_to_pass_proves_nothing() -> Tested {
     let row = criteria(&[total_row()]);
-    let useless = "the test passes, so these files did not repair the fault";
+    let useless = "the test passes, so these files did not repair a fault of the base";
     let project = Project::new("plan-other-expected-value")?;
     let golden = "packages/app/golden.json";
     let test = "import { expect, test } from \"bun:test\";\nimport { sum } from \"@t/sum\";\nimport golden from \"./golden.json\";\ntest(\"NAME\", () => {\n  expect(sum(5, 3)).toBe(golden.sum);\n});\n".replace("NAME", NAME);
@@ -854,6 +854,30 @@ fn a_fault_of_the_branch_is_not_proved_by_a_test_with_a_new_text() -> Tested {
     project.commit(&[(TEST, &test_text(NAME, "expect(sum(4, 4)).toBe(8);"))])?;
     let told = project.plan("verify")?;
     told.says(1, &["the test passes, so it does not catch the fault"]);
+    told.lacks(&["proved;"]);
+    Ok(())
+}
+
+#[test]
+fn a_repair_that_a_merge_brought_from_the_base_is_not_proved_as_one_of_the_branch() -> Tested {
+    let mut project = Project::new("plan-merged-repair")?;
+    git(&project.top, &["checkout", "-q", "-b", "side"])?;
+    project.commit(&[("own.txt", "own\n")])?;
+    git(&project.top, &["checkout", "-q", "main"])?;
+    project.base = project.commit(&[(FIX, FIXED)])?;
+    git(&project.top, &["checkout", "-q", "side"])?;
+    git(&project.top, &["merge", "-q", "--no-edit", "main"])?;
+    let row = criteria(&[total_row()]);
+    let more = format!("{FIXED}// One more word.\n");
+    project.commit(&[(CRITERIA, &row), (TEST, &plain_test()), (FIX, &more)])?;
+    let told = project.plan("verify")?;
+    told.says(
+        1,
+        &[&format!(
+            "as at the commit {} the test passes, so these files did not repair a fault of the base",
+            project.base
+        )],
+    );
     told.lacks(&["proved;"]);
     Ok(())
 }

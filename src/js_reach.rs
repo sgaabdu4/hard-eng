@@ -62,13 +62,17 @@ const RUNNERS: [&str; 20] = [
     "env",
 ];
 
-/// Whether the file can run code of the project that no import of it names.
-fn is_open(text: &str) -> bool {
+/// Whether the file can run code of the project that no import of it names. With `any_program`, each program that it
+/// starts counts, as `find` and `git grep` read every file.
+fn is_open(text: &str, any_program: bool) -> bool {
     if LOADS.iter().any(|word| text.contains(word)) {
         return true;
     }
     if !STARTS.iter().any(|word| text.contains(word)) {
         return false;
+    }
+    if any_program {
+        return true;
     }
     let mut count = 0;
     let calls = CALLS
@@ -227,7 +231,10 @@ impl<'a> Project<'a> {
         }
         let edges = self.edges.get_or_init(|| self.edges());
         targets.extend(edges.unknown.iter().cloned());
-        let open = self.texts.iter().filter(|(_, text)| is_open(text));
+        let is_plan = |file: &String| !tsc::is_source(file) && !is_text_for_people(file);
+        let has_plan = changed.iter().any(is_plan);
+        let open = self.texts.iter();
+        let open = open.filter(|(_, text)| is_open(text, has_plan));
         targets.extend(open.map(|(file, _)| (*file).clone()));
         let reached = edges.consumers(targets);
         if let Some(file) = preloaded(self.loaded, edges).intersection(&reached).next() {

@@ -693,11 +693,21 @@ fn a_plan_file_starts_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Er
             "shell",
             "expect(require(\"node:child_process\").execFileSync(\"sh\", [\"-c\", \"echo ../../*/*/*.json\"])).toBeDefined();",
         ),
+        (
+            "find",
+            "expect(require(\"node:child_process\").execFileSync(\"find\", [\".\", \"-name\", \"*.json\"])).toBeDefined();",
+        ),
+        (
+            "grep",
+            "expect(require(\"node:child_process\").execSync(\"git grep -l schema_version\")).toBeDefined();",
+        ),
     ];
     for (name, line) in ways {
+        // The word for a walk alone would start the test.
+        let test = reading(line).replace("readdirSync", "existsSync");
         let ran = started(
             &format!("verify-plan-alone-{name}"),
-            &[(far, &reading(line))],
+            &[(far, &test)],
             &[plan],
         )?;
         assert!(ran.contains(far), "{name}: {ran:?}");

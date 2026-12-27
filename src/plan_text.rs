@@ -344,7 +344,7 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
             }
             Side::Unfixed => format!(
                 "on the head with the files of proof.fixes as at the commit {} {}",
-                ask.commit,
+                ask.unfixed.as_ref().map_or("", |one| one.commit.as_str()),
                 unfixed(*run)
             ),
             Side::Head => format!("on the head {}", now(*run, copies)),
@@ -366,7 +366,7 @@ pub(crate) fn failed_at(ask: &Ask) -> String {
 fn unfixed(run: Run) -> &'static str {
     match run {
         Run::Passed => {
-            "the test passes, so these files did not repair the fault. Next step: name the files that did, or commit the test first when the fix is another version of a package."
+            "the test passes, so these files did not repair a fault of the base. Next step: name the files that did, or commit the test first when the fix is another version of a package."
         }
         Run::DidNotStart => {
             "the test stops on an error before its own check fails. Next step: name each file of the code that the fix changes in proof.fixes, or commit the test before the fix."

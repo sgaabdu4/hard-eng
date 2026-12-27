@@ -153,8 +153,7 @@ pub(crate) fn as_read(
             .all(|dirs| match graph::owner(dirs.iter(), path) {
                 None => true,
                 Some(dir) => {
-                    dir == graph::ONE_PACKAGE
-                        && (!path.contains('/') || path.starts_with("docs/") || is_plan(root, path))
+                    dir == graph::ONE_PACKAGE && (!path.contains('/') || path.starts_with("docs/"))
                 }
             })
     };
