@@ -62,6 +62,10 @@ const RULES: &[(&str, &str)] = &[
         "the value cannot work in this environment. The note of this job names the setting",
     ),
     (
+        "way-too-long",
+        "a change waits too long before it is live. Run only what the change can affect, run jobs side by side, and give each one a `timeout-minutes`. A longer way is the choice of a person, with `way_minutes` in hard-eng.json",
+    ),
+    (
         "deploy-repeats",
         "the push of this commit already deployed there. Leave the job out for a request that comes from the work branch, for example with `github.head_ref != 'develop'`",
     ),

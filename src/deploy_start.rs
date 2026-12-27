@@ -6,8 +6,10 @@ pub(crate) mod github;
 mod gitlab;
 mod names;
 mod repeats;
+mod scripts;
 mod signs;
 mod together;
+pub(crate) mod way;
 
 use expr::{Can, UNKNOWN, Value};
 use repeats::{Flow, Goes};
@@ -18,6 +20,7 @@ pub const BY_REQUEST: &str = "production-deploy-by-request";
 pub const BY_BRANCH: &str = "production-deploy-by-branch";
 pub const MIXED: &str = "deploy-runs-mix";
 pub const REPEATED: &str = "deploy-repeats";
+pub const TOO_LONG: &str = "way-too-long";
 pub(crate) const GITLAB_FILE: &str = ".gitlab-ci.yml";
 pub(crate) const STORE_FILE: &str = "codemagic.yaml";
 const WORKFLOWS: &str = ".github/workflows/";
@@ -271,7 +274,7 @@ pub(crate) fn is_deploy_name(name: &str) -> bool {
 }
 
 /// The line that holds the key of a job. Only the place of a finding depends on it.
-fn line_of(text: &str, job: &str, file: &str) -> u32 {
+pub(crate) fn line_of(text: &str, job: &str, file: &str) -> u32 {
     let top = if file == STORE_FILE {
         "workflows"
     } else {
@@ -456,7 +459,7 @@ fn narrow(found: &mut BTreeSet<Found>) {
 impl Found {
     /// If `by` holds the whole sentence.
     pub(crate) fn is_told(&self) -> bool {
-        [MIXED, REPEATED].contains(&self.rule)
+        [MIXED, REPEATED, TOO_LONG].contains(&self.rule)
     }
 
     fn is_push(&self) -> bool {
