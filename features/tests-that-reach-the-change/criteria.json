@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "On a computer a small change starts only the JavaScript tests that can reach it, a document starts none that does not read it, and a run of everything says why.",
-  "scope": "JavaScript and TypeScript tests in `verify`, and the pick for documents that no package owns. GitHub and GitLab still start every test of a package with a change. Python and Deno stay as they are, and Dart keeps its own choice.",
+  "scope": "JavaScript and TypeScript tests in `verify`, and the pick for documents that no package owns. GitHub and GitLab choose the same tests since the feature `affected-tests-on-github`. Python and Deno stay as they are, and Dart keeps its own choice.",
   "undo": "Revert the commits of this branch. No stored result has a new form.",
   "criteria": [
     { "id": "reachable-tests-only", "text": "A change of code starts the tests that reach it by imports or by name, and all of them, with the reason, when that cannot be known.",
@@ -10,7 +10,7 @@
       "proof": { "kind": "test", "file": "tests/verify.rs", "test": "a_document_runs_only_the_tests_that_can_read_it" } },
     { "id": "documents-in-check", "text": "A document that no file reads expects no type check and no test, and `check`, `verify` and `jobs` agree on it.",
       "proof": { "kind": "test", "file": "tests/plan.rs", "test": "a_document_that_no_file_reads_expects_no_job_of_a_package" } },
-    { "id": "all-on-github", "text": "A run on GitHub starts every test of the package.",
-      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "a_run_on_github_starts_every_test_of_the_package" } }
+    { "id": "same-on-github", "text": "A run on GitHub starts the same tests as a computer.",
+      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "a_run_on_github_starts_only_the_tests_that_the_change_reaches" } }
   ]
 }
