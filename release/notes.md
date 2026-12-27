@@ -1,16 +1,16 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.13
+## New in 0.1.14
 
-- **Style names that no browser knows:** a misspelt property or unit in a style sheet is named, because the browser leaves such a line out without a word.
-- **Scripts that stop the programs of others:** a script that picks programs by their name or their port, such as `pkill -f vite`, is named.
-- **Python lock files:** one that was not written again after a change of its manifest is named.
-- **Pull requests:** a text says how to take the change back (`Undo:`) and what nobody looked at (`Not checked:`). A request into the default branch that would bring work from `develop` along is stopped.
-- **Two sessions in one folder:** a session hears at its start when another one is open there.
-- **File length:** the limit counts for Swift and Rust too.
-- **Fewer false stops:** seven cases of the rules of 0.1.12 that named good code are gone.
+- **New Dart packages:** one without strict types or a set of rules is named with the lines to add.
+- **Pages of Next.js:** eight mistakes that the browser or the server cannot run are named, such as a second `Head` or a client component that waits.
+- **Browser tests:** settings that let a test use any server that already runs on a written port are named, because it can be the server of other work.
+- **Colours:** a theme colour that has another value in the style sheet than in `DESIGN.md` is named.
+- **Proof of a repair:** a test that starts Chrome can now prove a repair. Before, the name of its temporary folder was too long.
+- **Plans:** the text for agents says, as the rule does, that new test lines need no plan.
+- **Style sheets:** one line that the grammar does not know no longer hides the rest of the sheet.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.13/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.14/text/pages/update.md).
 
 ## What it does
 
@@ -49,7 +49,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.13-linux-x64.gz` and `hard-eng-0.1.13-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.14-linux-x64.gz` and `hard-eng-0.1.14-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program

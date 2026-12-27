@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "New packages hold strict types, and four more faults are named, each with a test.",
+  "scope": "Five named faults, a short folder for replayed tests, and the text about plans.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "dart-package", "text": "A new Dart package without strict types or rules is refused.",
+      "proof": { "kind": "test", "file": "tests/dart_jobs.rs", "test": "a_new_package_without_strict_types_or_rules_is_refused" } },
+    { "id": "test-server", "text": "Browser tests that take any server on a written port are named.",
+      "proof": { "kind": "test", "file": "src/small_faults.rs", "test": "browser_tests_that_take_any_server_on_a_written_port_are_named" } },
+    { "id": "theme-colour", "text": "A colour of the theme that DESIGN.md gives otherwise is named.",
+      "proof": { "kind": "test", "file": "src/small_faults.rs", "test": "a_colour_of_the_theme_that_the_design_gives_otherwise_is_named" } },
+    { "id": "python-group", "text": "A Python lock behind a group or the Python of its manifest is named.",
+      "proof": { "kind": "test", "file": "src/small_faults/python_lock.rs", "test": "a_lock_behind_a_group_or_the_python_of_its_manifest_is_named" } },
+    { "id": "short-folder", "text": "A replayed test gets a temporary folder with a short name.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_replayed_test_gets_a_temporary_folder_with_a_short_name" } }
+  ]
+}
