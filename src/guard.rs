@@ -219,6 +219,11 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
     staging.refusal().or_else(waits).map(Refusal::text)
 }
 
+/// Whether a line of a script stops programs that others can have started.
+pub(crate) fn stops_others(line: &str) -> bool {
+    kill::picks_others(line)
+}
+
 /// The words of each program that a shell command starts, and of a program that only starts it.
 pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
     let mut found = Vec::new();
