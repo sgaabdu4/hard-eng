@@ -255,6 +255,47 @@ fn install_gives_a_project_with_its_own_apple_code_a_job_on_a_mac() -> Tested {
 }
 
 #[test]
+fn the_mac_takes_the_flutter_that_its_image_holds_before_it_loads_one() -> Tested {
+    let world = World::new("apple-held", &app(&[OWN]))?;
+    let steps = world.workflow()?["jobs"]["apple"]["steps"].clone();
+    let step = steps
+        .as_array()
+        .and_then(|steps| {
+            steps
+                .iter()
+                .find(|step| step["name"] == "Install Flutter 3.47.9")
+        })
+        .and_then(|step| step["run"].as_str())
+        .ok_or("no Flutter step")?;
+    // Each archive is asked for with this program, so a step that loads one fails here.
+    world.fake("curl", "exit 9")?;
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        _ => "x64",
+    };
+    for (version, taken) in [("3.47.9", true), ("3.47.8", false)] {
+        let cache = world.dir.join(format!("cache-{version}"));
+        let held = cache.join(format!("flutter/stable-{version}-{arch}/flutter/bin"));
+        fs::create_dir_all(&held)?;
+        fs::write(held.join("flutter"), "#!/bin/sh\n")?;
+        fs::set_permissions(held.join("flutter"), fs::Permissions::from_mode(0o755))?;
+        let path = world.dir.join(format!("path-{version}"));
+        let out = world
+            .command("bash")
+            .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", step])
+            .env("RUNNER_TEMP", &world.dir)
+            .env("RUNNER_TOOL_CACHE", &cache)
+            .env("GITHUB_PATH", &path)
+            .output()?;
+        assert_eq!(out.status.success(), taken, "{version}: {}", said(&out));
+        let added = fs::read_to_string(&path).unwrap_or_default();
+        let wanted = format!("{}\n", hard_eng::git::path_text(&held)?);
+        assert_eq!(added, if taken { wanted } else { String::new() });
+    }
+    Ok(())
+}
+
+#[test]
 fn only_a_change_that_the_app_is_built_from_asks_for_a_mac() -> Tested {
     let world = World::new("apple-plan", &app(&[OWN, OWN_TESTS]))?;
     for (path, on_mac) in [
