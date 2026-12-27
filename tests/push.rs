@@ -477,6 +477,81 @@ fn a_big_change_with_no_plan_is_told_before_its_pull_request() -> Fine {
     Ok(())
 }
 
+/// Each folder below this one, and no link.
+fn folders(top: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut all = vec![top.to_owned()];
+    let mut next = 0;
+    while let Some(folder) = all.get(next).cloned() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                all.push(entry.path());
+            }
+        }
+        next += 1;
+    }
+    Ok(all)
+}
+
+/// Many Linux systems let a group write what an account makes.
+#[test]
+fn with_an_open_umask_no_other_account_can_write_in_a_folder_that_a_run_makes() -> Fine {
+    let (project, _) = workspace("push-open-umask")?;
+    write(
+        &project.root,
+        "packages/shared/src/more.ts",
+        "export const more = 1;\n",
+    )?;
+    let data = project.xdg.join("hard-eng");
+    let before = folders(&data)?;
+    let run = |words: &str| -> Fine {
+        let mut program = project.command("sh")?;
+        let command = format!("umask 002; exec \"$0\" {words}");
+        program.args(["-c", &command, env!("CARGO_BIN_EXE_hard-eng")]);
+        let out = program.output()?;
+        assert!(said(&out).contains(" passed here, "), "{}", said(&out));
+        Ok(())
+    };
+    run("check --base origin/main")?;
+    run("verify --base origin/main")?;
+    let mut made = folders(&data)?;
+    made.retain(|folder| !before.contains(folder));
+    assert!(made.iter().any(|folder| folder.ends_with("bookings")));
+    assert!(made.iter().any(|folder| folder.ends_with("records")));
+    for folder in made {
+        // Nobody else comes through a folder that is closed to all others.
+        let is_shut = folder
+            .ancestors()
+            .take_while(|above| above.starts_with(&data))
+            .any(|above| {
+                fs::metadata(above).is_ok_and(|found| found.permissions().mode() & 0o077 == 0)
+            });
+        let mode = fs::metadata(&folder)?.permissions().mode() & 0o777;
+        assert!(
+            is_shut || mode & 0o022 == 0,
+            "{mode:o} {}",
+            hard_eng::git::shown(&folder)
+        );
+    }
+
+    // An earlier version left its folders open, and the next run closes them.
+    let old = data.join("advisories/osv-scalibr/npm");
+    fs::create_dir_all(&old)?;
+    let open: Vec<&Path> = old
+        .ancestors()
+        .take_while(|one| one.starts_with(&data))
+        .collect();
+    for folder in &open {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o775))?;
+    }
+    run("check --base origin/main")?;
+    for folder in open {
+        let mode = fs::metadata(folder)?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o755, "{}", hard_eng::git::shown(folder));
+    }
+    Ok(())
+}
+
 /// The same two faults that a run of the host refuses, while the work is not committed yet.
 #[test]
 fn the_local_check_and_verify_tell_of_a_missing_plan_and_of_a_landed_plan_whose_test_is_gone()
