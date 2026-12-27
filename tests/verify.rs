@@ -665,6 +665,8 @@ fn a_plan_file_starts_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Er
     let far = "packages/app-two/src/far.test.ts";
     let plan = (PLAN, "{\"schema_version\":1,\"criteria\":[]}\n");
     assert_eq!(started("verify-plan", &[], &[COMMENT, plan])?, near);
+    let inside = ("packages/app-two/features/total/criteria.json", plan.1);
+    assert_eq!(started("verify-plan-in", &[], &[COMMENT, inside])?, near);
     let by_name = "expect(readFileSync(join(import.meta.dir, \"../../../features/total/criteria.json\"), \"utf8\")).toContain(\"criteria\");";
     let by_folder =
         "expect(readdirSync(join(import.meta.dir, \"../../../features\")).length).toBe(1);";
