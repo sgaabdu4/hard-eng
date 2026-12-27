@@ -61,6 +61,26 @@ fn whole_with(repo: &Repo, env: &[(&str, &str)]) -> Result<Told, Box<dyn Error>>
 }
 
 #[test]
+fn a_clone_with_a_cut_history_is_refused() -> Fine {
+    let repo = ready("whole-cut")?;
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::write(repo.root.join(".git/shallow"), format!("{}\n", base.trim()))?;
+    let out = ws::program()?
+        .args([
+            "whole",
+            "--records",
+            hard_eng::git::path_text(&repo.records)?,
+        ])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .output()?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("git fetch --unshallow"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_fault_that_is_in_the_project_already_is_told_and_counted() -> Fine {
     let mut repo = ready("whole-old")?;
     fs::write(repo.root.join("packages/shared/src/load.ts"), DROP_NONE)?;

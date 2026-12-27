@@ -559,11 +559,19 @@ struct Fault {
     absent: Vec<String>,
 }
 
+struct Removed {
+    paths: BTreeSet<String>,
+    /// The clone lacks older commits, so more paths can have been removed.
+    is_cut: bool,
+}
+
 struct Reader<'a> {
     now: World<'a>,
     before: World<'a>,
     /// The files that an older commit removed, read when a changed document names a path that is not there.
-    history: OnceCell<BTreeSet<String>>,
+    history: OnceCell<Removed>,
+    /// The first document that names a path of which this clone cannot say if an older commit removed it.
+    unknown: OnceCell<String>,
     lost: &'a Lost,
 }
 
@@ -573,17 +581,31 @@ impl<'a> Reader<'a> {
         if path.is_empty() || world.has(path) {
             return false;
         }
-        world.base.is_none() && self.before.has(path)
-            || path.contains('/')
-                && name_of(path).contains('.')
-                && world.changed.contains(document)
-                && self.history().contains(path)
+        if world.base.is_none() && self.before.has(path) {
+            return true;
+        }
+        let is_asked =
+            path.contains('/') && name_of(path).contains('.') && world.changed.contains(document);
+        if !is_asked {
+            return false;
+        }
+        let Removed { paths, is_cut } = self.history();
+        let is_known = paths.contains(path);
+        if !is_known && *is_cut {
+            self.unknown.get_or_init(|| document.to_owned());
+        }
+        is_known
     }
 
-    fn history(&self) -> &BTreeSet<String> {
+    fn history(&self) -> &Removed {
         let root = self.now.project.root;
-        self.history
-            .get_or_init(|| git::removed_ever(root).unwrap_or_default())
+        self.history.get_or_init(|| {
+            let paths = git::removed_ever(root);
+            Removed {
+                is_cut: paths.is_err() || git::is_shallow(root),
+                paths: paths.unwrap_or_default(),
+            }
+        })
     }
 
     fn links(&self, world: &World<'_>, document: &str, page: &Page, faults: &mut Vec<Fault>) {
@@ -1347,6 +1369,8 @@ pub(crate) struct Found {
     pub(crate) fresh: BTreeMap<String, BTreeSet<u32>>,
     pub(crate) generated: Vec<String>,
     pub(crate) unread: Vec<String>,
+    /// The first document whose names this clone cannot judge, because its history is cut off.
+    pub(crate) unknown: Option<String>,
     pub(crate) scanned: usize,
 }
 
@@ -1389,6 +1413,7 @@ pub(crate) fn findings(
         now: world(None, project.listed.iter().map(String::as_str).collect()),
         before: world(Some(base), old.collect()),
         history: OnceCell::new(),
+        unknown: OnceCell::new(),
         lost,
     };
     let mut found = Found::default();
@@ -1493,6 +1518,7 @@ pub(crate) fn findings(
             found.fresh.insert((*path).to_owned(), lines);
         }
     }
+    found.unknown = reader.unknown.get().cloned();
     let kept_out = reader.kept_out(&faults)?;
     found.before = grouped(faults, &kept_out);
     // The place of the cut moves with each edit, so an old one is known by the page and not by its line.

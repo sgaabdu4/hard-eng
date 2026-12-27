@@ -29,6 +29,12 @@ struct Seen {
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     refuse_records(&root, options)?;
+    // The findings would be fewer than those of the whole history, and be kept as all of them.
+    if git::is_shallow(&root) {
+        return Err(CheckError(
+            "the history of this clone is cut off, so a document that names a file which an older commit removed would not be found. Next step: run `git fetch --unshallow`, then the same command again.".into(),
+        ));
+    }
     let base = git::compared(&root, &options.base)?.from;
     let changes = git::changes(&root, &base)?;
     let tree = TreeHasher::new(&root).hash()?;
