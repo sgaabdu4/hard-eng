@@ -1,0 +1,6 @@
+# Settings that hold a new Dart package to strict types and to a rule.
+analyzer:
+  language:
+    strict-casts: true
+linter:
+  rules: [avoid_print]
