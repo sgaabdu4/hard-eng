@@ -111,6 +111,22 @@ fn a_move_of_versions_of_a_python_project_is_a_yes() {
             ],
         ),
         yes(
+            "a higher revision of a newer uv",
+            &[
+                &FLASK[..],
+                &[
+                    (LOCKED, "revision = 3", "revision = 5"),
+                    (
+                        LOCKED,
+                        "hash = \"sha256:«b1»\"",
+                        "hash = \"sha256:«b1»\", upload-time = \"2024-11-08T17:25:47Z\"",
+                    ),
+                ],
+            ]
+            .concat(),
+            &["py/uv.lock: flask 3.0.0 -> 3.1.0"],
+        ),
+        yes(
             "the lower part of a range",
             &[(TOP, "wide>=1.0.0,<2.0.0", "wide>=1.10.0,<2.0.0")],
             &["py/pyproject.toml: wide >=1.0.0,<2.0.0 -> >=1.10.0,<2.0.0"],
@@ -317,8 +333,8 @@ fn another_change_of_a_python_lock_is_a_no() {
             "py/uv.lock changes metadata of app",
         ),
         no(
-            "an option of the lock",
-            &with((LOCKED, "revision = 3", "revision = 4")),
+            "a lower revision of the lock",
+            &with((LOCKED, "revision = 3", "revision = 2")),
             "py/uv.lock revision changes, and it is no table of versions",
         ),
         no(
