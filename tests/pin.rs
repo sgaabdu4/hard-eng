@@ -698,10 +698,10 @@ fn a_push_to_the_base_branch_fetches_the_fault_list_that_each_request_reads() ->
     let with = filled["with"].as_object_mut().ok_or("no words")?;
     assert_eq!(with.remove("lookup-only"), Some(Value::from(true)));
     assert_eq!(filled["with"], read["with"]);
-    assert_eq!(filled["if"], "steps.machine.outputs.faults != 'kept'");
+    assert_eq!(filled["if"], "steps.machine.outputs.tools == ''");
     assert_eq!(
         read["if"],
-        "github.job == 'check' && steps.machine.outputs.faults != 'kept'"
+        "github.job == 'check' && steps.machine.outputs.tools == ''"
     );
     let is_day = |step: &Value| step["id"] == "day";
     assert_eq!(step_of("tools", &is_day)?, step_of("check", &is_day)?);
@@ -1046,11 +1046,11 @@ fn each_job_of_the_written_workflow_loads_only_the_stores_that_it_reads() -> Tes
     let [all, faults] = stores("check")[..] else {
         return Err("check and verify name two stores".into());
     };
-    assert_eq!(all["if"], "steps.machine.outputs.tools != 'kept'");
+    assert_eq!(all["if"], "steps.machine.outputs.tools == ''");
     assert_eq!(faults["with"]["path"], "~/.local/share/hard-eng/advisories");
     assert_eq!(
         faults["if"],
-        "github.job == 'check' && steps.machine.outputs.faults != 'kept'"
+        "github.job == 'check' && steps.machine.outputs.tools == ''"
     );
     Ok(())
 }
@@ -1066,7 +1066,7 @@ fn the_written_workflow_sees_which_tools_the_machine_keeps() -> Tested {
         let place = |found: &dyn Fn(&Value) -> bool| steps.iter().position(found);
         let machine = place(&|step| step["id"] == "machine").ok_or("no machine step")?;
         let store = place(&|step| {
-            step["if"] == "steps.machine.outputs.tools != 'kept'"
+            step["if"] == "steps.machine.outputs.tools == ''"
                 && step["uses"]
                     .as_str()
                     .is_some_and(|uses| uses.starts_with("actions/cache@"))
