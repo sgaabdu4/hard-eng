@@ -13,11 +13,13 @@ pub(super) fn there(path: &Path) -> bool {
 }
 
 /// The folders of the links that the Flutter tool makes to the packages of plugins.
-const TOOL_LINKS: [&str; 4] = [
+const TOOL_LINKS: [&str; 6] = [
     "windows/flutter/ephemeral/.plugin_symlinks",
     "linux/flutter/ephemeral/.plugin_symlinks",
     "ios/.symlinks/plugins",
     "macos/Flutter/ephemeral/.symlinks/plugins",
+    "ios/Flutter/ephemeral/Packages/.packages",
+    "macos/Flutter/ephemeral/Packages/.packages",
 ];
 
 fn hidden(rest: &Path) -> bool {
