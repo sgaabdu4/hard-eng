@@ -2,7 +2,6 @@
 
 use crate::covered::project_path;
 use crate::graph::{self, Edges};
-use crate::small_change::is_text_for_people;
 use crate::verify::is_test_file;
 use crate::{bunfig, documents, git, languages, tsc, work};
 use std::collections::{BTreeMap, BTreeSet};
@@ -119,17 +118,18 @@ fn folders(file: &str, text: &str) -> (String, Vec<String>) {
     (kept, found)
 }
 
-/// Whether each changed file is a text that people read.
+/// Whether each changed file is a text that people read, or a plan.
 pub(crate) fn only_documents(loaded: &work::Loaded) -> bool {
     let mut paths = loaded.changes.iter().map(|change| &change.path);
-    paths.all(|path| is_text_for_people(path))
+    paths.all(|path| documents::is_document(&loaded.root, path))
 }
 
 /// The tests of `tests` that the change can reach, or why all of them must run.
 pub(crate) fn reached(loaded: &work::Loaded, tests: &Paths) -> Result<Paths, String> {
     let mut changed = Paths::new();
     for change in &loaded.changes {
-        let is_known = tsc::is_source(&change.path) || is_text_for_people(&change.path);
+        let is_known =
+            tsc::is_source(&change.path) || documents::is_document(&loaded.root, &change.path);
         if change.deleted {
             return Err(format!("{} is gone", change.path));
         }

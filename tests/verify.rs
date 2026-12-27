@@ -655,6 +655,39 @@ fn a_document_runs_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Error
 }
 
 #[test]
+fn a_plan_file_starts_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Error>> {
+    const PLAN: &str = "features/total/criteria.json";
+    let near = BTreeSet::from([
+        "packages/app-one/src/invoice.test.ts".to_owned(),
+        "packages/consumer/src/summary.test.ts".to_owned(),
+        "packages/shared/src/money.test.ts".to_owned(),
+    ]);
+    let far = "packages/app-two/src/far.test.ts";
+    let plan = (PLAN, "{\"schema_version\":1,\"criteria\":[]}\n");
+    assert_eq!(started("verify-plan", &[], &[COMMENT, plan])?, near);
+    let by_name = "expect(readFileSync(join(import.meta.dir, \"../../../features/total/criteria.json\"), \"utf8\")).toContain(\"criteria\");";
+    let by_folder =
+        "expect(readdirSync(join(import.meta.dir, \"../../../features\")).length).toBe(1);";
+    let mut all = near;
+    all.insert(far.to_owned());
+    for (name, line) in [("name", by_name), ("folder", by_folder)] {
+        let ran = started(
+            &format!("verify-plan-{name}"),
+            &[(far, &reading(line))],
+            &[COMMENT, plan],
+        )?;
+        assert_eq!(ran, all, "{name}");
+    }
+    let other = [COMMENT, (PLAN, "{\"steps\":[]}\n")];
+    let ran = started("verify-no-plan", &[], &other)?;
+    assert!(
+        ran.contains("packages/app-two/src/words.test.ts"),
+        "{ran:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_run_that_exits_zero_with_no_report_is_invalid_and_an_old_report_does_not_count()
 -> Result<(), Box<dyn Error>> {
     if isolated::ran_in_child()? {

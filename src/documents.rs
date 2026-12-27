@@ -30,6 +30,20 @@ pub(crate) fn is_code(file: &str) -> bool {
     tsc::is_source(file) || ending.is_none_or(|ending| ENDINGS.contains(&ending))
 }
 
+/// Whether the file is a text for people or a plan (`features/<name>/criteria.json`). Only a file that names it or walks its folder takes it.
+pub(crate) fn is_document(root: &Path, path: &str) -> bool {
+    is_text_for_people(path) || is_plan(root, path)
+}
+
+fn is_plan(root: &Path, path: &str) -> bool {
+    let inside = path.strip_prefix("features/");
+    let name = inside.and_then(|inside| inside.strip_suffix("/criteria.json"));
+    name.is_some_and(|name| !name.contains('/'))
+        && git::read_project_file(root, path)
+            .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
+            .is_some_and(|plan| plan["criteria"].is_array() && !plan["schema_version"].is_null())
+}
+
 /// Whether the text names the file, or lists or puts together names in a folder that holds it.
 pub(crate) fn reads(file: &str, text: &str, target: &str) -> bool {
     let name = target.rsplit('/').next().unwrap_or(target);
@@ -123,12 +137,13 @@ pub(crate) fn as_read(
             .all(|dirs| match graph::owner(dirs.iter(), path) {
                 None => true,
                 Some(dir) => {
-                    dir == graph::ONE_PACKAGE && (!path.contains('/') || path.starts_with("docs/"))
+                    dir == graph::ONE_PACKAGE
+                        && (!path.contains('/') || path.starts_with("docs/") || is_plan(root, path))
                 }
             })
     };
-    let is_document = |path: &&String| is_text_for_people(path) && is_free(path);
-    let (documents, mut kept): (Vec<&String>, Vec<&String>) = changed.iter().partition(is_document);
+    let is_loose = |path: &&String| is_document(root, path) && is_free(path);
+    let (documents, mut kept): (Vec<&String>, Vec<&String>) = changed.iter().partition(is_loose);
     if packages.iter().all(|dirs| dirs.is_empty()) || listed.iter().any(|file| is_of_a_site(file)) {
         return changed.to_vec();
     }
