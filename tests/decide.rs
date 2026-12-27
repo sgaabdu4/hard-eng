@@ -294,6 +294,8 @@ struct World {
     pulls: Vec<Value>,
     runs: Vec<Value>,
     runs_later: Option<Vec<Value>>,
+    /// The finished runs of all commits.
+    recent: Vec<Value>,
     runs_link: Option<&'static str>,
     attempt: u32,
     jobs: Vec<Value>,
@@ -355,6 +357,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         pulls: vec![pull(&case.head, &case.repo.base)],
         runs: vec![run_json(&case.head, 1, "completed")],
         runs_later: None,
+        recent: Vec::new(),
         runs_link: None,
         attempt: 1,
         jobs: Vec::new(),
@@ -422,6 +425,11 @@ fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port:
             .fetch_add(1, Ordering::SeqCst)
             .min(world.pulls.len() - 1);
         return Reply::json(&world.pulls[at]);
+    }
+    if rest == "/actions/runs" && target.contains("status=success") {
+        return Reply::json(
+            &json!({"total_count": world.recent.len(), "workflow_runs": world.recent}),
+        );
     }
     if rest == "/actions/runs" {
         let later = counts.1.fetch_add(1, Ordering::SeqCst) > 0;
@@ -830,6 +838,122 @@ fn more_time_for_the_way_to_live_is_left_to_a_person() -> Result<(), Box<dyn Err
         let answer = ask(&case, &fake, &[])?;
         let is_told = answer.err.contains("workflow-changed") && answer.err.contains(file);
         assert_eq!(is_told, is_refused, "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+/// A run of `head` that started and ended at these minutes of a day.
+fn timed(head: &str, id: u64, from: u64, to: u64) -> Value {
+    let at = |minute: u64| format!("2026-12-27T{:02}:{:02}:00Z", minute / 60, minute % 60);
+    let mut run = run_json(head, 1, "completed");
+    run["run_started_at"] = json!(at(from));
+    run["updated_at"] = json!(at(to));
+    if id != RUN {
+        run["id"] = json!(id);
+        run["path"] = json!(format!(".github/workflows/other-{id}.yml"));
+    }
+    run
+}
+
+#[test]
+fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(), Box<dyn Error>> {
+    const LONG: &[(u64, u64)] = &[(0, 45)];
+    let base = case("decide-real-time")?;
+    for (name, own, usual, told) in [
+        ("within the goal", &[(0, 20)][..], None, None),
+        ("no usual time", LONG, None, Some("45 minutes")),
+        (
+            "far over the usual time",
+            LONG,
+            Some(10),
+            Some("10 are usual"),
+        ),
+        ("a busy day", LONG, Some(30), None),
+        (
+            "its own earlier commits",
+            LONG,
+            Some(45),
+            Some("45 minutes"),
+        ),
+        ("opened again", &[(0, 12), (20, 32)], None, None),
+        (
+            "only a small one was green",
+            LONG,
+            Some(1),
+            Some("45 minutes; the goal is 20."),
+        ),
+        ("side by side", &[(0, 15), (0, 15), (2, 17)], None, None),
+        (
+            "one after the other",
+            &[(0, 10), (10, 20), (25, 35)],
+            None,
+            Some("30 minutes"),
+        ),
+    ] {
+        let mut world = standard(&base)?;
+        let ids = (0..).map(|at| RUN + at);
+        world.runs = (own.iter().zip(ids))
+            .map(|((from, to), id)| timed(&base.head, id, *from, *to))
+            .collect();
+        if name == "opened again" {
+            for (run, id) in world.runs.iter_mut().zip([RUN - 1, RUN]) {
+                run["path"] = json!(WORKFLOW);
+                run["id"] = json!(id);
+            }
+        }
+        world.recent = (0..5)
+            .filter_map(|at| usual.map(|minutes| timed(&format!("{at:040}"), RUN, 0, minutes)))
+            .collect();
+        if name == "only a small one was green" {
+            for run in &mut world.recent {
+                run["path"] = json!(".github/workflows/label.yml");
+            }
+        }
+        if name == "its own earlier commits" {
+            for run in world.runs.iter_mut().chain(&mut world.recent) {
+                run["head_branch"] = json!("work");
+            }
+        }
+        let answer = ask(&base, &start(world)?, &[])?;
+        assert_eq!(
+            answer.err.contains("checks-too-slow"),
+            told.is_some(),
+            "{name}: {}",
+            answer.err
+        );
+        assert!(
+            answer.err.contains(told.unwrap_or_default()),
+            "{name}: {}",
+            answer.err
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_that_was_given_more_time_is_measured_against_it() -> Result<(), Box<dyn Error>> {
+    let file = "hard-eng.json";
+    let mut repo = repo("decide-real-time-given", false)?;
+    let plain = fs::read_to_string(repo.root.join(file))?;
+    let given = plain.replacen('{', "{\"way_minutes\": 40, ", 1);
+    fs::write(repo.root.join(file), given)?;
+    git(&repo.root, &["commit", "-q", "-a", "-m", "time"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let case = case_from(repo, "", |repo| {
+        repo.append("packages/shared/src/money.ts", ADDITION)
+    })?;
+    let base = case.repo.base.clone();
+    git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+    for (minutes, is_refused) in [(40, false), (41, true)] {
+        let mut world = standard(&case)?;
+        world.runs = vec![timed(&case.head, RUN, 0, minutes)];
+        let answer = ask(&case, &start(world)?, &[])?;
+        assert_eq!(
+            answer.err.contains("checks-too-slow"),
+            is_refused,
+            "{}",
+            answer.err
+        );
     }
     Ok(())
 }

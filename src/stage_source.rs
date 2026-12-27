@@ -248,6 +248,8 @@ impl Source for GitlabJobs<'_> {
             run_attempt: 1,
             status: status(conclusion.as_ref()),
             conclusion,
+            run_started_at: None,
+            updated_at: None,
             head_repository: Some(RepoName {
                 full_name: repo.to_owned(),
                 id: request.source_project_id,

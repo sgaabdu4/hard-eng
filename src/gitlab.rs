@@ -657,6 +657,7 @@ impl Witness for Gitlab {
             run: Some(run),
             jobs,
             others: Vec::new(),
+            all: Vec::new(),
         }))
     }
 

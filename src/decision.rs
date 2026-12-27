@@ -50,8 +50,14 @@ pub enum Reason {
     Fork(Option<String>),
     Prototype(String),
     WorkflowChanged(Vec<String>),
-    HeadMoved { was: String, now: String },
-    BaseMoved { was: String, now: String },
+    HeadMoved {
+        was: String,
+        now: String,
+    },
+    BaseMoved {
+        was: String,
+        now: String,
+    },
     NoRun,
     RunNamesNoRequest(u64),
     RunNotFinished(String),
@@ -65,8 +71,14 @@ pub enum Reason {
     JobNeutral,
     JobFailed(String),
     JobUnknownResult(String),
-    OlderAttempt { record: u32, run: u32 },
-    OtherRun { record: String, run: u64 },
+    OlderAttempt {
+        record: u32,
+        run: u32,
+    },
+    OtherRun {
+        record: String,
+        run: u64,
+    },
     ForgedWriter,
     NoRecord,
     RecordExpired,
@@ -75,29 +87,75 @@ pub enum Reason {
     OtherTree,
     OtherBase,
     RecordNotSuccess,
-    ReviewMissing { next: String },
-    ReviewOutdated { read: String, next: String },
-    ReviewOpen { points: usize, next: String },
-    ReviewUnreadable { file: String, next: String },
-    LookMissing { next: String },
-    LookOpen { points: usize, next: String },
-    DesignUnapproved { what: String, next: String },
-    PlanMissing { why: String, next: String },
-    ProofMissing { file: String, next: String },
-    ProofFailed { file: String, why: String },
+    ReviewMissing {
+        next: String,
+    },
+    ReviewOutdated {
+        read: String,
+        next: String,
+    },
+    ReviewOpen {
+        points: usize,
+        next: String,
+    },
+    ReviewUnreadable {
+        file: String,
+        next: String,
+    },
+    LookMissing {
+        next: String,
+    },
+    LookOpen {
+        points: usize,
+        next: String,
+    },
+    DesignUnapproved {
+        what: String,
+        next: String,
+    },
+    PlanMissing {
+        why: String,
+        next: String,
+    },
+    ProofMissing {
+        file: String,
+        next: String,
+    },
+    ProofFailed {
+        file: String,
+        why: String,
+    },
     ConfigElsewhere(String),
-    ConfigInvalid { commit: String, why: String },
+    ConfigInvalid {
+        commit: String,
+        why: String,
+    },
     NotReady,
     IncludeElsewhere(String),
     PipelineFault(Vec<String>),
     MergedResults(String),
     ForbiddenVariable(Vec<String>),
     VariablesUnread(u16),
-    OlderJob { record: String, run: u64 },
+    OlderJob {
+        record: String,
+        run: u64,
+    },
     Worded(String),
     Eval(Fault),
-    ProjectRed { check: String, ended: String },
-    ProjectOpen { check: String, status: String },
+    ProjectRed {
+        check: String,
+        ended: String,
+    },
+    ProjectOpen {
+        check: String,
+        status: String,
+    },
+    TooSlow {
+        took: u64,
+        usual: Option<u64>,
+        longest: String,
+        longest_took: u64,
+    },
 }
 
 impl Reason {
@@ -156,6 +214,7 @@ impl Reason {
             Reason::Eval(fault) => fault.word.text(),
             Reason::ProjectRed { .. } => "project-check-red",
             Reason::ProjectOpen { .. } => "project-check-open",
+            Reason::TooSlow { .. } => "checks-too-slow",
         }
     }
 
@@ -218,6 +277,10 @@ impl Reason {
             Reason::Eval(fault) => fault.why.clone(),
             Reason::ProjectRed { check, ended } => format!("{check} ended with {ended} for the head commit, and a red check of the project stops a merge too. Next step: read its log, repair the cause and push, or run it again when the cause was outside the change"),
             Reason::ProjectOpen { check, status } => format!("{check} is {status} for the head commit, not completed. Next step: wait for its end, then run the command again"),
+            Reason::TooSlow { took, usual, longest, longest_took } => {
+                let usual = usual.map_or_else(String::new, |usual| format!(", and {usual} are usual here"));
+                format!("the checks of the head commit ran for {took} minutes; the goal is {}{usual}. The longest was {longest} with {longest_took}. Next step: run only what the change can affect, and run jobs side by side. If only the machines were slow, run it again. Where the project needs more, a person sets `way_minutes` in hard-eng.json", crate::real_time::GOAL)
+            }
         }
     }
 }
