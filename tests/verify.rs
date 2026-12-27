@@ -3785,6 +3785,21 @@ fn hooks_and_stricter_settings_that_a_change_takes_out_are_told() -> Result<(), 
     let line = format!("takes out of {settings}: each hook, by disableAllHooks");
     assert!(told.contains(&line), "{told}");
 
+    // One of the two groups of an event goes, and the other one stays.
+    let codex = ".codex/hooks.json";
+    let kept = fs::read_to_string(repo.root.join(codex))?;
+    let mut hooks: serde_json::Value = serde_json::from_str(&kept)?;
+    let groups = hooks["hooks"]["PreToolUse"]
+        .as_array_mut()
+        .ok_or("no groups")?;
+    groups.retain(|group| group["matcher"] != "Bash");
+    assert_eq!(groups.len(), 1);
+    put(&repo.root, codex, &hooks.to_string())?;
+    let told = said_by(&repo, "check", 0)?;
+    let line = format!("takes out of {codex}: the hooks of Hard Eng for PreToolUse Bash");
+    assert!(told.contains(&line), "{told}");
+    put(&repo.root, codex, &kept)?;
+
     // The only file of its folder.
     for alone in [settings, push] {
         let text = fs::read_to_string(repo.root.join(alone))?;
