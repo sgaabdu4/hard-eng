@@ -38,7 +38,7 @@ fn checks(names: &[&str], app: Option<u64>) -> Vec<Value> {
 
 fn rules_of(id: u64, names: &[&str]) -> Vec<Value> {
     let mut rules = vec![
-        json!({"type": "pull_request", "parameters": {"required_approving_review_count": 0}}),
+        json!({"type": "pull_request", "parameters": {"required_approving_review_count": 0, "required_review_thread_resolution": true}}),
         json!({"type": "non_fast_forward"}),
         json!({"type": "deletion"}),
         json!({"type": "required_status_checks", "parameters": {
@@ -62,6 +62,7 @@ fn classic(names: &[&str]) -> Value {
         "enforce_admins": {"enabled": true},
         "allow_force_pushes": {"enabled": false},
         "allow_deletions": {"enabled": false},
+        "required_conversation_resolution": {"enabled": true},
     })
 }
 
@@ -192,13 +193,14 @@ impl Answer {
     }
 }
 
-const FAULTS: [&str; 6] = [
+const FAULTS: [&str; 7] = [
     "pull-request-not-required",
     "force-push-allowed",
     "deletion-allowed",
     "check-not-required",
     "check-any-source",
     "rules-unavailable",
+    "open-remarks-merge",
 ];
 
 fn host(name: &str, world: World) -> Result<Host, Box<dyn Error>> {
@@ -370,6 +372,7 @@ fn apply(world: &mut World, method: &str, path: &str, body: &Value) {
             "enforce_admins": flag("enforce_admins"),
             "allow_force_pushes": flag("allow_force_pushes"),
             "allow_deletions": flag("allow_deletions"),
+            "required_conversation_resolution": flag("required_conversation_resolution"),
         });
         held["required_status_checks"] = body["required_status_checks"].clone();
         world.protection.insert(branch.to_owned(), held);
@@ -454,6 +457,31 @@ fn each_missing_rule_has_its_own_word() -> Tested {
     })?;
     at.ask(&[])?
         .fails(&["pull-request-not-required: develop: "]);
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_takes_open_remarks_is_named_with_the_setting() -> Tested {
+    let mut sets = standard();
+    let rules = sets.rules.get_mut("develop").ok_or("develop")?;
+    rules[0]["parameters"]["required_review_thread_resolution"] = json!(false);
+    let mut old = standard();
+    old.rules.clear();
+    let mut held = classic(&["check", "verify", "release source"]);
+    held["required_conversation_resolution"] = json!({"enabled": false});
+    old.protection.insert("develop".into(), held);
+    let all = classic(&["check", "verify", "release source"]);
+    old.protection.insert("main".into(), all);
+    for (name, world) in [("sets", sets), ("classic", old)] {
+        let answer = host(&format!("rules-remarks-{name}"), world)?.ask(&[])?;
+        answer.fails(&["open-remarks-merge: develop: "]);
+        assert!(!answer.has("open-remarks-merge: main"), "{}", answer.out);
+        assert!(
+            answer.out.contains("Require conversation resolution"),
+            "{}",
+            answer.out
+        );
+    }
     Ok(())
 }
 

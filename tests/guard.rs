@@ -669,6 +669,7 @@ fn a_direct_merge_is_refused() -> Tested {
             "glab api projects/1/merge_requests/5/discussions --input - <<'EOF'\n{\"body\": \"/merge\"}\nEOF",
             "git push -o merge_request.create -o merge_request.merge_when_pipeline_succeeds origin feature",
             "git push --push-option=merge_request.auto_merge origin feature",
+            "git -c push.pushOption=merge_request.auto_merge push origin feature",
             "git push -omerge_request.create -omerge_request.merge_when_pipeline_succeeds",
             "git push -o 'merge_request.description=Done\\n/merge' origin feature",
             "gh api -X PUT repos/a/b/pulls/5/merge",

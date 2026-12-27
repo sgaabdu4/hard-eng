@@ -30,7 +30,8 @@ fn standard() -> World {
     World {
         project: json!({
             "default_branch": "main", "only_allow_merge_if_pipeline_succeeds": true,
-            "allow_merge_on_skipped_pipeline": null
+            "allow_merge_on_skipped_pipeline": null,
+            "only_allow_merge_if_all_discussions_are_resolved": true
         }),
         branches: vec!["main", "develop", "task"],
         rules: json!([rule("main", 0), rule("develop", 0)]),
@@ -89,7 +90,7 @@ fn each_way_around_a_merge_request_is_named_with_its_repair() -> Tested {
     let create = "  glab api --hostname 127.0.0.1 --method POST 'projects/group%2Fdeep%2Fapp/protected_branches' -f name=develop -F push_access_level=0 -F merge_access_level=40 -F allow_force_push=false";
     let delete = "  glab api --hostname 127.0.0.1 --method DELETE 'projects/group%2Fdeep%2Fapp/protected_branches/develop'";
     let by_hand = "in the settings of the project, Repository, Protected branches";
-    let cases: [(&str, Edit, &str, &[&str]); 9] = [
+    let cases: [(&str, Edit, &str, &[&str]); 10] = [
         (
             "no rule",
             |w| w.rules = json!([rule("main", 0)]),
@@ -134,6 +135,14 @@ fn each_way_around_a_merge_request_is_named_with_its_repair() -> Tested {
             |w| w.project["only_allow_merge_if_pipeline_succeeds"] = json!(false),
             "pipeline-not-required: group/deep/app",
             &["PUT 'projects/group%2Fdeep%2Fapp' -F only_allow_merge_if_pipeline_succeeds=true"],
+        ),
+        (
+            "open remarks",
+            |w| w.project["only_allow_merge_if_all_discussions_are_resolved"] = json!(false),
+            "open-remarks-merge: group/deep/app",
+            &[
+                "PUT 'projects/group%2Fdeep%2Fapp' -F only_allow_merge_if_all_discussions_are_resolved=true",
+            ],
         ),
         (
             "a skipped pipeline",

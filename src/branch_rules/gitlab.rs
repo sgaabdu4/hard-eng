@@ -15,6 +15,7 @@ struct Project {
     default_branch: Option<String>,
     only_allow_merge_if_pipeline_succeeds: Option<bool>,
     allow_merge_on_skipped_pipeline: Option<bool>,
+    only_allow_merge_if_all_discussions_are_resolved: Option<bool>,
     merge_pipelines_enabled: Option<bool>,
 }
 
@@ -225,6 +226,14 @@ pub(super) fn run(repo: &str, base: Option<&str>, host: &Gitlab) -> Result<Repor
             "a merge request whose pipeline was skipped can be merged",
         );
         settings.push("allow_merge_on_skipped_pipeline=false");
+    }
+    if project.only_allow_merge_if_all_discussions_are_resolved != Some(true) {
+        report.fault(
+            "open-remarks-merge",
+            repo,
+            "a merge request can be merged while a remark of a review is open",
+        );
+        settings.push("only_allow_merge_if_all_discussions_are_resolved=true");
     }
     if project.merge_pipelines_enabled == Some(true) {
         report.fault(
