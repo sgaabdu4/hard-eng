@@ -18,7 +18,7 @@ use crate::named_files::Readers;
 use crate::report::{self, LcovError, Location};
 use crate::supply;
 use crate::tsc;
-use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, io, path_args};
+use crate::work::{self, CheckError, Job, Loaded, TempFolder, has_modules_folder, io, path_args};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -514,6 +514,8 @@ struct Tests<'a> {
     dir: PathBuf,
     folder: &'a str,
     python: Python,
+    /// What the tests write into their own folder ends with the run.
+    own: TempFolder,
     /// Folders whose modules win over the installed ones. Their code counts as the project's own.
     first: Vec<PathBuf>,
     /// The new code has parts of a statement that can be left out. Their cover costs a slower way to count.
@@ -548,6 +550,7 @@ impl<'a> Tests<'a> {
             dir,
             folder,
             python,
+            own: TempFolder::create("hard-eng-pytest")?,
             first: Vec::new(),
             has_arms: false,
         })
@@ -615,6 +618,9 @@ impl<'a> Tests<'a> {
         let mut command = self.command();
         let mut cache = OsString::from("cache_dir=");
         cache.push(self.dir.join("cache"));
+        // Its own place keeps what the last three runs wrote, for each project.
+        let mut own = OsString::from("--basetemp=");
+        own.push(self.own.path().join("files"));
         let inside = files.iter().map(|path| {
             let rest = Path::new(path).strip_prefix(self.folder).ok();
             rest.and_then(Path::to_str).unwrap_or(path).to_owned()
@@ -638,6 +644,7 @@ impl<'a> Tests<'a> {
             .arg(cache)
             .args(["--rootdir=.", "--continue-on-collection-errors"])
             .args(["--maxfail=0", "--tb=short", "-q"])
+            .arg(own)
             .args(&self.python.options)
             .args(path_args(&inside.collect::<Vec<_>>()));
         command

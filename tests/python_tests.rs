@@ -451,6 +451,20 @@ fn a_python_test_that_changes_a_file_of_the_project_leaves_no_record() -> Tested
 }
 
 #[test]
+fn what_a_python_test_writes_into_its_own_folder_is_gone_after_the_run() -> Tested {
+    let repo = project("py-own-files", &[])?;
+    let told = repo.records.with_file_name("told.txt");
+    let writes = format!(
+        "from pathlib import Path\n\n\ndef test_writes(tmp_path: Path) -> None:\n    (tmp_path / \"big\").write_text(\"a\")\n    Path({told:?}).write_text(str(tmp_path))\n"
+    );
+    write(&repo.root, "test_writes.py", &writes)?;
+    verify(&repo, 0)?;
+    let own = fs::read_to_string(&told)?;
+    assert!(!Path::new(&own).exists(), "{own}");
+    Ok(())
+}
+
+#[test]
 fn a_line_that_a_started_program_runs_counts_as_reached() -> Tested {
     let starts = "import subprocess\nimport sys\n\n\ndef test_starts() -> None:\n    subprocess.run([sys.executable, \"tool.py\"], check=True)\n";
     let repo = project("py-started", &[])?;
