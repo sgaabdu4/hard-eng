@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "Work under Hard Eng takes fewer tests, commits and pages to read, and no check gets weaker.",
+  "scope": "Which JavaScript tests a plan file starts, which code a regression row runs on, and three lines of the texts for agents. Each check and each limit stays.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "plan-file", "text": "A plan file starts only the JavaScript tests that can read it, and a JSON file with other content starts all.",
+      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "a_plan_file_starts_only_the_tests_that_can_read_it" } },
+    { "id": "one-commit", "text": "A test in the commit of its fix, or after it, runs with its last text on the code before the fix; it is proved only when it fails there by its own check and passes on the head.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_test_in_the_commit_of_its_fix_or_after_it_is_run_on_the_code_before_the_fix" } },
+    { "id": "last-text", "text": "A test that changes after it failed runs on the old code with its last text, and an easy one is not proved.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_test_that_changes_after_it_failed_is_run_on_the_old_code_with_its_last_text" } },
+    { "id": "links", "text": "The test file of the head is not written through a link of the old commit.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_test_file_of_the_head_is_not_written_through_a_link_of_the_old_code" } },
+    { "id": "limits", "text": "Each guide keeps its byte limit.",
+      "proof": { "kind": "pin", "file": "tests/guides.rs", "test": "each_guide_keeps_its_byte_limit" } }
+  ]
+}

@@ -219,6 +219,8 @@ pub(crate) struct Ask {
     pub(crate) name: String,
     pub(crate) replay_file: String,
     pub(crate) head_file: String,
+    /// The old code gets the test file of the head, because no commit before the fix holds the test as it is now.
+    pub(crate) from_head: bool,
 }
 
 /// `cause` says why a run gave no result.
@@ -232,7 +234,14 @@ pub(crate) struct Answer {
     pub(crate) built: BTreeSet<String>,
 }
 
+/// A commit, and whether its test files are the ones of the head.
+type Tree<'a> = (&'a str, bool);
+
 impl Ask {
+    fn old(&self) -> Tree<'_> {
+        (&self.commit, self.from_head)
+    }
+
     pub(crate) fn needs_bun(&self) -> bool {
         self.needs(Runner::Bun)
     }
@@ -375,6 +384,36 @@ fn did_not_start(answer: &Answer) -> bool {
     matches!(&answer.state, State::Failed(wrong) if wrong.iter().any(|(_, run)| *run == Run::DidNotStart))
 }
 
+fn texts_at<'a>(
+    root: &Path,
+    rev: &str,
+    files: &BTreeSet<&'a str>,
+) -> Result<Vec<(&'a str, Vec<u8>)>, CheckError> {
+    let text = |file: &&'a str| {
+        let name = git::name_of(file).unwrap_or_default();
+        Ok((*file, git::blob_at(root, rev, &name)?))
+    };
+    files.iter().map(text).collect()
+}
+
+/// Writes the test files into the checkout, and nothing through a link that its commit holds.
+fn lay(checkout: &Path, files: &[(&str, Vec<u8>)]) -> Result<(), CheckError> {
+    for (file, bytes) in files {
+        let place = checkout.join(git::name_of(file).unwrap_or_default());
+        let mut above = place.ancestors().take_while(|one| *one != checkout);
+        if above.any(Path::is_symlink) {
+            return Err(CheckError(format!(
+                "the old code has a link at {file} or above it, so the test of the head cannot stand there. Next step: commit the test before the fix."
+            )));
+        }
+        if let Some(folder) = place.parent() {
+            fs::create_dir_all(folder).map_err(work::io)?;
+        }
+        fs::write(place, bytes).map_err(work::io)?;
+    }
+    Ok(())
+}
+
 /// Gives also the packages that need a build. Only the second attempt makes it.
 fn attempt(
     root: &Path,
@@ -386,13 +425,13 @@ fn attempt(
     let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
     booking::run(root, jobs::TEST, units.iter(), |lease| {
         lease.partial();
-        let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut wanted: BTreeMap<Tree<'_>, BTreeSet<&str>> = BTreeMap::new();
         for ask in asks {
-            for (commit, file) in [
-                (ask.commit.as_str(), &ask.replay_file),
-                (head, &ask.head_file),
+            for (side, file) in [
+                (ask.old(), &ask.replay_file),
+                ((head, false), &ask.head_file),
             ] {
-                wanted.entry(commit).or_default().insert(file);
+                wanted.entry(side).or_default().insert(file);
             }
         }
         let mut runs = BTreeMap::new();
@@ -400,15 +439,22 @@ fn attempt(
         let mut faults = Vec::new();
         // The old code runs first, so no order of the commit IDs decides what the head finds.
         let mut wanted: Vec<_> = wanted.into_iter().collect();
-        wanted.sort_by_key(|(commit, _)| *commit == head);
+        wanted.sort_by_key(|((commit, _), _)| *commit == head);
         let mut again = BTreeMap::new();
-        for (commit, files) in wanted {
+        for (side, files) in wanted {
+            let (commit, from_head) = side;
+            let laid = if from_head {
+                texts_at(root, head, &files)?
+            } else {
+                Vec::new()
+            };
             let program = runners.bun.map(Tool::fresh_path).transpose()?;
             let start = |command| lease.output(command);
             let prepared = match &program {
                 Some(bun) => Prepared::new(root, commit, bun, start),
                 None => Prepared::without_packages(root, commit),
             };
+            let prepared = prepared.and_then(|one| lay(one.root(), &laid).map(|()| one));
             let seen = match prepared {
                 Ok(prepared) => {
                     let scripts = of_runner(&files, Runner::Bun);
@@ -439,8 +485,9 @@ fn attempt(
                         .collect();
                     if !failed.is_empty() {
                         prepared.checkout().restore(&untracked)?;
+                        lay(prepared.root(), &laid)?;
                         let seen = run(&failed)?;
-                        again.insert(commit, seen);
+                        again.insert(side, seen);
                     }
                     seen
                 }
@@ -449,19 +496,20 @@ fn attempt(
                     .map(|file| (*file, Err(Stop::NotRun(error.0.clone()))))
                     .collect(),
             };
-            runs.insert(commit, seen);
+            runs.insert(side, seen);
         }
         let answers = asks
             .iter()
             .map(|ask| {
-                let seen = |commit: &str, file: &str| runs.get(commit)?.get(file);
+                let old = runs.get(&ask.old());
+ let new = runs.get(&(head, false));
                 let mut answer = answer(
                     &ask.name,
-                    seen(&ask.commit, &ask.replay_file),
-                    seen(head, &ask.head_file),
+                    old.and_then(|seen| seen.get(ask.replay_file.as_str())),
+                    new.and_then(|seen| seen.get(ask.head_file.as_str())),
                 );
                 let steady = again
-                    .get(ask.commit.as_str())
+                    .get(&ask.old())
                     .and_then(|seen| seen.get(ask.replay_file.as_str()))
                     .is_some_and(|seen| {
                         matches!(seen, Ok(cases) if run_of(&ask.name, cases) == Ok(Run::FailedByTest))

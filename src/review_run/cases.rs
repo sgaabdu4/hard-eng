@@ -128,6 +128,7 @@ pub(super) fn run(
                     name: title.clone(),
                     replay_file: file.clone(),
                     head_file: file.clone(),
+                    from_head: false,
                 },
             )),
             None => faults.push((case.point, format!(
@@ -157,7 +158,7 @@ pub(super) fn run(
                 State::Owed(_) => false,
             };
             if !holds {
-                let lines = plan_text::run_lines(&answer.state, &ask.commit, &answer.copies);
+                let lines = plan_text::run_lines(&answer.state, &ask, &answer.copies);
                 faults.extend(
                     lines
                         .into_iter()

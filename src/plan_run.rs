@@ -559,7 +559,8 @@ impl Verifying<'_> {
         }
         let changed = regression_run::changed(self.root, self.base, head)?;
         for ((name, id, test, fixes), facts) in regressions.iter().zip(&facts) {
-            match regression::choose(facts) {
+            let (choice, from_head) = self.choose(test, head, facts)?;
+            match choice {
                 Choice::Replay {
                     commit,
                     name: title,
@@ -576,9 +577,6 @@ impl Verifying<'_> {
                     {
                         faults.push(plan_text::device_regression(&head_file));
                     }
-                    if !self.has_same_text(test, head, (&commit, &replay_file))? {
-                        faults.push(plan_text::changed_test(&head_file, &commit));
-                    }
                     judged
                         .faults
                         .extend(faults.iter().map(|fault| format!("{name}: {fault}")));
@@ -587,6 +585,7 @@ impl Verifying<'_> {
                         name: title,
                         replay_file,
                         head_file,
+                        from_head,
                     };
                     judged.asks.push((name.clone(), ask));
                 }
@@ -617,6 +616,40 @@ impl Verifying<'_> {
             }
         }
         Ok(judged)
+    }
+
+    /// Where the test must fail, and whether it stands there with its text of the head.
+    fn choose(
+        &self,
+        test: &NamedTest,
+        head: &str,
+        facts: &Facts,
+    ) -> Result<(Choice, bool), CheckError> {
+        let choice = regression::choose(facts);
+        let commit = match &choice {
+            Choice::Replay {
+                commit,
+                replay_file,
+                ..
+            } if !self.has_same_text(test, head, (commit, replay_file))? => Some(commit.as_str()),
+            Choice::Faulty(faults)
+                if *faults == [regression::Fault::NoFixAfterStart]
+                    && self.other_test(facts)?.is_none() =>
+            {
+                regression::before_fix(facts)
+            }
+            _ => None,
+        };
+        let Some(commit) = commit else {
+            return Ok((choice, false));
+        };
+        let replay = Choice::Replay {
+            commit: commit.to_owned(),
+            name: test.name.clone(),
+            replay_file: test.file.clone(),
+            head_file: test.file.clone(),
+        };
+        Ok((replay, true))
     }
 
     fn base_row(&self, id: &str) -> Option<&BaseRowFacts> {
@@ -829,8 +862,9 @@ impl Verifying<'_> {
             if answer.state == State::Proved {
                 proved += 1;
                 lines.push(format!(
-                    "{name}: proved; the test of {} fails on the old code (commit {}) and passes on the head{}{}",
+                    "{name}: proved; the test of {}{} fails on the old code (commit {}) and passes on the head{}{}",
                     ask.head_file,
+                    if ask.from_head { ", with its text of the head," } else { "" },
                     ask.commit,
                     plan_text::copies(&answer.copies),
                     plan_text::builds(&answer.built)
@@ -842,7 +876,7 @@ impl Verifying<'_> {
                 continue;
             }
             lines.extend(
-                plan_text::run_lines(&answer.state, &ask.commit, &answer.copies)
+                plan_text::run_lines(&answer.state, ask, &answer.copies)
                     .into_iter()
                     .chain(answer.causes)
                     .map(|line| format!("{name}: {line}")),
