@@ -8,6 +8,7 @@ use crate::hook::handed;
 use crate::jobs;
 use crate::look;
 use crate::model_calls;
+use crate::noticed::{Answer as Noticed, Small};
 use crate::plan_owed;
 use crate::review_run::{Stored, is_documents_since, stored};
 use crate::service::{Owed, Step};
@@ -17,6 +18,7 @@ use crate::taken_proofs;
 use crate::version_only::{self, Answer as Moves};
 use crate::whole::some;
 use crate::work::CheckError;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The act of a yes that stands in for a review. Its scope is the tree of the head commit.
@@ -195,6 +197,31 @@ pub(crate) fn is_unread(
     Ok(place.standing(start, &found, &edits)?.is_none())
 }
 
+/// Why the size and the kind of a change ask for no reader. Whether a test notices it is another question.
+pub(crate) fn is_small(
+    root: &Path,
+    (start, head): (&str, &str),
+    edits: &[Edit],
+) -> Result<Option<String>, CheckError> {
+    let Some(why) = small(edits, &parts(root, head, edits)?) else {
+        return Ok(None);
+    };
+    // Only a reader can judge the proof of a new part. Another word in a prompt can change each answer, and no test or
+    // eval sees it.
+    let needs_reader = !design::new_parts(root, start, head)?.is_empty()
+        || model_calls::is_unmeasured(root, start, head)?;
+    Ok((!needs_reader).then_some(why))
+}
+
+/// "a.test.ts fails", with the number of the other test files.
+pub(crate) fn fails(tests: &BTreeSet<String>) -> String {
+    let first = tests.first().map_or("a test", String::as_str);
+    match tests.len() {
+        0 | 1 => format!("{first} fails"),
+        many => format!("{first} and {} more fail", many - 1),
+    }
+}
+
 struct Place<'a> {
     root: &'a Path,
     base: &'a str,
@@ -268,17 +295,23 @@ impl Place<'_> {
             }
             _ => {}
         }
-        let parts = parts(self.root, self.head, edits)?;
         let may_be_small = !matches!(found, Stored::Unreadable(_));
-        // Another word in a prompt can change each answer, and no test or eval sees it.
-        let is_seen = || model_calls::is_unmeasured(self.root, start, self.head).map(|is| !is);
-        if may_be_small
-            && let Some(why) = small(edits, &parts)
-            // Only a reader can judge the proof of a new part.
-            && design::new_parts(self.root, start, self.head)?.is_empty()
-            && is_seen()?
-        {
-            return Ok(Some(format!("not needed for {why}")));
+        if may_be_small && let Some(why) = is_small(self.root, (start, self.head), edits)? {
+            let small = Small {
+                root: self.root,
+                start,
+                head: self.head,
+            };
+            match small.kept(edits)? {
+                None => return Ok(Some(format!("not needed for {why}"))),
+                Some(Noticed::By(tests)) => {
+                    return Ok(Some(format!(
+                        "not needed for {why}, because without it {}",
+                        fails(&tests)
+                    )));
+                }
+                Some(Noticed::Not(_)) => {}
+            }
         }
         if may_be_small && let Some(why) = self.only_versions(start, edits.to_vec())? {
             return Ok(Some(format!("not needed for {why}")));

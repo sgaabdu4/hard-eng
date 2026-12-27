@@ -766,10 +766,13 @@ fn a_head_with_no_review_is_not_merged_and_a_small_one_says_that_none_was_needed
     let answer = ask(&unread, standard(&unread)?)?;
     answer.stopped("review-missing: ", 0);
     assert!(answer.err.contains("Nothing was merged."), "{}", answer.err);
-    let small = changed("merge-small", &[(SOURCE, "export const cents = 2;\n")])?;
+    let small = changed(
+        "merge-small",
+        &[(SOURCE, "// Pence.\nexport const cents: number = 1;\n")],
+    )?;
     let answer = ask(&small, standard(&small)?)?;
     assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
-    let words = "Review: not needed for a small change (1 files, 2 lines).\n";
+    let words = "Review: not needed for a small change (1 files, 3 lines).\n";
     assert!(answer.out.ends_with(words), "{}", answer.out);
     Ok(())
 }

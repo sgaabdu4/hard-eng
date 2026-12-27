@@ -1,5 +1,6 @@
 mod fake_gitlab;
 mod fake_host;
+mod reviewed;
 mod scratch;
 mod ws;
 
@@ -8,6 +9,7 @@ use fake_gitlab::{
     project, request, start,
 };
 use fake_host::{Fake, Reply, serve};
+use reviewed::reviewed;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -62,6 +64,7 @@ fn case_from(
         .iter()
         .filter_map(|item| item["job"].as_str().map(str::to_owned))
         .collect();
+    reviewed(program()?, &repo.root, &repo.base, &head, "[]")?;
     git(&repo.root, &["checkout", "-q", "--detach", &repo.base])?;
     Ok(Case {
         project,

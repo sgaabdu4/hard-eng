@@ -30,6 +30,7 @@ use crate::hidden_errors;
 use crate::hook::handed;
 use crate::made_images;
 use crate::model_calls;
+use crate::noticed;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
@@ -37,6 +38,7 @@ use crate::review::{
 };
 use crate::review_forms;
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
+use crate::settled_review;
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::CheckError;
@@ -86,7 +88,7 @@ fn refuse<T>(reason: impl Into<String>, next: &str) -> Result<T, Refusal> {
     Err(Refusal(format!("{}. Next step: {next}", reason.into())))
 }
 
-pub fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
+pub fn command(words: &[&str], bun: impl Fn() -> Result<Tool, String>) -> ExitCode {
     let Some(args) = parse(words) else {
         eprintln!("usage: hard-eng {}", crate::cli::usage_of("review"));
         return ExitCode::from(2);
@@ -682,7 +684,7 @@ impl Shelf {
     }
 }
 
-fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(String, bool), Refusal> {
+fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, bool), Refusal> {
     git::stop_fetches();
     let change = Change::read(args)?;
     let objects = change.objects(args)?;
@@ -776,16 +778,27 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             if let Some(life) = &mut life
                 && !life.rounds.is_empty()
             {
-                cases::run(life, &change, bun)?;
+                cases::run(life, &change, &bun)?;
                 record.keep(place, life.clone());
                 shelf.save(record)?;
             }
             waits(find_first::unchecked(root, start, head))?;
+            let mut small = String::new();
+            if !is_open {
+                match told_small(&change, &bun).map_err(|error| Refusal(error.0))? {
+                    Ok(told) => {
+                        noted(blocked_write::answered(&change.top, &change.branch));
+                        return Ok((told, true));
+                    }
+                    Err(why) => small = why,
+                }
+            }
             let own = written(&change, args)?;
             let mut before = ended.map_or_else(String::new, |why| {
                 format!("Earlier rounds under this branch name do not count: {why}.\n\n")
             });
             before.push_str(&other.why);
+            before.push_str(&small);
             let text = brief(&change, &objects, life.as_ref(), &before, &left_out, &own)?;
             let Change {
                 top, branch, head, ..
@@ -1040,6 +1053,32 @@ fn told_held(held: &Held, change: &Change, left_out: &str) -> String {
         "Next step: the review of this HEAD is done; a new commit needs a new round.",
     );
     out
+}
+
+/// `Ok`: the answer for a small change that a test notices. `Err`: what its reader is told.
+fn told_small(
+    change: &Change,
+    bun: impl FnOnce() -> Result<Tool, String>,
+) -> Result<Result<String, String>, CheckError> {
+    let Change {
+        root, start, head, ..
+    } = change;
+    let edits = git::edits_between(root, start, head)?;
+    let Some(why) = settled_review::is_small(root, (start, head), &edits)? else {
+        return Ok(Err(String::new()));
+    };
+    let small = noticed::Small { root, start, head };
+    Ok(match small.find(&edits, bun)? {
+        None => Err(String::new()),
+        Some(noticed::Answer::Not(why)) => Err(format!(
+            "This small change has a reader, because {why}.\n\n"
+        )),
+        Some(noticed::Answer::By(tests)) => Ok(format!(
+            "hard-eng review: not needed\nHead: {head}\nDiff: {}\nIt is {why}, and without it {}.\nNext step: go on without a reader.\n",
+            change.diff(),
+            settled_review::fails(&tests)
+        )),
+    })
 }
 
 /// The answer for a HEAD that brings only what another branch already took in.

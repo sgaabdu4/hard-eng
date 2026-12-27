@@ -54,6 +54,11 @@ impl Tested {
             .filter(|case| matches!(case.end, CaseEnd::Failed(_)))
     }
 
+    /// Whether a test failed, or Bun ended with an error that its report does not name.
+    pub(crate) fn is_failed(&self) -> bool {
+        self.failed_start || self.failed().next().is_some()
+    }
+
     fn names(&self) -> Vec<(Option<&str>, &str)> {
         let mut names: Vec<_> = self
             .cases
@@ -98,6 +103,13 @@ impl Limit {
         time: Some(Duration::from_secs(60)),
         memory: 3 * LEAST_MEMORY,
     };
+
+    pub(crate) fn until(end: Instant) -> Limit {
+        Limit {
+            time: Some(end.saturating_duration_since(Instant::now())),
+            ..Limit::UNKNOWN
+        }
+    }
 }
 
 pub(crate) struct Clean {
