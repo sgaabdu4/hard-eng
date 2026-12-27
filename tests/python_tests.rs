@@ -465,6 +465,21 @@ fn what_a_python_test_writes_into_its_own_folder_is_gone_after_the_run() -> Test
 }
 
 #[test]
+fn python_tests_that_run_side_by_side_keep_their_own_files() -> Tested {
+    let repo = project("py-side-files", &[])?;
+    let keeps = "import time\nfrom pathlib import Path\n\n\ndef test_keeps(tmp_path: Path) -> None:\n    (tmp_path / \"a\").write_text(\"a\")\n    time.sleep(3)\n    assert (tmp_path / \"a\").read_text() == \"a\"\n";
+    let later = "import time\n\nimport note\nimport pytest\n\n\ndef test_later(request: pytest.FixtureRequest) -> None:\n    assert note.A >= 0\n    time.sleep(1)\n    assert request.getfixturevalue(\"tmp_path\").exists()\n";
+    write(&repo.root, "test_keeps.py", keeps)?;
+    write(&repo.root, "test_later.py", later)?;
+    // The first run measures the tests with one worker, and the next one gives each file a part of its own.
+    for round in 0..2 {
+        write(&repo.root, "note.py", &format!("A = {round}\n"))?;
+        verify(&repo, 0)?;
+    }
+    Ok(())
+}
+
+#[test]
 fn a_line_that_a_started_program_runs_counts_as_reached() -> Tested {
     let starts = "import subprocess\nimport sys\n\n\ndef test_starts() -> None:\n    subprocess.run([sys.executable, \"tool.py\"], check=True)\n";
     let repo = project("py-started", &[])?;

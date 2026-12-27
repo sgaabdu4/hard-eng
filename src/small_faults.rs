@@ -114,6 +114,7 @@ pub(crate) fn judge(
             let of = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
             places.extend(css::unknown(tree.root_node(), &of));
             if text.contains("--")
+                && !design_colour::is_of_another_theme(path)
                 && let Some(design) = &*design
             {
                 places.extend(design_colour::found(tree.root_node(), &of, design));
@@ -565,6 +566,13 @@ mod tests {
         for sheet in bad {
             let wanted = vec!["2 design-colour-differs".to_owned()];
             assert_eq!(found("src/a.css", sheet), wanted, "{sheet}");
+            for path in [
+                "src/dark.css",
+                "src/themes/sea.css",
+                "src/a-high-contrast.css",
+            ] {
+                assert_eq!(found(path, sheet), Vec::<String>::new(), "{path}");
+            }
         }
         let good = [
             "@theme {\n  --color-ink: #123;\n  --color-other: #fff;\n  --color-ink-soft: var(--a);\n}\n",
