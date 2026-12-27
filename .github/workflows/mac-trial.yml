@@ -1,0 +1,34 @@
+name: mac-trial
+on:
+  push:
+    branches: ["claude/project-thread-ci81pa"]
+permissions:
+  contents: read
+jobs:
+  trial:
+    strategy: { fail-fast: false, matrix: { image: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        run: cargo build --locked --bin hard-eng 2>&1 | tail -3
+      - name: With the block
+        run: |
+          unset CI
+          mkdir out; cp "$(find "$PWD/target" -name hard-eng -type f -perm +111 | head -1)" out/hard-eng; p=$PWD/out/hard-eng
+          "$p" tools install | tail -1; "$p" tools install chrome-headless-shell | tail -1
+          release/try.sh "$p" tests/fixtures/ts-workspace; shasum -a 256 out/hard-eng
+          mkdir "$RUNNER_TEMP/s"; cd "$RUNNER_TEMP/s"; git init -q; git config user.name a; git config user.email a@example.invalid
+          printf '{ "name": "page", "private": true }\n' > package.json; printf 'Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch: () => new Response("<!doctype html><html lang=en><title>t</title><main><h1>Hello</h1><button>One</button><button>Two</button></main></html>", { headers: { "content-type": "text/html" } }) });\n' > server.ts
+          "$("$p" tools path bun)" install; git add -A; git commit -qm a; echo '// x' >> server.ts; git commit -qam b
+          b=$(find "$HOME/.local/share/hard-eng/tools/chrome-headless-shell" -name chrome-headless-shell -type f | head -1)
+          for n in 1 2 3; do for w in shut open; do more=; [ $w = open ] && more="--open api.example.com"
+            a=$(perl -MTime::HiRes=time -e 'print time'); "$p" screen --from HEAD~1 --start server.ts --route / --browser "$b" $more > said || true; perl -MTime::HiRes=time -e "printf \"TIME $w %.2f\\n\", time-$a"; grep -E "cut|measured now" said; done; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-trial-${{ matrix.image }}
+          path: out/
+          retention-days: 5
