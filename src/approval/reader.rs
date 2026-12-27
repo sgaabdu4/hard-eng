@@ -167,12 +167,13 @@ fn is_news(start: &str) -> bool {
 }
 
 /// The tags of a client. Each other tag is text of the person, such as markup.
-const TAGS: [&str; 9] = [
+const TAGS: [&str; 10] = [
     "task-notification",
     "cross-session-message",
     "system-reminder",
     "system-note",
     "coordinator-relay",
+    "relay",
     "agent-message",
     "teammate-message",
     "channel",
