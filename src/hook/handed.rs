@@ -79,6 +79,12 @@ pub(super) fn starts(session: &str, helper: Option<&str>, command: &str) {
     Slot::hands_in(session).keep(who);
 }
 
+/// Whether the session that hands an answer in is known to have changed files itself.
+pub(crate) fn is_by_writer() -> bool {
+    let who = own_session().and_then(|session| Slot::hands_in(&session).read());
+    who.as_deref() == Some(WRITER)
+}
+
 /// Keeps for `head` who handed the answer in, and says it when that is the one who changed files.
 pub(crate) fn note(root: &Path, answer: Answer, head: &str) -> Result<String, String> {
     let Some(session) = own_session() else {

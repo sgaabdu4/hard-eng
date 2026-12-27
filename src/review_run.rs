@@ -2,6 +2,7 @@ mod cases;
 mod error_text;
 mod form;
 mod joined;
+mod judged;
 mod part;
 mod renamed;
 mod size;
@@ -323,7 +324,7 @@ impl Change {
             counting.iter().filter(from_start)
         };
         let found = same()
-            .rfind(|(_, life)| !life.blocking().is_empty())
+            .rfind(|(_, life)| !life.unsettled().is_empty())
             .or_else(|| same().find(|(_, life)| life.has_read(self)))
             .or_else(|| same().next())
             .or(counting.first());
@@ -343,7 +344,7 @@ impl Change {
                 git::commits_outside(&self.top, &self.head, &[read])
                     .is_ok_and(|outside| !outside.contains(read))
             };
-            if life.blocking().is_empty() || !(is_held() || self.ended(life, later).is_none()) {
+            if life.unsettled().is_empty() || !(is_held() || self.ended(life, later).is_none()) {
                 continue;
             }
             line(
@@ -398,7 +399,7 @@ impl Change {
                 .collect();
             let was_reset = to_base.iter().all(|how| how.starts_with("reset: "));
             let is_kept = || {
-                !life.blocking().is_empty()
+                !life.unsettled().is_empty()
                     && !self.is_judged(later)
                     && self.is_the_work_of(round, was_reset)
             };
@@ -435,7 +436,7 @@ impl Change {
     /// Whether one of these lives has a clean last round of a whole change of the branch over the base.
     fn is_judged(&self, later: &[Life]) -> bool {
         later.iter().any(|life| {
-            life.blocking().is_empty()
+            life.unsettled().is_empty()
                 && life.rounds.last().is_some_and(|Round { start, .. }| {
                     git::commits_outside(&self.top, &self.base, &[start])
                         .is_ok_and(|outside| !outside.contains(start))
@@ -552,12 +553,25 @@ impl Life {
             .collect())
     }
 
-    fn blocking(&self) -> Vec<Point> {
+    /// The must-fix points that are open, or declined with a reason that no reader has judged.
+    fn unsettled(&self) -> Vec<Point> {
         let files = BTreeMap::new();
         let history = self.history.clone();
         let mut points = decide(&Loop { history, files }).map_or(vec![], |decided| decided.points);
+        points.retain(|point| point.blocks() || point.waits);
+        points
+    }
+
+    fn blocking(&self) -> Vec<Point> {
+        let mut points = self.unsettled();
         points.retain(Point::blocks);
         points
+    }
+
+    /// Whether only the reasons of declined must-fix points of this very HEAD are left to judge.
+    fn is_to_judge(&self, change: &Change) -> bool {
+        let points = self.unsettled();
+        self.has_read(change) && !points.is_empty() && points.iter().all(|point| point.waits)
     }
 
     fn decided(&self, change: &Change) -> Result<(Decision, Option<RoundLines>), Refusal> {
@@ -699,7 +713,7 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             }
             let is_open = life
                 .as_ref()
-                .is_some_and(|life| !life.blocking().is_empty());
+                .is_some_and(|life| !life.unsettled().is_empty());
             if let Some(life) = &life
                 && let Some(round) = life.rounds.last()
                 && round.start == change.start
@@ -782,14 +796,28 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
         Act::Reply(file) => {
             let Answer { diff, end, reply } = read_answer(file, &change)?;
             let mut life = life.unwrap_or_default();
-            if life.has_read(&change) {
+            if life.unsettled().iter().any(|point| point.waits) && handed::is_by_writer() {
+                return refuse(
+                    format!(
+                        "the reply {} is not recorded: it judges a must-fix point that this side declined, and the session that hands it in changed files itself",
+                        data(&shown(file))
+                    ),
+                    &format!("have the reviewer session run `{again} --reply <file>` itself."),
+                );
+            }
+            let is_judged = life.is_to_judge(&change);
+            if life.has_read(&change) && !is_judged {
                 return refuse(
                     format!("round {} has already read this HEAD", life.rounds.len()),
                     &format!("run `{again}` to see its result."),
                 );
             }
             let part = part(&change, &objects, Some(&life))?;
-            let key = part.key(&change);
+            let (key, mark) = if is_judged {
+                judged::marks(&life, &change)
+            } else {
+                (part.key(&change), part.end_mark(&change))
+            };
             if diff.as_ref() != Some(&key) {
                 let why = diff.map_or_else(
                     || "it names no diff".to_owned(),
@@ -805,7 +833,7 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                     ),
                 );
             }
-            if end != Some(part.end_mark(&change)) {
+            if end != Some(mark) {
                 return refuse(
                     format!(
                         "the reply {} is not recorded: its end mark is not the one of the brief, so the reviewer did not get or did not read the brief up to its end",
@@ -818,16 +846,24 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             }
             let points: Vec<Option<NonZeroU32>> =
                 reply.findings().iter().map(Finding::point).collect();
+            let reply = if is_judged {
+                life.history.with_open_points(reply)
+            } else {
+                reply
+            };
             if let Err(fault) = life.history.add(Entry::Read(reply)) {
                 return bad_reply(file, &at_finding(&fault, &points));
             }
             life.from = None;
-            life.rounds.push(Round {
-                head: change.head.clone(),
-                base: change.base.clone(),
-                start: change.start.clone(),
-                after: part.after(),
-            });
+            // The lines of this HEAD have their round already.
+            if !is_judged {
+                life.rounds.push(Round {
+                    head: change.head.clone(),
+                    base: change.base.clone(),
+                    start: change.start.clone(),
+                    after: part.after(),
+                });
+            }
             let (mut text, is_clean) = decision(&life, &change, &left_out)?;
             record.keep(place, life);
             shelf.save(record)?;
@@ -1069,6 +1105,9 @@ fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> S
 }
 
 fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, bool), Refusal> {
+    if life.is_to_judge(change) {
+        return Ok((judged::brief(life, change), true));
+    }
     let again = &change.again;
     let (decided, lines) = life.decided(change)?;
     let is_read = life.has_read(change);
@@ -1080,14 +1119,15 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
                 "commit any repair, run `{again}`, and give the brief to a separate reviewer session."
             ),
         ),
-        Step::Clean => (
+        // `is_to_judge` gave the brief of this step above.
+        Step::Judge | Step::Clean => (
             "clean",
             "the review of this HEAD is done; a new commit needs a new round.".to_owned(),
         ),
         Step::Repair => (
             "repair",
             format!(
-                "for each must-fix point commit a test that fails, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
+                "for each must-fix point commit a test that fails, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}, and then another reader judges the reason."
             ),
         ),
         Step::ChangeApproach { .. } => (
@@ -1212,7 +1252,7 @@ fn told_point(out: &mut String, point: &Point) {
 }
 
 fn told_blocking(out: &mut String, life: &Life) {
-    for Point { finding, .. } in &life.blocking() {
+    for Point { finding, .. } in &life.unsettled() {
         told(out, "must fix", &place_word(finding));
         told(out, "claim", finding.claim());
     }
@@ -1498,8 +1538,33 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
         }
         out.push('\n');
     }
+    let waiting: Vec<String> = decided
+        .points
+        .iter()
+        .filter(|point| point.waits)
+        .map(|point| point.number.to_string())
+        .collect();
+    if !waiting.is_empty() {
+        line(
+            out,
+            &format!(
+                "Judge the reason of each declined must-fix point that no reader has judged yet: {}. The side that wrote the change gave it. Report such a point again with its number when the reason is wrong; leave it out when the reason holds.",
+                waiting.join(", ")
+            ),
+        );
+    }
     if !life.history.declines().is_empty() {
-        out.push_str("Declined points. Report one again only with new proof against the reason, as a new finding with no number.\n");
+        let others = if waiting.is_empty() {
+            "one"
+        } else {
+            "another one"
+        };
+        line(
+            out,
+            &format!(
+                "Declined points. Report {others} again only with new proof against the reason, as a new finding with no number."
+            ),
+        );
         told_declines(out, &life.history);
         out.push('\n');
     }

@@ -456,12 +456,12 @@ fn a_decline_follows_the_rule_of_its_text() {
 }
 
 #[test]
-fn a_decline_settles_an_open_must_fix_only_with_a_readable_reason() {
+fn a_decline_waits_for_a_reader_and_needs_a_readable_reason() {
     let mut wrong = vec![];
     for (name, reason, good) in TEXTS {
         let history = [read(&[must("a.rs", 3, "c")]), decline(1, reason)];
         let wanted = if good {
-            Ok(Step::Clean)
+            Ok(Step::Judge)
         } else {
             Err(Fault::BadText("reason"))
         };
@@ -969,7 +969,7 @@ fn the_origins_count_each_must_fix_of_the_newest_round_once_at_its_first_place()
     for point in [2, 4, 5, 6, 7, 8] {
         history.push(decline(point, "why"));
     }
-    assert_eq!(step(&history), Ok(Step::Clean));
+    assert_eq!(step(&history), Ok(Step::Judge));
     assert_eq!(origins(&history, &[12, 20]), Ok(expected));
 }
 
@@ -1009,7 +1009,7 @@ fn the_decision_shows_each_point_of_the_newest_round_and_whether_it_is_open() {
         (None, [true, true, true], Step::Repair),
         (Some(2), [true, false, true], Step::Repair),
         (Some(3), [true, false, false], Step::Repair),
-        (Some(1), [false, false, false], Step::Clean),
+        (Some(1), [false, false, false], Step::Judge),
     ] {
         history.extend(point.map(|point| decline(point, "why")));
         assert_eq!(
@@ -1121,8 +1121,8 @@ fn a_finding_that_names_a_point_that_is_not_open_is_refused() {
             Fault::UnknownPoint(number(1)),
         ),
         (
-            "declined",
-            vec![one(), settled(), read(&[held(1)])],
+            "declined, and a reader agreed",
+            vec![one(), settled(), read(&[]), read(&[held(1)])],
             Fault::DeclinedPoint(number(1)),
         ),
         (
@@ -1181,7 +1181,7 @@ fn a_declined_point_stays_settled_and_a_new_point_at_its_place_is_open() {
     history.push(decline(1, "why"));
     assert_eq!(
         step(&history),
-        Ok(Step::Clean),
+        Ok(Step::Judge),
         "declined after it was named again"
     );
     for _ in 0..8 {
@@ -1194,14 +1194,32 @@ fn a_declined_point_stays_settled_and_a_new_point_at_its_place_is_open() {
 }
 
 #[test]
+fn a_reader_who_names_a_declined_point_opens_it_again() {
+    let same = || must("a.rs", 3, "c");
+    let worth = finding(Kind::WorthFixing, place("a.rs", 3), &[], "w");
+    let mut history = vec![read(&[same(), worth]), decline(1, "why")];
+    assert_eq!(step(&history), Ok(Step::Judge));
+    history.push(read(&[named(1, same())]));
+    assert_eq!(numbers(&history), Ok(vec![1]));
+    assert_eq!(step(&history), Ok(Step::Repair));
+    history.push(decline(1, "why"));
+    assert_eq!(step(&history), Ok(Step::Judge));
+    history.push(read(&[]));
+    assert_eq!(step(&history), Ok(Step::Clean));
+}
+
+#[test]
 fn only_an_open_point_can_be_declined() {
     let a = || must("a.rs", 3, "c");
     let worth = || finding(Kind::WorthFixing, place("a.rs", 3), &[], "w");
     let why = |point| decline(point, "why");
-    let clean = Ok(Step::Clean);
     for (row, history, wanted) in [
-        ("open must fix", vec![read(&[a()]), why(1)], clean.clone()),
-        ("open worth fixing", vec![read(&[worth()]), why(1)], clean),
+        ("open must fix", vec![read(&[a()]), why(1)], Ok(Step::Judge)),
+        (
+            "open worth fixing",
+            vec![read(&[worth()]), why(1)],
+            Ok(Step::Clean),
+        ),
         (
             "unknown",
             vec![read(&[a()]), why(2)],
@@ -1544,7 +1562,7 @@ fn a_faulty_stored_history_is_damaged_also_when_its_digest_matches() {
         ),
         (
             "a finding names a declined point",
-            vec![one(), settled(1), stored_round(&[(1, 1)])],
+            vec![one(), settled(1), clean(), stored_round(&[(1, 1)])],
         ),
         (
             "a finding names a closed point",
@@ -1844,6 +1862,7 @@ fn a_point_blocks_only_when_it_is_open_and_must_fix() -> Result<(), Fault> {
             number: number(1),
             finding: finding(kind, place("a.rs", 3), &[], "c").build()?,
             open,
+            waits: false,
         };
         assert_eq!(point.blocks(), blocks, "{kind:?}, open {open}");
     }

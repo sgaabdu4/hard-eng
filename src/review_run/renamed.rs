@@ -64,11 +64,7 @@ pub(super) fn other(change: &Change) -> Result<Other, Refusal> {
     }
     // The rounds of a branch that went on from another one stand for both.
     found.sort_by_key(|(_, life)| {
-        std::cmp::Reverse((
-            life.rounds.len(),
-            life.history.declines().len(),
-            life.cases.len(),
-        ))
+        std::cmp::Reverse((life.rounds.len(), life.history.steps(), life.cases.len()))
     });
     let mut fitting: Vec<(String, Life)> = Vec::new();
     for (branch, life) in found {
@@ -104,7 +100,7 @@ fn several(mut fitting: Vec<(String, Life)>) -> Other {
     };
     let mut open = String::new();
     for (branch, life) in &fitting {
-        if !life.blocking().is_empty() {
+        if !life.unsettled().is_empty() {
             let text = format!(
                 "The rounds of the branch {} have an open must-fix point.",
                 data(branch)

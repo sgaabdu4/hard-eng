@@ -329,6 +329,8 @@ pub struct Point {
     pub number: NonZeroU32,
     pub finding: Finding,
     pub open: bool,
+    /// The writer declined this must-fix point, and no reader has judged the reason yet.
+    pub waits: bool,
 }
 
 impl Point {
@@ -340,8 +342,12 @@ impl Point {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
     Clean,
+    /// Nothing is left to repair, and a reader has to judge the reasons of the declined must-fix points.
+    Judge,
     Repair,
-    ChangeApproach { files: BTreeSet<String> },
+    ChangeApproach {
+        files: BTreeSet<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -434,10 +440,12 @@ impl History {
         number: NonZeroU32,
         unknown: fn(NonZeroU32) -> Fault,
     ) -> Result<(), Fault> {
+        // A decline names an open point. A reader can also name one whose reason is wrong.
+        let is_reopened = unknown(number) == Fault::UnknownPoint(number) && self.waits(number);
         let newest = self.rounds().next_back().unwrap_or_default();
         if number.get() > self.given() {
             Err(unknown(number))
-        } else if self.declined(number) {
+        } else if self.declined(number) && !is_reopened {
             Err(Fault::DeclinedPoint(number))
         } else if !holds(newest, number) {
             Err(Fault::ClosedPoint(number))
@@ -453,9 +461,19 @@ impl History {
         })
     }
 
+    pub(crate) fn steps(&self) -> usize {
+        self.entries.len()
+    }
+
     /// Each entry of the other history stands at the start of this one.
     pub(crate) fn goes_on_from(&self, other: &History) -> bool {
         self.entries.starts_with(&other.entries)
+    }
+
+    fn was_declined(&self, number: NonZeroU32) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| matches!(entry, Recorded::Declined { decline } if decline.point == number))
     }
 
     /// How many rounds have a must-fix point that no reason declined.
@@ -469,11 +487,38 @@ impl History {
         numbers.max().unwrap_or(0)
     }
 
+    /// Whether a decline of the point stands. A later round that names the point again ends it.
     fn declined(&self, number: NonZeroU32) -> bool {
-        self.entries.iter().any(|entry| match entry {
-            Recorded::Declined { decline } => decline.point == number,
-            Recorded::Read { .. } => false,
-        })
+        let mut last = self.entries.iter().rev().filter_map(|entry| match entry {
+            Recorded::Declined { decline } => (decline.point == number).then_some(true),
+            Recorded::Read { findings } => holds(findings, number).then_some(false),
+        });
+        last.next().unwrap_or(false)
+    }
+
+    /// Whether the newest round holds the point as a must-fix one and a decline came after it.
+    fn waits(&self, number: NonZeroU32) -> bool {
+        let newest = self.rounds().next_back().unwrap_or_default();
+        let is_blocking = |held: &Numbered| held.finding.kind == Kind::MustFix;
+        self.declined(number)
+            && newest
+                .iter()
+                .any(|held| held.number == number && is_blocking(held))
+    }
+
+    /// The reply of a reader who judged only declined points: each other open point stays as it is.
+    pub(crate) fn with_open_points(&self, reply: Reply) -> Reply {
+        let mut findings = reply.findings;
+        for held in self.rounds().next_back().unwrap_or_default() {
+            let is_named = findings.iter().any(|one| one.point == Some(held.number));
+            if !is_named && !self.declined(held.number) {
+                findings.push(Finding {
+                    point: Some(held.number),
+                    ..held.finding.clone()
+                });
+            }
+        }
+        Reply { findings }
     }
 
     /// Each decline with the newest finding of its point, in the order of the declines.
@@ -485,7 +530,10 @@ impl History {
         self.entries
             .iter()
             .filter_map(|entry| match entry {
-                Recorded::Declined { decline } => Some((&finding(decline.point)?.finding, decline)),
+                Recorded::Declined { decline } if self.declined(decline.point) => {
+                    Some((&finding(decline.point)?.finding, decline))
+                }
+                Recorded::Declined { .. } => None,
                 Recorded::Read { .. } => None,
             })
             .collect()
@@ -505,6 +553,7 @@ impl History {
                     number,
                     finding,
                     open: false,
+                    waits: false,
                 });
             }
         }
@@ -519,6 +568,7 @@ impl History {
                 number: held.number,
                 finding: held.finding.clone(),
                 open: !self.declined(held.number),
+                waits: self.waits(held.number),
             })
             .collect()
     }
@@ -631,14 +681,20 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     let history = &input.history;
     let mut read = history.rounds().rev().map(|round| history.points(round));
     let newest = read.next().ok_or(Fault::NoRound)?;
-    let before = read.next().unwrap_or_default();
+    let mut before = read.next().unwrap_or_default();
+    // A point that was declined and then named again is one round of work, not two.
+    before.retain(|point| !history.was_declined(point.number));
     let files: BTreeSet<String> = blocking_files(&before)
         .intersection(&blocking_files(&newest))
         .filter(|file| input.files.get(**file) != Some(&FileState::Left))
         .map(|file| file.to_string())
         .collect();
     let step = if !newest.iter().any(Point::blocks) {
-        Step::Clean
+        if newest.iter().any(|point| point.waits) {
+            Step::Judge
+        } else {
+            Step::Clean
+        }
     } else if files.is_empty() {
         Step::Repair
     } else {
