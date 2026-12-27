@@ -14,7 +14,7 @@ struct Run {
 }
 
 fn join(dir: &Path) -> io::Result<Run> {
-    fs::create_dir_all(dir)?;
+    crate::private::closed_folder(dir)?;
     let own = format!("{}-{}", std::process::id(), unique());
     let (new, name) = (dir.join(format!("{own}.new")), format!("{own}.{RUNNING}"));
     let held = File::create_new(&new)?;

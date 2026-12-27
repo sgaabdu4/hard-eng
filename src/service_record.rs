@@ -8,7 +8,6 @@ use crate::work::{CheckError, io};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 const FORMAT: u32 = 1;
@@ -76,7 +75,7 @@ impl Place {
     }
 
     pub(crate) fn read(&self) -> Found {
-        let bytes = match fs::read(&self.path) {
+        let bytes = match crate::private::read_kept(&self.path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Found::Nothing,
             Err(_) => return Found::Unreadable,

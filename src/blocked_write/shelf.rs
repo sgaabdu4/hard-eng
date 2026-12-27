@@ -124,7 +124,7 @@ impl Shelf {
 
     /// A file that is no whole record is named, and never read as one with no stop.
     pub(super) fn read(&self) -> Result<Kept, String> {
-        let bytes = match fs::read(&self.file) {
+        let bytes = match crate::private::read_kept(&self.file) {
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 return Ok(Kept::new(&self.branch));
             }
@@ -142,7 +142,7 @@ impl Shelf {
 
     pub(super) fn hold(&self) -> Result<Held<'_>, String> {
         let lock = self.file.with_extension("lock");
-        let lock = fs::create_dir_all(lock.parent().unwrap_or(&lock))
+        let lock = crate::private::closed_folder(lock.parent().unwrap_or(&lock))
             .and_then(|()| File::create(&lock))
             .and_then(|file| file.lock().map(|()| file))
             .map_err(|error| self.unwritten(&error))?;

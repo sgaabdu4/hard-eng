@@ -205,7 +205,7 @@ impl Index {
     }
 
     fn load(path: &Path) -> Option<Self> {
-        let data = fs::read(path).ok()?;
+        let data = crate::private::read_trusted(path)?;
         let (sum, body) = data.split_at_checked(64)?;
         if sha256_hex(body).as_bytes() != sum {
             return None;
