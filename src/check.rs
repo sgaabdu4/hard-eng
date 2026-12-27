@@ -2067,14 +2067,17 @@ pub(crate) fn diff_key(
     disk: &key::Disk,
 ) -> String {
     // The rules for documents ask Git what it ignores, and this file of the clone is one answer.
+    // They also ask which files older commits removed, and a cut history knows less of them.
     // The files of the pin fit one host, and the address of the remote can be what names it.
     let local = (job == jobs::OWN_RULES).then(|| {
-        let ignored = git::local_ignores(root);
+        let mut local = git::local_ignores(root);
         if gitlab::is_by_address(root) {
-            ignored + " gitlab"
-        } else {
-            ignored
+            local += " gitlab";
         }
+        if git::is_shallow(root) {
+            local += " cut";
+        }
+        local
     });
     let key = tools::sha256_hex(
         format!(

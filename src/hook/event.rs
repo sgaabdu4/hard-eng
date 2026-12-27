@@ -25,6 +25,8 @@ pub(super) enum Kind {
     TurnEnd {
         has_helper: bool,
         transcript: Option<PathBuf>,
+        /// The last message of the turn.
+        message: String,
     },
     /// The agent shows the question tool with this input.
     Card(Value),
@@ -97,6 +99,8 @@ struct Input {
     tool_response: Value,
     #[serde(default, deserialize_with = "soft")]
     prompt: String,
+    #[serde(default, deserialize_with = "soft")]
+    last_assistant_message: String,
     #[serde(default, deserialize_with = "soft")]
     transcript_path: Option<PathBuf>,
     #[serde(default, deserialize_with = "soft")]
@@ -231,6 +235,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
                 .flatten()
                 .any(|task| ["subagent", "workflow", "teammate"].contains(&task.kind.as_str())),
             transcript: input.transcript_path,
+            message: input.last_assistant_message,
         },
         _ => return Ok(None),
     };
@@ -267,6 +272,7 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
         "Stop" if is_main && is_own_end => Kind::TurnEnd {
             has_helper: false,
             transcript: None,
+            message: String::new(),
         },
         _ => return Ok(None),
     };

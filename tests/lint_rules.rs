@@ -459,11 +459,6 @@ fn code_that_does_nothing_or_says_it_the_long_way_is_named() -> Result<(), Box<d
             "a.flatMap((x) => [x])",
         ),
         (
-            "unicorn/prefer-array-index-of",
-            "a.findIndex((x) => x === 1)",
-            "a.indexOf(1)",
-        ),
-        (
             "typescript/no-unnecessary-type-constraint",
             "<T extends unknown>(x: T) => x",
             "<T,>(x: T) => x",

@@ -563,7 +563,7 @@ dependencies = [
 
 [[package]]
 name = "hard-eng"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "ast-grep-config",
  "ast-grep-core",

@@ -27,8 +27,8 @@ const MOST: [(Event, usize, u64); 7] = [
     (Event::Guard, 0, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
-    (Event::NewFault, 43, 110),
-    (Event::SameFault, 16, 12),
+    (Event::NewFault, 41, 110),
+    (Event::SameFault, 15, 12),
 ];
 
 /// How often a new fault hashes the tree depends on which job ends first, so those Git starts have this limit of their own.

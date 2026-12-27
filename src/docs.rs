@@ -49,6 +49,8 @@ const HISTORY: [&str; 7] = [
     "handover",
     "handovers",
 ];
+/// Folders with one page for each decision.
+const DECISIONS: [&str; 3] = ["adr", "adrs", "decisions"];
 /// Folders whose documents speak of the project that a user will make from them.
 const TEMPLATES: [&str; 2] = ["template", "templates"];
 /// Folders of tests and their data, whose pages a test reads by itself.
@@ -200,6 +202,92 @@ pub(crate) fn is_document(path: &str) -> bool {
     is_page(path) && !has_modules_folder(path) && is_of_skill() || is_core(path)
 }
 
+/// A page in a folder of decisions.
+fn is_decision(path: &str) -> bool {
+    let folder = folder_of(path).to_ascii_lowercase();
+    is_page(path) && !path.starts_with('.') && folder.split('/').any(|it| DECISIONS.contains(&it))
+}
+
+/// The lines outside code blocks and comments, with their number.
+fn prose(text: &str) -> impl Iterator<Item = (u32, &str)> {
+    let mut end: Option<&str> = None;
+    (1..).zip(text.lines()).filter(move |(_, line)| {
+        let line = line.trim();
+        if let Some(mark) = end {
+            let is_over = if mark == "-->" {
+                line.contains(mark)
+            } else {
+                line.starts_with(mark)
+            };
+            if is_over {
+                end = None;
+            }
+            return false;
+        }
+        end = ["```", "~~~"]
+            .into_iter()
+            .find(|mark| line.starts_with(mark));
+        if line.starts_with("<!--") {
+            end = (!line.contains("-->")).then_some("-->");
+            return false;
+        }
+        end.is_none()
+    })
+}
+
+/// The files and folders that a decision holds for, with their line. Only one form counts: `Applies to: `src/pay/`, `src/bill.ts``. A decision that no longer counts holds for none.
+fn holds_for(text: &str) -> Vec<(u32, &str)> {
+    const OVER: [&str; 5] = [
+        "superseded",
+        "deprecated",
+        "obsolete",
+        "rejected",
+        "withdrawn",
+    ];
+    let bare = |line: &str| {
+        line.replace(['*', '#', '_'], "")
+            .trim()
+            .to_ascii_lowercase()
+    };
+    // What stands behind the name of a line, such as `Status:` or a heading `Status`.
+    let after = |line: &str, name: &str| {
+        let line = bare(line);
+        let rest = line
+            .trim_start_matches(['-', '|', ' '])
+            .strip_prefix(name)?;
+        let is_named = rest.is_empty() || rest.trim_start().starts_with([':', '|']);
+        is_named.then(|| rest.trim_matches([':', '|', ' ']).to_owned())
+    };
+    let is_over = |status: &str| {
+        status.starts_with("replaced")
+            || OVER.iter().any(|word| status.contains(word))
+            || ["replaced by", "replaced with"]
+                .iter()
+                .any(|word| status.contains(word))
+    };
+    let mut places = Vec::new();
+    // Below the bare word stands the history of the status, up to the next heading.
+    let mut in_status = false;
+    let mut last = String::new();
+    for (at, line) in prose(text).filter(|(_, line)| !line.trim().is_empty()) {
+        let is_underline = ["---", "==="].iter().any(|mark| line.starts_with(mark));
+        if line.starts_with('#') || is_underline && last != "status" {
+            in_status = false;
+        }
+        let status = after(line, "status");
+        in_status |= status.as_deref() == Some("");
+        let told = status.or_else(|| in_status.then(|| bare(line)));
+        if told.is_some_and(|told| is_over(&told)) {
+            return Vec::new();
+        }
+        if after(line, "applies to").is_some() {
+            places.extend(line.split('`').skip(1).step_by(2).map(|it| (at, it)));
+        }
+        last = bare(line);
+    }
+    places
+}
+
 /// Both texts of such a changed file are worth keeping for the rules of this file.
 pub(crate) fn keeps(path: &str) -> bool {
     is_page(path) || commands::is_makefile(path)
@@ -243,10 +331,11 @@ impl Project<'_> {
         if !is_cause && pages.is_empty() {
             return false;
         }
-        let mut documents = self.listed.iter().filter(|path| is_document(path));
         if is_cause {
-            return documents.next().is_some();
+            let mut listed = self.listed.iter();
+            return listed.any(|path| is_document(path) || is_decision(path));
         }
+        let mut documents = self.listed.iter().filter(|path| is_document(path));
         documents.any(|document| self.has_heading_link(document, &pages))
     }
 
@@ -470,11 +559,19 @@ struct Fault {
     absent: Vec<String>,
 }
 
+struct Removed {
+    paths: BTreeSet<String>,
+    /// The clone lacks older commits, so more paths can have been removed.
+    is_cut: bool,
+}
+
 struct Reader<'a> {
     now: World<'a>,
     before: World<'a>,
     /// The files that an older commit removed, read when a changed document names a path that is not there.
-    history: OnceCell<BTreeSet<String>>,
+    history: OnceCell<Removed>,
+    /// The first document that names a path of which this clone cannot say if an older commit removed it.
+    unknown: OnceCell<String>,
     lost: &'a Lost,
 }
 
@@ -484,17 +581,31 @@ impl<'a> Reader<'a> {
         if path.is_empty() || world.has(path) {
             return false;
         }
-        world.base.is_none() && self.before.has(path)
-            || path.contains('/')
-                && name_of(path).contains('.')
-                && world.changed.contains(document)
-                && self.history().contains(path)
+        if world.base.is_none() && self.before.has(path) {
+            return true;
+        }
+        let is_asked =
+            path.contains('/') && name_of(path).contains('.') && world.changed.contains(document);
+        if !is_asked {
+            return false;
+        }
+        let Removed { paths, is_cut } = self.history();
+        let is_known = paths.contains(path);
+        if !is_known && *is_cut {
+            self.unknown.get_or_init(|| document.to_owned());
+        }
+        is_known
     }
 
-    fn history(&self) -> &BTreeSet<String> {
+    fn history(&self) -> &Removed {
         let root = self.now.project.root;
-        self.history
-            .get_or_init(|| git::removed_ever(root).unwrap_or_default())
+        self.history.get_or_init(|| {
+            let paths = git::removed_ever(root);
+            Removed {
+                is_cut: paths.is_err() || git::is_shallow(root),
+                paths: paths.unwrap_or_default(),
+            }
+        })
     }
 
     fn links(&self, world: &World<'_>, document: &str, page: &Page, faults: &mut Vec<Fault>) {
@@ -636,6 +747,42 @@ impl<'a> Reader<'a> {
                     what: name.to_owned(),
                     absent: Vec::new(),
                 });
+            }
+        }
+    }
+
+    /// Each place of an unchanged or changed decision whose last file the change removed.
+    fn decisions(&self, faults: &mut Vec<Fault>) {
+        let world = &self.now;
+        for document in world.files.iter().filter(|path| is_decision(path)) {
+            let Some(text) = world.text(document) else {
+                continue;
+            };
+            for (line, place) in holds_for(&text) {
+                let part = place.trim_start_matches("./").trim_end_matches('/');
+                if part.is_empty() {
+                    continue;
+                }
+                // It counts from the package of the decision, or from the top folder.
+                let folders = Path::new(document).ancestors().skip(1);
+                let mut above = folders.filter_map(Path::to_str);
+                let path = above.find_map(|folder| {
+                    let path = if folder.is_empty() {
+                        part.to_owned()
+                    } else {
+                        format!("{folder}/{part}")
+                    };
+                    self.before.has(&path).then_some(path)
+                });
+                if let Some(path) = path.filter(|path| !world.has(path)) {
+                    faults.push(Fault {
+                        document: (*document).to_owned(),
+                        line,
+                        rule: REMOVED,
+                        what: place.to_owned(),
+                        absent: vec![path],
+                    });
+                }
             }
         }
     }
@@ -1222,6 +1369,8 @@ pub(crate) struct Found {
     pub(crate) fresh: BTreeMap<String, BTreeSet<u32>>,
     pub(crate) generated: Vec<String>,
     pub(crate) unread: Vec<String>,
+    /// The first document whose names this clone cannot judge, because its history is cut off.
+    pub(crate) unknown: Option<String>,
     pub(crate) scanned: usize,
 }
 
@@ -1264,6 +1413,7 @@ pub(crate) fn findings(
         now: world(None, project.listed.iter().map(String::as_str).collect()),
         before: world(Some(base), old.collect()),
         history: OnceCell::new(),
+        unknown: OnceCell::new(),
         lost,
     };
     let mut found = Found::default();
@@ -1319,6 +1469,9 @@ pub(crate) fn findings(
         faults.extend(skill_faults(path, text));
         faults.extend(size_fault(path, text));
     }
+    if project.changes.iter().any(|change| change.deleted) {
+        reader.decisions(&mut faults);
+    }
     found.scanned = read.len();
     faults.extend(reader.not_named(tree)?.into_iter().map(|document| Fault {
         document,
@@ -1365,6 +1518,7 @@ pub(crate) fn findings(
             found.fresh.insert((*path).to_owned(), lines);
         }
     }
+    found.unknown = reader.unknown.get().cloned();
     let kept_out = reader.kept_out(&faults)?;
     found.before = grouped(faults, &kept_out);
     // The place of the cut moves with each edit, so an old one is known by the page and not by its line.
