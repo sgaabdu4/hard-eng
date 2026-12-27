@@ -127,6 +127,7 @@ struct Protection {
     enforce_admins: Enabled,
     allow_force_pushes: Enabled,
     allow_deletions: Enabled,
+    required_conversation_resolution: Option<Enabled>,
 }
 
 #[derive(Deserialize)]
@@ -158,6 +159,8 @@ struct Held {
     pull_request: bool,
     no_force: bool,
     no_delete: bool,
+    /// A remark that nobody resolved holds the merge.
+    remarks: bool,
     /// Each required check with the one source that may set it, when one is named.
     checks: Vec<(String, Option<i64>)>,
 }
@@ -228,7 +231,11 @@ impl Branch {
         }
         for rule in rules {
             match rule.kind.as_str() {
-                "pull_request" => self.held.pull_request = true,
+                "pull_request" => {
+                    let asked = rule.parameters.unwrap_or_default();
+                    self.held.remarks |= asked["required_review_thread_resolution"] == true;
+                    self.held.pull_request = true;
+                }
                 "non_fast_forward" => self.held.no_force = true,
                 "deletion" => self.held.no_delete = true,
                 "required_status_checks" => {
@@ -284,6 +291,8 @@ impl Branch {
         self.held.pull_request |= set.required_pull_request_reviews.is_some();
         self.held.no_force |= !set.allow_force_pushes.enabled;
         self.held.no_delete |= !set.allow_deletions.enabled;
+        let remarks = set.required_conversation_resolution.as_ref();
+        self.held.remarks |= remarks.is_some_and(|remarks| remarks.enabled);
         if let Some(required) = &set.required_status_checks {
             for check in &required.checks {
                 let app = check.app_id.filter(|id| *id > 0);
@@ -332,6 +341,7 @@ struct Missing {
     pull_request: bool,
     force: bool,
     delete: bool,
+    remarks: bool,
     checks: Vec<String>,
 }
 
@@ -389,6 +399,14 @@ fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> M
             "the branch can be deleted",
             "the deletion rule",
             &mut missing.delete,
+        ),
+        (
+            // Without a pull request there is no remark to hold.
+            held.remarks || !held.pull_request,
+            "open-remarks-merge",
+            "a pull request can be merged while a remark of a review is open",
+            "the rule for open remarks",
+            &mut missing.remarks,
         ),
     ] {
         match (holds, unread) {
@@ -525,6 +543,12 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
     };
     let asks_classic = missing.pull_request || !missing.checks.is_empty();
     let mut kept_apart = missing.force || missing.delete;
+    // `gh api` changes this setting only with the whole protection of the branch.
+    if missing.remarks && (branch.classic.is_some() || !asks_classic) {
+        by_hand.push(format!(
+            "in the settings of the repository, open the rule of the branch {name:?} that asks for a pull request, and turn on \"Require conversation resolution before merging\""
+        ));
+    }
     match &branch.classic {
         None if asks_classic => {
             kept_apart = false;
@@ -535,7 +559,8 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
                 .typed("required_pull_request_reviews[required_approving_review_count]=0".into())
                 .typed("restrictions=null".into())
                 .typed("allow_force_pushes=false".into())
-                .typed("allow_deletions=false".into());
+                .typed("allow_deletions=false".into())
+                .typed("required_conversation_resolution=true".into());
             commands.push(command.line());
         }
         None => {}
