@@ -127,7 +127,7 @@ impl Store {
 
     pub(crate) fn save_stats(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            crate::private::closed_folder(parent)?;
         }
         let temp = path.with_file_name(format!("writing-{}-{}", std::process::id(), unique()));
         fs::write(&temp, bytes)?;

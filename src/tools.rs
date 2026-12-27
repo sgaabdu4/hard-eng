@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
@@ -905,14 +906,17 @@ pub fn install(
     let parent = dir
         .parent()
         .ok_or_else(|| ToolsError::Io("the install folder has no parent".into()))?;
-    fs::create_dir_all(parent).map_err(io_error)?;
+    crate::private::closed_folder(parent).map_err(io_error)?;
     refuse_links(data, name, &tool.version)?;
     let staging = parent.join(format!(
         ".staging-{}-{}",
         std::process::id(),
         crate::work::unique()
     ));
-    fs::create_dir(&staging).map_err(io_error)?;
+    fs::DirBuilder::new()
+        .mode(0o755)
+        .create(&staging)
+        .map_err(io_error)?;
     let finished = stage(&staging, (&bytes, &others), (tool, found), name)
         .and_then(|()| publish(&staging, &dir, &found.content_sha256));
     if let Err(error) = finished {
@@ -1035,11 +1039,12 @@ fn write_member(
 ) -> Result<(), ToolsError> {
     let target = staging.join(relative);
     if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(io_error)?;
+        crate::private::closed_folder(parent).map_err(io_error)?;
     }
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(0o644)
         .open(&target)
         .map_err(io_error)?;
     let mut limited = entry.take(budget.saturating_add(1));

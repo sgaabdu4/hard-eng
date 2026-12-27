@@ -3,6 +3,12 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
+/// Makes the folder and each missing one above it. No other account can write there, whatever the
+/// umask is.
+pub(crate) fn closed_folder(path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o755).create(path)
+}
+
 /// A folder that no other account can open. It is removed on drop, and the next one with the same
 /// prefix removes those that a killed run of the same account left: a run holds a lock on its
 /// folder while it lives.
