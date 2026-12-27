@@ -12,6 +12,7 @@ use toml::{Table, Value};
 const RULE: &str = "lock-behind-manifest";
 const MANIFEST: &str = "pyproject.toml";
 const LOCK: &str = "uv.lock";
+const PYTHON: &str = "requires-python";
 
 /// For each package the ranges that ask for it. An empty range takes any release.
 type Asked = BTreeMap<String, BTreeSet<BTreeSet<String>>>;
@@ -77,9 +78,33 @@ fn differ(manifest: &str, lock: &str) -> BTreeSet<String> {
     let read = || {
         let manifest: Table = manifest.parse().ok()?;
         let lock: Table = lock.parse().ok()?;
-        Some((named(&manifest)?, held(&lock)?, sources(&manifest)))
+        let mut both = (named(&manifest)?, held(&lock)?);
+        if let Some(groups) = grouped(&manifest) {
+            both.0.extend(groups);
+            both.1.extend(held_groups(&lock)?);
+        }
+        let python = [
+            manifest.get("project").and_then(|one| one.get(PYTHON)),
+            lock.get(PYTHON),
+        ];
+        // uv writes `~=3.11` in another form, and joins two lower limits and the ranges of a workspace.
+        let is_plain = |one: &Option<&Value>| {
+            one.and_then(Value::as_str).is_some_and(|one| {
+                let is_single = |sign| one.matches(sign).count() < 2;
+                !one.contains("~=") && is_single('<') && is_single('>')
+            })
+        };
+        if of_uv(&manifest, "workspace").is_none() && python.iter().all(is_plain) {
+            let [of_manifest, of_lock] = python.map(|one| {
+                let one = one.and_then(Value::as_str).unwrap_or_default();
+                (PYTHON.to_owned(), BTreeSet::from([range(one)]))
+            });
+            both.0.extend([of_manifest]);
+            both.1.extend([of_lock]);
+        }
+        Some((both, sources(&manifest)))
     };
-    let Some((named, held, sources)) = read() else {
+    let Some(((named, held), sources)) = read() else {
         return BTreeSet::new();
     };
     let names = named.keys().chain(held.keys());
@@ -89,11 +114,61 @@ fn differ(manifest: &str, lock: &str) -> BTreeSet<String> {
         (Some(named), Some(held)) => {
             let has_letter = |part: &String| part.contains(|sign: char| sign.is_ascii_alphabetic());
             let mut parts = named.iter().chain(held).flatten();
-            !sources.contains(*name) && named != held && !parts.any(has_letter)
+            !sources.contains(plain(name)) && named != held && !parts.any(has_letter)
         }
         _ => true,
     };
     names.filter(is_other).cloned().collect()
+}
+
+/// `rich` of `rich (group dev)`.
+fn plain(name: &str) -> &str {
+    name.split(' ').next().unwrap_or_default()
+}
+
+fn of_group(name: &str, group: &str) -> String {
+    format!("{name} (group {})", List::PyPi.normal(group))
+}
+
+fn of_uv<'t>(manifest: &'t Table, key: &str) -> Option<&'t Value> {
+    manifest.get("tool")?.get("uv")?.get(key)
+}
+
+/// The packages of each `[dependency-groups]`, a group with the packages of those that it includes. `None` when a part is not known.
+fn grouped(manifest: &Table) -> Option<Asked> {
+    // uv joins its own older list with the group `dev`.
+    if of_uv(manifest, "dev-dependencies").is_some() {
+        return None;
+    }
+    let mut asked = Asked::new();
+    let Some(groups) = manifest.get("dependency-groups") else {
+        return Some(asked);
+    };
+    let groups: BTreeMap<String, &Vec<Value>> = groups
+        .as_table()?
+        .iter()
+        .map(|(name, list)| Some((List::PyPi.normal(name), list.as_array()?)))
+        .collect::<Option<_>>()?;
+    for name in groups.keys() {
+        let (mut pending, mut seen) = (vec![name.clone()], BTreeSet::new());
+        while let Some(group) = pending.pop() {
+            if !seen.insert(group.clone()) {
+                continue;
+            }
+            for one in *groups.get(&group)? {
+                if let Some(other) = one.get("include-group") {
+                    pending.push(List::PyPi.normal(other.as_str()?));
+                    continue;
+                }
+                let (package, range) = requirement(one.as_str()?);
+                asked
+                    .entry(of_group(&package, name))
+                    .or_default()
+                    .insert(range);
+            }
+        }
+    }
+    Some(asked)
 }
 
 /// `None` when a program writes the list at the build.
@@ -117,14 +192,13 @@ fn named(manifest: &Table) -> Option<Asked> {
 
 /// The packages whose source the manifest names itself.
 fn sources(manifest: &Table) -> BTreeSet<String> {
-    let of_uv = manifest.get("tool").and_then(|tool| tool.get("uv"));
-    let sources = of_uv.and_then(|uv| uv.get("sources")?.as_table());
+    let sources = of_uv(manifest, "sources").and_then(Value::as_table);
     let names = sources.into_iter().flat_map(Table::keys);
     names.map(|name| List::PyPi.normal(name)).collect()
 }
 
-/// What the lock says that the project beside it asked for.
-fn held(lock: &Table) -> Option<Asked> {
+/// The part of the lock that says what the project beside it asked for.
+fn own_metadata(lock: &Table) -> Option<Option<&Value>> {
     let is_own = |package: &&Value| {
         ["virtual", "editable", "directory"].iter().any(|kind| {
             let source = package.get("source").and_then(|source| source.get(kind));
@@ -132,16 +206,37 @@ fn held(lock: &Table) -> Option<Asked> {
         })
     };
     let own = lock.get("package")?.as_array()?.iter().find(is_own)?;
-    let asked = own.get("metadata").and_then(|one| one.get("requires-dist"));
+    Some(own.get("metadata"))
+}
+
+fn held(lock: &Table) -> Option<Asked> {
+    let asked = own_metadata(lock)?.and_then(|one| one.get("requires-dist"));
     let mut held = Asked::new();
     for one in asked.and_then(Value::as_array).into_iter().flatten() {
-        let name = List::PyPi.normal(one.get("name")?.as_str()?);
-        let limits = one.get("specifier").and_then(Value::as_str);
-        held.entry(name)
-            .or_default()
-            .insert(range(limits.unwrap_or_default()));
+        let (name, range) = locked(one)?;
+        held.entry(name).or_default().insert(range);
     }
     Some(held)
+}
+
+fn held_groups(lock: &Table) -> Option<Asked> {
+    let groups = own_metadata(lock)?.and_then(|one| one.get("requires-dev")?.as_table());
+    let mut held = Asked::new();
+    for (group, list) in groups.into_iter().flatten() {
+        for one in list.as_array()? {
+            let (name, range) = locked(one)?;
+            held.entry(of_group(&name, group))
+                .or_default()
+                .insert(range);
+        }
+    }
+    Some(held)
+}
+
+fn locked(one: &Value) -> Option<(String, BTreeSet<String>)> {
+    let limits = one.get("specifier").and_then(Value::as_str);
+    let name = List::PyPi.normal(one.get("name")?.as_str()?);
+    Some((name, range(limits.unwrap_or_default())))
 }
 
 /// The name and the range of `httpx[http2] >=0.27,<1 ; python_version > "3.9"`.
@@ -235,5 +330,61 @@ mod tests {
         }
         assert!(differ("[project", &lock(httpx)).is_empty());
         assert!(differ(&manifest("dependencies = [\"a\"]"), "version = 1\n").is_empty());
+    }
+
+    #[test]
+    fn a_lock_behind_a_group_or_the_python_of_its_manifest_is_named() {
+        let own = "{ name = \"httpx\" }";
+        let held = |python: &str, groups: &str| {
+            let lock = lock(own).replacen(
+                "version = 1\n",
+                &format!("version = 1\nrequires-python = \"{python}\"\n"),
+                1,
+            );
+            format!("{lock}\n[package.metadata.requires-dev]\n{groups}\n")
+        };
+        let manifest = |python: &str, rest: &str| {
+            format!(
+                "[project]\nname = \"api\"\nrequires-python = \"{python}\"\ndependencies = [\"httpx\"]\n{rest}\n"
+            )
+        };
+        let both = "dev = [{ name = \"iniconfig\", specifier = \">=2\" }, { name = \"six\" }]\ntest = [{ name = \"iniconfig\", specifier = \">=2\" }]\nempty-g = []";
+        let groups = "[dependency-groups]\ntest = [\"iniconfig>=2\"]\ndev = [\"six\", { include-group = \"test\" }]\nEmpty_G = []";
+        let rows = [
+            (">=3.11", groups.to_owned(), ">=3.11", ""),
+            ("<3.14, >=3.10", groups.to_owned(), ">=3.10, <3.14", ""),
+            ("<4,>=3.12,>=3.11", groups.to_owned(), ">=3.12, <4", ""),
+            ("~=3.11", groups.to_owned(), ">=3.11, <4", ""),
+            (">=3.13", groups.to_owned(), ">=3.11", "requires-python"),
+            (
+                ">=3.11",
+                groups.replace("\"six\"", "\"six\", \"rich\""),
+                ">=3.11",
+                "rich (group dev)",
+            ),
+            (
+                ">=3.11",
+                String::new(),
+                ">=3.11",
+                "iniconfig (group dev), iniconfig (group test), six (group dev)",
+            ),
+            (
+                ">=3.11",
+                "[tool.uv]\ndev-dependencies = [\"a\"]".to_owned(),
+                ">=3.11",
+                "",
+            ),
+            (
+                ">=3.13",
+                format!("{groups}\n[tool.uv.workspace]\nmembers = [\"a\"]"),
+                ">=3.11",
+                "",
+            ),
+        ];
+        for (python, rest, locked, wanted) in rows {
+            let found = differ(&manifest(python, &rest), &held(locked, both));
+            let found: Vec<String> = found.into_iter().collect();
+            assert_eq!(found.join(", "), wanted, "{python} {rest}");
+        }
     }
 }

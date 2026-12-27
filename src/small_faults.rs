@@ -109,7 +109,8 @@ pub(crate) fn judge(
         places.extend(stops_others(path, text));
         places.extend(test_server::found(path, text));
         if path.ends_with(".css")
-            && let Some(tree) = code::whole(text, &SupportLang::Css.get_ts_language())
+            && let Some(tree) =
+                crate::design_parts::parse(text, &SupportLang::Css.get_ts_language())
         {
             let of = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
             places.extend(css::unknown(tree.root_node(), &of));
@@ -489,6 +490,10 @@ mod tests {
             "fuser -k 3000/tcp",
             "npx kill-port 3000",
             "bunx kill-port 3000 && bun dev",
+            "pnpm dlx kill-port 3000",
+            "yarn kill-port 3000",
+            "npm exec -- kill-port 3000",
+            "bun run kill-port 3000",
         ];
         for command in bad {
             let wanted = vec!["1 script-stops-others".to_owned()];
@@ -512,7 +517,10 @@ mod tests {
             "kill -0 \"$pid\"",
             "lsof -i :3000",
             "fuser 3000/tcp",
+            "fuser -km /cache",
             "echo \"kill-port is not used\"",
+            "npm install kill-port",
+            "bun run build kill-port",
             "# pkill -f vite",
         ];
         for command in good {
@@ -592,6 +600,22 @@ mod tests {
         let bad = ".a {\n  colr: red;\n  width: 10pxx;\n  dispaly: block;\n  margin: 0 calc(1rem + 2rmm);\n}\n";
         let lines = ["2", "3", "4", "5"].map(|line| format!("{line} unknown-style-name"));
         assert_eq!(found("src/a.css", bad), lines);
+        // The grammar does not know each of these lines, and the rest of the sheet is still judged.
+        for line in [
+            "@font-face {\n  src: url(./a.woff2);\n}",
+            ".b {\n  background: url(../img/a.svg);\n}",
+            "@media (width >= 80rem) {\n  .b { order: 1; }\n}",
+            "@theme {\n  --color-*: initial;\n}",
+            "@custom-variant dark (&:is(.dark *));",
+        ] {
+            let sheet = format!(".a {{\n  colr: red;\n}}\n{line}\n");
+            let wanted = vec!["2 unknown-style-name".to_owned()];
+            assert_eq!(found("src/a.css", &sheet), wanted, "{line}");
+            let sheet = sheet.replace("colr", "color");
+            assert_eq!(found("src/a.css", &sheet), Vec::<String>::new(), "{line}");
+        }
+        let fonts = "@font-feature-values Own {\n  @styleset {\n    dispaly: 2;\n  }\n}\n";
+        assert_eq!(found("src/a.css", fonts), Vec::<String>::new());
         let shared = ":export {\n  colors: red;\n  dispaly: a;\n}\n";
         assert_eq!(found("src/a.module.css", shared), Vec::<String>::new());
         let good = "@theme {\n  --colr: 10pxx;\n}\n@font-face {\n  font-family: A;\n  src: url(a.woff2);\n  unicode-range: U+0000-00FF, U+20AC;\n}\n.a:nth-child(2n+1) {\n  color: #1e3a5f;\n  -webkit-line-clamp: 2;\n  brand-new-property: 1;\n  height: 100DVH;\n  width: 50%;\n  opacity: 1e-3;\n  transition: all .2s;\n  grid-template-columns: 1fr 2fr;\n  background: url(a2x.png);\n  @apply p-4 w-10xx;\n}\n@media (min-width: 40rem) and (min-resolution: 2x) {\n  .b { order: 1; }\n}\n";

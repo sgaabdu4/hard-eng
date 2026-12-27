@@ -242,13 +242,30 @@ fn install_step(event: &Event, root: &Path) -> String {
 /// The place of the tree in the stored start of a session that went on: no tree is known to be from before it.
 const RESUMED: &str = "resumed";
 
+/// The process of the client. Some shells stay as the parent of the one command that `-c` gives them, and end with it.
+fn client() -> u32 {
+    let parent = std::os::unix::process::parent_id();
+    let above = || {
+        let words = std::fs::read(format!("/proc/{parent}/cmdline")).ok()?;
+        let mut words = words.split(|byte| *byte == 0);
+        let shell = words.next()?.rsplit(|byte| *byte == b'/').next()?;
+        let is_shell = [&b"sh"[..], b"dash", b"bash", b"zsh"].contains(&shell);
+        (is_shell && words.next()? == b"-c").then_some(())?;
+        let stat = std::fs::read(format!("/proc/{parent}/stat")).ok()?;
+        let after = stat.rsplit(|byte| *byte == b')').next()?;
+        let mut fields = std::str::from_utf8(after).ok()?.split_whitespace();
+        fields.nth(1)?.parse().ok()
+    };
+    above().unwrap_or(parent)
+}
+
 /// Keeps that this session works in the project. A line, when the one before it still runs in another client.
 fn beside(root: &Path, session: &str) -> Option<String> {
     if session.is_empty() {
         return None;
     }
     let slot = Slot::at_work(root);
-    let own = std::os::unix::process::parent_id();
+    let own = client();
     let now = format!("{session} {own}");
     let before = slot.read().unwrap_or_default();
     if before != now {

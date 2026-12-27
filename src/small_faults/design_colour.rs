@@ -22,7 +22,9 @@ pub(super) fn found<'t>(
 ) -> Vec<(u32, &'static str, String)> {
     let nodes = below(root).into_iter();
     let colours: Vec<(Node<'t>, &str, &str)> = nodes
-        .filter(|node| node.kind() == "declaration" && is_of_the_theme(*node, of))
+        .filter(|node| {
+            node.kind() == "declaration" && !node.has_error() && is_of_the_theme(*node, of)
+        })
         .filter_map(|node| {
             let name = children(node)
                 .into_iter()
@@ -48,6 +50,9 @@ pub(super) fn found<'t>(
 
 /// A block for a dark page or for one part holds other values on purpose.
 fn is_of_the_theme<'t>(node: Node<'t>, of: &dyn Fn(Node<'t>) -> &'t str) -> bool {
+    if ancestors(node).any(|above| above.is_error()) {
+        return false;
+    }
     let is_block = |above: &Node<'t>| {
         above.kind().ends_with("rule")
             || above.kind() == "rule_set"

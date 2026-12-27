@@ -3049,9 +3049,14 @@ fn a_session_start_names_another_session_that_still_runs_in_the_folder() -> Test
     let input = xdg.join("first.json");
     let start = json!({ "session_id": "other", "cwd": root, "hook_event_name": "SessionStart", "source": "startup" });
     fs::write(&input, start.to_string())?;
-    // The client of the other session is this shell.
+    // The client of the other session is this script. It starts the hook in a shell that waits for it and ends.
+    let client = xdg.join("client.sh");
+    fs::write(
+        &client,
+        "sh -c '\"$0\" hook < \"$1\"; exit 0' \"$1\" \"$2\"\necho done\nread -r end\n",
+    )?;
     let mut other = std::process::Command::new("sh")
-        .args(["-c", "\"$0\" hook < \"$1\"; echo done; read -r end"])
+        .arg(&client)
         .arg(env!("CARGO_BIN_EXE_hard-eng"))
         .arg(&input)
         .current_dir(&root)

@@ -25,14 +25,19 @@ pub(super) fn unknown<'t>(
 ) -> Vec<(u32, &'static str, String)> {
     let mut found = Vec::new();
     for node in below(root) {
+        // The grammar stumbles over some lines that browsers know, and what it read there says nothing.
+        if node.has_error() && node.kind() == "declaration"
+            || ancestors(node).any(|above| above.is_error())
+        {
+            continue;
+        }
         let words = match node.kind() {
             "declaration" => {
                 // The names that a sheet gives to code are its own.
                 let gives = |above: Node<'t>| {
-                    above.kind() == "rule_set"
-                        && [":export", ":import"]
-                            .iter()
-                            .any(|word| of(above).starts_with(word))
+                    [":export", ":import", "@font-feature-values"]
+                        .iter()
+                        .any(|word| of(above).starts_with(word))
                 };
                 if ancestors(node).any(gives) {
                     continue;
@@ -47,7 +52,8 @@ pub(super) fn unknown<'t>(
                 let is_known = UNITS.contains(&&*unit) || VIEW_UNITS.contains(&&*unit);
                 // A custom property can hold any text, and `2n` counts elements.
                 let own = ancestors(node).find(|above| above.kind() == "declaration");
-                let is_judged = own.is_some_and(|own| !of(own).starts_with("--"));
+                let is_judged =
+                    own.is_some_and(|own| !own.has_error() && !of(own).starts_with("--"));
                 (is_judged && !is_known).then(|| {
                     format!(
                         "no browser knows the unit `{unit}`, so it leaves this line out. Write a unit such as `px` or `rem`"

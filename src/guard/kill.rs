@@ -132,14 +132,26 @@ pub(super) fn picks_others(source: &str) -> bool {
         let is_named = |word: &String| program(word) == "kill-port";
         match program(first) {
             "kill-port" => true,
-            "npx" | "bunx" | "pnpx" => rest
-                .iter()
-                .find(|word| !word.starts_with('-'))
-                .is_some_and(is_named),
-            "fuser" => rest.iter().any(|word| {
-                word == "--kill"
-                    || word.starts_with('-') && !word.starts_with("--") && word.contains('k')
-            }),
+            "npx" | "bunx" | "pnpx" | "npm" | "pnpm" | "yarn" | "bun" => {
+                let starts = ["dlx", "exec", "run", "x"];
+                let mut words = rest.iter().filter(|word| !word.starts_with('-'));
+                let first = words.next();
+                first.is_some_and(is_named)
+                    || first.is_some_and(|word| starts.contains(&word.as_str()))
+                        && words.next().is_some_and(is_named)
+            }
+            "fuser" => {
+                let has = |long: &str, short: char| {
+                    rest.iter().any(|word| {
+                        word == long
+                            || word.starts_with('-')
+                                && !word.starts_with("--")
+                                && word.contains(short)
+                    })
+                };
+                // With `-m` it picks by a mounted folder.
+                has("--kill", 'k') && !has("--mount", 'm')
+            }
             "kill" => is_fed_by_port(&reading, call),
             _ => false,
         }
