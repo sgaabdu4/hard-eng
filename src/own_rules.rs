@@ -18,6 +18,7 @@ use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::schema_step;
 use crate::self_start;
 use crate::server_lists;
+use crate::small_faults::python_lock;
 use crate::style::{self, Design};
 use crate::ui_places::{self, Beyond, LOADING, Places};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
@@ -195,6 +196,7 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
             .iter()
             .any(|change| !change.deleted && file_length::is_sized(root, &change.path))
         || local_backend::reads(changes)
+        || python_lock::reads(changes)
         || environments::reads(changes)
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
@@ -1050,6 +1052,14 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     });
     small.old += all - small.findings.len();
     judged.add(small);
+    judged.add(crate::recordings::Found {
+        findings: python_lock::judge(run.root, run.base, run.changes)?,
+        ..Default::default()
+    });
+    judged.add(crate::recordings::Found {
+        findings: crate::analyzer::loose_packages(run.root, run.base, run.changes)?,
+        ..Default::default()
+    });
     judged.add(crate::same_list::judge(
         run.root,
         run.base,
