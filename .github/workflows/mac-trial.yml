@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   trial:
-    strategy: { fail-fast: false, matrix: { image: [macos-26, macos-15] } }
+    strategy: { fail-fast: false, matrix: { image: [macos-15] } }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 40
     steps:
@@ -25,8 +25,8 @@ jobs:
           printf '{ "name": "page", "private": true }\n' > package.json; printf 'Bun.serve({ hostname: "127.0.0.1", port: Number(process.env.PORT), fetch: () => new Response("<!doctype html><html lang=en><title>t</title><main><h1>Hello</h1><button>One</button><button>Two</button></main></html>", { headers: { "content-type": "text/html" } }) });\n' > server.ts
           "$("$p" tools path bun)" install; git add -A; git commit -qm a; echo '// x' >> server.ts; git commit -qam b
           b=$(find "$HOME/.local/share/hard-eng/tools/chrome-headless-shell" -name chrome-headless-shell -type f | head -1)
-          for n in 1 2 3; do for w in shut open; do more=; [ $w = open ] && more="--open api.example.com"
-            a=$(perl -MTime::HiRes=time -e 'print time'); "$p" screen --from HEAD~1 --start server.ts --route / --browser "$b" $more > said || true; perl -MTime::HiRes=time -e "printf \"TIME $w %.2f\\n\", time-$a"; grep -E "cut|measured now" said; done; done
+          for n in 1 2 3 4 5; do for w in shut open; do more=; [ $w = open ] && more="--open api.example.com"
+            a=$(perl -MTime::HiRes=time -e 'print time'); "$p" screen --from HEAD~1 --start server.ts --route / --browser "$b" $more > ../said || true; perl -MTime::HiRes=time -e "printf \"TIME $w %.2f\\n\", time-$a"; grep -E "cut|measured now" ../said; done; done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-trial-${{ matrix.image }}
