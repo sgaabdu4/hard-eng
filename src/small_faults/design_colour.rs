@@ -6,6 +6,14 @@ use tree_sitter::Node;
 
 const RULE: &str = "design-colour-differs";
 
+/// A sheet for a dark page or for paper holds other values on purpose.
+pub(super) fn is_of_another_theme(path: &str) -> bool {
+    let mut words = path.split(|sign: char| !sign.is_alphanumeric());
+    words.any(|word| {
+        ["contrast", "dark", "light", "night", "print", "themes"].contains(&&*word.to_lowercase())
+    })
+}
+
 /// Each colour of the first theme of the sheet that DESIGN.md names with another value.
 pub(super) fn found<'t>(
     root: Node<'t>,

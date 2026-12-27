@@ -620,7 +620,8 @@ impl<'a> Tests<'a> {
         cache.push(self.dir.join("cache"));
         // Its own place keeps what the last three runs wrote, for each project.
         let mut own = OsString::from("--basetemp=");
-        own.push(self.own.path().join("files"));
+        // pytest empties the folder first, and other parts can run beside this one.
+        own.push(self.own.path().join(report.file_stem().unwrap_or_default()));
         let inside = files.iter().map(|path| {
             let rest = Path::new(path).strip_prefix(self.folder).ok();
             rest.and_then(Path::to_str).unwrap_or(path).to_owned()
