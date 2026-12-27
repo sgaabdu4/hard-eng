@@ -1,3 +1,4 @@
+use crate::patch;
 use crate::start;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -32,8 +33,8 @@ pub(super) enum Kind {
     Card(Value),
     /// A helper shows it.
     HelperCard,
-    /// A tool of the client writes this file.
-    Edit(PathBuf),
+    /// A tool of the client writes these files.
+    Edit(Vec<PathBuf>),
     /// The agent publishes a page with this input.
     Page {
         input: Value,
@@ -170,6 +171,10 @@ const SHELLS: [&str; 3] = ["Bash", "Monitor", "PowerShell"];
 
 /// The tools of Claude Code that write one file.
 const EDITORS: [&str; 3] = ["Write", "Edit", "NotebookEdit"];
+/// The tool of Codex that writes files.
+const PATCHER: &str = "apply_patch";
+/// The tools of Antigravity that write one file.
+const ANTIGRAVITY_EDITORS: [&str; 2] = ["write_file", "edit_file"];
 
 fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
     let heard = |words| Kind::Heard {
@@ -206,9 +211,17 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
                 .iter()
                 .filter_map(|name| input.tool_input[name].as_str());
             match paths.next() {
-                Some(path) => Kind::Edit(PathBuf::from(path)),
+                Some(path) => Kind::Edit(vec![PathBuf::from(path)]),
                 None => return Ok(None),
             }
+        }
+        "PreToolUse" if input.tool_name == PATCHER => {
+            let patch = word(input.tool_input.get("command"), "tool_input.command")?;
+            let files: Vec<PathBuf> = patch::files(&patch).map(PathBuf::from).collect();
+            if files.is_empty() {
+                return Err("tool_input.command is a patch that names no file".into());
+            }
+            Kind::Edit(files)
         }
         "PreToolUse" if input.tool_name == "Artifact" => Kind::Page {
             input: input.tool_input,
@@ -265,6 +278,14 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
             )?,
             in_background: true,
         },
+        "PreToolUse"
+            if input.tool_call["name"]
+                .as_str()
+                .is_some_and(|name| ANTIGRAVITY_EDITORS.contains(&name)) =>
+        {
+            let path = word(input.tool_call.pointer("/args/Path"), "toolCall.args.Path")?;
+            Kind::Edit(vec![path.into()])
+        }
         "SessionStart" if is_main => Kind::Start {
             is_new: true,
             is_helper: false,

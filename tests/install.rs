@@ -1720,10 +1720,27 @@ const NEW_FAILED_CALLS: &str = r#",
 }
 "#;
 
+/// The group for the tool of Codex that writes files.
+const PATCHES: &str = r#"      {
+        "matcher": "apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+"#;
+
 /// The text with the groups that the client gets. Only Claude Code has the question tool and the tool that publishes pages.
 fn for_client(name: &str, text: &str) -> String {
     if name != ".claude/settings.json" {
-        return text.replace("\"AskUserQuestion|mcp__.*\"", "\"mcp__.*\"");
+        let text = text.replace("\"AskUserQuestion|mcp__.*\"", "\"mcp__.*\"");
+        return text.replace(
+            "      }\n    ],\n    \"Stop\"",
+            &format!("      }},\n{PATCHES}    ],\n    \"Stop\""),
+        );
     }
     text.replace(
         "\"matcher\": \"Bash\",\n",
@@ -1796,6 +1813,36 @@ fn a_hook_file_of_the_earlier_form_gets_the_new_events_and_keeps_the_rest() -> T
         assert_eq!(now, wanted, "{name}");
     }
     assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    Ok(())
+}
+
+#[test]
+fn the_group_for_patches_leaves_the_trusted_group_for_commands_as_it_is() -> Tested {
+    let root = scratch::scratch("install-hooks-patch")?;
+    let name = ".codex/hooks.json";
+    installed(&root)?;
+    let now = read(&root, name)?;
+    let earlier = now.replace(&format!("      }},\n{PATCHES}"), "      }\n");
+    assert_ne!(earlier, now);
+    support::write(&root, name, &earlier)?;
+    installed(&root)?;
+    assert_eq!(read(&root, name)?, now);
+
+    let wrapper = json!([{ "matcher": "apply_patch", "hooks": [{ "type": "command", "command": "env hard-eng hook" }] }]);
+    support::write(
+        &root,
+        name,
+        &json!({ "hooks": { "PreToolUse": wrapper } }).to_string(),
+    )?;
+    installed(&root)?;
+    let now: Value = serde_json::from_str(&read(&root, name)?)?;
+    let matchers: Vec<&Value> = now["hooks"]["PreToolUse"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|group| &group["matcher"])
+        .collect();
+    assert_eq!(matchers, ["apply_patch", "Bash"], "{now}");
     Ok(())
 }
 
@@ -1874,6 +1921,16 @@ fn a_wrapper_of_the_person_for_an_answer_event_leaves_no_own_group_beside_it() -
 
 const OWN_GUARD: &str = r#"            {
                 "matcher": "Bash",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "hard-eng hook",
+                        "timeout": 10
+                    }
+                ]
+            }"#;
+const OWN_PATCH: &str = r#"            {
+                "matcher": "apply_patch",
                 "hooks": [
                     {
                         "type": "command",
@@ -2073,9 +2130,13 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
             support::write(&root, name, &text.replace('\n', line))?;
         }
         installed(&root)?;
-        let wanted = settings(&wanted_guards, &wanted_stops);
+        let is_for_all =
+            |group: &&str| *group == any || *group != check && !group.contains("\"matcher\"");
+        let is_covered = wanted_guards.iter().any(is_for_all);
         for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
-            let mut wanted = for_client(name, &wanted);
+            let mut guards = wanted_guards.clone();
+            guards.extend((*name == HOOK_FILES[1] && !is_covered).then_some(OWN_PATCH));
+            let mut wanted = for_client(name, &settings(&guards, &wanted_stops));
             if case == "no group" && name != &".claude/settings.json" {
                 wanted = wanted.replace(NO_LINES, "\n}");
             }
@@ -2212,7 +2273,7 @@ const NEW_ANTIGRAVITY: &str = r#"{
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|write_file|edit_file",
         "hooks": [
           {
             "type": "command",
@@ -2250,7 +2311,10 @@ fn install_writes_the_hooks_of_antigravity_in_its_own_form() -> Tested {
     installed(&root)?;
     assert_eq!(read(&root, ANTIGRAVITY)?, both);
     let older = both.replace("\"timeout\": 40", "\"timeout\": 600");
-    let older = older.replace("\"run_command\",\n", "\"*\",\n");
+    let older = older.replace(
+        "\"run_command|write_file|edit_file\",\n",
+        "\"run_command\",\n",
+    );
     assert_ne!(older, both);
     support::write(&root, ANTIGRAVITY, &older)?;
     installed(&root)?;
@@ -2366,7 +2430,9 @@ fn a_hook_of_the_project_stays_in_each_spelling_of_its_folder() -> Tested {
         for event in ["PreToolUse", "Stop"] {
             let groups = now["hooks"][event].as_array().ok_or("no list")?;
             assert_eq!(groups.first(), Some(&group), "{name} {event}");
-            assert_eq!(groups.len(), 2, "{name} {event}");
+            let has_patches = name == ".codex/hooks.json" && event == "PreToolUse";
+            let count = 2 + usize::from(has_patches);
+            assert_eq!(groups.len(), count, "{name} {event}");
         }
     }
     let now: serde_json::Value = serde_json::from_str(&read(&root, ANTIGRAVITY)?)?;

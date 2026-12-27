@@ -648,7 +648,7 @@ fn another_event_or_tool_gets_no_answer() -> Tested {
             input["hook_event_name"] = event.into();
             assert_eq!(session.reply(&input)?, Value::Null, "{event}");
         }
-        for tool in ["Write", "apply_patch", "mcp__a__b"] {
+        for tool in ["Write", "update_plan", "mcp__a__b"] {
             let input = json!({
                 "session_id": "a", "cwd": root, "hook_event_name": "PreToolUse",
                 "tool_name": tool, "tool_input": { "command": "git push --no-verify" },
@@ -2925,7 +2925,17 @@ fn antigravity_is_guarded_in_its_own_form() -> Tested {
     assert!(reason.contains("--no-verify"), "{denied}");
     assert_eq!(denied, json!({ "decision": "deny", "reason": reason }));
     assert_eq!(call("run_command", "git status")?, Value::Null);
-    assert_eq!(call("write_file", "git commit --no-verify")?, Value::Null);
+    let write = |name: &str, path: &Path| {
+        let args = json!({ "Path": path, "Content": "git commit --no-verify" });
+        let call = json!({ "toolCall": { "id": "1", "name": name, "args": args } });
+        session.reply(&antigravity("PreToolUse", &root, &call))
+    };
+    for name in ["write_file", "edit_file"] {
+        assert_eq!(write(name, &root.join("a.md"))?, Value::Null);
+        let answer = data.join("hard-eng/answers/p/a.answer");
+        assert_eq!(write(name, &answer)?["decision"], "deny", "{name}");
+    }
+    assert_eq!(call("read_file", "git commit --no-verify")?, Value::Null);
     let odd = json!({ "toolCall": { "name": "run_command", "args": {} } });
     let denied = session.reply(&antigravity("PreToolUse", &root, &odd))?;
     assert_eq!(denied["decision"], "deny");
