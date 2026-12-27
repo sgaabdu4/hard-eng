@@ -613,7 +613,7 @@ impl Shelf {
     fn open(change: &Change) -> Result<Shelf, Refusal> {
         let folder = shelf_folder(&change.top)?;
         let name = sha256_hex(change.branch.as_bytes());
-        let lock = fs::create_dir_all(&folder)
+        let lock = crate::private::closed_folder(&folder)
             .and_then(|()| fs::File::create(folder.join(format!("{name}.lock"))))
             .and_then(|lock| lock.lock().map(|()| lock));
         match lock {
@@ -632,7 +632,7 @@ impl Shelf {
     }
 
     fn load(&self, branch: &str, again: &str) -> Result<Record, Refusal> {
-        let read = match fs::read(&self.file) {
+        let read = match crate::private::read_kept(&self.file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(Record {
                     format: FORMAT,

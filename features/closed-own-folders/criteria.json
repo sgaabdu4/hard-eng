@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "The installation of the secret scanner works on a system whose umask lets a group write.",
+  "scope": "The folders that Hard Eng makes for itself, and the words of the stop when a folder above them is open.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "own-folders-closed", "text": "Hard Eng makes its own folders without the right to write for others, and closes those of earlier versions. When an open folder above them keeps the secret scanner from its rules, the stop names that folder with the command that closes it.",
+      "proof": { "kind": "test", "file": "tests/secrets.rs", "test": "with_an_open_umask_the_own_folders_are_closed_and_an_open_one_above_is_named" } },
+    { "id": "runs-make-no-open-folder", "text": "No folder that check and verify make below the data folder lets another account write.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "with_an_open_umask_no_other_account_can_write_in_a_folder_that_a_run_makes" } },
+    { "id": "looks-stay-readable", "text": "The stored looks at the screens can be read again after a run with such a umask, and after a run of an earlier version.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "with_an_open_umask_the_stored_looks_can_be_read_again" } },
+    { "id": "stored-list-closed", "text": "The stored list of known package faults counts only while no other account can change it.",
+      "proof": { "kind": "test", "file": "tests/packages.rs", "test": "with_an_open_umask_no_other_account_can_change_the_stored_list" } }
+  ]
+}

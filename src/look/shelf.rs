@@ -2,6 +2,7 @@
 use super::{Look, Name, Taken, fault};
 use crate::git;
 use crate::screen_run::pictures::Pictured;
+use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::{CheckError, io};
 use serde::{Deserialize, Serialize};
@@ -75,14 +76,21 @@ fn folder(root: &Path) -> Result<PathBuf, CheckError> {
 
 pub(super) fn read(root: &Path) -> Result<State, CheckError> {
     let file = folder(root)?.join(FILE);
-    let bytes = match fs::read(&file) {
+    let bytes = match crate::private::read_kept(&file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(State {
                 format: FORMAT,
                 ..State::default()
             });
         }
-        read => read.map_err(io)?,
+        Err(error) if error.kind() != std::io::ErrorKind::Other => return Err(io(error)),
+        read => read.map_err(|error| {
+            fault(format!(
+                "the stored looks {} cannot be read ({error}), so no look counts. Next step: run rm {}, and then the same command again.",
+                git::shown(&file),
+                git::shell_word(&file)
+            ))
+        })?,
     };
     let sealed: Option<Sealed<State>> = serde_json::from_slice(&bytes).ok();
     let whole = sealed.filter(|sealed| {
@@ -133,13 +141,11 @@ impl Shelf {
             state: &self.state,
         };
         let bytes = serde_json::to_vec(&written).map_err(|error| fault(error.to_string()))?;
-        let new = self.folder.join("looks.new");
-        fs::write(&new, bytes).map_err(io)?;
-        fs::rename(&new, self.folder.join(FILE)).map_err(io)?;
+        Store::save_stats(&self.folder.join(FILE), &bytes).map_err(io)?;
         self.clear()
     }
 
-    /// Removes each folder of pictures that no kept list names.
+    /// Removes each folder of pictures that no kept list names, and what a killed run was writing.
     fn clear(&self) -> Result<(), CheckError> {
         let screens = self.state.taken.iter().flat_map(|taken| &taken.screens);
         let named: BTreeSet<&str> = screens.map(|seen| seen.files.as_str()).collect();
@@ -147,8 +153,11 @@ impl Shelf {
             let entry = entry.map_err(io)?;
             let name = entry.file_name();
             let is_named = name.to_str().is_some_and(|name| named.contains(name));
+            let is_left = name.as_encoded_bytes().starts_with(b"writing-");
             if entry.file_type().map_err(io)?.is_dir() && !is_named {
                 fs::remove_dir_all(entry.path()).map_err(io)?;
+            } else if is_left {
+                fs::remove_file(entry.path()).map_err(io)?;
             }
         }
         Ok(())

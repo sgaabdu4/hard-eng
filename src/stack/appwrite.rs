@@ -71,7 +71,7 @@ fn password(name: &str) -> Result<String, String> {
         .and_then(|mut source| source.read_exact(&mut random))
         .map_err(failed)?;
     let made: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    fs::create_dir_all(&folder).map_err(failed)?;
+    crate::private::closed_folder(&folder).map_err(failed)?;
     fs::OpenOptions::new()
         .write(true)
         .create_new(true)
