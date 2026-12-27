@@ -1250,7 +1250,7 @@ fn a_damaged_question_ends_the_time_of_each_other_one_too() -> Tested {
     desk.holds(&second, "open")
 }
 
-/// What the client gets for one call of a file tool of Claude Code.
+/// What the client gets for one call of a file tool of Claude Code or Codex.
 fn edited(desk: &Desk, tool: &str, input: &Value) -> Result<Value, Box<dyn Error>> {
     let event = json!({
         "session_id": "s1", "cwd": desk.root, "hook_event_name": "PreToolUse",
@@ -1293,6 +1293,38 @@ fn a_file_tool_writes_no_file_in_the_store_of_the_answers() -> Tested {
     refused("Write", &json!({ "file_path": around }))?;
     std::os::unix::fs::symlink(&store, desk.root.join("link"))?;
     refused("Write", &json!({ "file_path": "link/p/new.answer" }))?;
+    Ok(())
+}
+
+fn patch(lines: &str) -> Value {
+    json!({ "command": format!("*** Begin Patch\n{lines}\n*** End Patch") })
+}
+
+#[test]
+fn a_patch_writes_no_file_in_the_store_of_the_answers() -> Tested {
+    let desk = Desk::new("patch")?;
+    let store = desk.data.join("hard-eng/answers/p/a.answer");
+    let store = store.to_str().ok_or("no text")?;
+    for lines in [
+        format!("*** Add File: {store}\n+{{}}"),
+        format!("*** Delete File: {store}"),
+        format!("*** Add File: a.md\n+a\n  *** Update File: {store}  \n@@\n-2\n+1"),
+        format!("*** Update File: a.md\n*** Move to: {store}\n@@\n-2\n+1"),
+        "*** Add File: ../data/hard-eng/answers/p/a.answer\n+{}".into(),
+    ] {
+        let reply = edited(&desk, "apply_patch", &patch(&lines))?;
+        let reply = &reply["hookSpecificOutput"];
+        assert_eq!(reply["permissionDecision"], "deny", "{lines}: {reply}");
+    }
+    let text = format!("*** Add File: docs/a.md\n+the answer is in {store}");
+    assert_eq!(edited(&desk, "apply_patch", &patch(&text))?, Value::Null);
+    let unknown = json!({
+        "session_id": "s1", "cwd": desk.root, "hook_event_name": "PreToolUse",
+        "tool_name": "apply_patch", "tool_input": patch("*** Write File: a.md\n+a"),
+    });
+    let out = desk.run_with(&desk.root, &[], &["hook"], &unknown.to_string())?;
+    assert_eq!(out.status.code(), Some(2));
+    assert!(self::text(&out.stderr)?.contains("names no file"));
     Ok(())
 }
 

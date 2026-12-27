@@ -175,10 +175,13 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             project(&event).ok()?;
             Some(Reply::Deny(question_card::HELPER.into()))
         }
-        Kind::Edit(file) => {
-            let file = event.cwd.join(file);
-            handed::edited(&event.session, event.helper.as_deref(), &file);
-            approval::holds(&file).then(|| Reply::Deny(guard::FORGED.to_owned()))
+        Kind::Edit(files) => {
+            let files: Vec<PathBuf> = files.iter().map(|file| event.cwd.join(file)).collect();
+            for file in &files {
+                handed::edited(&event.session, event.helper.as_deref(), file);
+            }
+            let is_forged = files.iter().any(|file| approval::holds(file));
+            is_forged.then(|| Reply::Deny(guard::FORGED.to_owned()))
         }
         Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
         Kind::Called {

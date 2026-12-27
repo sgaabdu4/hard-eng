@@ -3800,6 +3800,7 @@ fn the_answer_names_who_handed_the_review_in_and_stops_nothing() -> Result<(), B
     let run = "hard-eng review --base main --reply /tmp/reply.json";
     let edit = |helper: Option<&str>| json!({ "tool_name": "Edit", "tool_input": { "file_path": "notes.md" }, "agent_id": helper });
     let hand_in = |helper: Option<&str>, command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "agent_id": helper });
+    let patch = json!({ "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n*** Update File: notes.md\n@@\n-a\n+b\n*** End Patch" } });
     let helper = Some("reader");
     let cases = [
         ("writer", vec![edit(None), hand_in(None, run)], WRITER),
@@ -3818,6 +3819,7 @@ fn the_answer_names_who_handed_the_review_in_and_stops_nothing() -> Result<(), B
             vec![hand_in(None, run)],
             "The review was handed in by a session that changed no file with an edit tool.",
         ),
+        ("patch", vec![patch, hand_in(None, run)], WRITER),
         (
             "only-named",
             vec![edit(None), hand_in(None, "echo 'review --reply'")],

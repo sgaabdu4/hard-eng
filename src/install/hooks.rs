@@ -19,6 +19,8 @@ const CLAUDE_TOP: &str = "\"$CLAUDE_PROJECT_DIR/";
 const GIT_TOP: &str = "\"$(git rev-parse --show-toplevel)/";
 /// The name of the group of events that Antigravity shows for Hard Eng.
 const NAME: &str = "hard-eng";
+/// The tool of Codex that writes files.
+const PATCHER: &str = "apply_patch";
 const SHORT: u32 = 10;
 /// The first hook of a project with its own program can be the fetch of that program, which is about 14 MB.
 const WITH_FETCH: u32 = 120;
@@ -78,7 +80,7 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
         ),
         _ => ("Bash", short()),
     };
-    vec![
+    let mut all = vec![
         ("SessionStart", "", json!({ "hooks": [(short())] })),
         ("UserPromptSubmit", "", json!({ "hooks": [(short())] })),
         (
@@ -91,7 +93,16 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
             "",
             json!({ "hooks": [(handler(command, turn_end_seconds()))] }),
         ),
-    ]
+    ];
+    if name == CODEX {
+        // A group of its own: the person's trust in the group for commands holds only while that one stays as it is.
+        all.push((
+            "PreToolUse",
+            PATCHER,
+            json!({ "matcher": (PATCHER), "hooks": [(short())] }),
+        ));
+    }
+    all
 }
 
 type AfterTool = (&'static str, &'static [&'static str]);
@@ -116,12 +127,12 @@ fn place_after_tool((event, read): AfterTool, command: &str, groups: &CstArray) 
         .filter(|tool| !has_wrapper(event, tool, groups))
         .collect();
     if open.is_empty() {
-        remove_own(groups, None);
+        remove_own(groups, "", None);
         return;
     }
     let matcher = open.join("|");
     let group = json!({ "matcher": (matcher), "hooks": [(handler(command, SHORT.to_string()))] });
-    put_own(groups, group);
+    put_own(groups, "", group);
 }
 
 /// The text of a hook file with the hooks of Hard Eng, and each other byte as it was where the form allows it.
@@ -242,7 +253,7 @@ fn place_antigravity(object: &CstObject, value: &Value, command: &str) -> Result
         (
             "PreToolUse",
             "run_command",
-            json!({ "matcher": "run_command", "hooks": [(short())] }),
+            json!({ "matcher": "run_command|write_file|edit_file", "hooks": [(short())] }),
         ),
         ("Stop", "", handler(command, turn_end_seconds())),
     ] {
@@ -254,7 +265,7 @@ fn place_antigravity(object: &CstObject, value: &Value, command: &str) -> Result
             is_there |= self::value(hook).get("enabled") != Some(&Value::Bool(false))
                 && has_wrapper(event, tool, &entries);
             if name != NAME {
-                remove_own(&entries, None);
+                remove_own(&entries, tool, None);
             }
         }
         if is_there {
@@ -262,7 +273,7 @@ fn place_antigravity(object: &CstObject, value: &Value, command: &str) -> Result
                 .object_value(NAME)
                 .and_then(|own| own.array_value(event))
             {
-                remove_own(&entries, None);
+                remove_own(&entries, tool, None);
             }
             continue;
         }
@@ -270,7 +281,7 @@ fn place_antigravity(object: &CstObject, value: &Value, command: &str) -> Result
             .object_value_or_create(NAME)
             .and_then(|own| own.array_value_or_create(event))
             .ok_or_else(|| antigravity_shape(NAME))?;
-        put_own(&entries, wanted);
+        put_own(&entries, tool, wanted);
     }
     Ok(())
 }
@@ -428,11 +439,16 @@ fn has_wrapper(event: &str, tool: &str, entries: &CstArray) -> bool {
     })
 }
 
-/// Removes each handler of Hard Eng, but the entry `wanted`. Gives the place of the first entry that was all its own.
-fn remove_own(entries: &CstArray, wanted: Option<&CstInputValue>) -> Option<Place> {
+/// Whether an entry is the one for this tool: only the tool of Codex that writes files has an entry of its own.
+fn is_for(tool: &str, entry: &CstNode) -> bool {
+    (tool == PATCHER) == (value(entry)["matcher"] == PATCHER)
+}
+
+/// Removes each handler of Hard Eng for this tool, but the entry `wanted`. Gives the place of the first entry that was all its own.
+fn remove_own(entries: &CstArray, tool: &str, wanted: Option<&CstInputValue>) -> Option<Place> {
     let mut own = Vec::new();
     for entry in entries.elements() {
-        let Some(all) = handlers(&entry) else {
+        let Some(all) = handlers(&entry).filter(|_| is_for(tool, &entry)) else {
             continue;
         };
         let (ours, theirs): (Vec<_>, Vec<_>) = all.into_iter().partition(is_own);
@@ -469,8 +485,8 @@ enum Place {
 }
 
 /// Leaves one entry of Hard Eng in the event, in the place of the first one.
-fn put_own(entries: &CstArray, wanted: CstInputValue) {
-    match remove_own(entries, Some(&wanted)) {
+fn put_own(entries: &CstArray, tool: &str, wanted: CstInputValue) {
+    match remove_own(entries, tool, Some(&wanted)) {
         Some(Place::Present) => {}
         Some(Place::At(at)) => {
             entries.insert(at, wanted);
@@ -484,9 +500,9 @@ fn put_own(entries: &CstArray, wanted: CstInputValue) {
 /// Leaves one group of Hard Eng in the event, or none beside a wrapper of the person.
 fn place_group(event: &str, tool: &str, groups: &CstArray, wanted: CstInputValue) {
     if has_wrapper(event, tool, groups) {
-        remove_own(groups, None);
+        remove_own(groups, tool, None);
     } else {
-        put_own(groups, wanted);
+        put_own(groups, tool, wanted);
     }
 }
 

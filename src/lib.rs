@@ -147,6 +147,7 @@ mod own_git;
 mod own_rules;
 mod own_scripts;
 pub mod packages;
+mod patch;
 mod pin;
 mod pin_arrive;
 mod pin_files;

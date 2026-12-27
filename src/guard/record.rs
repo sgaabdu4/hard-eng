@@ -1,6 +1,7 @@
 use super::shell::{Call, RUN_TIME, Reading, Word};
 use super::{Refusal, fed, program, unwrap};
 use crate::approval;
+use crate::patch;
 use std::ops::Range;
 use std::path::Path;
 
@@ -492,6 +493,12 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
         }
         "python" | "python3" | "node" | "bun" | "deno" | "ruby" | "perl" | "php" => {
             code(store, made, words, is_inside, &within)
+        }
+        "apply_patch" | "applypatch" => {
+            let texts = call.words.iter().chain(&call.input);
+            let mut texts = texts.chain(call.piped.iter().flatten());
+            let is_inside = |file: &str| store.stands(&store.path(file, at)) == Stands::Inside;
+            texts.any(|word| patch::files(&word.text).any(is_inside))
         }
         "unzip" | "patch" | "curl" | "wget" => is_inside || words.iter().any(around),
         _ => is_inside || words.iter().any(within),
