@@ -958,6 +958,34 @@ fn a_new_package_without_strict_types_or_rules_is_refused() -> Fine {
             "analysis_options.yaml: an `include:`",
         ),
         ("both", vec![(own, format!("{include}{strict}"))], ""),
+        // What a package holds that is not here is not known.
+        (
+            "unread",
+            vec![(
+                own,
+                "include: package:very_good_analysis/a.yaml\n".to_owned(),
+            )],
+            "",
+        ),
+        (
+            "own",
+            vec![
+                (own, "include: package:house/a.yaml\n".to_owned()),
+                ("house/pubspec.yaml", "name: house\n".to_owned()),
+                ("house/lib/a.yaml", "include: b.yaml\n".to_owned()),
+                ("house/lib/b.yaml", strict.to_owned()),
+            ],
+            "",
+        ),
+        (
+            "own-loose",
+            vec![
+                (own, "include: package:house/a.yaml\n".to_owned()),
+                ("house/pubspec.yaml", "name: house\n".to_owned()),
+                ("house/lib/a.yaml", include.to_owned()),
+            ],
+            "`strict-casts: true` below",
+        ),
     ];
     for (name, settings, wanted) in rows {
         let mut edits = vec![("tools/box/pubspec.yaml", pubspec), code];
@@ -969,6 +997,30 @@ fn a_new_package_without_strict_types_or_rules_is_refused() -> Fine {
             .find(|line| line.contains("loose-dart-package"));
         assert_eq!(line.is_some(), !wanted.is_empty(), "{name}: {said}");
         assert!(line.unwrap_or_default().contains(wanted), "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn only_the_new_place_of_a_moved_package_is_no_new_package() -> Fine {
+    let base = [
+        APP,
+        &[
+            ("old/box/pubspec.yaml", "name: old_box\n"),
+            ("old/box/lib/a.dart", "int a() => 0;\n"),
+        ],
+    ]
+    .concat();
+    for (name, code) in [("old_box", 0), ("other", 1)] {
+        let pubspec = format!("name: {name}\nenvironment:\n  sdk: ^3.5.0\n");
+        let edits = [
+            ("extra/two/pubspec.yaml", pubspec.as_str()),
+            ("extra/two/lib/a.dart", "int a() => 0;\n"),
+        ];
+        let project = Project::new(&format!("dart-jobs-moved-{name}"), &base, &edits)?;
+        fs::remove_dir_all(project.root.join("old"))?;
+        let said = project.run("check", code)?;
+        assert_eq!(said.contains("loose-dart-package"), code == 1, "{said}");
     }
     Ok(())
 }
