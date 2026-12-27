@@ -36,9 +36,12 @@ echo "$place/flutter/bin" >>"$GITHUB_PATH"
 "$place/flutter/bin/flutter" --disable-analytics"#;
 const FLUTTER_MAC: &str = r#"releases=https://storage.googleapis.com/flutter_infra_release/releases
 place="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/hard-eng-flutter-@VERSION@"
+case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x64 ;; esac
+# The image of a machine can hold it where the action subosito/flutter-action keeps it.
+held="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/flutter/stable-@VERSION@-$arch"
+if [ ! -x "$place/flutter/bin/flutter" ] && [ -x "$held/flutter/bin/flutter" ]; then place="$held"; fi
 new="$place.new-${RUNNER_NAME:-one}"
 if [ ! -x "$place/flutter/bin/flutter" ]; then
-  case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x64 ;; esac
   curl -fsSL --retry 3 -o "$RUNNER_TEMP/flutter-releases.json" "$releases/releases_macos.json"
   found=$(jq -r --arg arch "$arch" 'first(.releases[] | select(.version == "@VERSION@" and .channel == "stable" and (.dart_sdk_arch // "x64") == $arch)) | .sha256 + " " + .archive' "$RUNNER_TEMP/flutter-releases.json")
   if [ -z "$found" ]; then echo "Flutter @VERSION@ is no stable $arch release in $releases/releases_macos.json" >&2; exit 1; fi
