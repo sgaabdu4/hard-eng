@@ -257,6 +257,7 @@ mod ui_styling;
 mod unjudged;
 mod unlisted;
 mod unread;
+mod untested_repair;
 mod untrusted_types;
 mod unwritable;
 pub mod verify;

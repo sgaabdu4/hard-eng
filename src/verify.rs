@@ -43,7 +43,8 @@ const LCOV: &str = "lcov.info";
 const BUNFIG: &str = "bunfig.toml";
 const STRAY: &str = "this test file lies in no package, so nothing runs it. Next step: give its folder a package.json with a name, add the folder to `workspaces` of the root package.json, and run bun install";
 const LOST: &str = "this package had test files at the base and has none now";
-const BUN_TEST_EXTENSIONS: [&str; 8] = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"];
+pub(crate) const BUN_TEST_EXTENSIONS: [&str; 8] =
+    ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"];
 pub(crate) const BUN_FLAGS: [&str; 6] = [
     "test",
     "--no-install",
@@ -693,7 +694,8 @@ fn no_package(
     } else {
         lines.len() - 1
     };
-    lines.splice(at..at, loaded.unjudged().into_iter().chain(screens.notes));
+    let notes = crate::untested_repair::line(loaded).into_iter();
+    lines.splice(at..at, notes.chain(loaded.unjudged()).chain(screens.notes));
     lines.splice(at..at, ledger.told.clone());
     lines.push(end);
     if let Some(cause) = refusal.as_ref().filter(|_| is_quiet) {
@@ -1152,13 +1154,14 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(loaded.unowned());
+    lines.extend(crate::untested_repair::line(loaded));
     lines.extend(loaded.unheld());
     lines.extend(scope.said.clone());
     lines.extend(loaded.freed());

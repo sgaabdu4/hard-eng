@@ -2837,6 +2837,20 @@ pub(crate) fn messages(root: &Path, from: &str, merges: bool) -> Result<String, 
     Ok(utf8(&git(root, &args, None)?)?.to_owned())
 }
 
+/// The first line of each commit after `from` that is no merge commit.
+pub(crate) fn subjects(root: &Path, from: &str) -> Result<String, GitError> {
+    let range = format!("{from}..HEAD");
+    let args = [
+        "log",
+        "--format=%s",
+        "--no-merges",
+        "--end-of-options",
+        &range,
+        "--",
+    ];
+    Ok(utf8(&git(root, &args, None)?)?.to_owned())
+}
+
 /// The value of one setting; none when it is not set.
 pub(crate) fn setting(root: &Path, key: &str) -> Result<Option<String>, GitError> {
     let args = ["config", "--get", key];
