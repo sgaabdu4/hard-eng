@@ -788,6 +788,9 @@
           "sha256": "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
           "root": "uv-x86_64-unknown-linux-gnu/",
           "binary": "uv",
+          "programs": [
+            "uvx"
+          ],
           "content_sha256": "f31dc3b9e9af601354c1ac8a381997d722b9b42fc20c200febfef4c565b1ad7c"
         },
         "darwin-arm64": {
@@ -795,6 +798,9 @@
           "sha256": "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
           "root": "uv-aarch64-apple-darwin/",
           "binary": "uv",
+          "programs": [
+            "uvx"
+          ],
           "content_sha256": "19ab67a46a2291d9ddbd7ca163c498c44b57ffe057c786fb1b396b126e957689"
         }
       }
