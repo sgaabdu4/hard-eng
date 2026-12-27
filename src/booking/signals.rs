@@ -7,6 +7,7 @@ use nix::unistd::Pid;
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
@@ -30,6 +31,42 @@ static ACTIVE: Mutex<Active> = Mutex::new(Active {
     hashes: 0,
     pending: None,
 });
+
+/// How many stop signals came.
+static STOPS: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// What `STOPS` was when this thread began to share the work with another one.
+    static SHARED_SINCE: Cell<Option<u64>> = const { Cell::new(None) };
+}
+
+/// While this lives, its thread starts no tool after a stop signal. A signal reaches only the tools that run, so
+/// a thread that is between two tools would not hear of it when another thread has one.
+pub(crate) struct Shared(());
+
+impl Shared {
+    pub(crate) fn since(stops: u64) -> Self {
+        SHARED_SINCE.set(Some(stops));
+        Self(())
+    }
+
+    pub(crate) fn stops() -> u64 {
+        STOPS.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn go_on() -> io::Result<()> {
+        match SHARED_SINCE.get() {
+            Some(stops) if stops != Self::stops() => Err(interrupted()),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for Shared {
+    fn drop(&mut self) {
+        SHARED_SINCE.set(None);
+    }
+}
 
 fn active() -> std::sync::MutexGuard<'static, Active> {
     ACTIVE.lock().unwrap_or_else(|e| e.into_inner())
@@ -88,6 +125,7 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
     std::thread::Builder::new().spawn(move || {
         for number in signals.forever() {
             let mut state = active();
+            STOPS.fetch_add(1, Ordering::SeqCst);
             if state.hashes != 0 {
                 state.pending = Some(number);
             } else if state.groups.is_empty() {
@@ -304,6 +342,7 @@ impl Tool {
         if state.pending.is_some() {
             return Err(io::ErrorKind::Interrupted.into());
         }
+        Shared::go_on()?;
         let mut wrapped = CommandWrap::from(crate::clean_run::marked(command));
         #[cfg(target_os = "linux")]
         wrapped.wrap(process_wrap::std::PropagateThreadDeath::new(

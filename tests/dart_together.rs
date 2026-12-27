@@ -37,6 +37,10 @@ echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":1,"type":"start","ti
 set -- $FILES
 echo "{\"count\":$#,\"time\":1,\"type\":\"allSuites\"}"
 [ -z "$LCOV" ] || : > "$LCOV"
+if [ -n "$LCOV" ] && grep -q '// is stopped' $FILES; then
+  kill -INT $PPID
+  sleep 20
+fi
 if [ -n "$LCOV" ] && grep -q '// waits for the others' $FILES; then
   mkdir -p build/test_cache/build
   echo compiled > build/test_cache/build/own.dill
@@ -382,6 +386,15 @@ fn a_large_machine_runs_the_measured_tests_beside_the_others_and_a_fault_in_each
         assert!(said.contains(&line), "{said}");
     }
     assert!(!said.contains("c_test.dart"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_stop_during_the_first_start_begins_no_second_one() -> Fine {
+    let near = "import 'package:own/a.dart';; // is stopped; // hits lib/a.dart:2";
+    let project = Project::new("together-stopped", &[("a", near)])?.edited()?;
+    let said = project.verify(1)?;
+    assert_eq!(project.starts()?, ["measured  a"], "{said}");
     Ok(())
 }
 
