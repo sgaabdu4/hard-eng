@@ -181,6 +181,7 @@ fn named_option_forms() -> Value {
             ]
         }],
         "jsx_a11y/no-noninteractive-tabindex": ["error", { "roles": ["region", "tabpanel"] }],
+        "no-restricted-globals": ["error", "isFinite", "isNaN"],
         "react/jsx-no-target-blank": ["error", { "allowReferrer": true }],
         "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
         "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
@@ -244,7 +245,13 @@ fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box
 #[test]
 fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
 -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, &str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str, &str); 11] = [
+        (
+            "no-restricted-globals",
+            "a.ts",
+            "export const wrong = isNaN(1);\n",
+            "export const right = Number.isNaN(1);\n",
+        ),
         (
             "eqeqeq",
             "a.ts",
@@ -422,6 +429,72 @@ fn a_page_of_next_that_the_browser_or_the_server_cannot_run_is_named() -> Result
     for (rule, file, bad, good) in rows {
         assert!(flagged(&dir, rule, file, bad)?, "{rule}");
         assert!(!flagged(&dir, rule, file, good)?, "{rule}");
+    }
+    Ok(())
+}
+
+#[test]
+fn code_that_does_nothing_or_says_it_the_long_way_is_named() -> Result<(), Box<dyn Error>> {
+    let dir = scratch("lint-plain")?;
+    let rows = [
+        ("no-array-constructor", "new Array(1, 2)", "[1, 2]"),
+        ("no-extra-boolean-cast", "!!!a", "!a"),
+        ("no-unneeded-ternary", "a === 1 ? true : false", "a === 1"),
+        ("no-useless-computed-key", "({ [\"b\"]: a })", "({ b: a })"),
+        (
+            "no-useless-constructor",
+            "class { constructor() {} }",
+            "class { constructor() { go(); } }",
+        ),
+        ("prefer-exponentiation-operator", "Math.pow(a, 2)", "a ** 2"),
+        ("radix", "parseInt(a)", "parseInt(a, 10)"),
+        (
+            "unicorn/prefer-array-flat",
+            "a.flatMap((x) => x)",
+            "a.flat()",
+        ),
+        (
+            "unicorn/prefer-array-flat-map",
+            "a.map((x) => [x]).flat()",
+            "a.flatMap((x) => [x])",
+        ),
+        (
+            "unicorn/prefer-array-index-of",
+            "a.findIndex((x) => x === 1)",
+            "a.indexOf(1)",
+        ),
+        (
+            "typescript/no-unnecessary-type-constraint",
+            "<T extends unknown>(x: T) => x",
+            "<T,>(x: T) => x",
+        ),
+    ];
+    for (rule, bad, good) in rows {
+        for (value, is_found) in [(bad, true), (good, false)] {
+            let text = format!("export const b = {value};\n");
+            assert_eq!(flagged(&dir, rule, "a.ts", &text)?, is_found, "{value}");
+        }
+    }
+    let texts = [
+        ("no-useless-catch", "try { go(); } catch (e) { throw e; }\n"),
+        ("no-lone-blocks", "{ go(); }\n"),
+        ("no-extra-label", "a: while (b) { break a; }\n"),
+        ("no-useless-rename", "export const { a: a } = b;\n"),
+        (
+            "typescript/no-useless-empty-export",
+            "export const a = 1;\nexport {};\n",
+        ),
+        (
+            "typescript/prefer-function-type",
+            "export type A = { (): void };\n",
+        ),
+        (
+            "unicorn/no-useless-switch-case",
+            "switch (a) { case 1: default: go(); }\n",
+        ),
+    ];
+    for (rule, bad) in texts {
+        assert!(flagged(&dir, rule, "a.ts", bad)?, "{rule}");
     }
     Ok(())
 }
