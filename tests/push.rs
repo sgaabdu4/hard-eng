@@ -353,7 +353,7 @@ fn a_work_folder_of_an_agent_in_the_project_stops_no_push_and_no_command() -> Fi
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
 /// The last ones added ask what a merge would still lack beside the jobs, and run beside the reading of the results.
 #[cfg(target_os = "linux")]
-const MOST: (usize, u64) = (73, 30);
+const MOST: (usize, u64) = (72, 30);
 
 #[cfg(target_os = "linux")]
 #[test]

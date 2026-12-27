@@ -2896,9 +2896,10 @@ pub(crate) fn local_vars(root: &Path) -> Result<Vec<String>, GitError> {
     Ok(utf8(&out)?.lines().map(str::to_owned).collect())
 }
 
+/// Git names the commits where the history of a clone is cut in one file. Its folder is mostly known, so no other Git starts.
 pub(crate) fn is_shallow(root: &Path) -> bool {
-    git(root, &["rev-parse", "--is-shallow-repository"], None)
-        .is_ok_and(|answer| answer.starts_with(b"true"))
+    let kept = common_dir(root).map(|common| std::fs::metadata(common.join("shallow")));
+    matches!(kept, Ok(Ok(file)) if file.len() > 0)
 }
 
 pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
