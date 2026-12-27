@@ -274,7 +274,6 @@
     "unicorn/no-useless-switch-case": "error",
     "unicorn/prefer-array-flat": "error",
     "unicorn/prefer-array-flat-map": "error",
-    "unicorn/prefer-array-index-of": "error",
     "unicorn/prefer-date-now": "error",
     "unicorn/prefer-dom-node-text-content": "error",
     "unicorn/prefer-math-min-max": "error"
