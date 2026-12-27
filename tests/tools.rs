@@ -556,6 +556,34 @@ fn the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_
             "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_darwin_arm64",
             "93c32a5854767fe0d99a5065ee082d9d9f62a20499b3dae2d0d7d21e62d84fe5",
         ),
+        (
+            "pyrefly",
+            "1.5.3",
+            "linux-x64",
+            "https://github.com/pyrefly-org/pyrefly/releases/download/1.5.3/pyrefly-linux-x86_64.tar.gz",
+            "249cd42414923d4bf3df7db7f2f1d6bb7b2fd4d101389a1bf50844b10bd21f4f",
+        ),
+        (
+            "pyrefly",
+            "1.5.3",
+            "darwin-arm64",
+            "https://github.com/pyrefly-org/pyrefly/releases/download/1.5.3/pyrefly-macos-arm64.tar.gz",
+            "2b56872d1041d012c9cb996559035c2a33a7a08b9667e8ac456c552b385b490f",
+        ),
+        (
+            "uv",
+            "0.14.0",
+            "linux-x64",
+            "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz",
+            "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9",
+        ),
+        (
+            "uv",
+            "0.14.0",
+            "darwin-arm64",
+            "https://github.com/astral-sh/uv/releases/download/0.14.0/uv-aarch64-apple-darwin.tar.gz",
+            "9f29a3f22aff771cb5695eb5e3f77e359177e6d09ea0278b0aa3928ec6b63fb1",
+        ),
     ] {
         let tool = lock.tools.get(name).ok_or(name)?;
         let entry = tool.platforms.get(platform).ok_or(platform)?;
@@ -766,6 +794,36 @@ fn a_tool_that_is_installed_by_name_only_is_no_part_of_every_tool() -> Result<()
     let by_name = lock.tools.iter().filter(|(_, tool)| tool.by_name);
     let by_name: Vec<&str> = by_name.map(|(name, _)| name.as_str()).collect();
     assert_eq!(by_name, ["chrome-headless-shell", "uv", "webkit"]);
+    Ok(())
+}
+
+#[test]
+fn another_program_of_an_archive_runs_only_when_the_lock_names_it_as_uvx_of_the_pinned_uv()
+-> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let tool: &[u8] = b"#!/bin/sh\necho tool\n";
+    let other: &[u8] = b"#!/bin/sh\necho other\n";
+    let archive = zip_with_files(&[(MEMBER, tool), ("pack/tool-other", other)])?;
+    let content = content_of(&[("tool-bin", tool), ("tool-other", other)])?;
+    for (named, runs) in [(Vec::new(), false), (vec!["tool-other".to_owned()], true)] {
+        let name = format!("tools-programs-{runs}");
+        let mut case = case(&name, &archive, &sha256_hex(&archive), &content)?;
+        let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+        tool.platforms
+            .get_mut(PLATFORM)
+            .ok_or("no platform")?
+            .programs = named;
+        let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+        let mode = fs::metadata(done.path.with_file_name("tool-other"))?
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111 != 0, runs, "{mode:o}");
+    }
+    let lock = embedded_lock()?;
+    let uv = lock.tools.get("uv").ok_or("no uv")?;
+    for (platform, entry) in &uv.platforms {
+        assert_eq!(entry.programs, ["uvx"], "{platform}");
+    }
     Ok(())
 }
 
