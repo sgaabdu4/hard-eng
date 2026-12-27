@@ -51,6 +51,13 @@ impl Said {
         assert!(self.first().starts_with(&start), "{self:?}");
     }
 
+    /// The brief of a reader who judges the reasons of declined points.
+    fn asks_a_judge(&self) {
+        assert_eq!(self.code, Some(0), "{self:?}");
+        let start = "Review brief: declined must-fix points of ";
+        assert!(self.first().starts_with(start), "{self:?}");
+    }
+
     fn refuses(&self, part: &str) {
         assert_eq!(self.code, Some(1), "{self:?}");
         assert_eq!(self.out, "", "{self:?}");
@@ -703,7 +710,8 @@ fn a_reply_that_cannot_be_read_records_no_round() -> Tested {
 }
 
 #[test]
-fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
+fn a_declined_point_stops_blocking_after_a_reader_judged_it_and_keeps_its_reason_in_sight() -> Tested
+{
     let lab = Lab::new("review-decline")?;
     let decline = ["--decline", "1", "--reason", "The base has it too."];
     lab.review(&decline)?.refuses("has no review round");
@@ -713,8 +721,12 @@ fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
     lab.review(&["--decline", "1", "--reason", "..."])?
         .refuses("point 1 is not declined");
     lab.review(&[])?.is(1, "repair");
-    let said = lab.review(&decline)?;
+    lab.review(&decline)?.asks_a_judge();
+    lab.review(&[])?.asks_a_judge();
+    lab.review(&decline)?.refuses("already declined");
+    let said = lab.reply(NONE)?;
     said.is(0, "clean");
+    lab.review(&[])?.is(0, "clean");
     let shown = "Declined point 1 (must fix) a.txt:1\n  claim: It is wrong.\n  reason: The base has it too.\n";
     assert!(said.out.contains(shown), "{said:?}");
     lab.review(&decline)?.refuses("already declined");
@@ -738,7 +750,65 @@ fn a_decline_after_a_new_commit_is_no_clean_result_for_it() -> Tested {
     let said = lab.review_on("HEAD~1", &["--decline", "2", "--reason", "Not reachable."])?;
     said.is(1, "new round needed");
     assert!(said.out.contains("\nThe last round read another diff."));
-    lab.review(&[])?.is(0, "clean");
+    lab.review(&[])?.asks_a_judge();
+    lab.reply(NONE)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_declined_point_that_the_judge_names_again_is_open_and_other_points_stay() -> Tested {
+    let lab = Lab::new("review-judge")?;
+    let two = |one: &str, other: &str| {
+        let list = |json: &str| {
+            let (_, rest) = json.split_once('[')?;
+            Some(rest.rsplit_once(']')?.0.to_owned())
+        };
+        Some(format!(
+            "{{\"findings\":[{},{}]}}",
+            list(one)?,
+            list(other)?
+        ))
+    };
+    let both = two(&must_fix("a.txt"), &finding("b.txt", "worth_fixing", None)).ok_or("no list")?;
+    lab.reply(&both)?.is(1, "repair");
+    let decline = ["--decline", "1", "--reason", "Nobody calls it."];
+    let brief = lab.review(&decline)?;
+    brief.asks_a_judge();
+    assert!(
+        brief.out.contains("\n  reason: Nobody calls it.\n"),
+        "{brief:?}"
+    );
+    assert!(!brief.out.contains("b.txt"), "{brief:?}");
+    assert!(brief.out.len() < 3_000, "{}", brief.out.len());
+    // A reply to the first brief is no answer to this one.
+    let old = with_key(&lab.whole_key("main")?, NONE);
+    lab.hand_in("main", &old)?.refuses("it is for another diff");
+    let wrong = must_fix("a.txt").replace("\"place\"", "\"point\":1,\"place\"");
+    let before = lab.keyed("main", NONE)?;
+    let said = lab.reply(&wrong)?;
+    said.is(1, "repair");
+    assert!(
+        said.out.contains("\nPoint 1 (must fix) a.txt:1\n"),
+        "{said:?}"
+    );
+    assert!(
+        said.out.contains("\nPoint 2 (worth fixing) b.txt\n"),
+        "{said:?}"
+    );
+    assert!(!said.out.contains("Declined point"), "{said:?}");
+    // The same words again need a judge again, and an old answer does not count.
+    lab.review(&decline)?.asks_a_judge();
+    lab.hand_in("main", &before)?
+        .refuses("it is for another diff");
+    lab.commit("a.txt", "second\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    let ask = "Judge the reason of each declined must-fix point that no reader has judged yet: 1.";
+    assert!(brief.out.contains(ask), "{brief:?}");
+    // The round of a new commit is that judgement too.
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    assert!(said.out.contains("Declined point 1 "), "{said:?}");
     Ok(())
 }
 
@@ -1273,8 +1343,10 @@ fn a_round_with_another_base_loses_no_stored_round() -> Tested {
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(brief.out.contains("Declined point 1 (must fix) a.txt:1\n"));
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("d.txt", "d\n")?;
     lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
-    // The three rounds are now parts of the whole change.
+    // The rounds are now parts of the whole change.
     let whole = lab.review(&[])?;
     whole.is(0, "clean");
     assert!(whole.out.contains("reviews of its parts"), "{whole:?}");
@@ -1460,11 +1532,15 @@ fn a_clean_result_tells_of_an_open_point_that_its_base_left_out() -> Tested {
     said.is(1, "repair");
     assert!(!said.out.contains(words), "{said:?}");
     let said = lab.review_on("HEAD~1", &["--decline", "1", "--reason", "Old."])?;
+    said.asks_a_judge();
+    let said = lab.reply_on("HEAD~1", NONE)?;
     said.is(0, "clean");
     assert!(said.out.contains(&format!("{read}, {words}")), "{said:?}");
     assert_eq!(lab.review_on("HEAD~1", &[])?.out, said.out);
     lab.review(&["--decline", "1", "--reason", "The base has it too."])?
         .is(1, "new round needed");
+    assert_eq!(lab.review_on("HEAD~1", &[])?.out, said.out);
+    lab.reply(NONE)?.is(0, "clean");
     let said = lab.review_on("HEAD~1", &[])?;
     said.is(0, "clean");
     assert!(!said.out.contains(words), "{said:?}");
@@ -1596,10 +1672,11 @@ fn a_round_with_an_old_base_does_not_hide_the_rounds_after_a_landing() -> Tested
     assert!(brief.out.contains("\nPoint 1 (must fix) b.txt:1\n"));
     lab.review(&["--decline", "1", "--reason", "Old."])?
         .is(1, "new round needed");
-    lab.review(&[])?.is(0, "clean");
+    lab.review(&[])?.is_brief(2);
+    lab.reply(NONE)?.is(0, "clean");
     lab.commit("d.txt", "d\n")?;
     let brief = lab.review(&[])?;
-    brief.is_brief(2);
+    brief.is_brief(3);
     assert!(
         brief
             .out

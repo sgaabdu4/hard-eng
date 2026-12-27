@@ -923,7 +923,7 @@ fn finding(file: &str, line: u32, kind: Kind) -> Result<Finding, Box<dyn Error>>
 #[test]
 fn no_class_of_a_line_gives_a_finding_a_heavier_step_than_repair() -> Result<(), Box<dyn Error>> {
     let weight = |step: Step| match step {
-        Step::Clean => 0,
+        Step::Clean | Step::Judge => 0,
         Step::Repair => 1,
         Step::ChangeApproach { .. } => 2,
     };

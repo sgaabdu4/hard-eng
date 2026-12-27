@@ -1913,6 +1913,22 @@ fn a_review_with_an_open_must_fix_point_is_refused_until_the_point_is_closed()
         .current_dir(&case.repo.root)
         .output()?;
     assert!(out.status.success(), "{}", text(&out.stderr));
+    // The reason counts when a reader has judged it.
+    let answer = judged(&case)?;
+    let line = answer.line("review-open: ")?;
+    let brief = case.follow(line)?;
+    let (_, rest) = brief
+        .split_once("in this form:\n{\"diff\":\"")
+        .ok_or("no form")?;
+    let (key, _) = rest.split_once('"').ok_or("no key")?;
+    let reply = case.repo.root.join(".git/judged.json");
+    fs::write(&reply, reviewed::reply_to(key, "[]"))?;
+    let out = program()?
+        .args(["review", "--base", &case.repo.base, "--reply"])
+        .arg(&reply)
+        .current_dir(&case.repo.root)
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
     judged(&case)?.allows("Review: the stored review");
     Ok(())
 }
