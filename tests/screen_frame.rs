@@ -183,12 +183,15 @@ fn program() -> Result<Command, Box<dyn Error>> {
 /// One project with one session of the agent.
 struct Desk {
     root: PathBuf,
+    /// The desks share the data folder, and an open question belongs to its session.
+    session: String,
 }
 
 impl Desk {
     fn new(name: &str) -> Result<Desk, Box<dyn Error>> {
         let root = scratch::scratch(&format!("frame-{name}"))?;
-        let desk = Desk { root };
+        let session = name.to_owned();
+        let desk = Desk { root, session };
         desk.git(&["init", "-q", "-b", "feat/pages"])?;
         Ok(desk)
     }
@@ -204,7 +207,7 @@ impl Desk {
     fn fed(&self, mut command: Command, input: &str) -> Result<Output, Box<dyn Error>> {
         let mut child = command
             .current_dir(&self.root)
-            .env("CLAUDE_CODE_SESSION_ID", "s1")
+            .env("CLAUDE_CODE_SESSION_ID", &self.session)
             .env_remove("CODEX_SESSION_ID")
             .env_remove("CODEX_THREAD_ID")
             .stdin(Stdio::piped())
@@ -263,7 +266,7 @@ impl Desk {
     /// The person writes a message.
     fn answers(&self, answer: &str) -> Tested {
         let event = json!({
-            "session_id": "s1", "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+            "session_id": self.session, "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
             "transcript_path": self.root.join("none.jsonl"), "cwd": self.root,
             "permission_mode": "default", "hook_event_name": "UserPromptSubmit", "prompt": answer,
         });
