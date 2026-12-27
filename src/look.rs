@@ -6,6 +6,7 @@ use crate::approval::{self, Answer};
 use crate::decision::Reason;
 use crate::find_first;
 use crate::git::{self, shell_word};
+use crate::hook::handed;
 use crate::record::decimal;
 use crate::review_run::is_documents_since;
 use crate::screen_job;
@@ -377,6 +378,7 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
             )));
         }
     };
+    let mut who = String::new();
     match &args.act {
         Act::Show => {}
         Act::Reply(file) => {
@@ -390,6 +392,9 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
             })?;
             shelf.state.looks.extend(looks);
             shelf.save()?;
+            // The look is stored already, so a fault of the note is only told.
+            who = handed::note(&change.root, handed::Answer::Look, &change.head)
+                .unwrap_or_else(|why| format!("{why}\n"));
         }
         Act::Decline { point, reason } => {
             if reason.split_whitespace().count() < 3 {
@@ -413,7 +418,8 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
     }
     let (root, base) = (&args.root, &args.base);
     let review = || find_first::review_beside(root, base, &change.start, &change.head);
-    Ok(brief::answer(&change, &shelf, &taken, review))
+    let (text, is_fine) = brief::answer(&change, &shelf, &taken, review);
+    Ok((who + &text, is_fine))
 }
 
 /// How one screen stands.

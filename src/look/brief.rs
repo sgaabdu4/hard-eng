@@ -433,7 +433,7 @@ Reply with one JSON object in this form and nothing else. Give each screen one t
 {FORM}
 The mark of this brief is {mark}.
 
-For the session that wrote the change: store the reply in a file, and then run `{} --reply <file>`.",
+For the session that wrote the change: the reader stores the reply in a file and runs `{} --reply <file>` itself. When it cannot, store its reply and run that command.",
         change.again
     );
 }
