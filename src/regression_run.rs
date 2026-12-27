@@ -7,7 +7,9 @@ use crate::graph;
 use crate::jobs;
 use crate::languages::python_replay;
 use crate::prepared::{Copies, Digests, Prepared};
-use crate::regression::{BaseFacts, CommitFacts, Run, Runs, Side, State, prove};
+use crate::regression::{
+    self, BaseFacts, Choice, CommitFacts, Facts, Run, Runs, Side, State, TestFacts, prove,
+};
 use crate::report::{self, CaseEnd, Ended};
 use crate::short_folder::ShortFolder;
 use crate::test_calls::{self, Calls, Runner, is_test_file};
@@ -145,6 +147,45 @@ pub(crate) fn plain(paths: Vec<String>) -> BTreeSet<String> {
         .collect()
 }
 
+/// The commit before the first fix, for a test that no commit before its fix holds with its text of the head.
+pub(crate) fn start_with_test_of_head(
+    root: &Path,
+    head: &str,
+    row: &Facts,
+    choice: &Choice,
+) -> Result<Option<String>, CheckError> {
+    let commit = match choice {
+        Choice::Replay {
+            commit,
+            replay_file,
+            ..
+        } if !has_same_text(root, &row.test, head, (commit, replay_file))? => {
+            regression::before_fix(row)
+        }
+        _ => regression::late_start(row, choice),
+    };
+    Ok(commit.map(str::to_owned))
+}
+
+/// Whether the test has the same text on the head as then, in the file that held it.
+pub(crate) fn has_same_text(
+    root: &Path,
+    test: &TestFacts,
+    head: &str,
+    then: (&str, &str),
+) -> Result<bool, CheckError> {
+    let source = |(commit, file): (&str, &str)| -> Result<String, CheckError> {
+        let name = git::name_of(file).unwrap_or_default();
+        Ok(String::from_utf8(git::blob_at(root, commit, &name)?).unwrap_or_default())
+    };
+    let now = source((head, &test.file))?;
+    let Ok(Calls::One(now)) = test_calls::named(&test.file, &now, &test.name) else {
+        return Ok(true);
+    };
+    let old = source(then)?;
+    Ok(test_calls::named(then.1, &old, &test.name) == Ok(Calls::One(now)))
+}
+
 fn words<'a>(names: &BTreeSet<&'a str>) -> impl Iterator<Item = &'a str> {
     names.iter().map(|name| test_calls::own_title(name))
 }
@@ -220,8 +261,15 @@ pub(crate) struct Ask {
     pub(crate) replay_file: String,
     pub(crate) head_file: String,
     /// The fix files, when no commit before the fix holds the test as it is now. The old code then gets the test file of
-    /// the head, and the test must also fail on the head with these files as they were.
-    pub(crate) unfixed: Option<BTreeSet<String>>,
+    /// the head, and the test must also fail on the head with these files as at the base.
+    pub(crate) unfixed: Option<Unfixed>,
+}
+
+/// The base, not the commit before the fix: a merge can bring a repair that the base already has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unfixed {
+    pub(crate) commit: String,
+    pub(crate) files: BTreeSet<String>,
 }
 
 /// `cause` says why a run gave no result.
@@ -253,7 +301,8 @@ impl Ask {
     }
 
     fn unfixed(&self) -> Option<Tree<'_>> {
-        Some(Tree::Unfixed(&self.commit, self.unfixed.as_ref()?))
+        let unfixed = self.unfixed.as_ref()?;
+        Some(Tree::Unfixed(&unfixed.commit, &unfixed.files))
     }
 
     pub(crate) fn needs_bun(&self) -> bool {

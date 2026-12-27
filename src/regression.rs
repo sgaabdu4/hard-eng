@@ -86,7 +86,7 @@ pub struct Runs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Replay,
-    /// The head with the fix files as they were before the first fix.
+    /// The head with the fix files as at the base.
     Unfixed,
     Head,
 }

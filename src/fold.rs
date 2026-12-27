@@ -411,7 +411,7 @@ impl Range {
                     "{name} is not placed: {absent} is not found from any folder above {file}, so the commits that the row needs are not known. Next step: write `file` and `fixes` of the row from the project folder, and commit."
                 ));
             };
-            let (before, replay) = match self.replayed(&facts)? {
+            let (before, replay) = match self.replayed(&project, &facts)? {
                 Some((before, replay)) => (before, Some(replay)),
                 None => match first_fix(&facts) {
                     Some(at) => {
@@ -433,24 +433,28 @@ impl Range {
     }
 
     /// The commit that the proof of the row runs on, as the number of commits before it.
-    fn replayed(&self, facts: &Facts) -> Result<Option<(usize, Replay)>, CheckError> {
+    fn replayed(
+        &self,
+        project: &Path,
+        facts: &Facts,
+    ) -> Result<Option<(usize, Replay)>, CheckError> {
         if !is_in_form(facts) {
             return Ok(None);
         }
         let choice = regression::choose(facts);
-        let (commit, replay_file, head_file) = if let Choice::Replay {
-            commit,
-            replay_file,
-            head_file,
-            ..
-        } = choice
-        {
-            (commit, replay_file, head_file)
-        } else if let Some(commit) = regression::late_start(facts, &choice) {
-            let file = &facts.test.file;
-            (commit.to_owned(), file.clone(), file.clone())
-        } else {
-            return Ok(None);
+        let late = regression_run::start_with_test_of_head(project, &self.head, facts, &choice)?;
+        let (commit, replay_file, head_file) = match (late, choice) {
+            (Some(commit), _) => (commit, facts.test.file.clone(), facts.test.file.clone()),
+            (
+                None,
+                Choice::Replay {
+                    commit,
+                    replay_file,
+                    head_file,
+                    ..
+                },
+            ) => (commit, replay_file, head_file),
+            _ => return Ok(None),
         };
         let tree = git::tree_of(&self.root, &commit)?;
         let replay = Replay {
@@ -491,7 +495,9 @@ impl Range {
                 commits,
                 ..row.facts.clone()
             };
-            let now = self.replayed(&facts)?.map(|(_, replay)| replay);
+            let now = self
+                .replayed(&row.project, &facts)?
+                .map(|(_, replay)| replay);
             if now != row.replay {
                 moved.push(row);
             }

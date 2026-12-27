@@ -10,7 +10,7 @@ use crate::own_rules;
 use crate::plan_text;
 use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
-use crate::regression_run::{self, Ask, History, plain};
+use crate::regression_run::{self, Ask, History, Unfixed, plain};
 use crate::service;
 use crate::test_calls::is_test_file;
 use crate::test_calls::{self, Calls};
@@ -585,13 +585,21 @@ impl Verifying<'_> {
                         name: title,
                         replay_file,
                         head_file,
-                        unfixed: from_head.then(|| facts.fixes.clone()),
+                        unfixed: from_head.then(|| Unfixed {
+                            commit: facts.base.id.clone(),
+                            files: facts.fixes.clone(),
+                        }),
                     };
                     judged.asks.push((name.clone(), ask));
                 }
                 Choice::Settled => {
                     let is_same = match self.base_row(id) {
-                        Some(old) => self.has_same_text(test, head, (self.base, &old.test.file))?,
+                        Some(old) => regression_run::has_same_text(
+                            self.root,
+                            &facts.test,
+                            head,
+                            (self.base, &old.test.file),
+                        )?,
                         None => false,
                     };
                     let line =
@@ -629,22 +637,17 @@ impl Verifying<'_> {
         facts: &Facts,
     ) -> Result<(Choice, bool), CheckError> {
         let choice = regression::choose(facts);
-        let commit = match &choice {
-            Choice::Replay {
-                commit,
-                replay_file,
-                ..
-            } if !self.has_same_text(test, head, (commit, replay_file))? => {
-                regression::before_fix(facts)
-            }
-            _ if self.other_test(facts)?.is_some() => None,
-            _ => regression::late_start(facts, &choice),
+        let has_run = matches!(choice, Choice::Replay { .. });
+        let commit = if has_run || self.other_test(facts)?.is_none() {
+            regression_run::start_with_test_of_head(self.root, head, facts, &choice)?
+        } else {
+            None
         };
         let Some(commit) = commit else {
             return Ok((choice, false));
         };
         let replay = Choice::Replay {
-            commit: commit.to_owned(),
+            commit,
             name: test.name.clone(),
             replay_file: test.file.clone(),
             head_file: test.file.clone(),
@@ -817,25 +820,6 @@ impl Verifying<'_> {
                 test.file
             )),
         }
-    }
-
-    /// `then` is a commit and the file of the test there. A head test that is not one plain call has a fault of its own.
-    fn has_same_text(
-        &self,
-        test: &NamedTest,
-        head: &str,
-        then: (&str, &str),
-    ) -> Result<bool, CheckError> {
-        let source = |(commit, file): (&str, &str)| -> Result<String, CheckError> {
-            let name = git::name_of(file).unwrap_or_default();
-            Ok(String::from_utf8(git::blob_at(self.root, commit, &name)?).unwrap_or_default())
-        };
-        let now = source((head, &test.file))?;
-        let Ok(Calls::One(now)) = test_calls::named(&test.file, &now, &test.name) else {
-            return Ok(true);
-        };
-        let old = source(then)?;
-        Ok(test_calls::named(then.1, &old, &test.name) == Ok(Calls::One(now)))
     }
 
     /// The number of rows that a run proved.

@@ -411,6 +411,29 @@ fn a_row_whose_test_came_after_its_fix_keeps_the_commit_that_its_proof_runs_on()
 }
 
 #[test]
+fn a_row_whose_test_text_changed_keeps_the_commit_that_its_proof_runs_on() -> Tested {
+    let lab = project("fold-changed-test")?;
+    let near = CHECK.replace("@t/sum", "./near");
+    let first = near.replace("toBe(", "not.toBe(");
+    assert_ne!(first, near);
+    let part = format!("{BROKEN}// A first part.\n");
+    lab.commit(
+        "near",
+        &[("packages/app/near.ts", "export { sum } from \"@t/sum\";\n")],
+    )?;
+    lab.commit("part", &[(FIX, &part)])?;
+    lab.commit("test", &[(CRITERIA, ROWS), (TEST, &first)])?;
+    lab.commit("fix", &[(FIX, FIXED)])?;
+    lab.commit("last text", &[(TEST, &near)])?;
+    verify(&lab)?.says(0, &["proved"]);
+    lab.fold("1")?
+        .says(0, &["folded 5 commits into 2", "total-is-kept"]);
+    lab.commit("more", &[("notes.txt", "1\n")])?;
+    verify(&lab)?.says(0, &["proved"]);
+    Ok(())
+}
+
+#[test]
 fn a_fix_that_a_later_commit_takes_back_stays_apart_from_it() -> Tested {
     let lab = project("fold-taken-back")?;
     lab.commit("rows", &[(CRITERIA, ROWS), (TEST, CHECK)])?;
