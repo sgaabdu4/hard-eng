@@ -428,6 +428,11 @@ pub(super) fn judge(
             .or_else(|| Some(String::new())),
         None => None,
     };
+    if asked.creates
+        && let Some(why) = base.as_deref().and_then(|base| takes_more(&root, base))
+    {
+        return Some(why);
+    }
     let not_default = crate::request::not_default(&root, base.as_deref());
     for source in &asked.bodies {
         let body = match body(source, around) {
@@ -445,6 +450,27 @@ pub(super) fn judge(
         }
     }
     None
+}
+
+/// Why a request into the default branch would bring work that waits on `develop` along.
+fn takes_more(root: &Path, base: &str) -> Option<String> {
+    const WORK: &str = "develop";
+    let default = git::origin_default(root).ok()??;
+    let branch = git::branch(root).ok()??;
+    if base != default || base == WORK || branch == WORK || branch.starts_with("release") {
+        return None;
+    }
+    let of = |name: &str| git::resolve(root, name).ok();
+    let head = of("HEAD")?;
+    let waiting = of(&format!("refs/remotes/origin/{WORK}"))?;
+    let released = of(&format!("refs/remotes/origin/{default}"))?;
+    let shared = git::merge_base(root, &head, &waiting).ok()?;
+    let is_released = git::merge_base(root, &shared, &released).is_ok_and(|old| old == shared);
+    (!is_released).then(|| {
+        format!(
+            "This branch starts from `{WORK}`, and the request goes into `{default}`, so it brings each change along that still waits on `{WORK}`. Next step: name the base `{WORK}`. For a fix that `{default}` needs at once, start a branch from `{default}`."
+        )
+    })
 }
 
 /// The base that `gh` takes for the branch when the command names none.
