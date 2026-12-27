@@ -767,6 +767,56 @@ fn a_text_that_only_the_commit_or_the_index_holds_is_told() -> Result<(), Box<dy
 }
 
 #[test]
+fn a_repair_that_brings_no_test_is_told_and_stops_nothing() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-untested-repair")?;
+    repo.append("packages/shared/src/money.ts", "\n// Same.\n")?;
+    git(
+        &repo.root,
+        &["commit", "-qam", "fix(money): add the last cent"],
+    )?;
+    let is_told = |wanted: bool| -> Result<(), Box<dyn Error>> {
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert!(out.status.success(), "{said}");
+        let told = "no test for a repair: \"fix(money): add the last cent\", 0 more";
+        assert_eq!(said.contains(told), wanted, "{said}");
+        Ok(())
+    };
+    is_told(true)?;
+    repo.append("packages/shared/src/money.test.ts", "\n// Same.\n")?;
+    is_told(false)
+}
+
+#[test]
+fn a_repair_without_a_test_is_told_in_a_project_without_javascript() -> Result<(), Box<dyn Error>> {
+    let top = scratch("verify-untested-repair-other")?;
+    let root = top.join("ws");
+    let source = "public let cents = 100\n";
+    put(&root, "Package.swift", "// swift-tools-version:6.0\n")?;
+    put(&root, "Sources/Money/Money.swift", source)?;
+    let commit = |words: &str| -> Result<String, Box<dyn Error>> {
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-qm", words])?;
+        git(&root, &["rev-parse", "HEAD"])
+    };
+    git(&root, &["init", "-q"])?;
+    let base = commit("base")?;
+    let name = "Sources/Money/Money.swift";
+    put(&root, name, &source.replace("100", "101"))?;
+    commit("fix(money): \u{1b}[2J add the last cent")?;
+    let repo = Repo {
+        records: top.join("records"),
+        xdg: top.join("xdg"),
+        root,
+        base,
+    };
+    let said = said_by(&repo, "verify", 0)?;
+    let told = "no test for a repair: \"fix(money):  [2J add the last cent\", 0 more";
+    assert!(said.contains(told), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_change_with_no_file_passes_and_runs_nothing() -> Result<(), Box<dyn Error>> {
     let repo = repo("verify-nothing", false)?;
     let out = repo.run("verify")?;
