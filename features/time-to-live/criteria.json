@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Nobody can make the way of a change to live slow without a person who agrees. A new check of six hours is refused with its hours and the name of the slowest job.",
-  "scope": "The rule `way-too-long` adds up the `timeout-minutes` of the jobs in GitHub's workflows that a request and then a push wait for, also in called workflows and in runs that a script asks for although a person starts them. What was there before is counted and stops nothing. `way_minutes` in hard-eng.json sets another limit, and only a person merges a change of it. Not judged: the pipeline of GitLab, the time that a run waits for a machine, and the real time of past runs.",
+  "scope": "The rule `way-too-long` adds up the `timeout-minutes` of the jobs in GitHub's workflows that a request and then a push wait for, also in called workflows and in runs that a script asks for although a person starts them. What was there before is counted and stops nothing. `way_minutes` in hard-eng.json sets another limit, and only a person merges a change of it. Not judged: the pipeline of GitLab, and the time that a run waits for a machine. `decide` also reads how long the checks of a request really ran.",
   "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
   "criteria": [
     {
@@ -65,6 +65,24 @@
         "kind": "test",
         "file": "tests/decide.rs",
         "test": "more_time_for_the_way_to_live_is_left_to_a_person"
+      }
+    },
+    {
+      "id": "real-time",
+      "text": "A request whose checks really ran far over 20 minutes and far longer than usual is refused with both numbers, and one on a busy day is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "checks_that_ran_longer_than_the_goal_and_than_usual_are_refused"
+      }
+    },
+    {
+      "id": "real-time-given",
+      "text": "A project that a person gave more time is measured against that time.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_project_that_was_given_more_time_is_measured_against_it"
       }
     }
   ]
