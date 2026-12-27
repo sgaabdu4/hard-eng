@@ -35,7 +35,7 @@ const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 /// The jobs of a project with iPhone or Mac code.
 const APPLE_TEXT: &str = include_str!("../../text/apple.yml");
 const APPLE_ENV: &str = "
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha || needs.stage.outputs.base || github.event.before }}
       HARD_ENG_APPLE: ${{ needs.apple.result }}";
 const PACKAGES: &str =
     r#""$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts"#;
@@ -641,7 +641,7 @@ fn hosted_text(
     scripts: &str,
     has_screens: bool,
 ) -> String {
-    let apple = on_mac.map(|steps| APPLE_TEXT.replace("@MAC_PACKAGES@", steps));
+    let apple = on_mac.map(|steps| APPLE_TEXT.replace("      # @MAC_PACKAGES@\n", steps));
     // A workflow with a name that nothing uses is refused by the job `workflows`.
     let (needs, shared, env) = match &apple {
         Some(_) => ("[stage, apple]", "", APPLE_ENV),
