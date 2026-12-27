@@ -634,9 +634,11 @@ impl Verifying<'_> {
                 commit,
                 replay_file,
                 ..
-            } if !self.has_same_text(test, head, (commit, replay_file))? => Some(commit.as_str()),
+            } if !self.has_same_text(test, head, (commit, replay_file))? => {
+                regression::before_fix(facts)
+            }
             _ if self.other_test(facts)?.is_some() => None,
-            _ => regression::before_fix(facts, &choice),
+            _ => regression::late_start(facts, &choice),
         };
         let Some(commit) = commit else {
             return Ok((choice, false));

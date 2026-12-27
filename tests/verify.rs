@@ -702,14 +702,11 @@ fn a_plan_file_starts_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Er
     }
     let place = "packages/app-two/src/place.ts";
     let held = [
-        (
-            place,
-            "export const PLANS = \"../../../features\";\n".to_owned(),
-        ),
+        (place, "export const PLANS = \"../../..\";\n".to_owned()),
         (
             far,
             reading(
-                "expect(readdirSync(join(import.meta.dir, require(\"./place\").PLANS)).length).toBe(1);",
+                "expect(readdirSync(join(import.meta.dir, require(\"./place\").PLANS)).length).toBeGreaterThan(0);",
             ),
         ),
     ];
