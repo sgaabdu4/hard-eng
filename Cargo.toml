@@ -1,6 +1,6 @@
 [package]
 name = "hard-eng"
-version = "0.1.16"
+version = "0.1.17"
 edition = "2024"
 rust-version = "1.100"
 publish = false
