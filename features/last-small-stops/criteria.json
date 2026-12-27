@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "outcome": "The last small stops of the old version are back, each with a test.",
+  "scope": "Seven stops, and repairs of false stops of 0.1.12.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "style-names", "text": "A property or a unit that no browser knows is named.",
+      "proof": { "kind": "test", "file": "src/small_faults.rs", "test": "a_style_name_that_no_browser_knows_is_named" } },
+    { "id": "scripts-stop-others", "text": "A script that stops programs by name or port is named.",
+      "proof": { "kind": "test", "file": "src/small_faults.rs", "test": "a_script_that_stops_programs_by_name_or_port_is_named" } },
+    { "id": "dart-package", "text": "A new Dart package without strict types or rules is refused.",
+      "proof": { "kind": "test", "file": "tests/dart_jobs.rs", "test": "a_new_package_without_strict_types_or_rules_is_refused" } },
+    { "id": "python-lock", "text": "A Python lock that was not written from its manifest is named.",
+      "proof": { "kind": "test", "file": "src/small_faults/python_lock.rs", "test": "a_lock_that_was_not_written_from_its_manifest_is_named" } },
+    { "id": "way-back", "text": "A request says how to go back and what nobody checked.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_body_says_how_to_go_back_and_what_nobody_checked" } },
+    { "id": "waiting-work", "text": "A request that brings waiting work into the default branch is refused.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_request_that_brings_waiting_work_into_the_default_branch_is_refused" } },
+    { "id": "two-sessions", "text": "A session start names another session in the folder.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_session_start_names_another_session_that_still_runs_in_the_folder" } }
+  ]
+}
