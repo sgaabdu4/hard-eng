@@ -756,6 +756,7 @@ fn a_message_that_no_person_typed_answers_nothing() -> Tested {
         "[SYSTEM NOTIFICATION - NOT USER INPUT]",
         "<system-note>The state of the thread.</system-note>",
         "<coordinator-relay>",
+        "<relay from=\"thread\" session=\"s2\">",
         "[Request interrupted by user]",
         "[T3 Code: this message came through T3 Code's tools, not from the user]",
         "Delegated task node:delegated-task:7",
