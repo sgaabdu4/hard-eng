@@ -1274,7 +1274,7 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job, is_stored: bool) -> Result<Rec
     Ok(record)
 }
 
-fn remove(path: &Path) -> Result<(), CheckError> {
+pub(crate) fn remove(path: &Path) -> Result<(), CheckError> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
         _ => Ok(()),

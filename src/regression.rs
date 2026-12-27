@@ -86,6 +86,8 @@ pub struct Runs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Replay,
+    /// The head with the fix files as they were before the first fix.
+    Unfixed,
     Head,
 }
 
@@ -114,8 +116,11 @@ pub fn choose(row: &Facts) -> Choice {
     }
 }
 
-/// The commit before the first change of a fix path.
-pub(crate) fn before_fix(row: &Facts) -> Option<&str> {
+/// The commit before the first change of a fix path, for a test that no commit holds before its fix.
+pub(crate) fn before_fix<'a>(row: &'a Facts, choice: &Choice) -> Option<&'a str> {
+    if *choice != Choice::Faulty(vec![Fault::NoFixAfterStart]) {
+        return None;
+    }
     steps(row)
         .find(|step| !step.commit.changes.is_disjoint(&row.fixes))
         .map(|step| step.parent)

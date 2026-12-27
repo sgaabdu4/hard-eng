@@ -30,15 +30,30 @@ pub(crate) fn is_code(file: &str) -> bool {
     tsc::is_source(file) || ending.is_none_or(|ending| ENDINGS.contains(&ending))
 }
 
-/// Whether the file is a text for people or a plan (`features/<name>/criteria.json`). Only a file that names it or walks its folder takes it.
-pub(crate) fn is_document(root: &Path, path: &str) -> bool {
-    is_text_for_people(path) || is_plan(root, path)
+/// The name of a plan, `features/<name>/criteria.json`.
+fn plan_name(path: &str) -> Option<&str> {
+    let name = path
+        .strip_prefix("features/")?
+        .strip_suffix("/criteria.json")?;
+    (!name.contains('/')).then_some(name)
 }
 
-fn is_plan(root: &Path, path: &str) -> bool {
-    let inside = path.strip_prefix("features/");
-    let name = inside.and_then(|inside| inside.strip_suffix("/criteria.json"));
-    name.is_some_and(|name| !name.contains('/'))
+/// Whether a text can lead to a plan by its folder or its name without an ending.
+fn leads_to_plan(text: &str, name: &str) -> bool {
+    graph::quoted(text).any(|(_, named)| {
+        let mut parts = named
+            .split(['/', ' '])
+            .skip_while(|part| *part != "features");
+        let is_there = parts.next().is_some();
+        let next = parts.next().unwrap_or_default();
+        named.contains("criteria")
+            || is_there
+                && (next.is_empty() || next == name || next.contains(['*', '$', '{', '[', '?']))
+    })
+}
+
+pub(crate) fn is_plan(root: &Path, path: &str) -> bool {
+    plan_name(path).is_some()
         && git::read_project_file(root, path)
             .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok())
             .is_some_and(|plan| plan["criteria"].is_array() && !plan["schema_version"].is_null())
@@ -47,7 +62,8 @@ fn is_plan(root: &Path, path: &str) -> bool {
 /// Whether the text names the file, or lists or puts together names in a folder that holds it.
 pub(crate) fn reads(file: &str, text: &str, target: &str) -> bool {
     let name = target.rsplit('/').next().unwrap_or(target);
-    if contains(text, name) || text.contains("ls-files") {
+    let leads = |plan| leads_to_plan(text, plan);
+    if contains(text, name) || text.contains("ls-files") || plan_name(target).is_some_and(leads) {
         return true;
     }
     let (stem, ending) = name.rsplit_once('.').unwrap_or((name, ""));
@@ -142,8 +158,8 @@ pub(crate) fn as_read(
                 }
             })
     };
-    let is_loose = |path: &&String| is_document(root, path) && is_free(path);
-    let (documents, mut kept): (Vec<&String>, Vec<&String>) = changed.iter().partition(is_loose);
+    let is_document = |path: &&String| is_text_for_people(path) && is_free(path);
+    let (documents, mut kept): (Vec<&String>, Vec<&String>) = changed.iter().partition(is_document);
     if packages.iter().all(|dirs| dirs.is_empty()) || listed.iter().any(|file| is_of_a_site(file)) {
         return changed.to_vec();
     }

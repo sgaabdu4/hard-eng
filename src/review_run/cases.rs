@@ -128,7 +128,7 @@ pub(super) fn run(
                     name: title.clone(),
                     replay_file: file.clone(),
                     head_file: file.clone(),
-                    from_head: false,
+                    unfixed: None,
                 },
             )),
             None => faults.push((case.point, format!(
