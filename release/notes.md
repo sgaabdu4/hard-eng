@@ -1,16 +1,14 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.14
+## New in 0.1.15
 
-- **New Dart packages:** one without strict types or a set of rules is named with the lines to add.
-- **Pages of Next.js:** eight mistakes that the browser or the server cannot run are named, such as a second `Head` or a client component that waits.
-- **Browser tests:** settings that let a test use any server that already runs on a written port are named, because it can be the server of other work.
-- **Colours:** a theme colour that has another value in the style sheet than in `DESIGN.md` is named.
-- **Proof of a repair:** a test that starts Chrome can now prove a repair. Before, the name of its temporary folder was too long.
-- **Plans:** the text for agents says, as the rule does, that new test lines need no plan.
-- **Style sheets:** one line that the grammar does not know no longer hides the rest of the sheet.
+- **Flutter on a Mac:** `pin` works for an app with Swift packages. Before, it refused the links that Flutter makes to these packages.
+- **Tests of Dart code:** a `const` constructor is no longer named as code that no test reaches. Its count changed with the tests that ran beside it.
+- **GitLab:** the jobs of a project that lists pages to open have `python3`.
+- **Clean code in scripts:** 20 more kinds of needless or unclear code are named, such as `!!!done`, `parseInt` without its base, and `isNaN` instead of `Number.isNaN`.
+- **Repairs without a test:** `verify` says so in one line. It stops nothing.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.14/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.15/text/pages/update.md).
 
 ## What it does
 
@@ -49,7 +47,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.14-linux-x64.gz` and `hard-eng-0.1.14-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.15-linux-x64.gz` and `hard-eng-0.1.15-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
