@@ -6,23 +6,18 @@ permissions:
   contents: read
 jobs:
   trial:
-    strategy: { fail-fast: false, matrix: { image: [macos-15] } }
+    strategy: { fail-fast: false, matrix: { image: [macos-26, macos-15] } }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build
-        run: cargo build --locked --bin hard-eng 2>&1 | tail -3
-      - name: With the block
+      - name: Try the rules
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          unset CI
-          mkdir out; cp "$(find "$PWD/target" -name hard-eng -type f -perm +111 | head -1)" out/hard-eng; p=$PWD/out/hard-eng
-          "$p" tools install | tail -1; "$p" tools install chrome-headless-shell | tail -1
-          release/try.sh "$p" tests/fixtures/ts-workspace; shasum -a 256 out/hard-eng
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mac-trial
-          path: out/
-          retention-days: 5
+          mkdir -p "$RUNNER_TEMP/b"; cd "$RUNNER_TEMP/b"; bash "$GITHUB_WORKSPACE/trial/box.sh" 2>&1
+          gh release download hard-eng-0.1.9 -R "$GITHUB_REPOSITORY" -p '*darwin-arm64.gz'; gunzip hard-eng-*.gz; mv hard-eng-0.1.9-darwin-arm64 he; chmod +x he
+          ./he tools install | tail -1; ./he tools install chrome-headless-shell | tail -1
+          bash "$GITHUB_WORKSPACE/trial/mac.sh"
