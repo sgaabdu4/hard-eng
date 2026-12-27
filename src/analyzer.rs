@@ -22,7 +22,7 @@ mod packages;
 mod translations;
 pub(crate) use excluded::Excluded;
 pub(crate) use formatter::lost_settings;
-pub(crate) use lints::{loose_packages, lost_lints};
+pub(crate) use lints::lost_lints;
 pub(crate) use locked::{outside_packages, unlike_lock};
 pub(crate) use packages::included;
 use packages::{Packages, Scope};

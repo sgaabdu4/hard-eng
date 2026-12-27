@@ -333,7 +333,7 @@ fn a_diff_and_a_file_are_shown_with_their_own_words() -> Tested {
     let brief = said(&out);
     assert!(brief.contains("+echo `hard-eng check --base a`"), "{brief}");
     assert!(
-        brief.contains("run `.he/hard-eng review --base main --reply"),
+        brief.contains("runs `.he/hard-eng review --base main --reply"),
         "{brief}"
     );
     assert!(

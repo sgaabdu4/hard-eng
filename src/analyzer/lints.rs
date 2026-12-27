@@ -5,7 +5,6 @@ use super::packages::list;
 use crate::git::{self, Change};
 use crate::graph;
 use crate::graph::folder_of;
-use crate::recordings::Finding;
 use crate::unjudged;
 use crate::work::{CheckError, has_dot_folder, has_modules_folder};
 use std::cell::RefCell;
@@ -15,7 +14,6 @@ use yaml_serde::Value;
 
 const STRICT: [&str; 3] = ["strict-casts", "strict-inference", "strict-raw-types"];
 const RULES: &str = "the rules under linter";
-const LOOSE: &str = "loose-dart-package";
 
 /// The settings files of the base or of the change.
 struct Side<'a> {
@@ -144,66 +142,4 @@ pub(crate) fn lost_lints(
         .iter()
         .filter_map(|(lost, files)| unjudged::lost_lints(lost, files));
     Ok(lines.collect())
-}
-
-/// The Dart packages that the change adds and that no settings hold to a strict type or to a set of rules.
-pub(crate) fn loose_packages(
-    root: &Path,
-    base: &str,
-    changes: &[Change],
-) -> Result<Vec<Finding>, CheckError> {
-    let mut found = Vec::new();
-    let is_one = |change: &&Change| crate::work::base_name(&change.path) == "pubspec.yaml";
-    // A run over a whole commit has no new package, and a moved one is as old as it was.
-    if base == git::EMPTY_TREE || changes.iter().filter(is_one).any(|change| change.deleted) {
-        return Ok(found);
-    }
-    let changed: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
-    for path in changes.iter().filter(is_one).map(|change| &change.path) {
-        let dir = folder_of(path);
-        let is_own = crate::rules::production(path)
-            && !has_dot_folder("", path)
-            && !has_modules_folder(path)
-            && !crate::foreign::is_foreign(root, path);
-        if !is_own
-            || git::file_at(root, base, path)?.is_some()
-            || !git::tree_paths(root, dir)?
-                .iter()
-                .any(|file| file.ends_with(".dart"))
-        {
-            continue;
-        }
-        let side = Side {
-            root,
-            base: None,
-            changed: &changed,
-            known: RefCell::default(),
-        };
-        let asked = side.asked(dir)?;
-        let has_rules = asked
-            .iter()
-            .any(|one| one == RULES || one.starts_with("package:"));
-        let mut lacks = Vec::new();
-        if !asked.contains(STRICT[0]) {
-            lacks.push(format!("`{}: true` below `analyzer: language:`", STRICT[0]));
-        }
-        if !has_rules {
-            lacks.push(
-                "an `include:` of a set of rules, such as `package:lints/recommended.yaml`"
-                    .to_owned(),
-            );
-        }
-        if !lacks.is_empty() {
-            found.push(Finding {
-                file: path.clone(),
-                line: 1,
-                rule: LOOSE,
-                message: format!(
-                    "this new package lets a value of an unknown type pass as any other. Put into its {OPTIONS}: {}",
-                    lacks.join(", and ")
-                ),
-            });
-        }
-    }
-    Ok(found)
 }

@@ -935,45 +935,6 @@ fn lints_that_a_change_takes_away_are_named() -> Fine {
 }
 
 #[test]
-fn a_new_package_without_strict_types_or_rules_is_refused() -> Fine {
-    let pubspec = "name: tool_box\nenvironment:\n  sdk: ^3.5.0\n";
-    let code = ("tools/box/lib/a.dart", "int a() => 0;\n");
-    let strict = "analyzer:\n  language:\n    strict-casts: true\n";
-    let include = "include: package:lints/recommended.yaml\n";
-    let own = "tools/box/analysis_options.yaml";
-    let rows = [
-        (
-            "none",
-            vec![],
-            "`strict-casts: true` below `analyzer: language:`, and an `include:`",
-        ),
-        (
-            "rules",
-            vec![(own, include.to_owned())],
-            "`strict-casts: true` below",
-        ),
-        (
-            "strict",
-            vec![(own, strict.to_owned())],
-            "analysis_options.yaml: an `include:`",
-        ),
-        ("both", vec![(own, format!("{include}{strict}"))], ""),
-    ];
-    for (name, settings, wanted) in rows {
-        let mut edits = vec![("tools/box/pubspec.yaml", pubspec), code];
-        edits.extend(settings.iter().map(|(file, text)| (*file, text.as_str())));
-        let project = Project::new(&format!("dart-jobs-loose-{name}"), APP, &edits)?;
-        let said = project.run("check", i32::from(!wanted.is_empty()))?;
-        let line = said
-            .lines()
-            .find(|line| line.contains("loose-dart-package"));
-        assert_eq!(line.is_some(), !wanted.is_empty(), "{name}: {said}");
-        assert!(line.unwrap_or_default().contains(wanted), "{name}: {said}");
-    }
-    Ok(())
-}
-
-#[test]
 fn an_added_rule_that_the_analyzer_ignores_is_refused() -> Fine {
     let old = "analyzer:\n  errors:\n    dead_code: ignore\n";
     let base = [APP, &[("analysis_options.yaml", old)]].concat();
