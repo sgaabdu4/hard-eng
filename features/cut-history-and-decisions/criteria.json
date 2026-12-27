@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "Removed files are told where a decision or a cut history hid them, and turn ends are faster.",
+  "scope": "Pages of decisions, clones with a cut history, one line after a long answer, fewer starts of Git, and one lint rule that goes out.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "decision-places", "text": "A decision whose last file is removed is named, and a replaced decision is not.",
+      "proof": { "kind": "test", "file": "tests/docs/mod.rs", "test": "a_decision_whose_last_file_is_removed_blocks_and_a_replaced_one_does_not" } },
+    { "id": "decision-forms", "text": "A decision is read in its one form, and each usual word for its status counts.",
+      "proof": { "kind": "test", "file": "tests/docs/mod.rs", "test": "a_decision_is_read_in_its_one_form_and_with_each_usual_status" } },
+    { "id": "cut-history", "text": "No list of old findings is made in a clone with a cut history.",
+      "proof": { "kind": "test", "file": "tests/whole.rs", "test": "a_clone_with_a_cut_history_is_refused" } },
+    { "id": "long-answer", "text": "After a very long last message the agent hears one line, one time.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_very_long_last_message_is_told_once_with_the_next_message_of_the_person" } }
+  ]
+}
