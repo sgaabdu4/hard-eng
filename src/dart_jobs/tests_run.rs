@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 const LOST: &str = "this package had test files at the base and has none now";
@@ -138,16 +138,38 @@ fn said(log: &Path) -> String {
     lines.take(HEAD).collect::<Vec<_>>().join(" ")
 }
 
+/// Tells the second start how the first one ended. When it broke off, also by a panic, the second one starts nothing.
+#[derive(Default)]
+struct First(OnceLock<bool>);
+
+struct Ending<'a> {
+    first: &'a First,
+    is_right: bool,
+}
+
+impl Drop for Ending<'_> {
+    fn drop(&mut self) {
+        self.first.0.get_or_init(|| self.is_right);
+    }
+}
+
 /// Flutter makes the folder with the assets of the tests anew, and all starts of a package share it. A second start
 /// finds it ready once the first one has kept its first compiled file, and then leaves it alone.
-fn wait_for_the_first_build(package: &Path, since: SystemTime, is_over: &AtomicBool) {
+/// The answer is whether the second one can start.
+fn wait_for_the_first_build(package: &Path, since: SystemTime, first: &First) -> bool {
     let kept = package.join("build/test_cache/build");
     let is_ready = || {
         let files = fs::read_dir(&kept).into_iter().flatten().flatten();
         let mut times = files.filter_map(|file| file.metadata().ok()?.modified().ok());
         times.any(|time| time >= since)
     };
-    while !is_over.load(Ordering::Acquire) && !is_ready() {
+    loop {
+        if let Some(&is_right) = first.0.get() {
+            return is_right;
+        }
+        if is_ready() {
+            return true;
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -457,15 +479,25 @@ impl Ran<'_> {
             if let Some(beside) = beside {
                 let out_beside = place(tries);
                 tries += 1;
-                let is_over = AtomicBool::new(false);
+                let state = First::default();
+                let stops = booking::Shared::stops();
                 let since = SystemTime::now();
                 let (first, second) = std::thread::scope(|scope| {
                     let second = scope.spawn(|| {
-                        wait_for_the_first_build(&package, since, &is_over);
+                        let _shared = booking::Shared::since(stops);
+                        if !wait_for_the_first_build(&package, since, &state) {
+                            return Err(CheckError("the start before this one broke off".into()));
+                        }
                         self.started(unit, (runner, &package, &out_beside), beside)
                     });
+                    let mut ending = Ending {
+                        first: &state,
+                        is_right: false,
+                    };
+                    let _shared = booking::Shared::since(stops);
                     let first = self.started(unit, (runner, &package, &out), next);
-                    is_over.store(true, Ordering::Release);
+                    ending.is_right = first.is_ok();
+                    drop(ending);
                     (first, second.join())
                 });
                 ends.push(first?);
