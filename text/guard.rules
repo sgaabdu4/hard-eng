@@ -1,0 +1,31 @@
+# hard-eng install writes this file. Codex reads it also where the person has not trusted the hooks.
+prefix_rule(
+    pattern = [["gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"], "pr", "merge"],
+    decision = "forbidden",
+    justification = "This can merge directly. Run `hard-eng merge`, which merges only what the checks judged. The person runs other forms of this command, such as --disable-auto.",
+)
+prefix_rule(
+    pattern = [["env", "command", "xargs", "exec"], "gh", "pr", "merge"],
+    decision = "forbidden",
+    justification = "This can merge directly. Run `hard-eng merge`, which merges only what the checks judged. The person runs other forms of this command, such as --disable-auto.",
+)
+prefix_rule(
+    pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "push", "--no-verify"],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix what the hook names.",
+)
+prefix_rule(
+    pattern = [["env", "command", "xargs", "exec"], "git", "push", "--no-verify"],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix what the hook names.",
+)
+prefix_rule(
+    pattern = [["git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/usr/bin/git"], "commit", ["--no-verify", "-n"]],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix what the hook names.",
+)
+prefix_rule(
+    pattern = [["env", "command", "xargs", "exec"], "git", "commit", ["--no-verify", "-n"]],
+    decision = "forbidden",
+    justification = "This skips a Git hook. Run the command without it and fix what the hook names.",
+)

@@ -41,6 +41,7 @@ mod clean_store;
 pub mod cli;
 mod closes;
 mod code;
+mod codex;
 mod conflict_markers;
 pub mod covered;
 pub mod criteria;

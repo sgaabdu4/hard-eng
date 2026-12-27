@@ -31,14 +31,20 @@ const CLAUDE_POINTERS: [(&str, &[&str]); 3] = [
 ];
 
 /// The files that install writes, from the project folder.
-pub(crate) const FILES: [&str; 5] = [
+pub(crate) const FILES: [&str; 6] = [
     "AGENTS.md",
     "AGENTS.override.md",
     hooks::CLAUDE,
     hooks::CODEX,
     hooks::ANTIGRAVITY,
+    CODEX_RULES,
 ];
 
+/// Codex runs no hook before the person trusts it. These rules hold without that.
+pub(crate) const CODEX_RULES: &str = ".codex/rules/hard-eng-guard.rules";
+const CODEX_RULES_TEXT: &str = include_str!("../text/guard.rules");
+
+pub(crate) const CODEX_HOOKS: &str = hooks::CODEX;
 pub(crate) const HOOK_FILES: [&str; 3] = [hooks::CLAUDE, hooks::CODEX, hooks::ANTIGRAVITY];
 
 /// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.
@@ -56,6 +62,17 @@ fn made(
     Ok(Some(match name {
         "AGENTS.md" => place(name, &marked_block(), text)?,
         "AGENTS.override.md" if text.is_none() => return Ok(None),
+        CODEX_RULES => {
+            let mark = CODEX_RULES_TEXT.lines().next();
+            let own = text.filter(|text| !text.trim().is_empty());
+            if own.is_some_and(|text| text.lines().next() != mark) {
+                return Err(InstallError::new(
+                    format!("{CODEX_RULES} is not the file that install writes."),
+                    "rename it, so that its rules stay in another file of that folder".into(),
+                ));
+            }
+            CODEX_RULES_TEXT.to_owned()
+        }
         "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
         _ => hooks::place(name, text, from_top)?,
     }))

@@ -35,7 +35,9 @@ fn project_of(path: &str) -> &str {
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     let is_hook =
         path.ends_with("pre-push") || install::HOOK_FILES.iter().any(|file| path.ends_with(file));
-    if is_hook {
+    if let Some(project) = path.strip_suffix(install::CODEX_RULES) {
+        project.trim_end_matches('/')
+    } else if is_hook {
         folder.rsplit_once('/').map_or("", |(above, _)| above)
     } else {
         folder
@@ -58,6 +60,15 @@ fn lost_in(path: &str, old: &str, new: &str) -> Option<String> {
         let is_off = |value: &Value| value[HOOKS_OFF] == true;
         let is_new = is_off(&new) && !is_off(&old) && !before.is_empty();
         return is_new.then(|| format!("each hook, by {HOOKS_OFF}"));
+    }
+    if path.ends_with(install::CODEX_RULES) {
+        let is_own =
+            |text: &str| install::text_of(install::CODEX_RULES, Some(text), None).is_some();
+        let is_gone = !old.trim().is_empty() && is_own(old) && {
+            let rules = |text: &str| text.matches("prefix_rule(").count();
+            !is_own(new) || rules(new) < rules(old)
+        };
+        return is_gone.then(|| "rules of Hard Eng for Codex".to_owned());
     }
     let is_lost = |mark: &str| old.contains(mark) && !new.contains(mark);
     match name {
@@ -83,6 +94,7 @@ pub(crate) fn lines(loaded: &Loaded) -> Vec<String> {
             || ["pre-push", "lefthook.yml", "AGENTS.md"].contains(&name)
             || install::HOOK_FILES
                 .iter()
+                .chain(&[install::CODEX_RULES])
                 .any(|file| change.path.ends_with(file))
     };
     let mut lines = Vec::new();

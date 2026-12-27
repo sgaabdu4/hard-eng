@@ -74,6 +74,13 @@ pub fn command(check: Check) -> ExitCode {
     }
 }
 
+/// Whether the hooks told of the start of this session.
+pub(crate) fn has_begun(session: &str) -> bool {
+    [Slot::start(session), Slot::turned(session)]
+        .iter()
+        .any(|slot| slot.read().is_some())
+}
+
 /// What a session start runs beside the session. Nobody reads its answer.
 pub(crate) fn fill() -> ExitCode {
     match crate::analyzer::fill(Path::new(".")) {
@@ -769,6 +776,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         });
     }
     let tree = git::TreeHasher::new(&root).hash().ok();
+    Slot::turned(&event.session).keep("");
     let start = Slot::start(&event.session);
     let began = start.read().unwrap_or_default();
     let (began_tree, began_commit) = match began.split_once(' ') {

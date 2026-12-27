@@ -2987,6 +2987,7 @@ fn files_that_install_wrote_are_named_and_not_shown_until_one_byte_differs() -> 
         ".claude/settings.json",
         ".codex/hooks.json",
         ".agents/hooks.json",
+        ".codex/rules/hard-eng-guard.rules",
     ] {
         let named = format!("\n  {name} (written by the install step of Hard Eng");
         assert!(brief.out.contains(&named), "{name}: {brief:?}");
