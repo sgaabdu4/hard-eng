@@ -40,8 +40,9 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
     let (all, texts) = ways(&paths, &now);
     let wished = now(project::FILE).and_then(|text| project::way_minutes(&text));
     let limit = |way: &Way| match wished {
+        // Nobody edits this file by hand.
+        wished if way.file == jobs::WORKFLOW => wished.unwrap_or(0).max(way::OWN_WAY),
         Some(minutes) => minutes,
-        None if way.file == jobs::WORKFLOW => way::OWN_WAY,
         None => way::LIMIT,
     };
     let long: Vec<Way> = all

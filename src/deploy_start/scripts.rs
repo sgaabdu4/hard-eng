@@ -8,7 +8,7 @@ use yaml_serde::Value as Yaml;
 const ENDINGS: [&str; 9] = [
     ".mjs", ".cjs", ".js", ".mts", ".ts", ".py", ".sh", ".rb", ".dart",
 ];
-const MOST: usize = 40;
+const MOST: usize = 400;
 
 /// Each command of a job, behind the folder that it runs in.
 pub(super) fn of_job(job: &Yaml) -> Vec<String> {
@@ -53,22 +53,33 @@ fn is_script(word: &str) -> bool {
 pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
     let (folder, run) = command.split_once('\n').unwrap_or(("", command));
     let mut all = run.to_owned();
+    let mut named: BTreeSet<(String, String)> = BTreeSet::new();
     for at in BTreeSet::from(["", folder]) {
         let Some(place) = joined(at, "package.json") else {
             continue;
         };
-        let named = read(&place).and_then(|text| {
-            let text: serde_json::Value = serde_json::from_str(&text).ok()?;
-            text.get("scripts")?.as_object().cloned()
-        });
-        for (name, script) in named.into_iter().flatten() {
-            if words(run).any(|word| word == name)
-                && let Some(script) = script.as_str()
-            {
-                all.push('\n');
-                all.push_str(script);
+        let text = read(&place).and_then(|text| serde_json::from_str(&text).ok());
+        let text: serde_json::Value = text.unwrap_or_default();
+        for (name, script) in text["scripts"].as_object().into_iter().flatten() {
+            if let Some(script) = script.as_str() {
+                named.insert((name.clone(), script.to_owned()));
             }
         }
+    }
+    // A named script can start the next one by its name.
+    loop {
+        let spoken: BTreeSet<String> = words(&all).map(str::to_owned).collect();
+        let (now, later): (BTreeSet<_>, _) = named
+            .into_iter()
+            .partition(|(name, _)| spoken.contains(name));
+        if now.is_empty() {
+            break;
+        }
+        for (_, script) in now {
+            all.push('\n');
+            all.push_str(&script);
+        }
+        named = later;
     }
     let mut seen = BTreeSet::new();
     let mut waiting: Vec<String> = Vec::new();
@@ -81,8 +92,18 @@ pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
         }
         let Some(text) = read(&path) else { continue };
         let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
-        let loaded = words(&text).filter(|word| word.starts_with('.') && is_script(word));
-        waiting.extend(loaded.filter_map(|word| joined(folder, word)));
+        for word in words(&text).filter(|word| word.starts_with("./") || word.starts_with("../")) {
+            let Some(path) = joined(folder, word) else {
+                continue;
+            };
+            if is_script(word) {
+                waiting.push(path);
+            } else if !word.contains('$') {
+                let ends = ENDINGS.iter().map(|end| format!("{path}{end}"));
+                let inside = ENDINGS.iter().map(|end| format!("{path}/index{end}"));
+                waiting.extend(ends.chain(inside).filter(|path| read(path).is_some()));
+            }
+        }
         all.push('\n');
         all.push_str(&text);
     }
