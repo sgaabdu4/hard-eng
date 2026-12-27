@@ -527,7 +527,11 @@ pub(crate) fn faults(
         let is_line = |line: &str| {
             let line = line.trim_start_matches([' ', '#', '*', '-', '+', '_']);
             let head = line.get(..name.len());
+            let rest = line.get(name.len()..).unwrap_or_default();
+            let rest = rest.trim_matches(['*', '_', ' ']);
+            // A heading has no colon.
             head.is_some_and(|head| head.eq_ignore_ascii_case(name))
+                && (rest.is_empty() || rest.starts_with(':'))
         };
         if !body.lines().any(is_line) {
             fault(

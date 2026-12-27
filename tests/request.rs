@@ -955,11 +955,34 @@ fn a_request_that_brings_waiting_work_into_the_default_branch_is_refused() -> Te
             ("gh pr create -F good.md", refused),
             ("glab mr create -b main --description-file good.md", refused),
             ("gh pr create -B develop -F good.md", None),
+            ("gh pr create -B main -H task -F good.md", refused),
+            ("gh pr create -B main -H develop -F good.md", None),
+            (
+                "gh pr create --base main --head release/1.2 -F good.md",
+                None,
+            ),
+            ("gh pr create -B main -H someone:task -F good.md", None),
+            (
+                "glab mr create -s develop -b main --description-file good.md",
+                None,
+            ),
+            (
+                "glab mr create --source-branch task -b main --description-file good.md",
+                refused,
+            ),
             ("gh pr edit 5 -B main -F good.md", None),
         ],
     )?;
     git(&root, &["checkout", "-q", "-b", "hotfix/a", "origin/main"])?;
     support::write(&root, "good.md", GOOD)?;
+    judged(&root, &[("gh pr create -B main -F good.md", None)])?;
+    let work = "refs/remotes/origin/develop";
+    git(
+        &root,
+        &["checkout", "-q", "-f", "-B", "promote-1.2", "task"],
+    )?;
+    support::write(&root, "good.md", GOOD)?;
+    git(&root, &["update-ref", work, "HEAD"])?;
     judged(&root, &[("gh pr create -B main -F good.md", None)])?;
     git(&root, &["checkout", "-q", "-f", "-B", "develop", "task"])?;
     support::write(&root, "good.md", GOOD)?;
