@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
 
 const LOST: &str = "this package had test files at the base and has none now";
 const UNNAMED: &str = "this file holds tests that never run, because its name does not end in _test.dart. Rename it, or import it in a test file";
@@ -36,7 +38,7 @@ pub(crate) struct Ran<'a> {
     pub(crate) changes: &'a [Change],
     pub(crate) store: Option<&'a Store>,
     /// Reads the files on the disk again.
-    pub(crate) disk: &'a dyn Fn() -> Result<Disk, crate::key::Unnamed>,
+    pub(crate) disk: &'a (dyn Fn() -> Result<Disk, crate::key::Unnamed> + Sync),
 }
 
 /// What a run of one package leaves for the next one.
@@ -134,6 +136,20 @@ fn said(log: &Path) -> String {
     let lines = text.lines().map(str::trim);
     let lines = lines.filter(|line| !line.is_empty() && seen.insert(*line));
     lines.take(HEAD).collect::<Vec<_>>().join(" ")
+}
+
+/// Flutter makes the folder with the assets of the tests anew, and all starts of a package share it. A second start
+/// finds it ready once the first one has kept its first compiled file, and then leaves it alone.
+fn wait_for_the_first_build(package: &Path, since: SystemTime, is_over: &AtomicBool) {
+    let kept = package.join("build/test_cache/build");
+    let is_ready = || {
+        let files = fs::read_dir(&kept).into_iter().flatten().flatten();
+        let mut times = files.filter_map(|file| file.metadata().ok()?.modified().ok());
+        times.any(|time| time >= since)
+    };
+    while !is_over.load(Ordering::Acquire) && !is_ready() {
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 /// Each file comes in one step, so no reader finds a half one.
@@ -430,18 +446,47 @@ impl Ran<'_> {
                     )));
                 }
             };
+            let beside = if can_join && booking::has_room_for_two() {
+                plan.beside(&next)
+            } else {
+                None
+            };
             let out = place(tries);
             tries += 1;
-            match self.started(unit, (runner, &package, &out), next)? {
-                Ok(one) => {
-                    plan.ran(&one.next, &one.aside);
-                    let is_broken = matches!(one.part.outcome, Outcome::Invalid(_));
-                    done.push(one);
-                    if is_broken {
-                        break;
+            let mut ends = Vec::new();
+            if let Some(beside) = beside {
+                let out_beside = place(tries);
+                tries += 1;
+                let is_over = AtomicBool::new(false);
+                let since = SystemTime::now();
+                let (first, second) = std::thread::scope(|scope| {
+                    let second = scope.spawn(|| {
+                        wait_for_the_first_build(&package, since, &is_over);
+                        self.started(unit, (runner, &package, &out_beside), beside)
+                    });
+                    let first = self.started(unit, (runner, &package, &out), next);
+                    is_over.store(true, Ordering::Release);
+                    (first, second.join())
+                });
+                ends.push(first?);
+                let second = second.map_err(|_| CheckError("a start of tests broke off".into()));
+                ends.push(second??);
+            } else {
+                ends.push(self.started(unit, (runner, &package, &out), next)?);
+            }
+            let mut is_broken = false;
+            for end in ends {
+                match end {
+                    Ok(one) => {
+                        plan.ran(&one.next, &one.aside);
+                        is_broken |= matches!(one.part.outcome, Outcome::Invalid(_));
+                        done.push(one);
                     }
+                    Err(next) => plan.ran(&next, &next.tests),
                 }
-                Err(next) => plan.ran(&next, &next.tests),
+            }
+            if is_broken {
+                break;
             }
         }
         if done.len() > kept && done.iter().all(|one| one.part.outcome == Outcome::Pass) {
