@@ -1056,10 +1056,6 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         findings: python_lock::judge(run.root, run.base, run.changes)?,
         ..Default::default()
     });
-    judged.add(crate::recordings::Found {
-        findings: crate::analyzer::loose_packages(run.root, run.base, run.changes)?,
-        ..Default::default()
-    });
     judged.add(crate::same_list::judge(
         run.root,
         run.base,

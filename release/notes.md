@@ -4,7 +4,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 - **Style names that no browser knows:** a misspelt property or unit in a style sheet is named, because the browser leaves such a line out without a word.
 - **Scripts that stop the programs of others:** a script that picks programs by their name or their port, such as `pkill -f vite`, is named.
-- **New Dart packages:** one without strict types or a set of rules is named with the lines to add. A Python lock file that is older than its manifest is named too.
+- **Python lock files:** one that was not written again after a change of its manifest is named.
 - **Pull requests:** a text says how to take the change back (`Undo:`) and what nobody looked at (`Not checked:`). A request into the default branch that would bring work from `develop` along is stopped.
 - **Two sessions in one folder:** a session hears at its start when another one is open there.
 - **File length:** the limit counts for Swift and Rust too.
