@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "outcome": "Small faults that one line shows by itself are named on the lines of a change, each with a test.",
+  "scope": "Six named faults, and one missing setting of a branch. Old lines stay as they are.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "one-line-faults", "text": "Unfinished work and a key that stands twice are named only on a line of the change.",
+      "proof": { "kind": "test", "file": "tests/recordings_traces.rs", "test": "a_small_fault_is_named_only_on_a_line_of_the_change" } },
+    { "id": "browser-step", "text": "A step of a browser test that nothing waits for is named.",
+      "proof": { "kind": "test", "file": "src/small_faults.rs", "test": "a_step_of_a_browser_test_that_nothing_waits_for_is_named" } },
+    { "id": "every-row", "text": "A database call that reaches every row is named.",
+      "proof": { "kind": "test", "file": "src/small_faults.rs", "test": "a_query_that_reaches_every_row_is_named" } },
+    { "id": "double-key", "text": "Only the lines of the object that holds a key twice are named.",
+      "proof": { "kind": "test", "file": "src/small_faults/keys.rs", "test": "a_key_that_stands_twice_in_one_object_is_named" } },
+    { "id": "waiting-reads", "text": "A loop in Dart, Python or Swift whose reads wait for each other is named.",
+      "proof": { "kind": "test", "file": "src/small_faults/waits.rs", "test": "a_loop_that_reads_one_after_the_other_is_named" } },
+    { "id": "open-remarks", "text": "A branch that takes a pull request with an open remark is named with the setting.",
+      "proof": { "kind": "test", "file": "tests/branch_rules.rs", "test": "a_branch_that_takes_open_remarks_is_named_with_the_setting" } }
+  ]
+}
