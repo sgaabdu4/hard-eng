@@ -109,7 +109,9 @@ fn is_idle(text: &str) -> bool {
             None => true,
             Some("exit") => words.next() == Some("0"),
             // Its text is among the programs too.
-            Some("sh" | "bash") if words.next() == Some("-c") => true,
+            Some("sh" | "bash") if words.next() == Some("-c") => {
+                !words.next().is_some_and(|text| text.contains('$'))
+            }
             Some(first) => IDLE.contains(&first),
         }
     })
@@ -196,6 +198,7 @@ mod tests {
             (build, "set -o errexit; next build; echo built", false),
             (build, "next build || exit 1; echo built", false),
             (build, "bash -c 'next build'", false),
+            (build, "bash -c \"$BUILD\"", false),
             (build, "(next build) && (echo built)", false),
             (build, "next build; code=$?; echo done; exit $code", false),
             // A filter can leave tests to a script or a job of their own.

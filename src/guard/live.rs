@@ -308,16 +308,17 @@ impl Live {
         };
         let tees = reading.calls.iter().filter(|call| first(call) == "tee");
         let redirects = reading.writes.iter().map(|write| {
-            let before = reading.calls.iter().filter(|call| call.at < write.at);
-            (write, before.max_by_key(|call| call.at))
+            let before = reading.calls.iter().map(|call| call.at);
+            let last = before.filter(|at| *at < write.at).max();
+            (write, write.group.or(last).unwrap_or(write.at))
         });
-        for (write, own) in redirects.chain(tees.map(|call| (call, None))) {
-            let at = own.map_or(write.at, |own| own.at);
+        for (write, at) in redirects.chain(tees.map(|call| (call, call.at))) {
             let is_joined = |call: &&Call| {
                 let mut pipes = reading.pipes.iter();
-                pipes.any(|(before, part)| part.contains(&at) && before.contains(&call.at))
+                (at..write.at).contains(&call.at)
+                    || pipes.any(|(before, part)| part.contains(&at) && before.contains(&call.at))
             };
-            let sources = reading.calls.iter().filter(is_joined).chain(own);
+            let sources = reading.calls.iter().filter(is_joined);
             let sources = sources.filter(|call| !["echo", "printf"].contains(&&*first(call)));
             let words = sources.flat_map(|call| call.words.iter().skip(1).chain(&call.files));
             let words = words.chain(&write.files).chain(write.words.iter().skip(1));

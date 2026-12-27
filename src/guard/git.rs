@@ -118,7 +118,18 @@ pub(super) fn judge(
         }
     }
     match subcommand {
-        "push" => push(rest, base),
+        "push" => {
+            let mut given = options.iter().filter_map(|option| match option {
+                Argument::Value(name, value) if &**name == "-c" => value.text.split_once('='),
+                _ => None,
+            });
+            given
+                .find_map(|(key, value)| {
+                    let is_option = key.eq_ignore_ascii_case("push.pushOption");
+                    is_option.then(|| host_option(value)).flatten()
+                })
+                .or_else(|| push(rest, base))
+        }
         "config" => config(rest),
         _ => hook_skip(subcommand, rest),
     }

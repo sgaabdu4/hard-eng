@@ -8,8 +8,13 @@ use crate::graph::{self, folder_of};
 use fancy_regex::Regex;
 use globset::GlobBuilder;
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 pub(super) const RULE: &str = "test-left-out";
+/// Settings of Playwright make their value with its own words.
+static OWN: LazyLock<Result<Regex, fancy_regex::Error>> = LazyLock::new(|| {
+    Regex::new(r#"\b(?:defineConfig|PlaywrightTestConfig)\b[^;"']*["']@playwright/test["']"#)
+});
 /// What Playwright takes when `testMatch` is not set.
 const USUAL: &str = r"(?:^|.*[/\\]).*\.(?:spec|test)\.[cm]?[jt]sx?$";
 /// How many files a finding names.
@@ -153,13 +158,20 @@ fn started<'f>(project: &'f Project<'_>) -> Vec<&'f str> {
                 .iter()
                 .any(|end| name.ends_with(end))
     };
+    let is = |text: &str| {
+        text.contains("@playwright/test")
+            && OWN
+                .as_ref()
+                .is_ok_and(|own| own.is_match(text).unwrap_or(true))
+    };
     let mut commands = None;
     let mut all: Vec<(&str, String)> = Vec::new();
     for path in project.named(|name| name.contains(".config.")) {
         let text = project.text(path).unwrap_or_default();
         let name = path.rsplit('/').next().unwrap_or(path);
-        // A command can give Playwright a file with any name.
-        if is_any_settings(name) || text.contains("@playwright/test") {
+        // A command can give Playwright a file with any name. Settings of another tool only speak of it.
+        let is_named = || !crate::verify::is_test_file(name) && is(&text);
+        if is_any_settings(name) || is_named() {
             all.push((path, text));
         }
     }

@@ -150,6 +150,8 @@ pub(super) struct Call {
     /// The files that it reads from `cat`.
     pub poured: Shared<Word>,
     pub at: usize,
+    /// Where the braces begin whose whole output a redirect takes.
+    pub group: Option<usize>,
     /// Where the part ends that the shell reaches only when this `cd` has run.
     pub until: usize,
     /// How long `timeout` lets it run.
@@ -1002,6 +1004,9 @@ impl Reader<'_> {
         let is_output = all_children(node)
             .iter()
             .any(|part| part.kind().contains('>'));
+        let around = node.parent().and_then(|parent| parent.named_child(0));
+        let is_group = |one: &Node<'_>| ["compound_statement", "subshell"].contains(&one.kind());
+        let group = around.filter(is_group).map(|one| one.start_byte());
         let mut targets = 0;
         for part in all_children(node) {
             match part.kind() {
@@ -1021,6 +1026,7 @@ impl Reader<'_> {
                         self.reading.writes.push(Call {
                             words: vec![Word::plain("tee"), word],
                             at: node.start_byte(),
+                            group,
                             ..Call::default()
                         });
                     } else if has("<") {
