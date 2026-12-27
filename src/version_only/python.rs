@@ -159,6 +159,14 @@ fn node(value: &Value) -> Option<Node> {
             edges(&format!("{kind} {group}"), list, &mut needs)?;
         }
     }
+    // A newer uv adds the time of the upload to the files of packages that stay.
+    let given = rest.values_mut().flat_map(|value| match value {
+        Value::Array(files) => files.iter_mut().collect(),
+        one => vec![one],
+    });
+    for file in given.filter_map(Value::as_object_mut) {
+        file.remove("upload-time");
+    }
     let wheels = rest.get("wheels").and_then(Value::as_array);
     let files: Vec<&Value> = rest
         .get("sdist")
@@ -230,7 +238,15 @@ pub(super) fn lock(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     if !(is_known(old) && is_known(new)) {
         return Err("has a lock version that the program does not know".into());
     }
+    // A newer uv writes a higher revision of the same version, which each older one reads.
+    let revision = |file: &Object| file.get("revision").map_or(Some(0), Value::as_u64);
+    let mut old = old.clone();
+    if let (Some(was), Some(is)) = (revision(&old), revision(new))
+        && was < is
+    {
+        old.insert("revision".into(), is.into());
+    }
     let mut moved = Vec::new();
-    fields("", old, new, (&["package"], packages), &mut moved)?;
+    fields("", &old, new, (&["package"], packages), &mut moved)?;
     Ok(moved)
 }
