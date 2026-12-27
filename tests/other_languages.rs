@@ -279,6 +279,11 @@ fn a_dart_app_may_become_a_package_when_no_dart_file_stays_and_may_live_beside_o
 
     let mut both = project("other-dart-beside", &[("package.json", "{}\n")])?;
     write(&both.root, "pubspec.yaml", "name: a\n")?;
+    write(
+        &both.root,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     write(&both.root, "lib/a.dart", "void a() {}\n")?;
     let heard = check_with_dart(&both, 0)?;
     assert!(!heard.contains(": Dart"), "{heard}");
@@ -357,6 +362,11 @@ fn a_package_that_turns_into_a_dart_app_must_take_its_source_with_it() -> Tested
     let repo = project("other-swapped", &start)?;
     fs::remove_file(repo.root.join("package.json"))?;
     write(&repo.root, "pubspec.yaml", "name: a\n")?;
+    write(
+        &repo.root,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     write(&repo.root, "lib/a.dart", "void a() {}\n")?;
     assert!(check_with_dart(&repo, 1)?.contains("no package was found"));
     let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;

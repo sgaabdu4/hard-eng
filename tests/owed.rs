@@ -1127,6 +1127,10 @@ fn a_missing_sdk_owes_the_analyzer() -> Fine {
     repo.root = repo.root.join("app");
     fs::create_dir(&repo.root)?;
     fs::write(repo.root.join("pubspec.yaml"), "name: app\n")?;
+    fs::write(
+        repo.root.join("analysis_options.yaml"),
+        include_str!("data/strict_dart.yaml"),
+    )?;
     fs::create_dir(repo.root.join("test"))?;
     fs::write(repo.root.join("test/data.dart"), "void main() {}\n")?;
     let out = repo.run_with_env("check", &[("PATH", "/usr/bin:/bin")])?;

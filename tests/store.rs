@@ -3218,6 +3218,11 @@ echo '{{"version":1,"diagnostics":[]}}'
     }
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     write(&app, "lib/main.dart", "void main() {}\n")?;
     write(
         &app,
@@ -3273,6 +3278,11 @@ fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() 
     fs::write(&payload, "first")?;
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     write(&app, "lib/main.dart", "void main() {}\n")?;
     write(
         &app,
@@ -3357,6 +3367,11 @@ echo '{"version":1,"diagnostics":[]}'
     )?;
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     write(
         &app,
         ".dart_tool/package_config.json",
@@ -3524,6 +3539,11 @@ fi
     let tool = app.join("tool");
     write(&home, "dep1/lib/dep.dart", "int raw() => 1;")?;
     write(&app, "pubspec.yaml", "name: app\n")?;
+    write(
+        &app,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     write(&app, config, &list("app", "dep1")?)?;
     write(
         &tool,
@@ -3574,7 +3594,7 @@ fi
 
 #[test]
 fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> Fine {
-    let repo = ws::repo("analyzer-store", false)?;
+    let mut repo = ws::repo("analyzer-store", false)?;
     let home = repo.root.with_file_name("home");
     let bin = home.join("elsewhere/bin");
     let sdk = bin.join("cache/dart-sdk");
@@ -3613,6 +3633,10 @@ cat "$HOME/answer"
     write(&dep, "pubspec.yaml", "name: dep\n")?;
     write(&dep, "lib/local.dart", "int local=1;")?;
     write(&app, "pubspec.yaml", "name: app\n")?;
+    // No new package, so that its settings can be loose.
+    ws::git(&repo.root, &["add", "--", "**/pubspec.yaml"])?;
+    ws::git(&repo.root, &["commit", "-qm", "packages"])?;
+    repo.base = ws::git(&repo.root, &["rev-parse", "HEAD"])?;
     write(
         &app,
         "lib/main.dart",

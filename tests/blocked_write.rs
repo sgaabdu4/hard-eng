@@ -1094,6 +1094,11 @@ esac
     let config = ".dart_tool/package_config.json";
     write(&lab.root, config, &list.to_string())?;
     write(&lab.root, "lib/main.dart", "int run() => 1;\n")?;
+    write(
+        &lab.root,
+        "analysis_options.yaml",
+        include_str!("data/strict_dart.yaml"),
+    )?;
     lab.commit("pubspec.yaml", "name: app\n")?;
     let bin = hard_eng::git::shown(&sdk.join("bin"));
     lab.env = vec![
