@@ -1,14 +1,14 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.15
+## New in 0.1.16
 
-- **Flutter on a Mac:** `pin` works for an app with Swift packages. Before, it refused the links that Flutter makes to these packages.
-- **Tests of Dart code:** a `const` constructor is no longer named as code that no test reaches. Its count changed with the tests that ran beside it.
-- **GitLab:** the jobs of a project that lists pages to open have `python3`.
-- **Clean code in scripts:** 20 more kinds of needless or unclear code are named, such as `!!!done`, `parseInt` without its base, and `isNaN` instead of `Number.isNaN`.
-- **Repairs without a test:** `verify` says so in one line. It stops nothing.
+- **Pages of decisions:** a decision can name its files and folders in one line, ``Applies to: `src/pay/`, `src/bill.ts` ``. It is named when a change removes the last file of one of them. One that is superseded, replaced, deprecated, rejected, obsolete or withdrawn is not.
+- **Clones without the whole history:** `check` says which names of removed files it cannot judge there. `whole` and `pin` refuse and name the command that gets the history.
+- **Long answers:** after a last message of more than 400 words, the agent hears one line with your next message. It stops nothing.
+- **Speed:** the end of a turn and a push start Git less often.
+- **Clean code in scripts:** the rule that asked for `indexOf` in place of `findIndex` is gone. Its advice did not always pass the type check.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.15/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.16/text/pages/update.md).
 
 ## What it does
 
@@ -47,7 +47,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.15-linux-x64.gz` and `hard-eng-0.1.15-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.16-linux-x64.gz` and `hard-eng-0.1.16-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
