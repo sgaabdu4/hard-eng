@@ -6,7 +6,7 @@ use crate::record::{Writer, decimal};
 use crate::work::CheckError;
 
 pub fn in_ci(writer: &Writer, ci: Option<std::ffi::OsString>) -> bool {
-    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
+    is_hosted(writer)
         || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0")
 }
 
@@ -37,10 +37,14 @@ pub(crate) fn request_branch(get: impl Fn(&str) -> Option<String>) -> Option<Str
     get(name).filter(|name| !name.is_empty())
 }
 
+/// If the host runs it, and not the machine of a writer.
+pub(crate) fn is_hosted(writer: &Writer) -> bool {
+    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
+}
+
 /// If a run of the host, and not a person, judges a request here.
 pub(crate) fn judges_request(writer: &Writer) -> bool {
-    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
-        && is_request(|name| std::env::var(name).ok())
+    is_hosted(writer) && is_request(|name| std::env::var(name).ok())
 }
 
 pub fn current() -> Result<Writer, CheckError> {
