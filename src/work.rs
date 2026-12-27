@@ -1314,7 +1314,8 @@ pub(crate) fn stat(line: &str) {
     }
 }
 
-pub const LINE_BYTES: usize = 300;
+/// At 300, three of ten findings of 73 real changes lost a name or the repair at their end.
+pub const LINE_BYTES: usize = 600;
 
 /// The place stays whole, also when it alone is longer. The rule and its message are cut, and the record keeps the whole report.
 pub fn finding_line(job: &str, place: &crate::report::Location) -> String {
