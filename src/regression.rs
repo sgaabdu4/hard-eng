@@ -114,6 +114,13 @@ pub fn choose(row: &Facts) -> Choice {
     }
 }
 
+/// The commit before the first change of a fix path.
+pub(crate) fn before_fix(row: &Facts) -> Option<&str> {
+    steps(row)
+        .find(|step| !step.commit.changes.is_disjoint(&row.fixes))
+        .map(|step| step.parent)
+}
+
 fn is_unchanged(row: &Facts, file: &str) -> bool {
     row.base_row.as_ref().is_some_and(|old| {
         old.test.name == row.test.name && old.fixes == row.fixes && old.test.file == file

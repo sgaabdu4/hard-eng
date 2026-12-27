@@ -5,6 +5,7 @@ use crate::own_rules;
 use crate::plan_run::Kept;
 use crate::prepared::Digests;
 use crate::regression::{self, Run, Side, State};
+use crate::regression_run::Ask;
 use crate::risk::LIMIT;
 use crate::test_calls::Calls;
 use std::collections::BTreeSet;
@@ -139,12 +140,6 @@ pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
         }
     };
     Some(format!("{file} {what}"))
-}
-
-pub(crate) fn changed_test(file: &str, commit: &str) -> String {
-    format!(
-        "the test in {file} has another text than at the commit {commit}, where it must fail, so a run would compare two tests. Next step: commit the final text of the test before the fix."
-    )
 }
 
 pub(crate) fn test_as_fix(file: &str) -> String {
@@ -322,7 +317,7 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
     }
 }
 
-pub(crate) fn run_lines(state: &State, commit: &str, copies: &Digests) -> Vec<String> {
+pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<String> {
     let sides = match state {
         State::Proved => return Vec::new(),
         State::Failed(wrong) => wrong.clone(),
@@ -338,7 +333,14 @@ pub(crate) fn run_lines(state: &State, commit: &str, copies: &Digests) -> Vec<St
                     ),
                     _ => replayed(*run).to_owned(),
                 };
-                format!("on the old code (commit {commit}) {told}")
+                let told = match run {
+                    _ if !ask.from_head => told,
+                    Run::DidNotStart => format!(
+                        "{told} When it needs another new file, commit the test and that file before the fix."
+                    ),
+                    _ => told.replace(", in a commit before the fix", ""),
+                };
+                format!("on the old code (commit {}) {told}", ask.commit)
             }
             Side::Head => format!("on the head {}", now(*run, copies)),
         })

@@ -18,10 +18,10 @@ A small change needs none: documents only, or at most 3 files and 20 changed lin
 ```
 
 - `test`: a test shows the behavior. `journey`: an end-to-end test walks the person's steps. `pin`: a test that the base already holds keeps what must not change. `rule`: a rule of the program holds it: `rule` in place of `file` and `test`.
-- `regression`: a fault is repaired. Add `fixes`, the source files, and `same_cause`, the other places with this cause or the search that found none. Commit the failing test first, then the repair.
-- Give a row to each thing that the request asks for (or leave it out in the scope), to each step that can fail, and to each person it touches, with the message they get.
+- `regression`: a repaired fault. Add `fixes`, the source files, and `same_cause`, the other places with this cause or the search that found none. See the test fail before the repair; both may share a commit.
+- Give a row to each thing the request asks for (or leave it out in the scope), to each step that can fail, and to each person it touches, with the message they get.
 - A hard-to-undo step (a dropped column, changed live data) is its own row, with a backup and the person's yes: `hard-eng ask`.
 - Unreachable code removed, a rename or a move needs no new test: name one that stays, none for what is gone.
-- Results that work alone: separate pull requests.
+- Results that work alone: a pull request each.
 
 Judge it with `hard-eng plan --base <commit> --file <criteria> --moment plan`.

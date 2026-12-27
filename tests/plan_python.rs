@@ -128,6 +128,16 @@ fn a_python_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -
         0,
         &["row 1 (total): proved"],
     );
+    let joined = Project::new("python-one-commit")?;
+    let row = row("regression", NAME);
+    joined.commit(&[
+        (CRITERIA, &row),
+        ("tests/test_total.py", TEST),
+        ("src/shop/total.py", FIXED),
+    ])?;
+    let line =
+        "row 1 (total): proved; the test of tests/test_total.py, with its text of the head, fails";
+    says(&joined.plan("verify")?, 0, &[line]);
     Ok(())
 }
 
