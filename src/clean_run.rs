@@ -1,6 +1,6 @@
 //! What a killed run left behind: its processes and its temporary folders.
 use crate::private::{PrivateFolder, parts};
-use crate::{booking, git};
+use crate::{booking, git, short_folder};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, getsid};
@@ -76,6 +76,7 @@ pub(crate) fn leftovers() {
         end(&found.iter().filter_map(|one| one.record.clone()).collect());
         for folder in found {
             checkouts(&folder.path);
+            short_folder::remove_of(&folder.path);
             let _ = fs::remove_dir_all(&folder.path);
         }
     });

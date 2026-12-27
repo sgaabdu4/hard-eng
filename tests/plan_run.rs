@@ -874,6 +874,26 @@ fn a_test_that_answers_in_another_way_each_time_proves_nothing() -> Tested {
     Ok(())
 }
 
+/// A browser that the test starts puts a socket there. A longer path than this does not fit on a Mac.
+#[test]
+fn a_replayed_test_gets_a_temporary_folder_with_a_short_name() -> Tested {
+    let project = Project::new("plan-short-folder")?;
+    let start = std::path::absolute(std::env::temp_dir())?;
+    let start = hard_eng::git::path_text(&start)?.len();
+    let check = format!(
+        "writeFileSync(`${{tmpdir()}}/note`, \"\");\n  expect([tmpdir().length <= {}, sum(2, 3)]).toEqual([true, 5]);",
+        start + 9
+    );
+    let test = test_text(NAME, &check);
+    let test = format!(
+        "import {{ writeFileSync }} from \"node:fs\";\nimport {{ tmpdir }} from \"node:os\";\n{test}"
+    );
+    project
+        .proved_in(&test, FIXED)?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    Ok(())
+}
+
 #[test]
 fn a_fault_that_came_and_went_in_the_branch_is_no_regression() -> Tested {
     let project = Project::new("plan-own-fault")?;

@@ -8,6 +8,7 @@ use crate::languages::python_types::installed;
 use crate::prepared::Prepared;
 use crate::regression_run::{Seen, Stop};
 use crate::report::{CaseEnd, Ended};
+use crate::short_folder::ShortFolder;
 use crate::work::{CheckError, TempFolder};
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -79,8 +80,7 @@ pub(crate) fn run_file(
     };
     let out = TempFolder::create("hard-eng-replay")?;
     // What a test leaves in the temporary folder does not reach the next run.
-    let own = out.path().join("tmp");
-    fs::create_dir(&own).map_err(io)?;
+    let own = ShortFolder::create(out.path()).map_err(io)?;
     let mut tests = Tests::new(&place, out.path().join("run"), folder, python)?;
     let inside = place.join(folder);
     tests.first = vec![inside.join("src"), inside];
@@ -97,7 +97,7 @@ pub(crate) fn run_file(
     tests.first.extend(linked.map(|folder| place.join(folder)));
     let report = out.path().join("report.json");
     let mut command = tests.start(&[name], &report);
-    command.env("TMPDIR", &own);
+    command.env("TMPDIR", own.path());
     let output = lease.output(command).map_err(io)?;
     let Ok(text) = fs::read(&report) else {
         // The settings can start a plug-in that the environment lacks. Then no commit has a result.

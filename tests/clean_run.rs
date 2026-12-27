@@ -64,6 +64,9 @@ fn wait_for<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> Result<T, Box
     Err(format!("{what} did not come").into())
 }
 
+/// A folder that the run gave a test, with a name short enough for the socket of a browser.
+const SHORT: &str = "he-abcde";
+
 /// A `verify` whose test has started its two processes and hangs.
 fn hanging(name: &str) -> Result<Killed, Box<dyn Error>> {
     let repo = ready(name)?;
@@ -96,7 +99,10 @@ fn hanging(name: &str) -> Result<Killed, Box<dyn Error>> {
     })?;
     let id = hard_eng::work::unique();
     let folder = format!("hard-eng-reports-{}-{id}", killed.run.id());
-    fs::create_dir_all(killed.temp.join(folder).join("work"))?;
+    let folder = killed.temp.join(folder);
+    fs::create_dir_all(folder.join("work"))?;
+    fs::create_dir(killed.temp.join(SHORT))?;
+    std::os::unix::fs::symlink(SHORT, folder.join("short"))?;
     Ok(killed)
 }
 
@@ -113,7 +119,7 @@ fn left(temp: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(temp)? {
         let name = hard_eng::git::shown(Path::new(&entry?.file_name()));
-        if name.starts_with("hard-eng-") {
+        if name.starts_with("hard-eng-") || name == SHORT {
             names.push(name);
         }
     }
