@@ -213,6 +213,25 @@ fn write_programs(
     Ok(())
 }
 
+/// The files whose tests Dart lists as failed at the end. The name of a program with several files stands before that of the file.
+fn failed_files<'a>(files: &'a [(String, String)], red: Option<&Red>) -> Vec<&'a str> {
+    let said = red.map(|red| red.said.as_str()).unwrap_or_default();
+    let Some((_, list)) = said.rsplit_once("\nFailing tests:\n") else {
+        return Vec::new();
+    };
+    let lines = list.lines().take_while(|line| line.starts_with("  "));
+    let named: BTreeSet<&str> = lines
+        .filter_map(|line| line.split_once("_test.dart: ")?.1.split(' ').next())
+        .collect();
+    let files = files.iter().map(|(inner, _)| inner.as_str());
+    files
+        .filter(|file| {
+            file.strip_prefix("test/")
+                .is_some_and(|file| named.contains(file))
+        })
+        .collect()
+}
+
 /// The calls in the code of a package, and that code with the counting in it.
 pub(super) struct Written {
     pub(super) sites: Vec<Site>,
@@ -568,7 +587,18 @@ impl Run<'_> {
         if together.is_ok() {
             return Ok(together);
         }
-        // Test files can disturb each other in one program.
+        // Test files can disturb each other in one program. A file that is red by itself too ends the counting, so those that failed go first.
+        let failed = failed_files(&files, together.as_ref().err());
+        if !failed.is_empty() && failed.len() < files.len() {
+            let alone = self.start(command(), |command, workers| {
+                command
+                    .arg(format!("--concurrency={workers}"))
+                    .args(&failed);
+            })?;
+            if alone.is_err() {
+                return Ok(alone);
+            }
+        }
         let logs = place.join(LOGS);
         fs::remove_dir_all(&logs).map_err(io)?;
         fs::create_dir(&logs).map_err(io)?;
@@ -612,5 +642,39 @@ impl Run<'_> {
                 })
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Red, failed_files};
+
+    #[test]
+    fn only_the_files_that_dart_lists_as_failed_are_named() {
+        let files = [
+            "test/a_test.dart",
+            "test/deep/a_test.dart",
+            "test/b_test.dart",
+        ];
+        let files = files.map(|file| (file.to_owned(), format!("app/{file}")));
+        let red = |said: &str| Red {
+            why: String::new(),
+            said: said.to_owned(),
+        };
+        let listed = red(
+            "\n+3 -2: Some tests failed.\n\nFailing tests:\n  test/together/part_0_test.dart: deep/a_test.dart adds one\n  test/together/part_1_test.dart: b_test.dart group: adds\n\nConsider a_test.dart\n",
+        );
+        assert_eq!(
+            failed_files(&files, Some(&listed)),
+            ["test/deep/a_test.dart", "test/b_test.dart"]
+        );
+        for said in [
+            "",
+            "Failed to load",
+            "\nFailing tests:\n  test/together/part_0_test.dart: loading\n",
+        ] {
+            assert!(failed_files(&files, Some(&red(said))).is_empty());
+        }
+        assert!(failed_files(&files, None).is_empty());
     }
 }
