@@ -248,6 +248,20 @@ impl Design {
         self.unread_colour |= !self.references.is_empty();
     }
 
+    /// Whether the design gives a solid colour of this name, and never this one.
+    pub(crate) fn differs(&self, name: &str, code: &str) -> bool {
+        let named = self.colours.get(&key(name));
+        let Ok(Some(colour)) = rgb(code) else {
+            return false;
+        };
+        named.is_some_and(|values| {
+            !values.is_empty()
+                && values
+                    .iter()
+                    .all(|value| value.is_some_and(|value| value != colour))
+        })
+    }
+
     pub(crate) fn has_unread_font(&self) -> bool {
         self.unread_font
     }

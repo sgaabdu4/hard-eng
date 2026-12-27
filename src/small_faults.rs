@@ -1,6 +1,7 @@
-//! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, reads that wait for each other, a style that no browser knows, a script that stops the programs of others, and browser tests that take any server.
+//! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, reads that wait for each other, a style that no browser knows, a colour that DESIGN.md gives otherwise, a script that stops the programs of others, and browser tests that take any server.
 
 mod css;
+mod design_colour;
 mod keys;
 pub(crate) mod python_lock;
 mod test_server;
@@ -8,7 +9,9 @@ mod waits;
 
 use crate::code::{self, ancestors, below, children, field};
 use crate::recordings::{Finding, Found};
+use crate::style::Design;
 use ast_grep_language::{LanguageExt as _, SupportLang};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -79,14 +82,16 @@ const ASKS: [&str; 28] = [
 ];
 const DATABASES: [&str; 5] = ["database", "db", "transaction", "trx", "tx"];
 
-/// `manifests` gives the text of each `package.json` of the project.
+/// `manifests` gives the text of each `package.json` of the project, `design` that of its DESIGN.md.
 pub(crate) fn judge(
     texts: &BTreeMap<String, String>,
     is_fresh: impl Fn(&str, u32) -> bool,
     manifests: impl Fn() -> Vec<String>,
+    design: impl Fn() -> Option<String>,
 ) -> Found {
     let mut found = Found::default();
     let mut has_drizzle = None;
+    let design = LazyCell::new(|| design().and_then(|text| Design::of(&text)));
     for (path, text) in texts {
         let mut places: BTreeSet<(u32, &'static str, String)> = BTreeSet::new();
         let is_script = crate::tsc::is_source(path);
@@ -108,6 +113,11 @@ pub(crate) fn judge(
         {
             let of = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
             places.extend(css::unknown(tree.root_node(), &of));
+            if text.contains("--")
+                && let Some(design) = &*design
+            {
+                places.extend(design_colour::found(tree.root_node(), &of, design));
+            }
         }
         let is_data = is_data
             && *has_drizzle.get_or_insert_with(|| {
@@ -360,11 +370,13 @@ mod tests {
     fn found(path: &str, text: &str) -> Vec<String> {
         let texts = BTreeMap::from([(path.to_owned(), text.to_owned())]);
         let manifests = || vec!["{\"dependencies\": {\"drizzle-orm\": \"1\"}}".to_owned()];
-        let found = judge(&texts, |_, _| true, manifests).findings;
+        let design = || Some(DESIGN.to_owned());
+        let found = judge(&texts, |_, _| true, manifests, design).findings;
         let places = found.iter().map(|one| format!("{} {}", one.line, one.rule));
         places.collect()
     }
 
+    const DESIGN: &str = "---\ncolors:\n  ink: \"#112233\"\n  ink-soft: \"#445566\"\n  scrim: \"rgb(0 0 0 / 0.5)\"\n---\n";
     const PLAY: &str = "import { expect, test } from \"@playwright/test\";\n";
 
     #[test]
@@ -540,6 +552,30 @@ mod tests {
                 none,
                 "{server}"
             );
+        }
+    }
+
+    #[test]
+    fn a_colour_of_the_theme_that_the_design_gives_otherwise_is_named() {
+        let bad = [
+            "@theme {\n  --color-ink-soft: #5c7175;\n  --color-ink: #112233;\n}\n",
+            "@import \"tailwindcss\";:root {\n  --ink: rgb(1 2 3);\n}\n@media (prefers-color-scheme: light) { :root { --ink: #112233; } }\n",
+            "@layer base { :root {\n  --ink: #000;\n} }\n",
+        ];
+        for sheet in bad {
+            let wanted = vec!["2 design-colour-differs".to_owned()];
+            assert_eq!(found("src/a.css", sheet), wanted, "{sheet}");
+        }
+        let good = [
+            "@theme {\n  --color-ink: #123;\n  --color-other: #fff;\n  --color-ink-soft: var(--a);\n}\n",
+            ".dark { --ink: #fff; }\n",
+            "@media (prefers-color-scheme: dark) { :root { --ink: #fff; } }\n",
+            ":root { --ink: #112233; }\n:root { --ink: #fff; }\n",
+            ":root[data-theme=\"dark\"] { --ink: #fff; }\n",
+            ":root { --scrim: rgb(0 0 0 / 0.4); }\n",
+        ];
+        for sheet in good {
+            assert_eq!(found("src/a.css", sheet), Vec::<String>::new(), "{sheet}");
         }
     }
 

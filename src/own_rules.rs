@@ -1035,6 +1035,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
             all.filter_map(|file| crate::git::project_text(run.root, file))
                 .collect()
         },
+        || crate::git::project_text(run.root, style::DESIGN),
     );
     // The lines of a file that only moved stay as old as they were.
     let files: BTreeSet<String> = small.findings.iter().map(|one| one.file.clone()).collect();
