@@ -2250,6 +2250,11 @@ fn a_file_by_hand_that_a_change_makes_too_long_blocks_and_an_old_or_written_one_
     )?;
     let last = over("scripts/last.py", 1_001);
     assert_eq!(long(&repo)?, [last, over(FILE, 1_001), over(SHELL, 1_001)]);
+    for path in ["app/ios/long.swift", "tool/long.rs"] {
+        put(&repo, path, "let x = 1;\n".repeat(1_001))?;
+        assert!(long(&repo)?.contains(&over(path, 1_001)), "{path}");
+        fs::remove_file(repo.root.join(path))?;
+    }
 
     put(
         &repo,

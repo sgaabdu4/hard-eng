@@ -11,8 +11,8 @@ use std::path::Path;
 
 pub(crate) const RULE: &str = "file-length";
 const MOST: usize = 1000;
-const ENDINGS: [&str; 12] = [
-    "bash", "cjs", "cts", "dart", "js", "jsx", "mjs", "mts", "py", "sh", "ts", "tsx",
+const ENDINGS: [&str; 14] = [
+    "bash", "cjs", "cts", "dart", "js", "jsx", "mjs", "mts", "py", "rs", "sh", "swift", "ts", "tsx",
 ];
 
 pub(crate) fn is_sized(root: &Path, path: &str) -> bool {
