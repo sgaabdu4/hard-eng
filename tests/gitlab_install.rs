@@ -845,6 +845,7 @@ fn the_script_names_the_programs_and_browsers_that_the_project_needs() -> Tested
             .read(SCRIPT)?
             .contains(".he/hard-eng tools install webkit\n")
     );
+    assert!(project.read(SCRIPT)?.contains("\nneed git curl python3"));
     assert!(
         project
             .read(PIPELINE)?
