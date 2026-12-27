@@ -1,5 +1,6 @@
 mod archives;
 mod bump;
+mod decide_checks;
 mod fake_host;
 mod isolated;
 mod reviewed;
@@ -213,6 +214,7 @@ fn a_request_that_names_claude_is_refused_where_the_settings_turn_that_off()
 fn pull(head: &str, base: &str) -> Value {
     json!({
         "state": "open",
+        "mergeable_state": "clean",
         "head": {"sha": head, "repo": {"full_name": REPO}},
         "base": {"sha": base, "repo": {"full_name": REPO}},
     })
@@ -297,6 +299,10 @@ struct World {
     jobs: Vec<Value>,
     artifacts: Vec<Value>,
     blobs: BTreeMap<u64, Vec<u8>>,
+    /// The check suites and the states of other services.
+    outside: (Value, Value),
+    /// The check suites once the runs were read again.
+    suites_later: Option<Value>,
 }
 
 const HOSTS: [&str; 2] = ["check", "verify"];
@@ -354,6 +360,8 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         jobs: Vec::new(),
         artifacts: Vec::new(),
         blobs: BTreeMap::new(),
+        outside: (json!([]), json!([])),
+        suites_later: None,
     };
     for (number, host) in HOSTS.iter().enumerate() {
         let id = 1000 + number as u64;
@@ -437,6 +445,19 @@ fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port:
         return Reply::json(
             &json!({"total_count": world.artifacts.len(), "artifacts": world.artifacts}),
         );
+    }
+    if rest.starts_with("/commits/") {
+        let (suites, states) = &world.outside;
+        let later = world.suites_later.as_ref();
+        let suites = later
+            .filter(|_| counts.1.load(Ordering::SeqCst) > 1)
+            .unwrap_or(suites);
+        let count = |list: &Value| list.as_array().map(Vec::len);
+        return Reply::json(&if rest.ends_with("/status") {
+            json!({"total_count": count(states), "statuses": states})
+        } else {
+            json!({"total_count": count(suites), "check_suites": suites})
+        });
     }
     if let Some(id) = rest
         .strip_prefix("/actions/artifacts/")

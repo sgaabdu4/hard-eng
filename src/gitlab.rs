@@ -1,6 +1,6 @@
 pub mod merge;
 
-use crate::decide::{self, Config, Read, Witness, changed_by_request};
+use crate::decide::{self, Config, Ran, Read, Witness, changed_by_request};
 use crate::decision::{Found, Reason, RunFact};
 use crate::forms::is_object_id;
 use crate::git;
@@ -505,6 +505,7 @@ impl Witness for Gitlab {
                 repo: name(Some(found.target_project_id)),
             },
             body: found.description,
+            mergeable_state: None,
         }))
     }
 
@@ -566,7 +567,7 @@ impl Witness for Gitlab {
         })
     }
 
-    fn run(&self, config: &Config, head: &str) -> Read<(Option<RunFact>, Vec<Job>)> {
+    fn run(&self, config: &Config, head: &str) -> Read<Ran> {
         let project = Self::project_path(config);
         let mut listed: Vec<Listed> = self.all(&format!(
             "{project}/merge_requests/{}/pipelines",
@@ -590,12 +591,18 @@ impl Witness for Gitlab {
             break;
         }
         let Some((id, pipeline)) = newest.filter(|(_, pipeline)| pipeline.sha == head) else {
-            return Ok(Ok((None, Vec::new())));
+            return Ok(Ok(Ran::default()));
         };
         let completed = matches!(
             pipeline.status.as_str(),
             "success" | "failed" | "canceled" | "skipped"
         );
+        let ended = match pipeline.status.as_str() {
+            "failed" => "failure",
+            "canceled" => "cancelled",
+            other => other,
+        }
+        .to_owned();
         let mut run = RunFact {
             id,
             head_sha: pipeline.sha,
@@ -605,12 +612,16 @@ impl Witness for Gitlab {
             } else {
                 pipeline.status
             },
+            conclusion: completed.then_some(ended),
             head_repo: Some(config.repo.clone()),
             is_named: true,
             job_ids: Some(BTreeMap::new()),
         };
         if !completed {
-            return Ok(Ok((Some(run), Vec::new())));
+            return Ok(Ok(Ran {
+                run: Some(run),
+                ..Ran::default()
+            }));
         }
         let path = format!("{project}/pipelines/{id}/variables");
         let answer = self.api(&path)?;
@@ -642,7 +653,11 @@ impl Witness for Gitlab {
             .collect();
         run.job_ids = Some(own.iter().map(|job| (job.name.clone(), job.id)).collect());
         let jobs = own.into_iter().map(job_of).collect();
-        Ok(Ok((Some(run), jobs)))
+        Ok(Ok(Ran {
+            run: Some(run),
+            jobs,
+            others: Vec::new(),
+        }))
     }
 
     fn records(
