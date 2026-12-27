@@ -243,6 +243,8 @@ fn production_values_do_not_go_into_a_file_that_programs_read_by_themselves() ->
         "test -f .env.production; sed 's/a/b/' .env.example > .env.local",
         "git diff -- .env.production; cat .env.example | tee .env",
         "ls .env.production; { cat .env.example; echo A=b; } > .env.local",
+        "{ test -f .env.production; cat .env.example; } > .env.local",
+        "( ls .env.production; cat .env.example ) > .env.local",
         "git add .env.production && git commit -m x; cat .env.example > .env.local",
     ];
     judge(&root, &passing, None)

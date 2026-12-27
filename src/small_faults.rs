@@ -190,9 +190,10 @@ fn points_away(line: &str, text: &str) -> bool {
         words
             .map(|word| word.trim_matches(['.', '/', '-']))
             .any(|word| {
-                let end = word.rsplit_once('.').map(|(_, end)| end);
-                let is_file = end.is_some_and(|end| {
-                    (1..=5).contains(&end.len())
+                // `e.g.` is no file.
+                let is_file = word.rsplit_once('.').is_some_and(|(start, end)| {
+                    start.len() + end.len() > 2
+                        && (1..=5).contains(&end.len())
                         && end.starts_with(|sign: char| sign.is_ascii_lowercase())
                 });
                 let is_name = word.len() > 3
@@ -369,6 +370,11 @@ mod tests {
                 "e.ts",
                 "// These widths must match SHEET_WIDTHS.\n// The list must match `rows` in the worker.\n",
                 vec!["1 comment-asks-for-a-match", "2 comment-asks-for-a-match"],
+            ),
+            (
+                "f.ts",
+                "// The mark must match the form of the bank, e.g. two letters, i.e. no digits.\n",
+                vec![],
             ),
             (
                 "b.dart",

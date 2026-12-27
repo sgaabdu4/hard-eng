@@ -271,6 +271,11 @@ pub(super) struct Live {
     copied: Option<(String, String)>,
 }
 
+/// Programs that can name a file and never write what stands in it.
+const SAYS_NO_VALUE: [&str; 9] = [
+    "[", "[[", "cd", "echo", "ls", "printf", "stat", "test", "touch",
+];
+
 /// A script of a package by its name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Packed {
@@ -319,7 +324,7 @@ impl Live {
                     || pipes.any(|(before, part)| part.contains(&at) && before.contains(&call.at))
             };
             let sources = reading.calls.iter().filter(is_joined);
-            let sources = sources.filter(|call| !["echo", "printf"].contains(&&*first(call)));
+            let sources = sources.filter(|call| !SAYS_NO_VALUE.contains(&&*first(call)));
             let words = sources.flat_map(|call| call.words.iter().skip(1).chain(&call.files));
             let words = words.chain(&write.files).chain(write.words.iter().skip(1));
             self.copy(&words.cloned().collect::<Vec<Word>>());

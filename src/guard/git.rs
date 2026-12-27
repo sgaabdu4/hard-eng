@@ -85,6 +85,29 @@ pub(super) fn carries_hooks_path(assignment: &Word) -> bool {
         || name.starts_with("GIT_CONFIG_KEY_") && value == HOOKS_PATH
 }
 
+/// The key of the setting that gives each push its options.
+const PUSH_OPTION: &str = "push.pushOption";
+
+/// What the variables of Git in front of a push give it as an option for the host.
+pub(super) fn carried_option(words: &[Word], assignments: &[Word]) -> Option<Refusal> {
+    let at = scan(words, GLOBAL, true).1;
+    words.get(at).filter(|word| word.text == "push")?;
+    let pairs = || {
+        assignments
+            .iter()
+            .filter_map(|one| one.text.split_once('='))
+    };
+    let mut keys = pairs().filter_map(|(name, key)| {
+        let number = name.strip_prefix("GIT_CONFIG_KEY_")?;
+        key.eq_ignore_ascii_case(PUSH_OPTION).then_some(number)
+    });
+    keys.find_map(|number| {
+        let wanted = format!("GIT_CONFIG_VALUE_{number}");
+        let (_, value) = pairs().find(|(name, _)| *name == wanted)?;
+        host_option(value)
+    })
+}
+
 pub(super) fn judge(
     words: &[Word],
     overridden: bool,
@@ -115,6 +138,9 @@ pub(super) fn judge(
             if key.contains(RUN_TIME) {
                 return Some(Refusal::Hidden("the name of the setting after `-c`"));
             }
+            if &**name == "--config-env" && key.eq_ignore_ascii_case(PUSH_OPTION) {
+                return Some(Refusal::Hidden("the option for the host"));
+            }
         }
     }
     match subcommand {
@@ -125,7 +151,7 @@ pub(super) fn judge(
             });
             given
                 .find_map(|(key, value)| {
-                    let is_option = key.eq_ignore_ascii_case("push.pushOption");
+                    let is_option = key.eq_ignore_ascii_case(PUSH_OPTION);
                     is_option.then(|| host_option(value)).flatten()
                 })
                 .or_else(|| push(rest, base))
@@ -551,6 +577,11 @@ fn config(words: &[Word]) -> Option<Refusal> {
         let end = name.rsplit(RUN_TIME).next().unwrap_or_default();
         let hidden = HOOKS_PATH.starts_with(start) && HOOKS_PATH.ends_with(end);
         return hidden.then_some(Refusal::Hidden("the name of the Git setting"));
+    }
+    if key.text.eq_ignore_ascii_case(PUSH_OPTION) {
+        return value
+            .filter(|_| !removes)
+            .and_then(|value| host_option(&value.text));
     }
     if !key.text.eq_ignore_ascii_case(HOOKS_PATH) {
         return None;
