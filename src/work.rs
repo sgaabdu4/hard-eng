@@ -17,7 +17,7 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
@@ -84,31 +84,35 @@ pub fn absolute(path: &Path) -> Result<PathBuf, CheckError> {
     std::path::absolute(path).map_err(io)
 }
 
-type Resolve<T> = Box<dyn Fn() -> Result<T, String>>;
+type Resolve<T> = Box<dyn Fn() -> Result<T, String> + Send + Sync>;
 
 pub struct Tool {
     resolve: Resolve<PathBuf>,
     pinned: Option<Resolve<String>>,
-    cached: std::cell::RefCell<Option<PathBuf>>,
+    cached: Mutex<Option<PathBuf>>,
 }
 
 impl Tool {
-    pub fn lazy(resolve: impl Fn() -> Result<PathBuf, String> + 'static) -> Tool {
+    pub fn lazy(resolve: impl Fn() -> Result<PathBuf, String> + Send + Sync + 'static) -> Tool {
         Tool {
             resolve: Box::new(resolve),
             pinned: None,
-            cached: std::cell::RefCell::new(None),
+            cached: Mutex::new(None),
         }
     }
 
     pub fn pinned(
-        resolve: impl Fn() -> Result<PathBuf, String> + 'static,
-        hash: impl Fn() -> Result<String, String> + 'static,
+        resolve: impl Fn() -> Result<PathBuf, String> + Send + Sync + 'static,
+        hash: impl Fn() -> Result<String, String> + Send + Sync + 'static,
     ) -> Tool {
         Tool {
             pinned: Some(Box::new(hash)),
             ..Tool::lazy(resolve)
         }
+    }
+
+    fn cached(&self) -> MutexGuard<'_, Option<PathBuf>> {
+        self.cached.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn content_hash(&self) -> Result<String, CheckError> {
@@ -120,16 +124,17 @@ impl Tool {
     }
 
     pub fn path(&self) -> Result<PathBuf, CheckError> {
-        if let Some(path) = self.cached.borrow().as_ref() {
+        let mut cached = self.cached();
+        if let Some(path) = cached.as_ref() {
             return Ok(path.clone());
         }
         let path = (self.resolve)().map_err(CheckError)?;
-        *self.cached.borrow_mut() = Some(path.clone());
+        *cached = Some(path.clone());
         Ok(path)
     }
 
     pub fn fresh_path(&self) -> Result<PathBuf, CheckError> {
-        *self.cached.borrow_mut() = None;
+        *self.cached() = None;
         self.path()
     }
 }

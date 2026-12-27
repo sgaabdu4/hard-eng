@@ -37,6 +37,14 @@ echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":1,"type":"start","ti
 set -- $FILES
 echo "{\"count\":$#,\"time\":1,\"type\":\"allSuites\"}"
 [ -z "$LCOV" ] || : > "$LCOV"
+if [ -n "$LCOV" ] && grep -q '// waits for the others' $FILES; then
+  mkdir -p build/test_cache/build
+  echo compiled > build/test_cache/build/own.dill
+  for try in $(seq 200); do
+    grep -q '^together' "$HOME/starts" && echo met >> "$HOME/starts" && break
+    sleep 0.1
+  done
+fi
 success=true number=0
 for file in $FILES; do
   number=$((number + 1))
@@ -339,6 +347,44 @@ fn the_nearest_tests_of_a_changed_line_run_with_coverage_and_the_others_together
     Ok(())
 }
 
+/// Whether `verify` runs two starts at the same time here: 4 processors and 11 GiB.
+fn is_large() -> Result<bool, Box<dyn Error>> {
+    let memory = fs::read_to_string("/proc/meminfo").unwrap_or_default();
+    let total = memory
+        .lines()
+        .find_map(|line| line.strip_prefix("MemTotal:"));
+    let total = total.and_then(|text| text.split_whitespace().next());
+    let total: u64 = total.unwrap_or("0").parse()?;
+    Ok(total >= 11 * 1024 * 1024 && std::thread::available_parallelism()?.get() >= 4)
+}
+
+#[test]
+fn a_large_machine_runs_the_measured_tests_beside_the_others_and_a_fault_in_each_part_is_named()
+-> Fine {
+    if !is_large()? {
+        return Ok(());
+    }
+    let near = "import 'package:own/a.dart';; // waits for the others; // hits lib/a.dart:2";
+    let project = Project::new("together-beside", &[("a", near)])?.edited()?;
+    project.verify(0)?;
+    assert_eq!(project.starts()?, ["measured  a", "together  m", "met"]);
+    project.verify(0)?;
+    assert!(project.starts()?.is_empty(), "both starts are stored");
+
+    let red = format!("{near}; // fails");
+    let tests = [("a", red.as_str()), ("b", "// fails"), ("c", "// late")];
+    let project = Project::new("together-beside-red", &tests)?.edited()?;
+    let said = project.verify(1)?;
+    let found = ["measured  a", "together  b c m", "met", " b c"];
+    assert_eq!(project.starts()?, found);
+    for file in ["a", "b"] {
+        let line = format!("test/{file}_test.dart:7 test failed: adds");
+        assert!(said.contains(&line), "{said}");
+    }
+    assert!(!said.contains("c_test.dart"), "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_line_that_the_nearest_tests_miss_is_looked_for_in_all_tests_that_load_it() -> Fine {
     let missed = "import 'package:own/a.dart';; // misses lib/a.dart:2";
@@ -347,8 +393,10 @@ fn a_line_that_the_nearest_tests_miss_is_looked_for_in_all_tests_that_load_it() 
     tests.extend(["a", "b", "c", "d", "e", "f"].map(|name| (name, missed)));
     let project = Project::new("together-wide", &tests)?.edited()?;
     project.verify(0)?;
-    let found = ["measured  a b c d e f", "measured  g", "together  m"];
-    assert_eq!(project.starts()?, found);
+    let one_by_one = ["measured  a b c d e f", "measured  g", "together  m"];
+    let beside = ["measured  a b c d e f", "together  g m", "measured  g"];
+    let starts = project.starts()?;
+    assert!(starts == one_by_one || starts == beside, "{starts:?}");
 
     write(&project.root, "test/g_test.dart", "// hits lib/b.dart:2\n")?;
     let said = project.verify(1)?;

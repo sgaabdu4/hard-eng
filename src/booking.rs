@@ -141,6 +141,17 @@ fn first_run(facts: Facts, guesses: bool, used: u64) -> (Cost, u64) {
     (Cost::default(), 1)
 }
 
+/// What a machine needs so that a second start of Flutter tests can run beside the first one.
+const TWO_STARTS: Facts = Facts {
+    hard: 11 * 1024 * 1024,
+    cpus: 4,
+};
+
+pub(crate) fn has_room_for_two() -> bool {
+    linux::machine()
+        .is_ok_and(|facts| facts.hard >= TWO_STARTS.hard && facts.cpus >= TWO_STARTS.cpus)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Lease {
     owner: Process,
