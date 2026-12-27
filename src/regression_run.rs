@@ -219,8 +219,9 @@ pub(crate) struct Ask {
     pub(crate) name: String,
     pub(crate) replay_file: String,
     pub(crate) head_file: String,
-    /// The old code gets the test file of the head, because no commit before the fix holds the test as it is now.
-    pub(crate) from_head: bool,
+    /// The fix files, when no commit before the fix holds the test as it is now. The old code then gets the test file of
+    /// the head, and the test must also fail on the head with these files as they were.
+    pub(crate) unfixed: Option<BTreeSet<String>>,
 }
 
 /// `cause` says why a run gave no result.
@@ -234,12 +235,25 @@ pub(crate) struct Answer {
     pub(crate) built: BTreeSet<String>,
 }
 
-/// A commit, and whether its test files are the ones of the head.
-type Tree<'a> = (&'a str, bool);
+/// The files of a commit, with some of another one laid over them.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Tree<'a> {
+    Plain(&'a str),
+    WithTestOfHead(&'a str),
+    /// The head, with the fix files of this commit.
+    Unfixed(&'a str, &'a BTreeSet<String>),
+}
 
 impl Ask {
     fn old(&self) -> Tree<'_> {
-        (&self.commit, self.from_head)
+        match self.unfixed {
+            None => Tree::Plain(&self.commit),
+            Some(_) => Tree::WithTestOfHead(&self.commit),
+        }
+    }
+
+    fn unfixed(&self) -> Option<Tree<'_>> {
+        Some(Tree::Unfixed(&self.commit, self.unfixed.as_ref()?))
     }
 
     pub(crate) fn needs_bun(&self) -> bool {
@@ -384,28 +398,36 @@ fn did_not_start(answer: &Answer) -> bool {
     matches!(&answer.state, State::Failed(wrong) if wrong.iter().any(|(_, run)| *run == Run::DidNotStart))
 }
 
-fn texts_at<'a>(
+/// Each file with its bytes at the commit, or with none when the commit lacks it.
+type Laid = Vec<(String, Option<Vec<u8>>)>;
+
+fn texts_at<T: AsRef<str>>(
     root: &Path,
-    rev: &str,
-    files: &BTreeSet<&'a str>,
-) -> Result<Vec<(&'a str, Vec<u8>)>, CheckError> {
-    let text = |file: &&'a str| {
-        let name = git::name_of(file).unwrap_or_default();
-        Ok((*file, git::blob_at(root, rev, &name)?))
+    commit: &str,
+    files: &BTreeSet<T>,
+) -> Result<Laid, CheckError> {
+    let text = |file: &T| {
+        let name = git::name_of(file.as_ref()).unwrap_or_default();
+        let bytes = git::file_at(root, commit, &name)?;
+        Ok((name, bytes))
     };
     files.iter().map(text).collect()
 }
 
-/// Writes the test files into the checkout, and nothing through a link that its commit holds.
-fn lay(checkout: &Path, files: &[(&str, Vec<u8>)]) -> Result<(), CheckError> {
+/// Writes the files into the checkout, and nothing through a link that its commit holds.
+fn lay(checkout: &Path, files: &Laid) -> Result<(), CheckError> {
     for (file, bytes) in files {
-        let place = checkout.join(git::name_of(file).unwrap_or_default());
+        let place = checkout.join(file);
         let mut above = place.ancestors().take_while(|one| *one != checkout);
-        if above.any(Path::is_symlink) {
+        if place.is_dir() || above.any(Path::is_symlink) {
             return Err(CheckError(format!(
-                "the old code has a link at {file} or above it, so the test of the head cannot stand there. Next step: commit the test before the fix."
+                "a link or a folder stands at {file} or above it on one side, so the test cannot run there. Next step: commit the test before the fix."
             )));
         }
+        let Some(bytes) = bytes else {
+            work::remove(&place)?;
+            continue;
+        };
         if let Some(folder) = place.parent() {
             fs::create_dir_all(folder).map_err(work::io)?;
         }
@@ -427,26 +449,25 @@ fn attempt(
         lease.partial();
         let mut wanted: BTreeMap<Tree<'_>, BTreeSet<&str>> = BTreeMap::new();
         for ask in asks {
-            for (side, file) in [
-                (ask.old(), &ask.replay_file),
-                ((head, false), &ask.head_file),
-            ] {
-                wanted.entry(side).or_default().insert(file);
+            let old = [Some(ask.old()), ask.unfixed()];
+            for side in old.into_iter().flatten() {
+                wanted.entry(side).or_default().insert(&ask.replay_file);
             }
+            let head = wanted.entry(Tree::Plain(head)).or_default();
+            head.insert(&ask.head_file);
         }
         let mut runs = BTreeMap::new();
         let mut unbuilt = BTreeSet::new();
         let mut faults = Vec::new();
         // The old code runs first, so no order of the commit IDs decides what the head finds.
         let mut wanted: Vec<_> = wanted.into_iter().collect();
-        wanted.sort_by_key(|((commit, _), _)| *commit == head);
+        wanted.sort_by_key(|(side, _)| *side == Tree::Plain(head));
         let mut again = BTreeMap::new();
         for (side, files) in wanted {
-            let (commit, from_head) = side;
-            let laid = if from_head {
-                texts_at(root, head, &files)?
-            } else {
-                Vec::new()
+            let (commit, laid) = match side {
+                Tree::Plain(commit) => (commit, Vec::new()),
+                Tree::WithTestOfHead(commit) => (commit, texts_at(root, head, &files)?),
+                Tree::Unfixed(commit, fixes) => (head, texts_at(root, commit, fixes)?),
             };
             let program = runners.bun.map(Tool::fresh_path).transpose()?;
             let start = |command| lease.output(command);
@@ -480,7 +501,7 @@ fn attempt(
                     let seen = run(&files)?;
                     let failed: BTreeSet<&str> = seen
                         .iter()
-                        .filter(|(_, seen)| commit != head && has_failed(seen))
+                        .filter(|(_, seen)| side != Tree::Plain(head) && has_failed(seen))
                         .map(|(file, _)| *file)
                         .collect();
                     if !failed.is_empty() {
@@ -501,21 +522,30 @@ fn attempt(
         let answers = asks
             .iter()
             .map(|ask| {
-                let old = runs.get(&ask.old());
- let new = runs.get(&(head, false));
-                let mut answer = answer(
-                    &ask.name,
-                    old.and_then(|seen| seen.get(ask.replay_file.as_str())),
-                    new.and_then(|seen| seen.get(ask.head_file.as_str())),
-                );
-                let steady = again
-                    .get(&ask.old())
-                    .and_then(|seen| seen.get(ask.replay_file.as_str()))
-                    .is_some_and(|seen| {
-                        matches!(seen, Ok(cases) if run_of(&ask.name, cases) == Ok(Run::FailedByTest))
-                    });
-                if answer.state == State::Proved && !steady {
-                    answer.state = State::Failed(vec![(Side::Replay, Run::NotSteady)]);
+                let seen = |side, file: &String| runs.get(&side)?.get(file.as_str());
+                let is_steady = |side| {
+                    let seen = again.get(&side).and_then(|seen: &BTreeMap<_, _>| seen.get(ask.replay_file.as_str()));
+                    matches!(seen, Some(Ok(cases)) if run_of(&ask.name, cases) == Ok(Run::FailedByTest))
+                };
+                let head = seen(Tree::Plain(head), &ask.head_file);
+                let sides = [(Side::Replay, Some(ask.old())), (Side::Unfixed, ask.unfixed())];
+                let mut answer = answer(&ask.name, seen(ask.old(), &ask.replay_file), head);
+                for (side, tree) in sides {
+                    let Some(tree) = tree.filter(|_| answer.state == State::Proved) else {
+                        continue;
+                    };
+                    let one = self::answer(&ask.name, seen(tree, &ask.replay_file), head);
+                    answer.causes.extend(one.causes);
+                    answer.state = match one.state {
+                        State::Proved if !is_steady(tree) => {
+                            State::Failed(vec![(side, Run::NotSteady)])
+                        }
+                        State::Proved => State::Proved,
+                        State::Failed(wrong) => {
+                            State::Failed(wrong.into_iter().map(|(_, run)| (side, run)).collect())
+                        }
+                        State::Owed(_) => State::Owed(vec![side]),
+                    };
                 }
                 answer.copies = second.map(Copies::digests).unwrap_or_default();
                 if second.is_some() {

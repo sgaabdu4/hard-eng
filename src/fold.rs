@@ -437,13 +437,19 @@ impl Range {
         if !is_in_form(facts) {
             return Ok(None);
         }
-        let Choice::Replay {
+        let choice = regression::choose(facts);
+        let (commit, replay_file, head_file) = if let Choice::Replay {
             commit,
             replay_file,
             head_file,
             ..
-        } = regression::choose(facts)
-        else {
+        } = choice
+        {
+            (commit, replay_file, head_file)
+        } else if let Some(commit) = regression::before_fix(facts, &choice) {
+            let file = &facts.test.file;
+            (commit.to_owned(), file.clone(), file.clone())
+        } else {
             return Ok(None);
         };
         let tree = git::tree_of(&self.root, &commit)?;

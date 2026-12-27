@@ -678,6 +678,43 @@ fn a_plan_file_starts_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Er
         )?;
         assert_eq!(ran, all, "{name}");
     }
+    let ways = [
+        (
+            "no-ending",
+            "import(\"../../../features/total/criteria\").catch(() => {});",
+        ),
+        (
+            "glob",
+            "expect([...new (require(\"bun\").Glob)(\"features/**/*.json\").scanSync(\"../../..\")]).toBeDefined();",
+        ),
+        (
+            "shell",
+            "expect(require(\"node:child_process\").execFileSync(\"sh\", [\"-c\", \"echo ../../*/*/*.json\"])).toBeDefined();",
+        ),
+    ];
+    for (name, line) in ways {
+        let ran = started(
+            &format!("verify-plan-alone-{name}"),
+            &[(far, &reading(line))],
+            &[plan],
+        )?;
+        assert!(ran.contains(far), "{name}: {ran:?}");
+    }
+    let place = "packages/app-two/src/place.ts";
+    let held = [
+        (
+            place,
+            "export const PLANS = \"../../../features\";\n".to_owned(),
+        ),
+        (
+            far,
+            reading(
+                "expect(readdirSync(join(import.meta.dir, require(\"./place\").PLANS)).length).toBe(1);",
+            ),
+        ),
+    ];
+    let held = held.each_ref().map(|(file, body)| (*file, body.as_str()));
+    assert!(started("verify-plan-alone-place", &held, &[plan])?.contains(far));
     let other = [COMMENT, (PLAN, "{\"steps\":[]}\n")];
     let ran = started("verify-no-plan", &[], &other)?;
     assert!(

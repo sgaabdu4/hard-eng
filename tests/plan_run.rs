@@ -479,7 +479,6 @@ fn every_fault_of_the_rows_is_told_in_one_run_and_the_good_row_is_proved() -> Te
             "row 5 (other): packages/sum/index.ts is not a test file that this command can read",
             "row 6: proof.file names packages/app/gone.test.ts, which this tree does not hold",
             "row 7 (late): no commit since the base changes bun.lock",
-            "row 7 (late): no commit after the one that adds the test changes a file of proof.fixes",
             "row 8 (was): the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test",
             "row 1 (total-is-kept): proved;",
         ],
@@ -548,7 +547,7 @@ fn a_merge_that_brings_the_test_and_its_fix_together_is_proved_by_a_run_before_i
 
 fn proved_at(old: &str) -> String {
     format!(
-        "row 1 (total-is-kept): proved; the test of {TEST}, with its text of the head, fails on the old code (commit {old}) and passes on the head"
+        "row 1 (total-is-kept): proved; the test of {TEST} fails with its text of the head on the old code (commit {old}) and on the head without the fix, and passes on the head"
     )
 }
 
@@ -813,6 +812,39 @@ fn a_file_that_does_not_parse_holds_no_test() -> Tested {
 }
 
 #[test]
+fn a_test_that_needs_no_fix_file_to_pass_proves_nothing() -> Tested {
+    let row = criteria(&[total_row()]);
+    let useless = "the test passes, so these files did not repair the fault";
+    let project = Project::new("plan-other-expected-value")?;
+    let golden = "packages/app/golden.json";
+    let test = "import { expect, test } from \"bun:test\";\nimport { sum } from \"@t/sum\";\nimport golden from \"./golden.json\";\ntest(\"NAME\", () => {\n  expect(sum(5, 3)).toBe(golden.sum);\n});\n".replace("NAME", NAME);
+    project.commit(&[(golden, "{\"sum\":4}\n")])?;
+    let still = format!("{BROKEN}// One more word.\n");
+    project.commit(&[
+        (CRITERIA, &row),
+        (TEST, &test),
+        (golden, "{\"sum\":2}\n"),
+        (FIX, &still),
+    ])?;
+    let told = project.plan("verify")?;
+    told.says(1, &[useless]);
+    told.lacks(&["proved;"]);
+
+    let other = "packages/sum/other.ts";
+    let named = criteria(&[regression_row("total-is-kept", TEST, NAME, other)]);
+    for (name, first) in [("comment", BROKEN), ("came", FIXED)] {
+        let mut project = Project::new(&format!("plan-wrong-fix-{name}"))?;
+        project.base = project.commit(&[(other, "export {};\n"), (FIX, first)])?;
+        project.commit(&[(other, "export {}; // a\n"), (FIX, BROKEN)])?;
+        project.commit(&[(CRITERIA, &named), (TEST, &plain_test()), (FIX, FIXED)])?;
+        let told = project.plan("verify")?;
+        told.says(1, &["the test passes, so "]);
+        told.lacks(&["proved;"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_test_file_of_the_head_is_not_written_through_a_link_of_the_old_code() -> Tested {
     let mut project = Project::new("plan-test-link")?;
     let outside = project.top.with_file_name("outside.ts");
@@ -824,7 +856,7 @@ fn a_test_file_of_the_head_is_not_written_through_a_link_of_the_old_code() -> Te
     project.commit(&[(CRITERIA, &row), (TEST, &plain_test()), (FIX, FIXED)])?;
     project
         .plan("verify")?
-        .says(1, &["the old code has a link at"]);
+        .says(1, &["a link or a folder stands at"]);
     assert_eq!(fs::read_to_string(&outside)?, "kept\n");
     Ok(())
 }
@@ -1340,7 +1372,8 @@ fn an_unchanged_commit_is_answered_from_the_stored_proof_and_starts_no_test() ->
     let told = project.plan("verify")?;
     told.says(0, &["row 1 (total-is-kept): proved; "]);
     told.lacks(&["stored result"]);
-    assert_eq!(runs(), 6);
+    // The old code two times, the head without the fix two times, and the head.
+    assert_eq!(runs(), 8);
     Ok(())
 }
 

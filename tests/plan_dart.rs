@@ -210,7 +210,7 @@ fn a_dart_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -> 
         ("lib/sum.dart", FIXED),
     ])?;
     let line =
-        "row 1 (total): proved; the test of test/sum_test.dart, with its text of the head, fails";
+        "row 1 (total): proved; the test of test/sum_test.dart fails with its text of the head";
     says(&joined.plan("verify")?, 0, &[line]);
     Ok(())
 }

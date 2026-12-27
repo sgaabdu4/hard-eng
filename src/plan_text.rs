@@ -334,7 +334,7 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
                     _ => replayed(*run).to_owned(),
                 };
                 let told = match run {
-                    _ if !ask.from_head => told,
+                    _ if ask.unfixed.is_none() => told,
                     Run::DidNotStart => format!(
                         "{told} When it needs another new file, commit the test and that file before the fix."
                     ),
@@ -342,9 +342,37 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
                 };
                 format!("on the old code (commit {}) {told}", ask.commit)
             }
+            Side::Unfixed => format!(
+                "on the head with the files of proof.fixes as at the commit {} {}",
+                ask.commit,
+                unfixed(*run)
+            ),
             Side::Head => format!("on the head {}", now(*run, copies)),
         })
         .collect()
+}
+
+/// Where a proved test failed.
+pub(crate) fn failed_at(ask: &Ask) -> String {
+    let commit = &ask.commit;
+    match ask.unfixed {
+        None => format!("fails on the old code (commit {commit}) and"),
+        Some(_) => format!(
+            "fails with its text of the head on the old code (commit {commit}) and on the head without the fix, and"
+        ),
+    }
+}
+
+fn unfixed(run: Run) -> &'static str {
+    match run {
+        Run::Passed => {
+            "the test passes, so these files did not repair the fault. Next step: name the files that did."
+        }
+        Run::DidNotStart => {
+            "the test stops on an error before its own check fails. Next step: name each file of the code that the fix changes in proof.fixes, or commit the test before the fix."
+        }
+        _ => replayed(run),
+    }
 }
 
 fn replayed(run: Run) -> &'static str {

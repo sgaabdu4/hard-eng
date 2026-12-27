@@ -394,6 +394,23 @@ fn the_commit_before_the_first_fix_of_a_row_keeps_its_tree_and_the_proof_still_r
 }
 
 #[test]
+fn a_row_whose_test_came_after_its_fix_keeps_the_commit_that_its_proof_runs_on() -> Tested {
+    let lab = project("fold-late-test")?;
+    let near = CHECK.replace("@t/sum", "./near");
+    assert_ne!(near, CHECK);
+    let place = "packages/app/near.ts";
+    lab.commit("near", &[(place, "export { sum } from \"@t/sum\";\n")])?;
+    lab.commit("fix", &[(FIX, FIXED)])?;
+    lab.commit("test", &[(CRITERIA, ROWS), (TEST, &near)])?;
+    verify(&lab)?.says(0, &["proved"]);
+    lab.fold("1")?
+        .says(0, &["folded 3 commits into 2", "total-is-kept"]);
+    lab.commit("more", &[("notes.txt", "1\n")])?;
+    verify(&lab)?.says(0, &["proved"]);
+    Ok(())
+}
+
+#[test]
 fn a_fix_that_a_later_commit_takes_back_stays_apart_from_it() -> Tested {
     let lab = project("fold-taken-back")?;
     lab.commit("rows", &[(CRITERIA, ROWS), (TEST, CHECK)])?;

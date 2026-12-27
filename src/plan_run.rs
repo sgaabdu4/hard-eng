@@ -585,7 +585,7 @@ impl Verifying<'_> {
                         name: title,
                         replay_file,
                         head_file,
-                        from_head,
+                        unfixed: from_head.then(|| facts.fixes.clone()),
                     };
                     judged.asks.push((name.clone(), ask));
                 }
@@ -607,6 +607,9 @@ impl Verifying<'_> {
                     let told = faults
                         .iter()
                         .filter(|fault| **fault != regression::Fault::TestNotInHead)
+                        .filter(|fault| {
+                            faults.len() == 1 || **fault != regression::Fault::NoFixAfterStart
+                        })
                         .map(|fault| plan_text::regression_fault(fault, landed))
                         .chain(test_fixes(fixes));
                     judged
@@ -632,13 +635,8 @@ impl Verifying<'_> {
                 replay_file,
                 ..
             } if !self.has_same_text(test, head, (commit, replay_file))? => Some(commit.as_str()),
-            Choice::Faulty(faults)
-                if *faults == [regression::Fault::NoFixAfterStart]
-                    && self.other_test(facts)?.is_none() =>
-            {
-                regression::before_fix(facts)
-            }
-            _ => None,
+            _ if self.other_test(facts)?.is_some() => None,
+            _ => regression::before_fix(facts, &choice),
         };
         let Some(commit) = commit else {
             return Ok((choice, false));
@@ -862,10 +860,9 @@ impl Verifying<'_> {
             if answer.state == State::Proved {
                 proved += 1;
                 lines.push(format!(
-                    "{name}: proved; the test of {}{} fails on the old code (commit {}) and passes on the head{}{}",
+                    "{name}: proved; the test of {} {} passes on the head{}{}",
                     ask.head_file,
-                    if ask.from_head { ", with its text of the head," } else { "" },
-                    ask.commit,
+                    plan_text::failed_at(ask),
                     plan_text::copies(&answer.copies),
                     plan_text::builds(&answer.built)
                 ));
