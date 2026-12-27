@@ -119,7 +119,7 @@ fn step(run: &str) -> String {
         .map(|line| format!("          {line}\n"))
         .collect();
     format!(
-        "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: |\n{run}{KEPT}"
+        "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: |\n{run}{KEPT}    timeout-minutes: 5\n"
     )
 }
 
@@ -295,9 +295,9 @@ fn a_working_directory_and_an_action_of_the_repository_are_followed() -> Tested 
         ".github/actions/stack/action.yml",
         "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: supabase start\n",
     )?;
-    let in_web = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun run journey\n        working-directory: web\n";
-    let action = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/stack\n";
-    let elsewhere = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun run journey\n";
+    let in_web = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun run journey\n        working-directory: web\n    timeout-minutes: 5\n";
+    let action = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/stack\n    timeout-minutes: 5\n";
+    let elsewhere = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun run journey\n    timeout-minutes: 5\n";
     for (workflow, counts) in [(in_web, true), (action, true), (elsewhere, false)] {
         project.write(WORKFLOW, workflow)?;
         let ran = project.check()?;
@@ -555,7 +555,7 @@ fn a_job_that_starts_the_backend_rightly_is_not_refused() -> Tested {
         }
     }
     let project = Project::new("backend-right-action", &APPWRITE)?;
-    project.write(WORKFLOW, "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - uses: hoverkraft-tech/compose-action@v2\n        with:\n          compose-file: appwrite/docker-compose.yml\n")?;
+    project.write(WORKFLOW, "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - uses: hoverkraft-tech/compose-action@v2\n        with:\n          compose-file: appwrite/docker-compose.yml\n    timeout-minutes: 5\n")?;
     if !project.check()?.found().is_empty() {
         bad.push("compose-action");
     }
@@ -709,7 +709,9 @@ fn a_start_that_cannot_be_read_names_the_job_as_not_judged() -> Tested {
         assert!(ran.named("not judged"), "{run:?}:\n{}", ran.said);
     }
     let job = |step: &str| {
-        format!("on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - {step}\n")
+        format!(
+            "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - {step}\n    timeout-minutes: 5\n"
+        )
     };
     for (step, missing, unread) in [
         ("uses: example/docker-compose-action@v1", false, true),

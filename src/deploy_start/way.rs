@@ -9,7 +9,7 @@ use yaml_serde::Value as Yaml;
 /// GitHub stops a job without a limit of its own after this many minutes.
 const NO_LIMIT: u64 = 360;
 /// The longest way through the workflow that the program writes itself, with the jobs for a Mac.
-pub const OWN_WAY: u64 = 85;
+pub const OWN_WAY: u64 = 115;
 /// Each check of a request, and then the way to live, must be through in this time when it uses all of its limits.
 pub const LIMIT: u64 = 30;
 
