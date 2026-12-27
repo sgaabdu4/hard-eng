@@ -12,7 +12,13 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
         if entry.file_type()?.is_dir() {
             copy_tree(&entry.path(), &target)?;
         } else {
-            fs::copy(entry.path(), &target)?;
+            match fs::copy(entry.path(), &target) {
+                // The first run that uses the tool writes a mark beside it, under another name until it is done.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                copied => {
+                    copied?;
+                }
+            }
         }
     }
     Ok(())
