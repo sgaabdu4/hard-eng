@@ -391,3 +391,37 @@ export const signIn = <input autoFocus aria-label=\"Mail\" autoComplete=\"userna
     assert_eq!(report["diagnostics"], Value::Array(Vec::new()));
     Ok(())
 }
+
+#[test]
+fn a_page_of_next_that_the_browser_or_the_server_cannot_run_is_named() -> Result<(), Box<dyn Error>>
+{
+    let dir = scratch("lint-next")?;
+    for folder in ["app", "pages"] {
+        fs::create_dir_all(dir.join(folder))?;
+    }
+    let rows = [
+        (
+            "nextjs/no-async-client-component",
+            "app/a.tsx",
+            "\"use client\";\nexport default async function A() {\n  return <p />;\n}\n",
+            "export default async function A() {\n  return <p />;\n}\n",
+        ),
+        (
+            "nextjs/inline-script-id",
+            "app/b.tsx",
+            "import Script from \"next/script\";\nexport const b = <Script>{`go()`}</Script>;\n",
+            "import Script from \"next/script\";\nexport const b = <Script id=\"go\">{`go()`}</Script>;\n",
+        ),
+        (
+            "nextjs/no-typos",
+            "pages/c.tsx",
+            "export async function getStaticPropss() {\n  return { props: {} };\n}\n",
+            "export async function getStaticProps() {\n  return { props: {} };\n}\n",
+        ),
+    ];
+    for (rule, file, bad, good) in rows {
+        assert!(flagged(&dir, rule, file, bad)?, "{rule}");
+        assert!(!flagged(&dir, rule, file, good)?, "{rule}");
+    }
+    Ok(())
+}
