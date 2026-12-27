@@ -101,12 +101,16 @@ impl<'a> Plan<'a> {
         if self.ended.is_empty() && self.joined.is_empty() {
             return Some(measured(all.clone()));
         }
-        let tests = self.reaching(open);
-        if !tests.is_empty() {
-            return Some(measured(tests));
-        }
+        let mut tests = self.reaching(open);
         let rest: BTreeSet<String> = all.difference(&self.ended).cloned().collect();
         let joined: BTreeSet<String> = rest.intersection(&self.joined).cloned().collect();
+        if !tests.is_empty() {
+            if !joined.is_empty() {
+                // They need a process of their own anyway, so they save a start of their own.
+                tests.extend(rest.difference(&joined).cloned());
+            }
+            return Some(measured(tests));
+        }
         if joined.len() >= FEWEST {
             return Some(Next {
                 tests: joined,
@@ -117,6 +121,22 @@ impl<'a> Plan<'a> {
             tests: rest,
             way: Way::Again,
         })
+    }
+
+    /// The start of other tests that can run at the same time as this one. Its results count whatever this one says.
+    pub(super) fn beside(&self, next: &Next) -> Option<Next> {
+        let rest = self.package.all.difference(&self.ended);
+        let rest = rest.filter(|test| !next.tests.contains(*test));
+        let (tests, way): (BTreeSet<String>, Way) = match next.way {
+            Way::Measured => {
+                let joined = rest.filter(|test| self.joined.contains(*test));
+                (joined.cloned().collect(), Way::Together)
+            }
+            Way::Together => (rest.cloned().collect(), Way::Again),
+            Way::Again => return None,
+        };
+        let fewest = if way == Way::Together { FEWEST } else { 1 };
+        (tests.len() >= fewest).then_some(Next { tests, way })
     }
 
     fn reaching(&mut self, open: &BTreeSet<String>) -> BTreeSet<String> {

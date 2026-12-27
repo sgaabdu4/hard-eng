@@ -15,7 +15,7 @@ use crate::verify;
 use crate::work;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | scripts --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] [--early] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] [--case <point> --test <file> --title <title> | --case <point> --reason <text>] | look --base <commit> [--root <dir>] [--approved <picture> ...] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] [--replace-old] | parts <job>";
@@ -79,7 +79,7 @@ fn command(args: &[String]) -> ExitCode {
         ["packages", "refresh", rest @ ..] => crate::refresh::command(rest),
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => {
-            crate::clean_store::after(run_job_command("check", rest, true, Rc::clone, |asked| {
+            crate::clean_store::after(run_job_command("check", rest, true, Arc::clone, |asked| {
                 let options = |root: &Path, base: &str, records, tools| work::Options {
                     root: root.to_owned(),
                     base: base.to_owned(),
@@ -125,13 +125,13 @@ fn command(args: &[String]) -> ExitCode {
         }
         ["whole", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
-            run_job_command("whole", &words, true, Rc::clone, |asked| {
+            run_job_command("whole", &words, true, Arc::clone, |asked| {
                 apart(asked, "whole", true, crate::whole::run)
             })
         }
         ["setup", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
-            run_job_command("setup", &words, true, Rc::clone, |asked| {
+            run_job_command("setup", &words, true, Arc::clone, |asked| {
                 apart(asked, "setup", false, crate::setup::run)
             })
         }
@@ -395,7 +395,7 @@ fn run_job_command<T>(
     command: &str,
     words: &[&str],
     allow_records: bool,
-    resolve: fn(&Rc<Installed>) -> T,
+    resolve: fn(&Arc<Installed>) -> T,
     run: fn(&work::Options<T>) -> Result<work::Summary, work::CheckError>,
 ) -> ExitCode {
     const NOT_CHECKED: &str =
@@ -503,14 +503,14 @@ impl Installed {
     }
 }
 
-fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
+fn bun_tools(installed: &Arc<Installed>) -> verify::Tools {
     tools_for(installed, false)
 }
 
-fn tools_for(installed: &Rc<Installed>, is_turn_end: bool) -> verify::Tools {
+fn tools_for(installed: &Arc<Installed>, is_turn_end: bool) -> verify::Tools {
     let proof = tools::Proof::of(is_turn_end);
-    let pinned = Rc::clone(installed);
-    let resolved = Rc::clone(installed);
+    let pinned = Arc::clone(installed);
+    let resolved = Arc::clone(installed);
     verify::Tools {
         bun: work::Tool::pinned(
             move || resolved.path("bun", proof),
@@ -523,7 +523,7 @@ fn tools_for(installed: &Rc<Installed>, is_turn_end: bool) -> verify::Tools {
 
 /// Its records have their own folder, because `check` writes the same names for the same files.
 fn apart(
-    asked: &work::Options<Rc<Installed>>,
+    asked: &work::Options<Arc<Installed>>,
     folder: &str,
     reuses: bool,
     run: fn(&check::Options) -> Result<work::Summary, work::CheckError>,
@@ -539,8 +539,8 @@ fn apart(
     })
 }
 
-fn installed() -> Result<Rc<Installed>, String> {
-    Ok(Rc::new(Installed {
+fn installed() -> Result<Arc<Installed>, String> {
+    Ok(Arc::new(Installed {
         lock: tools::embedded_lock().map_err(|error| error.to_string())?,
         data: tools::data_dir_from_env().map_err(|error| error.to_string())?,
         platform: current_platform().map_err(|error| error.to_string())?,
@@ -587,7 +587,7 @@ pub(crate) fn job_options(root: &Path, base: &str) -> Result<check::Options, Str
 
 fn prepare_job<T>(
     args: JobArgs,
-    resolve: fn(&Rc<Installed>) -> T,
+    resolve: fn(&Arc<Installed>) -> T,
 ) -> Result<work::Options<T>, String> {
     let installed = installed()?;
     let own = || work::own_records(&installed.data, &args.root);
