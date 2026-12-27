@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "Three faults that real projects showed are gone, and more needless script code is named.",
+  "scope": "Links of Flutter to Swift packages, the count of const constructors, the GitLab image, lint rules, and one line of verify.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "swift-links", "text": "Links of the Flutter tool to Swift packages are allowed, and links elsewhere stay refused.",
+      "proof": { "kind": "test", "file": "tests/dart_store.rs", "test": "a_link_out_of_the_repository_counts_only_at_the_places_of_the_flutter_tool" } },
+    { "id": "const-constructor", "text": "A const constructor is judged the same, whichever tests run beside it.",
+      "proof": { "kind": "test", "file": "tests/dart_cover.rs", "test": "a_constructor_of_constants_is_never_named_because_its_count_depends_on_the_other_tests" } },
+    { "id": "gitlab-python", "text": "The GitLab jobs of a project with pages to open have python3.",
+      "proof": { "kind": "test", "file": "tests/gitlab_install.rs", "test": "the_script_names_the_programs_and_browsers_that_the_project_needs" } },
+    { "id": "plain-scripts", "text": "Script code that does nothing or says it the long way is named.",
+      "proof": { "kind": "test", "file": "tests/lint_rules.rs", "test": "code_that_does_nothing_or_says_it_the_long_way_is_named" } },
+    { "id": "repair-without-test", "text": "A repair that brings no test is told, and nothing stops.",
+      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "a_repair_that_brings_no_test_is_told_and_stops_nothing" } }
+  ]
+}
