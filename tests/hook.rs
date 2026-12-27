@@ -3039,3 +3039,39 @@ fn a_turn_end_without_compiled_secret_rules_names_the_step_beside_the_other_find
     assert_ne!(after["decision"], "block", "{after}");
     Ok(())
 }
+
+#[test]
+fn a_session_start_names_another_session_that_still_runs_in_the_folder() -> Tested {
+    let Repo { root, xdg, .. } = workspace("hook-beside")?;
+    let mut session = Session::new(Client::Claude, &root, &xdg);
+    let said = "Another session is open in this folder";
+    session.id = "first".into();
+    let input = xdg.join("first.json");
+    let start = json!({ "session_id": "other", "cwd": root, "hook_event_name": "SessionStart", "source": "startup" });
+    fs::write(&input, start.to_string())?;
+    // The client of the other session is this shell.
+    let mut other = std::process::Command::new("sh")
+        .args(["-c", "\"$0\" hook < \"$1\"; echo done; read -r end"])
+        .arg(env!("CARGO_BIN_EXE_hard-eng"))
+        .arg(&input)
+        .current_dir(&root)
+        .env("XDG_DATA_HOME", &xdg)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let out = other.stdout.take().ok_or("stdout")?;
+    let mut lines = std::io::BufRead::lines(std::io::BufReader::new(out));
+    assert!(lines.any(|line| line.is_ok_and(|line| line == "done")));
+    let line = session.context("startup")?;
+    assert!(
+        line.contains(&format!("{said} (process {})", other.id())),
+        "{line}"
+    );
+    // The same client goes on with a new session, and the other client has ended.
+    drop(other.stdin.take());
+    other.wait()?;
+    session.id = "second".into();
+    let line = session.context("clear")?;
+    assert!(!line.contains(said), "{line}");
+    Ok(())
+}

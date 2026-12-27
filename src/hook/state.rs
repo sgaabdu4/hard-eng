@@ -65,6 +65,11 @@ impl Slot {
         Slot::of("turn-edits", who.as_bytes())
     }
 
+    /// The session that was last at work in one project, and the process of its client.
+    pub(super) fn at_work(root: &Path) -> Slot {
+        Slot::of("turn-at-work", root.as_os_str().as_encoded_bytes())
+    }
+
     /// Who of one session started the last command that hands in an answer.
     pub(super) fn hands_in(session: &str) -> Slot {
         Slot::of("turn-hands-in", session.as_bytes())
