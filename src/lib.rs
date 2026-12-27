@@ -214,6 +214,7 @@ mod service_record;
 mod service_run;
 mod settled_review;
 mod setup;
+mod short_folder;
 mod signed;
 pub mod small_change;
 mod small_faults;

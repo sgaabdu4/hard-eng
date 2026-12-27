@@ -9,6 +9,7 @@ use crate::languages::python_replay;
 use crate::prepared::{Copies, Digests, Prepared};
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, Side, State, prove};
 use crate::report::{self, CaseEnd, Ended};
+use crate::short_folder::ShortFolder;
 use crate::test_calls::{self, Calls, Runner, is_test_file};
 use crate::work::{self, CheckError, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -584,12 +585,11 @@ fn run_file(
         None => None,
     };
     // What a test leaves in the temporary folder does not reach the next run.
-    let own = out.path().join("tmp");
-    fs::create_dir(&own).map_err(work::io)?;
+    let own = ShortFolder::create(out.path()).map_err(work::io)?;
     let mut command = work::tool_command(&bun.fresh_path()?, folder);
     command
         .envs(work::TEST_ENV)
-        .env("TMPDIR", &own)
+        .env("TMPDIR", own.path())
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(format!("--reporter-outfile={}", git::path_text(&report)?))
         .args(settings)

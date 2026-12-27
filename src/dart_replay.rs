@@ -7,6 +7,7 @@ use crate::dart_test::{self, Runner, Start};
 use crate::git;
 use crate::prepared::Prepared;
 use crate::regression_run::{Seen, Stop};
+use crate::short_folder::ShortFolder;
 use crate::work::{self, CheckError, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -153,8 +154,7 @@ pub(crate) fn run_file(
     };
     let out = work::TempFolder::create("hard-eng-replay")?;
     // What a test leaves in the temporary folder does not reach the next run.
-    let own = out.path().join("tmp");
-    fs::create_dir(&own).map_err(io)?;
+    let own = ShortFolder::create(out.path()).map_err(io)?;
     let start = Start {
         runner,
         package: &package,
@@ -165,7 +165,7 @@ pub(crate) fn run_file(
         together: false,
     };
     let ran = dart_test::run(&start, |mut command| {
-        command.env("TMPDIR", &own);
+        command.env("TMPDIR", own.path());
         lease.output(command)
     })?;
     Ok(dart_test::ended(&ran.report, ran.lines).map_err(|_| Stop::NoReport))
