@@ -15,6 +15,12 @@ pub(super) const RULE: &str = "test-left-out";
 static OWN: LazyLock<Result<Regex, fancy_regex::Error>> = LazyLock::new(|| {
     Regex::new(r#"\b(?:defineConfig|PlaywrightTestConfig)\b[^;"']*["']@playwright/test["']"#)
 });
+/// The file that a command gives Playwright as its settings.
+static GIVEN: LazyLock<Result<Regex, fancy_regex::Error>> = LazyLock::new(|| {
+    Regex::new(
+        r#"\bplaywright\s+test\b[^\n&|;]*?\s(?:-c|--config)(?:=|\s+)?(?:\\?["'])?(?<file>[^\s"'\\]+)"#,
+    )
+});
 /// What Playwright takes when `testMatch` is not set.
 const USUAL: &str = r"(?:^|.*[/\\]).*\.(?:spec|test)\.[cm]?[jt]sx?$";
 /// How many files a finding names.
@@ -164,33 +170,36 @@ fn started<'f>(project: &'f Project<'_>) -> Vec<&'f str> {
                 .as_ref()
                 .is_ok_and(|own| own.is_match(text).unwrap_or(true))
     };
-    let mut commands = None;
+    let commands: Vec<String> = project
+        .named(is_command)
+        .filter_map(|path| project.text(path))
+        .filter(|text| text.contains("playwright"))
+        .collect();
+    let given: BTreeSet<String> = commands
+        .iter()
+        .flat_map(|text| GIVEN.iter().flat_map(|form| form.captures_iter(text)))
+        .filter_map(|found| Some(found.ok()?.name("file")?.as_str()))
+        .map(|file| crate::work::base_name(file).to_owned())
+        .collect();
     let mut all: Vec<(&str, String)> = Vec::new();
-    for path in project.named(|name| name.contains(".config.")) {
+    let also = given.clone();
+    for path in project.named(move |name| name.contains(".config.") || also.contains(name)) {
         let text = project.text(path).unwrap_or_default();
         let name = path.rsplit('/').next().unwrap_or(path);
         // A command can give Playwright a file with any name. Settings of another tool only speak of it.
         let is_named = || !crate::verify::is_test_file(name) && is(&text);
-        if is_any_settings(name) || is_named() {
+        if is_any_settings(name) || given.contains(name) || is_named() {
             all.push((path, text));
         }
     }
-    let mut is_only_a_part = |path: &str| {
+    let is_only_a_part = |path: &str| {
         let name = path.rsplit('/').next().unwrap_or(path);
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
         let ends = ["\"", "'", ".js", ".ts", ".mjs", ".mts"].map(|end| format!("/{stem}{end}"));
         let mut others = all.iter().filter(|(other, _)| *other != path);
         !config::is_settings(name)
             && others.any(|(_, text)| ends.iter().any(|end| text.contains(end)))
-            && !commands
-                .get_or_insert_with(|| {
-                    let texts = project
-                        .named(is_command)
-                        .filter_map(|path| project.text(path));
-                    texts.collect::<Vec<String>>()
-                })
-                .iter()
-                .any(|text| text.contains(name))
+            && !commands.iter().any(|text| text.contains(name))
     };
     let paths: Vec<&str> = all.iter().map(|(path, _)| *path).collect();
     paths

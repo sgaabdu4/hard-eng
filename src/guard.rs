@@ -317,7 +317,8 @@ fn judge(
     let found = match name {
         "git" => {
             texts.extend(git::texts(words));
-            return git::judge(words, overridden, base);
+            return git::carried_option(words, &call.assignments)
+                .or_else(|| git::judge(words, overridden, base));
         }
         "gh" | "glab" => {
             let sends = words.iter().any(|word| word.text == "api");

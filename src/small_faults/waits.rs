@@ -24,7 +24,12 @@ pub(super) fn found(path: &str, text: &str) -> Vec<(u32, &'static str, String)> 
     let is_known = [".dart", ".py", ".swift"]
         .iter()
         .any(|end| path.ends_with(end));
-    if !is_known || !text.contains("await ") || !text.contains("for ") {
+    // A test asks in a fixed order on purpose.
+    if !is_known
+        || !crate::rules::production(path)
+        || !text.contains("await ")
+        || !text.contains("for ")
+    {
         return Vec::new();
     }
     let tree = if path.ends_with(".swift") {
@@ -69,7 +74,7 @@ fn forms() -> Option<Forms> {
             r"(?i)(?:session|connection|transaction|cursor|limiter|queue|lock|stream|socket|page|batch|chunk)|\b(?:tx|trx|conn|em|uow)\b",
         )?,
         fixed: new(
-            r"^(?:const\s*)?[\[({<]|\b[A-Z][A-Z0-9_]+\b|\.values$|(?i:split|group|part|slice|range|window|offset|enumerate)",
+            r"^(?:const\s*)?[\[({<]|\.take\(|\.prefix\(|\[[^\]]*:\s*\d+\s*\]|\b[A-Z][A-Z0-9_]+\b|\.values$|(?i:split|group|part|slice|range|window|offset|enumerate)",
         )?,
     })
 }
@@ -118,7 +123,12 @@ impl Forms {
                 if of(then).contains("await ") || !has_word(of(then), name) {
                     return None;
                 }
-                (keep.name("kept")?.as_str(), read.name("given")?.as_str())
+                let given = read.name("given")?.as_str();
+                // The next read needs the answer before it.
+                if has_word(given, name) {
+                    return None;
+                }
+                (keep.name("kept")?.as_str(), given)
             }
             _ => return None,
         };
@@ -134,11 +144,23 @@ fn has_word(text: &str, word: &str) -> bool {
 
 /// Whether the file writes the list out, so it is short and known.
 fn is_short_list(text: &str, list: &str) -> bool {
-    text.lines().any(|line| {
-        let Some((name, value)) = line.split_once('=') else {
+    let mut from = 0;
+    text.split_inclusive('\n').any(|line| {
+        let start = from;
+        from += line.len();
+        let Some((name, _)) = line.split_once('=') else {
             return false;
         };
+        // The value can begin on the next line.
+        let value = text.get(start + name.len() + 1..).unwrap_or_default();
         let value = value.trim_start().trim_start_matches("const ");
+        // `<Uri>[…]` of Dart.
+        let value = match value.strip_prefix('<') {
+            Some(typed) => typed
+                .split_once('>')
+                .map_or("", |(_, rest)| rest.trim_start_matches('>')),
+            None => value,
+        };
         let is_written = value.starts_with(['[', '{', '('])
             && !["[]", "{}", "()"]
                 .iter()
@@ -236,6 +258,32 @@ mod tests {
                 "func a(ids: [String]) async throws {\n  for try await id in ids {\n    out.append(try await repo.loadUserById(id))\n  }\n}\n",
             ),
         ];
+        let short = |body: &str| {
+            format!(
+                "Future<void> a(List<Uri> urls) async {{\n{body}    out.add(await http.get(url));\n  }}\n}}\n"
+            )
+        };
+        let short = [
+            "  final all = <Uri>[Uri.parse('a')];\n  for (final url in all) {\n",
+            "  final all =\n      [Uri.parse('a'), Uri.parse('b')];\n  for (final url in all) {\n",
+            "  for (final url in urls.take(2)) {\n",
+        ]
+        .map(short);
+        let good = good.into_iter().chain([
+            (
+                "a.py",
+                "async def a(urls):\n    answer = None\n    for url in urls:\n        answer = await client.get(url, cookies=answer and answer.cookies)\n        out.append(answer)\n",
+            ),
+            (
+                "a.py",
+                "async def a(urls):\n    for url in urls[:2]:\n        out.append(await client.get(url))\n",
+            ),
+            (
+                "tests/test_a.py",
+                "async def a(urls):\n    for url in urls:\n        out.append(await client.get(url))\n",
+            ),
+        ]);
+        let good = good.chain(short.iter().map(|text| ("a.dart", text.as_str())));
         for (path, text) in good {
             assert!(found(path, text).is_empty(), "{path}\n{text}");
         }

@@ -315,6 +315,23 @@ fn a_browser_test_that_other_settings_take_is_not_named_as_left_out() -> Fine {
             vec![("e2e/live.config.ts", takes("  testMatch: \"a.spec.ts\",\n"))],
             0,
         ),
+        // A command says that Playwright takes it, whatever its text is.
+        (
+            "given-name",
+            vec![
+                ("e2e/live.config.ts", "import base from \"../playwright.config\";\nexport default { ...base, testDir: \".\", testIgnore: [], testMatch: \"a.spec.ts\" };\n".to_owned()),
+                ("web/package.json", started("../e2e/live.config.ts")),
+            ],
+            0,
+        ),
+        (
+            "given-other-ending",
+            vec![
+                ("e2e/live.ts", "import { devices } from \"@playwright/test\";\nexport default { use: devices[\"Desktop Chrome\"], testMatch: \"a.spec.ts\" };\n".to_owned()),
+                (".github/workflows/live.yml", "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bunx playwright test --config=e2e/live.ts\n".to_owned()),
+            ],
+            0,
+        ),
         (
             "started-base",
             vec![
