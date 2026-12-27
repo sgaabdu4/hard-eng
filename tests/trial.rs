@@ -787,6 +787,18 @@ impl Host {
                 "ref": "refs/heads/main",
                 "object": {"type": "commit", "sha": tip},
             })),
+            // The push before this one is green.
+            "/actions/workflows/ci.yml/runs" => list(
+                "workflow_runs",
+                vec![json!({
+                    "id": 90, "path": WORKFLOW, "event": "push", "run_attempt": 1,
+                    "head_sha": self.base, "head_branch": "main",
+                    "status": "completed", "conclusion": "success",
+                    "repository": repo, "head_repository": repo,
+                    "head_commit": {"id": self.base, "tree_id": self.tree(&self.base)?},
+                    "pull_requests": [],
+                })],
+            ),
             "/actions/runs" => list(
                 "workflow_runs",
                 vec![json!({

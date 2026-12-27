@@ -24,6 +24,12 @@ pub fn is_request(get: impl Fn(&str) -> Option<String>) -> bool {
             && !holds("CI_MERGE_REQUEST_EVENT_TYPE", "merge_train")
 }
 
+/// The same, but a machine of an unknown host tells of no request.
+pub(crate) fn is_known_request(get: impl Fn(&str) -> Option<String>) -> bool {
+    let holds = |name: &str| get(name).as_deref() == Some("true");
+    (holds("GITHUB_ACTIONS") || holds("GITLAB_CI")) && is_request(get)
+}
+
 /// The branch that a run of the host for a request judges.
 pub(crate) fn request_branch(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     let holds = |name: &str| get(name).as_deref() == Some("true");
