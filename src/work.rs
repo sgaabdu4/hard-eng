@@ -1184,7 +1184,7 @@ pub(crate) fn open_store(dir: Option<&Path>, in_ci: bool) -> Result<Option<Store
 
 pub(crate) fn record_folder(records: &Path, tree: &str) -> Result<PathBuf, CheckError> {
     let dir = absolute(records)?.join(tree);
-    fs::create_dir_all(&dir).map_err(io)?;
+    crate::private::shut_folder(&dir).map_err(io)?;
     fs::canonicalize(dir).map_err(io)
 }
 

@@ -1,7 +1,64 @@
 use std::fs::{self, DirBuilder, File};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+pub(crate) const OTHERS_WRITE: u32 = 0o022;
+const OTHERS: u32 = 0o077;
+
+pub(crate) fn account() -> u32 {
+    nix::unistd::geteuid().as_raw()
+}
+
+/// Only the account itself wrote it.
+pub(crate) fn is_own(found: &fs::Metadata, account: u32) -> bool {
+    found.uid() == account && found.mode() & OTHERS_WRITE == 0
+}
+
+/// Takes the right to write from others in a folder of this account and in each one below it. Earlier versions made
+/// these folders with the rights of the umask. A folder that cannot be closed stays as it is.
+pub(crate) fn close_below(top: &Path) {
+    let mut left = vec![top.to_owned()];
+    while let Some(folder) = left.pop() {
+        let Ok(found) = fs::symlink_metadata(&folder) else {
+            continue;
+        };
+        if !found.is_dir() || found.uid() != account() {
+            continue;
+        }
+        close(&folder, &found);
+        // Nobody else comes through such a folder.
+        if found.mode() & OTHERS == 0 {
+            continue;
+        }
+        let inside = fs::read_dir(&folder).into_iter().flatten().flatten();
+        left.extend(
+            inside
+                .filter(|one| one.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|one| one.path()),
+        );
+    }
+}
+
+/// Takes the right to write from others, where they have it.
+pub(crate) fn close(folder: &Path, found: &fs::Metadata) {
+    if found.mode() & OTHERS_WRITE != 0 {
+        let mode = found.mode() & 0o7777 & !OTHERS_WRITE;
+        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(mode));
+    }
+}
+
+/// Makes the folder and each missing one above it. No other account can write there, whatever the
+/// umask is.
+pub(crate) fn closed_folder(path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o755).create(path)
+}
+
+/// Makes a folder in which another program writes with the rights of the umask, so no other account comes in.
+pub(crate) fn shut_folder(path: &Path) -> io::Result<()> {
+    path.parent().map_or(Ok(()), closed_folder)?;
+    DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
 
 /// A folder that no other account can open. It is removed on drop, and the next one with the same
 /// prefix removes those that a killed run of the same account left: a run holds a lock on its
@@ -20,7 +77,7 @@ impl PrivateFolder {
 
     /// Leaves the folders of killed runs where they are.
     pub(crate) fn create_beside(parent: &Path, prefix: &str) -> io::Result<PrivateFolder> {
-        fs::create_dir_all(parent)?;
+        closed_folder(parent)?;
         for _ in 0..100 {
             let path = parent.join(name(prefix, std::process::id(), crate::work::unique()));
             DirBuilder::new().mode(0o700).create(&path)?;
@@ -164,5 +221,33 @@ fn a_folder_that_another_start_removed_before_the_lock_is_not_used() -> io::Resu
     let replaced = locked(early, &path).is_some();
     fs::remove_dir_all(&parent)?;
     assert_eq!((kept, removed, replaced), (true, false, false));
+    Ok(())
+}
+
+#[test]
+fn an_open_folder_of_an_earlier_version_is_closed_with_those_below_it() -> io::Result<()> {
+    let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
+    let (deep, shut) = (parent.join("records/tree"), parent.join("shut"));
+    let outside = parent.with_extension("outside");
+    fs::create_dir_all(&deep)?;
+    fs::create_dir_all(shut.join("inside"))?;
+    fs::create_dir(&outside)?;
+    std::os::unix::fs::symlink(&outside, parent.join("link"))?;
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let open = [parent.as_path(), &parent.join("records"), &deep, &outside];
+    for folder in open {
+        set(folder, 0o775)?;
+    }
+    set(&shut, 0o700)?;
+    close_below(&parent);
+    let mode = |path: &Path| fs::metadata(path).map(|found| found.mode() & 0o777);
+    let modes: Vec<u32> = open
+        .into_iter()
+        .chain([shut.as_path()])
+        .flat_map(mode)
+        .collect();
+    fs::remove_dir_all(&parent)?;
+    fs::remove_dir(&outside)?;
+    assert_eq!(modes, [0o755, 0o755, 0o755, 0o775, 0o700]);
     Ok(())
 }

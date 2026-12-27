@@ -28,7 +28,7 @@ impl Folder {
         let all = tools::data_dir_from_env().ok()?.join(FOLDER);
         let path = all.join(name);
         let is_new = !path.exists();
-        fs::create_dir_all(&path).ok()?;
+        crate::private::shut_folder(&path).ok()?;
         if is_new {
             remove_old(&all);
         }

@@ -384,7 +384,7 @@ fn starts(
         };
         // Two jobs run at once, and a file that one of them writes is empty for a moment.
         let place = dir.join(format!("python-{job}-{number}"));
-        fs::create_dir_all(&place).map_err(io)?;
+        crate::private::closed_folder(&place).map_err(io)?;
         let settings = place.join(MANIFEST);
         fs::write(&settings, self::settings(lowest)).map_err(io)?;
         let inside = |file: String| match file.strip_prefix(&format!("{owner}/")) {
