@@ -356,6 +356,8 @@ fn is_written(name: &str, around: &Surroundings<'_>) -> bool {
 struct Asked {
     bodies: Vec<Source>,
     base: Option<Word>,
+    /// The branch that the request brings, when the command names one.
+    head: Option<Word>,
     repo: Option<String>,
     draft: bool,
     creates: bool,
@@ -429,7 +431,9 @@ pub(super) fn judge(
         None => None,
     };
     if asked.creates
-        && let Some(why) = base.as_deref().and_then(|base| takes_more(&root, base))
+        && let Some(why) = base
+            .as_deref()
+            .and_then(|base| takes_more(&root, base, asked.head.as_ref()))
     {
         return Some(why);
     }
@@ -453,20 +457,29 @@ pub(super) fn judge(
 }
 
 /// Why a request into the default branch would bring work that waits on `develop` along.
-fn takes_more(root: &Path, base: &str) -> Option<String> {
+fn takes_more(root: &Path, base: &str, head: Option<&Word>) -> Option<String> {
     const WORK: &str = "develop";
     let default = git::origin_default(root).ok()??;
-    let branch = git::branch(root).ok()??;
+    let branch = match head {
+        // `owner:branch` stands for the fork of another person.
+        Some(word) => word.is_known().then(|| word.text.clone())?,
+        None => git::branch(root).ok()??,
+    };
     if base != default || base == WORK || branch == WORK || branch.starts_with("release") {
         return None;
     }
     let of = |name: &str| git::resolve(root, name).ok();
-    let head = of("HEAD")?;
+    let head = match head {
+        Some(_) => of(&format!("refs/heads/{branch}"))
+            .or_else(|| of(&format!("refs/remotes/origin/{branch}")))?,
+        None => of("HEAD")?,
+    };
     let waiting = of(&format!("refs/remotes/origin/{WORK}"))?;
     let released = of(&format!("refs/remotes/origin/{default}"))?;
     let shared = git::merge_base(root, &head, &waiting).ok()?;
     let is_released = git::merge_base(root, &shared, &released).is_ok_and(|old| old == shared);
-    (!is_released).then(|| {
+    // A branch with nothing but the work of `develop` is a release, whatever its name is.
+    (!is_released && shared != head).then(|| {
         format!(
             "This branch starts from `{WORK}`, and the request goes into `{default}`, so it brings each change along that still waits on `{WORK}`. Next step: name the base `{WORK}`. For a fix that `{default}` needs at once, start a branch from `{default}`."
         )
@@ -588,6 +601,9 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
                 }
                 (true, "-B" | "--base") | (false, "-b" | "--target-branch") => {
                     asked.base = Some(value);
+                }
+                (true, "-H" | "--head") | (false, "-s" | "--source-branch") => {
+                    asked.head = Some(value);
                 }
                 _ => {}
             },
