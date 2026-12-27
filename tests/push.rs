@@ -477,6 +477,74 @@ fn a_big_change_with_no_plan_is_told_before_its_pull_request() -> Fine {
     Ok(())
 }
 
+/// The same two faults that a run of the host refuses, while the work is not committed yet.
+#[test]
+fn the_local_check_and_verify_tell_of_a_missing_plan_and_of_a_landed_plan_whose_test_is_gone()
+-> Fine {
+    let (mut project, _) = workspace("push-told-before")?;
+    let test = "packages/shared/src/landed.test.ts";
+    let body = |name: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ addCents, toCents }} from \"./money\";\n\ntest(\"{name}\", () => {{\n  expect(addCents(toCents(1), toCents(2))).toBe(toCents(3));\n}});\n"
+        )
+    };
+    let plan = |name: &str| {
+        format!(
+            r#"{{"schema_version":1,"outcome":"The sum is right","scope":"money","undo":"revert","criteria":[{{"id":"sum","text":"It adds","proof":{{"kind":"test","file":"{test}","test":"{name}"}}}}]}}"#
+        )
+    };
+    let file = "features/landed/criteria.json";
+    write(&project.root, test, &body("is landed"))?;
+    project.commit(file, &plan("is landed"))?;
+    git(&project.root, &["checkout", "-q", "-B", "main"])?;
+    git(&project.root, &["branch", "-q", "-D", "feature"])?;
+    let base = project.publish_main()?;
+    let ran = |command: &str, base: &str| -> Result<Output, Box<dyn Error>> {
+        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        Ok(program.args([command, "--base", base]).output()?)
+    };
+    let is_owed = |out: &Output| said(out).contains("no plan yet: the change is big, because ");
+    let more = "packages/shared/src/more.ts";
+    let most = "packages/shared/src/most.ts";
+    assert!(!is_owed(&ran("check", "origin/main")?));
+    write(&project.root, more, "export const more = 1;\n")?;
+    for base in ["origin/main", &base] {
+        let out = ran("check", base)?;
+        let named = format!("it adds, deletes or renames {more}");
+        assert!(
+            is_owed(&out) && said(&out).contains(&named),
+            "{}",
+            said(&out)
+        );
+    }
+    let own = "features/more/criteria.json";
+    write(&project.root, own, &plan("is landed"))?;
+    assert!(!is_owed(&ran("check", "origin/main")?));
+    // The plan stands before this base, so a part of the branch is not asked for one of its own.
+    let part = project.commit_all("more")?;
+    write(&project.root, most, "export const most = 1;\n")?;
+    assert!(!is_owed(&ran("check", &part)?));
+
+    for file in [more, most] {
+        fs::remove_file(project.root.join(file))?;
+    }
+    let gone = format!(
+        "proof-failed: the criteria file {file} does not hold: row 1 (sum): {test} holds its test no more"
+    );
+    has(&ran("verify", "origin/main")?, true, &[]);
+    write(&project.root, test, &body("is renamed"))?;
+    for base in ["origin/main", "HEAD"] {
+        has(&ran("verify", base)?, false, &[&gone, " 0 failed"]);
+    }
+    for file in [file, own] {
+        write(&project.root, file, &plan("is renamed"))?;
+    }
+    let mended = ran("verify", "origin/main")?;
+    has(&mended, true, &[]);
+    assert!(!said(&mended).contains("proof-failed"), "{}", said(&mended));
+    Ok(())
+}
+
 #[test]
 fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -> Fine {
     let (mut project, _) = workspace("push-proof")?;

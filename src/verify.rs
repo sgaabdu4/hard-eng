@@ -511,6 +511,29 @@ pub fn run_as(
     Ok(summary)
 }
 
+/// Adds to a run on the machine of the writer what the host refuses and no test has to tell.
+pub(crate) fn with_gone_tests(
+    mut summary: Summary,
+    root: &Path,
+    base: &str,
+) -> Result<Summary, CheckError> {
+    if origin::judges_request(&origin::current()?) || !git::may_know_origin(root) {
+        return Ok(summary);
+    }
+    let lines = match stored_proof::gone_tests(root, base) {
+        Ok(lines) => {
+            summary.passed &= lines.is_empty();
+            lines
+        }
+        Err(error) => vec![format!(
+            "not proved yet: the criteria files cannot be judged: {error}"
+        )],
+    };
+    let before_end = summary.lines.len().saturating_sub(1);
+    summary.lines.splice(before_end..before_end, lines);
+    Ok(summary)
+}
+
 fn run_jobs(
     options: &Options,
     writer: Writer,
