@@ -30,12 +30,10 @@ pub(crate) fn is_code(file: &str) -> bool {
     tsc::is_source(file) || ending.is_none_or(|ending| ENDINGS.contains(&ending))
 }
 
-/// The name of a plan, `features/<name>/criteria.json`.
+/// The name of a plan, `features/<name>/criteria.json` in any folder.
 fn plan_name(path: &str) -> Option<&str> {
-    let name = path
-        .strip_prefix("features/")?
-        .strip_suffix("/criteria.json")?;
-    (!name.contains('/')).then_some(name)
+    let (folder, name) = path.strip_suffix("/criteria.json")?.rsplit_once('/')?;
+    (folder == "features" || folder.ends_with("/features")).then_some(name)
 }
 
 /// Whether a text can lead to a plan: by a walk of any folder, by its folder or by its name without an ending.
