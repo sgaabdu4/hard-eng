@@ -1,7 +1,7 @@
 #!/bin/bash
 # Which rules are needed for: names by the second service, opening a link in another program, ps
 O='(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))(deny network-outbound (literal "/private/var/run/mDNSResponder"))'
-N="$O"'(deny mach-lookup (global-name "com.apple.dnssd.service"))(deny lsopen)(allow process-exec (literal "/bin/ps") (with no-sandbox))'
+N="$O"'(deny mach-lookup (global-name "com.apple.dnssd.service") (global-name-regex #"^com\.apple\.nsurlsessiond"))(deny lsopen)(allow process-exec (literal "/bin/ps") (with no-sandbox))'
 cat > d.c <<'C'
 #include <dns_sd.h>
 #include <stdio.h>
@@ -17,8 +17,8 @@ let q = DispatchQueue(label: "q"); let s = DispatchSemaphore(value: 0)
 let c = NWConnection(host: "example.com", port: 443, using: .tls)
 c.stateUpdateHandler = { print("nw \($0)"); if case .ready = $0 { s.signal() } }
 c.start(queue: q); _ = s.wait(timeout: .now() + 4)
-let t = URLSession(configuration: .background(withIdentifier: "he.trial")).downloadTask(with: URL(string: "https://example.com")!); t.resume()
-let u = URLSession.shared.dataTask(with: URL(string: "https://example.com")!) { d, r, e in print("url \(e == nil ? "OPEN" : "shut")"); s.signal() }; u.resume(); _ = s.wait(timeout: .now() + 6)
+let t = URLSession(configuration: .background(withIdentifier: "he.trial.\(ProcessInfo.processInfo.processIdentifier)")).downloadTask(with: URL(string: "https://example.com")!); t.resume()
+let u = URLSession(configuration: .ephemeral).dataTask(with: URL(string: "https://example.com")!) { d, r, e in print("url \(e == nil ? "OPEN" : "shut")"); s.signal() }; u.resume(); _ = s.wait(timeout: .now() + 6)
 sleep(2); print("background received \(t.countOfBytesReceived) state \(t.state.rawValue) error \(String(describing: t.error))")
 S
 swiftc n.swift -o n 2>&1 | grep error

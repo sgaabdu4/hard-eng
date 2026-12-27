@@ -4,7 +4,7 @@ T=$(find "$HOME/.local/share/hard-eng/tools/agent-browser" -name agent-browser -
 C=$(find "$HOME/.local/share/hard-eng/tools/chrome-headless-shell" -name chrome-headless-shell -type f | head -1)
 echo "tool $T"; echo "browser $C"; sw_vers | tr '\n' ' '; echo
 ALL='(version 1)(allow default)(deny network*)'
-OUT='(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))(deny network-outbound (literal "/private/var/run/mDNSResponder"))(deny mach-lookup (global-name "com.apple.dnssd.service"))(deny lsopen)(allow process-exec (literal "/bin/ps") (with no-sandbox))'
+OUT='(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))(deny network-outbound (literal "/private/var/run/mDNSResponder"))(deny mach-lookup (global-name "com.apple.dnssd.service") (global-name-regex #"^com\.apple\.nsurlsessiond"))(deny lsopen)(allow process-exec (literal "/bin/ps") (with no-sandbox))'
 d=$(mktemp -d /tmp/he-trial.XXXX); cd "$d"; echo '{}' > c.json; echo '<title>harmless</title><h1>Hello</h1>' > index.html
 python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 & H=$!
 sleep 1
