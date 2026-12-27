@@ -687,6 +687,9 @@ fn run_refused(row: &Refused) -> Fine {
         let is_judged = host == "check" && row.changed == Some("removed");
         let failed = if is_judged && lock.contains(['\u{2028}', '\u{2029}']) {
             "1 failed: packages"
+        } else if host == "check" && !row.is_committed && matches!(row.makes, Makes::Twice) {
+            // The line of the second key is named too.
+            "1 failed: own-rules"
         } else {
             "0 failed"
         };
