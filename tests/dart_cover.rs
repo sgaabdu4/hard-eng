@@ -324,6 +324,54 @@ fn places(coverage: &Coverage) -> Vec<(u32, String)> {
         .collect()
 }
 
+#[test]
+fn a_constructor_of_constants_is_never_named_because_its_count_depends_on_the_other_tests() -> Fine
+{
+    let source = "class Chip {
+  const Chip.small(
+    this.size,
+  ) : assert(size > 0),
+      wide = size > 9;
+
+  Chip.plain(this.size) : wide = false;
+  final int size;
+  final bool wide;
+  final int height = 4;
+  int area() => size * height;
+}
+";
+    let judged = |case: &str, made: u64, plain: u64, area: u64| -> Result<_, Box<dyn Error>> {
+        let lines = [(2, made), (4, made), (5, made), (7, plain), (11, area)];
+        Ok(places(&all_of(
+            case,
+            source,
+            &record(&lines, &[(11, area)]),
+        )?))
+    };
+    assert_eq!(judged("dart-cover-const-run", 1, 1, 1)?, []);
+    assert_eq!(judged("dart-cover-const", 0, 1, 1)?, []);
+    assert_eq!(
+        judged("dart-cover-const-no-test", 0, 0, 0)?,
+        named(&[(7, UNCOVERED), (11, UNCOVERED)])
+    );
+    let header = "class const R(final int v) {\n  final int twice = v * 2;\n}\n";
+    for made in [0, 1] {
+        let judged = all_of(
+            "dart-cover-const-header",
+            header,
+            &record(&[(1, made)], &[]),
+        )?;
+        assert_eq!(places(&judged), []);
+    }
+    let one_line = "class Dot { const Dot(); int area() => 1; }\n";
+    let lcov = record(&[(1, 0)], &[(1, 0)]);
+    assert_eq!(
+        places(&all_of("dart-cover-const-line", one_line, &lcov)?),
+        named(&[(1, UNCOVERED)])
+    );
+    Ok(())
+}
+
 fn named(places: &[(u32, &str)]) -> Vec<(u32, String)> {
     places
         .iter()

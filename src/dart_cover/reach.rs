@@ -55,6 +55,8 @@ enum Owner {
     #[default]
     Nothing,
     Never,
+    /// A constructor of constants: its count depends on the test files that run with it, and it can hold no statement.
+    Constant,
     Region(usize),
     Field {
         class: usize,
@@ -84,6 +86,8 @@ struct Region {
 #[derive(Default)]
 struct Class {
     constant: bool,
+    /// Each value of its fields is a constant, so no line of them runs.
+    is_fixed: bool,
     header: Owner,
     makers: Vec<u32>,
     members: Vec<u32>,
@@ -115,6 +119,18 @@ pub fn start(node: Node<'_>) -> u32 {
 
 fn named_at(node: Node<'_>) -> u32 {
     start(node.child_by_field_name("name").unwrap_or(node))
+}
+
+fn makes_constants(class: Node<'_>) -> bool {
+    let mut open = vec![class];
+    while let Some(node) = open.pop() {
+        match node.kind() {
+            "constant_constructor_signature" => return true,
+            "function_body" => {}
+            _ => open.extend(all_children(node)),
+        }
+    }
+    false
 }
 
 fn is_jump(node: Node<'_>) -> bool {
@@ -304,21 +320,28 @@ impl<'t> Walk<'t> {
     fn class(&mut self, node: Node<'t>) {
         let constant = node.kind() == "enum_declaration";
         let index = self.reach.classes.len();
-        let mut class = Class {
-            constant,
-            ..Class::default()
-        };
         let header = all_children(node).into_iter().find(|part| {
             matches!(
                 part.kind(),
                 "primary_constructor" | "extension_type_representation"
             )
         });
+        let is_const = header.is_some_and(|part| holds(node, "const") || holds(part, "const"));
+        let mut class = Class {
+            constant,
+            is_fixed: constant || is_const || makes_constants(node),
+            ..Class::default()
+        };
         let mut own = Owner::Nothing;
         if header.is_some() && !constant {
-            let row = named_at(node);
-            own = self.function(row, Owner::Nothing);
-            class.makers.push(row);
+            if is_const {
+                self.reach.always_listed = true;
+                own = Owner::Constant;
+            } else {
+                let row = named_at(node);
+                own = self.function(row, Owner::Nothing);
+                class.makers.push(row);
+            }
         }
         class.header = own;
         self.reach.classes.push(class);
@@ -351,8 +374,8 @@ impl<'t> Walk<'t> {
             .into_iter()
             .find(|part| part.kind() == "method_signature")
             .unwrap_or(inner);
-        let makes = holds(signature, "constructor_signature")
-            || holds(signature, "constant_constructor_signature");
+        let is_constant = holds(signature, "constant_constructor_signature");
+        let makes = holds(signature, "constructor_signature") || is_constant;
         let row = start(node);
         let own = if holds(signature, "primary_constructor_body_signature") {
             header
@@ -363,6 +386,9 @@ impl<'t> Walk<'t> {
             || holds(inner, "initialized_identifier_list")
         {
             return self.variables(inner, class);
+        } else if is_constant {
+            self.reach.always_listed = true;
+            Owner::Constant
         } else if makes || signature != inner {
             let own = self.function(row, Owner::Nothing);
             if let Some(known) = self.reach.classes.get_mut(index) {
@@ -413,7 +439,7 @@ impl<'t> Walk<'t> {
         let Some(class) = self.reach.classes.get_mut(index) else {
             return Owner::Nothing;
         };
-        if class.constant {
+        if class.is_fixed {
             return Owner::Nothing;
         }
         if late {
@@ -535,6 +561,18 @@ impl Reach {
         self.words.contains_key(&row) || self.marks.contains_key(&row)
     }
 
+    /// The report may list this line without a hit although a test makes the object.
+    pub fn is_constant(&self, row: u32) -> bool {
+        let owners = || {
+            [&self.words, &self.marks]
+                .into_iter()
+                .filter_map(|rows| rows.get(&row))
+                .flatten()
+        };
+        owners().any(|owner| *owner == Owner::Constant)
+            && owners().all(|owner| matches!(owner, Owner::Constant | Owner::Nothing))
+    }
+
     pub fn unlisted(&self, row: u32, listed: &Listed) -> Option<&'static str> {
         let rules = |rows: &BTreeMap<u32, BTreeSet<Owner>>| -> Vec<Option<&'static str>> {
             let owners = rows.get(&row).into_iter().flatten();
@@ -555,7 +593,7 @@ impl Reach {
 
     fn missed(&self, owner: Owner, listed: &Listed) -> Option<&'static str> {
         let index = match owner {
-            Owner::Nothing => return None,
+            Owner::Nothing | Owner::Constant => return None,
             Owner::Never => return Some(UNCOVERED),
             Owner::Field { class, plain } => {
                 return missed_field(self.classes.get(class)?, plain, listed);
