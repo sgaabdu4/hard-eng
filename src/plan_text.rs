@@ -129,7 +129,7 @@ pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
     let what = match calls {
         Calls::One(_) => return None,
         Calls::None => {
-            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text), or with the title of each group around it, as group > test. In Python it is the name of the test function, or TestClass > test_name."
+            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text), or with the title of each group around it, as group > test. A test that runs once for each entry of a list, as test.each, cannot be named: write the claim as a plain test. In Python it is the name of the test function, or TestClass > test_name."
         }
         Calls::Failing => {
             "marks this test with failing, so a pass of it means a fault. Next step: write it as a plain test."
