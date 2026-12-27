@@ -3786,7 +3786,7 @@ fn hooks_and_stricter_settings_that_a_change_takes_out_are_told() -> Result<(), 
     assert!(told.contains(&line), "{told}");
 
     // The only file of its folder.
-    for alone in [settings, push] {
+    for alone in [settings, push, ".codex/rules/hard-eng-guard.rules"] {
         let text = fs::read_to_string(repo.root.join(alone))?;
         fs::remove_file(repo.root.join(alone))?;
         let told = said_by(&repo, "check", 0)?;

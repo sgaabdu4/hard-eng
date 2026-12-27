@@ -1945,6 +1945,8 @@ fn a_fault_that_the_session_pushed_to_the_base_branch_still_blocks() -> Tested {
     repo.append(MONEY, "\nexport const   mine = 1;\n")?;
     git(root, &["commit", "-q", "-a", "-m", "mine"])?;
     git(root, &["push", "-q", "origin", "HEAD:main"])?;
+    // The start keeps its time, also after a turn end.
+    std::thread::sleep(Duration::from_millis(1_100));
     let reason = session.blocked()?;
     assert!(reason.contains(MONEY), "{reason}");
     assert!(!reason.contains("theirs.ts"), "{reason}");

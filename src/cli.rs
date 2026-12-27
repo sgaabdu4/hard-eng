@@ -104,7 +104,8 @@ fn command(args: &[String]) -> ExitCode {
                     })?;
                 }
                 let summary = crate::plan_owed::with_refusal(summary, &asked.root, &asked.base)?;
-                crate::beside::told("check", &own.root, &own.base, summary)
+                let summary = crate::beside::told("check", &own.root, &own.base, summary)?;
+                Ok(crate::codex::told(&own.root, summary))
             }))
         }
         ["verify", rest @ ..] => crate::clean_store::after(run_job_command(
@@ -114,7 +115,8 @@ fn command(args: &[String]) -> ExitCode {
             bun_tools,
             |options| {
                 let summary = verify::run(options)?;
-                crate::beside::told("verify", &options.root, &options.base, summary)
+                let summary = crate::beside::told("verify", &options.root, &options.base, summary)?;
+                Ok(crate::codex::told(&options.root, summary))
             },
         )),
         ["faults", rest @ ..] => {

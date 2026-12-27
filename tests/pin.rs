@@ -1912,6 +1912,7 @@ fn a_file_of_install_that_git_ignores_is_written_and_named() -> Tested {
         ".claude/settings.json",
         ".codex/hooks.json",
         ".agents/hooks.json",
+        ".codex/rules/hard-eng-guard.rules",
         "AGENTS.md",
     ];
     let line = |name: &str| {
@@ -1938,7 +1939,7 @@ fn a_file_of_install_that_git_ignores_is_written_and_named() -> Tested {
         }
         project.git(&["add", "-f", "AGENTS.md", ".claude/settings.json"])?;
         let told = project.installed()?;
-        for (name, is_named) in names.into_iter().zip([false, true, true, false]) {
+        for (name, is_named) in names.into_iter().zip([false, true, true, true, false]) {
             assert_eq!(told.contains(&line(name)), is_named, "{name}: {told}");
         }
     }

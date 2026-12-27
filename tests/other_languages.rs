@@ -581,6 +581,57 @@ fn settings_above_a_package_that_check_javascript_keep_its_type_job() -> Tested 
 }
 
 #[test]
+fn a_codex_session_whose_hooks_did_not_start_is_told_so() -> Tested {
+    let mut with = project("codex-hooks-off", &[("a.txt", "one\n")])?;
+    assert!(ws::hard_eng(&with.root, &["install"])?.status.success());
+    commit(&mut with)?;
+    let without = project("codex-no-hooks", &[("a.txt", "one\n")])?;
+    let run = |repo: &Repo, command: &str, session: Option<&str>| -> Result<_, Box<dyn Error>> {
+        let mut program = ws::program()?;
+        program.args([command, "--base", &repo.base]);
+        program
+            .current_dir(&repo.root)
+            .env("XDG_DATA_HOME", &repo.xdg);
+        program.env_remove("CODEX_SESSION_ID");
+        if let Some(session) = session {
+            program.env("CODEX_SESSION_ID", session);
+        }
+        let out = program.output()?;
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        Ok(text(&out.stdout).contains("Codex started no hook of Hard Eng in this session"))
+    };
+    for command in ["check", "verify"] {
+        assert!(run(&with, command, Some("s1"))?, "{command}");
+        assert!(!run(&with, command, None)?, "{command} without Codex");
+        assert!(
+            !run(&without, command, Some("s1"))?,
+            "{command} without hooks"
+        );
+    }
+    // A long session can end a turn when its start is no longer kept.
+    for (event, session) in [("SessionStart", "s1"), ("Stop", "s2")] {
+        assert!(run(&with, "check", Some(session))?, "{event}");
+        let input = serde_json::json!({
+            "hook_event_name": event, "source": "startup", "session_id": session,
+            "turn_id": "t", "stop_hook_active": false, "cwd": with.root,
+        });
+        let mut hook = ws::program()?
+            .arg("hook")
+            .env("XDG_DATA_HOME", &with.xdg)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        let mut stdin = hook.stdin.take().ok_or("no input")?;
+        std::io::Write::write_all(&mut stdin, input.to_string().as_bytes())?;
+        drop(stdin);
+        assert!(hook.wait()?.success(), "{event}");
+        assert!(!run(&with, "check", Some(session))?, "{event}");
+    }
+    assert!(run(&with, "check", Some("s3"))?);
+    Ok(())
+}
+
+#[test]
 fn a_run_below_the_top_names_the_changed_files_that_it_did_not_look_at() -> Tested {
     let files = [("docs/page.md", "one\n"), ("app/list.txt", "one\n")];
     let repo = project("below-top", &files)?;

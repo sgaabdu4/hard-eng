@@ -198,19 +198,22 @@ fn the_parts_of_check_that_the_block_lists_are_the_parts_that_it_has() -> Tested
     Ok(())
 }
 
+const CODEX_RULES: &str = ".codex/rules/hard-eng-guard.rules";
 /// The two hook files with one form.
 const HOOK_FILES: [&str; 2] = [".claude/settings.json", ".codex/hooks.json"];
 const ANTIGRAVITY: &str = ".agents/hooks.json";
 
-/// The tree without the hook files, and without a folder that holds only its hook file.
+/// The tree without the files for the clients, and without a folder that holds only such files.
 fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     let mut found = tree(root)?;
-    for name in HOOK_FILES.into_iter().chain([ANTIGRAVITY]) {
+    let files = HOOK_FILES.into_iter().chain([ANTIGRAVITY]);
+    for name in [CODEX_RULES].into_iter().chain(files) {
         let path = Path::new(name);
         found.remove(path);
-        let folder = path.parent().ok_or("a hook file has a folder")?;
-        if !found.keys().any(|at| at.parent() == Some(folder)) {
-            found.remove(folder);
+        for folder in path.ancestors().skip(1) {
+            if !found.keys().any(|at| at.parent() == Some(folder)) {
+                found.remove(folder);
+            }
         }
     }
     Ok(found)
@@ -342,7 +345,7 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
     assert_eq!(read(&root, "AGENTS.md")?, marked_block());
     assert_eq!(
         said,
-        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
+        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .codex/rules/hard-eng-guard.rules\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
     );
     let here = scratch::scratch("install-new-here")?;
     let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
@@ -430,13 +433,14 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
     for name in ["AGENTS.md", "AGENTS.override.md"]
         .iter()
         .chain(&HOOK_FILES)
-        .chain([&ANTIGRAVITY])
+        .chain([&ANTIGRAVITY, &CODEX_RULES])
     {
         assert_ne!(
             before.remove(Path::new(name)),
             after.remove(Path::new(name))
         );
     }
+    after.remove(Path::new(".codex/rules"));
     assert_eq!(after, before);
     Ok(())
 }
@@ -1847,6 +1851,30 @@ fn the_group_for_patches_leaves_the_trusted_group_for_commands_as_it_is() -> Tes
 }
 
 #[test]
+fn install_writes_the_rules_that_codex_reads_without_trusted_hooks() -> Tested {
+    let root = scratch::scratch("install-codex-rules")?;
+    installed(&root)?;
+    let rules = read(&root, CODEX_RULES)?;
+    assert_eq!(rules, include_str!("../text/guard.rules"));
+    support::write(&root, CODEX_RULES, &format!("{rules}# an older line\n"))?;
+    installed(&root)?;
+    assert_eq!(read(&root, CODEX_RULES)?, rules);
+    assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    let own = "prefix_rule(pattern = [\"ls\"], decision = \"allow\")\n";
+    support::write(&root, CODEX_RULES, own)?;
+    let out = install(&root)?;
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8(out.stderr)?;
+    assert!(said.contains(CODEX_RULES), "{said}");
+    assert_eq!(read(&root, CODEX_RULES)?, own);
+    // Its rules were moved, and the file stayed.
+    support::write(&root, CODEX_RULES, "\n")?;
+    installed(&root)?;
+    assert_eq!(read(&root, CODEX_RULES)?, rules);
+    Ok(())
+}
+
+#[test]
 fn install_keeps_a_text_of_the_project_for_its_commits() -> Tested {
     let root = scratch::scratch("install-attribution")?;
     let own = "{\n  \"attribution\": {\n    \"commit\": \"By the team\"\n  }\n}\n";
@@ -2982,7 +3010,7 @@ fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested 
         return Err(fault.into());
     }
     let left: Vec<PathBuf> = tree_beside_hooks(root)?.into_keys().collect();
-    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\n")
+    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json, .codex/rules/hard-eng-guard.rules\n")
         && read(root, "AGENTS.md")? == format!("{}\nown line\n", marked_block())
         && read(root, OVERRIDE)? == format!("{}\n{large}", override_block())
         && left == [PathBuf::from("AGENTS.md"), PathBuf::from(OVERRIDE)];
