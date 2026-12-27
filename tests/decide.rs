@@ -798,6 +798,43 @@ fn a_change_to_a_workflow_file_is_left_to_a_person_and_names_the_file() -> Resul
 }
 
 #[test]
+fn more_time_for_the_way_to_live_is_left_to_a_person() -> Result<(), Box<dyn Error>> {
+    for (name, before, after, is_refused) in [
+        ("decide-more-time", None, Some(400), true),
+        ("decide-other-time", Some(20), Some(400), true),
+        ("decide-no-time", Some(20), None, true),
+        ("decide-same-time", Some(20), Some(20), false),
+    ] {
+        let file = "hard-eng.json";
+        let mut repo = repo(name, false)?;
+        let plain = fs::read_to_string(repo.root.join(file))?;
+        let with = |minutes: Option<u64>, more: &str| {
+            let time = minutes.map_or_else(String::new, |it| format!("\"way_minutes\": {it}, "));
+            plain.replacen('{', &format!("{{{more}{time}"), 1)
+        };
+        fs::write(repo.root.join(file), with(before, ""))?;
+        git(
+            &repo.root,
+            &["commit", "-q", "-a", "--allow-empty", "-m", "time"],
+        )?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let changed = with(after, "\n");
+        let case = case_from(repo, "", |repo| {
+            repo.append("packages/shared/src/money.ts", ADDITION)?;
+            fs::write(repo.root.join(file), changed)?;
+            Ok(())
+        })?;
+        let base = case.repo.base.clone();
+        git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+        let fake = start(standard(&case)?)?;
+        let answer = ask(&case, &fake, &[])?;
+        let is_told = answer.err.contains("workflow-changed") && answer.err.contains(file);
+        assert_eq!(is_told, is_refused, "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_workflow_that_only_the_base_changed_is_no_change_of_the_pull_request()
 -> Result<(), Box<dyn Error>> {
     let mut case = case("decide-base-workflow")?;

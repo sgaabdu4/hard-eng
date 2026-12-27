@@ -3,6 +3,7 @@ use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::look;
+use crate::project;
 use crate::project_checks;
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
@@ -108,7 +109,15 @@ impl Witness for Host {
 
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let mut changed = changed_by_request(config, base, head)?;
-        changed.retain(|path| JUDGES.iter().any(|judge| path.starts_with(judge)));
+        let at = |rev: &str| -> Result<Option<u64>, git::GitError> {
+            let text = git::file_at(&config.root, rev, project::FILE)?;
+            let text = text.and_then(|text| String::from_utf8(text).ok());
+            Ok(text.and_then(|text| project::way_minutes(&text)))
+        };
+        let is_time = changed.iter().any(|path| path == project::FILE) && at(base)? != at(head)?;
+        changed.retain(|path| {
+            JUDGES.iter().any(|judge| path.starts_with(judge)) || (is_time && path == project::FILE)
+        });
         if changed.is_empty() {
             Ok(Ok(()))
         } else {

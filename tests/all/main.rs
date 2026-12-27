@@ -354,6 +354,8 @@ mod verify;
 mod version_only;
 #[path = "../versions.rs"]
 mod versions;
+#[path = "../way_too_long.rs"]
+mod way_too_long;
 #[path = "../web_guide.rs"]
 mod web_guide;
 #[path = "../whole.rs"]

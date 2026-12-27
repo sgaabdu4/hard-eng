@@ -21,6 +21,7 @@ use crate::server_lists;
 use crate::small_faults::python_lock;
 use crate::style::{self, Design};
 use crate::ui_places::{self, Beyond, LOADING, Places};
+use crate::way_change;
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,11 +35,12 @@ pub(crate) const PARTS: &str = "parts";
 const NOTED_FILES: usize = 10;
 const NO_FILE: &str = "the project holds no file for it";
 /// The rules about deploys. The program reads them with code of its own and not with a pattern.
-const DEPLOYS: [&str; 4] = [
+const DEPLOYS: [&str; 5] = [
     deploy_start::BY_BRANCH,
     deploy_start::BY_REQUEST,
     deploy_start::MIXED,
     deploy_start::REPEATED,
+    deploy_start::TOO_LONG,
 ];
 
 /// Why no check reads this rule. `None`: the program holds no such rule.
@@ -974,6 +976,9 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     });
     let mut deploys = before_deploys.weigh(&fresh)?;
     deploys.unread.retain(|path, _| !partial.contains_key(path));
+    let ways = way_change::weigh(run.root, run.base, run.changes)?;
+    deploys.old += ways.old;
+    deploys.new.extend(ways.new);
     judged.old += deploys.old;
     for found in &deploys.new {
         judged.block(&found.file, found.line, found.rule);
