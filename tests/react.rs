@@ -625,7 +625,10 @@ fn the_own_work_of_a_check_follows_the_change_and_not_the_size_of_the_project() 
     let say = |cost: &Cost| slower("a check", &cost.git, cost.ticks, most);
     assert!(large.git.len() <= small.git.len(), "{:?}", large.git);
     assert_eq!((say(&large), large.code), (None, small.code));
-    let said = say(&check(&project, 3, &BUSY.repeat(9))?).unwrap_or_default();
+    // Only its time counts here: it can miss the two starts that the runs before it had.
+    let busy = check(&project, 3, &BUSY.repeat(9))?;
+    let most = (busy.git.len(), most.1);
+    let said = slower("a check", &busy.git, busy.ticks, most).unwrap_or_default();
     assert!(said.contains("processor time"), "{said}");
     Ok(())
 }
