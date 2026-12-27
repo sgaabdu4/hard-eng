@@ -246,7 +246,9 @@ fn script(needs: &Needs<'_>) -> String {
         words.any(|word| word == *program)
     };
     let called: Vec<&str> = CALLED.into_iter().filter(calls).collect();
-    let needed = format!("need git curl {}", called.join(" "));
+    // The image of the browsers lacks it, and the other one holds it.
+    let python = if needs.has_screens { "python3 " } else { "" };
+    let needed = format!("need git curl {python}{}", called.join(" "));
     let browser = if needs.has_screens { BROWSER } else { "" };
     let scripts = if needs.has_packages { SCRIPTS } else { "" };
     SCRIPT_TEXT
