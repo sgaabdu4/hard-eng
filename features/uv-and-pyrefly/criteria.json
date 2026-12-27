@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng installs uv 0.14.0 with a uvx that runs, takes pyrefly from its new address, and its lint gate builds on a Mac.",
+  "scope": "The uv and pyrefly entries of tools.lock.json, and Linux-only marks on test code that reads /proc. No other tool moves: fallow 4.0.1 and dart-decimate 0.0.84 are not due yet.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "uv-newest", "text": "The pinned uv is 0.14.0, from the files and checksums that uv publishes.",
+      "proof": { "kind": "test", "file": "tests/tools.rs", "test": "the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_records" } },
+    { "id": "pyrefly-address", "text": "pyrefly 1.5.3 comes from pyrefly-org/pyrefly, with the same checksums.",
+      "proof": { "kind": "test", "file": "tests/tools.rs", "test": "the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_records" } },
+    { "id": "uvx-runs", "text": "The install of the pinned uv makes uvx a program too.",
+      "proof": { "kind": "test", "file": "tests/tools.rs", "test": "another_program_of_an_archive_runs_only_when_the_lock_names_it_as_uvx_of_the_pinned_uv" } },
+    { "id": "linux-tests-stay", "text": "The tidy mount test still runs on Linux after the Mac fix.",
+      "proof": { "kind": "pin", "file": "src/tidy_mount_tests.rs", "test": "a_mount_in_a_worktree_keeps_it_and_a_mount_beside_it_does_not" } }
+  ]
+}
