@@ -647,6 +647,6 @@ fn after_merge_with(table: &Path, folder: &Path, head: &str, base: &str) -> Opti
     Some(line)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 #[path = "tidy_mount_tests.rs"]
 mod mount_tests;

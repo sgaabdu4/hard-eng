@@ -1,7 +1,7 @@
 //! What ends a start of Bun that does not end by itself.
 use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, project, said, text};
 use super::moves::one;
-use super::registry::{ENDLESS, shop};
+use super::registry::shop;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -59,7 +59,8 @@ fn a_reply_without_an_end_does_not_take_the_memory_of_the_machine() -> Fine {
         "limits-memory",
         &[("package.json", &one(r#""a": "^1.0.0""#))],
     )?;
-    shop.ground.holds(&[("a", "1.0.0"), (ENDLESS, "1.0.0")])?;
+    shop.ground
+        .holds(&[("a", "1.0.0"), (super::registry::ENDLESS, "1.0.0")])?;
     let start = Instant::now();
     let out = shop
         .command(&["refresh"])?

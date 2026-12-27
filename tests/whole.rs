@@ -525,6 +525,7 @@ fn started(said: &str) -> Vec<&'static str> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
 const STATS: [(&str, &str); 1] = [("HARD_ENG_STATS", "1")];
 
 #[cfg(target_os = "linux")]
