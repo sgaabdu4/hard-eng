@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "The text of a Dart string is never judged as a comment that switches a check off.",
+  "scope": "The job switch-offs-added for Dart files. Code in a string and a comment beside one stay refused.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "text-of-more-lines", "text": "A switch-off in a Dart string of more lines is no finding, and one after the string, in its code, or in a file that cannot be read in full is.",
+      "proof": { "kind": "test", "file": "tests/dart_jobs.rs", "test": "a_dart_switch_off_in_a_text_of_more_lines_is_no_finding_and_a_real_one_beside_it_is" } }
+  ]
+}
