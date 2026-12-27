@@ -2646,6 +2646,28 @@ fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check
 }
 
 #[test]
+fn a_resumed_session_is_told_only_what_it_has_not_heard() -> Tested {
+    let (root, data) = plain("hook-resume-line")?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    let first = session.context("startup")?;
+    for _ in 0..2 {
+        assert_eq!(session.start("resume")?, Value::Null);
+    }
+    assert_eq!(session.context("compact")?, first, "the text was cut away");
+    assert_eq!(session.context("startup")?, first);
+    git(
+        &root,
+        &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+    )?;
+    let other = session.context("resume")?;
+    assert_ne!(other, first);
+    assert_eq!(session.start("resume")?, Value::Null);
+    session.id = "another session".into();
+    assert_eq!(session.context("resume")?, other);
+    Ok(())
+}
+
+#[test]
 fn a_session_start_tells_an_absent_pre_push_hook_with_the_one_step() -> Tested {
     let (root, data) = plain("hook-no-push-hook")?;
     let session = Session::new(Client::Claude, &root, &data);
