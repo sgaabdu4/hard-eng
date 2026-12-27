@@ -1,5 +1,6 @@
 mod event;
 pub(crate) mod handed;
+mod long;
 mod mockup;
 pub(crate) mod repeat;
 mod state;
@@ -150,7 +151,16 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 transcript: transcript.as_ref(),
             };
             let (name, line) = match words {
-                Words::Message(words) => ("UserPromptSubmit", heard.message(words)),
+                Words::Message(words) => {
+                    let long = long::told(&event.session, words);
+                    let lines = [
+                        heard.message(words),
+                        long.filter(|_| project(&event).is_ok()),
+                    ];
+                    let lines: Vec<String> = lines.into_iter().flatten().collect();
+                    let line = (!lines.is_empty()).then(|| lines.join("\n"));
+                    ("UserPromptSubmit", line)
+                }
                 Words::Chosen(answers) => ("PostToolUse", heard.chosen(answers)),
             };
             line.map(|line| Reply::Context(name, line))
@@ -188,7 +198,9 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         Kind::TurnEnd {
             has_helper,
             transcript,
+            message,
         } => {
+            long::keep(&event.session, message);
             let (has_helper, transcript) = (*has_helper, transcript.clone());
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);
