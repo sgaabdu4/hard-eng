@@ -306,6 +306,9 @@ fn tools_install(only: Option<&str>) -> ExitCode {
         Ok(done) => done,
         Err(error) => return finish(Err(error)),
     };
+    if let Ok(data) = tools::data_dir_from_env() {
+        crate::private::close_below(&data);
+    }
     let mut missing = Vec::new();
     let mut is_ready = true;
     for (name, done) in done {
@@ -427,6 +430,9 @@ fn run_job_command<T>(
         return ExitCode::from(2);
     };
     crate::clean_run::leftovers();
+    if let Ok(data) = tools::data_dir_from_env() {
+        crate::private::close_if_open(&data);
+    }
     if allow_records {
         crate::install::keep_push_hook(&args.root);
     }

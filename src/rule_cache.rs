@@ -2,21 +2,18 @@
 //! other account can write, and the same for each folder above it. With the umask 002, the usual
 //! one of many Linux systems, the data folder does not fit. Then the scanner gets the rules in the
 //! private folder of the scan, and the data folder keeps them between the scans.
+use crate::private::{self, OTHERS_WRITE, account, closed_folder, is_own};
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File, Metadata, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const NAME: &str = "compiled";
-const OTHERS_WRITE: u32 = 0o022;
+const ENDING: &str = "vscdb";
 /// In such a folder, as `/tmp` is one, nobody replaces what another account put there.
 const KEEPS_OWNERS: u32 = 0o1000;
 const ROOT: u32 = 0;
-
-fn account() -> u32 {
-    nix::unistd::geteuid().as_raw()
-}
 
 /// The scanner compiles its rules at its first start, for about a minute.
 pub(crate) fn has_rules(folder: &Path) -> bool {
@@ -28,8 +25,9 @@ fn compiled(folder: &Path, account: u32) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     for entry in fs::read_dir(folder)? {
         let file = entry?.path();
-        if file.extension().is_some_and(|end| end == "vscdb")
-            && is_own(&fs::metadata(&file)?, account)
+        if file.extension().is_some_and(|end| end == ENDING)
+            && fs::symlink_metadata(&file)
+                .is_ok_and(|found| found.is_file() && is_own(&found, account))
         {
             files.push(file);
         }
@@ -37,31 +35,82 @@ fn compiled(folder: &Path, account: u32) -> io::Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn is_own(found: &Metadata, account: u32) -> bool {
-    found.uid() == account && found.mode() & OTHERS_WRITE == 0
+/// The folders in which another account can put a folder of its own in the place of this one: the
+/// folder itself and each one above it, the highest first. The account and root are trusted.
+pub(crate) fn open_folders(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    open_to_others(folder, account())
 }
 
-/// Whether nobody but the account and root can put another folder in the place of this one.
+fn open_to_others(folder: &Path, account: u32) -> io::Result<Vec<PathBuf>> {
+    let mut open = Vec::new();
+    for path in [folder.to_owned(), fs::canonicalize(folder)?] {
+        for (height, above) in path.ancestors().enumerate() {
+            let found = fs::symlink_metadata(above)?;
+            let is_trusted = found.uid() == account || found.uid() == ROOT && height > 0;
+            let is_shut = found.is_symlink()
+                || found.mode() & OTHERS_WRITE == 0
+                || found.mode() & KEEPS_OWNERS != 0 && height > 0;
+            if !(is_trusted && is_shut) && !open.iter().any(|one| one == above) {
+                open.push(above.to_owned());
+            }
+        }
+    }
+    open.sort();
+    Ok(open)
+}
+
 fn is_private(folder: &Path, account: u32) -> bool {
-    let is_closed = |path: &Path| {
-        path.ancestors().enumerate().all(|(height, above)| {
-            fs::symlink_metadata(above).is_ok_and(|found| {
-                let is_trusted = found.uid() == account || found.uid() == ROOT && height > 0;
-                let is_shut = found.is_symlink()
-                    || found.mode() & OTHERS_WRITE == 0
-                    || found.mode() & KEEPS_OWNERS != 0 && height > 0;
-                is_trusted && is_shut
-            })
-        })
-    };
-    is_closed(folder) && fs::canonicalize(folder).is_ok_and(|real| is_closed(&real))
+    open_to_others(folder, account).is_ok_and(|open| open.is_empty())
+}
+
+/// Makes `kept` below the data folder. Earlier versions made these folders with the rights of the
+/// umask, so the right to write is taken from others there. Another account could put rules there
+/// until then, and those go.
+pub(crate) fn close(data: &Path, kept: &Path) -> io::Result<()> {
+    closed_folder(kept)?;
+    let mut own: Vec<&Path> = kept
+        .ancestors()
+        .take_while(|folder| folder.starts_with(data))
+        .collect();
+    own.reverse();
+    for folder in own {
+        let found = fs::symlink_metadata(folder)?;
+        if found.is_dir() && found.uid() == account() {
+            private::close(folder, &found);
+        }
+    }
+    for file in foreign(kept, account())? {
+        match fs::remove_file(file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// What stands in the folder and is no plain file that only the account wrote. The scanner makes no folder there.
+fn foreign(folder: &Path, account: u32) -> io::Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let file = entry?.path();
+        let found = match fs::symlink_metadata(&file) {
+            // Another run renames its new files there.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            found => found?,
+        };
+        if !found.is_dir() && !(found.is_file() && is_own(&found, account)) {
+            files.push(file);
+        }
+    }
+    Ok(files)
 }
 
 /// The folder that the scanner gets, and it holds the rules that `kept` has. `temp` is private.
 pub fn folder(kept: &Path, temp: &Path) -> Result<PathBuf, String> {
     let failed = |error: io::Error| format!("the compiled rules cannot be read: {error}");
-    fs::create_dir_all(kept).map_err(failed)?;
-    if is_private(kept, account()) {
+    closed_folder(kept).map_err(failed)?;
+    let is_clean = foreign(kept, account()).map_err(failed)?.is_empty();
+    if is_clean && is_private(kept, account()) {
         return Ok(kept.to_owned());
     }
     let own = temp.join(NAME);
@@ -113,10 +162,9 @@ fn keep(used: &Path, kept: &Path) -> io::Result<()> {
 /// The copy belongs to this account, so the scanner cannot see any more whose file it was. The open
 /// file is judged, because another account can change the name in an open folder.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
-    let mut from = File::open(from)?;
-    if !is_own(&from.metadata()?, account()) {
+    let Some(mut from) = private::open_trusted(from) else {
         return Ok(());
-    }
+    };
     let mut rules = Vec::new();
     from.read_to_end(&mut rules)?;
     let mut to = OpenOptions::new()

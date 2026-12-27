@@ -1,7 +1,108 @@
 use std::fs::{self, DirBuilder, File};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::io::{self, Read};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+pub(crate) const OTHERS_WRITE: u32 = 0o022;
+const OTHERS: u32 = 0o077;
+
+pub(crate) fn account() -> u32 {
+    nix::unistd::geteuid().as_raw()
+}
+
+/// Only the account itself wrote it.
+pub(crate) fn is_own(found: &fs::Metadata, account: u32) -> bool {
+    found.uid() == account && found.mode() & OTHERS_WRITE == 0
+}
+
+/// Whether nobody but the account and root, who can do all, wrote it.
+fn is_trusted(found: &fs::Metadata, account: u32) -> bool {
+    const ROOT: u32 = 0;
+    found.is_file() && (is_own(found, account) || is_own(found, ROOT))
+}
+
+/// Whether the name is a plain file that no other account wrote. A link is none: another account can choose its aim.
+pub(crate) fn is_trusted_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|found| is_trusted(&found, account()))
+}
+
+/// Opens such a file. The open file is judged, because its name can change in an open folder.
+pub(crate) fn open_trusted(path: &Path) -> Option<File> {
+    let file = File::options()
+        .read(true)
+        .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    is_trusted(&file.metadata().ok()?, account()).then_some(file)
+}
+
+pub(crate) fn read_trusted(path: &Path) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_trusted(path)?.read_to_end(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+/// Closes the data folder at the start of a run. Earlier versions made its folders with the rights of the umask. All
+/// is gone through only when the folder itself or one directly in it is open, so a run pays for that one time.
+pub(crate) fn close_if_open(data: &Path) {
+    let Ok(data) = fs::canonicalize(data) else {
+        return;
+    };
+    let is_open = |path: &Path| {
+        fs::symlink_metadata(path).is_ok_and(|found| {
+            found.is_dir() && found.uid() == account() && found.mode() & OTHERS_WRITE != 0
+        })
+    };
+    let mut inside = fs::read_dir(&data).into_iter().flatten().flatten();
+    if is_open(&data) || inside.any(|one| is_open(&one.path())) {
+        close_below(&data);
+    }
+}
+
+/// Takes the right to write from others in a folder of this account and in each one below it. The folder itself can
+/// be a link, and no link below it is followed. A folder that cannot be closed stays as it is.
+pub(crate) fn close_below(top: &Path) {
+    let mut left: Vec<PathBuf> = fs::canonicalize(top).into_iter().collect();
+    while let Some(folder) = left.pop() {
+        let Ok(found) = fs::symlink_metadata(&folder) else {
+            continue;
+        };
+        if !found.is_dir() || found.uid() != account() {
+            continue;
+        }
+        close(&folder, &found);
+        // Nobody else comes through such a folder.
+        if found.mode() & OTHERS == 0 {
+            continue;
+        }
+        let inside = fs::read_dir(&folder).into_iter().flatten().flatten();
+        left.extend(
+            inside
+                .filter(|one| one.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|one| one.path()),
+        );
+    }
+}
+
+/// Takes the right to write from others, where they have it.
+pub(crate) fn close(folder: &Path, found: &fs::Metadata) {
+    if found.mode() & OTHERS_WRITE != 0 {
+        let mode = found.mode() & 0o7777 & !OTHERS_WRITE;
+        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(mode));
+    }
+}
+
+/// Makes the folder and each missing one above it. No other account can write there, whatever the
+/// umask is.
+pub(crate) fn closed_folder(path: &Path) -> io::Result<()> {
+    DirBuilder::new().recursive(true).mode(0o755).create(path)
+}
+
+/// Makes a folder in which another program writes with the rights of the umask, so no other account comes in.
+pub(crate) fn shut_folder(path: &Path) -> io::Result<()> {
+    path.parent().map_or(Ok(()), closed_folder)?;
+    DirBuilder::new().recursive(true).mode(0o700).create(path)
+}
 
 /// A folder that no other account can open. It is removed on drop, and the next one with the same
 /// prefix removes those that a killed run of the same account left: a run holds a lock on its
@@ -20,7 +121,7 @@ impl PrivateFolder {
 
     /// Leaves the folders of killed runs where they are.
     pub(crate) fn create_beside(parent: &Path, prefix: &str) -> io::Result<PrivateFolder> {
-        fs::create_dir_all(parent)?;
+        closed_folder(parent)?;
         for _ in 0..100 {
             let path = parent.join(name(prefix, std::process::id(), crate::work::unique()));
             DirBuilder::new().mode(0o700).create(&path)?;
@@ -164,5 +265,54 @@ fn a_folder_that_another_start_removed_before_the_lock_is_not_used() -> io::Resu
     let replaced = locked(early, &path).is_some();
     fs::remove_dir_all(&parent)?;
     assert_eq!((kept, removed, replaced), (true, false, false));
+    Ok(())
+}
+
+#[test]
+fn an_open_folder_of_an_earlier_version_is_closed_with_those_below_it() -> io::Result<()> {
+    let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
+    let (deep, shut) = (parent.join("records/tree"), parent.join("shut"));
+    let outside = parent.with_extension("outside");
+    fs::create_dir_all(&deep)?;
+    fs::create_dir_all(shut.join("inside"))?;
+    fs::create_dir(&outside)?;
+    std::os::unix::fs::symlink(&outside, parent.join("link"))?;
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let open = [parent.as_path(), &parent.join("records"), &deep, &outside];
+    for folder in open {
+        set(folder, 0o775)?;
+    }
+    set(&shut, 0o700)?;
+    // The person can keep the data folder at another place.
+    let by_link = parent.with_extension("link");
+    std::os::unix::fs::symlink(&parent, &by_link)?;
+    close_if_open(&by_link);
+    fs::remove_file(&by_link)?;
+    let mode = |path: &Path| fs::metadata(path).map(|found| found.mode() & 0o777);
+    let modes: Vec<u32> = open
+        .into_iter()
+        .chain([shut.as_path()])
+        .flat_map(mode)
+        .collect();
+    fs::remove_dir_all(&parent)?;
+    fs::remove_dir(&outside)?;
+    assert_eq!(modes, [0o755, 0o755, 0o755, 0o775, 0o700]);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_another_account_can_choose_is_not_read() -> io::Result<()> {
+    let folder = PrivateFolder::create(&crate::git::temp_dir(), "hard-eng-trusted")?;
+    let (file, link) = (folder.path().join("file"), folder.path().join("link"));
+    fs::write(&file, "text")?;
+    std::os::unix::fs::symlink(&file, &link)?;
+    for (mode, is_read) in [(0o664, false), (0o646, false), (0o644, true), (0o600, true)] {
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode))?;
+        assert_eq!(read_trusted(&file).is_some(), is_read, "{mode:o}");
+        assert_eq!(is_trusted_file(&file), is_read, "{mode:o}");
+    }
+    assert!(read_trusted(&link).is_none() && !is_trusted_file(&link));
+    let found = fs::metadata(&file)?;
+    assert!(!is_trusted(&found, found.uid() + 1) || found.uid() == 0);
     Ok(())
 }

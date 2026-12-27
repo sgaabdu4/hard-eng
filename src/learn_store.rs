@@ -92,7 +92,7 @@ impl Book {
 
 /// The lock of a file ends with the one that is given back.
 pub(crate) fn lock(file: &Path, wait: Duration) -> Option<File> {
-    fs::create_dir_all(file.parent()?).ok()?;
+    crate::private::closed_folder(file.parent()?).ok()?;
     let path = file.with_extension("lock");
     // To open a FIFO for writing waits for a reader, and no limit ends that wait.
     if fs::metadata(&path).is_ok_and(|found| !found.is_file()) {

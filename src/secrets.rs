@@ -754,6 +754,8 @@ pub fn rules_folder(data: &Path, scanner: &Path) -> PathBuf {
 /// Lets the scanner compile its rules for this data folder, with one small file to read.
 pub fn compile_rules(scanner: &Path, data: &Path) -> Result<(), String> {
     let kept = rules_folder(data, scanner);
+    rule_cache::close(data, &kept)
+        .map_err(|error| format!("the folder of the rules cannot be made: {error}"))?;
     let first = first_scan::rules(scanner, Some(&kept), output)?;
     if rule_cache::has_rules(&kept) {
         return Ok(());
@@ -775,10 +777,27 @@ pub fn compile_rules(scanner: &Path, data: &Path) -> Result<(), String> {
     if rule_cache::has_rules(&kept) {
         return Ok(());
     }
-    Err(format!(
-        "the scanner left no compiled rules in {}. It takes only a folder in which no other account can write, and the same for each folder above it. Next step: take that right from others there, or name another folder in TMPDIR",
-        git::shown(&kept)
-    ))
+    Err(no_rules(&kept))
+}
+
+fn no_rules(kept: &Path) -> String {
+    let at = git::shown(kept);
+    let open = rule_cache::open_folders(kept).unwrap_or_default();
+    let again = "run `hard-eng tools install kingfisher` again";
+    if open.is_empty() {
+        return format!(
+            "the scanner left no compiled rules in {at}. Next step: see that the disk is not full, and then {again}"
+        );
+    }
+    let named: Vec<String> = open.iter().map(|folder| git::shell_word(folder)).collect();
+    format!(
+        "the scanner left no compiled rules in {at}, because another account can write in {}. Next step: run `chmod go-w {}`, and then {again}. For a folder that is not yours, set XDG_DATA_HOME to a folder below one that only you can write in",
+        open.iter()
+            .map(|folder| git::shown(folder))
+            .collect::<Vec<_>>()
+            .join(" and "),
+        named.join(" ")
+    )
 }
 
 /// `first` gives the rules of the first scan. `start` starts the scanner in the folder with the

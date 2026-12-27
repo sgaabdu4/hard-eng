@@ -18,6 +18,9 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         return usage();
     };
     let root = PathBuf::from(root.unwrap_or("."));
+    if let Ok(data) = crate::tools::data_dir_from_env() {
+        crate::private::close_if_open(&data);
+    }
     let done = match base {
         Some(base) => for_change(&root, base),
         None => new_lists(List::ALL),

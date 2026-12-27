@@ -142,7 +142,7 @@ impl Shelf {
 
     pub(super) fn hold(&self) -> Result<Held<'_>, String> {
         let lock = self.file.with_extension("lock");
-        let lock = fs::create_dir_all(lock.parent().unwrap_or(&lock))
+        let lock = crate::private::closed_folder(lock.parent().unwrap_or(&lock))
             .and_then(|()| File::create(&lock))
             .and_then(|file| file.lock().map(|()| file))
             .map_err(|error| self.unwritten(&error))?;
