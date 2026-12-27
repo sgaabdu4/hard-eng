@@ -287,6 +287,47 @@ fn a_failure_of_another_kind_on_the_same_tree_blocks_once_more() -> Tested {
     Ok(())
 }
 
+/// It is told with the next words of the person, so that no turn goes on for it.
+#[test]
+fn a_very_long_last_message_is_told_once_with_the_next_message_of_the_person() -> Tested {
+    let (root, data) = plain("hook-long")?;
+    let hears = |session: &Session, words: &str| {
+        session.reply(&json!({
+            "session_id": session.id,
+            "cwd": session.cwd,
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": words,
+        }))
+    };
+    let code = format!("Done.\n```sh\n{}\n```\n", "echo ".repeat(500));
+    for client in CLIENTS {
+        let session = Session::new(client, &root, &data);
+        let ends = |message: &str| {
+            let mut input = session.stop(false);
+            input["last_assistant_message"] = json!(message);
+            session.reply(&input)
+        };
+        // The first end of a turn tells more than each later one.
+        ends("Done.")?;
+        let later = ends("Done.")?;
+        for message in ["word ".repeat(400), code.clone()] {
+            ends(&message)?;
+            assert_eq!(hears(&session, "ok")?, Value::Null, "{message}");
+        }
+        assert_eq!(ends(&"word ".repeat(401))?, later, "the turn ends as ever");
+        let notice = "<task-notification>done</task-notification>";
+        assert_eq!(hears(&session, notice)?, Value::Null);
+        let told = hears(&session, "and now?")?;
+        let line = told["hookSpecificOutput"]["additionalContext"].as_str();
+        assert!(
+            line.is_some_and(|line| line.contains("had 401 words")),
+            "{told}"
+        );
+        assert_eq!(hears(&session, "and now?")?, Value::Null);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_turn_end_reads_a_tool_again_only_when_a_file_of_it_changed() -> Tested {
     let repo = workspace("hook-tool-read")?;

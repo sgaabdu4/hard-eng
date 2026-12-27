@@ -60,6 +60,11 @@ impl Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
 
+    /// How many words the last message of one session had, when it was too long.
+    pub(super) fn long(session: &str) -> Slot {
+        Slot::of("turn-long", session.as_bytes())
+    }
+
     /// Whether one session, or one helper of it, changed a file of a repository.
     pub(super) fn edits(who: &str) -> Slot {
         Slot::of("turn-edits", who.as_bytes())
