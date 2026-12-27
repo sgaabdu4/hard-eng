@@ -244,6 +244,10 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
         "rejected",
         "withdrawn",
     ];
+    // Marks of a list, a table, a quote and a number, such as `1. Status`.
+    const AROUND: [char; 16] = [
+        '-', '|', ' ', '>', '.', ')', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+    ];
     let bare = |line: &str| {
         line.replace(['*', '#', '_'], "")
             .trim()
@@ -252,9 +256,7 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
     // What stands behind the name of a line, such as `Status:` or a heading `Status`.
     let after = |line: &str, name: &str| {
         let line = bare(line);
-        let rest = line
-            .trim_start_matches(['-', '|', ' '])
-            .strip_prefix(name)?;
+        let rest = line.trim_start_matches(AROUND).strip_prefix(name)?;
         let is_named = rest.is_empty() || rest.trim_start().starts_with([':', '|']);
         is_named.then(|| rest.trim_matches([':', '|', ' ']).to_owned())
     };
@@ -265,25 +267,32 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
                 .iter()
                 .any(|word| status.contains(word))
     };
+    // A line of its own that names the later decision, such as `> Superseded by 4` or the field `superseded-by: 4`.
+    let is_followed = |line: &str| {
+        let line = bare(line).replace('-', " ");
+        let rest = line.trim_start_matches(AROUND).strip_prefix("superseded");
+        let rest = rest.and_then(|rest| rest.trim_start().strip_prefix("by"));
+        rest.is_some_and(|by| by.contains(|c: char| c.is_ascii_digit()) || by.contains(".md"))
+    };
     let mut places = Vec::new();
     // Below the bare word stands the history of the status, up to the next heading.
     let mut in_status = false;
-    let mut last = String::new();
+    let mut is_title = false;
     for (at, line) in prose(text).filter(|(_, line)| !line.trim().is_empty()) {
         let is_underline = ["---", "==="].iter().any(|mark| line.starts_with(mark));
-        if line.starts_with('#') || is_underline && last != "status" {
+        if line.starts_with('#') || is_underline && !is_title {
             in_status = false;
         }
         let status = after(line, "status");
         in_status |= status.as_deref() == Some("");
         let told = status.or_else(|| in_status.then(|| bare(line)));
-        if told.is_some_and(|told| is_over(&told)) {
+        if is_followed(line) || told.is_some_and(|told| is_over(&told)) {
             return Vec::new();
         }
         if after(line, "applies to").is_some() {
             places.extend(line.split('`').skip(1).step_by(2).map(|it| (at, it)));
         }
-        last = bare(line);
+        is_title = after(line, "status").as_deref() == Some("");
     }
     places
 }
@@ -565,6 +574,10 @@ struct Removed {
     is_cut: bool,
 }
 
+fn is_asked_of_history(world: &World<'_>, document: &str, path: &str) -> bool {
+    path.contains('/') && name_of(path).contains('.') && world.changed.contains(document)
+}
+
 struct Reader<'a> {
     now: World<'a>,
     before: World<'a>,
@@ -584,17 +597,15 @@ impl<'a> Reader<'a> {
         if world.base.is_none() && self.before.has(path) {
             return true;
         }
-        let is_asked =
-            path.contains('/') && name_of(path).contains('.') && world.changed.contains(document);
-        if !is_asked {
-            return false;
-        }
-        let Removed { paths, is_cut } = self.history();
-        let is_known = paths.contains(path);
-        if !is_known && *is_cut {
-            self.unknown.get_or_init(|| document.to_owned());
-        }
-        is_known
+        is_asked_of_history(world, document, path) && self.history().paths.contains(path)
+    }
+
+    /// Whether only a commit that this clone does not hold could say that the path was removed.
+    fn is_unknown(&self, world: &World<'_>, document: &str, path: &str) -> bool {
+        world.base.is_none()
+            && is_asked_of_history(world, document, path)
+            && self.history().is_cut
+            && Target::of(document, path).is_some()
     }
 
     fn history(&self) -> &Removed {
@@ -678,11 +689,27 @@ impl<'a> Reader<'a> {
             return None;
         }
         let near = joined(folder_of(document), word)?;
+        let end = format!("/{}", word.trim_start_matches("./").trim_end_matches('/'));
+        let inside = format!("{end}/");
+        let stands = || {
+            let mut files = world.files.iter();
+            files.any(|file| file.ends_with(&end) || file.contains(&inside))
+        };
         let path = if self.is_gone(world, document, &near) {
             near
         } else {
             let top = joined("", word)?;
-            (self.is_gone(world, document, &top) && !world.has(&near)).then_some(top)?
+            if world.has(&near) {
+                return None;
+            }
+            if !self.is_gone(world, document, &top) {
+                let is_open = !is_bare && !world.has(&top);
+                if is_open && self.is_unknown(world, document, word) && !stands() {
+                    self.unknown.get_or_init(|| document.to_owned());
+                }
+                return None;
+            }
+            top
         };
         if is_bare {
             // Such a name also stands for the kind of file, in a rule about all of them.
@@ -693,10 +720,7 @@ impl<'a> Reader<'a> {
             let is_shared = || world.files.iter().any(|file| name_of(file) == word);
             return (is_file && !is_shared()).then_some(path);
         }
-        let end = format!("/{}", word.trim_start_matches("./").trim_end_matches('/'));
-        let inside = format!("{end}/");
-        let stands = |file: &&str| file.ends_with(&end) || file.contains(&inside);
-        (!world.files.iter().any(stands)).then_some(path)
+        (!stands()).then_some(path)
     }
 
     fn removed_names(
@@ -765,16 +789,14 @@ impl<'a> Reader<'a> {
                 }
                 // It counts from the package of the decision, or from the top folder.
                 let folders = Path::new(document).ancestors().skip(1);
-                let mut above = folders.filter_map(Path::to_str);
-                let path = above.find_map(|folder| {
-                    let path = if folder.is_empty() {
-                        part.to_owned()
-                    } else {
-                        format!("{folder}/{part}")
-                    };
-                    self.before.has(&path).then_some(path)
-                });
-                if let Some(path) = path.filter(|path| !world.has(path)) {
+                let above = folders.filter_map(Path::to_str);
+                let mut had = above
+                    .map(|folder| beside(folder, part))
+                    .filter(|path| self.before.has(path));
+                // The page does not say which of them it means, so one that stands is enough.
+                let first = had.next();
+                let is_gone = |path: &String| !world.has(path) && !had.any(|path| world.has(&path));
+                if let Some(path) = first.filter(is_gone) {
                     faults.push(Fault {
                         document: (*document).to_owned(),
                         line,

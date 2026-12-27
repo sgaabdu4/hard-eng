@@ -315,6 +315,22 @@ fn a_decision_is_read_in_its_one_form_and_with_each_usual_status() -> Fine {
         ("docs/adr/09.md", old("Status\n------\n\nObsolete")),
         ("docs/adr/10.md", old("| Status | Rejected |")),
         ("docs/adr/13.md", old("Status: Replaced")),
+        ("docs/adr/16.md", old("> **Status:** Superseded by 1")),
+        ("docs/adr/17.md", old("## 1. Status\n\nSuperseded")),
+        ("docs/adr/18.md", old("superseded-by: 0001")),
+        ("docs/adr/19.md", old("> Superseded by [1](01-near.md).")),
+        (
+            "docs/adr/20.md",
+            old("| Status | Date |\n|---|---|\n| Superseded by 1 | 2026-01-01 |"),
+        ),
+        (
+            "docs/adr/21.md",
+            old(
+                "Status: Accepted\nsuperseded-by: null\nSuperseded by: (none)\nThe queue was\nsuperseded by Kafka.",
+            ),
+        ),
+        ("docs/adr/22.md", old("| Superseded by | - |")),
+        ("docs/adr/23.md", format!("{live}Applies to: `kept/`\n")),
         (
             "docs/adr/14.md",
             old("## Status\n\nAccepted\n\nReplaced with 2"),
@@ -347,15 +363,20 @@ fn a_decision_is_read_in_its_one_form_and_with_each_usual_status() -> Fine {
         ("web/lib/one.txt", "1\n"),
         ("web/ui/one.txt", "1\n"),
         ("web/app.txt", "1\n"),
+        ("kept/one.txt", "1\n"),
+        ("docs/kept/one.txt", "1\n"),
     ];
     files.extend(pages.iter().map(|(path, text)| (*path, text.as_str())));
     let repo = with("docs-decision-forms", &files)?;
     remove(&repo, "tools/old.sh")?;
     remove(&repo, "web/ui/one.txt")?;
     remove(&repo, "lib/one.sql")?;
+    remove(&repo, "docs/kept/one.txt")?;
     let wanted = [
         ("docs/adr/05.md", 18),
         ("docs/adr/15.md", 11),
+        ("docs/adr/21.md", 9),
+        ("docs/adr/22.md", 5),
         ("web/docs/adr/08.md", 11),
     ]
     .map(|(page, line)| at(page, line, "doc-removed-name"));
@@ -408,6 +429,21 @@ fn a_changed_document_that_names_a_file_which_an_older_commit_removed_is_told() 
         assert!(ran.said.contains(unknown), "{}", ran.said);
         assert!(ran.said.contains("git fetch --unshallow"), "{}", ran.said);
     }
+    // A name that stands from the top folder, and an example, need no history.
+    put(&repo, README, page(&["Words."]))?;
+    let near = "packages/shared/README.md";
+    let kept = fs::read_to_string(repo.root.join(near)).ok();
+    put(
+        &repo,
+        near,
+        "Read `extra/packages/shared/src/moved.ts` and `path/to/file.ts`.\n",
+    )?;
+    let ran = check(&repo)?;
+    assert!(!ran.said.contains("not judged: whether"), "{}", ran.said);
+    if let Some(kept) = kept {
+        put(&repo, near, kept)?;
+    }
+    put(&repo, README, page(&added))?;
     fs::remove_file(&cut)?;
     let ran = check(&repo)?;
     assert!(!ran.said.contains(unknown), "{}", ran.said);
