@@ -38,14 +38,12 @@ const JOBS: [&str; 11] = [
     "test-rules",
 ];
 const PACKAGES: [&str; 3] = ["packages/app-one", "packages/consumer", "packages/shared"];
-const TESTS: [&str; 7] = [
+const TESTS: [&str; 5] = [
     "packages/app-one/src/invoice.test.ts",
     "packages/consumer/src/summary.test.ts",
     "packages/shared/src/clock.test.ts",
-    "packages/shared/src/list.test.ts",
     "packages/shared/src/money.test.ts",
     "packages/shared/src/round.test.ts",
-    "packages/shared/src/text.test.ts",
 ];
 const UNITS: [&str; 1] = ["app-one"];
 
