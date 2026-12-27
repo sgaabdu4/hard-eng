@@ -255,6 +255,115 @@ fn a_core_document_that_names_a_file_that_the_change_removed_blocks() -> Fine {
 }
 
 #[test]
+fn a_decision_whose_last_file_is_removed_blocks_and_a_replaced_one_does_not() -> Fine {
+    let holds = "Status: Accepted\n**Applies to:** `tools/`, `src/`, `gone/`\n- Applies to: `./limits.json`\n\nRead `tools/old.sh`.\n";
+    let repo = with(
+        "docs-decision",
+        &[
+            ("tools/old.sh", "echo old\n"),
+            ("tools-two/new.sh", "echo new\n"),
+            ("src/one.txt", "1\n"),
+            ("src/two.txt", "2\n"),
+            ("limits.json", "{}\n"),
+            ("docs/adr/0001-one.md", holds),
+            (
+                "docs/adr/0002-two.md",
+                &holds.replace("Accepted", "Superseded by 0001"),
+            ),
+            (
+                "docs/guide.md",
+                "[a](adr/0001-one.md)\nApplies to: `tools/`\n",
+            ),
+        ],
+    )?;
+    remove(&repo, "src/one.txt")?;
+    assert_eq!(own(&repo)?, Vec::<String>::new());
+    remove(&repo, "tools/old.sh")?;
+    remove(&repo, "limits.json")?;
+    let wanted = [2, 3].map(|line| at("docs/adr/0001-one.md", line, "doc-removed-name"));
+    assert_eq!(own(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn a_decision_is_read_in_its_one_form_and_with_each_usual_status() -> Fine {
+    let live = "# One\n\n## Status\n\nAccepted. It replaced the wiki.\n\n## Context\n\nA rejected way.\n\n";
+    let line = "Applies to: `tools/`\n";
+    let old = |status: &str| format!("# Two\n\n{status}\n\n{line}");
+    let example = format!("{live}```md\nStatus: Superseded\n{line}```\n<!--\n{line}-->\n");
+    let pages = [
+        (
+            "docs/adr/01.md",
+            old("## Status\n\nSuperseded by [2](2.md)"),
+        ),
+        ("docs/adr/02.md", old("Status: Deprecated")),
+        ("docs/adr/03.md", old("- **Status:** replaced by 0002")),
+        ("docs/adr/04.md", example.clone()),
+        ("docs/adr/05.md", example + line),
+        (
+            "docs/adr/06.md",
+            format!("{live}Applies to: `tools/**`, `tools/*.sh`\n"),
+        ),
+        (
+            "docs/adr/07.md",
+            format!("{live}Applies to:\n- `src/`\n- Turned down: `tools/`\n"),
+        ),
+        (
+            "docs/adr/08.md",
+            old("## Status\n\nAccepted\n\nSuperseded by 2"),
+        ),
+        ("docs/adr/09.md", old("Status\n------\n\nObsolete")),
+        ("docs/adr/10.md", old("| Status | Rejected |")),
+        ("docs/adr/13.md", old("Status: Replaced")),
+        (
+            "docs/adr/14.md",
+            old("## Status\n\nAccepted\n\nReplaced with 2"),
+        ),
+        (
+            "docs/adr/15.md",
+            format!("Status\n---\n\nAccepted\n\nContext\n---\n\nA rejected way.\n\n{line}"),
+        ),
+        (
+            "docs/adr/11.md",
+            format!(
+                "{live}Applies to: `src/`\n- Turned down: keep `tools/`\n**Decision:** `tools/` goes.\n"
+            ),
+        ),
+        (
+            "docs/adr/12.md",
+            format!("{live}Applies to: `lib/*.sql`, `lib/*.txt`\n"),
+        ),
+        ("web/docs/adr/09.md", format!("{live}Applies to: `lib/`\n")),
+        (
+            "web/docs/adr/08.md",
+            format!("{live}Applies to: `ui/`, `tools/old.sh`\n"),
+        ),
+    ];
+    let mut files = vec![
+        ("tools/old.sh", "echo old\n"),
+        ("src/one.txt", "1\n"),
+        ("lib/one.sql", "1\n"),
+        ("lib/one.txt", "1\n"),
+        ("web/lib/one.txt", "1\n"),
+        ("web/ui/one.txt", "1\n"),
+        ("web/app.txt", "1\n"),
+    ];
+    files.extend(pages.iter().map(|(path, text)| (*path, text.as_str())));
+    let repo = with("docs-decision-forms", &files)?;
+    remove(&repo, "tools/old.sh")?;
+    remove(&repo, "web/ui/one.txt")?;
+    remove(&repo, "lib/one.sql")?;
+    let wanted = [
+        ("docs/adr/05.md", 18),
+        ("docs/adr/15.md", 11),
+        ("web/docs/adr/08.md", 11),
+    ]
+    .map(|(page, line)| at(page, line, "doc-removed-name"));
+    assert_eq!(own(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
 fn a_changed_document_that_names_a_file_which_an_older_commit_removed_is_told() -> Fine {
     let old = "Read `packages/shared/src/gone.ts` and `packages/shared/src/moved.ts`.";
     let mut repo = with(
