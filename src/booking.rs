@@ -9,7 +9,7 @@ mod signals;
 mod within;
 pub(crate) use idle::idle;
 pub(crate) use processes::started_with;
-pub(crate) use signals::{Beside, Bound, Hashing, Hold, Tool as Program, is_stopping};
+pub(crate) use signals::{Beside, Bound, Hashing, Hold, Shared, Tool as Program, is_stopping};
 pub(crate) use within::{fed, hurried, output, stopped_by_limit};
 #[cfg(all(test, target_os = "linux"))]
 mod leftover_tests;
@@ -267,6 +267,7 @@ impl Scheduler {
         let key = format!("{project}/{job}");
         let mut waiting = false;
         loop {
+            signals::Shared::go_on().map_err(io)?;
             let grant = self
                 .update(|table| {
                     let mut facts = (self.facts)()?;
