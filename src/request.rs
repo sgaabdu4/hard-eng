@@ -25,6 +25,14 @@ const GITLAB_CLOSING: &str = r"(?i)\b(?:clos(?:e[sd]?|ing)|fix(?:es|ed|ing)?|res
 const ISSUE_ADDRESS: &str = r"^https?://\S+?/(?:issues|pull|merge_requests)/\d+";
 const HOME: &str =
     r"(?<![\w.~-])/(?:home|Users)/[\w.-]+/|file:///(?:home|Users)/|(?i:\b[A-Z]:\\Users\\)";
+/// What a reader needs to go back, and to know what nobody looked at. A line can start as a list item or a heading.
+const OWED: [(&str, &str); 2] = [
+    ("Undo", "how to take the change back"),
+    (
+        "Not checked",
+        "what no check and no person looked at, or `nothing`",
+    ),
+];
 const UNFILLED: &str = r"^\s*(?:(?:[-*+]|\d+\.)\s+)?(?:[A-Z][\w ]{0,20}:\s*)?FILL IN:";
 /// A line that GitHub shows on its own and that starts a new statement.
 const OWN_LINE: &str =
@@ -514,6 +522,19 @@ pub(crate) fn faults(
             opening.line.max(1),
             "the first block is not `## Summary` with 1 to 5 bullets. Next step: start with `## Summary` and up to 5 bullets on what changes for the user.".into(),
         );
+    }
+    for (name, what) in OWED {
+        let is_line = |line: &str| {
+            let line = line.trim_start_matches([' ', '#', '*', '-', '+', '_']);
+            let head = line.get(..name.len());
+            head.is_some_and(|head| head.eq_ignore_ascii_case(name))
+        };
+        if !body.lines().any(is_line) {
+            fault(
+                1,
+                format!("no line starts with `{name}:`. Next step: add it and say {what}."),
+            );
+        }
     }
     if scan.visible > VISIBLE {
         fault(

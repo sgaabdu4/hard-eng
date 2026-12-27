@@ -163,7 +163,7 @@ fn a_body_opens_with_a_summary_of_one_to_five_bullets() -> Tested {
     passes(
         &root,
         "main",
-        "<!-- note -->\n## Summary\n\n* a\n* b\n* c\n* d\n* e\n  * more\n",
+        "<!-- note -->\n## Summary\n\n* a\n* b\n* c\n* d\n* e\n  * more\n\nUndo: revert.\nNot checked: nothing.\n",
     )?;
     for body in [
         "Text first.\n\n## Summary\n\n- a\n",
@@ -224,6 +224,16 @@ fn a_long_sentence_or_paragraph_is_named_and_other_forms_are_not_measured() -> T
         passes(&root, "main", &format!("{GOOD}\n{skipped}"))?;
     }
     Ok(())
+}
+
+#[test]
+fn a_body_says_how_to_go_back_and_what_nobody_checked() -> Tested {
+    let root = project("request-owed", "x", &[])?;
+    let short = "## Summary\n\n- The total now counts each line.\n";
+    refuses(&root, "main", short, &["`Undo:`", "`Not checked:`"])?;
+    let as_headings =
+        format!("{short}\n## Undo\n\nRevert the merge.\n\n**Not checked:** nothing.\n");
+    passes(&root, "main", &as_headings)
 }
 
 #[test]
@@ -925,6 +935,35 @@ fn a_cd_to_the_same_folder_moves_nothing_and_a_wrapped_cd_does() -> Tested {
             ),
         ],
     )
+}
+
+#[test]
+fn a_request_that_brings_waiting_work_into_the_default_branch_is_refused() -> Tested {
+    let root = with_bodies("request-guard-waiting")?;
+    judged(&root, &[("gh pr create -B main -F good.md", None)])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    support::write(&root, "src/total.txt", "2\n")?;
+    git(&root, &["commit", "-qam", "more"])?;
+    let refused = Some("still waits on `develop`");
+    judged(
+        &root,
+        &[
+            ("gh pr create -B main -F good.md", refused),
+            ("gh pr create -F good.md", refused),
+            ("glab mr create -b main --description-file good.md", refused),
+            ("gh pr create -B develop -F good.md", None),
+            ("gh pr edit 5 -B main -F good.md", None),
+        ],
+    )?;
+    git(&root, &["checkout", "-q", "-b", "hotfix/a", "origin/main"])?;
+    support::write(&root, "good.md", GOOD)?;
+    judged(&root, &[("gh pr create -B main -F good.md", None)])?;
+    git(&root, &["checkout", "-q", "-f", "-B", "develop", "task"])?;
+    support::write(&root, "good.md", GOOD)?;
+    judged(&root, &[("gh pr create -B main -F good.md", None)])
 }
 
 #[test]
