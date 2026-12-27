@@ -1,7 +1,7 @@
 //! A big change lands with a plan: a criteria file that the change adds or edits.
 
 use crate::evals_run;
-use crate::git::{self, Edit};
+use crate::git::{self, Edit, TreeHasher};
 use crate::install::{self, pin::LOCK};
 use crate::old;
 use crate::origin;
@@ -48,6 +48,63 @@ fn refused_on_host(root: &Path, base: &str) -> Result<Option<String>, CheckError
     let edits = git::edits_between(root, &start, &head)?;
     let why = missing(root, (&start, &head), edits)?;
     Ok(why.map(|why| format!("plan-missing: {}", told(&why, NEXT))))
+}
+
+/// Tells on the machine of the writer what a run of the host would refuse, with the files that are not committed yet.
+/// A plan can still come, so nothing stops. With a base that did not land, a plan can stand before it.
+pub(crate) fn told_here(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
+    let base = git::resolve(root, base).map(|id| (id, base));
+    let Ok((id, asked)) = base else {
+        return Ok(Vec::new());
+    };
+    let Some((start, head)) = before_commit(root, &id)? else {
+        return Ok(Vec::new());
+    };
+    if start == head || !is_landed(root, &start, asked)? {
+        return Ok(Vec::new());
+    }
+    let edits = git::edits_between(root, &start, &head)?;
+    let why = missing(root, (&start, &head), edits)?;
+    Ok(why
+        .map(|why| {
+            format!(
+                "no plan yet: the change is big, because {why}. The check of the host refuses it without a criteria file. Next step: {NEXT}"
+            )
+        })
+        .into_iter()
+        .collect())
+}
+
+/// The commit that the base shares with the work, and a commit of the files as they are now.
+pub(crate) fn before_commit(
+    root: &Path,
+    base: &str,
+) -> Result<Option<(String, String)>, CheckError> {
+    let head = git::resolve(root, "HEAD")?;
+    let Ok(start) = git::merge_base(root, base, &head) else {
+        return Ok(None);
+    };
+    let tree = TreeHasher::new(root).hash()?;
+    let now = if git::tree_of(root, &head)? == tree {
+        head
+    } else {
+        git::unnamed_commit(root, &tree, Some(&head))?
+    };
+    Ok(Some((start, now)))
+}
+
+fn is_landed(root: &Path, start: &str, asked: &str) -> Result<bool, CheckError> {
+    let named = git::file_at(root, start, "hard-eng.json")?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| crate::project::named_base(&text));
+    let mut held: Vec<String> = git::origin_default(root)?
+        .into_iter()
+        .chain(named)
+        .map(|branch| format!("refs/remotes/origin/{branch}"))
+        .collect();
+    held.extend(asked.starts_with("origin/").then(|| asked.to_owned()));
+    let held: Vec<&str> = held.iter().map(String::as_str).collect();
+    Ok(git::unreached(root, &[start], &held)?.is_empty())
 }
 
 /// What makes the change from `start` to `head` need a plan that it does not have, or none.

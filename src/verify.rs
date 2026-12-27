@@ -511,6 +511,49 @@ pub fn run_as(
     Ok(summary)
 }
 
+/// Adds to a run on the machine of the writer what the host refuses and no test has to tell.
+pub(crate) fn with_gone_tests(
+    mut summary: Summary,
+    root: &Path,
+    base: &str,
+) -> Result<Summary, CheckError> {
+    if origin::is_hosted(&origin::current()?) || !git::may_know_origin(root) {
+        return Ok(summary);
+    }
+    let lines = match stored_proof::gone_tests(root, base) {
+        Ok(lines) => {
+            if !lines.is_empty() {
+                summary.passed = false;
+                named_as_failed(&mut summary.lines, lines.len());
+            }
+            lines
+        }
+        Err(error) => vec![format!(
+            "not proved yet: the criteria files cannot be judged: {error}"
+        )],
+    };
+    let before_end = summary.lines.len().saturating_sub(1);
+    summary.lines.splice(before_end..before_end, lines);
+    Ok(summary)
+}
+
+/// The first line says no pass then, and the last one counts the plans.
+fn named_as_failed(lines: &mut [String], plans: usize) {
+    const START: &str = "hard-eng verify: ";
+    for line in lines.iter_mut() {
+        let rest = line.strip_prefix(START).and_then(|rest| {
+            rest.strip_prefix("pass")
+                .or_else(|| rest.strip_prefix("ran"))
+        });
+        if let Some(rest) = rest {
+            *line = format!("{START}a landed plan names a test that is gone{rest}");
+        }
+    }
+    if let Some(end) = lines.last_mut() {
+        *end = crate::owed::with_failed(end, "plan", plans);
+    }
+}
+
 fn run_jobs(
     options: &Options,
     writer: Writer,

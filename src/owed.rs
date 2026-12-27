@@ -204,6 +204,22 @@ fn counts(passed: usize, failed: &[&str], count: usize, owed: &[String]) -> Stri
     text
 }
 
+/// The end line with `more` failures of one kind that no job has.
+pub(crate) fn with_failed(end: &str, kind: &str, more: usize) -> String {
+    let counted = || {
+        let (passed, rest) = end.split_once(" passed here, ")?;
+        let (failed, rest) = rest.split_once(" failed")?;
+        let failed = failed.parse::<usize>().ok()?.checked_add(more)?;
+        let kinds = vec![kind; more].join(", ");
+        let names = match rest.strip_prefix(": ") {
+            Some(rest) => format!("{kinds}, {rest}"),
+            None => format!("{kinds}{rest}"),
+        };
+        Some(format!("{passed} passed here, {failed} failed: {names}"))
+    };
+    counted().unwrap_or_else(|| end.to_owned())
+}
+
 pub(crate) fn refused(
     expected: &[jobs::Expected],
     failures: &std::collections::BTreeSet<&str>,
