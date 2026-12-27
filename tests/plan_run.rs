@@ -845,6 +845,20 @@ fn a_test_that_needs_no_fix_file_to_pass_proves_nothing() -> Tested {
 }
 
 #[test]
+fn a_fault_of_the_branch_is_not_proved_by_a_test_with_a_new_text() -> Tested {
+    let mut project = Project::new("plan-own-fault-new-text")?;
+    project.base = project.commit(&[(FIX, FIXED)])?;
+    let row = criteria(&[total_row()]);
+    project.commit(&[(CRITERIA, &row), (TEST, &plain_test()), (FIX, BROKEN)])?;
+    project.commit(&[(FIX, &format!("{FIXED}// One more word.\n"))])?;
+    project.commit(&[(TEST, &test_text(NAME, "expect(sum(4, 4)).toBe(8);"))])?;
+    let told = project.plan("verify")?;
+    told.says(1, &["the test passes, so it does not catch the fault"]);
+    told.lacks(&["proved;"]);
+    Ok(())
+}
+
+#[test]
 fn a_test_file_of_the_head_is_not_written_through_a_link_of_the_old_code() -> Tested {
     let mut project = Project::new("plan-test-link")?;
     let outside = project.top.with_file_name("outside.ts");

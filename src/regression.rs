@@ -116,11 +116,14 @@ pub fn choose(row: &Facts) -> Choice {
     }
 }
 
-/// The commit before the first change of a fix path, for a test that no commit holds before its fix.
-pub(crate) fn before_fix<'a>(row: &'a Facts, choice: &Choice) -> Option<&'a str> {
-    if *choice != Choice::Faulty(vec![Fault::NoFixAfterStart]) {
-        return None;
-    }
+/// The commit that a test runs on when no commit before its fix holds it.
+pub(crate) fn late_start<'a>(row: &'a Facts, choice: &Choice) -> Option<&'a str> {
+    let is_late = *choice == Choice::Faulty(vec![Fault::NoFixAfterStart]);
+    is_late.then(|| before_fix(row)).flatten()
+}
+
+/// The commit before the first change of a fix path since the base.
+pub(crate) fn before_fix(row: &Facts) -> Option<&str> {
     steps(row)
         .find(|step| !step.commit.changes.is_disjoint(&row.fixes))
         .map(|step| step.parent)

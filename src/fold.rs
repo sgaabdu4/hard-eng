@@ -446,7 +446,7 @@ impl Range {
         } = choice
         {
             (commit, replay_file, head_file)
-        } else if let Some(commit) = regression::before_fix(facts, &choice) {
+        } else if let Some(commit) = regression::late_start(facts, &choice) {
             let file = &facts.test.file;
             (commit.to_owned(), file.clone(), file.clone())
         } else {

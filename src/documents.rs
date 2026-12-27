@@ -38,18 +38,20 @@ fn plan_name(path: &str) -> Option<&str> {
     (!name.contains('/')).then_some(name)
 }
 
-/// Whether a text can lead to a plan by its folder or its name without an ending.
+/// Whether a text can lead to a plan: by a walk of any folder, by its folder or by its name without an ending.
 fn leads_to_plan(text: &str, name: &str) -> bool {
-    graph::quoted(text).any(|(_, named)| {
-        let mut parts = named
-            .split(['/', ' '])
-            .skip_while(|part| *part != "features");
-        let is_there = parts.next().is_some();
-        let next = parts.next().unwrap_or_default();
-        named.contains("criteria")
-            || is_there
-                && (next.is_empty() || next == name || next.contains(['*', '$', '{', '[', '?']))
-    })
+    let mut walks = WALKS.iter().chain(&[".sync(", ".scan"]);
+    walks.any(|word| text.contains(word))
+        || graph::quoted(text).any(|(_, named)| {
+            let mut parts = named
+                .split(['/', ' '])
+                .skip_while(|part| *part != "features");
+            let is_there = parts.next().is_some();
+            let next = parts.next().unwrap_or_default();
+            named.contains("criteria")
+                || is_there
+                    && (next.is_empty() || next == name || next.contains(['*', '$', '{', '[', '?']))
+        })
 }
 
 pub(crate) fn is_plan(root: &Path, path: &str) -> bool {
