@@ -1,6 +1,7 @@
 //! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, and reads that wait for each other.
 
 mod keys;
+mod waits;
 
 use crate::code::{self, ancestors, below, children, field};
 use crate::recordings::{Finding, Found};
@@ -94,6 +95,7 @@ pub(crate) fn judge(
         if path.ends_with(".json") {
             places.extend(keys::twice(text));
         }
+        places.extend(waits::found(path, text));
         let is_data = is_data
             && *has_drizzle.get_or_insert_with(|| {
                 manifests()
