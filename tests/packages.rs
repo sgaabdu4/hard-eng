@@ -1145,3 +1145,48 @@ fn the_base_lock_is_the_one_of_the_base_commit_in_the_project_folder() -> Result
     assert!(base_lock(&root, "no-such-commit").is_err());
     Ok(())
 }
+
+/// The test itself starts again with the umask of many Linux systems, because a umask holds for the
+/// whole program.
+#[test]
+fn with_an_open_umask_no_other_account_can_change_the_stored_list() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    const INNER: &str = "HARD_ENG_TEST_OPEN_UMASK";
+    const TEST: &str = "packages::with_an_open_umask_no_other_account_can_change_the_stored_list";
+    if std::env::var_os(INNER).is_none() {
+        let out = std::process::Command::new("sh")
+            .args(["-c", "umask 002; exec \"$0\" --exact \"$1\""])
+            .arg(std::env::current_exe()?)
+            .arg(TEST)
+            .env(INNER, "1")
+            .output()?;
+        let said = String::from_utf8(out.stdout)?;
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return Ok(());
+    }
+    let project = Project::new("packages-open-umask")?;
+    project.serve("the list")?;
+    project.refresh(NOW)?;
+    let list = project.list();
+    let (file, record) = (list.join("osv-scalibr/npm/all.zip"), list.join("npm.json"));
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let above = file.ancestors().take_while(|one| one.starts_with(&list));
+    for made in above.chain([record.as_path()]) {
+        let mode = fs::metadata(made)?.permissions().mode() & 0o777;
+        assert_eq!(mode & 0o022, 0, "{mode:o} {}", hard_eng::git::shown(made));
+    }
+    usable(&list, List::Npm, at(NOW))?;
+    for one in [&file, &record] {
+        // Another account can have changed it, so its checksum proves nothing.
+        set(one, 0o664)?;
+        project.refused(NOW, "there is no local advisory list");
+        set(one, 0o644)?;
+        let aim = project.root.join("aim");
+        fs::rename(one, &aim)?;
+        symlink(&aim, one)?;
+        project.refused(NOW, "there is no local advisory list");
+        fs::rename(&aim, one)?;
+        usable(&list, List::Npm, at(NOW))?;
+    }
+    Ok(())
+}

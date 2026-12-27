@@ -7,6 +7,7 @@ use crate::jobs;
 use crate::other_locks;
 use crate::owed::Why;
 use crate::packages::{self, Advisory, List, Lock, Package, Scanner, Stored, Young};
+use crate::private::read_trusted;
 use crate::reformatted::Reformatted;
 use crate::registry;
 use crate::report::{JsonType, Outcome};
@@ -1154,7 +1155,7 @@ fn release_file(list: &Path, package: &Package, by: &[u8]) -> PathBuf {
 }
 
 pub(crate) fn release_time(list: &Path, root: &Path, package: &Package) -> Option<String> {
-    let time = |by: &[u8]| fs::read_to_string(release_file(list, package, by)).ok();
+    let time = |by: &[u8]| String::from_utf8(read_trusted(&release_file(list, package, by))?).ok();
     time(registry::PUBLIC.as_bytes()).or_else(|| {
         let root = root.canonicalize().ok()?;
         time(root.as_os_str().as_bytes())

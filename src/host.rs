@@ -470,7 +470,7 @@ impl Host {
         };
         let number = kept.count.fetch_add(1, Ordering::SeqCst).saturating_add(1);
         let file = body.map(|_| format!("{number:04}.body"));
-        let written = std::fs::create_dir_all(&kept.dir)
+        let written = crate::private::closed_folder(&kept.dir)
             .and_then(|()| match (&file, body) {
                 (Some(file), Some(body)) => std::fs::write(kept.dir.join(file), body),
                 _ => Ok(()),

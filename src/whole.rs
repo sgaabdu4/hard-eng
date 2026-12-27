@@ -73,7 +73,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             }
         }
     }
-    fs::create_dir_all(&dir).map_err(io)?;
+    crate::private::closed_folder(&dir).map_err(io)?;
     let has_rules = ledger
         .outcomes
         .iter()

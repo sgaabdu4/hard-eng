@@ -2,7 +2,7 @@ use crate::tools::sha256_hex;
 use crate::work::{CheckError, io, unique};
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const FORMAT: u32 = 1;
@@ -109,6 +109,8 @@ impl Store {
                 let _ = fs::remove_dir_all(other.path());
             }
         }
+        // A tool runs what lies there, so no other account can come in.
+        let _ = crate::private::shut_folder(&folder);
         folder
     }
 
@@ -127,10 +129,17 @@ impl Store {
 
     pub(crate) fn save_stats(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            crate::private::closed_folder(parent)?;
         }
         let temp = path.with_file_name(format!("writing-{}-{}", std::process::id(), unique()));
-        fs::write(&temp, bytes)?;
+        let mut options = fs::OpenOptions::new();
+        // Whatever the umask is, no other account can change what is trusted later.
+        let mut file = options
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .open(&temp)?;
+        std::io::Write::write_all(&mut file, bytes)?;
         fs::rename(temp, path)
     }
 
