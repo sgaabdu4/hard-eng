@@ -113,6 +113,75 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     )))
 }
 
+/// Whether a command of a script stops programs that it picks by their name or by their port.
+pub(super) fn picks_others(source: &str) -> bool {
+    let Ok(reading) = shell::read(source) else {
+        return false;
+    };
+    let starts = |call: &Call| {
+        let mut call = call.clone();
+        unwrap(&mut call, &mut Vec::new());
+        let words = call.words.iter().map(|word| word.text.clone());
+        words.collect::<Vec<_>>()
+    };
+    let by_port = |call: &Call| {
+        let words = starts(call);
+        let Some((first, rest)) = words.split_first() else {
+            return false;
+        };
+        let is_named = |word: &String| program(word) == "kill-port";
+        match program(first) {
+            "kill-port" => true,
+            "npx" | "bunx" | "pnpx" => rest
+                .iter()
+                .find(|word| !word.starts_with('-'))
+                .is_some_and(is_named),
+            "fuser" => rest.iter().any(|word| {
+                word == "--kill"
+                    || word.starts_with('-') && !word.starts_with("--") && word.contains('k')
+            }),
+            "kill" => is_fed_by_port(&reading, call),
+            _ => false,
+        }
+    };
+    let mut calls = reading.calls.iter();
+    calls.any(|call| judge(&reading, call).is_some() && !names_own_path(call) || by_port(call))
+}
+
+/// Whether `kill` gets its numbers from an `lsof` that lists the programs of a port.
+fn is_fed_by_port(reading: &Reading, call: &Call) -> bool {
+    let lists = |call: &Call| {
+        let mut words = call.words.iter().map(|word| &*word.text);
+        words.next().is_some_and(|first| program(first) == "lsof")
+            && words.any(|word| word.contains(':'))
+    };
+    let gives = |word: &Word| {
+        let is_made = word.source.contains(['(', '`']);
+        let inner = is_made.then(|| shell::read(&word.source).ok()).flatten();
+        inner.is_some_and(|inner| inner.calls.iter().any(lists))
+    };
+    let is_given = |part: &Part| match part {
+        Part::Variable { name, .. } => reading.sources(name, call.at).into_iter().any(gives),
+        Part::Text(_) => false,
+    };
+    let mut words = call.words.iter();
+    let mut pipes = reading.pipes.iter();
+    words.any(|word| gives(word) || word.parts.iter().any(is_given))
+        || pipes.any(|(before, part)| {
+            let mut calls = reading.calls.iter();
+            part.contains(&call.at) && calls.any(|call| before.contains(&call.at) && lists(call))
+        })
+}
+
+/// `pkill -f "$folder/server"`: a folder that the script holds in a variable is its own.
+fn names_own_path(call: &Call) -> bool {
+    let last = call
+        .words
+        .last()
+        .map(|word| word.source.trim_start_matches('"'));
+    last.is_some_and(|last| last.starts_with('$') && last.contains('/'))
+}
+
 /// Whether `kill` gets the number -1 as a process, and not as its signal.
 fn names_everything(words: &[Word]) -> bool {
     let has_signal = words.first().is_some_and(|word| word.text.starts_with('-'));

@@ -1,10 +1,12 @@
-//! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, and reads that wait for each other.
+//! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, reads that wait for each other, a style that no browser knows, and a script that stops the programs of others.
 
+mod css;
 mod keys;
 mod waits;
 
 use crate::code::{self, ancestors, below, children, field};
 use crate::recordings::{Finding, Found};
+use ast_grep_language::{LanguageExt as _, SupportLang};
 use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::Node;
 
@@ -12,6 +14,7 @@ const UNFINISHED: &str = "unfinished-work";
 const PROMISE: &str = "comment-asks-for-a-match";
 const NO_WAIT: &str = "test-does-not-wait";
 const EVERY_ROW: &str = "query-changes-every-row";
+const STOPS_OTHERS: &str = "script-stops-others";
 
 const MARKS: [&str; 4] = ["TODO", "FIXME", "HACK", "XXX"];
 const MATCHES: [&str; 2] = ["must match", "keep in sync"];
@@ -96,6 +99,13 @@ pub(crate) fn judge(
             places.extend(keys::twice(text));
         }
         places.extend(waits::found(path, text));
+        places.extend(stops_others(path, text));
+        if path.ends_with(".css")
+            && let Some(tree) = code::whole(text, &SupportLang::Css.get_ts_language())
+        {
+            let of = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
+            places.extend(css::unknown(tree.root_node(), &of));
+        }
         let is_data = is_data
             && *has_drizzle.get_or_insert_with(|| {
                 manifests()
@@ -139,6 +149,33 @@ pub(crate) fn judge(
 
 fn line(node: Node<'_>) -> u32 {
     u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
+}
+
+/// The lines of a shell file or of `package.json` that stop programs by their name or their port.
+fn stops_others(path: &str, text: &str) -> Vec<(u32, &'static str, String)> {
+    let is_manifest = crate::work::base_name(path) == "package.json";
+    if !is_manifest && !path.ends_with(".sh") {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        if !["kill", "fuser"].iter().any(|word| line.contains(word)) {
+            continue;
+        }
+        let command = if is_manifest {
+            let pair = serde_json::from_str::<BTreeMap<String, String>>(&format!(
+                "{{{}}}",
+                line.trim().trim_end_matches(',')
+            ));
+            pair.ok().and_then(|pair| pair.into_values().next())
+        } else {
+            Some(line.to_owned())
+        };
+        if command.is_some_and(|command| crate::guard::stops_others(&command)) {
+            found.push((u32::try_from(at + 1).unwrap_or(u32::MAX), STOPS_OTHERS, "this picks programs by their name or their port, so it can stop the server of another session or of a person. Keep the number of the program that the script starts (`$!`) and stop that one, or take a free port".to_owned()));
+        }
+    }
+    found
 }
 
 /// Another tool can speak of Playwright, and its questions answer at once.
@@ -423,5 +460,59 @@ mod tests {
         }
         let good = "import { users } from \"./schema\";\nconst drop = async (id) => db.delete(id);\nawait db.delete(users).where(eq(users.id, id));\nawait db.update(users).set({ a: 1 }).where(eq(users.id, id));\nseen.delete(user);\ndb.delete(\"key\");\nconst query = db.update(users).set({ a: 1 });\n";
         assert_eq!(found("src/a.ts", good), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_script_that_stops_programs_by_name_or_port_is_named() {
+        let bad = [
+            "pkill -f vite",
+            "killall node",
+            "lsof -ti:3000 | xargs kill -9",
+            "kill -9 $(lsof -t -i :3000)",
+            "pids=$(lsof -ti tcp:3000); kill $pids",
+            "fuser -k 3000/tcp",
+            "npx kill-port 3000",
+            "bunx kill-port 3000 && bun dev",
+        ];
+        for command in bad {
+            let wanted = vec!["1 script-stops-others".to_owned()];
+            assert_eq!(found("scripts/a.sh", command), wanted, "{command}");
+            let manifest = format!(
+                "{{\n  \"scripts\": {{\n    \"stop\": \"{command}\",\n    \"a\": \"b\"\n  }}\n}}\n"
+            );
+            let wanted = vec!["3 script-stops-others".to_owned()];
+            assert_eq!(found("package.json", &manifest), wanted, "{command}");
+            assert_eq!(found("a.md", command), Vec::<String>::new());
+        }
+        let good = [
+            "server & pid=$!; trap 'kill $pid' EXIT",
+            "kill \"$(cat server.pid)\"",
+            "pkill -P $$",
+            "pkill -f \"$folder/server\"",
+            "if ! lsof -p $pid >/dev/null; then echo gone; else kill $pid; fi",
+            "lsof -p \"$pid\"; kill \"$pid\"",
+            "[ -n \"$(lsof -i :3000)\" ] && kill \"$pid\"",
+            "kill \"$pid\" # not by lsof -ti:3000",
+            "kill -0 \"$pid\"",
+            "lsof -i :3000",
+            "fuser 3000/tcp",
+            "echo \"kill-port is not used\"",
+            "# pkill -f vite",
+        ];
+        for command in good {
+            let none = Vec::<String>::new();
+            assert_eq!(found("scripts/a.sh", command), none, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_style_name_that_no_browser_knows_is_named() {
+        let bad = ".a {\n  colr: red;\n  width: 10pxx;\n  dispaly: block;\n  margin: 0 calc(1rem + 2rmm);\n}\n";
+        let lines = ["2", "3", "4", "5"].map(|line| format!("{line} unknown-style-name"));
+        assert_eq!(found("src/a.css", bad), lines);
+        let shared = ":export {\n  colors: red;\n  dispaly: a;\n}\n";
+        assert_eq!(found("src/a.module.css", shared), Vec::<String>::new());
+        let good = "@theme {\n  --colr: 10pxx;\n}\n@font-face {\n  font-family: A;\n  src: url(a.woff2);\n  unicode-range: U+0000-00FF, U+20AC;\n}\n.a:nth-child(2n+1) {\n  color: #1e3a5f;\n  -webkit-line-clamp: 2;\n  brand-new-property: 1;\n  height: 100DVH;\n  width: 50%;\n  opacity: 1e-3;\n  transition: all .2s;\n  grid-template-columns: 1fr 2fr;\n  background: url(a2x.png);\n  @apply p-4 w-10xx;\n}\n@media (min-width: 40rem) and (min-resolution: 2x) {\n  .b { order: 1; }\n}\n";
+        assert_eq!(found("src/a.css", good), Vec::<String>::new());
     }
 }
