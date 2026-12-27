@@ -576,6 +576,8 @@ fn a_link_out_of_the_repository_counts_only_at_the_places_of_the_flutter_tool() 
         "linux/flutter/ephemeral/.plugin_symlinks/dep",
         "ios/.symlinks/plugins/dep",
         "macos/Flutter/ephemeral/.symlinks/plugins/dep",
+        "ios/Flutter/ephemeral/Packages/.packages/dep-1.0.0",
+        "macos/Flutter/ephemeral/Packages/.packages/dep-1.0.0",
     ] {
         place(at)?;
     }
@@ -589,6 +591,8 @@ fn a_link_out_of_the_repository_counts_only_at_the_places_of_the_flutter_tool() 
         "ios/.symlinks/dep",
         "ios/.symlinks/plugins/a/dep",
         "ios/Flutter/.symlinks/plugins/dep",
+        "macos/Flutter/ephemeral/Packages/dep",
+        "macos/Packages/.packages/dep",
     ] {
         let link = place(at)?;
         project

@@ -707,11 +707,13 @@ enum Nested {
 
 /// A link of the Flutter tool to a package, of CocoaPods to a header behind such a link, or of FVM to an SDK.
 fn is_dart_link(root: &Path, link: &Path) -> bool {
-    const PLACES: [&str; 6] = [
+    const PLACES: [&str; 8] = [
         "windows/flutter/ephemeral/.plugin_symlinks",
         "linux/flutter/ephemeral/.plugin_symlinks",
         "ios/.symlinks/plugins",
         "macos/Flutter/ephemeral/.symlinks/plugins",
+        "ios/Flutter/ephemeral/Packages/.packages",
+        "macos/Flutter/ephemeral/Packages/.packages",
         ".fvm",
         ".fvm/versions",
     ];
