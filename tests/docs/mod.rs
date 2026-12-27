@@ -397,6 +397,22 @@ fn a_changed_document_that_names_a_file_which_an_older_commit_removed_is_told() 
     ];
     put(&repo, README, page(&added))?;
     assert_eq!(judged(&repo)?, [at(README, 5, "doc-removed-name")]);
+
+    // A cut history knows nothing of that commit. The check says so, and its answer does not stay.
+    let cut = repo.root.join(".git/shallow");
+    fs::write(&cut, format!("{}\n", repo.base))?;
+    let unknown = "not judged: whether README.md names a file that an older commit removed";
+    for _ in 0..2 {
+        let ran = check(&repo)?;
+        assert!(!ran.said.contains("doc-removed-name"), "{}", ran.said);
+        assert!(ran.said.contains(unknown), "{}", ran.said);
+        assert!(ran.said.contains("git fetch --unshallow"), "{}", ran.said);
+    }
+    fs::remove_file(&cut)?;
+    let ran = check(&repo)?;
+    assert!(!ran.said.contains(unknown), "{}", ran.said);
+    let named = at(README, 5, "doc-removed-name");
+    assert!(ran.own().contains(&named), "{}", ran.said);
     Ok(())
 }
 

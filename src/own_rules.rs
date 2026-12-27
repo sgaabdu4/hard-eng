@@ -1091,6 +1091,11 @@ fn documents(run: &Run<'_>, judged: &mut Judged) -> Result<usize, CheckError> {
     for path in &found.unread {
         judged.block(path, 1, "unread-file");
     }
+    judged.also.extend(found.unknown.iter().map(|document| {
+        format!(
+            "not judged: whether {document} names a file that an older commit removed, because this clone does not hold the whole history. Next step: git fetch --unshallow"
+        )
+    }));
     let mut fresh = Fresh::of(run.added);
     let moved = found.fresh.into_iter();
     fresh
