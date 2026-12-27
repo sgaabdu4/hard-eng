@@ -15,4 +15,3 @@ Checks (`<commit>` is `origin/<base branch>`):
 - `hard-eng check --base <commit>`: the turn-end check: format, lint, types, switch-offs, rules, secrets, packages, dead code, React, design, workflows, shell, styles, by the kind of project. It runs no test.
 - `hard-eng verify --base <commit>`: runs the tests that the change reaches.
 - `hard-eng format --base <commit>`: formats the changed files.
-- `hard-eng help`: every command.

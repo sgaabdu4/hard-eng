@@ -115,7 +115,7 @@ fn a_project_with_a_pinned_program_gets_only_commands_that_start_it() -> Tested 
         (&["old"], "usage: .he/hard-eng old --base"),
         (&["learn", "--cause"], "usage: .he/hard-eng learn "),
         (&["merge"], "usage: .he/hard-eng merge --repo"),
-        (&["read", "build"], "`.he/hard-eng check --base <commit>`"),
+        (&["read", "build"], "`.he/hard-eng check --base <commit> && .he/hard-eng verify"),
         (&["help"], ".he/hard-eng help <command>"),
         (&["chekc"], "`.he/hard-eng check`"),
     ] {
