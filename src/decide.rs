@@ -3,6 +3,7 @@ use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::look;
+use crate::project_checks;
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
 use crate::signed;
@@ -39,14 +40,51 @@ pub struct Config {
 
 pub type Read<T> = Result<Result<T, Reason>, CheckError>;
 
+/// The runs of one head commit.
+#[derive(Default)]
+pub struct Ran {
+    /// The newest run of the trusted workflow.
+    pub run: Option<RunFact>,
+    /// Its jobs, when it is completed.
+    pub jobs: Vec<host::Job>,
+    /// The project's other workflows that are red or not completed.
+    pub others: Vec<Reason>,
+}
+
+/// Whether a check of the project still runs, and none is red.
+fn can_turn_green(checks: &[Reason]) -> bool {
+    let is_red = |reason: &Reason| matches!(reason, Reason::ProjectRed { .. });
+    !checks.is_empty() && !checks.iter().any(is_red)
+}
+
+impl Ran {
+    /// Whether a wait can still change the answer.
+    fn is_open(&self, config: &Config, host: &dyn Witness) -> Result<bool, CheckError> {
+        let is_running = |run: &RunFact| run.is_named && run.status != "completed";
+        if self.run.as_ref().is_none_or(is_running) || can_turn_green(&self.others) {
+            return Ok(true);
+        }
+        if !self.others.is_empty() {
+            return Ok(false);
+        }
+        Ok(match host.pull(config)? {
+            Ok(pull) => can_turn_green(&host.outside(config, &pull)?),
+            Err(_) => false,
+        })
+    }
+}
+
 /// What a host tells about one pull request. An inner `Err` is a refusal that needs no further read.
 pub trait Witness {
     fn pull(&self, config: &Config) -> Read<Pull>;
     /// The ref of the host that holds the head commit.
     fn head_ref(&self, number: u64) -> String;
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()>;
-    /// The newest run of the head, and its jobs when the run is completed.
-    fn run(&self, config: &Config, head: &str) -> Read<(Option<RunFact>, Vec<host::Job>)>;
+    fn run(&self, config: &Config, head: &str) -> Read<Ran>;
+    /// What other services than the host's own workflows say against the head.
+    fn outside(&self, _: &Config, _: &Pull) -> Result<Vec<Reason>, CheckError> {
+        Ok(Vec::new())
+    }
     fn records(
         &self,
         config: &Config,
@@ -75,8 +113,8 @@ impl Witness for Host {
         }
     }
 
-    fn run(&self, config: &Config, head: &str) -> Read<(Option<RunFact>, Vec<host::Job>)> {
-        let found = latest_run(config, self, head)?;
+    fn run(&self, config: &Config, head: &str) -> Read<Ran> {
+        let (found, others) = latest_runs(config, self, head)?;
         let jobs = match found
             .as_ref()
             .filter(|run| run.is_named && run.status == "completed")
@@ -84,7 +122,21 @@ impl Witness for Host {
             Some(run) => self.jobs(&config.repo, run.id, run.attempt)?,
             None => Vec::new(),
         };
-        Ok(Ok((found, jobs)))
+        Ok(Ok(Ran {
+            run: found,
+            jobs,
+            others,
+        }))
+    }
+
+    fn outside(&self, config: &Config, last: &Pull) -> Result<Vec<Reason>, CheckError> {
+        // The host calls a request clean only when no check of any app is red or running.
+        if last.mergeable_state.as_deref() == Some("clean") {
+            return Ok(Vec::new());
+        }
+        let suites = self.suites(&config.repo, &last.head.sha)?;
+        let states = self.states(&config.repo, &last.head.sha)?;
+        Ok(project_checks::outside(suites, states))
     }
 
     fn records(
@@ -148,29 +200,28 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
     let expected = expected_jobs(config, &head, &base)?;
 
     let started = Instant::now();
-    let (run, jobs_found) = loop {
+    let ran = loop {
         if expected.is_empty() {
-            break (None, Vec::new());
+            break Ran::default();
         }
-        let (found, jobs) = match host.run(config, &head)? {
+        let found = match host.run(config, &head)? {
             Ok(read) => read,
             Err(reason) => {
                 let settled = settle_request(config, &first, &base, &head)?;
                 return Ok(early(reason, settled, &head, &base));
             }
         };
-        if found
-            .as_ref()
-            .is_some_and(|run| !run.is_named || run.status == "completed")
-        {
-            break (found, jobs);
-        }
         let left = config.wait.saturating_sub(started.elapsed());
-        if left.is_zero() {
-            break (found, Vec::new());
+        if left.is_zero() || !found.is_open(config, host)? {
+            break found;
         }
         std::thread::sleep(config.step.min(left));
     };
+    let Ran {
+        run,
+        jobs: jobs_found,
+        others,
+    } = ran;
 
     let records = match &run {
         Some(run) if run.is_named && run.status == "completed" => {
@@ -188,6 +239,10 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         Ok(last) => last,
         Err(reason) => return Ok(early(reason, settled, &head, &base)),
     };
+    if !expected.is_empty() {
+        settled.unsettled.extend(others);
+        settled.unsettled.extend(host.outside(config, &last)?);
+    }
     let facts = Facts {
         repo: &config.repo,
         workflow: jobs::WORKFLOW,
@@ -239,11 +294,16 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
         .collect())
 }
 
-fn latest_run(config: &Config, host: &Host, head: &str) -> Result<Option<RunFact>, CheckError> {
-    let runs = host.runs(&config.repo, head, "pull_request")?;
+fn latest_runs(
+    config: &Config,
+    host: &Host,
+    head: &str,
+) -> Result<(Option<RunFact>, Vec<Reason>), CheckError> {
+    let runs = host.all_runs(&config.repo, head)?;
+    let others = project_checks::others(&config.repo, &runs);
     let listed = |run: &host::Run| run.pull_requests.clone().unwrap_or_default();
     let is_named = |run: &host::Run| listed(run).iter().any(|one| one.number == config.pull);
-    Ok(runs
+    let newest = runs
         .into_iter()
         .filter(|run| run.path == jobs::WORKFLOW && run.event == "pull_request")
         .filter(|run| is_named(run) || listed(run).is_empty())
@@ -254,9 +314,11 @@ fn latest_run(config: &Config, host: &Host, head: &str) -> Result<Option<RunFact
             head_sha: run.head_sha,
             attempt: run.run_attempt,
             status: run.status,
+            conclusion: run.conclusion,
             head_repo: run.head_repository.map(|repo| repo.full_name),
             job_ids: None,
-        }))
+        });
+    Ok((newest, others))
 }
 
 fn fetch_records(

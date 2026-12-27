@@ -662,7 +662,7 @@ fn connect() -> Result<Host, String> {
         api,
         loopback,
         token,
-    } = access("read pull requests and actions")?;
+    } = access("read pull requests, actions, checks and statuses")?;
     Ok(Host::new(api, loopback, token))
 }
 

@@ -317,6 +317,10 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
         ),
         "/actions/artifacts/0/zip" => Reply::redirect(format!("http://127.0.0.1:{port}/blob/0")),
         "/actions/artifacts/1/zip" => Reply::redirect(format!("http://127.0.0.1:{port}/blob/1")),
+        _ if rest.ends_with("/check-suites") => {
+            Reply::json(&json!({"total_count": 0, "check_suites": []}))
+        }
+        _ if rest.ends_with("/status") => Reply::json(&json!({"total_count": 0, "statuses": []})),
         _ if rest == format!("/git/commits/{}", commit_id('a')) => reply(&world.commit),
         _ => Reply::missing(),
     }
