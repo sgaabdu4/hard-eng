@@ -20,6 +20,8 @@ pub(super) enum Kind {
     /// `is_new` is false when the session goes on with work of its own.
     Start {
         is_new: bool,
+        /// The conversation is there whole, unlike after a compaction.
+        is_resumed: bool,
         /// A helper does not hear of a newer version: the move is not its to decide.
         is_helper: bool,
     },
@@ -239,6 +241,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
+            is_resumed: input.source == "resume",
             is_helper: input.agent_id.is_some(),
         },
         "Stop" => Kind::TurnEnd {
@@ -288,6 +291,7 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
         }
         "SessionStart" if is_main => Kind::Start {
             is_new: true,
+            is_resumed: false,
             is_helper: false,
         },
         "Stop" if is_main && is_own_end => Kind::TurnEnd {

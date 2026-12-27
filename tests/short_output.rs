@@ -68,7 +68,7 @@ fn a_finding_line_holds_the_place_the_rule_the_message_and_the_job() {
 #[test]
 fn a_finding_line_is_cut_at_its_limit_and_never_in_its_place() {
     for letter in ["x", "é", "🦀"] {
-        for count in 60..320 {
+        for count in 60..620 {
             let message = letter.repeat(count);
             let line = finding_line("js-lint", &place("a.ts", Some("r"), Some(&message)));
             assert!(line.len() <= LINE_BYTES, "{line}");
@@ -81,14 +81,14 @@ fn a_finding_line_is_cut_at_its_limit_and_never_in_its_place() {
             assert_eq!(line.ends_with("... (js-lint)"), !whole, "{line}");
         }
     }
-    let long = "a".repeat(400);
+    let long = "a".repeat(700);
     let line = finding_line("js-lint", &place(&long, Some("rule"), Some("words")));
     assert_eq!(line, format!("{long}:7 (js-lint)"));
 }
 
 #[test]
 fn a_path_of_any_length_that_fits_leaves_a_line_within_the_limit() {
-    for length in 1..=288 {
+    for length in 1..=588 {
         let file = "a".repeat(length);
         let line = finding_line("js-lint", &place(&file, Some("rule"), Some("words")));
         assert!(
