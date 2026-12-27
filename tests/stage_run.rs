@@ -1312,7 +1312,7 @@ fn each_missing_or_doubtful_fact_of_a_push_prints_its_own_line() -> Result<(), B
 
 fn absent(list: &str, path: &str) -> String {
     format!(
-        "{list}: not read, GET {path}: the host answered 404. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
+        "{list}: not read, GET {path}: the host answered 404. Next step: check the token's rights (actions: read, pull-requests: read, and for the checks of other apps checks: read and statuses: read) and the repository name."
     )
 }
 

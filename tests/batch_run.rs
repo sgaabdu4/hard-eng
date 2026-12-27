@@ -355,6 +355,7 @@ fn route(tip: &str, pulls: &[Pull], call: &Seen, port: u16) -> Option<Reply> {
         let pull = numbered(number)?;
         return Some(Reply::json(&json!({
             "state": pull.state, "draft": pull.draft, "merged": false, "merge_commit_sha": null,
+            "mergeable_state": "clean",
             "head": {"ref": "work", "sha": pull.head, "repo": {"full_name": REPO}},
             "base": {"ref": pull.branch, "sha": pull.base, "repo": {"full_name": REPO}},
         })));

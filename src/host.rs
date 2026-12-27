@@ -1,3 +1,5 @@
+pub mod checks;
+
 use crate::host_write::url_path;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -214,6 +216,7 @@ pub struct Pull {
     pub head: PullSide,
     pub base: PullSide,
     pub body: Option<String>,
+    pub mergeable_state: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -637,7 +640,7 @@ impl Host {
                     ))
                 }),
             _ => Err(HostError(format!(
-                "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read) and the repository name."
+                "GET {path}: the host answered {status}. Next step: check the token's rights (actions: read, pull-requests: read, and for the checks of other apps checks: read and statuses: read) and the repository name."
             ))),
         }
     }

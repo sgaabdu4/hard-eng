@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 use std::process::ExitCode;
 
 const NOTHING: &str = "Nothing was merged.";
-const RIGHTS: &str = "merge pull requests (contents: write) and read pull requests and actions";
+const RIGHTS: &str =
+    "merge pull requests (contents: write) and read pull requests, actions, checks and statuses";
 const UNPROVED: &str = "The cause is not proved beyond what the host says.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -20,6 +20,8 @@ pub struct RunFact {
     pub head_sha: String,
     pub attempt: u32,
     pub status: String,
+    /// The end of the whole run, with the jobs that the project added to it.
+    pub conclusion: Option<String>,
     pub head_repo: Option<String>,
     /// Whether the host names the asked pull request for this run.
     pub is_named: bool,
@@ -94,6 +96,8 @@ pub enum Reason {
     OlderJob { record: String, run: u64 },
     Worded(String),
     Eval(Fault),
+    ProjectRed { check: String, ended: String },
+    ProjectOpen { check: String, status: String },
 }
 
 impl Reason {
@@ -150,6 +154,8 @@ impl Reason {
             Reason::OlderJob { .. } => "older-attempt",
             Reason::Worded(_) => "text-refused",
             Reason::Eval(fault) => fault.word.text(),
+            Reason::ProjectRed { .. } => "project-check-red",
+            Reason::ProjectOpen { .. } => "project-check-open",
         }
     }
 
@@ -210,6 +216,8 @@ impl Reason {
             Reason::VariablesUnread(status) => format!("the variables of the pipeline were not read (the host answered {status}), so a started variable cannot be ruled out. Next step: use a token of a Maintainer of the project"),
             Reason::OlderJob { record, run } => format!("the record was written by job {record}, and the newest job of that name is {run}"),
             Reason::Eval(fault) => fault.why.clone(),
+            Reason::ProjectRed { check, ended } => format!("{check} ended with {ended} for the head commit, and a red check of the project stops a merge too. Next step: read its log, repair the cause and push, or run it again when the cause was outside the change"),
+            Reason::ProjectOpen { check, status } => format!("{check} is {status} for the head commit, not completed. Next step: wait for its end, then run the command again"),
         }
     }
 }
@@ -250,6 +258,9 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
         return Decision::Refuse(vec![about_all(reason)]);
     }
     let mut refusals = host_refusals(facts);
+    if refusals.is_empty() {
+        refusals.extend(whole_run_problem(facts).map(about_all));
+    }
     refusals.extend(facts.unsettled.iter().cloned().map(about_all));
     if !refusals.is_empty() {
         Decision::Refuse(refusals)
@@ -283,6 +294,35 @@ fn host_refusals(facts: &Facts<'_>) -> Vec<Refusal> {
             })
         })
         .collect()
+}
+
+/// Whether an end of a run, a job or an app stops a merge.
+pub(crate) fn is_green(conclusion: &str) -> bool {
+    matches!(conclusion, "success" | "skipped" | "neutral")
+}
+
+/// The run can hold jobs that the project added, and none of them has a record.
+fn whole_run_problem(facts: &Facts<'_>) -> Option<Reason> {
+    let run = facts.run.filter(|_| !facts.expected.is_empty())?;
+    let ended = run.conclusion.as_deref().unwrap_or("no result");
+    if is_green(ended) {
+        return None;
+    }
+    let is_red = |job: &&Job| !job.conclusion.as_deref().is_some_and(is_green);
+    let red: Vec<&str> = facts
+        .jobs
+        .iter()
+        .filter(is_red)
+        .map(|job| job.name.as_str())
+        .collect();
+    let check = match red.as_slice() {
+        [] => "the run of the trusted workflow".to_owned(),
+        names => format!("the project's own part of the run ({})", names.join(", ")),
+    };
+    Some(Reason::ProjectRed {
+        check,
+        ended: ended.to_owned(),
+    })
 }
 
 pub fn pull_gate(repo: &str, first: &Pull) -> Option<Reason> {
