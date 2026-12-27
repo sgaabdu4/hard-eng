@@ -2,6 +2,7 @@
 
 mod css;
 mod keys;
+pub(crate) mod python_lock;
 mod waits;
 
 use crate::code::{self, ancestors, below, children, field};
