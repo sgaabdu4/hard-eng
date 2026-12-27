@@ -87,24 +87,15 @@ fn differ(manifest: &str, lock: &str) -> BTreeSet<String> {
             manifest.get("project").and_then(|one| one.get(PYTHON)),
             lock.get(PYTHON),
         ];
-        // uv writes `~=3.11` in another form, and joins two lower limits and the ranges of a workspace.
-        let is_plain = |one: &Option<&Value>| {
-            one.and_then(Value::as_str).is_some_and(|one| {
-                let is_single = |sign| one.matches(sign).count() < 2;
-                !one.contains("~=") && is_single('<') && is_single('>')
-            })
-        };
-        if of_uv(&manifest, "workspace").is_none() && python.iter().all(is_plain) {
-            let [of_manifest, of_lock] = python.map(|one| {
-                let one = one.and_then(Value::as_str).unwrap_or_default();
-                (PYTHON.to_owned(), BTreeSet::from([range(one)]))
-            });
-            both.0.extend([of_manifest]);
-            both.1.extend([of_lock]);
-        }
-        Some((both, sources(&manifest)))
+        // uv joins the ranges of a workspace.
+        let is_python_other = of_uv(&manifest, "workspace").is_none()
+            && match python.map(|one| versions(one?.as_str()?)) {
+                [Some(of_manifest), Some(of_lock)] => of_manifest != of_lock,
+                _ => false,
+            };
+        Some((both, sources(&manifest), is_python_other))
     };
-    let Some(((named, held), sources)) = read() else {
+    let Some(((named, held), sources, is_python_other)) = read() else {
         return BTreeSet::new();
     };
     let names = named.keys().chain(held.keys());
@@ -118,7 +109,8 @@ fn differ(manifest: &str, lock: &str) -> BTreeSet<String> {
         }
         _ => true,
     };
-    names.filter(is_other).cloned().collect()
+    let python = is_python_other.then(|| PYTHON.to_owned());
+    names.filter(is_other).cloned().chain(python).collect()
 }
 
 /// `rich` of `rich (group dev)`.
@@ -276,6 +268,79 @@ fn range(text: &str) -> BTreeSet<String> {
     parts.filter(|part| !part.is_empty()).collect()
 }
 
+/// A place between two versions: before the version, or after it with `true`. `None` is the open end.
+type Cut = (Vec<u32>, bool);
+type Versions = Vec<(Cut, Option<Cut>)>;
+
+/// The versions that a range takes, because uv writes `>=3.11,<3.12` as `==3.11.*`. `None` for a
+/// form that is not known, such as a version with a letter.
+fn versions(text: &str) -> Option<Versions> {
+    let mut taken: Versions = vec![((Vec::new(), false), None)];
+    for part in text.split(',').map(str::trim).filter(|one| !one.is_empty()) {
+        let start = part.find(|sign| !"<>=!~".contains(sign))?;
+        let (sign, version) = part.split_at_checked(start)?;
+        let part = of_part(sign, version.trim())?;
+        taken = taken
+            .iter()
+            .flat_map(|one| part.iter().filter_map(move |other| shared(one, other)))
+            .collect();
+    }
+    Some(taken)
+}
+
+fn of_part(sign: &str, version: &str) -> Option<Versions> {
+    let (version, is_any) = version
+        .strip_suffix(".*")
+        .map_or((version, false), |version| (version, true));
+    let numbers: Vec<u32> = version
+        .split('.')
+        .map(|number| number.parse().ok())
+        .collect::<Option<_>>()?;
+    let least: Cut = (Vec::new(), false);
+    let (before, after) = (cut(numbers.clone(), false), cut(numbers.clone(), true));
+    // The end of all versions that begin with these numbers.
+    let next = |mut numbers: Vec<u32>| {
+        let last = numbers.last_mut()?;
+        *last = last.checked_add(1)?;
+        Some(cut(numbers, false))
+    };
+    let end = if is_any {
+        next(numbers.clone())?
+    } else {
+        after.clone()
+    };
+    Some(match (sign, is_any) {
+        (">=", false) => vec![(before, None)],
+        (">", false) => vec![(after, None)],
+        ("<", false) => vec![(least, Some(before))],
+        ("<=", false) => vec![(least, Some(after))],
+        ("==", _) => vec![(before, Some(end))],
+        ("!=", _) => vec![(least, Some(before)), (end, None)],
+        ("~=", false) if numbers.len() > 1 => {
+            let mut series = numbers;
+            series.pop();
+            vec![(before, Some(next(series)?))]
+        }
+        _ => return None,
+    })
+}
+
+/// `3.11` and `3.11.0` are the same version.
+fn cut(mut numbers: Vec<u32>, is_after: bool) -> Cut {
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    (numbers, is_after)
+}
+
+fn shared(one: &(Cut, Option<Cut>), other: &(Cut, Option<Cut>)) -> Option<(Cut, Option<Cut>)> {
+    let start = one.0.clone().max(other.0.clone());
+    let end = one.1.iter().chain(&other.1).min().cloned();
+    end.as_ref()
+        .is_none_or(|end| start < *end)
+        .then_some((start, end))
+}
+
 #[cfg(test)]
 mod tests {
     use super::differ;
@@ -356,6 +421,47 @@ mod tests {
             ("<4,>=3.12,>=3.11", groups.to_owned(), ">=3.12, <4", ""),
             ("~=3.11", groups.to_owned(), ">=3.11, <4", ""),
             (">=3.13", groups.to_owned(), ">=3.11", "requires-python"),
+            // The right side is what uv 0.14.0 wrote for the left one.
+            (">=3.11,<3.12", groups.to_owned(), "==3.11.*", ""),
+            (">=3.11.0,<3.12.0", groups.to_owned(), "==3.11.*", ""),
+            ("~=3.11.0", groups.to_owned(), "==3.11.*", ""),
+            ("~=3.11.4", groups.to_owned(), ">=3.11.4, <3.12", ""),
+            ("==3.*", groups.to_owned(), ">=3, <4", ""),
+            (">=3.10,<3.12,!=3.11.*", groups.to_owned(), "==3.10.*", ""),
+            (">=3.10,!=3.10.*,<4", groups.to_owned(), ">=3.11, <4", ""),
+            (">=3.10,!=3.10.0", groups.to_owned(), ">3.10.0", ""),
+            (
+                ">=3.11,<3.12,!=3.11.3",
+                groups.to_owned(),
+                "==3.11.*, !=3.11.3",
+                "",
+            ),
+            (">=3.11.0b1", groups.to_owned(), ">=3.11.0", ""),
+            (
+                ">=3.11,<3.13",
+                groups.to_owned(),
+                "==3.11.*",
+                "requires-python",
+            ),
+            (
+                ">=3.11.2,<3.12",
+                groups.to_owned(),
+                "==3.11.*",
+                "requires-python",
+            ),
+            ("~=3.12", groups.to_owned(), ">=3.11, <4", "requires-python"),
+            (
+                ">=3.11,<=3.12",
+                groups.to_owned(),
+                "==3.11.*",
+                "requires-python",
+            ),
+            (
+                "<4,>=3.12,>=3.11",
+                groups.to_owned(),
+                ">=3.11, <4",
+                "requires-python",
+            ),
             (
                 ">=3.11",
                 groups.replace("\"six\"", "\"six\", \"rich\""),
