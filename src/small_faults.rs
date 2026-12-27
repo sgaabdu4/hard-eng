@@ -1,8 +1,9 @@
-//! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, reads that wait for each other, a style that no browser knows, and a script that stops the programs of others.
+//! Small faults that a line shows by itself: unfinished work, a browser test that does not wait, a database call that reaches every row, reads that wait for each other, a style that no browser knows, a script that stops the programs of others, and browser tests that take any server.
 
 mod css;
 mod keys;
 pub(crate) mod python_lock;
+mod test_server;
 mod waits;
 
 use crate::code::{self, ancestors, below, children, field};
@@ -101,6 +102,7 @@ pub(crate) fn judge(
         }
         places.extend(waits::found(path, text));
         places.extend(stops_others(path, text));
+        places.extend(test_server::found(path, text));
         if path.ends_with(".css")
             && let Some(tree) = code::whole(text, &SupportLang::Css.get_ts_language())
         {
@@ -503,6 +505,41 @@ mod tests {
         for command in good {
             let none = Vec::<String>::new();
             assert_eq!(found("scripts/a.sh", command), none, "{command}");
+        }
+    }
+
+    #[test]
+    fn browser_tests_that_take_any_server_on_a_written_port_are_named() {
+        let settings = |server: &str| {
+            format!("export default defineConfig({{\n  webServer: {server},\n}});\n")
+        };
+        let bad = [
+            "{ url: \"http://localhost:4173\", reuseExistingServer: true }",
+            "{ command: \"bun dev\", port: 3000, reuseExistingServer: !process.env.CI }",
+            "[{ url: 'http://127.0.0.1:8787/ready', reuseExistingServer: !isCi }]",
+        ];
+        for server in bad {
+            let wanted = vec!["2 test-uses-any-server".to_owned()];
+            for path in ["playwright.config.ts", "test/playwright.worker.config.mjs"] {
+                assert_eq!(found(path, &settings(server)), wanted, "{path} {server}");
+            }
+            assert_eq!(found("src/a.ts", &settings(server)), Vec::<String>::new());
+        }
+        let good = [
+            "{ url: \"http://localhost:4173\" }",
+            "{ port: 3000, reuseExistingServer: false }",
+            "{ port, reuseExistingServer: true }",
+            "{ url: `http://localhost:${port}`, reuseExistingServer: !process.env.CI }",
+            "{ url: \"https://example.com/a\", reuseExistingServer: true }",
+            "{ port: 3000, reuseExistingServer: process.env.REUSE === \"yes\" }",
+        ];
+        for server in good {
+            let none = Vec::<String>::new();
+            assert_eq!(
+                found("playwright.config.ts", &settings(server)),
+                none,
+                "{server}"
+            );
         }
     }
 
