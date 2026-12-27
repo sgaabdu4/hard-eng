@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "outcome": "A merge without a person is stricter, and the tests of Flutter apps end sooner.",
+  "scope": "decide, merge and review; the Flutter test runs, the count of database calls and the Flutter of iPhone checks. No check goes away.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "project-checks", "text": "A merge waits for the other checks of the project, and a red one stops it.",
+      "proof": { "kind": "test", "file": "tests/decide_checks/mod.rs", "test": "a_red_or_running_workflow_of_the_project_refuses_and_its_newest_run_counts" } },
+    { "id": "declined", "text": "A declined point stays open until a reader has judged the reason.",
+      "proof": { "kind": "test", "file": "tests/review_run.rs", "test": "a_declined_point_that_the_judge_names_again_is_open_and_other_points_stay" } },
+    { "id": "small-change", "text": "A small code change needs no reader only when a test notices each place of it.",
+      "proof": { "kind": "test", "file": "tests/noticed.rs", "test": "a_small_change_needs_a_reader_unless_a_test_notices_each_place_of_it" } },
+    { "id": "side-by-side", "text": "A large machine runs the two halves of the Flutter tests at the same time, and a fault in each half is named.",
+      "proof": { "kind": "test", "file": "tests/dart_together.rs", "test": "a_large_machine_runs_the_measured_tests_beside_the_others_and_a_fault_in_each_part_is_named" } },
+    { "id": "stop", "text": "After a stop no second half begins.",
+      "proof": { "kind": "test", "file": "tests/dart_together.rs", "test": "a_stop_during_the_first_start_begins_no_second_one" } },
+    { "id": "count-again", "text": "When the count of database calls is red, only the failed tests run again first.",
+      "proof": { "kind": "test", "file": "src/db_calls/count.rs", "test": "only_the_files_that_dart_lists_as_failed_are_named" } },
+    { "id": "mac-flutter", "text": "An iPhone check takes the Flutter that the machine already holds.",
+      "proof": { "kind": "test", "file": "tests/apple.rs", "test": "the_mac_takes_the_flutter_that_its_image_holds_before_it_loads_one" } }
+  ]
+}
