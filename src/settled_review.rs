@@ -4,6 +4,7 @@ use crate::design;
 use crate::design_library::RULES_FILE;
 use crate::evals_run;
 use crate::git::{self, Edit, shell_word, shown};
+use crate::hook::handed;
 use crate::jobs;
 use crate::look;
 use crate::model_calls;
@@ -75,6 +76,9 @@ pub(crate) fn settle(
     }
     for line in taken_proofs::lines(root, &start, head)? {
         settled.proof.push_str(&format!(" {line}."));
+    }
+    for line in handed::told(root, &start, head).map_err(CheckError)? {
+        settled.proof.push_str(&format!(" {line}"));
     }
     for (file, fault) in judged {
         let Some(fault) = fault else { continue };

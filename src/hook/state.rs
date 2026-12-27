@@ -60,6 +60,16 @@ impl Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
 
+    /// Whether one session, or one helper of it, changed a file of a repository.
+    pub(super) fn edits(who: &str) -> Slot {
+        Slot::of("turn-edits", who.as_bytes())
+    }
+
+    /// Who of one session started the last command that hands in an answer.
+    pub(super) fn hands_in(session: &str) -> Slot {
+        Slot::of("turn-hands-in", session.as_bytes())
+    }
+
     /// The result of the last turn end of one project, in any session.
     fn result(root: &Path) -> Slot {
         Slot::of("turn-results", root.as_os_str().as_encoded_bytes())

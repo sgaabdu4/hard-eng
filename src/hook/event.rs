@@ -62,6 +62,8 @@ pub(super) struct Event {
     pub kind: Kind,
     pub cwd: PathBuf,
     pub session: String,
+    /// The helper of the session that starts the tool, where the client names it.
+    pub helper: Option<String>,
     pub is_continued: bool,
 }
 
@@ -175,6 +177,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         },
         transcript: input.transcript_path.clone(),
     };
+    let helper = input.agent_id.clone();
     let kind = match input.hook_event_name.as_str() {
         "UserPromptSubmit" if input.agent_id.is_none() => heard(Words::Message(input.prompt)),
         "PostToolUse" if input.tool_name == "AskUserQuestion" => {
@@ -236,6 +239,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         kind,
         cwd: input.cwd,
         session: input.session_id,
+        helper,
         is_continued: input.stop_hook_active.unwrap_or_default(),
     }))
 }
@@ -271,6 +275,7 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
         kind,
         cwd: input.cwd,
         session: input.conversation_id,
+        helper: None,
         is_continued: input.continuation_active || input.execution_num > 0,
     }))
 }

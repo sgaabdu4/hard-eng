@@ -26,6 +26,7 @@ use crate::find_first;
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::hidden_errors;
+use crate::hook::handed;
 use crate::made_images;
 use crate::model_calls;
 use crate::record::decimal;
@@ -827,11 +828,15 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                 start: change.start.clone(),
                 after: part.after(),
             });
-            let answer = decision(&life, &change, &left_out)?;
+            let (mut text, is_clean) = decision(&life, &change, &left_out)?;
             record.keep(place, life);
             shelf.save(record)?;
             noted(blocked_write::answered(&change.top, &change.branch));
-            Ok(answer)
+            match handed::note(&change.top, handed::Answer::Review, &change.head) {
+                Ok(who) => text.push_str(&who),
+                Err(why) => noted(Err(why)),
+            }
+            Ok((text, is_clean))
         }
         Act::Case(case) => {
             if let ShownBy::Words(words) = &case.shown_by
@@ -1360,7 +1365,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     };
     let patch = without(patch, own);
     let last = format!(
-        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `{} blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
+        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, which saves its reply outside the project folder and runs `{again} --reply <file>` itself. When it cannot, run that command with its reply. When the reviewer stops with no reply, record why with `{} blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
         change.program,
         shell_word(Path::new(&change.asked)),
         change.root_flag

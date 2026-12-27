@@ -3696,3 +3696,80 @@ fn a_run_of_the_host_leaves_the_service_rows_to_the_decision() -> Result<(), Box
     }
     Ok(())
 }
+
+/// Tells the hook of one tool call before it runs.
+fn hook_hears(root: &std::path::Path, own: &serde_json::Value) -> Result<(), Box<dyn Error>> {
+    let mut call = json!({ "hook_event_name": "PreToolUse", "cwd": root });
+    if let (Some(call), Some(own)) = (call.as_object_mut(), own.as_object()) {
+        call.extend(own.clone());
+    }
+    let mut hook = program()?
+        .arg("hook")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()?;
+    let mut input = hook.stdin.take().ok_or("no input")?;
+    std::io::Write::write_all(&mut input, call.to_string().as_bytes())?;
+    drop(input);
+    let out = hook.wait_with_output()?;
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(text(&out.stdout), "");
+    Ok(())
+}
+
+#[test]
+fn the_answer_names_who_handed_the_review_in_and_stops_nothing() -> Result<(), Box<dyn Error>> {
+    const WRITER: &str = "The review was handed in by a session that changed files itself, so it is not known whether another one read.";
+    let run = "hard-eng review --base main --reply /tmp/reply.json";
+    let edit = |helper: Option<&str>| json!({ "tool_name": "Edit", "tool_input": { "file_path": "notes.md" }, "agent_id": helper });
+    let hand_in = |helper: Option<&str>, command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "agent_id": helper });
+    let helper = Some("reader");
+    let cases = [
+        ("writer", vec![edit(None), hand_in(None, run)], WRITER),
+        (
+            "helper",
+            vec![edit(None), hand_in(helper, run)],
+            "The review was handed in by a helper that changed no file with an edit tool.",
+        ),
+        (
+            "helper-that-edits",
+            vec![edit(helper), hand_in(helper, run)],
+            WRITER,
+        ),
+        (
+            "apart",
+            vec![hand_in(None, run)],
+            "The review was handed in by a session that changed no file with an edit tool.",
+        ),
+        (
+            "only-named",
+            vec![edit(None), hand_in(None, "echo 'review --reply'")],
+            "",
+        ),
+        ("no-hook", vec![], ""),
+    ];
+    for (name, calls, wanted) in cases {
+        let case = unread(&format!("decide-hands-in-{name}"))?;
+        let root = &case.repo.root;
+        let session = format!("{name}-{}", case.head);
+        for mut call in calls {
+            call["session_id"] = json!(session);
+            hook_hears(root, &call)?;
+        }
+        let mut review = program()?;
+        review
+            .env("CLAUDE_CODE_SESSION_ID", &session)
+            .env_remove("CODEX_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID");
+        reviewed(review, root, &case.repo.base, &case.head, "[]")?;
+        let answer = judged(&case)?;
+        answer.allows(wanted);
+        assert_eq!(
+            answer.out.contains("handed in by"),
+            !wanted.is_empty(),
+            "{name}: {}",
+            answer.out
+        );
+    }
+    Ok(())
+}

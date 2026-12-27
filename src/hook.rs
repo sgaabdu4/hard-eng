@@ -1,4 +1,5 @@
 mod event;
+pub(crate) mod handed;
 mod mockup;
 pub(crate) mod repeat;
 mod state;
@@ -89,6 +90,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             command,
             in_background,
         } => {
+            handed::starts(&event.session, event.helper.as_deref(), command);
             let bases = || {
                 let Ok(root) = project(&event) else {
                     return Vec::new();
@@ -164,7 +166,9 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             Some(Reply::Deny(question_card::HELPER.into()))
         }
         Kind::Edit(file) => {
-            approval::holds(&event.cwd.join(file)).then(|| Reply::Deny(guard::FORGED.to_owned()))
+            let file = event.cwd.join(file);
+            handed::edited(&event.session, event.helper.as_deref(), &file);
+            approval::holds(&file).then(|| Reply::Deny(guard::FORGED.to_owned()))
         }
         Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
         Kind::Called {

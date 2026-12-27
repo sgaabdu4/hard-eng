@@ -284,7 +284,7 @@ fn told(answer: &Answer) -> (String, bool) {
 }
 
 /// The client session that this command runs in, when exactly one client names it.
-fn own_session() -> Option<String> {
+pub(crate) fn own_session() -> Option<String> {
     let named = |name: &str| std::env::var(name).ok().filter(|id| !id.is_empty());
     let claude = named("CLAUDE_CODE_SESSION_ID");
     let codex = named("CODEX_SESSION_ID").or_else(|| named("CODEX_THREAD_ID"));
