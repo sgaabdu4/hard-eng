@@ -95,21 +95,21 @@ final u = //!d-
     compute(); //!d-
 === consts | print([const $A(1), $B(1), const $C(), $D(2), $A(1), $E.x.v, $F(1), $G()])
 class A {
-  const A(this.v); //!d-
+  const A(this.v);
   final int v;
 }
 class B {
-  const B(this.v) : assert(v > 0); //!d-
+  const B(this.v) : assert(v > 0);
   final int v;
 }
 class C {
-  const C({this.v = 1, int w = 2}) : x = v + w; //!d-
+  const C({this.v = 1, int w = 2}) : x = v + w;
   final int v;
   final int x;
 }
 class D {
-  const D( //!d-
-    this.v, //!d-
+  const D(
+    this.v,
   );
   final int v;
 }
@@ -134,7 +134,7 @@ class P(final int cents, final String unit); //!d-
 class Q(int a) { //!d-
   final int twice = a * 2; //!d-
 }
-class const R(final int v); //!d-
+class const R(final int v);
 extension type X(int v) { //!d-
   int get up => v + 1; //!d-
 }
@@ -759,7 +759,7 @@ extension type Id(int v) { //!d-
   }
   static final st = [1]; //!dd
 }
-extension type const Cd(int v) { //!dd
+extension type const Cd(int v) {
 }
 === fields | print([$A(1), $A.lit()])
 int compute() => 3; //!d-

@@ -127,7 +127,7 @@ pub fn judge(
         let rule = |line: u32| {
             let listed = known.unwrap_or(&nothing);
             match listed.lines.get(&line) {
-                Some(count) => (*count == 0).then_some(UNCOVERED),
+                Some(count) => (*count == 0 && !reach.is_constant(line)).then_some(UNCOVERED),
                 None if unread => reach.has_words(line).then_some(UNREAD),
                 None => reach.unlisted(line, listed),
             }
