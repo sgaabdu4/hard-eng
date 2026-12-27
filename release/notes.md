@@ -1,11 +1,12 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.19
+## New in 0.1.20
 
-- **A stricter merge:** `decide` and `merge` also read the other checks of your project. A red one stops the merge, and `--wait` waits for one that still runs. Runs that a person or a clock started do not count. For the checks of other apps and services, the token of `decide` needs the rights `checks: read` and `statuses: read`.
-- **Faster tests of Flutter apps:** on a Linux machine with 4 processors and 11 GiB of memory, the two halves of the tests run at the same time. An app needs at least 12 test files that can share one process for that. When the count of database calls in a Dart package is red, only the files with a failed test run again first. An iPhone check uses the Flutter that the machine already holds.
+- **Codex:** `install` writes one more file, `.codex/rules/hard-eng-guard.rules`. It holds the most important stops for commands also where nobody has trusted the hooks yet. Commit it with the update.
+- **Codex says when it is not guarded:** `check` and `verify` tell a Codex session whose hooks did not start, with the step that repairs it.
+- **One rule for file tools:** the tools that write files follow the same rule in Claude Code, Codex and Antigravity. Codex asks once to trust one new hook: open `/hooks` in the project.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.19/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.20/text/pages/update.md).
 
 ## What it does
 
@@ -44,7 +45,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.19-linux-x64.gz` and `hard-eng-0.1.19-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.20-linux-x64.gz` and `hard-eng-0.1.20-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
