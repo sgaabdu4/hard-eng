@@ -192,7 +192,11 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let (has_helper, transcript) = (*has_helper, transcript.clone());
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);
+            let session = event.session.clone();
             let reply = turn_end(event, has_helper, check, &progress);
+            if let Some(root) = progress.root() {
+                beside(&root, &session);
+            }
             if let (Some(record), Some(root)) = (transcript, progress.root()) {
                 // A turn end that is silent on what it told before keeps that open.
                 let may_tell = reply.is_none() && !has_helper && blocks.read().is_none();
@@ -238,6 +242,29 @@ fn install_step(event: &Event, root: &Path) -> String {
 /// The place of the tree in the stored start of a session that went on: no tree is known to be from before it.
 const RESUMED: &str = "resumed";
 
+/// Keeps that this session works in the project. A line, when the one before it still runs in another client.
+fn beside(root: &Path, session: &str) -> Option<String> {
+    if session.is_empty() {
+        return None;
+    }
+    let slot = Slot::at_work(root);
+    let own = std::os::unix::process::parent_id();
+    let now = format!("{session} {own}");
+    let before = slot.read().unwrap_or_default();
+    if before != now {
+        slot.keep(&now);
+    }
+    let (other, client) = before.split_once(' ')?;
+    let client: i32 = client.parse().ok()?;
+    let is_other = other != session && u32::try_from(client).is_ok_and(|client| client != own);
+    let runs = || nix::sys::signal::kill(nix::unistd::Pid::from_raw(client), None).is_ok();
+    (is_other && client > 1 && runs()).then(|| {
+        format!(
+            " Another session is open in this folder (process {client}), and the changes of both count together. Work in a folder of your own: `git worktree add <folder> -b <branch>`."
+        )
+    })
+}
+
 fn session_start(event: &Event, is_new: bool, is_helper: bool) -> Option<String> {
     let root = project(event).ok()?;
     let start = Slot::start(&event.session);
@@ -277,9 +304,13 @@ fn session_start(event: &Event, is_new: bool, is_helper: bool) -> Option<String>
         PushHookGap::Open(why, _) => format!(" {why} {}", install_step(event, &root)),
     });
     Some(format!(
-        "Hard Eng: the base branch {base}.{}{}{}{}",
+        "Hard Eng: the base branch {base}.{}{}{}{}{}",
         open.unwrap_or_default(),
         gap.unwrap_or_default(),
+        (!is_helper)
+            .then(|| beside(&root, &event.session))
+            .flatten()
+            .unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default(),
         (!is_helper)
             .then(|| versions::start_line(&root))
