@@ -29,8 +29,37 @@ fn commit(repo: &mut Repo) -> Fine {
     Ok(())
 }
 
+/// Lists each job, so that a test judges only the time.
+fn list_all(repo: &Repo) -> Fine {
+    let mut all = Vec::new();
+    for entry in fs::read_dir(repo.root.join(".github/workflows"))? {
+        let file = entry?.path();
+        let name = file.file_name().and_then(|name| name.to_str());
+        let name = name.unwrap_or_default().to_owned();
+        let body = fs::read_to_string(&file)?;
+        let (_, jobs) = body.split_once("\njobs:\n").unwrap_or_default();
+        let is_name = |line: &&str| line.starts_with("  ") && !line.starts_with("   ");
+        for job in jobs.lines().filter(is_name).filter(|_| name != "ci.yml") {
+            let job = job.trim().trim_end_matches(':');
+            all.push(serde_json::json!({
+                "check": format!(".github/workflows/{name}#{job}"),
+                "why": "no other check does this",
+                "caught": "one fault in May",
+                "minutes": 360,
+            }));
+        }
+    }
+    let settings = fs::read_to_string(repo.root.join("hard-eng.json"));
+    let plain = r#"{"schema_version": 1, "deploy_units": []}"#.to_owned();
+    let mut settings: serde_json::Value = serde_json::from_str(&settings.unwrap_or(plain))?;
+    let fields = settings.as_object_mut().ok_or("no settings")?;
+    fields.insert("own_checks".to_owned(), all.into());
+    put(repo, "hard-eng.json", &format!("{settings}\n"))
+}
+
 /// The findings of the rule after one check, without the end of the sentence that is the same each time.
 fn said(repo: &Repo, result: Outcome) -> Result<Vec<String>, Box<dyn Error>> {
+    list_all(repo)?;
     if repo.records.exists() {
         fs::remove_dir_all(&repo.records)?;
     }
@@ -216,12 +245,12 @@ fn a_person_can_give_a_project_more_time_or_less() -> Fine {
     let mut repo = ready("way-minutes")?;
     commit_empty(&mut repo)?;
     put(&repo, CHECKS, &on_request(&[job("unit", &limited(25))]))?;
-    let mut held = "{".to_owned();
     for (minutes, outcome) in [(24, Outcome::Failure), (25, Outcome::Success)] {
-        let wanted = format!("{{\"way_minutes\": {minutes},");
-        repo.edit("hard-eng.json", |text| text.replacen(&held, &wanted, 1))?;
+        let settings = format!(
+            "{{\"schema_version\": 1, \"deploy_units\": [], \"way_minutes\": {minutes}}}\n"
+        );
+        put(&repo, "hard-eng.json", &settings)?;
         said(&repo, outcome)?;
-        held = wanted;
     }
     repo.append(CHECKS, &job("more", &limited(26)))?;
     said(&repo, Outcome::Failure)?;

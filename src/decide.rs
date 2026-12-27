@@ -106,14 +106,16 @@ impl Witness for Host {
 
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let mut changed = changed_by_request(config, base, head)?;
-        let at = |rev: &str| -> Result<Option<u64>, git::GitError> {
+        let at = |rev: &str| -> Result<_, git::GitError> {
             let text = git::file_at(&config.root, rev, project::FILE)?;
             let text = text.and_then(|text| String::from_utf8(text).ok());
-            Ok(text.and_then(|text| project::way_minutes(&text)))
+            let text = text.unwrap_or_default();
+            Ok((project::way_minutes(&text), project::own_checks(&text)))
         };
-        let is_time = changed.iter().any(|path| path == project::FILE) && at(base)? != at(head)?;
+        let is_looser = changed.iter().any(|path| path == project::FILE) && at(base)? != at(head)?;
         changed.retain(|path| {
-            JUDGES.iter().any(|judge| path.starts_with(judge)) || (is_time && path == project::FILE)
+            JUDGES.iter().any(|judge| path.starts_with(judge))
+                || (is_looser && path == project::FILE)
         });
         if changed.is_empty() {
             Ok(Ok(()))

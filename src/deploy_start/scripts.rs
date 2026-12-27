@@ -9,6 +9,8 @@ const ENDINGS: [&str; 9] = [
     ".mjs", ".cjs", ".js", ".mts", ".ts", ".py", ".sh", ".rb", ".dart",
 ];
 const MOST: usize = 40;
+/// Programs that start a script of package.json.
+const RUNNERS: [&str; 4] = ["bun", "npm", "pnpm", "yarn"];
 
 /// Each command of a job, behind the folder that it runs in.
 pub(super) fn of_job(job: &Yaml) -> Vec<String> {
@@ -51,6 +53,30 @@ fn is_script(word: &str) -> bool {
 
 /// The command of a job with the text of each script of the project that it reaches.
 pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
+    reached(command, read, is_script, |run, name| {
+        words(run).any(|word| word == name)
+    })
+}
+
+/// The same with the scripts for a shell only.
+pub(super) fn shell(command: &str, read: &Read<'_>) -> String {
+    let is_shell = |word: &str| is_script(word) && word.ends_with(".sh");
+    reached(command, read, is_shell, |run, name| {
+        run.lines()
+            .flat_map(|line| line.split([';', '|', '&']))
+            .any(|part| {
+                let mut words = words(part).skip_while(|word| !RUNNERS.contains(word));
+                words.next().is_some() && words.any(|word| word == name)
+            })
+    })
+}
+
+fn reached(
+    command: &str,
+    read: &Read<'_>,
+    is_script: fn(&str) -> bool,
+    is_named: fn(&str, &str) -> bool,
+) -> String {
     let (folder, run) = command.split_once('\n').unwrap_or(("", command));
     let mut all = run.to_owned();
     for at in BTreeSet::from(["", folder]) {
@@ -62,7 +88,7 @@ pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
             text.get("scripts")?.as_object().cloned()
         });
         for (name, script) in named.into_iter().flatten() {
-            if words(run).any(|word| word == name)
+            if is_named(run, &name)
                 && let Some(script) = script.as_str()
             {
                 all.push('\n');

@@ -9,6 +9,7 @@ use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::local_backend;
+use crate::own_checks;
 use crate::pin_files;
 use crate::query_columns;
 use crate::reformatted::Reformatted;
@@ -34,13 +35,17 @@ pub(crate) const EVIDENCE: &str = "own-rules.evidence.json";
 pub(crate) const PARTS: &str = "parts";
 const NOTED_FILES: usize = 10;
 const NO_FILE: &str = "the project holds no file for it";
-/// The rules about deploys. The program reads them with code of its own and not with a pattern.
-const DEPLOYS: [&str; 5] = [
+/// The rules about deploys and own checks. The program reads them with code of its own and not with a pattern.
+const DEPLOYS: [&str; 9] = [
     deploy_start::BY_BRANCH,
     deploy_start::BY_REQUEST,
     deploy_start::MIXED,
     deploy_start::REPEATED,
     deploy_start::TOO_LONG,
+    own_checks::UNKNOWN,
+    own_checks::REPEATS,
+    own_checks::GONE,
+    own_checks::LIMIT,
 ];
 
 /// Why no check reads this rule. `None`: the program holds no such rule.
@@ -203,6 +208,7 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
         || query_columns::reads(changes)
+        || own_checks::reads(changes)
         || project.needs_documents()
 }
 
@@ -979,6 +985,13 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let ways = way_change::weigh(run.root, run.base, run.changes)?;
     deploys.old += ways.old;
     deploys.new.extend(ways.new);
+    let checks = own_checks::weigh(run.root, run.base, run.changes)?;
+    judged.old += checks.old;
+    for found in checks.new {
+        let words = crate::rule_words::of(found.rule).unwrap_or_default();
+        let said = format!("{}. {words}", found.said);
+        judged.report(&found.file, found.line, found.rule, said);
+    }
     judged.old += deploys.old;
     for found in &deploys.new {
         judged.block(&found.file, found.line, found.rule);

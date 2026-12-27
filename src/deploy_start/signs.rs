@@ -155,7 +155,7 @@ pub(super) fn started_workflows(text: &str) -> Vec<String> {
 }
 
 /// The text with a word in the place of each expression of the host.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let mut parts = text.split("${{");
     let mut all = parts.next().unwrap_or_default().to_owned();
     for part in parts {

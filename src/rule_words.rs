@@ -66,6 +66,22 @@ const RULES: &[(&str, &str)] = &[
         "a change waits too long before it is live. Run only what the change can affect, run jobs side by side, and give each one a `timeout-minutes`. A longer way is the choice of a person, with `way_minutes` in hard-eng.json",
     ),
     (
+        "own-check-unknown",
+        "Take it out, or list it in `own_checks` of hard-eng.json: `check`, `why`, `minutes`, `caught`. A person merges that",
+    ),
+    (
+        "own-check-repeats",
+        "`check` or `verify` looks at this already. Take the step out, or list the job in `own_checks` if they do not reach these files",
+    ),
+    (
+        "own-check-gone",
+        "Take it out of `own_checks` in hard-eng.json",
+    ),
+    (
+        "own-check-limit",
+        "Set `timeout-minutes` to at most three times the `minutes` in `own_checks` of hard-eng.json, or 10",
+    ),
+    (
         "deploy-repeats",
         "the push of this commit already deployed there. Leave the job out for a request that comes from the work branch, for example with `github.head_ref != 'develop'`",
     ),

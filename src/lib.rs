@@ -142,6 +142,7 @@ mod other_locks;
 mod others;
 mod outside;
 pub mod owed;
+mod own_checks;
 mod own_format;
 mod own_git;
 mod own_rules;

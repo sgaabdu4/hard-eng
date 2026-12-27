@@ -5,6 +5,7 @@ mod expr;
 pub(crate) mod github;
 mod gitlab;
 mod names;
+pub(crate) mod own;
 mod repeats;
 mod scripts;
 mod signs;

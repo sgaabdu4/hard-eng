@@ -836,6 +836,41 @@ fn more_time_for_the_way_to_live_is_left_to_a_person() -> Result<(), Box<dyn Err
 }
 
 #[test]
+fn a_new_entry_for_an_own_check_is_left_to_a_person() -> Result<(), Box<dyn Error>> {
+    let entry = r#"{"check": ".githooks/pre-commit", "why": "it reads the licences first", "minutes": 1, "caught": "one bad licence in May"}"#;
+    for (name, before, after, is_refused) in [
+        ("decide-new-check", "", entry, true),
+        ("decide-same-check", entry, entry, false),
+    ] {
+        let file = "hard-eng.json";
+        let mut repo = repo(name, false)?;
+        let plain = fs::read_to_string(repo.root.join(file))?;
+        let with = |list: &str, more: &str| {
+            plain.replacen('{', &format!("{{{more}\"own_checks\": [{list}], "), 1)
+        };
+        fs::create_dir_all(repo.root.join(".githooks"))?;
+        fs::write(repo.root.join(".githooks/pre-commit"), "make licences\n")?;
+        fs::write(repo.root.join(file), with(before, ""))?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "checks"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let changed = with(after, "\n");
+        let case = case_from(repo, "", |repo| {
+            repo.append("packages/shared/src/money.ts", ADDITION)?;
+            fs::write(repo.root.join(file), changed)?;
+            Ok(())
+        })?;
+        let base = case.repo.base.clone();
+        git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+        let fake = start(standard(&case)?)?;
+        let answer = ask(&case, &fake, &[])?;
+        let is_told = answer.err.contains("workflow-changed") && answer.err.contains(file);
+        assert_eq!(is_told, is_refused, "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_workflow_that_only_the_base_changed_is_no_change_of_the_pull_request()
 -> Result<(), Box<dyn Error>> {
     let mut case = case("decide-base-workflow")?;

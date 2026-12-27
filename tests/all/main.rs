@@ -174,6 +174,8 @@ mod other_languages;
 mod outside_calls;
 #[path = "../owed.rs"]
 mod owed;
+#[path = "../own_checks.rs"]
+mod own_checks;
 #[path = "../own_rules.rs"]
 mod own_rules;
 #[path = "../own_scripts.rs"]

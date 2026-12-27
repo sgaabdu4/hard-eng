@@ -13,6 +13,9 @@ pub const OWN_WAY: u64 = 85;
 /// Each check of a request, and then the way to live, must be through in this time when it uses all of its limits.
 pub const LIMIT: u64 = 30;
 
+/// The kind of run that starts while a request is open.
+pub(super) const REQUEST: &str = "a pull request";
+
 pub(crate) type Read<'a> = dyn Fn(&str) -> Option<String> + 'a;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,10 +250,40 @@ fn longest(workflow: &Workflow<'_>, own: &BTreeMap<&str, u64>) -> u64 {
 /// The kind of run that a change needs before it is live. A clock or a person is in nobody's way.
 fn needed(start: &Start) -> Option<&'static str> {
     match start {
-        Start::Request(_) | Start::Queue(_) => Some("a pull request"),
+        Start::Request(_) | Start::Queue(_) => Some(REQUEST),
         Start::Push(_) | Start::Merged(_) => Some("a push"),
         Start::Unclear(start) => needed(start),
         _ => None,
+    }
+}
+
+/// Each kind of run that a change needs before it is live.
+pub(super) fn runs(
+    project: &Project<'_>,
+    files: &Files,
+    mut each: impl FnMut(&str, &Yaml, &Run<'_>),
+) {
+    for (path, text) in files {
+        let mut names: BTreeSet<String> = github::branches(&github::reached(files, path));
+        names.extend(project.base_branch.map(str::to_owned));
+        for (event, filter) in github::events(text) {
+            for (start, _, actions) in github::starts(project, &event, filter, &names) {
+                if needed(&start).is_none() {
+                    continue;
+                }
+                for default in project.defaults(&names) {
+                    let run = Run {
+                        event: &event,
+                        start: &start,
+                        branch: start.branch().unwrap_or(&default),
+                        head: None,
+                        actions: actions.clone(),
+                        default: &default,
+                    };
+                    each(path, text, &run);
+                }
+            }
+        }
     }
 }
 
@@ -265,47 +298,34 @@ pub fn ways(project: &Project<'_>, read: &Read<'_>) -> Vec<Way> {
         files: &files,
         read,
     };
-    let mut found: BTreeMap<(&str, &'static str), Way> = BTreeMap::new();
-    for (path, text) in &files {
-        let mut names: BTreeSet<String> = github::branches(&github::reached(&files, path));
-        names.extend(project.base_branch.map(str::to_owned));
-        let workflow = Workflow::of(path, text);
-        for (event, filter) in github::events(text) {
-            for (start, _, actions) in github::starts(project, &event, filter, &names) {
-                let Some(kind) = needed(&start) else { continue };
-                for default in project.defaults(&names) {
-                    let run = Run {
-                        event: &event,
-                        start: &start,
-                        branch: start.branch().unwrap_or(&default),
-                        head: None,
-                        actions: actions.clone(),
-                        default: &default,
-                    };
-                    let mut span = reader.span(&workflow, &run, &Inputs::new(), &[]);
-                    let asked = reader.asked(&span.scripts);
-                    if let Some((_, _, by_hand)) = &asked {
-                        span.minutes += by_hand.minutes;
-                        span.slowest = by_hand.slowest.clone().or(span.slowest);
-                    }
-                    let Some(slowest) = span.slowest else {
-                        continue;
-                    };
-                    let way = Way {
-                        file: path.clone(),
-                        start: kind,
-                        minutes: span.minutes,
-                        slowest,
-                        asked: asked.map(|(file, runs, _)| (file, runs)),
-                    };
-                    let held = found.entry((path, kind)).or_insert_with(|| way.clone());
-                    if way.minutes > held.minutes {
-                        *held = way;
-                    }
-                }
-            }
+    let mut found: BTreeMap<(String, &'static str), Way> = BTreeMap::new();
+    runs(project, &files, |path, text, run| {
+        let Some(kind) = needed(run.start) else {
+            return;
+        };
+        let mut span = reader.span(&Workflow::of(path, text), run, &Inputs::new(), &[]);
+        let asked = reader.asked(&span.scripts);
+        if let Some((_, _, by_hand)) = &asked {
+            span.minutes += by_hand.minutes;
+            span.slowest = by_hand.slowest.clone().or(span.slowest);
         }
-    }
+        let Some(slowest) = span.slowest else {
+            return;
+        };
+        let way = Way {
+            file: path.to_owned(),
+            start: kind,
+            minutes: span.minutes,
+            slowest,
+            asked: asked.map(|(file, runs, _)| (file, runs)),
+        };
+        let held = found
+            .entry((path.to_owned(), kind))
+            .or_insert_with(|| way.clone());
+        if way.minutes > held.minutes {
+            *held = way;
+        }
+    });
     found.into_values().collect()
 }
 
