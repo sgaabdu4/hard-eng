@@ -135,7 +135,7 @@ fn commit_empty(repo: &mut Repo) -> Fine {
 }
 
 const FIVE_ROUNDS: &str = "name: Rounds\non:\n  workflow_dispatch:\n    inputs:\n      round:\n        type: choice\n        options: [desktop, phone, tablet, second, third]\nconcurrency: {group: rounds}\njobs:\n  walk:\n    name: walk ${{ inputs.round }}\n    if: github.ref == 'refs/heads/develop' || startsWith(github.ref, 'refs/heads/hotfix/')\n    runs-on: ubuntu-latest\n    timeout-minutes: 120\n    steps: [{run: make walk}]\n";
-const ASKS: &str = "import { ROUNDS } from './rounds.mjs';\nconst runs = await api(`actions/workflows/rounds.yml/runs?head_sha=${head}`);\nprocess.exit(ROUNDS.every((round) => runs.some((run) => run.name === round)) ? 0 : 1);\n";
+const ASKS: &str = "import { ROUNDS } from './rounds';\nconst runs = await api(`actions/workflows/rounds.yml/runs?head_sha=${head}`);\nprocess.exit(ROUNDS.every((round) => runs.some((run) => run.name === round)) ? 0 : 1);\n";
 const LIST: &str = "export const ROUNDS = ['desktop', 'phone', 'tablet', 'second', 'third'];\n";
 
 fn gate(minutes: u64) -> String {
@@ -194,7 +194,8 @@ fn a_wait_that_comes_in_through_a_named_script_or_a_shell_file_is_found() -> Fin
     commit(&mut repo)?;
     fs::write(&packages, named("true"))?;
     commit(&mut repo)?;
-    fs::write(&packages, named("bash scripts/wait.sh"))?;
+    let next = "bun run wait\", \"wait\": \"bash scripts/wait.sh";
+    fs::write(&packages, named(next))?;
     let by_name = said(&repo, Outcome::Failure)?.concat();
     assert!(by_name.contains("2 h 5 min"), "{by_name}");
     Ok(())

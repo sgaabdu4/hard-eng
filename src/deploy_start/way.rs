@@ -139,7 +139,8 @@ impl Reader<'_> {
             let minutes = one.minutes.saturating_mul(turns);
             own.insert(name, minutes);
             if let Some(group) = group(job).filter(|group| !group.contains("${{")) {
-                *in_line.entry(group).or_default() += minutes;
+                let sum = in_line.entry(group).or_default();
+                *sum = sum.saturating_add(minutes);
             }
             let is_slower = |step: &Step| {
                 let most = all.slowest.as_ref();
@@ -235,7 +236,8 @@ fn longest(workflow: &Workflow<'_>, own: &BTreeMap<&str, u64>) -> u64 {
         for (name, job) in &workflow.jobs {
             let needed = github::words(job.get("needs"));
             let before = needed.iter().filter_map(|need| ends.get(need.as_str()));
-            let end = before.max().unwrap_or(&0) + own.get(name.as_str()).unwrap_or(&0);
+            let own = own.get(name.as_str()).unwrap_or(&0);
+            let end = before.max().unwrap_or(&0).saturating_add(*own);
             if needed.iter().all(|need| need != name) {
                 ends.insert(name, end);
             }
@@ -285,7 +287,7 @@ pub fn ways(project: &Project<'_>, read: &Read<'_>) -> Vec<Way> {
                     let mut span = reader.span(&workflow, &run, &Inputs::new(), &[]);
                     let asked = reader.asked(&span.scripts);
                     if let Some((_, _, by_hand)) = &asked {
-                        span.minutes += by_hand.minutes;
+                        span.minutes = span.minutes.saturating_add(by_hand.minutes);
                         span.slowest = by_hand.slowest.clone().or(span.slowest);
                     }
                     let Some(slowest) = span.slowest else {
