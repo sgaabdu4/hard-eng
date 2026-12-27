@@ -2,7 +2,7 @@ use crate::code::{self, Code, DEPTH, Index, TESTS, WRAPPERS, below, children, fi
 use crate::git::{self, AddedLine, GitError};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
-use tree_sitter::{Node, Tree};
+use tree_sitter::{Node, Point, Tree};
 
 const COMMENTS: [&str; 7] = [
     "eslint-disable",
@@ -60,10 +60,13 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
     let mut found = Vec::new();
     let mut calls: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
     let mut turned: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
+    let mut dart: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
     for &line in added {
         let text = &line.text;
         if line.path.ends_with(".dart") {
-            found.extend(is_dart_switch_off(text, is_in_lib(&line.path)).then_some(line));
+            if !dart_places(text, is_in_lib(&line.path)).is_empty() {
+                dart.entry(&line.path).or_default().push(line);
+            }
         } else if is_of_swift(&line.path) {
             let is_target = line.path.ends_with(".xctestplan");
             found.extend(is_swift_switch_off(text, is_target).then_some(line));
@@ -88,6 +91,9 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
     }
     for (path, lines) in turned {
         found.extend(of_a_runner(root, path, lines));
+    }
+    for (path, lines) in dart {
+        found.extend(outside_text(root, path, lines));
     }
     found.sort_by_key(|line| (&line.path, line.line));
     found.dedup_by_key(|line| (&line.path, line.line));
@@ -142,9 +148,9 @@ pub(crate) fn newly_ignored<'l>(
     Ok(found)
 }
 
-/// A comment that a Dart tool obeys, or a form that leaves other tests out.
-fn is_dart_switch_off(text: &str, is_in_lib: bool) -> bool {
-    let is_comment = text.match_indices("//").any(|(at, _)| {
+/// The places on a line of a comment that a Dart tool obeys, or of a form that leaves other tests out.
+fn dart_places(text: &str, is_in_lib: bool) -> Vec<usize> {
+    let is_comment = |at: usize| {
         let before = text.get(..at).unwrap_or_default();
         let is_text = before.ends_with(':') || is_in_dart_text(before);
         let comment = text.get(at..).filter(|_| !is_text).unwrap_or_default();
@@ -157,13 +163,50 @@ fn is_dart_switch_off(text: &str, is_in_lib: bool) -> bool {
         ]
         .iter()
         .any(|form| words.starts_with(form))
-    });
+    };
     // Product code can have a parameter with this name.
     let is_call = !is_in_lib
         || ["test(", "Widgets(", "group("]
             .iter()
             .any(|form| text.contains(form));
-    is_comment || text.contains("@Skip(") || is_call && text.contains("solo: true")
+    let all = |form| text.match_indices(form).map(|(at, _)| at);
+    all("//")
+        .filter(|at| is_comment(*at))
+        .chain(all("@Skip("))
+        .chain(all("solo: true").filter(|_| is_call))
+        .collect()
+}
+
+/// The lines with a place that is no text of a string. A file that the grammar does not read in full
+/// keeps the answer of the line alone.
+fn outside_text<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
+    let Some((text, tree)) = read(root, path) else {
+        return lines;
+    };
+    let rows: Vec<&str> = text.split('\n').collect();
+    let is_code = |line: &&AddedLine| {
+        let row = usize::try_from(line.line).unwrap_or(1).saturating_sub(1);
+        if rows.get(row).map(|row| row.trim_end()) != Some(line.text.trim_end()) {
+            return true;
+        }
+        dart_places(&line.text, is_in_lib(path))
+            .into_iter()
+            .any(|column| !is_in_string(tree.root_node(), Point::new(row, column)))
+    };
+    lines.into_iter().filter(is_code).collect()
+}
+
+/// The code in `${…}` is no text of the string around it.
+fn is_in_string(top: Node<'_>, at: Point) -> bool {
+    let found = top.descendant_for_point_range(at, Point::new(at.row, at.column + 1));
+    std::iter::successors(found, Node::parent)
+        .find_map(|node| match node.kind() {
+            "template_substitution" => Some(false),
+            kind if kind.ends_with("comment") => Some(false),
+            kind if kind.contains("string_literal_") => Some(true),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 fn is_in_lib(path: &str) -> bool {

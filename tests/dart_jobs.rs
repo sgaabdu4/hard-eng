@@ -1209,6 +1209,51 @@ fn a_statement_of_the_flutter_version_that_cannot_be_read_is_named() -> Fine {
 }
 
 #[test]
+fn a_dart_switch_off_in_a_text_of_more_lines_is_no_finding_and_a_real_one_beside_it_is() -> Fine {
+    let mut texts = String::new();
+    for (at, open) in ["'''", "\"\"\"", "r'''", "r\"\"\""].iter().enumerate() {
+        let shut = open.trim_start_matches('r');
+        texts += &format!(
+            "const text{at} = {open}\n// ignore: x\n// ignore_for_file: x\nit's a // ignore: x\n@Skip('x') test('a', solo: true);\n{shut};\n"
+        );
+    }
+    let edits = &[
+        ("test/texts.dart", texts.as_str()),
+        ("test/one_line.dart", "final a = '\\n${b}// ignore: x';\n"),
+        ("test/after.dart", "const a = '''\nb\n'''; // ignore: x\n"),
+        ("test/raw.dart", "const a = r'''\nb\\'''; // ignore: x\n"),
+        (
+            "test/inside.dart",
+            "final a = '''\n// ignore: x\n${[\n  // ignore: x\n  b,\n]}\n// ignore: x\n''';\n",
+        ),
+        (
+            "test/both.dart",
+            "const a = '''\n// ignore: x '''; // ignore: x\n",
+        ),
+        ("test/broken.dart", "const a = = '''\n// ignore: x\n''';\n"),
+    ];
+    let project = Project::new("dart-jobs-switch-off-texts", &APP[..1], edits)?;
+    let said = project.run("check", 1)?;
+    let found: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.trim().split_once(" switch-off:"))
+        .map(|(place, _)| place)
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "test/after.dart:3",
+            "test/both.dart:2",
+            "test/broken.dart:2",
+            "test/inside.dart:4",
+            "test/raw.dart:2",
+        ],
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> Fine {
     let old = "// ignore: old_rule\nint a() => 0;\n";
     let base = [&APP[..1], &[("lib/a.dart", old)]].concat();
