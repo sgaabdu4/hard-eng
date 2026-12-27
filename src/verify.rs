@@ -941,7 +941,7 @@ fn verify_changed(
     }
     let hasher = TreeHasher::new(&loaded.root);
     let records = work::absolute(&options.records)?;
-    fs::create_dir_all(&records).map_err(io)?;
+    crate::private::closed_folder(&records).map_err(io)?;
 
     let mut scope = scope(loaded)?;
     let in_ci = origin::in_ci(&writer, ci);
@@ -1849,7 +1849,7 @@ fn restore(plans: &[Plan], outputs: Vec<Output>, dir: &Path, key: &str) -> Resul
         fs::write(&junit, &output.junit).map_err(io)?;
         let lcov = coverage.join(LCOV);
         if let Some(bytes) = &output.lcov {
-            fs::create_dir_all(&coverage).map_err(io)?;
+            crate::private::closed_folder(&coverage).map_err(io)?;
             fs::write(&lcov, bytes).map_err(io)?;
         }
         starts.push(Start {

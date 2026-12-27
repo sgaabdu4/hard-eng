@@ -52,7 +52,7 @@ impl Note {
     pub(super) fn write(&self, containers: &[Container<'_>]) -> Result<(), String> {
         let ids: Vec<&str> = containers.iter().map(|one| one.id).collect();
         if let Some(folder) = self.0.parent() {
-            fs::create_dir_all(folder).map_err(Note::failed)?;
+            crate::private::closed_folder(folder).map_err(Note::failed)?;
         }
         fs::write(&self.0, ids.join("\n")).map_err(Note::failed)
     }

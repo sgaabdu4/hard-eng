@@ -86,7 +86,7 @@ impl Item {
     }
 
     fn read(&self) -> Option<Record> {
-        let bytes = fs::read(self.place().ok()?).ok()?;
+        let bytes = crate::private::read_kept(&self.place().ok()?).ok()?;
         let record: Record = serde_json::from_slice(&bytes).ok()?;
         (record.script == self.name).then_some(record)
     }

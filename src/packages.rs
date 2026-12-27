@@ -3,10 +3,11 @@ use crate::fault_index;
 use crate::git::{self, Between};
 use crate::graph::DEPENDENCY_SECTIONS;
 use crate::plain;
-use crate::private::PrivateFolder;
+use crate::private::{PrivateFolder, closed_folder, is_trusted_file, read_trusted};
 use crate::registry;
 use crate::repair::{self, Events};
 use crate::sealed;
+use crate::store::Store;
 use crate::tools::sha256_hex;
 use crate::work;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -774,7 +776,7 @@ pub(crate) fn seconds(time: SystemTime) -> Result<u64, String> {
 }
 
 fn record(list: &Path, of: List) -> Option<Record> {
-    serde_json::from_slice(&fs::read(list.join(of.record())).ok()?).ok()
+    serde_json::from_slice(&read_trusted(&list.join(of.record()))?).ok()
 }
 
 /// What the record of the stored list says, without a read of the list.
@@ -786,7 +788,7 @@ pub(crate) enum Stored {
 }
 
 pub(crate) fn stored(list: &Path, of: List, now: SystemTime) -> Stored {
-    let Some(record) = record(list, of).filter(|_| list.join(of.file()).is_file()) else {
+    let Some(record) = record(list, of).filter(|_| is_trusted_file(&list.join(of.file()))) else {
         return Stored::None;
     };
     let age = seconds(now)
@@ -802,7 +804,7 @@ pub(crate) fn stored(list: &Path, of: List, now: SystemTime) -> Stored {
 pub fn usable(list: &Path, of: List, now: SystemTime) -> Result<(), String> {
     const NONE: &str = "there is no local advisory list. Next step: download it.";
     let record = record(list, of).ok_or(NONE)?;
-    let stored = fs::read(list.join(of.file())).map_err(|_| NONE)?;
+    let stored = read_trusted(&list.join(of.file())).ok_or(NONE)?;
     if sha256_hex(&stored) != record.sha256 {
         return Err("the local advisory list is damaged. Next step: download it again.".into());
     }
@@ -881,11 +883,13 @@ fn download(
     })
     .map_err(|error| error.to_string())?;
     let target = list.join(of.file());
+    let own = fs::Permissions::from_mode(0o644);
     target
         .parent()
-        .map_or(Ok(()), fs::create_dir_all)
+        .map_or(Ok(()), closed_folder)
+        .and_then(|()| fs::set_permissions(new.join(of.file()), own))
         .and_then(|()| fs::rename(new.join(of.file()), &target))
-        .and_then(|()| fs::write(list.join(of.record()), record))
+        .and_then(|()| Store::save_stats(&list.join(of.record()), &record))
         .map_err(not_stored)?;
     // The next check needs it. It makes it itself when it is missing.
     if of == List::Npm {

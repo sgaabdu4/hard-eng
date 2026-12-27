@@ -6,6 +6,7 @@ use crate::named_commits;
 use crate::plan_owed;
 use crate::plan_run;
 use crate::prepared::Copied;
+use crate::private::read_trusted;
 use crate::regression_run;
 use crate::service;
 use crate::store::Store;
@@ -66,7 +67,7 @@ impl Proof {
         if !self.can_be_taken_away() {
             return None;
         }
-        let mut record: Value = serde_json::from_slice(&fs::read(&self.place).ok()?).ok()?;
+        let mut record: Value = serde_json::from_slice(&read_trusted(&self.place)?).ok()?;
         if record["key"] != self.key {
             return None;
         }

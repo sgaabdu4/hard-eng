@@ -2516,6 +2516,100 @@ fn a_scan_in_an_open_folder_keeps_the_rules_that_it_compiled() -> Result<(), Box
     Ok(())
 }
 
+/// The test itself starts again with the umask of many Linux systems, because a umask holds for the
+/// whole program.
+#[test]
+fn with_an_open_umask_the_own_folders_are_closed_and_an_open_one_above_is_named()
+-> Result<(), Box<dyn Error>> {
+    const ROOT: &str = "HARD_ENG_TEST_OPEN_UMASK";
+    const TEST: &str =
+        "secrets::with_an_open_umask_the_own_folders_are_closed_and_an_open_one_above_is_named";
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let mode = |path: &Path| fs::metadata(path).map(|found| found.mode() & 0o777);
+    let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) else {
+        let root = hard_eng::git::temp_dir().join(format!("open-umask-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        set(&root, 0o700)?;
+        let root = fs::canonicalize(root)?;
+        let temp = root.join("temp");
+        fs::create_dir(&temp)?;
+        set(&temp, 0o775)?;
+        let out = std::process::Command::new("sh")
+            .args(["-c", "umask 002; exec \"$0\" --exact \"$1\""])
+            .arg(std::env::current_exe()?)
+            .arg(TEST)
+            .env(ROOT, &root)
+            .env("TMPDIR", &temp)
+            .output()?;
+        fs::remove_dir_all(&root)?;
+        let said = String::from_utf8(out.stdout)?;
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return Ok(());
+    };
+    let scanner = root.join("scanner");
+    program_file(&scanner, STRICT_SCANNER)?;
+    let own = |data: &Path| {
+        let kept = rules_folder(data, &scanner);
+        [data.to_owned(), data.join("secret-rules"), kept]
+    };
+
+    let data = root.join("new home/share/hard-eng");
+    compile_rules(&scanner, &data)?;
+    for folder in [root.join("new home"), root.join("new home/share")]
+        .iter()
+        .chain(&own(&data))
+    {
+        assert_eq!(mode(folder)?, 0o755, "{}", hard_eng::git::shown(folder));
+    }
+
+    // An earlier version left its folders open, and a file there can be of anybody.
+    let data = root.join("old/hard-eng");
+    let folders = own(&data);
+    fs::create_dir_all(&folders[2])?;
+    set(&root.join("old"), 0o755)?;
+    let planted = folders[2].join("planted.vscdb");
+    fs::write(&planted, "")?;
+    set(&planted, 0o666)?;
+    let (aim, link) = (root.join("aim"), folders[2].join("first-rules"));
+    fs::write(&aim, "")?;
+    std::os::unix::fs::symlink(&aim, &link)?;
+    for folder in &folders {
+        assert_eq!(mode(folder)?, 0o775);
+    }
+    compile_rules(&scanner, &data)?;
+    for folder in &folders {
+        assert_eq!(mode(folder)?, 0o755, "{}", hard_eng::git::shown(folder));
+    }
+    assert!(!planted.exists());
+    assert!(!link.is_symlink(), "a link gives the rules");
+
+    // A link in the place of the folder: what lies behind it is not of this program.
+    let behind = root.join("behind");
+    fs::create_dir(&behind)?;
+    let text = behind.join("text.vscdb");
+    fs::write(&text, "")?;
+    set(&text, 0o664)?;
+    fs::remove_dir_all(&folders[2])?;
+    std::os::unix::fs::symlink(&behind, &folders[2])?;
+    compile_rules(&scanner, &data)?;
+    assert!(text.exists() && !folders[2].is_symlink());
+
+    let above = root.join("it's open");
+    fs::create_dir_all(above.join("share"))?;
+    set(&above.join("share"), 0o755)?;
+    let data = above.join("share/hard-eng");
+    let Err(why) = compile_rules(&scanner, &data) else {
+        return Err("no rules, and no error".into());
+    };
+    let named = hard_eng::git::shell_word(&above);
+    let command = format!("Next step: run `chmod go-w {named}`, and then");
+    assert!(why.contains(&command), "{why}");
+    assert!(!why.contains("TMPDIR"), "{why}");
+    assert_eq!(mode(&above)?, 0o775);
+    set(&above, 0o755)?;
+    Ok(compile_rules(&scanner, &data)?)
+}
+
 #[test]
 fn rules_that_no_folder_can_hold_name_the_way_out() -> Result<(), Box<dyn Error>> {
     let root = scratch("secrets-no-rule-folder")?;

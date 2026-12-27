@@ -75,7 +75,7 @@ fn folder(root: &Path) -> Result<PathBuf, CheckError> {
 
 pub(super) fn read(root: &Path) -> Result<State, CheckError> {
     let file = folder(root)?.join(FILE);
-    let bytes = match fs::read(&file) {
+    let bytes = match crate::private::read_kept(&file) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(State {
                 format: FORMAT,

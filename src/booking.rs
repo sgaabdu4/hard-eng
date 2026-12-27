@@ -219,7 +219,7 @@ struct Scheduler {
 
 impl Scheduler {
     fn update<T>(&self, change: impl FnOnce(&mut Table) -> sys::Result<T>) -> sys::Result<T> {
-        fs::create_dir_all(&self.dir)?;
+        crate::private::closed_folder(&self.dir)?;
         let lock = File::options()
             .create(true)
             .truncate(false)
