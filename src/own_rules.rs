@@ -1024,6 +1024,32 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
         |file, line| fresh.has(file, line),
     ));
+    let mut small = crate::small_faults::judge(
+        &texts,
+        |file, line| fresh.has(file, line),
+        || {
+            let is_manifest = |file: &&String| crate::work::base_name(file) == "package.json";
+            let all = run.listed.iter().filter(is_manifest);
+            all.filter_map(|file| crate::git::project_text(run.root, file))
+                .collect()
+        },
+    );
+    // The lines of a file that only moved stay as old as they were.
+    let files: BTreeSet<String> = small.findings.iter().map(|one| one.file.clone()).collect();
+    let bases = moved(&run, &files.iter().map(String::as_str).collect())?;
+    let all = small.findings.len();
+    small.findings.retain(|one| {
+        let line = texts.get(&one.file).and_then(|text| {
+            let at = usize::try_from(one.line).unwrap_or(1).saturating_sub(1);
+            text.lines().nth(at)
+        });
+        let base = bases
+            .get(&one.file)
+            .and_then(|(_, before)| before.as_deref());
+        !base.is_some_and(|base| base.lines().any(|old| Some(old) == line))
+    });
+    small.old += all - small.findings.len();
+    judged.add(small);
     judged.add(crate::same_list::judge(
         run.root,
         run.base,

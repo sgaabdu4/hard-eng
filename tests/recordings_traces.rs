@@ -324,6 +324,15 @@ fn a_browser_test_that_other_settings_take_is_not_named_as_left_out() -> Fine {
             ],
             0,
         ),
+        // Settings of another tool, and a test of the settings, run no browser test.
+        (
+            "other-tool",
+            vec![
+                ("eslint.config.js", "export default [{ rules: { \"no-restricted-imports\": [\"error\", \"@playwright/test\"] } }];\n".to_owned()),
+                ("playwright.config.test.ts", "import type { PlaywrightTestConfig } from \"@playwright/test\";\nexport const a: PlaywrightTestConfig = {};\n".to_owned()),
+            ],
+            1,
+        ),
         // No run takes a shared part by itself.
         (
             "shared-base",
@@ -387,5 +396,43 @@ fn a_script_that_proves_nothing_any_more_is_named() -> Fine {
             None => assert_eq!(found, None, "{}", said.0),
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_small_fault_is_named_only_on_a_line_of_the_change() -> Fine {
+    let mut repo = ready("small-faults")?;
+    let old = "{\n  \"a\": 1,\n  \"a\": 2,\n  \"b\": 1\n}\n";
+    put(&repo, "page/data.json", old)?;
+    let kept = "// TODO: old work\nexport const one = 1;\nexport const two = 2;\n";
+    put(&repo, "page/keep.ts", kept)?;
+    landed(&mut repo)?;
+    std::fs::rename(
+        repo.root.join("page/keep.ts"),
+        repo.root.join("page/moved.ts"),
+    )?;
+    put(
+        &repo,
+        "page/data.json",
+        &old.replace("\"b\": 1", "\"b\": 1,\n  \"b\": 2"),
+    )?;
+    put(
+        &repo,
+        "page/run.sh",
+        "#!/bin/sh\n# TODO: the other half\necho a\n",
+    )?;
+    let said = check(&repo)?;
+    let named = ["key-stands-twice", "unfinished-work"];
+    let lines = said.0.lines();
+    let found: Vec<&str> = lines
+        .filter(|line| named.iter().any(|name| line.contains(name)))
+        .filter_map(|line| line.split(": ").next())
+        .collect();
+    let wanted = [
+        "page/data.json:4 key-stands-twice",
+        "page/data.json:5 key-stands-twice",
+        "page/run.sh:2 unfinished-work",
+    ];
+    assert_eq!(found, wanted, "{}", said.0);
     Ok(())
 }

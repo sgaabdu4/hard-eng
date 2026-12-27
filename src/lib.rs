@@ -216,6 +216,7 @@ mod settled_review;
 mod setup;
 mod signed;
 pub mod small_change;
+mod small_faults;
 mod stack;
 pub mod stage;
 pub mod stage_host;
