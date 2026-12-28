@@ -584,7 +584,7 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
         gate["needs"],
         json!([
             "proved", "stage", "lint", "build", "tests", "timed", "alone", "fixture", "check",
-            "verify"
+            "verify", "versions"
         ])
     );
     assert_eq!(
@@ -594,25 +594,31 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let told = |event: &str, proved: &str, results: [&str; 8], stage: [&str; 3]| {
-        Command::new("bash")
-            .args(["-e", "-c", script])
-            .env("EVENT", event)
-            .env("PROVED", proved)
-            .envs(
-                [
-                    "LINT", "BUILD", "TESTS", "TIMED", "ALONE", "FIXTURE", "CHECK", "VERIFY",
-                ]
-                .into_iter()
-                .zip(results),
-            )
-            .envs(
-                ["STAGE", "STAGE_CHECK", "STAGE_VERIFY"]
+    let compared =
+        |event: &str, proved: &str, results: [&str; 8], stage: [&str; 3], versions: [&str; 2]| {
+            Command::new("bash")
+                .args(["-e", "-c", script])
+                .env("EVENT", event)
+                .env("PROVED", proved)
+                .envs(
+                    [
+                        "LINT", "BUILD", "TESTS", "TIMED", "ALONE", "FIXTURE", "CHECK", "VERIFY",
+                    ]
                     .into_iter()
-                    .zip(stage),
-            )
-            .output()
-            .map(|out| out.status.success())
+                    .zip(results),
+                )
+                .envs(
+                    ["STAGE", "STAGE_CHECK", "STAGE_VERIFY"]
+                        .into_iter()
+                        .zip(stage),
+                )
+                .envs(["VERSION", "VERSIONS"].into_iter().zip(versions))
+                .output()
+                .map(|out| out.status.success())
+        };
+    let told = |event: &str, proved: &str, results: [&str; 8], stage: [&str; 3]| {
+        let version = if results[1] == "success" { "same" } else { "" };
+        compared(event, proved, results, stage, [version, "skipped"])
     };
     let asked = |event: &str, proved: &str, results: [&str; 8]| {
         told(event, proved, results, ["success", "covered", "nothing"])
@@ -630,6 +636,28 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
         assert!(!told("push", "no", skipped, stage)?, "{stage:?}");
     }
     let good = ["success"; 8];
+    let covered = ["success", "covered", "nothing"];
+    for (versions, wanted) in [
+        (["same", "skipped"], true),
+        (["new", "success"], true),
+        (["new", "failure"], false),
+        (["new", "cancelled"], false),
+        (["new", "skipped"], false),
+        (["same", "success"], false),
+        (["", "skipped"], false),
+    ] {
+        let passed = compared("pull_request", "", good, covered, versions)?;
+        assert_eq!(passed, wanted, "{versions:?}");
+        let proved = compared("push", "yes", ["skipped"; 8], covered, versions)?;
+        assert_eq!(proved, versions == ["", "skipped"], "{versions:?}");
+    }
+    let named: Value = serde_json::from_str(include_str!("../evals/versions/cases.json"))?;
+    let named = named["repositories"].as_array().ok_or("no repositories")?;
+    let named: Vec<&Value> = named.iter().map(|one| &one["name"]).collect();
+    assert_eq!(
+        jobs["versions"]["strategy"]["matrix"]["repository"],
+        json!(named)
+    );
     for event in ["pull_request", "workflow_dispatch", "push"] {
         assert!(asked(event, "", good)?, "{event}");
         assert_eq!(asked(event, "yes", ["skipped"; 8])?, event == "push");
