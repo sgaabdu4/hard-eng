@@ -9,7 +9,7 @@ use crate::jobs;
 use crate::look;
 use crate::model_calls;
 use crate::plan_owed;
-use crate::review_run::{Stored, is_documents_since, stored};
+use crate::review_run::{Stored, declined, is_documents_since, stored};
 use crate::service::{Owed, Step};
 use crate::small_change::{parts, small};
 use crate::stored_proof::{self, Fault};
@@ -30,6 +30,8 @@ pub struct Settled {
     pub unsettled: Vec<Reason>,
     pub is_read: bool,
     pub review: String,
+    /// The must-fix points that a reason settled and no repair.
+    pub declined: String,
     pub proof: String,
     /// Empty when the change touches no feature with an eval.
     pub eval: String,
@@ -57,6 +59,13 @@ pub(crate) fn settle(
     match place.standing(&start, &found, &edits)? {
         Some(review) => settled.review = format!("Review: {review}."),
         None => settled.unsettled.extend(place.refusal(found)?),
+    }
+    let points = declined(root, &start, head).map_err(CheckError)?;
+    if !points.is_empty() {
+        settled.declined = format!(
+            " Declined must-fix points, for you to judge: {}.",
+            points.join("; ")
+        );
     }
     if let Some(what) = design::unsettled(root, &start, head, branch)? {
         settled.unsettled.push(place.design(what)?);
