@@ -51,7 +51,7 @@ fn gathered(start: Vec<String>, read: &Asked<'_>) -> Result<BTreeMap<String, Str
     Ok(texts)
 }
 
-fn pipelines(root: &Path) -> Vec<String> {
+pub(crate) fn pipelines(root: &Path) -> Vec<String> {
     let named = fs::read_dir(root.join(WORKFLOWS)).into_iter().flatten();
     let workflows = named.filter_map(|entry| {
         let name = entry.ok()?.file_name();

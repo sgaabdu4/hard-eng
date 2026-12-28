@@ -5,9 +5,12 @@ mod expr;
 pub(crate) mod github;
 mod gitlab;
 mod names;
+pub(crate) mod own;
 mod repeats;
+mod scripts;
 mod signs;
 mod together;
+mod waits;
 
 use expr::{Can, UNKNOWN, Value};
 use repeats::{Flow, Goes};
