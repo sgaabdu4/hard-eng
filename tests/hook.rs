@@ -2650,6 +2650,8 @@ fn a_resumed_session_is_told_only_what_it_has_not_heard() -> Tested {
     let (root, data) = plain("hook-resume-line")?;
     let mut session = Session::new(Client::Claude, &root, &data);
     let first = session.context("startup")?;
+    assert_eq!(session.context("resume")?, first, "no turn has ended");
+    session.turn_end()?;
     for _ in 0..2 {
         assert_eq!(session.start("resume")?, Value::Null);
     }
