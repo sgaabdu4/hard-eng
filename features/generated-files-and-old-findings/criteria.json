@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A new version records no old finding that only the generated files of now bring.",
+  "scope": "The findings of dart-analyze on the base commit, when the request changes the source of a generated file.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "changed", "text": "A changed source brings no old finding, in it or in the file made from it, and an unchanged one keeps its own.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "generated_files_of_a_changed_source_bring_no_old_finding" } }
+  ]
+}

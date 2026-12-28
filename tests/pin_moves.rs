@@ -967,7 +967,11 @@ if grep -qs broken analysis_options.yaml; then
   echo 'timed out'
   exit 1
 fi
-if grep -q 'call()' lib/a.dart; then
+if grep -q 'call()' lib/a.dart || { grep -qs new lib/a.g.dart && ! grep -q new lib/a.dart; }; then
+  if grep -qs new lib/a.g.dart; then
+    echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/a.dart","range":{"start":{"line":2}}}},{"code":"undefined_function","location":{"file":"lib/a.g.dart","range":{"start":{"line":1}}}}]}'
+    exit 3
+  fi
   echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/a.dart","range":{"start":{"line":2}}}}]}'
   exit 3
 fi
@@ -1026,6 +1030,51 @@ fn a_new_version_and_the_dart_repair_that_it_asks_for_pass_as_one_request() -> F
     ]);
     world.old()?.ends(0);
     assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+    Ok(())
+}
+
+/// #2035: the base commit has no generated file of its own, and those of now fit the source of now.
+#[test]
+fn generated_files_of_a_changed_source_bring_no_old_finding() -> Fine {
+    let ignored = (".gitignore", ".dart_tool/\n*.g.dart\n");
+    let left = "So these are not counted as old: lib/a.dart";
+    let row = "dart-analyze undefined_function: now 2, no first count";
+
+    let world = dart_request("pin-dart-source", &[ignored])?;
+    world.put(SOURCE, "void main() {} // new\n")?;
+    world.put("lib/a.g.dart", "// new\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(said.text.contains(left), "{}", said.text);
+    assert!(!said.text.contains(row), "{}", said.text);
+    assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+    // With the source of the base commit these files fit it, so what they bring there is old.
+    world.put(SOURCE, "void main() {}\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(said.text.contains(row), "{}", said.text);
+    assert!(!said.text.contains(left), "{}", said.text);
+
+    // Of two changed sources one goes back with its generated file, so the kept run says nothing about that one.
+    let world = dart_request(
+        "pin-dart-two-sources",
+        &[ignored, ("lib/b.dart", "int b = 1;\n")],
+    )?;
+    world.put(SOURCE, "void main() {} // new\n")?;
+    world.put("lib/a.g.dart", "// new\n")?;
+    world.put("lib/b.dart", "int b = 2;\n")?;
+    world.put("lib/b.g.dart", "// made\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(said.text.contains(left), "{}", said.text);
+    world.put(SOURCE, "void main() {}\n")?;
+    world.put("lib/a.g.dart", "// first\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(!said.text.contains("undefined_function"), "{}", said.text);
+    assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+
+    let world = dart_request("pin-dart-same-source", &[ignored])?;
+    world.put("lib/a.g.dart", "// new\n")?;
+    let said = world.pin(&[])?;
+    assert!(said.text.contains(row), "{}", said.text);
+    assert!(!said.text.contains(left), "{}", said.text);
     Ok(())
 }
 

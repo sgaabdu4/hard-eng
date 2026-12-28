@@ -247,7 +247,7 @@ impl Others {
         let more = all.len().saturating_sub(READ);
         all.truncate(READ);
         let read = |branch: &Branch| -> Read {
-            Ok(match stored_of(&place, &branch.tree) {
+            Ok(match stored_of(root, &place, &branch.tree) {
                 Ok(Stored::Set(set)) => Ok(cleared(base, &set)),
                 Ok(none) => Err(why(none, "its last commit")),
                 Err(error) => return Err(error.0),

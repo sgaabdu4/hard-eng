@@ -25,6 +25,7 @@ use std::process::ExitCode;
 pub(crate) use first::FILE;
 pub(crate) use gate::{checked, is_asked, runs_whole};
 pub(crate) use renew::{Fate, Judged, fitting, judge, wanted};
+pub(crate) use set::save_lent;
 pub(crate) use set::{Place, Set};
 use set::{Stored, stored, stored_but_types, stored_of};
 
@@ -890,7 +891,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let mut found = if is_new {
         Stored::Set(Set::default())
     } else {
-        stored_of(&place, &base_tree)?
+        stored_of(root, &place, &base_tree)?
     };
     // The request that brings the first counts often brings the first good type settings too.
     if matches!(
