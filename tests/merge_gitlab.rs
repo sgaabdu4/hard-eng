@@ -181,6 +181,8 @@ struct Merging {
     after: (u16, Value),
     held: (u16, Value),
     same: (u16, Value),
+    /// The branch of the merge request, when GitLab still has it.
+    source: Option<Value>,
 }
 
 fn with(mut value: Value, more: Value) -> Value {
@@ -221,6 +223,7 @@ fn merging(case: &Case) -> Result<Merging, Box<dyn Error>> {
             200,
             json!({"commits": [], "diffs": [], "compare_timeout": false}),
         ),
+        source: None,
         same: (
             200,
             json!({"commits": [], "diffs": [], "compare_timeout": false}),
@@ -266,6 +269,10 @@ fn start(merging: Merging) -> std::io::Result<Fake> {
                 reply(&(merging.after.0, with(first, merging.after.1.clone())))
             }
             "/repository/branches/release%2Fnext" => reply(&merging.branch),
+            "/repository/branches/task%2Fchange" => {
+                (merging.source.as_ref()).map_or_else(Reply::missing, Reply::json)
+            }
+            "/merge_requests" => Reply::json(&json!([])),
             "/repository/compare" if query.starts_with("from=release/next&") => {
                 reply(&merging.held)
             }
@@ -622,5 +629,46 @@ fn a_proxy_of_the_environment_gets_no_merge_of_this_machine() -> Tested {
     assert_eq!(proxy.targets().len(), 0, "{:?}", proxy.targets());
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     assert_eq!(fake.targets().iter().filter(|call| is_put(call)).count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_gitlab_deleted_leaves_a_note_and_one_that_stays_is_named() -> Tested {
+    let own = |is_protected: bool| json!({"default": false, "protected": is_protected});
+    for (source, words, is_noted) in [
+        (None, "goes by itself", true),
+        (Some(own(false)), "GitLab deletes it by itself only", true),
+        (Some(own(true)), "is merged into", false),
+    ] {
+        let case = case("merge-gitlab-branch")?;
+        let tree = case.root.with_file_name("merge-gitlab-branch-linked");
+        if tree.exists() {
+            fs::remove_dir_all(&tree)?;
+        }
+        let path = tree.to_str().ok_or("no path")?;
+        git(
+            &case.root,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "task/change",
+                path,
+                &case.head,
+            ],
+        )?;
+        let mut merging = merging(&case)?;
+        merging.source = source;
+        let answer = ask_as(&case, merging, "merge")?;
+        assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+        assert!(
+            answer.out.contains(words),
+            "{words:?} not in {}",
+            answer.out
+        );
+        let notes = case.root.join(".git/hard-eng-merged.json");
+        assert_eq!(notes.exists(), is_noted, "{words}");
+    }
     Ok(())
 }

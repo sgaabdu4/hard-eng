@@ -141,6 +141,11 @@ impl Stacks {
         self.containers.is_empty()
     }
 
+    /// Whether no container has to do with the worktree.
+    pub(crate) fn is_none(&self) -> bool {
+        self.projects.is_empty() && self.shared.is_empty() && self.refused.is_none()
+    }
+
     pub(crate) fn removed(&self) -> &[String] {
         &self.containers
     }

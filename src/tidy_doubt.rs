@@ -37,6 +37,16 @@ const PACKED_SQL: [&[u8]; 5] = [
     b".sql.zip",
     b".sql.zst",
 ];
+/// Exports of tables. A build can copy a tracked one.
+const ROWS: [&str; 13] = [
+    "avro", "bson", "csv", "dmp", "feather", "jsonl", "ndjson", "ods", "parquet", "rdb", "tsv",
+    "xls", "xlsx",
+];
+const PACKED: [&str; 6] = ["bz2", "gz", "lz4", "xz", "zip", "zst"];
+/// An archive right in one of these folders was put there. Tools keep theirs deeper.
+const ARCHIVES: [&str; 4] = ["7z", "tar", "tgz", "zip"];
+const OUTPUTS: [&str; 5] = [".cache", "build", "coverage", "dist", "target"];
+const EXPORTS: [&str; 3] = ["backup", "dump", "export"];
 /// A longer SQL file, or one that cannot be read, can hold rows.
 const READ: u64 = 1 << 20;
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
@@ -132,12 +142,40 @@ fn is_packed_sql(path: &Path) -> bool {
     PACKED_SQL.iter().any(|one| name.ends_with(one))
 }
 
-/// Whether the file is SQL that can hold rows of a database. Each doubt says yes.
+fn ends(file: &Path, endings: &[&str]) -> bool {
+    let end = file.extension().map(lower).unwrap_or_default();
+    endings.iter().any(|one| end == one.as_bytes())
+}
+
+/// An export of tables, also a packed one. JSON is one only when its name says so.
+fn is_table(file: &Path) -> bool {
+    let inner = if ends(file, &PACKED) {
+        file.with_extension("")
+    } else {
+        file.to_owned()
+    };
+    let name = inner.file_name().map(lower).unwrap_or_default();
+    let is_said = |word: &str| name.windows(word.len()).any(|part| part == word.as_bytes());
+    ends(&inner, &ROWS) || ends(&inner, &["json"]) && EXPORTS.iter().any(|word| is_said(word))
+}
+
+fn is_put_archive(file: &Path) -> bool {
+    let is_archive = ends(file, &ARCHIVES) || ends(&file.with_extension(""), &["tar"]);
+    let folder = file.parent().and_then(Path::file_name);
+    let is_output = folder.is_some_and(|name| OUTPUTS.iter().any(|one| name == *one));
+    is_archive && is_output
+}
+
+/// Whether the file is an export of tables, or SQL that can hold rows of a database. Each doubt says yes.
 pub(crate) fn can_hold_rows(file: &Path) -> bool {
     if is_packed_sql(file) {
         return true;
     }
-    if file.extension().map(lower).unwrap_or_default() != b"sql" {
+    if is_table(file) || is_put_archive(file) {
+        return true;
+    }
+    let end = file.extension().map(lower).unwrap_or_default();
+    if end != b"sql" {
         return false;
     }
     let mut text = Vec::new();

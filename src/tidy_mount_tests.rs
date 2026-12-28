@@ -1,4 +1,4 @@
-use super::{after_merge_with, open};
+use super::{By, after_merge_with, open};
 use crate::work::TempFolder;
 use std::error::Error;
 use std::fs;
@@ -47,7 +47,7 @@ fn a_mount_in_a_worktree_keeps_it_and_a_mount_beside_it_does_not() -> Result<(),
     let linked = found.trees.get(1).ok_or("no worktree")?.clone();
     let head = git(&tree, &["rev-parse", "HEAD"])?;
     let why = || found.assess(&linked).err().ok_or("it goes");
-    let line = || after_merge_with(&table, &tree, &head, &head).ok_or("no line");
+    let line = || after_merge_with(&table, &tree, (&head, &head), By::Hand).ok_or("no line");
     for point in [tree.join("data"), tree.clone()] {
         mounted_at(&table, &point)?;
         let kept = why()?;

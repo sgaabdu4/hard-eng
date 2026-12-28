@@ -2,8 +2,10 @@ use super::command::program;
 use super::scratch::scratch;
 use std::error::Error;
 use std::fs::{self, File};
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime};
 
 pub type Tested = Result<(), Box<dyn Error>>;
@@ -124,6 +126,7 @@ impl World {
             fs::create_dir(world.top.join(folder))?;
         }
         symlink(real_git()?, world.bin.join("git"))?;
+        symlink("/usr/bin/nice", world.bin.join("nice"))?;
         world.stand_in()?;
         let origin = world.top.join("origin.git");
         world.git(&origin, &["init", "-q", "--bare", "-b", "main"])?;
@@ -453,17 +456,25 @@ impl World {
 
     /// PATH holds only Git and the stand-in, so no test reaches a real container engine.
     pub fn tidy_from(&self, folder: &Path, more: &[&str]) -> Got<Told> {
-        let out = program()?
-            .arg("tidy")
-            .args(more)
-            .current_dir(folder)
-            .env("PATH", &self.bin)
-            .env("HOME", self.top.join("home"))
-            .env_remove("XDG_CONFIG_HOME")
-            .env_remove("DOCKER_HOST")
-            .env_remove("DOCKER_CONTEXT")
-            .env("TMPDIR", self.top.join("tmp"))
-            .output()?;
+        self.program_in(folder, &[&["tidy"], more].concat())
+    }
+
+    /// Gives an event of the client to the hook.
+    pub fn hook(&self, event: &serde_json::Value) -> Tested {
+        let mut child = self
+            .command(&self.main, &["hook"])?
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()?;
+        let mut words = child.stdin.take().ok_or("no input")?;
+        words.write_all(event.to_string().as_bytes())?;
+        drop(words);
+        assert!(child.wait()?.success());
+        Ok(())
+    }
+
+    pub fn program_in(&self, folder: &Path, words: &[&str]) -> Got<Told> {
+        let out = self.command(folder, words)?.output()?;
         let stdout = String::from_utf8(out.stdout)?;
         let all = format!("{stdout}{}", String::from_utf8(out.stderr)?);
         Ok(Told {
@@ -471,5 +482,19 @@ impl World {
             out: stdout,
             all,
         })
+    }
+
+    fn command(&self, folder: &Path, words: &[&str]) -> Got<Command> {
+        let mut command = program()?;
+        command
+            .args(words)
+            .current_dir(folder)
+            .env("PATH", &self.bin)
+            .env("HOME", self.top.join("home"))
+            .env_remove("XDG_CONFIG_HOME")
+            .env_remove("DOCKER_HOST")
+            .env_remove("DOCKER_CONTEXT")
+            .env("TMPDIR", self.top.join("tmp"));
+        Ok(command)
     }
 }

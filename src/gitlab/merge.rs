@@ -4,8 +4,10 @@ use crate::forms::is_object_id;
 use crate::git;
 use crate::host_write::url_path;
 use crate::merge::{Method, not_merged, passed, stood_in};
+use crate::merged_branch::{Judged, Stands, Step, lasting};
 use crate::work::CheckError;
 use serde::Deserialize;
+use std::path::Path;
 
 type Told = Result<String, Vec<String>>;
 
@@ -329,4 +331,84 @@ fn step(status: u16) -> &'static str {
         }
         _ => "the merge failed. Next step: read the message and open the merge request's page.",
     }
+}
+
+#[derive(Deserialize)]
+struct Merged {
+    state: String,
+    sha: Option<String>,
+    source_branch: String,
+    target_branch: String,
+    source_project_id: Option<u64>,
+    target_project_id: u64,
+}
+
+#[derive(Deserialize)]
+struct Standing {
+    default: bool,
+    protected: bool,
+}
+
+#[derive(Deserialize)]
+struct Numbered {
+    iid: u64,
+}
+
+/// GitLab can delete no branch on the condition that it did not move, so this only reads what GitLab itself did with it.
+pub(crate) fn settle(
+    host: &Gitlab,
+    root: &Path,
+    (repo, pull, head): (&str, u64, &str),
+    says: &dyn Fn(Step),
+) -> Result<Judged, String> {
+    let project = format!("/projects/{}", repo.replace('/', "%2F"));
+    let path = format!("{project}/merge_requests/{pull}");
+    let found: Merged = host.json(&path).map_err(|error| error.0)?;
+    let branch = found.source_branch.clone();
+    says(Step::Named(branch.clone()));
+    let stands = judged(host, root, &project, &found, head).unwrap_or_else(Stands::Needed);
+    Ok((branch, stands))
+}
+
+fn judged(
+    host: &Gitlab,
+    root: &Path,
+    project: &str,
+    found: &Merged,
+    head: &str,
+) -> Result<Stands, String> {
+    let branch = &found.source_branch;
+    if let Some(lasting) = lasting(root, (&found.target_branch, branch, head)) {
+        return Ok(lasting);
+    }
+    if found.state != "merged" || found.sha.as_deref() != Some(head) {
+        return Ok(Stands::Needed(
+            "the host does not say that this head is merged".into(),
+        ));
+    }
+    if found.source_project_id != Some(found.target_project_id) {
+        return Ok(Stands::NotOurs(String::new()));
+    }
+    let name = url_path(branch).replace('/', "%2F").replace('&', "%26");
+    let onto = format!("{project}/merge_requests?state=opened&target_branch={name}&per_page=1");
+    let onto: Vec<Numbered> = host.json(&onto).map_err(|error| error.0)?;
+    if let Some(open) = onto.first() {
+        let why = format!("the open merge request {} is built on it", open.iid);
+        return Ok(Stands::Needed(why));
+    }
+    let path = format!("{project}/repository/branches/{name}");
+    let answer = host.api(&path).map_err(|error| error.0)?;
+    if answer.status == 404 {
+        return Ok(Stands::Gone);
+    }
+    if answer.status != 200 {
+        return Err(super::denied(&path, answer.status).0);
+    }
+    let now: Standing = parsed(&path, &answer.body).map_err(|error| error.0)?;
+    if now.default || now.protected {
+        return Ok(Stands::Lasting(None));
+    }
+    Ok(Stands::NotOurs(
+        "GitLab deletes it by itself only when the merge request says so".into(),
+    ))
 }

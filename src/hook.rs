@@ -22,6 +22,7 @@ use crate::question_card;
 use crate::service_call;
 use crate::signed;
 use crate::start;
+use crate::tidy_merged;
 use crate::tools::sha256_hex;
 use crate::versions;
 use crate::work::{Branch, Found, Summary, Told};
@@ -285,6 +286,19 @@ fn client() -> u32 {
     above().unwrap_or(parent)
 }
 
+/// The live client of the session that was last at work in this project.
+pub(crate) fn at_work(root: &Path) -> Option<u32> {
+    let kept = Slot::at_work(root).read()?;
+    let (_, client) = kept.split_once(' ')?;
+    running(client).then(|| client.parse().ok())?
+}
+
+/// Whether the text names a process that lives, of any account.
+fn running(client: &str) -> bool {
+    let client: i32 = client.parse().unwrap_or(0);
+    client > 1 && nix::sys::signal::kill(nix::unistd::Pid::from_raw(client), None).is_ok()
+}
+
 /// Keeps that this session works in the project. A line, when the one before it still runs in another client.
 fn beside(root: &Path, session: &str) -> Option<String> {
     if session.is_empty() {
@@ -298,10 +312,8 @@ fn beside(root: &Path, session: &str) -> Option<String> {
         slot.keep(&now);
     }
     let (other, client) = before.split_once(' ')?;
-    let client: i32 = client.parse().ok()?;
-    let is_other = other != session && u32::try_from(client).is_ok_and(|client| client != own);
-    let runs = || nix::sys::signal::kill(nix::unistd::Pid::from_raw(client), None).is_ok();
-    (is_other && client > 1 && runs()).then(|| {
+    let is_other = other != session && client != own.to_string();
+    (is_other && running(client)).then(|| {
         format!(
             " Another session is open in this folder (process {client}), and the changes of both count together. Work in a folder of your own: `git worktree add <folder> -b <branch>`."
         )
@@ -365,6 +377,8 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     if is_helper {
         return Some(line);
     }
+    // After `beside`, so that the run sees this session at work.
+    tidy_merged::start_when_due(&root);
     let greeted = Slot::greeted(&event.session);
     if is_resumed && !has_open && greeted.read().as_ref() == Some(&line) {
         return None;
@@ -391,22 +405,26 @@ fn has_dart(folder: &Path, levels: usize) -> bool {
         })
 }
 
-/// Starts a run of its own that outlives this hook.
 fn fill_analyzer(root: &Path) {
+    if has_dart(root, 3) {
+        start_alone(root, "fill-analyzer");
+    }
+}
+
+/// Starts a run of its own that outlives this process.
+pub(crate) fn start_alone(folder: &Path, what: &str) {
     let Ok(program) = std::env::current_exe() else {
         return;
     };
-    if has_dart(root, 3) {
-        let _ = Command::new("nice")
-            .arg(program)
-            .args(["hook", "fill-analyzer"])
-            .current_dir(root)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-    }
+    let _ = Command::new("nice")
+        .arg(program)
+        .args(["hook", what])
+        .current_dir(folder)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn stepped(why: &str) -> String {

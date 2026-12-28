@@ -80,6 +80,19 @@ struct Told {
     message: String,
 }
 
+#[derive(Default, Deserialize)]
+struct Changed {
+    data: Option<Data>,
+    #[serde(default)]
+    errors: Vec<Told>,
+}
+
+#[derive(Deserialize)]
+struct Data {
+    #[serde(rename = "updateRefs")]
+    refs: serde_json::Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Put {
     Merged(String),
@@ -110,7 +123,8 @@ impl WriteHost {
             .header("Authorization", &format!("Bearer {}", self.token))
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, HostError> {
+    /// The status and the body, read once more when the host had a fault.
+    fn asked(&self, path: &str) -> Result<(u16, Vec<u8>), HostError> {
         let ask = || {
             let request = self.headers(self.agent.get(format!("{}{path}", self.api)));
             read(request.call())
@@ -120,18 +134,55 @@ impl WriteHost {
             std::thread::sleep(READ_AGAIN);
             answer = ask();
         }
-        let (status, body) =
-            answer.map_err(|_| HostError(format!("GET {path}: no whole answer was read.")))?;
+        answer.map_err(|_| HostError(format!("GET {path}: no whole answer was read.")))
+    }
+
+    pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, HostError> {
+        self.found(path)?
+            .ok_or_else(|| HostError(format!("GET {path}: the host answered 404. Next step: check the token's rights (contents: write, pull-requests: read) and the repository name.")))
+    }
+
+    /// None when the host says that there is no such thing.
+    pub(crate) fn found<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>, HostError> {
+        let (status, body) = self.asked(path)?;
+        if status == 404 {
+            return Ok(None);
+        }
         if status != 200 {
             return Err(HostError(format!(
                 "GET {path}: the host answered {status}. Next step: check the token's rights (contents: write, pull-requests: read) and the repository name."
             )));
         }
-        serde_json::from_slice(&body).map_err(|error| {
+        serde_json::from_slice(&body).map(Some).map_err(|error| {
             HostError(format!(
                 "GET {path}: the answer is not in a shape the program knows: {error}"
             ))
         })
+    }
+
+    /// Deletes a branch while it is at `head`. The host looks and deletes in one step, which its other API cannot do.
+    pub(crate) fn delete_branch_at(
+        &self,
+        id: &str,
+        branch: &str,
+        head: &str,
+    ) -> Result<(), String> {
+        const ASKED: &str = "mutation($id:ID!,$refs:[RefUpdate!]!){updateRefs(input:{repositoryId:$id,refUpdates:$refs}){clientMutationId}}";
+        let gone = "0".repeat(head.len());
+        let name = format!("refs/heads/{branch}");
+        let refs = serde_json::json!([{ "name": name, "beforeOid": head, "afterOid": gone }]);
+        let body = serde_json::json!({ "query": ASKED, "variables": { "id": id, "refs": refs } });
+        let request = self
+            .headers(self.agent.post(format!("{}/graphql", self.api)))
+            .header("Content-Type", "application/json");
+        let (status, body) = read(request.send(body.to_string()))
+            .map_err(|_| "the host gave no whole answer".to_owned())?;
+        let answer: Changed = serde_json::from_slice(&body).unwrap_or_default();
+        match answer.errors.first() {
+            Some(error) => Err(format!("the host says {:?}", error.message)),
+            None if status == 200 && answer.data.is_some_and(|data| !data.refs.is_null()) => Ok(()),
+            None => Err(format!("the host answered {status}")),
+        }
     }
 
     pub fn pull(&self, repo: &str, number: u64) -> Result<MergePull, HostError> {

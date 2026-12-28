@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "outcome": "After a merge the branch on the host, the local branch and the worktree go by themselves when nobody needs them and nothing would be lost.",
+  "scope": "The last step of merge, a run beside a session start, and the checks of tidy. No new command. Nothing goes that the checks do not prove: it stays and is named.",
+  "undo": "Revert the commit. A branch comes back with the printed git push; a worktree and its commits stay 7 days in hard-eng-removed of the Git folder and under refs/hard-eng/removed.",
+  "criteria": [
+    {
+      "id": "host-branch",
+      "text": "The branch of a merged request is deleted on the host in one step that holds only at the merged commit.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/merge.rs",
+        "test": "the_branch_of_a_merged_request_goes_on_the_host_only_at_the_merged_commit"
+      }
+    },
+    {
+      "id": "needed",
+      "text": "A default, shared, release or protected branch, one that a pipeline file or another request needs, and one with later commits stay, and the merge still says that it is done.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/merge.rs",
+        "test": "a_branch_that_somebody_needs_or_that_is_not_known_stays_on_the_host_and_the_merge_is_done"
+      }
+    },
+    {
+      "id": "worktree",
+      "text": "A merged worktree is set aside for 7 days with its local branch, and commits that only its log held stay reachable.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tidy/merged.rs",
+        "test": "a_merged_worktree_is_set_aside_with_its_branch_and_can_come_back"
+      }
+    },
+    {
+      "id": "only-copy",
+      "text": "An export of a database, a secret, a change, a stash or a commit that only the worktree has keeps it and its branch.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tidy/merged.rs",
+        "test": "what_only_a_merged_worktree_has_keeps_it_and_its_branch"
+      }
+    },
+    {
+      "id": "in-use",
+      "text": "A worktree with an open session, containers or use in the last hour stays, and so does a branch that something needs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tidy/merged.rs",
+        "test": "a_worktree_in_use_or_with_containers_or_a_needed_branch_stays"
+      }
+    },
+    {
+      "id": "time",
+      "text": "A session start with nothing to clean starts no program for it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/hook_work/mod.rs",
+        "test": "each_hook_event_does_the_work_of_its_limit_and_equal_runs_count_the_same"
+      }
+    }
+  ]
+}

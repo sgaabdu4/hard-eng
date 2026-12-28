@@ -6,14 +6,26 @@ use crate::git;
 use crate::gitlab;
 use crate::host::{Host, Run};
 use crate::host_write::{MergePull, Put, WriteHost};
+use crate::merged_branch::{self, Judged, Stands, Step};
+use crate::plain::one_line;
 use crate::settled_review::Settled;
+use crate::tidy::{self, By};
+use crate::tidy_merged::{self, Turn};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
 use std::process::ExitCode;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 const NOTHING: &str = "Nothing was merged.";
 const RIGHTS: &str =
     "merge pull requests (contents: write) and read pull requests, actions, checks and statuses";
+/// The host has this long to answer for the branches. What is left waits for a later merge.
+const BRANCH_TIME: Duration = Duration::from_secs(5);
+/// How many branches that something still needed are asked for again.
+const ASKED_AGAIN: usize = 3;
 const UNPROVED: &str = "The cause is not proved beyond what the host says.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,6 +306,140 @@ fn step(status: u16) -> &'static str {
     }
 }
 
+/// Asks the host for the branch of one merged request.
+type Settle = Box<dyn Fn(&Path, u64, &str, &dyn Fn(Step)) -> Result<Judged, String> + Send + Sync>;
+
+/// What is known of one branch when the time is over.
+#[derive(Default)]
+struct Heard {
+    branch: String,
+    is_deleting: bool,
+    answer: Option<Result<Judged, String>>,
+}
+
+/// The branch of this request and of earlier ones that were still needed go when nobody needs them. Nothing here can undo a merge.
+fn clean_up(config: &decide::Config, head: &str, base: &str, settle: Settle) -> Vec<String> {
+    let decide::Config {
+        root, repo, pull, ..
+    } = config;
+    let waiting = git::common_dir(root).map(|common| tidy_merged::notes(&common));
+    let waiting = waiting.unwrap_or_default().into_iter().rev();
+    let again = waiting.filter(|note| !note.may_go() && note.repo == *repo && note.pull != *pull);
+    let asked: Vec<(u64, String)> = std::iter::once((*pull, head.to_owned()))
+        .chain(again.take(ASKED_AGAIN).map(|note| (note.pull, note.head)))
+        .collect();
+    let mut lines = Vec::new();
+    let mut by = By::Hand;
+    let mut own = None;
+    let heard = heard(root, &asked, settle);
+    for (at, (one, (pull, head))) in heard.into_iter().zip(&asked).enumerate() {
+        let is_own = at == 0;
+        let turn = if is_own { Turn::Own } else { Turn::Again };
+        let silent = || "the host did not say in time who needs it".to_owned();
+        let is_unknown = one.is_deleting && !matches!(one.answer, Some(Ok(_)));
+        let (branch, stands) = match one.answer {
+            Some(Ok(judged)) => judged,
+            // An earlier one stays as its note has it.
+            _ if !is_own && !is_unknown => continue,
+            Some(Err(why)) => (one.branch, Stands::Needed(why)),
+            None => (one.branch, Stands::Needed(silent())),
+        };
+        let line = if is_unknown {
+            Some(format!(
+                "hard-eng merge: it is not known if the branch {} is deleted on the host. {}",
+                branch.escape_default(),
+                back(&branch, head)
+            ))
+        } else {
+            told(&branch, head, &stands).filter(|_| is_own || stands == Stands::Deleted)
+        };
+        lines.extend(line);
+        match tidy_merged::merged(root, turn, (repo, *pull, head), &branch, &stands) {
+            Ok(true) if is_own && !matches!(stands, Stands::Needed(_)) => {
+                by = By::Itself;
+                own = tidy_merged::waits(root, &branch);
+            }
+            Ok(_) => {}
+            Err(problem) => lines.push(format!(
+                "hard-eng merge: this machine was not cleaned up: {problem}"
+            )),
+        }
+    }
+    let here = std::env::current_dir().ok();
+    let done = here.and_then(|here| tidy::after_merge(&here, head, base, by));
+    lines.extend(done.or(own));
+    lines.extend(tidy_merged::left(root));
+    lines
+}
+
+/// Asks for all branches at the same time, and gives what was heard when the time is over.
+fn heard(root: &Path, asked: &[(u64, String)], settle: Settle) -> Vec<Heard> {
+    enum Word {
+        Step(Step),
+        Answer(Result<Judged, String>),
+    }
+    let (done, words) = mpsc::channel();
+    let (folder, questions) = (root.to_owned(), asked.to_vec());
+    std::thread::spawn(move || {
+        std::thread::scope(|scope| {
+            for (at, (pull, head)) in questions.iter().enumerate() {
+                let (done, settle, folder) = (done.clone(), &settle, &folder);
+                scope.spawn(move || {
+                    let says = |step| done.send((at, Word::Step(step))).unwrap_or_default();
+                    let answer = settle(folder, *pull, head, &says);
+                    done.send((at, Word::Answer(answer))).ok()
+                });
+            }
+        });
+    });
+    let until = Instant::now() + BRANCH_TIME;
+    let mut all: Vec<Heard> = asked.iter().map(|_| Heard::default()).collect();
+    while all.iter().any(|one| one.answer.is_none()) {
+        let left = until.saturating_duration_since(Instant::now());
+        let Ok((at, word)) = words.recv_timeout(left) else {
+            break;
+        };
+        let Some(one) = all.get_mut(at) else {
+            break;
+        };
+        match word {
+            Word::Step(Step::Named(branch)) => one.branch = branch,
+            Word::Step(Step::Deleting) => one.is_deleting = true,
+            Word::Answer(answer) => one.answer = Some(answer),
+        }
+    }
+    all
+}
+
+/// The command that makes the branch again. A name can hold words of a shell.
+fn back(branch: &str, head: &str) -> String {
+    let place = git::shell_word(Path::new(&format!("{head}:refs/heads/{branch}")));
+    format!("`git push origin {place}` brings it back.")
+}
+
+fn told(branch: &str, head: &str, stands: &Stands) -> Option<String> {
+    let name = if branch.is_empty() {
+        "of the pull request".to_owned()
+    } else {
+        branch.escape_default().to_string()
+    };
+    let stays = |why: &str| {
+        Some(format!(
+            "hard-eng merge: the branch {name} stays: {}.",
+            one_line(why)
+        ))
+    };
+    match stands {
+        Stands::Gone | Stands::Lasting(None) => None,
+        Stands::Deleted => Some(format!(
+            "hard-eng merge: the branch {name} is deleted on the host. {}",
+            back(branch, head)
+        )),
+        Stands::NotOurs(why) if why.is_empty() => None,
+        Stands::NotOurs(why) | Stands::Needed(why) | Stands::Lasting(Some(why)) => stays(why),
+    }
+}
+
 type Parsed = (decide::Config, Method, Option<gitlab::Address>);
 
 fn parse(words: &[&str]) -> Result<Parsed, String> {
@@ -334,10 +480,18 @@ pub fn command(words: &[&str]) -> ExitCode {
         "pull request"
     };
     let mut red = Vec::new();
+    let mut settle: Option<Settle> = None;
     let told = match address {
         Some(address) => cli::gitlab_host(address, "api")
             .map_err(not_merged)
-            .and_then(|host| gitlab::merge::run(&config, method, &host)),
+            .and_then(|host| {
+                let landed = gitlab::merge::run(&config, method, &host);
+                let repo = config.repo.clone();
+                settle = Some(Box::new(move |root, pull, head, says| {
+                    gitlab::merge::settle(&host, root, (&repo, pull, head), says)
+                }));
+                landed
+            }),
         None => cli::access(RIGHTS).map_err(not_merged).and_then(|access| {
             let reader = Host::new(access.api.clone(), access.loopback, access.token.clone());
             let host = WriteHost::new(access.api, access.loopback, access.token);
@@ -345,6 +499,10 @@ pub fn command(words: &[&str]) -> ExitCode {
             if landed.is_ok() {
                 red = red_schedules(&config.repo, &reader);
             }
+            let repo = config.repo.clone();
+            settle = Some(Box::new(move |root, pull, head, says| {
+                merged_branch::settle(&host, root, (&repo, pull, head), says)
+            }));
             landed
         }),
     };
@@ -354,10 +512,12 @@ pub fn command(words: &[&str]) -> ExitCode {
             for line in red {
                 println!("{line}");
             }
-            let here = std::env::current_dir().ok();
-            if let Some(more) = here.and_then(|here| crate::tidy::after_merge(&here, &head, &base))
-            {
-                println!("{more}");
+            // The answer is out before the clean-up, so nothing that comes now can hide it.
+            let mut out = std::io::stdout();
+            out.flush().ok();
+            for line in settle.map_or_else(Vec::new, |ask| clean_up(&config, &head, &base, ask)) {
+                // A reader that left after the answer takes nothing from the merge.
+                writeln!(out, "{line}").ok();
             }
             ExitCode::SUCCESS
         }

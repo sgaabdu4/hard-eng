@@ -3688,6 +3688,32 @@ const SHARED: [&str; 11] = [
     "trunk",
 ];
 
+/// The first of the tracked files below `paths` that holds the name as a word of its own.
+pub(crate) fn names_in(
+    root: &Path,
+    commit: &str,
+    name: &str,
+    paths: &[&str],
+) -> Result<Option<String>, GitError> {
+    let top = repository(root)?;
+    let args = [
+        &["grep", "-l", "-z", "-F", "-w", "-e", name, commit, "--"],
+        paths,
+    ]
+    .concat();
+    let found = git_output(&top, &args, None)?;
+    if found.status.code() == Some(1) && found.stdout.is_empty() {
+        return Ok(None);
+    }
+    let files = split_nul(&succeeded(&args, found)?)?;
+    let first = files.first().and_then(|file| file.split_once(':'));
+    Ok(first.map(|(_, file)| file.to_owned()))
+}
+
+pub(crate) fn is_shared_name(branch: &str) -> bool {
+    SHARED.contains(&branch)
+}
+
 /// The shared branches of the remote, each as a side that `git log` leaves out. `named` is the one
 /// that the project names. `pushed` is the one that this run judges after a push: it holds HEAD, and
 /// its new commits are the change.

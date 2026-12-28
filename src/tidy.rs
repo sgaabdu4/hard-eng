@@ -5,6 +5,7 @@ use crate::project::Project;
 use crate::tidy_docker::{Docker, Stacks};
 use crate::tidy_git::{self, Tree};
 use crate::tidy_ignored::Places;
+use crate::tidy_merged::{self, Note};
 use crate::tidy_mount;
 use crate::tidy_work::{self, Why, names, unread, why};
 use std::cell::OnceCell;
@@ -65,13 +66,15 @@ struct Base {
     objects: ObjectGit,
 }
 
-struct Repository {
+pub(crate) struct Repository {
     /// The main checkout.
-    anchor: PathBuf,
-    common: PathBuf,
+    pub(crate) anchor: PathBuf,
+    pub(crate) common: PathBuf,
     main: Option<PathBuf>,
     /// The main checkout first, then each linked worktree.
-    trees: Vec<Tree>,
+    pub(crate) trees: Vec<Tree>,
+    /// What `hard-eng merge` merged and nobody else needs.
+    pub(crate) merged: Vec<Note>,
     start: PathBuf,
     /// The local branches that stay: the base branch and the default branch of `origin`.
     long_lived: Vec<String>,
@@ -133,7 +136,7 @@ fn bare() -> Why {
     )
 }
 
-fn open(root: &Path) -> Result<Repository, Why> {
+pub(crate) fn open(root: &Path) -> Result<Repository, Why> {
     let top = git::repository(root).map_err(|error| {
         let is_bare =
             tidy_git::trees(root).is_ok_and(|trees| trees.first().is_some_and(|one| one.is_bare));
@@ -159,7 +162,10 @@ fn open(root: &Path) -> Result<Repository, Why> {
         .and_then(|folder| folder.canonicalize())
         .map_err(|error| stopped(format!("the folder of the command is not known: {error}")))?;
     let common = git::common_dir(&anchor).map_err(|error| stopped(error.0))?;
+    let mut merged = tidy_merged::notes(&common);
+    merged.retain(Note::may_go);
     Ok(Repository {
+        merged,
         anchor,
         common,
         main,
@@ -173,7 +179,7 @@ fn open(root: &Path) -> Result<Repository, Why> {
 }
 
 /// How a commit stands to the base.
-enum Held {
+pub(crate) enum Held {
     /// The base has the commit itself.
     Commit,
     /// The base has what the commit changes: joining it changes nothing.
@@ -218,16 +224,17 @@ fn held(base: &Base, head: &str) -> Result<Held, Why> {
 }
 
 /// A worktree that passed every check.
-struct Finished {
-    path: PathBuf,
-    admin: PathBuf,
+pub(crate) struct Finished {
+    pub(crate) path: PathBuf,
+    pub(crate) admin: PathBuf,
 }
 
-fn has_rested(admin: &Path) -> bool {
+/// Whether nothing was committed, staged or checked out in the worktree for so long.
+pub(crate) fn has_rested(admin: &Path, long: Duration) -> bool {
     ["HEAD", "index", "logs/HEAD"]
         .iter()
         .filter_map(|name| fs::metadata(admin.join(name)).ok()?.modified().ok())
-        .all(|at| at.elapsed().is_ok_and(|age| age > DAY))
+        .all(|at| at.elapsed().is_ok_and(|age| age > long))
 }
 
 impl Repository {
@@ -292,18 +299,20 @@ impl Repository {
         Ok(path)
     }
 
-    fn assess(&self, tree: &Tree) -> Result<Finished, Why> {
+    pub(crate) fn assess(&self, tree: &Tree) -> Result<Finished, Why> {
         let path = self.place(tree)?;
         tidy_mount::refuse_mount(&self.mounts, &path)?;
         let admin = tidy_work::git_folder(&path, &self.common)?;
-        let base = self.base.as_ref().map_err(Why::clone)?;
         if tree.head.bytes().all(|byte| byte == b'0') {
             return Err(why(
                 "it has no commit yet",
                 "run `git worktree remove` when nothing needs it",
             ));
         }
-        let held = held(base, &tree.head)?;
+        let held = match self.merged.iter().find_map(|note| note.proves(tree)) {
+            Some(held) => held,
+            None => held(self.base.as_ref().map_err(Why::clone)?, &tree.head)?,
+        };
         let linked = self.linked();
         let places = Places {
             tree: &path,
@@ -316,7 +325,7 @@ impl Repository {
         tidy_work::stash(&path, tree.branch.as_deref(), &made)?;
         tidy_work::submodule_commits(&self.anchor, &path, &admin)?;
         let has_work = matches!(held, Held::Changes) || made.contains(&tree.head);
-        if !has_work && !has_rested(&admin) {
+        if !has_work && !has_rested(&admin, DAY) {
             return Err(why(
                 "it has no commit of its own and changed in the last 24 hours",
                 "run `hard-eng tidy` again later",
@@ -594,13 +603,25 @@ fn run(asked: &Asked) -> Result<bool, Why> {
     Ok(is_clean)
 }
 
-pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<String> {
-    after_merge_with(Path::new(tidy_mount::TABLE), folder, head, base)
+pub(crate) fn after_merge(folder: &Path, head: &str, base: &str, by: By) -> Option<String> {
+    after_merge_with(Path::new(tidy_mount::TABLE), folder, (head, base), by)
+}
+
+/// What removes the worktree of a merge.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum By {
+    Itself,
+    Hand,
 }
 
 /// The line that `merge` adds when it was started in a linked worktree whose work is merged.
 /// A worktree that stands on a commit of the base before the merge holds none of that work.
-fn after_merge_with(table: &Path, folder: &Path, head: &str, base: &str) -> Option<String> {
+fn after_merge_with(
+    table: &Path,
+    folder: &Path,
+    (head, base): (&str, &str),
+    by: By,
+) -> Option<String> {
     let top = git::repository(folder).ok()?.canonicalize().ok()?;
     let trees = tidy_git::trees(&top).ok()?;
     let (main, linked) = trees.split_first()?;
@@ -617,8 +638,12 @@ fn after_merge_with(table: &Path, folder: &Path, head: &str, base: &str) -> Opti
     if own.head != head && (!is_below(head) || is_below(base)) {
         return None;
     }
+    let how = match (by, git::common_dir(&top)) {
+        (By::Itself, Ok(common)) => tidy_merged::how(&common, &top),
+        _ => tidy_merged::BY_HAND,
+    };
     let mut line = format!(
-        "hard-eng merge: this worktree is done: run later steps from the main checkout at {}. After `git fetch origin`, `hard-eng tidy` there removes this worktree when nothing in it would be lost.",
+        "hard-eng merge: this worktree is done: run later steps from the main checkout at {}. {how}",
         shell_word(&main.path)
     );
     let canonical: Vec<PathBuf> = linked
