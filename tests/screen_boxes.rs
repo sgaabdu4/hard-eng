@@ -1,4 +1,4 @@
-//! The measures of scroll boxes, rows, blocks, small text, broken button words, late pictures, far ends of rows, blocks on the line of their card and lost fixed bars: for each one planted pages that fail and near-miss pages that pass.
+//! The measures of scroll boxes, rows, blocks, small text, broken button words, late pictures, far ends of rows, blocks on the line of their card, lost fixed bars, equal buttons, bent stripes and cut names: for each one planted pages that fail and near-miss pages that pass.
 mod screen_app;
 
 use hard_eng::screen_run::{Outcome, Plan, run};
@@ -669,5 +669,97 @@ fn bars_with_two_ends_around_the_main_part_are_no_list() -> Fine {
         "between their first and last content",
         &[],
         &[("/admin", &admin), ("/parted", &parted), ("/shell", &shell)],
+    )
+}
+
+#[test]
+fn two_buttons_beside_each_other_with_the_same_words_are_new() -> Fine {
+    let button = |words: &str| format!("<button style='padding:8px 16px'>{words}</button>");
+    let twice = format!(
+        "<p style='padding:16px'>{} {}</p>",
+        button("Save"),
+        button(" save")
+    );
+    let around = format!(
+        "<p style='padding:16px'>{} {} {}</p>",
+        button("Open"),
+        button("Cancel"),
+        button("Open")
+    );
+    let edits = format!(
+        "<div style='display:grid;grid-template-columns:100px 100px;padding:16px'><span>Name</span>{0}<span>Town</span>{0}</div>",
+        button("Edit")
+    );
+    let days = format!(
+        "<div style='padding:16px'>{0}{1}{0}</div>",
+        button("1"),
+        button("2")
+    );
+    let gone = "<div style='padding:16px'><button aria-disabled=true>Sold out</button> <button aria-disabled=true>Sold out</button><br><svg role=button tabindex=0 width=48 height=48><rect width=48 height=48 fill='#246'/></svg></div>";
+    let talks = "<div style='padding:16px'><button style='display:block'>New chat</button><button style='display:block'>New chat</button></div>";
+    let named = "<div style='padding:16px'><button aria-label=Status>All</button> <button aria-label=Owner>All</button><br><label for=a>From</label> <label for=b>To</label><br><button id=a>Pick a date</button> <button id=b>Pick a date</button></div>";
+    let sold = "<p style='padding:16px'><button disabled>Sold out</button> <button disabled>Sold out</button></p>";
+    judge(
+        "says the same as another button",
+        &[("/twice", &twice), ("/around", &around)],
+        &[(
+            "/meant",
+            &one_page(&[&edits, &days, sold, gone, talks, named]),
+        )],
+    )
+}
+
+#[test]
+fn a_thick_side_that_bends_around_round_corners_is_new() -> Fine {
+    let note = |look: &str| format!("<div style='margin:16px;padding:16px;{look}'>A note</div>");
+    let left = note("border-left:4px solid #246;border-radius:8px");
+    let top = note("border:1px solid #888;border-top:3px solid #246;border-radius:12px");
+    let square = note("border-left:4px solid #246");
+    let far = note("border-left:4px solid #246;border-radius:0 8px 8px 0");
+    let whole = note("border:4px solid #246;border-radius:8px");
+    let wheel = "<div style='width:32px;height:32px;border:4px solid #ddd;border-top-color:#246;border-radius:50%'></div>";
+    let button = "<button style='border:0;border-bottom:4px solid #135;border-radius:8px;background:#246;color:#fff'>Go on</button>";
+    let key = "<p style='margin:16px'>Press <kbd style='border:1px solid #888;border-bottom-width:3px;border-radius:4px;padding:2px 6px'>Ctrl</kbd></p>";
+    judge(
+        "bends around its round corners",
+        &[("/left", &left), ("/top", &top)],
+        &[(
+            "/meant",
+            &one_page(&[&square, &far, &whole, wheel, button, key]),
+        )],
+    )
+}
+
+#[test]
+fn a_name_in_the_navigation_that_is_cut_and_given_nowhere_is_new() -> Fine {
+    let cut = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+    let link = |title: &str, look: &str| {
+        format!(
+            "<a href=/orders {title} style='display:block;padding:12px 0;{look}'>Reports about the orders of last year</a>"
+        )
+    };
+    let bar = |inside: &str| {
+        format!("<nav aria-label=Main style='margin:16px;width:120px'>{inside}</nav>")
+    };
+    let titled = bar(&link("title='Reports about the orders of last year'", cut));
+    let counted = titled.replace("</a>", "\n  <b>3</b></a>");
+    let message = bar(&format!(
+        "<a href=/m style='display:block;padding:12px 0'><b>Ada</b><span style='display:block;{cut}'>Thanks, I will send the new numbers on Monday</span></a>"
+    ));
+    let wraps = bar(&link("", ""));
+    let list = format!(
+        "<div style='margin:16px;width:120px'>{}</div>",
+        link("", cut)
+    );
+    judge(
+        "is a name in the navigation that is cut",
+        &[("/cut", &bar(&link("", cut)))],
+        &[
+            ("/titled", &titled),
+            ("/counted", &counted),
+            ("/message", &message),
+            ("/wraps", &wraps),
+            ("/list", &list),
+        ],
     )
 }
