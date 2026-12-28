@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "outcome": "Less gets lost unseen: a test that got weaker, a finding behind a mark, a deploy to production, and the only export of a database.",
+  "scope": "A test counts as weaker when its check of one value now passes with many values, never runs, or is gone in the test that takes its place. A mark of generated code counts only when it names its tool, it hides no risky code, and none that a change adds to old code hides a finding. A job whose own command deploys to production is judged without an environment too. `tidy` keeps a worktree when a tool folder in it holds the only export of a database as SQL text.",
+  "undo": "Revert the commits. No stored data changes.",
+  "criteria": [
+    {
+      "id": "weaker-test",
+      "text": "A check that many values pass, or that never runs, is named as a lost check.",
+      "proof": { "kind": "test", "file": "src/lost_checks.rs", "test": "a_test_that_stays_and_loses_a_check_is_named" }
+    },
+    {
+      "id": "mark-and-lost-check",
+      "text": "The mark of a tool on an old test hides no lost check.",
+      "proof": { "kind": "test", "file": "tests/lost_checks.rs", "test": "the_mark_of_a_tool_on_an_old_test_hides_no_lost_check" }
+    },
+    {
+      "id": "mark",
+      "text": "The mark of a tool hides no risky code, and one on old code hides nothing.",
+      "proof": { "kind": "test", "file": "tests/languages.rs", "test": "a_header_of_a_tool_hides_no_risky_code_and_a_header_on_old_code_hides_nothing" }
+    },
+    {
+      "id": "deploy",
+      "text": "A command that deploys to production is judged without an environment.",
+      "proof": { "kind": "test", "file": "tests/deploy_start.rs", "test": "a_deploy_command_to_production_needs_no_environment_to_be_judged" }
+    },
+    {
+      "id": "export",
+      "text": "The only export of a database in a tool folder keeps its worktree.",
+      "proof": { "kind": "test", "file": "tests/tidy/safe.rs", "test": "the_only_export_of_a_database_in_a_tool_folder_keeps_the_worktree" }
+    }
+  ]
+}
