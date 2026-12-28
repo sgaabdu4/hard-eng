@@ -76,6 +76,7 @@ mod design_styles;
 mod design_yes;
 mod docs;
 mod documents;
+mod drift;
 mod environments;
 pub mod evals;
 mod evals_run;

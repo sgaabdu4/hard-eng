@@ -5,6 +5,9 @@ mod deploys;
 mod text;
 mod tracker;
 mod values;
+mod worker;
+
+pub(crate) use text::is_here;
 
 use crate::git::{self, Change};
 use crate::project;
@@ -238,6 +241,11 @@ fn environment(path: &str) -> Option<&str> {
 
 fn judged(side: &Side<'_>) -> Vec<Found> {
     let mut found = Vec::new();
+    for path in side.paths.iter().filter(|path| deploys::is_sign(path)) {
+        if let Some(text) = side.text(path) {
+            worker::judge(path, &text, &mut found);
+        }
+    }
     let mut add = |file: &str, why: &str| {
         found.push(Found::new(FILE, file, why, String::new()));
     };

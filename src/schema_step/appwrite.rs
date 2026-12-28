@@ -7,7 +7,7 @@ use model::{Lines, Model, model, text_of};
 use serde_json::Value;
 
 mod model;
-pub(super) use model::LISTS;
+pub(super) use model::{LISTS, whole};
 
 /// The findings of one file. `held` are the other config files, which stand for a file that is gone.
 pub(super) fn step(base: Option<&Source>, head: Option<&Source>, held: &[Source], told: &mut Told) {
