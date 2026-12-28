@@ -889,7 +889,7 @@ fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> 
     assert_eq!(ran.code, Some(1));
     assert!(
         ran.err
-            .contains("holds\nno-loop (Dart)\nrule 2: Two\nrule 2: holds\nrule 2: reader\ngate: "),
+            .contains("holds\nno-loop (Dart)\nrule 2: Two\nrule 2: holds\nrule 2: reader\nrule 2: the question Is it so?\ngate: "),
         "{}",
         ran.err
     );
@@ -955,6 +955,20 @@ fn the_lint_part_refuses_an_emptied_or_hidden_test_and_a_rule_in_other_words() -
         assert_eq!(ran.code, Some(1), "{why}: {}", ran.err);
         assert!(ran.err.contains(why), "{why}: {}", ran.err);
     }
+    let noted = TWO_TESTS.replace(holds, "#[test]\nfn holds() {\n    // Later.\n}\n");
+    fs::write(root.join("tests/one.rs"), noted)?;
+    fs::write(root.join("RULES.md"), RULED)?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert!(ran.err.contains("no test has that name"), "{}", ran.err);
+    fs::write(root.join("tests/one.rs"), TWO_TESTS)?;
+    fs::write(root.join(".agents/review.md"), "- 2: Is it fine?\n")?;
+    commit_all(&root, "Ask less")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert!(
+        ran.err.contains("rule 2: the question Is it so?\n"),
+        "{}",
+        ran.err
+    );
     fs::remove_file(root.join(".agents/review.md"))?;
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert!(

@@ -3596,6 +3596,39 @@ fn plain_words(bytes: &[u8]) -> String {
     text
 }
 
+/// The newest commit of `start` that a landed branch holds, also when `start` is a commit of a change itself.
+pub(crate) fn landed_start(root: &Path, start: &str, asked: &str) -> Result<String, GitError> {
+    let first = origin_default(root)?;
+    // The change itself must not say where it lands.
+    let second = first.as_ref().and_then(|name| {
+        crate::project::Project::base_branch_at(root, &format!("refs/remotes/origin/{name}"))
+    });
+    let named: Vec<String> = first.into_iter().chain(second).collect();
+    let mut refs: Vec<String> = named
+        .iter()
+        .map(|name| format!("refs/remotes/origin/{name}"))
+        .chain(asked.starts_with("origin/").then(|| asked.to_owned()))
+        .collect();
+    if named.is_empty() {
+        refs.extend(["main", "master"].map(|name| format!("refs/heads/{name}")));
+    }
+    let refs: Vec<&str> = refs.iter().map(String::as_str).collect();
+    let tips: Vec<String> = commits_named(root, &refs)?.into_iter().flatten().collect();
+    if tips.is_empty() {
+        return Ok(start.to_owned());
+    }
+    // With several tips Git gives the base of the first commit and all of them together.
+    let mut args = vec!["merge-base", start];
+    args.extend(tips.iter().map(String::as_str));
+    let told = fed(root, &args, String::new())?;
+    let found = utf8(&told.stdout)?.trim().to_owned();
+    Ok(if told.status.success() && !found.is_empty() {
+        found
+    } else {
+        start.to_owned()
+    })
+}
+
 /// The commits of `head` that neither `base` nor a landed branch of `origin` holds.
 pub(crate) fn unlanded(
     root: &Path,

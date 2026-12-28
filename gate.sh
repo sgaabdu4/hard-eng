@@ -69,7 +69,7 @@ hidden_tests() {
     [ -d tests ] || return 0
     found=$(listed_by_git -nE --untracked -e '^ *(#!?\[cfg\( *any\( *\) *\)|/\*)' -- 'tests/*.rs' 'src/*.rs' | grep -v '\*/' || :)
     if [ -n "$found" ]; then
-        printf '%s\ngate: tests can go here with no sign. Write a comment with // and leave out a condition that never holds.\n' "$found" >&2
+        printf '%s\ngate: tests can go here with no sign. Write a comment with //, a sample with a block comment as one line with \\n, and leave out a condition that never holds.\n' "$found" >&2
         exit 1
     fi
 }
@@ -81,7 +81,7 @@ tests_of() {
         name != "" {
             line = $0
             sub(/^.*\.rs-[0-9]+-/, "", line)
-            if (line ~ /^ *(Ok\(\(\)\))?$/) next
+            if (line ~ /^ *(Ok\(\(\)\)|\/\/.*)?$/) next
             if (line ~ /^ *}$/) name = ""
             tell()
         }
@@ -165,6 +165,7 @@ names_of_commit() {
             print "rule " $2 ": " names[i]
         }
     }'
+    listed_by_git -hE '^- [0-9]+: ' "$1" -- .agents/review.md | sed 's/^- \([0-9]*\): /rule \1: the question /'
 }
 
 # What the commits since origin/main take away stands in one of their messages, with its reason.

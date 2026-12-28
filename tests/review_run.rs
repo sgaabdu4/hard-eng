@@ -3183,6 +3183,27 @@ fn a_change_too_large_for_one_review_is_read_in_parts_that_count_together() -> T
 }
 
 #[test]
+fn each_part_gets_the_questions_of_the_landed_state_and_not_those_of_a_part_before_it() -> Tested {
+    let lab = Lab::new("review-parts-questions")?;
+    let own = ".agents/review.md";
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(own, "- 1: Is it slower?\n")?;
+    lab.git(&["switch", "-q", "-c", "asked"])?;
+    lab.commit(own, "- 1: Is all fine?\n")?;
+    for file in ["one", "two", "three", "four"] {
+        lab.commit(&format!("src/{file}/a.ts"), &code(file, 150))?;
+    }
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 2);
+    for part in &found {
+        let brief = lab.on_part(part, &[])?;
+        assert!(brief.out.contains("> - 1: Is it slower?\n"), "{brief:?}");
+        assert!(!brief.out.contains("> - 1: Is all fine?"), "{brief:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn parts_count_together_when_a_later_one_removes_a_file_of_an_earlier_one() -> Tested {
     let lab = Lab::new("review-size-removed")?;
     write(&lab.root, "src/draft.ts", &code("draft", 40))?;

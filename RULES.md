@@ -1,6 +1,6 @@
 # The rules of Hard Eng
 
-Each rule names the tests that stop a break. `reader` means that no test decides it alone: the review asks the question with that number in `.agents/review.md`. `./gate.sh lint` holds this table to the tests. A rule goes only with a line `Gone: rule <number>: <reason>` in a commit message.
+Each rule names the tests that stop a break, or the question for the reader. `reader` means that no test decides it alone: the review asks the question with that number in `.agents/review.md`. `./gate.sh lint` holds this table to the tests. A rule goes only with a line `Gone: rule <number>: <reason>` in a commit message.
 
 | # | Rule | Held by |
 | --- | --- | --- |
