@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A command link that an install left behind stops no check.",
+  "scope": "The key of a check. A link to nothing at any other place is still refused.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "left", "text": "Only a left command of an install may point at nothing.",
+      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "only_a_left_command_of_an_install_may_point_at_nothing" } }
+  ]
+}
