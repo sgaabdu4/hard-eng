@@ -10,16 +10,18 @@ type Name = (String, String);
 /// The tables and buckets of the server, as it gives them.
 #[derive(Default)]
 pub(super) struct Held {
-    pub(super) databases: BTreeSet<String>,
+    pub(super) databases: BTreeMap<String, Object>,
     pub(super) tables: BTreeMap<Name, Object>,
     pub(super) buckets: BTreeMap<String, Object>,
 }
 
 #[derive(Default)]
 pub(super) struct Stated {
+    pub(super) has_databases: bool,
     pub(super) has_tables: bool,
     pub(super) has_buckets: bool,
-    pub(super) databases: BTreeSet<String>,
+    /// A table can name a database that no list holds.
+    pub(super) databases: BTreeMap<String, Object>,
     tables: BTreeMap<Name, Object>,
     buckets: BTreeMap<String, Object>,
 }
@@ -60,17 +62,17 @@ const BUCKET: [&str; 8] = [
     "maximumFileSize",
 ];
 /// A change of these makes a column anew.
-const COLUMN_SHAPE: [&str; 4] = ["array", "format", "relatedTable", "type"];
-const COLUMN: [&str; 9] = [
-    "default",
-    "elements",
-    "encrypt",
-    "max",
-    "min",
-    "onDelete",
+const COLUMN_SHAPE: [&str; 7] = [
+    "array",
+    "format",
+    "relatedTable",
     "relationType",
-    "required",
-    "size",
+    "twoWay",
+    "twoWayKey",
+    "type",
+];
+const COLUMN: [&str; 8] = [
+    "default", "elements", "encrypt", "max", "min", "onDelete", "required", "size",
 ];
 const INDEX: [&str; 3] = ["columns", "orders", "type"];
 /// Lists in which the order means nothing.
@@ -82,6 +84,23 @@ fn get<'o>(of: &'o Object, name: &str) -> Option<&'o Value> {
         names.find_map(|(old, _)| of.get(*old))
     };
     of.get(name).or_else(older).filter(|value| !value.is_null())
+}
+
+/// A default that the file sets to nothing is stated too.
+fn wanted<'o>(of: &'o Object, name: &str) -> Option<&'o Value> {
+    get(of, name).or_else(|| (name == "default").then(|| of.get(name)).flatten())
+}
+
+/// The moment in one form. `None` for one with a clock that is not UTC.
+fn moment(value: &Value) -> Option<String> {
+    let text = value.as_str()?.replacen(' ', "T", 1);
+    let plain = text
+        .strip_suffix('Z')
+        .or_else(|| text.strip_suffix("+00:00"))?;
+    Some(match plain.split_once('.') {
+        Some((plain, part)) => format!("{plain}.{}", part.trim_end_matches('0')),
+        None => format!("{plain}."),
+    })
 }
 
 fn text<'o>(of: &'o Object, name: &str) -> Option<&'o str> {
@@ -104,19 +123,31 @@ fn entries(of: &Object, list: &str, id: &str) -> Result<Option<BTreeMap<String, 
 }
 
 impl Stated {
-    pub(super) fn is_empty(&self) -> bool {
-        !self.has_tables && !self.has_buckets
+    /// The kinds of things that the file states.
+    pub(super) fn kinds(&self) -> Vec<&'static str> {
+        [
+            (self.has_databases, "databases"),
+            (self.has_tables, "tables"),
+            (self.has_buckets, "buckets"),
+        ]
+        .into_iter()
+        .filter_map(|(has, name)| has.then_some(name))
+        .collect()
     }
 
     pub(super) fn of(file: &Object) -> Result<Stated, String> {
         let mut stated = Stated::default();
         for list in ["databases", "tablesDB"] {
-            let held = entries(file, list, "$id")?.unwrap_or_default();
-            stated.databases.extend(held.into_keys());
+            if let Some(held) = entries(file, list, "$id")? {
+                stated.has_databases = true;
+                stated.databases.extend(held);
+            }
         }
         for list in ["collections", "tables"] {
-            let Some(Value::Array(tables)) = file.get(list) else {
-                continue;
+            let tables = match file.get(list) {
+                None | Some(Value::Null) => continue,
+                Some(Value::Array(tables)) => tables,
+                Some(_) => return Err(format!("{list} is no list")),
             };
             stated.has_tables = true;
             for table in tables {
@@ -126,7 +157,8 @@ impl Stated {
                 else {
                     return Err(format!("{list} holds an entry with no $id and databaseId"));
                 };
-                stated.databases.insert(database.clone());
+                stated.has_databases = true;
+                stated.databases.entry(database.clone()).or_default();
                 stated.tables.insert((database, id), table.clone());
             }
         }
@@ -196,14 +228,17 @@ impl Found {
         held: &Object,
     ) {
         for name in names {
-            let Some(wanted) = get(stated, name) else {
+            let Some(wanted) = wanted(stated, name) else {
                 continue;
             };
             let absent = Value::Null;
             let there = get(held, name).unwrap_or(&absent);
-            let is_empty =
-                |value: &Value| value == false || value.as_array().is_some_and(Vec::is_empty);
-            if is_same(name, wanted, there) || there.is_null() && is_empty(wanted) {
+            let is_empty = |value: &Value| {
+                value == false || value == "" || value.as_array().is_some_and(Vec::is_empty)
+            };
+            if is_same(name, wanted, there)
+                || there.is_null() && is_empty(wanted) && *name != "default"
+            {
                 continue;
             }
             self.add(
@@ -254,14 +289,36 @@ impl Found {
                 continue;
             };
             self.status(&thing, live);
-            self.settings(Kind::Shape, &thing, &COLUMN_SHAPE, &column, live);
-            // A server can write the moment of a default in another form.
-            let is_moment = text(live, "type") == Some("datetime");
-            let names: Vec<&str> = COLUMN
+            // The name of the other side counts only when there is one.
+            let is_two_way = get(&column, "twoWay") == Some(&Value::Bool(true));
+            let shape = COLUMN_SHAPE
                 .into_iter()
-                .filter(|name| !(is_moment && *name == "default"))
-                .collect();
-            self.settings(Kind::Setting, &thing, &names, &column, live);
+                .filter(|name| *name != "twoWayKey" || is_two_way);
+            self.settings(
+                Kind::Shape,
+                &thing,
+                &shape.collect::<Vec<_>>(),
+                &column,
+                live,
+            );
+            let both = (column.get("default"), live.get("default"));
+            let is_one_moment = text(live, "type") == Some("datetime")
+                && matches!(both, (Some(Value::String(_)), Some(Value::String(_))))
+                && match (both.0.and_then(moment), both.1.and_then(moment)) {
+                    (Some(stated), Some(held)) => stated == held,
+                    // Two clocks are not compared.
+                    _ => true,
+                };
+            let names = COLUMN
+                .into_iter()
+                .filter(|name| !(is_one_moment && *name == "default"));
+            self.settings(
+                Kind::Setting,
+                &thing,
+                &names.collect::<Vec<_>>(),
+                &column,
+                live,
+            );
         }
         // The other side of a two-way relation is made by the server, and the file of its table need not state it.
         for (key, live) in &there {
@@ -289,11 +346,15 @@ impl Found {
 
 pub(super) fn compare(stated: &Stated, held: &Held) -> Result<Vec<Difference>, String> {
     let mut found = Found(Vec::new());
-    if stated.has_tables {
-        for id in stated.databases.difference(&held.databases) {
-            found.add(Kind::Shape, format!("the database {id}: live lacks it"));
+    for (id, database) in &stated.databases {
+        let thing = format!("the database {id}");
+        match held.databases.get(id) {
+            Some(live) => found.settings(Kind::Setting, &thing, &["enabled"], database, live),
+            None => found.add(Kind::Shape, format!("{thing}: live lacks it")),
         }
-        for id in held.databases.difference(&stated.databases) {
+    }
+    for id in held.databases.keys() {
+        if !stated.databases.contains_key(id) {
             found.add(Kind::More, format!("the database {id}"));
         }
     }
@@ -302,7 +363,7 @@ pub(super) fn compare(stated: &Stated, held: &Held) -> Result<Vec<Difference>, S
         match held.tables.get(key) {
             Some(live) => found.table(&name, table, live)?,
             // The line of the database says it for all its tables.
-            None if !held.databases.contains(&key.0) => {}
+            None if !held.databases.contains_key(&key.0) => {}
             None => found.add(Kind::Shape, format!("the table {name}: live lacks it")),
         }
     }

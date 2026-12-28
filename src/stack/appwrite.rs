@@ -337,13 +337,18 @@ impl Appwrite {
         if shape.is_empty() {
             return Ok(());
         }
+        let example = if self.has_only_example {
+            "--env-file .env.example "
+        } else {
+            ""
+        };
         let files: Vec<String> = self
             .files
             .iter()
             .map(|file| format!("-f {file} "))
             .collect();
         Err(format!(
-            "the local tables are not the ones of {}, because the push keeps the data of an earlier start:\n{}Next step: `docker compose -p {} {}down --volumes` in {} deletes this local test data, and the next start makes the tables anew",
+            "the local tables are not the ones of {}, because the push keeps the data of an earlier start:\n{}Next step: `docker compose -p {} {}{example}down --volumes` in {} deletes this local test data, and the next start makes the tables anew",
             self.config,
             drift::told(&shape),
             self.name,
