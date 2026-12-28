@@ -155,6 +155,39 @@ fn data_and_a_file_of_a_person_in_a_tool_folder_keep_the_worktree() -> Tested {
     Ok(())
 }
 
+const TABLE: &str = "CREATE TABLE public.notes (id int, body text);\n";
+
+#[test]
+fn the_only_export_of_a_database_in_a_tool_folder_keeps_the_worktree() -> Tested {
+    let (world, trees) = world("tidy-safe-export", &["web/package.json"], &["export"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    let file = "web/build/backup/notes.sql";
+    let long = format!("-- {}\n", "x".repeat(1 << 20));
+    for rows in [
+        "INSERT INTO public.notes VALUES (1, 'kept');\n",
+        "COPY public.notes (id, body) FROM stdin;\n1\tkept\n\\.\n",
+        &long,
+    ] {
+        world.write(tree, "web/build/made.o", "made\n")?;
+        world.write(tree, file, &format!("{TABLE}{rows}"))?;
+        let out = world.tidy_from(&world.main, &["--dry-run"])?;
+        out.kept(tree, file)?;
+    }
+    fs::remove_file(tree.join(file))?;
+    for name in ["a.sql.zst", "a.sql.bz2"] {
+        let packed = format!("web/build/{name}");
+        keeps(&world, tree, &packed, &packed)?;
+    }
+    world.write(tree, "web/build/migrations/1.sql", TABLE)?;
+    world.write(
+        tree,
+        "web/build/migrations/2.sql",
+        "INSERT INTO kinds VALUES (1);\n",
+    )?;
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
 #[test]
 fn installed_packages_are_asked_at_their_top_only() -> Tested {
     let (world, trees) = world("tidy-safe-packages", &["Podfile"], &["installed"])?;

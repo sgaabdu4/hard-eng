@@ -179,7 +179,7 @@ impl Places<'_> {
                 self.walk(&inner, found);
             }
         } else if !kind.is_symlink()
-            && tidy_doubt::is_personal(name)
+            && (tidy_doubt::is_personal(name) || tidy_doubt::is_export(&path))
             && !tidy_cache::is_proved(self.tree, name)
         {
             self.keep(name, found);
