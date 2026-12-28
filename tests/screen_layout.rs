@@ -588,6 +588,28 @@ fn with_no_width_given_the_ends_of_the_width_range_are_measured() -> Fine {
     Ok(())
 }
 
+/// #2033: a person met it on a small laptop, and every window of the measurement was 900 px high.
+#[test]
+fn a_fault_that_only_a_low_window_shows_is_new() -> Fine {
+    let covered = |height: u32| {
+        format!(
+            "<style>@media (max-height: {height}px) {{ #pay {{ margin-top: -40px; background: #fff }} }}</style><main style='padding:16px'><p style='margin:0'>Your order for the week</p><div id=pay style='position:relative;height:40px'></div></main>"
+        )
+    };
+    let (laptop, phone, none) = (covered(700), covered(400), covered(300));
+    let rows = [("/laptop", &*laptop), ("/phone", &phone), ("/none", &none)];
+    let lines = compared(&[], &rows)?.new_lines();
+    let hit = |route: &str, words: &str| {
+        let is_it = |line: &String| line.starts_with(route) && line.contains(words);
+        lines.iter().any(is_it)
+    };
+    let words = "text that another thing is drawn over after a resize to 844 x 390 px";
+    assert!(hit("/phone", words), "{lines:?}");
+    assert!(hit("/laptop at 844, 1366 px", words), "{lines:?}");
+    assert!(!hit("/phone", "1366") && !hit("/none", ""), "{lines:?}");
+    Ok(())
+}
+
 /// The audit tool lists at most ten elements of a rule.
 #[test]
 fn a_page_with_more_faults_of_one_rule_than_the_audit_lists_is_measured_whole() -> Fine {

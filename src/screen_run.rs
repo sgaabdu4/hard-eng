@@ -57,7 +57,6 @@ const ALSO_NEW: &str = "Not each screen was measured, so no screen passed. Fix e
 /// The start of a line for screens that pass and may not show what they should.
 pub(crate) const UNPROVED: &str = "screen: not proved: ";
 const MOST_NAMED: usize = 3;
-pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
 /// The time that the tool gets to end after its answer.
 const END_TIME: Duration = Duration::from_secs(2);
@@ -909,7 +908,7 @@ impl<'a> Browser<'a> {
         dead: Option<usize>,
         holds: bool,
     ) -> Result<(), Why> {
-        let width = asked.width.to_string();
+        let (width, height) = window(asked.width);
         let address = format!("{}{}", asked.origin, asked.path);
         self.close();
         let start = start_script(asked.state, asked.path);
@@ -928,7 +927,7 @@ impl<'a> Browser<'a> {
         })?;
         // The tool tells each command and answer to every account that asks its stream.
         self.act(&["stream", "disable"])?;
-        self.act(&["set", "viewport", &width, PAGE_HEIGHT])?;
+        self.act(&["set", "viewport", &width, &height])?;
         if let Some(sign_in) = entry.sign_in {
             self.sign_in(asked.origin, sign_in)?;
             if holds {
@@ -1230,7 +1229,8 @@ impl<'a> Browser<'a> {
             let end = Asked { width, ..*asked };
             if !self.add_end(&end, steps, entry, may_step, capture)? {
                 unchecked(format!(
-                    "{screen}: not checked after a resize to {width} px: a fault shows there, and to read it on a new page the steps would run again"
+                    "{screen}: not checked after a resize to {}: a fault shows there, and to read it on a new page the steps would run again",
+                    screen_layout::size(width)
                 ));
             }
         }
@@ -1265,8 +1265,8 @@ impl<'a> Browser<'a> {
         may_step: bool,
         capture: &mut Capture,
     ) -> Result<bool, Why> {
-        let width = end.width.to_string();
-        self.act(&["set", "viewport", &width, PAGE_HEIGHT])?;
+        let (width, height) = window(end.width);
+        self.act(&["set", "viewport", &width, &height])?;
         is_still(&self.eval(SETTLE_SCRIPT)?).map_err(Why::Unread)?;
         let read = || Resized::read(&self.eval(&resized_script())?, end.width).map_err(Why::Unread);
         let mut found = read()?;
@@ -1322,6 +1322,11 @@ impl<'a> Entry<'a> {
             see: if is_view(shown) { &[] } else { shown.see },
         }
     }
+}
+
+/// The width and the height as the browser tool takes them.
+fn window(width: u32) -> (String, String) {
+    (width.to_string(), screen_layout::height(width).to_string())
 }
 
 impl Browser<'_> {
@@ -2504,7 +2509,7 @@ fn fault_text(fault: &Fault) -> String {
         } => {
             let text = screen_layout::text(*rule, element, *amount);
             match resized {
-                Some(width) => format!("{text} after a resize to {width} px"),
+                Some(width) => format!("{text} after a resize to {}", screen_layout::size(*width)),
                 None => text,
             }
         }

@@ -143,7 +143,10 @@ impl KeptApp<'_> {
         for (name, value) in TOOL_ENV {
             line(&["setting", name, value]);
         }
-        line(&["height", crate::screen_run::PAGE_HEIGHT]);
+        line(&[
+            "height",
+            &crate::screen_layout::height(shown.width).to_string(),
+        ]);
         line(&["width", &shown.width.to_string()]);
         line(&["ends", &format!("{:?}", shown.ends)]);
         line(&["route", shown.route]);
