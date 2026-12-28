@@ -64,6 +64,9 @@ pub enum Rule {
     FarEnds,
     DragJump,
     FixedLost,
+    SameButton,
+    BentStripe,
+    CutName,
     /// Neither the audit nor the page script can tell the contrast of the text.
     ContrastUnchecked,
     BarMoved,
@@ -213,6 +216,15 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         ),
         Rule::FixedLost => format!(
             "{element} is fixed to a parent that is transformed or filtered, so it moves with the page"
+        ),
+        Rule::SameButton => format!(
+            "{element} says the same as another button beside it, {amount} in all; name what each one does"
+        ),
+        Rule::BentStripe => format!(
+            "{element} has one side of {amount} px that bends around its round corners; take the stripe or the corners away"
+        ),
+        Rule::CutName => format!(
+            "{element} is a name in the navigation that is cut by {amount} px; give it room, or its whole words as its title"
         ),
         Rule::ContrastUnchecked => format!("contrast not checked for {element}"),
         Rule::BarMoved => format!("{element} moves by {amount} px when the view changes"),
