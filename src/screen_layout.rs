@@ -97,12 +97,36 @@ impl Rule {
 /// The widths of a plan that names none.
 pub(crate) const WIDTHS: [u32; 3] = [390, 768, 1280];
 
-/// The ends of the width range that the open page is resized to, after its capture at `width`.
+/// The ends of the width range and the low windows that the open page is resized to, after its capture at `width`.
 pub(crate) fn ends(width: u32) -> &'static [u32] {
     match width {
-        390 => &[320],
-        1280 => &[1920, 2560],
+        390 => &[320, PHONE_ON_ITS_SIDE],
+        1280 => &[LOW_LAPTOP, 1920, 2560],
         _ => &[],
+    }
+}
+
+const PHONE_ON_ITS_SIDE: u32 = 844;
+const LOW_LAPTOP: u32 = 1366;
+
+/// The height of the window of each capture.
+pub(crate) const HEIGHT: u32 = 900;
+
+/// The height of the window after a resize to this width. The two low ones are what a browser leaves of a phone on its side and of a
+/// small laptop.
+pub(crate) fn height(width: u32) -> u32 {
+    match width {
+        PHONE_ON_ITS_SIDE => 390,
+        LOW_LAPTOP => 650,
+        _ => HEIGHT,
+    }
+}
+
+/// The words for a width, with the height of a low window.
+pub(crate) fn size(width: u32) -> String {
+    match height(width) {
+        HEIGHT => format!("{width} px"),
+        low => format!("{width} x {low} px"),
     }
 }
 

@@ -78,6 +78,7 @@ fn read_as(
         path,
         state: None,
         width: 390,
+        height: 900,
         is_signed: false,
     };
     let answers = Answers {
@@ -576,6 +577,7 @@ fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec
             path: "/a",
             state: None,
             width: 390,
+            height: 900,
             is_signed,
         };
         let audit = Audit::read(&report(&[], &[])).map_err(|why| vec![why])?;
@@ -699,6 +701,7 @@ fn a_file_that_the_page_refuses_is_told_once_for_each_address_and_each_place()
         path: "/a",
         state: None,
         width: 390,
+        height: 900,
         is_signed: false,
     };
     let count = |refused: Value| -> Result<usize, Vec<Unread>> {

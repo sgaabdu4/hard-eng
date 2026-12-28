@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A fault that shows only in a low window is found.",
+  "scope": "Each route that hard-eng screen measures with no width given, after its capture at 900 px. A width that a person gives and the pictures of a look keep that height.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "low", "text": "A thing over the text in a window of a small laptop or of a phone on its side is new, and one in no such window is not told.",
+      "proof": { "kind": "test", "file": "tests/screen_layout.rs", "test": "a_fault_that_only_a_low_window_shows_is_new" } }
+  ]
+}
