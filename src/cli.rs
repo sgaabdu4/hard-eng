@@ -131,7 +131,7 @@ fn command(args: &[String]) -> ExitCode {
             bun_tools,
             |options| {
                 let summary = verify::run(options)?;
-                let summary = verify::with_gone_tests(summary, &options.root, &options.base)?;
+                let summary = verify::with_refused_plans(summary, &options.root, &options.base)?;
                 let summary = crate::beside::told("verify", &options.root, &options.base, summary)?;
                 Ok(crate::codex::told(&options.root, summary))
             },

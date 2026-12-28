@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A release is not refused by a finished plan that pins a test, and the local verify tells each criteria file that the host refuses.",
+  "scope": "Pins that landed on the branch that the base names, and the answer of the local verify. A pin of the request itself is judged as before.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "released-pin", "text": "A pin that landed on the branch for requests holds in a release, any other one with no test at the base is refused, on the machine of the writer too.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_release_keeps_a_pin_that_landed_before_and_verify_here_tells_what_the_host_refuses" } }
+  ]
+}

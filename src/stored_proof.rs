@@ -216,23 +216,40 @@ pub(crate) fn judge_on_host(
     Ok((holds, lines))
 }
 
-/// Each landed criteria file that names a test which the work takes away, also before a commit. The host refuses it
-/// too, and no test is needed to know it.
-pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
+/// Each criteria file that a run of the host refuses and that needs no test to know it: a landed one whose test the
+/// work takes away, also before a commit, and a changed one with a wrong row, when all is committed.
+pub(crate) fn refused_here(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
     let Ok(id) = git::resolve(root, base) else {
         return Ok(Vec::new());
     };
-    let Some((start, head)) = plan_owed::before_commit(root, &id)? else {
+    let Some((start, now)) = plan_owed::before_commit(root, &id)? else {
         return Ok(Vec::new());
     };
-    let changed = regression_run::changed(root, &start, &head)?;
-    let gone = plans_with_a_gone_test(root, &start, &head, &changed)?;
-    let line = |(file, why): (String, String)| {
-        format!(
-            "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
-        )
-    };
-    Ok(gone.into_iter().map(line).collect())
+    let changed = regression_run::changed(root, &start, &now)?;
+    if now != git::resolve(root, "HEAD")? || git::refuse_hidden(root).is_err() {
+        let gone = plans_with_a_gone_test(root, &start, &now, &changed)?;
+        return Ok(gone.into_iter().map(gone_line).collect());
+    }
+    let mut lines = Vec::new();
+    for (file, fault) in judge_in(root, Some(root), None, (base, &start, &now))? {
+        match fault {
+            Some(Fault::TestGone(why)) => lines.push(gone_line((file, why))),
+            Some(Fault::Fails(why)) => {
+                lines.push(format!(
+                    "proof-failed: the criteria file {file} does not hold: {why}"
+                ));
+            }
+            // A run or an answer that is missing here is made later, and the push names it.
+            Some(Fault::NotRun | Fault::Service(_)) | None => {}
+        }
+    }
+    Ok(lines)
+}
+
+fn gone_line((file, why): (String, String)) -> String {
+    format!(
+        "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
+    )
 }
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
