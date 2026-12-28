@@ -4,6 +4,7 @@
 use crate::booking;
 use crate::browser_helpers;
 use crate::covered::{self, Changed, project_path};
+use crate::floor_rounds::Short;
 use crate::foreign;
 use crate::git;
 use crate::graph;
@@ -226,9 +227,63 @@ pub(crate) fn as_it_stands(inputs: &Inputs<'_>) -> Result<Option<String>, CheckE
     }))
 }
 
-fn reports_of(starts: &[Start]) -> Vec<(String, PathBuf)> {
-    let report = |start: &Start| (start.folder.clone(), start.lcov.clone());
-    starts.iter().map(report).collect()
+pub(crate) fn reports_of(starts: &[Start]) -> Vec<(String, PathBuf)> {
+    // A later start that loaded no code leaves no report, and its number is known by its report alone.
+    let kept = starts
+        .iter()
+        .filter(|start| !start.is_later || start.lcov.exists());
+    kept.map(|start| (start.folder.clone(), start.lcov.clone()))
+        .collect()
+}
+
+/// The changed packages of which these starts do not show that the tests run enough lines.
+pub(crate) fn short_of_floor(
+    loaded: &Loaded,
+    tests: &BTreeSet<String>,
+    starts: &[Start],
+) -> Result<Vec<Short>, CheckError> {
+    let production = production_files(loaded, &changed_packages(loaded, tests))?;
+    let wanted = production.values().flatten().cloned().collect();
+    let cover = covered::listed_lines(&loaded.root, &reports_of(starts), &wanted);
+    let cover = cover.unwrap_or_default();
+    let mut found = Vec::new();
+    for files in production.values() {
+        let of = |files: &[String]| open_lines(loaded, files, &cover);
+        let short = match of(files) {
+            Some(_) => of(&browser_helpers::without_test_scripts(loaded, files)),
+            None => None,
+        };
+        found.extend(short);
+    }
+    Ok(found)
+}
+
+fn open_lines(loaded: &Loaded, files: &[String], cover: &Cover) -> Option<Short> {
+    let (mut hit, mut total) = (0, 0);
+    let mut open = BTreeMap::new();
+    for file in files {
+        let (ran, all) = match cover.get(file) {
+            Some(lines) => (
+                lines.values().filter(|hits| **hits > 0).count(),
+                lines.len(),
+            ),
+            None => {
+                let bytes = git::read_project_file(&loaded.root, file).unwrap_or_default();
+                // The program that runs the tests can count more lines than hold a statement.
+                let every = bytes.split(|byte| *byte == b'\n').count();
+                let all = code_lines(file, &bytes).map_or(every, |lines| lines.len());
+                (0, all.max(statement_lines(file, &bytes)))
+            }
+        };
+        hit += ran;
+        total += all;
+        open.insert(file.clone(), all - ran);
+    }
+    let missing = (total * FLOOR).div_ceil(100).checked_sub(hit)?;
+    (missing > 0).then_some(Short {
+        missing,
+        files: open,
+    })
 }
 
 /// The packages whose tests run too few of their lines.
