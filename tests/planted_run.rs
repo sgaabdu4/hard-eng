@@ -101,6 +101,13 @@ fn each_kind_of_fault_is_killed_by_tests_that_check_it_and_survives_tests_that_d
         )
     );
     assert_eq!(report(&project)?, printed);
+
+    // A test of Deno is not started with Bun, so the report says what it did not ask.
+    project.write("functions/deno.json", "{}\n")?;
+    let deno = "import { check } from \"../src/check.ts\";\nDeno.test(\"on\", () => { check(2, 3, true, []); });\n";
+    project.write("functions/check_test.ts", deno)?;
+    let line = "The tests that Deno runs were not asked.\nThis report";
+    assert_eq!(report(&project)?, printed.replace("This report", line));
     Ok(())
 }
 
