@@ -1,7 +1,7 @@
 //! The request that brings the first counts is judged on a machine that has nothing stored, as on the host.
 use super::super::faults;
 use super::super::ws::{Repo, git, ready};
-use super::{FILE, Fine, Said, commit, entries, old, start, whole};
+use super::{FILE, Fine, NO_PRESENT, Said, commit, entries, old, plain, put, start, waits, whole};
 use std::error::Error;
 use std::fs;
 
@@ -109,5 +109,40 @@ fn each_request_gets_the_list_that_its_check_needs_also_one_that_only_brings_the
         "an old package can have a new urgent fault: {}",
         said.text
     );
+    Ok(())
+}
+
+#[test]
+fn a_project_with_no_finding_and_no_list_owes_nothing() -> Fine {
+    let repo = plain("old-none-owed")?;
+    put(&repo, "README.md", "# Shop\n\nPrints one price.\n")?;
+    let base = commit(&repo)?;
+    whole(&repo)?;
+    let owes = || old(&repo, &["--base", &base]);
+    let same = owes()?;
+    assert!(same.holds("holds 0 findings"), "{}", same.text);
+    assert_eq!(same.code, Some(0), "{}", same.text);
+    assert!(same.holds("so nothing is owed"), "{}", same.text);
+    assert!(!same.holds("old start"), "{}", same.text);
+
+    put(&repo, "tests/pages.py", &waits([1]))?;
+    commit(&repo)?;
+    let unknown = owes()?;
+    assert_eq!(unknown.code, Some(1), "{}", unknown.text);
+    assert!(unknown.holds(NO_PRESENT), "{}", unknown.text);
+    whole(&repo)?;
+    let more = owes()?;
+    assert_eq!(more.code, Some(1), "{}", more.text);
+    assert!(more.holds("so none of them is old"), "{}", more.text);
+
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo, "tests/pages.py", &waits([]))?;
+    commit(&repo)?;
+    whole(&repo)?;
+    let cleared = old(&repo, &["--base", &base])?;
+    assert!(cleared.holds("holds 1 finding"), "{}", cleared.text);
+    assert_eq!(cleared.code, Some(0), "{}", cleared.text);
+    assert!(cleared.holds("so nothing is owed"), "{}", cleared.text);
+    assert!(!cleared.holds("old start"), "{}", cleared.text);
     Ok(())
 }
