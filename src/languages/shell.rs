@@ -15,8 +15,8 @@ const ENDINGS: [&str; 4] = ["sh", "bash", "dash", "ksh"];
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "ksh", "busybox"];
 const UNREAD_SHELLS: [&str; 6] = ["zsh", "fish", "csh", "tcsh", "nu", "pwsh"];
 const NOT_FOLLOWED: u32 = 1091;
-/// ShellCheck follows the values through a script. In one of 290 KB, a common tool, this takes over a minute and several GB.
-const LARGE: u64 = 200_000;
+/// ShellCheck follows the values through a script. In a common tool of 150 KB that takes 20 seconds and 3 GB, and 73 seconds at 290 KB.
+const LARGE: u64 = 120_000;
 /// An unquoted value. When nothing follows the values, a plain number is one too.
 const UNQUOTED: u32 = 2086;
 
