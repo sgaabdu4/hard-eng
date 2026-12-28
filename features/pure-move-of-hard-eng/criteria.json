@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A request that only moves Hard Eng is told as one by each command, and asks for no look at screens.",
+  "scope": "version-only, and the pages that a change can alter. Who must read the lock file stays as it was.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "one-move", "text": "The lock file and the files that install writes for it are one move of a version, and one other byte is named.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_pure_move_of_the_program_is_only_a_version_until_one_byte_differs" } }
+  ]
+}
