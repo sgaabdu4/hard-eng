@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "The first words of a stopped screens job name its cause.",
+  "scope": "The line of the job screens in verify. The evidence file keeps every line.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "first", "text": "The cause stands before what else the run said.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "an_app_that_does_not_start_or_a_wrong_entry_is_no_pass" } }
+  ]
+}
