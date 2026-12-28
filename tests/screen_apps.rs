@@ -1353,7 +1353,7 @@ fn an_app_that_does_not_start_or_a_wrong_entry_is_no_pass() -> Tested {
         1,
         &[],
         &[
-            "screens: the result cannot be trusted",
+            "screens: the result cannot be trusted: .: hard-eng: the ",
             "app ended by itself",
             "Next step:",
             "1 failed: screens",
