@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "After a small change GitHub starts only the JavaScript tests that the change can reach, as a computer already does.",
-  "scope": "JavaScript and TypeScript tests in `verify`. Each changed line still needs a test that runs it, and a removed test is still named. The least part of a package that its tests run (cover-floor) is judged only in a run of all its tests: after a change of a package file, a lock file, a setting, any file that is no code, or a deleted file. A test that can read a changed file by a name that it puts together runs too. Open: a change of documents alone is chosen as before, so a test that reads one by a name that it puts together does not run; a text outside of each package that a test reads through a link, a list of a folder or the state of Git starts no test, as before; and an edit that makes an existing test run fewer lines shows in the next such run.",
+  "scope": "JavaScript and TypeScript tests in `verify`. Each changed line still needs a test that runs it, and a removed test is still named. The least part of a package that its tests run (cover-floor) is judged in each run with a change of code: when the tests that the change reaches do not show it, more tests start until they do, or until all have run. A test that can read a changed file by a name that it puts together runs too. When a script changed and no test reaches it, all tests start. Open: a change of documents alone is chosen as before, so a test that reads one by a name that it puts together does not run; a text outside of each package that a test reads through a link, a list of a folder or the state of Git starts no test, as before.",
   "undo": "Revert the commit. No stored result has a new form.",
   "criteria": [
     {
@@ -14,12 +14,12 @@
       }
     },
     {
-      "id": "floor-in-full-runs",
-      "text": "The floor is judged when all tests run, and says nothing in a run of a part.",
+      "id": "floor-in-each-run",
+      "text": "An edit that makes a test run too few lines is refused on GitHub, though most tests did not have to run.",
       "proof": {
         "kind": "test",
-        "file": "tests/test_rules.rs",
-        "test": "a_package_that_is_only_picked_is_not_judged_and_a_changed_one_is"
+        "file": "tests/verify.rs",
+        "test": "a_run_on_github_starts_more_tests_until_the_floor_is_shown"
       }
     },
     {
@@ -29,6 +29,15 @@
         "kind": "test",
         "file": "tests/verify.rs",
         "test": "a_test_with_a_hidden_way_to_a_file_runs_on_github"
+      }
+    },
+    {
+      "id": "links-mocks-markup",
+      "text": "A test that reaches the change through a link in Git, through the real file behind a mock or through the runtime of its markup runs on GitHub too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/verify.rs",
+        "test": "a_test_behind_a_link_a_mock_or_a_runtime_of_markup_runs_on_github"
       }
     },
     {
