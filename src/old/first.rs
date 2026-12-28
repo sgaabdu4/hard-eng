@@ -35,9 +35,6 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Vec<Cohort>, String> {
         if rule.is_empty() {
             return Err("an entry has no rule".into());
         }
-        if first == 0 {
-            return Err(format!("the first count of the rule {said} is 0"));
-        }
         if let Some(job) = never(&rule) {
             return Err(format!(
                 "it counts {said}, and a finding of the job {job} is never old"
