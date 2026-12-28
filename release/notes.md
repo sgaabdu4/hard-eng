@@ -1,12 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.26
+## New in 0.1.27
 
-- **Fewer tests on GitHub:** a request starts only the JavaScript tests that its change can reach. All tests run when that is not known. The run says how many test files ran, and why.
-- **Changes that nothing built reads:** a design note or a picture starts only the tests that read it, and no build.
-- **Own actions:** a step that starts an action by GitHub's short form `$/folder` is judged like `./folder`.
+- **Command guard:** it follows the folder of a command into inner shells. A patch that it cannot read is refused in the home folder and in the data folders, also as a dry run. The text names the way that works. `patch --version` and `patch --help` on their own pass.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.26/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.27/text/pages/update.md).
 
 ## What it does
 
@@ -45,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.26-linux-x64.gz` and `hard-eng-0.1.26-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.27-linux-x64.gz` and `hard-eng-0.1.27-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
