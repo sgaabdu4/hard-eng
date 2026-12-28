@@ -133,6 +133,7 @@ mod named_value;
 mod new_project;
 mod of_tree;
 mod old;
+mod old_appwrite;
 mod old_format;
 mod old_lines;
 mod old_lint;

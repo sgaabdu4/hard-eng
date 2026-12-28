@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A person or a pipeline asks `hard-eng drift` if the tables of a live Appwrite project are the ones of the config file, and a test site of a Worker that is set to the database of production is stopped before the push.",
-  "scope": "`hard-eng drift` compares databases, tables, columns, indexes and buckets of Appwrite 1.8 and later, and only reads. No check, `verify` or push starts it. `hard-eng stack` makes the same comparison with its local server after the push. The rule `settings-shared` also reads `wrangler` files: the Appwrite and Supabase projects, the D1 databases and the Hyperdrive ids of an environment for tests beside the ones of production. Tables of Supabase, functions and sites are not compared.",
+  "scope": "`hard-eng drift` compares databases, tables, columns, indexes and buckets of Appwrite 1.8 and later, and only reads. No check, `verify` or push starts it. `hard-eng stack` makes the same comparison with its local server after the push. The rule `settings-shared` also reads `wrangler` files: the Appwrite and Supabase projects, the D1 databases and the Hyperdrive ids of an environment for tests beside the ones of production. The rule `appwrite-cli-deletes` reads the version of the Appwrite CLI in packages, scripts and pipelines. Tables of Supabase, functions and sites are not compared.",
   "undo": "Revert the commits of this branch. No stored result has a new form.",
   "criteria": [
     { "id": "left-out-changes-are-named", "text": "A column, type, index, right or bucket that a push left as it was is named, and the command fails.",
@@ -15,6 +15,8 @@
     { "id": "local-tables-are-new", "text": "A local stack that holds the tables of an older start runs no tests on them and says how to make them anew.",
       "proof": { "kind": "test", "file": "tests/stack_drift/mod.rs", "test": "a_local_stack_with_the_tables_of_an_older_start_runs_no_tests" } },
     { "id": "test-site-has-its-own-data", "text": "A new test site with the database of production is stopped, and an old one, another live site and an unknown one are not.",
-      "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_test_site_of_a_worker_has_no_database_of_the_live_site" } }
+      "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_test_site_of_a_worker_has_no_database_of_the_live_site" } },
+    { "id": "no-cli-that-deletes", "text": "A change that brings a version of the Appwrite CLI whose forced push deletes databases is stopped, and an old one or a safe one is not.",
+      "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in" } }
   ]
 }
