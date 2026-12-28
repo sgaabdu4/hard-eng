@@ -1,10 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.23
+## New in 0.1.24
 
-- **Faster releases:** a release with thousands of changed files reads their old texts with one start of Git.
+- **Clean-up:** `tidy` keeps a worktree when a tool folder in it, such as `build`, holds an SQL file with rows that Git does not hold. Before, it could remove the only export of a database with the worktree. Folders of installed packages are asked at their top and in `.cache` only.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.23/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.24/text/pages/update.md).
 
 ## What it does
 
@@ -43,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.23-linux-x64.gz` and `hard-eng-0.1.23-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.24-linux-x64.gz` and `hard-eng-0.1.24-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
