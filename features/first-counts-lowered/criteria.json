@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "A branch can lower its first counts of old findings, so its release into a branch that held fewer is possible.",
+  "scope": "Lower first counts, down to 0. No first count rises, no entry goes alone, and no counted request is taken back.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "first-counts-lowered", "text": "A request may lower a first count down to 0, and then owes by the lower count.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_first_count_can_be_lowered_down_to_zero_and_its_entry_stays" } },
+    { "id": "never-below-the-findings", "text": "A request cannot lower a first count below what its files have, because the next request could not pass.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_request_that_owes_nothing_brings_no_first_count_below_its_findings" } },
+    { "id": "lowered-with-a-new-version", "text": "A release that also moves the version takes the lowered first counts.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_release_with_a_moved_version_takes_first_counts_that_were_lowered" } }
+  ]
+}
