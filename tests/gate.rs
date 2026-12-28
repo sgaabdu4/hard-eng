@@ -899,6 +899,52 @@ fn the_lint_part_refuses_a_rule_that_names_no_test_and_has_no_question() -> Test
 }
 
 #[test]
+fn the_lint_part_refuses_dead_or_repeated_code() -> Tested {
+    let world = World::new("gate-dead", &["one::works"])?;
+    let root = ruled(&world)?;
+    fs::create_dir_all(root.join("src"))?;
+    let old = "pub fn kept() {}\n";
+    fs::write(root.join("src/lib.rs"), old)?;
+    commit_all(&root, "base with code")?;
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    let said = |why: &str| -> Result<String, Box<dyn Error>> {
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(ran.code, Some(i32::from(!why.is_empty())), "{}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+        Ok(ran.err)
+    };
+    said("")?;
+    let lines = |of: usize| -> String { (0..of).map(|at| format!("    step({at});\n")).collect() };
+    let used = "fn main() {\n    both();\n}\n";
+    let twice = |of: usize| format!("{old}pub fn both() {{\n{}}}\n{used}", lines(of));
+    fs::write(root.join("src/lib.rs"), twice(8))?;
+    fs::write(root.join("src/other.rs"), lines(8))?;
+    let told = said("dead or repeated code is refused")?;
+    assert!(
+        told.contains("src/lib.rs:3") && told.contains("src/other.rs:1"),
+        "{told}"
+    );
+    fs::write(root.join("src/other.rs"), lines(7))?;
+    said("")?;
+    fs::write(
+        root.join("src/lib.rs"),
+        twice(8).replace("    both();\n", ""),
+    )?;
+    assert!(!said("src/lib.rs:2: nothing in src uses both")?.contains("kept"));
+    // The last use of an old one goes, and it must go too.
+    fs::write(root.join("src/lib.rs"), twice(2))?;
+    fs::remove_file(root.join("src/other.rs"))?;
+    commit_all(&root, "a use")?;
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    fs::write(
+        root.join("src/lib.rs"),
+        twice(2).replace("    both();\n", ""),
+    )?;
+    assert!(!said("src/lib.rs:2: nothing in src uses both")?.contains("kept"));
+    Ok(())
+}
+
+#[test]
 fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> Tested {
     let world = World::new("gate-gone", &["one::works"])?;
     let root = ruled(&world)?;

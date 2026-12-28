@@ -51,7 +51,7 @@ fn the_runner_keeps_its_rules_for_money_resume_and_verdict() -> Result<(), Box<d
 }
 
 #[test]
-fn a_version_that_got_worse_is_refused_until_a_commit_says_why() -> Result<(), Box<dyn Error>> {
+fn a_version_that_got_worse_is_refused() -> Result<(), Box<dyn Error>> {
     let (passed, said) = python(&["evals/tests/test_versions.py"])?;
     assert!(passed, "{said}");
     assert!(said.trim_end().ends_with("OK"), "{said}");
