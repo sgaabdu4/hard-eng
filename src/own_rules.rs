@@ -9,6 +9,7 @@ use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::local_backend;
+use crate::own_checks;
 use crate::pin_files;
 use crate::query_columns;
 use crate::reformatted::Reformatted;
@@ -45,6 +46,7 @@ const DEPLOYS: [&str; 4] = [
 pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
     let is_known = DEPLOYS.contains(&rule)
         || environments::RULES.contains(&rule)
+        || own_checks::RULES.contains(&rule)
         || query_columns::RULES.contains(&rule)
         || style::RULES.contains(&rule)
         || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
@@ -97,6 +99,9 @@ pub(crate) fn read_of(
         .filter(|rule| {
             if DEPLOYS.contains(&rule.as_str()) {
                 return has(&deploy_start::is_pipeline);
+            }
+            if own_checks::RULES.contains(&rule.as_str()) {
+                return has(&own_checks::is_read);
             }
             if query_columns::RULES.contains(&rule.as_str()) {
                 return has(&query_columns::is_read);
@@ -201,6 +206,7 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
         || query_columns::reads(changes)
+        || own_checks::reads(changes)
         || project.needs_documents()
 }
 
@@ -974,6 +980,13 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     });
     let mut deploys = before_deploys.weigh(&fresh)?;
     deploys.unread.retain(|path, _| !partial.contains_key(path));
+    let checks = own_checks::weigh(run.root, run.base, run.changes)?;
+    judged.old += checks.old;
+    for found in checks.new {
+        let words = crate::rule_words::of(found.rule).unwrap_or_default();
+        let said = format!("{}. {words}", found.said);
+        judged.report(&found.file, found.line, found.rule, said);
+    }
     judged.old += deploys.old;
     for found in &deploys.new {
         judged.block(&found.file, found.line, found.rule);

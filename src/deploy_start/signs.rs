@@ -155,7 +155,7 @@ pub(super) fn started_workflows(text: &str) -> Vec<String> {
 }
 
 /// The text with a word in the place of each expression of the host.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let mut parts = text.split("${{");
     let mut all = parts.next().unwrap_or_default().to_owned();
     for part in parts {
@@ -163,6 +163,21 @@ fn plain(text: &str) -> String {
         all.push_str(part.split_once("}}").map_or("", |(_, rest)| rest));
     }
     all
+}
+
+/// If the text starts a program that brings something to a host. A script or a target with such a name says less.
+pub(super) fn is_host_program(text: &str) -> bool {
+    let is_named = |words: &[String]| {
+        words.iter().enumerate().any(|(at, word)| {
+            let name = word.rsplit('/').next().unwrap_or(word);
+            let pair = PAIRS.iter().find(|(own, _)| *own == name);
+            let rest = words.get(at + 1..).unwrap_or_default();
+            pair.is_some_and(|(_, all)| rest.iter().any(|word| all.contains(&&**word)))
+        })
+    };
+    guard::programs(&plain(text))
+        .iter()
+        .any(|words| is_named(words) && is_command(words))
 }
 
 fn is_command(words: &[String]) -> bool {

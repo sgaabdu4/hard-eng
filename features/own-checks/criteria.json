@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "outcome": "A project cannot get a check beside Hard Eng unseen. A new job or hook that nobody listed with its reason, time and use turns the change red.",
+  "scope": "The jobs in GitHub's workflows that a request waits for, also through a called workflow or a run by hand that a script asks for, a push to a branch of work starts, Git hooks that can stop a commit or a push, and commands of agent hooks that can stop the agent. A hook that starts the program and something else is one. Steps that run a program which `check` or `verify` runs are refused in each job. What the base holds already is counted and stops nothing, and `whole` names it. A job that deploys, by a program of a host or by name and by what it does, needs no entry, and a formatter that only writes is no check. Only a person merges a change of the list. Not judged: a new command in an old job or hook, unless it repeats the program, a second call of an old workflow, the events of comments and reviews, `prepare` of hard-eng.json, hooks in package.json, the pipeline of GitLab, and which checks the settings of GitHub require.",
+  "undo": "Revert the commits of this branch. A project that has `own_checks` in hard-eng.json takes it out first, because the version before refuses a field that it does not know.",
+  "criteria": [
+    {
+      "id": "new-check",
+      "text": "A new job that a request waits for is refused, passes once it is listed, and one that the base holds stops nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_new_check_that_nobody_listed_is_refused_and_an_old_one_stops_nothing"
+      }
+    },
+    {
+      "id": "no-false-stop",
+      "text": "A deploy, a run by the clock and a job after the merge need no entry.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_deploy_and_a_run_that_no_request_waits_for_need_no_entry"
+      }
+    },
+    {
+      "id": "repeats",
+      "text": "A step that does what the program does is refused in an old job too, also through a script.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_step_that_does_what_the_program_does_is_refused_in_an_old_job_too"
+      }
+    },
+    {
+      "id": "true-list",
+      "text": "An entry without its check is refused, and so is a job that may take far longer than its entry says.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "an_entry_goes_with_its_check_and_tells_the_true_time"
+      }
+    },
+    {
+      "id": "reason",
+      "text": "An entry without a reason, a use or a time is no entry.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "an_entry_without_a_true_reason_is_no_entry"
+      }
+    },
+    {
+      "id": "hooks",
+      "text": "A hook that the program did not write is a check too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_hook_that_the_program_did_not_write_is_a_check_too"
+      }
+    },
+    {
+      "id": "rounds",
+      "text": "Rounds that a person starts and a request must show count as checks of the request.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "runs_by_hand_that_a_request_must_show_are_checks_of_the_request"
+      }
+    },
+    {
+      "id": "person",
+      "text": "A change of the list waits for a person.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_new_entry_for_an_own_check_is_left_to_a_person"
+      }
+    },
+    {
+      "id": "moved",
+      "text": "A check that only moved or got another name is no new one, and one old place excuses one new place.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_check_that_moved_or_got_another_name_is_no_new_one"
+      }
+    },
+    {
+      "id": "filters-and-calls",
+      "text": "A job behind a filter counts, a called workflow needs no limit of its own, and a run after the merge is no check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_job_behind_a_filter_counts_and_a_called_one_needs_no_limit"
+      }
+    },
+    {
+      "id": "previews",
+      "text": "A preview or a deploy by hand needs no entry, whatever its name is.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_deploy_with_any_name_needs_no_entry_and_one_that_a_job_starts_by_hand_neither"
+      }
+    },
+    {
+      "id": "pushes",
+      "text": "A run that a push to a branch of work starts is a check of the request.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_run_that_a_push_of_open_work_starts_is_a_check_of_the_request"
+      }
+    },
+    {
+      "id": "writers",
+      "text": "A step that writes files or shows a version repeats no check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_step_that_writes_files_or_shows_a_version_repeats_no_check"
+      }
+    },
+    {
+      "id": "hook-lines",
+      "text": "A hook that starts the program and another command is a check, and one that starts only the program is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_hook_is_judged_by_each_command_that_it_runs"
+      }
+    }
+  ]
+}
