@@ -1536,6 +1536,45 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     Ok(())
 }
 
+/// Bun links one file of its cache into each project and sets its rights at each install.
+#[test]
+fn an_install_elsewhere_that_sets_the_rights_of_a_shared_file_stops_no_run()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-shared-install")?;
+    let shared = repo.root.with_file_name("shared-run");
+    fs::write(&shared, "one")?;
+    let set = |mode| fs::set_permissions(&shared, fs::Permissions::from_mode(mode));
+    let folder = repo.root.join("node_modules/shared-tool");
+    fs::create_dir_all(&folder)?;
+    fs::hard_link(&shared, folder.join("run"))?;
+    let test = |act: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ chmodSync, linkSync, writeFileSync }} from \"node:fs\";\n\ntest(\"installs elsewhere\", () => {{\n  const shared = \"{}\";\n  linkSync(shared, `${{shared}}-${{Date.now()}}`);\n  {act}\n  expect([chmodSync, writeFileSync]).toHaveLength(2);\n}});\n",
+            hard_eng::git::shown(&shared)
+        )
+    };
+    for (act, code) in [
+        ("chmodSync(shared, 0o775);", 0),
+        ("chmodSync(shared, 0o700);", 0),
+        ("chmodSync(shared, 0o644);", 1),
+        ("writeFileSync(shared, \"two\");", 1),
+    ] {
+        set(0o755)?;
+        fs::write(&shared, "one")?;
+        put(
+            &repo.root,
+            "packages/shared/src/installs.test.ts",
+            &test(act),
+        )?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{act}: {said}");
+        let line = "node_modules/shared-tool/run changed during the run, and verify reads it";
+        assert_eq!(said.contains(line), code == 1, "{act}: {said}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_test_file_with_a_module_ending_runs_and_needs_no_covered_line() -> Result<(), Box<dyn Error>> {
     for ending in ["test.mjs", "test.cjs", "test.mts", "test.cts", "Test.TS"] {

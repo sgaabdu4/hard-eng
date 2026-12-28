@@ -42,6 +42,17 @@ struct Stat {
     mode: u32,
 }
 
+/// Installs share one file through hard links, and each sets its rights by the umask of its own run. So of an
+/// installed file only the right to run it counts, as Git counts it.
+fn mode_of(path: &Path, mode: u32) -> u32 {
+    const SHARED: u32 = 0o777;
+    if !path.iter().any(|part| part == "node_modules") {
+        return mode & MODE_BITS;
+    }
+    let plain = if mode & 0o100 == 0 { 0o644 } else { 0o755 };
+    mode & MODE_BITS & !SHARED | plain
+}
+
 /// A file that went away after its folder was listed is a change like new bytes.
 fn lost(error: &std::io::Error, why: String) -> Unnamed {
     match error.kind() {
@@ -71,7 +82,7 @@ impl Stat {
             ctime: (m.ctime(), m.ctime_nsec()),
             inode: m.ino(),
             device: m.dev(),
-            mode: m.mode() & MODE_BITS,
+            mode: mode_of(path, m.mode()),
         })
     }
 
