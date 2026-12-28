@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "Tidy removes no worktree whose tool folder holds the only export of a database as SQL.",
+  "scope": "An SQL file counts as an export when it has rows with their tables, or rows that a dump program wrote, or when it is packed, longer than one megabyte or not to be read. A copy of a tracked file counts for nothing. Folders of installed packages are asked at their top and in `.cache` only. Not judged: exports with another ending than `.sql` or a packed `.sql`.",
+  "undo": "Revert the commits. No stored data changes.",
+  "criteria": [
+    {
+      "id": "export",
+      "text": "The only export keeps its worktree: whole, with rows alone, packed, in two bytes a letter, or in `node_modules/.cache`.",
+      "proof": { "kind": "test", "file": "tests/tidy/safe.rs", "test": "the_only_export_of_a_database_in_a_tool_folder_keeps_the_worktree" }
+    },
+    {
+      "id": "copy",
+      "text": "A copy of a tracked SQL file in a build keeps nothing.",
+      "proof": { "kind": "test", "file": "tests/tidy/safe.rs", "test": "a_copy_of_a_tracked_sql_file_in_a_tool_folder_keeps_nothing" }
+    }
+  ]
+}
