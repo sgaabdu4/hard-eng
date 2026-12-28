@@ -1,13 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.21
+## New in 0.1.22
 
-- **Fewer stopped runs:** an install in another project no longer stops a run (#2002).
-- **Fewer false stops:** the text of a Dart string over several lines is no switch-off (#1997). A `uv.lock` is judged by the Python versions that its range takes (#1998).
-- **Design:** a change of `DESIGN.md` alone starts the design check (#2001).
-- **Shorter output:** a finding keeps its repair on its line, and a session that goes on hears its start text once.
+- **Told earlier:** `check` names a missing plan before the commit, and `verify` fails for a landed plan whose test is gone (#2000).
+- **Command guard:** a patch is judged by the folders that it can reach, not only by the folder where it starts.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.21/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.22/text/pages/update.md).
 
 ## What it does
 
@@ -46,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.21-linux-x64.gz` and `hard-eng-0.1.21-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.22-linux-x64.gz` and `hard-eng-0.1.22-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
