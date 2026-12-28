@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A request that removes a Bun test can pass in a project that has Deno tests too.",
+  "scope": "The planted faults of test-rules and of hard-eng faults.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "programs", "text": "No test that Deno runs is started with Bun, and a finding says that those tests were not asked.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_test_that_deno_runs_is_never_started_with_bun" } }
+  ]
+}
