@@ -218,6 +218,16 @@ impl Bench<'_> {
         self.tests.get_or_init(|| self.all_tests())
     }
 
+    /// Whether the project has a test that Deno runs, which no run here starts.
+    pub(crate) fn leaves_out_deno(&self) -> bool {
+        let of_deno = |file: &String| {
+            is_test_file(file)
+                && !work::has_modules_folder(file)
+                && crate::languages::is_of_deno(&self.root, file)
+        };
+        self.loaded.listed.iter().any(of_deno)
+    }
+
     fn all_tests(&self) -> BTreeSet<String> {
         let played = self
             .loaded
@@ -231,6 +241,7 @@ impl Bench<'_> {
                     && graph::owner(self.loaded.head_packages.iter(), file)
                         .is_some_and(|package| !work::has_dot_folder(package, file))
                     && !played.contains(*file)
+                    && !crate::languages::is_of_deno(&self.root, file)
                     && git::is_project_file(&self.root, file)
             })
             .cloned()
@@ -507,8 +518,8 @@ pub(crate) fn report(options: &verify::Options) -> Result<work::Summary, CheckEr
     let loaded = work::load(&options.root, &options.base)?;
     let (all, unread) = changed_faults(&loaded)?;
     let (chosen, left) = planted::capped(all);
-    let verdicts = if chosen.is_empty() {
-        Vec::new()
+    let (verdicts, no_deno) = if chosen.is_empty() {
+        (Vec::new(), false)
     } else {
         let units = chosen.iter().map(|(file, _)| file.as_str()).collect();
         with_copy(&loaded, &options.tools.bun, &units, |bench| {
@@ -521,18 +532,19 @@ pub(crate) fn report(options: &verify::Options) -> Result<work::Summary, CheckEr
                     )));
                 }
             }
-            judged(bench, &chosen)
+            Ok((judged(bench, &chosen)?, bench.leaves_out_deno()))
         })?
     };
     Ok(work::Summary {
         passed: true,
-        lines: told(&chosen, &verdicts, left, unread),
+        lines: told(&chosen, &verdicts, no_deno, left, unread),
     })
 }
 
 fn told(
     chosen: &[(String, Fault)],
     verdicts: &[Verdict],
+    no_deno: bool,
     left: usize,
     unread: Vec<String>,
 ) -> Vec<String> {
@@ -555,6 +567,9 @@ fn told(
             Verdict::Survived => lines.push(format!("survived: {place}")),
             Verdict::NotJudged(why) => lines.push(format!("not judged: {place}: {why}")),
         }
+    }
+    if no_deno && verdicts.contains(&Verdict::Survived) {
+        lines.push("The tests that Deno runs were not asked.".to_owned());
     }
     lines.extend(unread.into_iter().map(|why| format!("not judged: {why}")));
     if left > 0 {

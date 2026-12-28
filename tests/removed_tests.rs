@@ -1605,3 +1605,42 @@ fn a_test_file_that_takes_using_as_a_name_is_read() -> Fine {
     );
     Ok(())
 }
+
+/// #2040: Bun cannot load a test of Deno, and such a test failed the run without a fault.
+#[test]
+fn a_test_that_deno_runs_is_never_started_with_bun() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let deno = |cases: &str| {
+        format!(
+            "import {{ assertEquals }} from \"jsr:@std/assert\";\nimport {{ price }} from \"../src/price.ts\";\n{cases}"
+        )
+    };
+    let ten = "Deno.test(\"ten\", () => assertEquals(price(10), 2));\n";
+    let more = "Deno.test(\"more\", () => assertEquals(price(11), 1));\n";
+    let start = |name: &str| {
+        let own = deno(&[ten, more].concat());
+        Project::new(
+            name,
+            &[
+                ("src/price.ts", PRICE),
+                ("src/price.test.ts", &file(&[BULK, EDGE, LOOSE])),
+                ("functions/deno.json", "{}\n"),
+                ("functions/price_test.ts", &own),
+            ],
+        )
+    };
+    let project = start("removed-beside-deno")?;
+    project.write("src/price.test.ts", &file(&[BULK, EDGE]))?;
+    assert_eq!(judged(&project)?, []);
+    project.write("src/price.test.ts", &file(&[BULK, LOOSE]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`. The tests that Deno runs were not asked";
+    let found = judged(&project)?;
+    assert_eq!(found, [finding("src/price.test.ts", 4, message)]);
+
+    let project = start("removed-of-deno")?;
+    project.write("functions/price_test.ts", &deno(more))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
