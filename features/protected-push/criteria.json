@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A workflow that pushes to a protected branch is named when it comes into the project, not by the refusal of the host at the last step of a release.",
+  "scope": "The rule `push-to-protected-branch` reads the jobs of GitHub's workflows with the scripts and own actions that they start. The base branch, `main` and `master` count as protected, because Hard Eng asks for that rule in each project. What was there before is counted and stops nothing. Open: GitLab, Codemagic, a branch name that only a run knows, a write through the API of the host, a job that also checks out another repository, and release tools that push by themselves.",
+  "undo": "Revert the commit. No stored data changes.",
+  "criteria": [
+    {
+      "id": "named-early",
+      "text": "`check` refuses a new push to the protected branch with the job, the command and the branch, and one from before the change stops nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/protected_push.rs",
+        "test": "a_workflow_that_pushes_to_the_protected_branch_is_named_when_it_comes_in"
+      }
+    },
+    {
+      "id": "ways",
+      "text": "A push without a name, by a variable, from a script or by an action is found. A tag, another branch, another repository, a trial run and a sentence about the command are free.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/protected_push.rs",
+        "test": "each_way_to_write_the_branch_is_found_and_a_tag_or_another_branch_is_free"
+      }
+    }
+  ]
+}

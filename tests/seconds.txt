@@ -93,6 +93,7 @@
 4 setup
 4 tidy
 4 way_too_long
+4 protected_push
 3 fallow
 3 format_left
 3 outside_calls

@@ -776,6 +776,11 @@ impl Filters {
     }
 }
 
+/// If a push to this branch passes the filter of the event.
+pub(super) fn admits(filter: Option<&Yaml>, branch: &str) -> bool {
+    Filters::of(filter).admits(branch) == Can::YES
+}
+
 /// Each text below a field.
 pub(super) fn texts<'a>(value: &'a Yaml, found: &mut Vec<&'a str>) {
     match value {

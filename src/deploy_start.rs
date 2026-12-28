@@ -1,5 +1,6 @@
 //! Which kinds of run can start a production deploy, read from the CI files of the two hosts.
 
+pub(crate) mod branch_push;
 mod codemagic;
 mod expr;
 pub(crate) mod github;
@@ -21,6 +22,7 @@ pub const BY_BRANCH: &str = "production-deploy-by-branch";
 pub const MIXED: &str = "deploy-runs-mix";
 pub const REPEATED: &str = "deploy-repeats";
 pub const TOO_LONG: &str = "way-too-long";
+pub const PUSHES: &str = "push-to-protected-branch";
 pub(crate) const GITLAB_FILE: &str = ".gitlab-ci.yml";
 pub(crate) const STORE_FILE: &str = "codemagic.yaml";
 const WORKFLOWS: &str = ".github/workflows/";
@@ -459,7 +461,7 @@ fn narrow(found: &mut BTreeSet<Found>) {
 impl Found {
     /// If `by` holds the whole sentence.
     pub(crate) fn is_told(&self) -> bool {
-        [MIXED, REPEATED, TOO_LONG].contains(&self.rule)
+        [MIXED, REPEATED, TOO_LONG, PUSHES].contains(&self.rule)
     }
 
     fn is_push(&self) -> bool {

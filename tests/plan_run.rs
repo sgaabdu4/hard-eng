@@ -2043,6 +2043,7 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
         "deploy-runs-mix",
         "deploy-repeats",
         "way-too-long",
+        "push-to-protected-branch",
         "shellcheckrc-guard",
     ] {
         project.commit(&[(CRITERIA, &with(rule))])?;

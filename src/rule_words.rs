@@ -66,6 +66,10 @@ const RULES: &[(&str, &str)] = &[
         "a change waits too long before it is live. Run only what the change can affect, run jobs side by side, and give each one a `timeout-minutes`. A longer way is the choice of a person, with `way_minutes` in hard-eng.json",
     ),
     (
+        "push-to-protected-branch",
+        "the host refuses this push, at the end of the run. Bring the change in through a pull request, and let the workflow push only a tag",
+    ),
+    (
         "deploy-repeats",
         "the push of this commit already deployed there. Leave the job out for a request that comes from the work branch, for example with `github.head_ref != 'develop'`",
     ),
