@@ -375,7 +375,15 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         all
     });
     let hashes: BTreeSet<&str> = old.entries.values().filter_map(Entry::hash).collect();
-    let scripts = old.entries.values().filter(|entry| entry.has_script());
+    // An older Bun wrote no sign of an install script, and no later one adds it to an entry that stays. The project
+    // names the packages whose script may run.
+    let trusted = old
+        .file
+        .get("trustedDependencies")
+        .and_then(Value::as_array);
+    let is_trusted = |name: &str| trusted.is_some_and(|all| all.iter().any(|one| one == name));
+    let had_script = |entry: &&Entry<'_>| entry.has_script() || is_trusted(entry.name);
+    let scripts = old.entries.values().filter(had_script);
     let scripts: BTreeSet<&str> = scripts.map(|entry| entry.name).collect();
     let mut brought = BTreeMap::new();
     let changed = |one: &Lock<'_>, key: &str, value: &Value| {
@@ -401,8 +409,13 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
                 "gives {name}@{version} the hash of another package"
             ));
         } else if entry.has_script() && !scripts.contains(name) {
+            let before = if old.entries.values().any(|entry| entry.name == name) {
+                "this lock names none for the version before, and trustedDependencies does not name it"
+            } else {
+                "no version of it had one"
+            };
             return Err(format!(
-                "brings {name}@{version} with an install script, and no version of it had one"
+                "brings {name}@{version} with an install script, and {before}"
             ));
         }
     }
@@ -419,6 +432,49 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Whether a package or a workspace that asked for `name` before gets an older version of it now, though its range or
+/// an override takes the one that it had. A package that is new at its place is compared with each place of its name.
+fn gets_lower<'a>(
+    name: &str,
+    (was, before): (&Lock<'a>, &Links<'a>),
+    (is, after): (&Lock<'a>, &Links<'a>),
+) -> bool {
+    let version_of = |link: &Link<'a>| {
+        let (_, source) = link.id.filter(|(found, _)| *found == name)?;
+        Version::read(source)
+    };
+    let owner_of = |lock: &Lock<'a>, place: &str| {
+        let entry = lock.entries.get(place);
+        entry.map_or(place.to_owned(), |entry| entry.name.to_owned())
+    };
+    after.iter().any(|(key, link)| {
+        let Some(now) = version_of(link) else {
+            return false;
+        };
+        let id = |lock: &Lock<'a>| {
+            let entry = lock.entries.get(key.0.as_str())?;
+            Some((entry.name, entry.source))
+        };
+        let same_place = before.get(key).filter(|_| id(was) == id(is));
+        let held: Vec<Version> = match same_place.and_then(version_of) {
+            Some(version) => vec![version],
+            None => {
+                let owner = owner_of(is, &key.0);
+                let of_owner = before.iter().filter(|((place, _, need), _)| {
+                    *need == key.2 && owner_of(was, place) == owner
+                });
+                of_owner.filter_map(|(_, link)| version_of(link)).collect()
+            }
+        };
+        let takes = |version: &Version| {
+            let rules = link.wants.maybe.iter().map(|rule| rule.value);
+            let mut ranges = rules.chain([link.wants.range]);
+            ranges.any(|range| fits(range, version) != Some(false))
+        };
+        !held.contains(&now) && held.iter().any(|version| *version > now && takes(version))
+    })
 }
 
 /// The packages that moved. An empty version stands for none.
@@ -493,7 +549,8 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
             .map(|entry| (entry.name.to_owned(), entry.source.to_owned()))
             .collect()
     };
-    sets::moves(&standard(&was), &standard(&is))
+    let is_lower = |name: &str| gets_lower(name, (&was, &before), (&is, &after));
+    sets::moves(&standard(&was), &standard(&is), is_lower)
 }
 
 /// Where the lock does not say what a package file says.

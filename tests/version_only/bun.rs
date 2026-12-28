@@ -708,3 +708,96 @@ fn a_change_of_pnpm_overrides_is_no_move_of_versions() {
     ];
     judge_rows(&project, &[LOCKED], rows);
 }
+
+/// Two packages ask for epsilon, and the one that had the higher version moves.
+#[test]
+fn a_higher_version_that_nobody_asks_for_any_more_may_go() {
+    let forced = r#""beta": { "epsilon": "3.0.0" }"#;
+    let other = r#""beta": { "theta": "3.0.0" }"#;
+    let asks = |lock: &str| {
+        let gamma = r#""dependencies": { "forge": "a/b" }"#;
+        let nested = r#""gamma/epsilon": ["epsilon@2.0.0", "", {}, "sha512-epsilon200"],"#;
+        lock.replace(forced, other)
+            .replace(
+                gamma,
+                r#""dependencies": { "epsilon": "^2.0.0", "forge": "a/b" }"#,
+            )
+            .replace(r#""kappa": ["#, &format!(r#"{nested} "kappa": ["#))
+    };
+    let (root, lock) = (ROOT.replace(forced, other), asks(LOCK));
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let now_one = [
+        (
+            LOCKED,
+            r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
+            r#""epsilon": ["epsilon@2.0.0", "", {}, "sha512-epsilon200"]"#,
+        ),
+        (
+            LOCKED,
+            r#""gamma/epsilon": ["epsilon@2.0.0", "", {}, "sha512-epsilon200"],"#,
+            "",
+        ),
+    ];
+    let with = |beta: &[(&'static str, &'static str, &'static str)]| [beta, &now_one].concat();
+    let moved = [
+        "bun.lock: beta 2.0.0 -> 2.1.0",
+        "bun.lock: epsilon 3.0.0 is gone",
+    ];
+    let rows = vec![
+        yes("asked for no more", &with(&beta!("{}")), &moved),
+        yes(
+            "asked for in an older range",
+            &with(&beta!(r#"{ "dependencies": { "epsilon": "^2.0.0" } }"#)),
+            &moved,
+        ),
+        no(
+            "a range that takes both",
+            &with(&beta!(r#"{ "dependencies": { "epsilon": ">=2.0.0" } }"#)),
+            "bun.lock moves epsilon to a lower version",
+        ),
+        no(
+            "a package that stays",
+            &now_one,
+            "bun.lock moves epsilon to a lower version",
+        ),
+    ];
+    judge_rows(&project, &[LOCKED], rows);
+}
+
+/// Two versions of alpha ask for delta. In the first project one of them has the lower version already, and in the
+/// second one an override for some versions gives both the higher one.
+#[test]
+fn a_lower_version_is_told_for_each_place_and_against_an_override_for_some_versions() {
+    let own = r#""delta": ["delta@1.4.0", "", {}, "sha512-delta140"],"#;
+    let lower = r#""delta": ["delta@1.2.0", "", {}, "sha512-delta120"],"#;
+    let nested = r#""app/alpha/delta": ["delta@1.2.0", "", {}, "sha512-delta120"],"#;
+    let end = r#""app/alpha": ["#;
+    let why = "bun.lock moves delta to a lower version";
+
+    let without = |text: &str| {
+        text.replace(r#""delta": "1.4.0", "#, "")
+            .replace(r#", "delta": "1.4.0""#, "")
+    };
+    let (root, lock) = (without(ROOT), without(LOCK));
+    let lock = lock.replace(end, &format!("{nested} {end}"));
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let gone = [(LOCKED, own, lower), (LOCKED, nested, "")];
+    judge_rows(
+        &project,
+        &[LOCKED],
+        vec![no("one of two places", &gone, why)],
+    );
+
+    let some = r#""delta@<1.3.0": "1.4.0""#;
+    let root = ROOT.replace(r#""delta": "1.4.0""#, some);
+    let lock = LOCK
+        .replace(r#""delta": "1.4.0""#, r#""delta@<1.3.0": { ".": "1.4.0" }"#)
+        .replace(r#""delta": "^1.0.0""#, r#""delta": "1.2.0""#);
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let row = no(
+        "an override that counts no more",
+        &[(LOCKED, own, lower)],
+        why,
+    );
+    judge_rows(&project, &[LOCKED], vec![row]);
+}
