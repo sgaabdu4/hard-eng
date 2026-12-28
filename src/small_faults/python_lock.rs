@@ -64,7 +64,7 @@ pub(crate) fn judge(
                 line: 1,
                 rule: RULE,
                 message: format!(
-                    "it does not hold what {manifest} asks for: {}. Another machine then installs other packages than you tested. Run `uv lock` in that folder and commit the file",
+                    "it does not hold what {manifest} asks for: {}. Another machine then installs other packages than you tested. Run `uv lock` in that folder and commit the file. If it leaves requires-python as it is, `uv lock --upgrade` writes it, with newer packages",
                     names.join(", ")
                 ),
             });
@@ -90,7 +90,10 @@ fn differ(manifest: &str, lock: &str) -> BTreeSet<String> {
         // uv joins the ranges of a workspace.
         let is_python_other = of_uv(&manifest, "workspace").is_none()
             && match python.map(|one| versions(one?.as_str()?)) {
-                [Some(of_manifest), Some(of_lock)] => of_manifest != of_lock,
+                [Some(of_manifest), Some(of_lock)] => {
+                    ends(&of_manifest) != ends(&of_lock)
+                        || both_take(&of_manifest, &of_lock) != of_manifest
+                }
                 _ => false,
             };
         Some((both, sources(&manifest), is_python_other))
@@ -280,12 +283,22 @@ fn versions(text: &str) -> Option<Versions> {
         let start = part.find(|sign| !"<>=!~".contains(sign))?;
         let (sign, version) = part.split_at_checked(start)?;
         let part = of_part(sign, version.trim())?;
-        taken = taken
-            .iter()
-            .flat_map(|one| part.iter().filter_map(move |other| shared(one, other)))
-            .collect();
+        taken = both_take(&taken, &part);
     }
     Some(taken)
+}
+
+fn both_take(one: &Versions, other: &Versions) -> Versions {
+    one.iter()
+        .flat_map(|one| other.iter().filter_map(move |other| shared(one, other)))
+        .collect()
+}
+
+/// The start and the end of a range. A gap between them that the lock lacks stops no install, and `uv lock` never adds it
+/// to a lock that is there (uv 0.11.32 and 0.14.0).
+fn ends(all: &Versions) -> (Option<&Cut>, Option<&Cut>) {
+    let start = all.first().map(|(start, _)| start);
+    (start, all.last().and_then(|(_, end)| end.as_ref()))
 }
 
 fn of_part(sign: &str, version: &str) -> Option<Versions> {
@@ -435,6 +448,33 @@ mod tests {
                 groups.to_owned(),
                 "==3.11.*, !=3.11.3",
                 "",
+            ),
+            // `uv lock` changes none of the first four locks. The last two of them keep out a Python that the manifest takes.
+            (">=3.9,!=3.10.*,!=3.11.*", groups.to_owned(), ">=3.9", ""),
+            (">=3.9,!=3.10.*", groups.to_owned(), ">=3.9", ""),
+            (
+                ">=3.9",
+                groups.to_owned(),
+                ">=3.9, !=3.10.*",
+                "requires-python",
+            ),
+            (
+                ">=3.9,!=3.11.*",
+                groups.to_owned(),
+                ">=3.9, !=3.10.*",
+                "requires-python",
+            ),
+            (
+                ">=3.9,!=3.10.*,<3.14",
+                groups.to_owned(),
+                ">=3.9, !=3.10.*",
+                "requires-python",
+            ),
+            (
+                ">=3.9,!=3.10.*",
+                groups.to_owned(),
+                ">=3.10",
+                "requires-python",
             ),
             (">=3.11.0b1", groups.to_owned(), ">=3.11.0", ""),
             (
