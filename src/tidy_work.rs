@@ -4,6 +4,7 @@ use crate::plain::one_line;
 use crate::tidy_git::{self, Entry, Kind};
 use crate::tidy_ignored::{NAMED, Places};
 use nix::unistd::{AccessFlags, access};
+use std::cell::OnceCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -199,6 +200,7 @@ pub(crate) fn contents(places: &Places<'_>, prefix: &Path) -> Result<(), Why> {
             tree: &folder,
             main: main.as_deref(),
             linked: places.linked,
+            steps: OnceCell::new(),
         };
         contents(&inner, &name)?;
     }

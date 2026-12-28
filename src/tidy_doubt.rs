@@ -1,5 +1,6 @@
 //! What in a folder of a tool can be a person's own file.
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -29,6 +30,15 @@ const MORE_DATA: [&str; 3] = ["realm", "safetensors", "symbols"];
 const NAMES: [&[u8]; 5] = [b".envrc", b"id_dsa", b"id_ecdsa", b"id_ed25519", b"id_rsa"];
 /// What a database writes beside itself holds data too.
 const BESIDE: [&str; 3] = ["db-journal", "db-shm", "db-wal"];
+const PACKED_SQL: [&[u8]; 5] = [
+    b".sql.bz2",
+    b".sql.gz",
+    b".sql.xz",
+    b".sql.zip",
+    b".sql.zst",
+];
+/// A longer SQL file, or one that cannot be read, counts as an export.
+const READ: u64 = 1 << 20;
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
 /// The files of one build are written close together.
 const ONE_BUILD: Duration = Duration::from_secs(10);
@@ -110,12 +120,68 @@ pub(crate) fn is_personal(path: &Path) -> bool {
         .chain(&BESIDE)
         .any(|one| end == one.as_bytes())
         || end.starts_with(b"sqlite")
-        || name.ends_with(b".sql.gz")
+        || is_packed_sql(&name)
         || NAMES.contains(&name.as_slice());
     let is_recording = [b"mp4".as_slice(), b"mov"].contains(&end.as_slice())
         && !parts(path).any(|one| one == b"test-results" || one == b"playwright-report");
     let is_symbols = parts(path).any(|one| one.ends_with(b".dsym"));
     is_env(&name) || is_data || is_recording || is_upload(path) || is_symbols
+}
+
+fn is_packed_sql(name: &[u8]) -> bool {
+    PACKED_SQL.iter().any(|one| name.ends_with(one))
+}
+
+pub(crate) fn is_sql(path: &Path) -> bool {
+    let name = path.file_name().map(lower).unwrap_or_default();
+    name.ends_with(b".sql") || is_packed_sql(&name)
+}
+
+/// Whether the file is an export of a database as SQL: rows with their tables, or rows that a dump
+/// program wrote. A build copies the steps of a schema beside its output, and those can be made again.
+pub(crate) fn is_export(file: &Path) -> bool {
+    if !is_sql(file) {
+        return false;
+    }
+    if file.extension().map(lower).unwrap_or_default() != b"sql" {
+        return true;
+    }
+    let mut text = Vec::new();
+    let read = fs::File::open(file).and_then(|open| open.take(READ).read_to_end(&mut text));
+    if !read.is_ok_and(|size| (size as u64) < READ) {
+        return true;
+    }
+    // Text of two bytes a letter is not read, so it stays.
+    if text.contains(&0) {
+        return true;
+    }
+    let text = String::from_utf8_lossy(&text).to_lowercase();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let has = |wanted: [&str; 2]| words.windows(2).any(|two| two == wanted);
+    let is_dump = ["postgresql database dump", "mysql dump", "mariadb dump"]
+        .iter()
+        .any(|head| text.contains(head));
+    let is_copy = has(["from", "stdin"]) || has(["from", "stdin;"]);
+    is_copy && words.contains(&"copy")
+        || (is_dump || text.contains("create table")) && has_rows(&words)
+}
+
+/// `INSERT INTO`, `INSERT IGNORE INTO`, `REPLACE INTO` and `INSERT [table]`, and no trigger or policy
+/// that only names an insert.
+fn has_rows(words: &[&str]) -> bool {
+    words.iter().enumerate().any(|(at, word)| {
+        let next = words.get(at + 1..).unwrap_or_default();
+        let is_into = |most: usize| next.iter().take(most).any(|word| *word == "into");
+        match *word {
+            "insert" => {
+                is_into(4)
+                    || next.first().is_some_and(|table| table.starts_with('['))
+                    || next.get(1).is_some_and(|word| word.starts_with("values"))
+            }
+            "replace" => is_into(3),
+            _ => false,
+        }
+    })
 }
 
 /// What a build of Next.js writes for one route.
