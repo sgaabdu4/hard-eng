@@ -736,7 +736,7 @@ fn released(workflow: &str, base: &str) -> Option<String> {
 }
 
 /// Whether the workflow says another thing than its first line was written for.
-pub(super) fn is_changed(text: &str) -> bool {
+pub(crate) fn is_changed(text: &str) -> bool {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     first.trim_end() != stamp(rest)
 }

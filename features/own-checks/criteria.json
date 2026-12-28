@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "outcome": "A check that a change brings beside Hard Eng is seen: one note names each new job, and the change does not fail.",
+  "scope": "The jobs in GitHub's workflows that a request waits for, also through a called workflow, a run by hand that a script asks for, or a push to a branch of work. A new one is named with its time limit and each step that runs a program which `check` or `verify` runs; an old one is named only when a change adds such a step. A deploy, a job that only moved or got another name, and the workflow that the program wrote are not named. Nothing fails: a person merges each change of a workflow. Not judged: Git hooks, agent hooks, other hosts, local actions, and which checks the settings of GitHub require.",
+  "undo": "Revert the commits of this branch.",
+  "criteria": [
+    {
+      "id": "note",
+      "text": "New jobs that a request waits for are named in one note with their time, a long list is cut, and an old job that is edited is not named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_new_job_is_told_in_one_note_and_an_old_one_says_nothing"
+      }
+    },
+    {
+      "id": "no-false-note",
+      "text": "A deploy, a run by the clock and a job after the merge are not named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_deploy_and_a_run_that_no_request_waits_for_are_not_told"
+      }
+    },
+    {
+      "id": "previews",
+      "text": "A preview or a deploy by hand is not named, whatever its name is.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_deploy_with_any_name_is_not_told_and_one_that_a_job_starts_by_hand_neither"
+      }
+    },
+    {
+      "id": "pushes",
+      "text": "A run that a push to a branch of work or the merge queue starts is a check of the request.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_run_that_a_push_of_open_work_starts_is_a_check_of_the_request"
+      }
+    },
+    {
+      "id": "writers",
+      "text": "A step that writes files or shows a version repeats no check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_step_that_writes_files_or_shows_a_version_repeats_no_check"
+      }
+    },
+    {
+      "id": "repeats",
+      "text": "A step added to an old job that does what the program does is named, also through a script, and only once.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_step_that_does_what_the_program_does_is_told_in_an_old_job_once"
+      }
+    },
+    {
+      "id": "moved",
+      "text": "A job that only moved or got another name is no new one, and one old place excuses one new place.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_check_that_moved_or_got_another_name_is_no_new_one"
+      }
+    },
+    {
+      "id": "filters",
+      "text": "A job behind a filter counts, and a run after the merge is no check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_job_behind_a_filter_counts_and_a_run_after_the_merge_does_not"
+      }
+    },
+    {
+      "id": "rounds",
+      "text": "Rounds that a person starts and a request must show count as checks of the request.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "runs_by_hand_that_a_request_must_show_are_checks_of_the_request"
+      }
+    },
+    {
+      "id": "own-file",
+      "text": "Only the workflow that the program wrote is left out, not one that names the program.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "only_the_workflow_that_the_program_wrote_is_left_out"
+      }
+    },
+    {
+      "id": "deploy-actions",
+      "text": "A job with a known deploy action or surge is not named under any name.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_job_with_a_known_deploy_action_is_not_told_under_any_name"
+      }
+    },
+    {
+      "id": "true-words",
+      "text": "The note says when the program does the same work with a tool of its own.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_repeat_says_when_the_program_does_the_work_with_another_tool"
+      }
+    },
+    {
+      "id": "reads",
+      "text": "A script that a job starts is judged when it changes, and an old check is not told again.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_checks.rs",
+        "test": "a_script_that_a_job_starts_is_judged_and_an_old_check_is_not_told"
+      }
+    }
+  ]
+}
