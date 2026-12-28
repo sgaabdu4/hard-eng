@@ -613,6 +613,17 @@ fn a_part_of_many_tests_tells_what_a_worker_costs_and_a_few_do_not() -> Result<(
     Ok(())
 }
 
+/// The fixture with so many lines behind the test of `MONEY` that it alone shows the floor of its package.
+fn with_floor(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    let lines: String = (1..=90)
+        .map(|n| format!("export const more{n} = {n};\n"))
+        .collect();
+    repo.append(MONEY, &lines)?;
+    repo.base = commit(&repo, "floor")?;
+    Ok(repo)
+}
+
 #[test]
 fn a_run_on_github_starts_only_the_tests_that_the_change_reaches() -> Result<(), Box<dyn Error>> {
     let near = BTreeSet::from([
@@ -620,7 +631,7 @@ fn a_run_on_github_starts_only_the_tests_that_the_change_reaches() -> Result<(),
         "packages/consumer/src/summary.test.ts".to_owned(),
         "packages/shared/src/money.test.ts".to_owned(),
     ]);
-    let repo = ready("verify-reach-ci")?;
+    let repo = with_floor("verify-reach-ci")?;
     repo.append(COMMENT.0, COMMENT.1)?;
     let sha = git(&repo.root, &["rev-parse", "HEAD"])?;
     let out = repo.run_with_env("verify", &ci_env(&sha))?;
@@ -1737,6 +1748,14 @@ fn browser_tests_that_nothing_starts_are_named_also_when_another_package_changed
         "only the hosted run starts these files of Playwright, 1 test file, first {journey}"
     );
     assert!(heard.contains(&line), "{heard}");
+    // No start would say how much the tests of the package run, so on GitHub all of them start.
+    git(&repo.root, &["add", "-A"])?;
+    let base = commit(&repo, "all")?;
+    repo.append(journey, "// A note.\n")?;
+    repo.base.clone_from(&base);
+    let out = repo.run_with_env("verify", &ci_env(&base))?;
+    let heard = both(&out);
+    assert!(heard.contains("no test reaches it"), "{heard}");
     Ok(())
 }
 
@@ -2707,7 +2726,11 @@ fn owner_keys(repo: &Repo, reports: &Reports) -> Result<Keys, Box<dyn Error>> {
 fn written_reports(repo: &Repo) -> Result<Reports, Box<dyn Error>> {
     let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
     let mut reports = Reports::new();
-    for (start, folder) in [(0, "js-test.coverage"), (1, "js-test.1.coverage")] {
+    for start in 0..9 {
+        let folder = match start {
+            0 => "js-test.coverage".to_owned(),
+            start => format!("js-test.{start}.coverage"),
+        };
         match fs::read(tree.join(folder).join("lcov.info")) {
             Ok(bytes) => {
                 reports.insert(start, bytes);
@@ -2730,7 +2753,7 @@ fn written_keys(repo: &Repo) -> Result<BTreeMap<String, Result<String, String>>,
 #[test]
 fn the_owner_keys_of_verify_are_the_inputs_that_a_ci_run_writes_for_each_set_of_starts()
 -> Result<(), Box<dyn Error>> {
-    let mut one = ready("verify-keys-one")?;
+    let mut one = with_floor("verify-keys-one")?;
     one.append(
         "packages/shared/src/money.ts",
         "\nexport const touched = 1;\n",
@@ -3969,6 +3992,124 @@ fn a_new_file_that_git_ignores_and_a_changed_file_imports_is_told() -> Result<()
     repo.append(clock, "export { up } from \"./lib/up\";\n")?;
     let told = said_by(&repo, "check", 0)?;
     assert!(told.contains(line), "{told}");
+    Ok(())
+}
+
+/// A run of a part never judges less than a run of all tests.
+#[test]
+fn a_run_on_github_starts_more_tests_until_the_floor_is_shown() -> Result<(), Box<dyn Error>> {
+    const PLACE: &str = "packages/app-two/src";
+    let lines = |count: usize| -> String {
+        let lines = (1..=count).map(|n| format!("export const a{n} = () => {{\n  let one = {n};\n  one += 1;\n  one += 1;\n  one += 1;\n  one += 1;\n  return one;\n}};\n"));
+        lines.collect()
+    };
+    let calls = |module: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport * as all from \"./{module}\";\n\ntest(\"{module}\", () => {{\n  for (const one of Object.values(all)) expect(one()).toBeGreaterThan(0);\n}});\n"
+        )
+    };
+    let mut repo = ready("verify-floor-rounds")?;
+    let root = repo.root.clone();
+    fs::remove_dir_all(root.join(PLACE))?;
+    for (module, count) in [("one", 10), ("large", 60), ("small", 20)] {
+        put(&root, &format!("{PLACE}/{module}.ts"), &lines(count))?;
+        put(&root, &format!("{PLACE}/{module}.test.ts"), &calls(module))?;
+    }
+    git(&root, &["add", "-A"])?;
+    repo.base = commit(&repo, "floor")?;
+    let sha = repo.base.clone();
+    let ran = |repo: &Repo| -> Result<(bool, String), Box<dyn Error>> {
+        if repo.records.exists() {
+            fs::remove_dir_all(&repo.records)?;
+        }
+        let out = repo.run_with_env("verify", &ci_env(&sha))?;
+        Ok((out.status.success(), both(&out)))
+    };
+    let test = format!("{PLACE}/one.test.ts");
+    repo.append(&test, "// A note.\n")?;
+    let (is_green, said) = ran(&repo)?;
+    assert!(is_green, "{said}");
+    assert!(
+        said.contains("test files run. After the first 1 of them"),
+        "{said}"
+    );
+    let reports = written_reports(&repo)?;
+    assert!(reports.len() > 1, "{said}");
+    assert_eq!(owner_keys(&repo, &reports)?.jobs, written_keys(&repo)?);
+
+    put(&root, &test, &calls("one"))?;
+    // The same edit in the test of the large file leaves too few lines.
+    let large = calls("large").replace("Object.values(all)", "Object.values(all).slice(0, 1)");
+    put(&root, &format!("{PLACE}/large.test.ts"), &large)?;
+    let (is_green, said) = ran(&repo)?;
+    assert!(!is_green, "{said}");
+    assert!(
+        said.contains("packages/app-two/package.json:1 cover-floor: "),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Each case has a file that no plain import and no plain name leads to.
+#[test]
+fn a_test_behind_a_link_a_mock_or_a_runtime_of_markup_runs_on_github() -> Result<(), Box<dyn Error>>
+{
+    const SRC: &str = "packages/shared/src";
+    let guide = "(await import(\"./GUIDE.md\", { with: { type: \"text\" } })).default";
+    let ways = [
+        ("read", "require(\"node:fs\").readFileSync(`${import.meta.dir}/GUIDE.md`, \"utf8\").includes(\"DRAFT\")".to_owned(), ("docs/intro.md", "DRAFT\n")),
+        ("list", "require(\"node:fs\").readdirSync(`${import.meta.dir}/pages`).length > 1".to_owned(), ("docs/more.md", "One.\n")),
+        ("text", format!("{guide}.includes(\"DRAFT\")"), ("docs/intro.md", "DRAFT\n")),
+        ("script", "(await import(\"./linked\")).rates.length > 1".to_owned(), ("src/rate.ts", "rates.push(2);\n")),
+        ("real", "(await (await import(\"bun:test\")).vi.importActual(\"./rate\")).rates.length > 1".to_owned(), ("src/rate.ts", "rates.push(2);\n")),
+        ("markup", "(await import(\"./page\")).page > 1".to_owned(), ("src/rate.ts", "rates.push(2);\n")),
+    ];
+    let mut missed = Vec::new();
+    for (name, is_red, (file, body)) in ways {
+        let mut repo = ready(&format!("verify-behind-{name}"))?;
+        let root = repo.root.clone();
+        let runtime = "import { rates } from \"../rate\";\nexport const Fragment = \"\";\nexport const jsx = () => rates.length;\nexport const jsxs = jsx;\nexport const jsxDEV = jsx;\n";
+        for (file, body) in [
+            ("docs/intro.md", "One.\n"),
+            ("src/rate.ts", "export const rates = [1];\n"),
+            (
+                "src/rate.test.ts",
+                "import { expect, test } from \"bun:test\";\nimport { rates } from \"./rate\";\n\ntest(\"rate\", () => {\n  expect(rates[0]).toBe(1);\n});\n",
+            ),
+            ("src/rt/jsx-runtime.ts", runtime),
+            ("src/rt/jsx-dev-runtime.ts", runtime),
+            (
+                "src/page.tsx",
+                "/** @jsxImportSource ./rt */\nexport const page = <p>One.</p>;\n",
+            ),
+        ] {
+            put(&root, &format!("packages/shared/{file}"), body)?;
+        }
+        for (target, link) in [
+            ("../docs/intro.md", "GUIDE.md"),
+            ("../docs", "pages"),
+            ("rate.ts", "linked.ts"),
+        ] {
+            std::os::unix::fs::symlink(target, root.join(SRC).join(link))?;
+        }
+        let test = format!(
+            "import {{ expect, test }} from \"bun:test\";\ntest(\"behind\", async () => {{\n  expect({is_red}).toBe(false);\n}});\n"
+        );
+        put(&root, &format!("{SRC}/behind.test.ts"), &test)?;
+        git(&root, &["add", "-A"])?;
+        repo.base = commit(&repo, "behind")?;
+        let sha = repo.base.clone();
+        let file = root.join("packages/shared").join(file);
+        let old = fs::read_to_string(&file).unwrap_or_default();
+        fs::write(&file, format!("{old}{body}"))?;
+        repo.append("packages/app-one/src/invoice.ts", "\n// A note.\n")?;
+        let out = repo.run_with_env("verify", &ci_env(&sha))?;
+        let said = both(&out);
+        if out.status.success() || !said.contains("behind.test.ts") {
+            missed.push(format!("{name}: {said}"));
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
     Ok(())
 }
 

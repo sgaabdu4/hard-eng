@@ -167,7 +167,6 @@ const TAKEN: [(&str, &[&str]); 3] = [
             "gc",
             "hash",
             "inspect",
-            "main",
             "nanoseconds",
             "password",
             "randomUUIDv7",
@@ -244,11 +243,11 @@ impl Place {
 impl Reads {
     /// `own` holds the names of the packages of the project.
     pub(super) fn of(file: &str, text: &str, own: &BTreeSet<String>) -> Self {
-        let text = without_own_start(text);
+        let (text, has_plugin) = without_own_start(text);
         if packages(&text).any(|name| !is_known(name, own)) {
             return Self::Every;
         }
-        let Some((left, names)) = without_imports(&text) else {
+        let Some((left, names)) = without_imports(&text, has_plugin) else {
             return Self::Every;
         };
         let (mut places, mut patterns) = (Vec::new(), Vec::new());
@@ -325,8 +324,15 @@ fn packages(text: &str) -> impl Iterator<Item = &str> {
             start.is_some_and(|start| !start.ends_with(is_part))
         });
         let last = before.rfind("import").and_then(|at| before.get(at..));
-        let is_type = before.ends_with("from")
-            && last.is_some_and(|last| last.starts_with("import type ") && !last.contains(';'));
+        let last = last.and_then(|last| last.strip_prefix("import type ")?.strip_suffix("from"));
+        // Only what a list of names can hold. Else the words stand in a text or belong to an earlier import.
+        let is_type = last.is_some_and(|names| {
+            let is_listed =
+                |sign: char| is_part(sign) || sign.is_whitespace() || "{},*".contains(sign);
+            !names.trim().is_empty()
+                && names.chars().all(is_listed)
+                && uses(names, "export").next().is_none()
+        });
         (is_loaded && !is_type).then_some(named)
     })
 }
@@ -350,7 +356,7 @@ fn is_known(name: &str, own: &BTreeSet<String>) -> bool {
 
 /// The text without its lines of comment, without a read of the started test, and without the read of a plugin that
 /// hands an imported file on.
-fn without_own_start(text: &str) -> String {
+fn without_own_start(text: &str) -> (String, bool) {
     // A line that only looks like a comment can end a text of many lines and go on with code.
     let is_comment = |line: &&str| {
         let line = line.trim();
@@ -360,41 +366,98 @@ fn without_own_start(text: &str) -> String {
         (is_line || is_whole) && !line.contains('$')
     };
     let lines: Vec<&str> = text.lines().filter(|line| !is_comment(line)).collect();
-    let left = lines
-        .join("\n")
-        .replace("readFileSync(Bun.main,", "(Bun.main,");
+    let left = without_main(&lines.join("\n"));
     if is_plain_plugin(&left) {
-        return left.replace("Bun.file(path)", "(path)");
+        return (left.replace("Bun.file(path)", "(path)"), true);
     }
-    left
+    (left, false)
 }
 
-/// Whether the only `Bun.file(path)` stands in the answer of a plugin to one import, so that `path` is the file that
-/// this import names.
+/// The text without the questions that a script asks about the name or the text of the started test.
+fn without_main(text: &str) -> String {
+    const ASKED: [&str; 2] = ["readFileSync(Bun.main, \"utf8\")", "Bun.main"];
+    const QUESTIONS: [&str; 3] = [".endsWith(", ".startsWith(", ".includes("];
+    let asked = ASKED.iter().flat_map(|asked| {
+        let forms = QUESTIONS.iter();
+        forms.map(move |question| (format!("{asked}{question}"), *question))
+    });
+    asked.fold(text.to_owned(), |text, (form, question)| {
+        text.replace(&form, &format!("(\"\"){question}"))
+    })
+}
+
+/// Whether the script holds one plugin of Bun, and it hands on the unchanged text of scripts, whose imports this
+/// program reads by their own names.
 fn is_plain_plugin(text: &str) -> bool {
+    const SETUP: &str = "setup(build) {";
+    const START: &str = "build.onLoad({ filter: ";
     const ANSWER: &str = "({ path }) =>";
-    const READ: &str = "Bun.file(path)";
-    // Forms that give the name `path` to something else.
-    const OTHERS: [&str; 8] = [
-        "path =", "path of", "path) =>", "path) {", "path }", "path]", "path,", "path:",
+    const READ: &str = "contents: await Bun.file(path).text(),";
+    let once = [
+        SETUP,
+        START,
+        ANSWER,
+        READ,
+        "Bun.file(path)",
+        "contents",
+        "plugin(",
     ];
-    if text.matches(ANSWER).count() != 1 || text.matches(READ).count() != 1 {
+    if once.iter().any(|form| text.matches(form).count() != 1)
+        || text.contains("...")
+        || uses(text, "build").count() != 2
+    {
         return false;
     }
-    let Some((before, after)) = text.split_once(ANSWER) else {
+    let Some((before, after)) = text.split_once(START) else {
         return false;
     };
-    let call = before.rsplit_once(".onLoad(").map(|(_, call)| call);
-    let answer = after.split_once(READ).map(|(answer, _)| answer);
-    let Some((call, answer)) = call.zip(answer) else {
+    let Some((filter, after)) = after.split_once(" }, ") else {
         return false;
     };
-    let is_same = |form: &&str| !answer.contains(form) && !before.contains("path =");
-    left_open(call) == Some(0)
-        && !call.contains(';')
-        && !call.contains("=>")
-        && left_open(answer).is_some()
-        && OTHERS.iter().all(is_same)
+    let after = after.strip_prefix("async ").unwrap_or(after);
+    let answer = after.strip_prefix(ANSWER);
+    let Some((answer, behind)) = answer.and_then(|answer| answer.split_once(READ)) else {
+        return false;
+    };
+    let named = format!("const {filter} = ");
+    let filter = match before.split_once(&named) {
+        Some((_, rest)) => rest.split(';').next().unwrap_or_default(),
+        None => filter,
+    };
+    // Another use can give the name to something else.
+    let is_read = |(_, after): (&str, &str)| {
+        after.starts_with('.')
+            || after
+                .strip_prefix(')')
+                .is_some_and(|after| after.starts_with([';', ',', ')']))
+    };
+    let is_only_answer = match answer.matches("return").count() {
+        0 => answer.trim() == "({",
+        1 => answer.trim_end().ends_with("return {"),
+        _ => false,
+    };
+    takes_scripts(filter)
+        && is_only_answer
+        && !behind.contains("return")
+        && left_open(answer).is_some_and(|open| open > 0)
+        && uses(answer, "path").all(is_read)
+}
+
+/// Whether the pattern of a plugin takes only files whose imports this program reads.
+fn takes_scripts(filter: &str) -> bool {
+    const ENDINGS: [&str; 8] = ["cjs", "cts", "js", "jsx", "mjs", "mts", "ts", "tsx"];
+    let ending = filter
+        .strip_prefix('/')
+        .and_then(|text| text.strip_suffix("$/"));
+    let Some((stem, endings)) = ending.and_then(|text| text.rsplit_once("\\.")) else {
+        return false;
+    };
+    let list = endings
+        .strip_prefix('(')
+        .and_then(|list| list.strip_suffix(')'));
+    let list = list.map(|list| list.strip_prefix("?:").unwrap_or(list));
+    let mut endings = list.unwrap_or(endings).split('|');
+    !stem.contains('|') && endings.all(|ending| ENDINGS.contains(&ending))
 }
 
 /// How many brackets the text leaves open, or `None` when it closes one that was open before it.
@@ -409,7 +472,7 @@ fn left_open(text: &str) -> Option<usize> {
 
 /// The text without its plain imports from `bun` and the modules of files, and the names that these bring. `None` when
 /// one brings a name that this program does not know.
-fn without_imports(text: &str) -> Option<(String, Vec<&str>)> {
+fn without_imports(text: &str, has_plugin: bool) -> Option<(String, Vec<&str>)> {
     let (mut left, mut names) = (String::new(), Vec::new());
     let mut rest = text;
     while let Some((before, after)) = rest.split_once("import") {
@@ -427,8 +490,7 @@ fn without_imports(text: &str) -> Option<(String, Vec<&str>)> {
             continue;
         };
         for name in inside.split(',').map(str::trim) {
-            // What a plugin reads stands in its own text.
-            let is_plugin = module == "bun" && name == "plugin";
+            let is_plugin = module == "bun" && name == "plugin" && has_plugin;
             if name.is_empty() || name.starts_with("type ") || is_plugin {
                 continue;
             }
@@ -739,6 +801,17 @@ mod tests {
         for text in free {
             assert!(can_read(text), "{text}");
         }
+        let hidden = [
+            "fetch(\"file:\" + Bun.main)",
+            "fetch(Bun.main.replace(\"a\", \"b\"))",
+            "import type { P } from './types'\nexport { readFile } from 'fs-extra'",
+            "import type from \"fs-extra\"",
+            "/**\n * Use import type for the shapes.\n */\nexport { readFile } from \"fs-extra\"",
+            "say(`import type A`)\nexport { readFile } from \"fs-extra\"",
+        ];
+        for text in hidden {
+            assert!(can_read(text), "{text}");
+        }
         let known = [
             "readFileSync(\"docs/b.md\", \"utf8\")",
             "readFileSync(join(import.meta.dir, \"..\", \"b.md\"), \"utf8\")",
@@ -754,10 +827,8 @@ mod tests {
             "say(\"The process that Bun runs. A process. The meta-data process, and more of the process.\")",
             "import { z } from \"zod/v4\"; import { one } from \"@one/shared/one\"; import { two } from \"@/lib/two\";",
             "text(part, \"from\"), [\"\"]",
-            "build.onLoad({ filter: ONE }, async ({ path }) => { seen.push(path); if (seen.length > 1) { throw new Error(\"One.\"); } return { contents: await Bun.file(path).text(), loader: all.get(path.slice(1)) }; });",
-            "if (Bun.main.endsWith(\".tsx\")) start(readFileSync(Bun.main, \"utf8\"))",
+            "if (Bun.main.endsWith(\".tsx\")) start(readFileSync(Bun.main, \"utf8\").startsWith(\"one\"))",
             "one();\n  /** Slugs from `lifestyles.items` (\"one\"). */\n// from `one`\ntwo();",
-            "import { plugin } from \"bun\"; plugin({ setup(build) { build.onLoad(all, async ({ path }) => ({ contents: await Bun.file(path).text() })); } }); build.onResolve({ filter: /a/ }, one);",
             "mock.module(\"undici\", () => ({ fetch: Bun.fetch }))",
             "import type { Plugin } from \"vite\";",
             "import { crc32 } from \"node:zlib\";",
@@ -765,6 +836,43 @@ mod tests {
         ];
         for text in known {
             assert!(!can_read(&format!("{FS}{text}")), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_plugin_hides_no_import_only_when_it_hands_on_the_text_of_scripts() {
+        let plugin = "import { plugin } from \"bun\";\nconst ONE = /\\.test\\.(?:js|tsx)$/;\nplugin({ name: \"one\", setup(build) {\n build.onLoad({ filter: ONE }, async ({ path }) => { seen.push(path); if (seen.length > 1) { throw new Error(\"One.\"); } return { contents: await Bun.file(path).text(), loader: all.get(path.slice(1)) }; });\n} });";
+        assert!(!can_read(plugin));
+        let open = [
+            ("(?:js|tsx)$", "page$"),
+            ("(?:js|tsx)$", "(?:js|page)$"),
+            ("/\\.test", "/a|\\.test"),
+            ("(?:js|tsx)$/", "(?:js|tsx)/"),
+            ("filter: ONE", "filter: other"),
+            ("Bun.file(path).text(),", "Bun.file(path).text() + more,"),
+            ("Bun.file(path)", "Bun.file(other)"),
+            ("seen.push(path);", "path += \"x\";"),
+            (
+                "path.slice(1)) }; });",
+                "path.slice(1)) }; return generated(path); });",
+            ),
+            ("seen.push(path);", "if (one) return generated(path);"),
+            ("seen.push(path);", "path ??= name;"),
+            ("seen.push(path);", "[path] = names;"),
+            ("loader: all.get(path.slice(1))", "...other"),
+            (
+                "setup(build) {",
+                "setup(build) { build.onResolve({ filter: ONE }, other);",
+            ),
+            (
+                "setup(build) {",
+                "setup(build) { build.module(\"one\", other);",
+            ),
+            ("} });", "} }); plugin(other);"),
+        ];
+        for (old, new) in open {
+            assert!(plugin.contains(old), "{old}");
+            assert!(can_read(&plugin.replacen(old, new, 1)), "{old}: {new}");
         }
     }
 

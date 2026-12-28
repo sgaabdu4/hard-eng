@@ -1,6 +1,16 @@
 use super::impact::literal;
 use tree_sitter::Node;
 
+/// Calls of a test program that load the real file behind a mock.
+pub(super) const REAL: [&str; 6] = [
+    "createMockFromModule",
+    "genMockFromModule",
+    "importActual",
+    "importMock",
+    "requireActual",
+    "requireMock",
+];
+
 /// Whether this place of `require` or `createRequire` can load a file that no literal name shows.
 pub(super) fn hands_on_a_loader(source: &str, node: Node<'_>) -> bool {
     let text = source.get(node.byte_range());
@@ -12,9 +22,13 @@ pub(super) fn hands_on_a_loader(source: &str, node: Node<'_>) -> bool {
         "string" => text.and_then(literal),
         _ => None,
     };
-    let Some(name @ ("createRequire" | "require")) = name else {
+    let Some(name) = name else {
         return false;
     };
+    let is_real = REAL.contains(&name);
+    if !is_real && !matches!(name, "createRequire" | "require") {
+        return false;
+    }
     // The way to the parent starts at the top of the file, so only a node with such a name asks for it.
     let Some(parent) = node.parent() else {
         return false;
@@ -22,6 +36,24 @@ pub(super) fn hands_on_a_loader(source: &str, node: Node<'_>) -> bool {
     if node.kind() == "string" && !matches!(parent.kind(), "subscript_expression" | "pair_pattern")
     {
         return false;
+    }
+    if is_real {
+        let named = Some(parent).filter(|parent| parent.kind() == "member_expression");
+        let named = named.filter(|_| node.kind() == "property_identifier");
+        let call = named.unwrap_or(node);
+        // With types the grammar reads `await` as a part of the called name.
+        let awaited = call
+            .parent()
+            .filter(|above| above.kind() == "await_expression");
+        let whole = awaited.filter(|awaited| {
+            let above = awaited.parent();
+            above.is_some_and(|above| above.child_by_field_name("function") == Some(*awaited))
+        });
+        let call = whole.unwrap_or(call);
+        let is_called = call
+            .parent()
+            .is_some_and(|above| above.child_by_field_name("function") == Some(call));
+        return !only_declares(node, parent) && !is_called;
     }
     !only_declares(node, parent)
         && (name == "createRequire" || !loads_nothing(source, node, parent))

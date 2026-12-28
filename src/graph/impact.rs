@@ -1,4 +1,4 @@
-use super::loaders::hands_on_a_loader;
+use super::loaders::{REAL, hands_on_a_loader};
 use super::{Cause, Names, Texts, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
@@ -93,6 +93,8 @@ pub(crate) struct Resolver<'a> {
     names: Option<Names>,
     /// Each name of a file or folder, without its ending. Only another name can be a package from outside.
     parts: BTreeSet<&'a str>,
+    /// The packages that settings files name for the markup of pages.
+    markup: Paths,
 }
 
 impl<'a> Resolver<'a> {
@@ -140,6 +142,7 @@ impl<'a> Resolver<'a> {
             own,
             names: None,
             parts: BTreeSet::new(),
+            markup: Paths::new(),
         }
     }
 
@@ -297,7 +300,37 @@ impl<'a> Resolver<'a> {
             }
             Some(())
         })?;
+        if kind == Language::Script && self.names.is_some() {
+            self.page_parts(file, source, &mut found)?;
+        }
         Some(found)
+    }
+
+    /// The files that a script with markup loads for it without an import.
+    fn page_parts(&self, file: &str, source: &str, found: &mut Paths) -> Option<()> {
+        const DEFAULT: &str = "react";
+        const COMMENT: &str = "@jsxImportSource";
+        if [".ts", ".mts", ".cts"]
+            .iter()
+            .any(|end| file.ends_with(end))
+        {
+            return Some(());
+        }
+        let own = source.match_indices(COMMENT).map(|(at, _)| {
+            let rest = source.get(at + COMMENT.len()..).unwrap_or_default();
+            rest.split_whitespace().next().unwrap_or_default()
+        });
+        let named = self.markup.iter().map(String::as_str).chain(own);
+        for package in named.chain([DEFAULT]) {
+            for part in ["jsx-runtime", "jsx-dev-runtime"] {
+                let spec = format!("{package}/{part}");
+                let is_known = self.script(file, &spec, found).is_some();
+                if !is_known && (package != DEFAULT || self.own.contains(DEFAULT)) {
+                    return None;
+                }
+            }
+        }
+        Some(())
     }
 }
 
@@ -313,10 +346,23 @@ pub(crate) fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<
         },
         "call_expression" => {
             let call = text(node.child_by_field_name("function")?)?;
-            if !matches!(call, "require" | "import" | "require.resolve") {
+            let given = node.child_by_field_name("arguments");
+            let last = call.rsplit('.').next().unwrap_or(call);
+            // Without a stand-in the test program takes the names from the real file.
+            let is_bare_mock = matches!(last, "mock" | "doMock" | "module")
+                && given.is_some_and(|given| {
+                    given.named_child_count() == 1
+                        && given
+                            .named_child(0)
+                            .is_some_and(|one| one.kind() == "string")
+                });
+            if !matches!(call, "require" | "import" | "require.resolve")
+                && !REAL.contains(&last)
+                && !is_bare_mock
+            {
                 return Some(None);
             }
-            node.child_by_field_name("arguments")?.named_child(0)?
+            given?.named_child(0)?
         }
         _ if hands_on_a_loader(source, node) => return None,
         _ => return Some(None),
@@ -567,6 +613,14 @@ pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
     Edges::read(&Resolver::new(root, files), root, &languages)
 }
 
+/// The packages that a settings file names for the markup of pages.
+fn markup_of(text: &str) -> Vec<String> {
+    let named = text.split("\"jsxImportSource\"").skip(1);
+    named
+        .map(|rest| rest.split('"').nth(1).unwrap_or_default().to_owned())
+        .collect()
+}
+
 /// The same with the names that the settings files of the compiler give to paths.
 pub(crate) fn named_edges(root: &Path, files: &Paths, own: &Paths, texts: Texts) -> Edges {
     let mut resolver = Resolver::new(root, files);
@@ -575,6 +629,8 @@ pub(crate) fn named_edges(root: &Path, files: &Paths, own: &Paths, texts: Texts)
     resolver.parts = parts
         .map(|part| part.split('.').next().unwrap_or(part))
         .collect();
+    let settings = texts.values().flatten();
+    resolver.markup = settings.flat_map(|text| markup_of(text)).collect();
     resolver.names = Some(Names::of(root, &packages(root), files, texts));
     Edges::read(&resolver, root, &BTreeSet::from([Language::Script]))
 }
@@ -763,6 +819,30 @@ mod tests {
             }
         }
         assert_eq!(read("const a = & 1;\nimport(\"./e\");"), ["not read"]);
+    }
+
+    #[test]
+    fn a_call_for_the_real_file_behind_a_mock_is_an_import() {
+        let read = |source: &str| loaded(source).unwrap_or_else(|| vec!["not read".to_owned()]);
+        for call in [
+            "jest.requireActual(\"./e\")",
+            "await vi.importActual<typeof E>(\"./e\")",
+            "mock.module(\"./a\", () => ({ ...jest.requireActual(\"./e\") }))",
+            "requireActual(\"./e\")",
+            "vi.mock(\"./e\")",
+        ] {
+            assert_eq!(read(call), ["./e"], "{call}");
+        }
+        for call in [
+            "jest.requireActual(name)",
+            "const real = jest.requireActual;",
+            "const { requireActual: real } = jest;",
+            "jest[\"requireActual\"](\"./e\")",
+        ] {
+            assert_eq!(read(call), ["not read"], "{call}");
+        }
+        let none = "const one = mock(\"a\", 1); mock(run); vi.mock(\"./e\", () => ({}));";
+        assert!(read(none).is_empty());
     }
 
     #[test]
