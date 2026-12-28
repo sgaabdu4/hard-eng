@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A uv.lock that uv lock leaves as it is is not called behind because of a gap in requires-python.",
+  "scope": "The comparison of requires-python in pyproject.toml and uv.lock, measured with uv 0.11.32 and 0.14.0.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "gap", "text": "Only the start and the end of the two ranges must be the same, as uv lock itself asks.",
+      "proof": { "kind": "test", "file": "src/small_faults/python_lock.rs", "test": "a_lock_behind_a_group_or_the_python_of_its_manifest_is_named" } }
+  ]
+}

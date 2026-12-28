@@ -90,7 +90,7 @@ fn differ(manifest: &str, lock: &str) -> BTreeSet<String> {
         // uv joins the ranges of a workspace.
         let is_python_other = of_uv(&manifest, "workspace").is_none()
             && match python.map(|one| versions(one?.as_str()?)) {
-                [Some(of_manifest), Some(of_lock)] => of_manifest != of_lock,
+                [Some(of_manifest), Some(of_lock)] => ends(&of_manifest) != ends(&of_lock),
                 _ => false,
             };
         Some((both, sources(&manifest), is_python_other))
@@ -288,6 +288,13 @@ fn versions(text: &str) -> Option<Versions> {
     Some(taken)
 }
 
+/// The start and the end of a range. For a change of a gap between them `uv lock` leaves the file as it is, and it leaves
+/// some gaps out of a new one (uv 0.11.32 and 0.14.0).
+fn ends(all: &Versions) -> (Option<&Cut>, Option<&Cut>) {
+    let start = all.first().map(|(start, _)| start);
+    (start, all.last().and_then(|(_, end)| end.as_ref()))
+}
+
 fn of_part(sign: &str, version: &str) -> Option<Versions> {
     let (version, is_any) = version
         .strip_suffix(".*")
@@ -435,6 +442,23 @@ mod tests {
                 groups.to_owned(),
                 "==3.11.*, !=3.11.3",
                 "",
+            ),
+            // `uv lock` ends well with each of these pairs and changes none (uv 0.11.32 and 0.14.0).
+            (">=3.9,!=3.10.*,!=3.11.*", groups.to_owned(), ">=3.9", ""),
+            (">=3.9,!=3.10.*", groups.to_owned(), ">=3.9", ""),
+            (">=3.9", groups.to_owned(), ">=3.9, !=3.10.*", ""),
+            (">=3.9,!=3.11.*", groups.to_owned(), ">=3.9, !=3.10.*", ""),
+            (
+                ">=3.9,!=3.10.*,<3.14",
+                groups.to_owned(),
+                ">=3.9, !=3.10.*",
+                "requires-python",
+            ),
+            (
+                ">=3.9,!=3.10.*",
+                groups.to_owned(),
+                ">=3.10",
+                "requires-python",
             ),
             (">=3.11.0b1", groups.to_owned(), ">=3.11.0", ""),
             (
