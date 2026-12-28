@@ -144,7 +144,9 @@ pub(crate) fn fitting(judged: &[Judged], present: &[Cohort]) -> Option<Vec<Cohor
                 .is_some_and(|held| now.first == held.first && now.counted >= held.counted);
             // A release can count a rule again after its first requests cleared some.
             let is_restarted = one.fate == Fate::Counted && now.first < may.first && !is_of_base;
-            (now.first == may.first || is_restarted).then(|| Cohort {
+            // A request before the release can have brought its first count down, which allows less.
+            let is_lowered = one.held.as_ref() == Some(may) && now.first < may.first;
+            (now.first == may.first || is_restarted || is_lowered).then(|| Cohort {
                 first: now.first,
                 ..may.clone()
             })
