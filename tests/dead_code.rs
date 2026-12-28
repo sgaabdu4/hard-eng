@@ -1234,5 +1234,13 @@ fn a_library_that_is_in_use_waits_for_no_page() -> Fine {
     project.commit()?;
     let dead = "packages/shared/src/ui/dead.tsx";
     project.write(dead, &part.replace("Title", "Dead"))?;
-    project.names(&[&format!("{dead}:1 fallow/unused-file")])
+    project.names(&[&format!("{dead}:1 fallow/unused-file")])?;
+    // A part that loses its last use is dead too.
+    fs::remove_file(project.repo.root.join(dead))?;
+    let index = fs::read_to_string(project.repo.root.join(INDEX))?;
+    project.write(
+        INDEX,
+        &index.replace("export { Title } from \"./ui/title\";\n", ""),
+    )?;
+    project.names(&["packages/shared/src/ui/title.tsx:1 fallow/unused-file"])
 }

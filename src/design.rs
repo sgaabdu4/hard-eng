@@ -531,7 +531,7 @@ impl Judged {
             base: point.as_deref().unwrap_or(run.base),
             changes: run.changes,
         };
-        let (findings, unread) = first::judge(&before, library, head, tree)?;
+        let (findings, unread) = first::judge(&before, library, head, tree);
         self.findings.extend(findings);
         if !unread.is_empty() {
             self.notes.push(format!(

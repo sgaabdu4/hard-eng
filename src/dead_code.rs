@@ -4,7 +4,7 @@ use crate::booking;
 use crate::dart_decimate;
 use crate::dart_layers;
 use crate::dart_lints;
-use crate::design_first;
+use crate::design_first::{self, Before};
 use crate::fallow::aged::Ages;
 use crate::fallow::started::started;
 use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE, Unbuilt};
@@ -306,8 +306,9 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         };
         let waiting = waiting(run, &now)?;
         // What the waiting parts import waits with them.
-        let now = if waiting.is_empty() {
-            now
+        let is_more = |place: &Place| is_unused(&place.2) && !waiting.contains(&place.0);
+        let now = if waiting.is_empty() || !now.keys().any(is_more) {
+            without(&waiting, now)
         } else {
             match start(&run.root, &run.listed, &waiting)? {
                 Ok(now) => without(&waiting, now),
@@ -430,7 +431,12 @@ fn waiting(run: &Run, now: &Marked) -> Result<BTreeSet<String>, CheckError> {
     if unused.is_empty() {
         return Ok(unused);
     }
-    design_first::waiting(&run.root, &unused)
+    let before = Before {
+        root: &run.root,
+        base: &run.base,
+        changes: &run.changes,
+    };
+    design_first::waiting(&before, &unused)
 }
 
 fn without(waiting: &BTreeSet<String>, mut now: Marked) -> Marked {

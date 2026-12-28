@@ -238,8 +238,18 @@ fn a_second_page_beside_the_start_page_of_a_new_app_waits_too() -> Fine {
 }
 
 #[test]
-fn a_button_drawn_by_hand_stops_while_no_other_screen_has_one() -> Fine {
+fn a_button_drawn_by_hand_stops_where_the_library_has_one_and_no_old_screen_does_so() -> Fine {
     let [_, vue, _, flutter, _] = &KINDS;
+    let buttons = [
+        (
+            "web/src/components/atoms/AppButton.vue",
+            "<template><button><slot /></button></template>\n".to_owned(),
+        ),
+        (
+            "shop/lib/ui/atoms/app_button.dart",
+            widget("AppButton", "FilledButton(child: Text(label))"),
+        ),
+    ];
     let by_hand = [
         vue.drawn
             .replace("</AppTitle>", "</AppTitle><button>Pay</button>"),
@@ -248,12 +258,14 @@ fn a_button_drawn_by_hand_stops_while_no_other_screen_has_one() -> Fine {
             "Column(children: [AppTitle('Bills'), FilledButton.icon(label: pay)])",
         ),
     ];
-    for (kind, by_hand) in [vue, flutter].into_iter().zip(by_hand) {
+    for ((kind, by_hand), (path, button)) in [vue, flutter].into_iter().zip(by_hand).zip(buttons) {
         let files = [kind.settings, kind.part, (kind.page.0, kind.drawn)];
-        let name = format!("first-own-{}", kind.name);
-        let mut repo = based(&name, &json!({}), &files)?;
+        let mut repo = based(&format!("first-own-{}", kind.name), &json!({}), &files)?;
         let next = kind.page.0.replace("ill", "uy");
         put(&repo, &next, &by_hand)?;
+        // The library has no button yet, and this is no first page.
+        passes(&check(&repo)?);
+        put(&repo, path, &button)?;
         let ran = check(&repo)?;
         let found = first(&ran);
         assert!(
@@ -261,6 +273,7 @@ fn a_button_drawn_by_hand_stops_while_no_other_screen_has_one() -> Fine {
             "{}",
             ran.said
         );
+        assert!(ran.told().contains("Use AppButton"), "{}", ran.said);
         // With an old one in the project the next one does not stop.
         commit(&mut repo)?;
         put(&repo, &kind.page.0.replace("ill", "ook"), &by_hand)?;
@@ -547,5 +560,134 @@ fn the_hook_leaves_the_files_of_a_server_alone() -> Fine {
         let all = edits(&repo, file, "")?;
         assert!(all.iter().all(String::is_empty), "{file}: {all:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_piece_of_a_good_page_and_the_frame_of_a_route_are_no_page() -> Fine {
+    let page = "import { Title } from \"../../components/atoms/title\";\nimport { BillRow } from \"./BillRow\";\n\nexport function BillPage() {\n  return <Title text=\"Bills\"><BillRow /></Title>;\n}\n";
+    let row = BILL.replace("BillPage", "BillRow");
+    let files = [
+        ("web/src/components/atoms/title.tsx", TITLE),
+        ("web/src/pages/bill/BillPage.tsx", page),
+        ("web/src/pages/bill/BillRow.tsx", row.as_str()),
+        ("web/src/pages/Layout.tsx", BILL),
+        ("web/src/routes/__root.tsx", BILL),
+    ];
+    let repo = with("first-piece", &[("web/package.json", REACT)], &files)?;
+    passes(&check(&repo)?);
+    let alone = "web/src/pages/bill/Note.tsx";
+    put(&repo, alone, BILL)?;
+    stops(&check(&repo)?, alone, "draws no part of the library");
+
+    let [.., flutter, _] = &KINDS;
+    let page = widget("BillScreen", "Column(children: [AppTitle('a'), BillRow()])");
+    let row = widget("BillRow", "Text('a')");
+    let files = [
+        flutter.part,
+        ("shop/lib/screens/bill/bill_screen.dart", page.as_str()),
+        ("shop/lib/screens/bill/widgets/bill_row.dart", row.as_str()),
+    ];
+    passes(&check(&with("first-row", &[flutter.settings], &files)?)?);
+    Ok(())
+}
+
+#[test]
+fn an_app_whose_screens_stand_in_the_folder_of_the_library_is_grown() -> Fine {
+    let [.., flutter, _] = &KINDS;
+    let main = "import 'ui/home/home_view.dart';\n\nvoid main() => runApp(HomeView());\n";
+    let home = widget("HomeView", "Text('a')");
+    let old = [
+        flutter.settings,
+        ("shop/lib/main.dart", main),
+        ("shop/lib/ui/home/home_view.dart", home.as_str()),
+    ];
+    passes(&check(&with("first-views", &old, &[flutter.page])?)?);
+
+    let main = "import { createRoot } from \"react-dom/client\";\nimport { Home } from \"./ui/home\";\n\ncreateRoot(document.body).render(<Home />);\n";
+    let home = BILL.replace("BillPage", "Home");
+    let old = [
+        ("web/package.json", REACT),
+        ("web/src/main.tsx", main),
+        ("web/src/ui/home.tsx", home.as_str()),
+    ];
+    let new = [("web/src/pages/bill.tsx", BILL)];
+    passes(&check(&with("first-ui-web", &old, &new)?)?);
+    Ok(())
+}
+
+#[test]
+fn an_old_page_that_moves_or_speaks_another_language_is_no_first_page() -> Fine {
+    let old = [
+        ("web/package.json", REACT),
+        ("web/src/pages/home.tsx", BILL),
+    ];
+    let new = [
+        ("web/src/pages/a/home.tsx", BILL),
+        ("web/src/components/atoms/title.tsx", TITLE),
+        ("web/src/pages/bill.tsx", TITLED),
+    ];
+    let repo = with("first-moved", &old, &new)?;
+    fs::remove_file(repo.root.join("web/src/pages/home.tsx"))?;
+    passes(&check(&repo)?);
+    let sale = "web/src/pages/sale.tsx";
+    put(
+        &repo,
+        sale,
+        &BILL.replace("h1", "h2").replace("BillPage", "Sale"),
+    )?;
+    let ran = check(&repo)?;
+    assert!(
+        !ran.told().contains("a/home.tsx design-first"),
+        "{}",
+        ran.said
+    );
+
+    let page = "export function App() {\n  return <main><h1>Open bills of this week</h1><p>Nothing is open now</p></main>;\n}\n";
+    let other = "export function App() {\n  return <main><h1>Offene Rechnungen dieser Woche</h1><p>Heute gibt es keine einzige offene mehr</p></main>;\n}\n";
+    let old = [("web/package.json", REACT), ("web/src/App.tsx", page)];
+    let repo = with("first-language", &old, &[("web/src/App.tsx", other)])?;
+    passes(&check(&repo)?);
+    Ok(())
+}
+
+#[test]
+fn a_native_page_drawn_by_hand_waits_and_so_does_a_route_of_expo() -> Fine {
+    let needs = "{\"name\": \"web\", \"dependencies\": {\"react-native\": \"0.81.0\", \"expo-router\": \"6.0.0\"}}";
+    let settings = [("web/package.json", needs)];
+    let page = "import { Text, View } from \"react-native\";\n\nexport default function Bills() {\n  return <View><Text>Bills</Text></View>;\n}\n";
+    for (name, path) in [
+        ("first-native", "web/src/screens/HomeScreen.tsx"),
+        ("first-expo", "web/app/bills.tsx"),
+    ] {
+        let repo = with(name, &settings, &[(path, page)])?;
+        stops(&check(&repo)?, path, "no design system yet");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_part_that_a_page_only_names_is_not_drawn() -> Fine {
+    let [.., flutter, _] = &KINDS;
+    let new = [flutter.part, flutter.page];
+    let repo = with("first-named", &[flutter.settings], &new)?;
+    for body in [
+        "Padding(padding: EdgeInsets.all(AppTitle.gap), child: Text('Bills'))",
+        "Text('Bills of AppTitle (old)')",
+        "Text('Bills') // no AppTitle() yet\n",
+    ] {
+        put(&repo, flutter.page.0, &widget("BillPage", body))?;
+        stops(
+            &check(&repo)?,
+            flutter.page.0,
+            "draws no part of the library",
+        );
+    }
+    put(
+        &repo,
+        flutter.page.0,
+        &widget("BillPage", "AppTitle.large('Bills')"),
+    )?;
+    passes(&check(&repo)?);
     Ok(())
 }

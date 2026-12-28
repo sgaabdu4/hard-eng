@@ -72,6 +72,44 @@ pub(crate) fn draws_dart(text: &str) -> bool {
     .any(|names| !dart_calls(text, names, &CONSTRUCTORS).is_empty())
 }
 
+/// Whether a web file draws an element of the page itself. React Native has them in a package.
+pub(crate) fn draws_web(module: &Module) -> bool {
+    module.draws
+        || module
+            .imports
+            .iter()
+            .any(|import| import.spec == "react-native" && module.rendered.contains(&import.local))
+}
+
+/// The code of a Dart or Swift file with no comment and with nothing in its texts, so that a word in one is no name.
+pub(crate) fn bare_code(text: &str) -> String {
+    let mut bare = String::new();
+    for line in code_of(text).lines() {
+        let mut open = None;
+        let mut signs = line.chars().peekable();
+        while let Some(sign) = signs.next() {
+            if open.is_some() {
+                if sign == '\\' {
+                    signs.next();
+                } else if open == Some(sign) {
+                    open = None;
+                    bare.push(sign);
+                }
+                continue;
+            }
+            if sign == '/' && signs.peek() == Some(&'/') {
+                break;
+            }
+            if matches!(sign, '"' | '\'') {
+                open = Some(sign);
+            }
+            bare.push(sign);
+        }
+        bare.push('\n');
+    }
+    bare
+}
+
 /// The capital names that a code text calls, also through a named constructor, and whether the call holds something.
 pub(crate) fn calls(code: &str) -> Vec<(&str, bool)> {
     let is_word = |sign: char| sign.is_alphanumeric() || sign == '_';
@@ -86,7 +124,10 @@ pub(crate) fn calls(code: &str) -> Vec<(&str, bool)> {
                 .any(|mark| ahead.ends_with(mark));
             let is_name = word.starts_with(|sign: char| sign.is_uppercase()) && !is_told;
             let inside = code.get(at + sign.len()..)?.trim_start();
-            is_name.then_some((word, !inside.starts_with([')', '}'])))
+            // `Title.gap` reads a value, and `Title.large(` draws.
+            let after = inside.trim_start_matches(is_word);
+            let is_called = sign != "." || after != inside && after.starts_with('(');
+            (is_name && is_called).then_some((word, !inside.starts_with([')', '}'])))
         });
     found.collect()
 }
@@ -162,7 +203,11 @@ fn without_empty_boxes(text: &str) -> String {
 
 /// Whether a part shows something itself or hands on the part of a package.
 fn is_real(lang: Lang, name: &str, file: &str, text: &str) -> bool {
-    let code = code_of(text);
+    let code = if lang == Lang::Web {
+        code_of(text)
+    } else {
+        bare_code(text)
+    };
     let built = |start: &str| {
         // A widget with a state of its own is built by another class of the file.
         let own = own_code(&code, name).filter(|own| own.contains(start));
