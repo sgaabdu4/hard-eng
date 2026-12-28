@@ -352,7 +352,7 @@ fn a_parse_a_cleanup_a_body_read_and_the_browser_are_not_asked_about() -> Tested
             ),
             (
                 "src/commit.ts",
-                "try {\n  await db.updateTransaction({ id, rollback: true });\n} catch {}\ntry {\n  await fetch(url, { method: 'DELETE' });\n} catch {}\ntry {\n  await tx.rollback();\n} catch {}\nawait removeUpload(name(id)).catch(() => {});\nawait db.from('drafts').delete().eq('id', id).catch(() => {});\n",
+                "try {\n  await db.updateTransaction({ id, rollback: true });\n} catch {}\ntry {\n  await fetch(url, { method: 'DELETE' });\n} catch {}\ntry {\n  await tx.rollback();\n} catch {}\nawait removeCopy(name(id)).catch(() => {});\nawait db.from('drafts').delete().eq('id', id).catch(() => {});\n",
             ),
             (
                 "src/play.ts",
