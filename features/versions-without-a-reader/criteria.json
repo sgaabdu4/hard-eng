@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "Swift packages are named as not read, and a package with a patch is refused with its next step.",
+  "scope": "The lines of versions and versions move.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "patch", "text": "The refusal names the patch and what to do.",
+      "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "a_package_with_a_patch_of_the_project_is_refused_with_its_next_step" } },
+    { "id": "swift", "text": "A package file of Swift has its line.",
+      "proof": { "kind": "test", "file": "tests/versions/tell.rs", "test": "each_word_of_the_verdict_has_its_line_and_the_copy_alone_decides_at_every_hour" } }
+  ]
+}

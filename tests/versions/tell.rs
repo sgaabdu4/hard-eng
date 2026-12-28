@@ -31,6 +31,7 @@ fn each_word(name: &str) -> Result<Ground, Box<dyn std::error::Error>> {
     ground.answers("young", "1.1.0", &[old, ("1.1.0", MIDNIGHT - DAY)])?;
     ground.list("holed@1.0.0 GHSA-1 CWE-1\nopen@1.0.0 GHSA-2 CWE-1\n", 0)?;
     ground.write("tools/Cargo.toml", "")?;
+    ground.write("ios/Package.swift", "")?;
     assert!(ground.refresh()?.status.success());
     Ok(ground)
 }
@@ -43,6 +44,7 @@ soon package young in package.json: 1.0.0 -> 1.1.0, due from 2026-12-26
 no repair package open in package.json: 1.0.0 has the known fault GHSA-2, and no newer release is without it
 not known package quiet in package.json: the registry gave no answer: 404 Not Found
 not read tools/Cargo.toml: no reader for Rust
+not read ios/Package.swift: no reader for Swift
 hard-eng versions: by the copy of 2026-12-24: 1 fault, 1 overdue, 1 due, 1 soon, 1 no repair, 1 not known, 1 newest
 ";
 
