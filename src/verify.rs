@@ -510,7 +510,7 @@ pub fn run_as(
 }
 
 /// Adds to a run on the machine of the writer what the host refuses and no test has to tell.
-pub(crate) fn with_gone_tests(
+pub(crate) fn with_refused_plans(
     mut summary: Summary,
     root: &Path,
     base: &str,
@@ -518,7 +518,7 @@ pub(crate) fn with_gone_tests(
     if origin::is_hosted(&origin::current()?) || !git::may_know_origin(root) {
         return Ok(summary);
     }
-    let lines = match stored_proof::gone_tests(root, base) {
+    let lines = match stored_proof::refused_here(root, base) {
         Ok(lines) => {
             if !lines.is_empty() {
                 summary.passed = false;
@@ -544,7 +544,7 @@ fn named_as_failed(lines: &mut [String], plans: usize) {
                 .or_else(|| rest.strip_prefix("ran"))
         });
         if let Some(rest) = rest {
-            *line = format!("{START}a landed plan names a test that is gone{rest}");
+            *line = format!("{START}a criteria file does not hold{rest}");
         }
     }
     if let Some(end) = lines.last_mut() {

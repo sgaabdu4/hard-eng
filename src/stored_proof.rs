@@ -20,7 +20,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const NO_RUN: &str = "a regression row needs a run";
 const STOPPED: &str = "hard-eng plan: stopped, so nothing is verified.";
 
 pub(crate) enum Fault {
@@ -205,7 +204,7 @@ pub(crate) fn judge_on_host(
             }
             Some(Fault::Fails(why) | Fault::TestGone(why)) => why,
             Some(Fault::Service(service::Owed { what, .. })) => what,
-            Some(Fault::NotRun) => NO_RUN.into(),
+            Some(Fault::NotRun) => plan_run::NO_RUN.into(),
         };
         let why = why.split(". Next step: ").next().unwrap_or_default();
         lines.push(format!(
@@ -216,23 +215,40 @@ pub(crate) fn judge_on_host(
     Ok((holds, lines))
 }
 
-/// Each landed criteria file that names a test which the work takes away, also before a commit. The host refuses it
-/// too, and no test is needed to know it.
-pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
+/// Each criteria file that a run of the host refuses and that needs no test to know it: a landed one whose test the
+/// work takes away, also before a commit, and a changed one with a wrong row, when all is committed.
+pub(crate) fn refused_here(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
     let Ok(id) = git::resolve(root, base) else {
         return Ok(Vec::new());
     };
-    let Some((start, head)) = plan_owed::before_commit(root, &id)? else {
+    let Some((start, now)) = plan_owed::before_commit(root, &id)? else {
         return Ok(Vec::new());
     };
-    let changed = regression_run::changed(root, &start, &head)?;
-    let gone = plans_with_a_gone_test(root, &start, &head, &changed)?;
-    let line = |(file, why): (String, String)| {
-        format!(
-            "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
-        )
-    };
-    Ok(gone.into_iter().map(line).collect())
+    let changed = regression_run::changed(root, &start, &now)?;
+    if now != git::resolve(root, "HEAD")? || git::refuse_hidden(root).is_err() {
+        let gone = plans_with_a_gone_test(root, &start, &now, &changed)?;
+        return Ok(gone.into_iter().map(gone_line).collect());
+    }
+    let mut lines = Vec::new();
+    for (file, fault) in judge_in(root, Some(root), None, (base, &start, &now))? {
+        match fault {
+            Some(Fault::TestGone(why)) => lines.push(gone_line((file, why))),
+            Some(Fault::Fails(why)) => {
+                lines.push(format!(
+                    "proof-failed: the criteria file {file} does not hold: {why}"
+                ));
+            }
+            // A run or an answer that is missing here is made later, and the push names it.
+            Some(Fault::NotRun | Fault::Service(_)) | None => {}
+        }
+    }
+    Ok(lines)
+}
+
+fn gone_line((file, why): (String, String)) -> String {
+    format!(
+        "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
+    )
 }
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
@@ -289,6 +305,7 @@ fn judge_in(
             file: file.clone(),
             moment: Moment::Verify,
             leaves_service: bun.is_some(),
+            starts_tests: bun.is_some(),
         };
         if bun.is_none()
             && has_service
@@ -303,13 +320,13 @@ fn judge_in(
         }
         let fault = match plan_run::run(&config, || match bun {
             Some(bun) => bun.path().map(Tool::from).map_err(|CheckError(why)| why),
-            None => Err(NO_RUN.into()),
+            None => Err(plan_run::NO_RUN.into()),
         }) {
             Ok(summary) if summary.passed => None,
             Ok(summary) => Some(Fault::Fails(
                 summary.lines.into_iter().next().unwrap_or_default(),
             )),
-            Err(CheckError(why)) if why == NO_RUN => Some(Fault::NotRun),
+            Err(CheckError(why)) if why == plan_run::NO_RUN => Some(Fault::NotRun),
             Err(CheckError(why)) => Some(Fault::Fails(why)),
         };
         judged.push((file, fault));

@@ -654,7 +654,7 @@ fn the_local_check_and_verify_tell_of_a_missing_plan_and_of_a_landed_plan_whose_
     write(&project.root, test, &body("is renamed"))?;
     for base in ["origin/main", "HEAD"] {
         let out = ran("verify", base)?;
-        let first = "hard-eng verify: a landed plan names a test that is gone (";
+        let first = "hard-eng verify: a criteria file does not hold (";
         has(&out, false, &[&gone, first, " failed: plan, "]);
         assert!(!said(&out).contains("verify: pass"), "{}", said(&out));
     }
@@ -682,6 +682,69 @@ fn the_local_check_and_verify_tell_of_a_missing_plan_and_of_a_landed_plan_whose_
     let mended = ran("verify", "origin/main")?;
     has(&mended, true, &[]);
     assert!(!said(&mended).contains("proof-failed"), "{}", said(&mended));
+    Ok(())
+}
+
+/// Requests go into one branch, and a release brings them into another one that lacks the test and its file.
+#[test]
+fn a_release_keeps_a_pin_that_landed_before_and_verify_here_tells_what_the_host_refuses() -> Fine {
+    let (project, _) = workspace("push-released-pin")?;
+    let test = "packages/shared/src/landed.test.ts";
+    let body = "import { expect, test } from \"bun:test\";\nimport { addCents, toCents } from \"./money\";\n\ntest(\"is landed\", () => {\n  expect(addCents(toCents(1), toCents(2))).toBe(toCents(3));\n});\n";
+    let plan = format!(
+        r#"{{"schema_version":1,"outcome":"The sum stays","scope":"money","undo":"revert","criteria":[{{"id":"sum","text":"It adds","proof":{{"kind":"pin","file":"{test}","test":"is landed"}}}}]}}"#
+    );
+    let verify = || -> Result<Output, Box<dyn Error>> {
+        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        Ok(program.args(["verify", "--base", "origin/main"]).output()?)
+    };
+    let to_develop = |name: &str| {
+        git(
+            &project.root,
+            &["update-ref", "refs/remotes/origin/develop", name],
+        )
+    };
+    let settings = r#"{"schema_version":1,"base_branch":"develop"}"#;
+    let start = project.head()?;
+    project.commit("hard-eng.json", settings)?;
+    project.commit(test, body)?;
+    let file = "features/sum/criteria.json";
+    project.commit(file, &plan)?;
+    // No branch that takes requests holds the plan, so the pin is of this request.
+    let refused = format!("proof-failed: the criteria file {file} does not hold: row 1");
+    let first = "hard-eng verify: a criteria file does not hold (";
+    has(&verify()?, false, &[&refused, first, " 1 failed: plan, "]);
+    to_develop("HEAD")?;
+    let way = "does not name develop as base_branch, so a plan that landed there counts as new. Next step: for a release of develop, bring base_branch into the base";
+    has(&verify()?, false, &[&refused, way]);
+
+    // The base names the branch, and the plan has landed there.
+    git(&project.root, &["checkout", "-q", "--detach", &start])?;
+    let named = project.commit("hard-eng.json", settings)?;
+    git(
+        &project.root,
+        &["update-ref", "refs/remotes/origin/main", &named],
+    )?;
+    project.commit(test, body)?;
+    project.commit(file, &plan)?;
+    has(&verify()?, false, &[&refused]);
+    to_develop("HEAD")?;
+    let released = verify()?;
+    has(&released, true, &[]);
+    assert!(
+        !said(&released).contains("proof-failed"),
+        "{}",
+        said(&released)
+    );
+    // Another test in the place of the landed one is no pin.
+    project.commit(test, &body.replace("is landed", "is other"))?;
+    has(
+        &verify()?,
+        false,
+        &[&format!(
+            "proof-failed: the criteria file {file} does not hold"
+        )],
+    );
     Ok(())
 }
 

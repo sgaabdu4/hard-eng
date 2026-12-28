@@ -2403,3 +2403,41 @@ fn a_run_of_the_host_proves_a_python_regression_row_with_the_packages_of_the_pro
     has(&said, &[&format!("proof: the criteria file {plan} holds")]);
     Ok(())
 }
+
+/// The answer of `verify` about the plans needs no test, whatever the language of a row is.
+#[test]
+fn a_python_regression_row_with_no_stored_run_starts_no_test_more_in_a_verify_here() -> Tested {
+    let manifest =
+        "[project]\nname = \"shop\"\nversion = \"1\"\ndependencies = [\"coverage\", \"pytest\"]\n";
+    let wrong = MONEY.replace('+', "-");
+    let files = [
+        ("pyproject.toml", manifest),
+        ("money.py", &wrong),
+        (
+            "test_money.py",
+            "def test_none() -> None:\n    assert True\n",
+        ),
+    ];
+    let mut repo = project("py-here-proof", &files)?;
+    let base = repo.base.clone();
+    ws::git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/main", &base],
+    )?;
+    let marker = repo.root.with_file_name("runs");
+    let at = hard_eng::git::path_text(&marker)?;
+    let test = format!(
+        "from pathlib import Path\n\nfrom money import add\n\n\ndef test_add() -> None:\n    with Path(\"{at}\").open(\"a\") as runs:\n        runs.write(\"x\")\n    assert add(1, 2) == 3\n"
+    );
+    let row = r#"{"schema_version":1,"outcome":"The sum is right","scope":"money","undo":"revert","criteria":[{"id":"sum","text":"Two numbers are added","proof":{"kind":"regression","file":"test_money.py","test":"test_add","fixes":["money.py"],"same_cause":["other"]}}]}"#;
+    write(&repo.root, "features/add/criteria.json", row)?;
+    write(&repo.root, "test_money.py", &test)?;
+    commit(&mut repo)?;
+    write(&repo.root, "money.py", MONEY)?;
+    commit(&mut repo)?;
+    repo.base = base;
+    let said = verify(&repo, 0)?;
+    assert!(!said.contains("proof-failed"), "{said}");
+    assert_eq!(fs::read_to_string(&marker)?, "x", "{said}");
+    Ok(())
+}
