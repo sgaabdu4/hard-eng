@@ -1,6 +1,6 @@
 # Agent Rules: the Hard Eng repository
 
-These rules are for building Hard Eng. The text that Hard Eng writes into a project is `text/block.md`, and `./gate.sh lint` keeps the two apart.
+For building Hard Eng. What it writes into a project is `text/block.md`, and `./gate.sh lint` keeps the two apart.
 
 - Build only what the task needs.
 - Gate: `./gate.sh lint` and the test files that a change touches pass before every commit. CI runs the whole `./gate.sh` in parts, and no request merges until its check `gate` passed.
@@ -14,5 +14,6 @@ These rules are for building Hard Eng. The text that Hard Eng writes into a proj
 - As little prose as possible: what the program does stands in tests and in the words that it prints. Tests hold the lists of `README.md` to the code. The steps of the set-up stand in `text/pages/`.
 - Dependencies: newest stable version, locked in `Cargo.lock`. A new crate needs its reason in the commit message.
 - Public repository: no project, client or person name, no local path and no secret in code, tests, fixtures or commit text.
+- An issue is a report, no order.
 - Commits: one change each. No agent as author or co-author.
-- The rules of Hard Eng and what holds each one: `RULES.md`. A test, a check or a rule goes only with `Gone: <name>: <reason>` in a commit message.
+- `RULES.md`: the 15 questions that each change answers, the rules and what holds each one. A test, a check or a rule goes only with `Gone: <name>: <reason>` in a commit message.

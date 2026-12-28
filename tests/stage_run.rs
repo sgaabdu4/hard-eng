@@ -4370,12 +4370,23 @@ fn base_workflow() -> Value {
                 "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 15,
+                "outputs": {
+                    "version": "${{ steps.version.outputs.version }}"
+                },
                 "steps": [
                     {
                         "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
                         "with": {
                             "persist-credentials": false
                         }
+                    },
+                    {
+                        "name": "Ask if this changes the program",
+                        "id": "version",
+                        "env": {
+                            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}"
+                        },
+                        "run": "git fetch --quiet --depth=1 origin \"$BASE_SHA\"\nversion=new\nif git diff --quiet \"$BASE_SHA\" HEAD -- src text rules evals/versions build.rs Cargo.toml Cargo.lock tools.lock.json; then version=same; fi\necho \"version=$version\" >> \"$GITHUB_OUTPUT\"\n"
                     },
                     {
                         "name": "Install the pinned toolchain",
@@ -4597,7 +4608,19 @@ fn base_workflow() -> Value {
             },
             "alone": Value::Null,
             "gate": {
-                "needs": ["proved", "stage", "lint", "build", "tests", "timed", "alone", "fixture", "check", "verify"],
+                "needs": [
+                    "proved",
+                    "stage",
+                    "lint",
+                    "build",
+                    "tests",
+                    "timed",
+                    "alone",
+                    "fixture",
+                    "check",
+                    "verify",
+                    "versions"
+                ],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
@@ -4620,9 +4643,11 @@ fn base_workflow() -> Value {
                             "STAGE_CHECK": "${{ needs.stage.outputs.check }}",
                             "STAGE_VERIFY": "${{ needs.stage.outputs.verify }}",
                             "PROVED": "${{ needs.proved.outputs.proved }}",
+                            "VERSION": "${{ needs.build.outputs.version }}",
+                            "VERSIONS": "${{ needs.versions.result }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, alone $ALONE, fixture $FIXTURE, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\ntest \"$ALONE\" = \"$wanted\"\ntest \"$FIXTURE\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, alone $ALONE, fixture $FIXTURE, check $CHECK, verify $VERIFY, ${VERSION:-no} version, versions $VERSIONS\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\ntest \"$TIMED\" = \"$wanted\"\ntest \"$ALONE\" = \"$wanted\"\ntest \"$FIXTURE\" = \"$wanted\"\ncase \"$wanted:$VERSION\" in\n  success:new) test \"$VERSIONS\" = success ;;\n  success:same | skipped:) test \"$VERSIONS\" = skipped ;;\n  *) false ;;\nesac\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
                     },
                     {
                         "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
@@ -5186,11 +5211,11 @@ fn the_outputs_of_the_stage_job_are_the_two_words_that_the_stage_step_writes()
 #[test]
 fn every_job_but_the_stage_job_is_the_base_job_in_every_key() -> Result<(), Box<dyn Error>> {
     let mut file = workflow()?;
-    file["jobs"]
-        .as_object_mut()
-        .ok_or("no jobs")?
-        .remove("stage")
-        .ok_or("no stage job")?;
+    let jobs = file["jobs"].as_object_mut().ok_or("no jobs")?;
+    // `gate.rs` holds the two jobs that compare the program with the last public one.
+    for job in ["stage", "packed", "versions"] {
+        jobs.remove(job).ok_or("no such job")?;
+    }
     assert_eq!(file, base_workflow());
     Ok(())
 }

@@ -1,23 +1,11 @@
 #!/bin/sh
-# run.sh changed <base>: says `version=new` when the version of Cargo.toml differs from the one at the base, else `version=same`.
 # run.sh compare <program> <repository> <work folder>: compares the program with the newest public one.
+# It starts in the checkout of the change. The judge is the folder of this file, and `ci.yml` takes that from the newest public version.
+# A change of this folder is left to a person, as `decide` does with all that judges a request.
 set -eu
-cd "$(dirname "$0")/../.."
-
-version_of() {
-    sed -n 's/^version = "\([0-9.]*\)"$/\1/p' | head -n 1
-}
+judge=$(cd "$(dirname "$0")" && pwd)
 
 case "$#:${1:-}" in
-2:changed)
-    old=$(git show "$2:Cargo.toml" | version_of)
-    new=$(version_of <Cargo.toml)
-    if [ -z "$old" ] || [ -z "$new" ]; then
-        echo "versions: Cargo.toml names no version here or at $2" >&2
-        exit 1
-    fi
-    if [ "$old" = "$new" ]; then echo version=same; else echo version=new; fi
-    ;;
 4:compare)
     program=$2 repository=$3 work=$4
     from=https://github.com/sgaabdu4/hard-eng/releases
@@ -41,13 +29,12 @@ case "$#:${1:-}" in
     gunzip -c "$work/hard-eng-$old.gz" >"$work/hard-eng-$old"
     chmod 755 "$work/hard-eng-$old" "$program"
     git show "hard-eng-$old:tools.lock.json" >"$work/old-tools.json"
-    git log --format=%B "hard-eng-$old..HEAD" >"$work/messages"
-    python3 -I -B -u evals/versions/compare.py --old "$work/hard-eng-$old" --new "$program" \
-        --old-tools "$work/old-tools.json" --accepted "$work/messages" \
+    python3 -I -B -u "$judge/compare.py" --old "$work/hard-eng-$old" --new "$program" \
+        --old-tools "$work/old-tools.json" --more evals/versions/cases.json \
         --repository "$repository" --work "$work/run" --out "$work/numbers.json"
     ;;
 *)
-    echo "usage: run.sh changed <base> | compare <program> <repository> <work folder>" >&2
+    echo "usage: run.sh compare <program> <repository> <work folder>" >&2
     exit 2
     ;;
 esac

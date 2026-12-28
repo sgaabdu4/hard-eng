@@ -1,11 +1,11 @@
 {
   "repositories": [
-    { "name": "ky", "prepare": ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], "language": "TypeScript", "url": "https://github.com/sindresorhus/ky", "tag": "v1.7.4", "changes": 3 },
-    { "name": "zustand", "prepare": ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], "language": "React", "url": "https://github.com/pmndrs/zustand", "tag": "v5.0.3", "changes": 3 },
-    { "name": "itsdangerous", "language": "Python", "url": "https://github.com/pallets/itsdangerous", "tag": "2.2.0", "changes": 3 },
-    { "name": "equatable", "language": "Dart", "url": "https://github.com/felangel/equatable", "tag": "v2.0.5", "changes": 2 },
-    { "name": "nvm", "language": "Shell", "url": "https://github.com/nvm-sh/nvm", "tag": "v0.40.1", "changes": 2 },
-    { "name": "xsv", "language": "Rust", "url": "https://github.com/BurntSushi/xsv", "tag": "0.13.0", "changes": 2 }
+    { "name": "ky", "prepare": ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--before=2025-02-01"], "language": "TypeScript", "url": "https://github.com/sindresorhus/ky", "tag": "v1.7.4", "commit": "4a427011ad7b4ab98bb5f02ecaa5375fba5addca", "changes": 3 },
+    { "name": "zustand", "prepare": ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--before=2025-02-01"], "language": "React", "url": "https://github.com/pmndrs/zustand", "tag": "v5.0.3", "changes": 3 },
+    { "name": "itsdangerous", "language": "Python", "url": "https://github.com/pallets/itsdangerous", "tag": "2.2.0", "commit": "096c8d42545d3b68ea21a4f890fb2b2d8979c0bd", "changes": 3 },
+    { "name": "equatable", "prepare": ["dart", "pub", "get"], "language": "Dart", "url": "https://github.com/felangel/equatable", "tag": "v2.0.5", "commit": "2117551ff3054f8edb1a58f63ffe1832a8d25623", "changes": 2 },
+    { "name": "bats", "language": "Shell", "url": "https://github.com/bats-core/bats-core", "tag": "v1.11.0", "changes": 2 },
+    { "name": "xsv", "language": "Rust", "url": "https://github.com/BurntSushi/xsv", "tag": "0.13.0", "commit": "2b4cbaa0eecf7b507a612632fe00289b1b358c15", "changes": 2 }
   ],
   "faults": [
     { "id": "ts-type", "languages": ["TypeScript", "React"], "rules": ["TS2322"], "file": "source/planted.ts", "text": "export const planted: number = 'text';\n" },
