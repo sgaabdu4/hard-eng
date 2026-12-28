@@ -29,12 +29,13 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | new [--root <dir>] [--name <repository>] [--owner <organization>] [--local] | branch-rules --repo <owner>/<name> [--base <branch>] [--gitlab <url>] | pipeline [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | live --script <path> --reads | live --script <path> --rows <count> --backup <file> | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 /// The usage of every command that an agent or a workflow calls.
-pub fn usages() -> [&'static str; 14] {
+pub fn usages() -> [&'static str; 15] {
     [
         USAGE,
         WHOLE_USAGE,
         crate::approval::USAGE,
         crate::apps::USAGE,
+        crate::drift::USAGE,
         crate::screen_run::USAGE,
         crate::stage_run::USAGE,
         crate::apple::USAGE,
@@ -192,6 +193,7 @@ fn command(args: &[String]) -> ExitCode {
             crate::screen_apps::command(rest, pinned_bun)
         }
         ["eval", rest @ ..] => crate::evals_run::command(rest),
+        ["drift", rest @ ..] => crate::drift::command(rest),
         ["stack", rest @ ..] => crate::stack::command(rest),
         ["screen", rest @ ..] => crate::screen_run::command(rest),
         ["apple", rest @ ..] => crate::apple::command(rest, || {

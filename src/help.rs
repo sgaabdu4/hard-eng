@@ -97,6 +97,10 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ),
             ("screen", "measures and compares the screens of both"),
             ("stack", "starts the local backend"),
+            (
+                "drift",
+                "compares the tables of a live Appwrite project with its config file",
+            ),
             ("service", "runs one criterion against the real service"),
             ("eval", "judges the record of an AI feature"),
             ("rows", "compares rows of live data before and after"),

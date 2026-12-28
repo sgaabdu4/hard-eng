@@ -190,7 +190,7 @@ pub(super) fn d1_folders(root: &Path) -> Result<BTreeSet<String>, CheckError> {
     Ok(found)
 }
 
-pub(super) fn settings(name: &str, text: &str) -> Result<Object, String> {
+pub(crate) fn settings(name: &str, text: &str) -> Result<Object, String> {
     if name.ends_with(".toml") {
         let table: toml::Table =
             toml::from_str(text).map_err(|error| error.message().to_owned())?;

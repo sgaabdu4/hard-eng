@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "outcome": "A person or a pipeline asks `hard-eng drift` if the tables of a live Appwrite project are the ones of the config file, and a test site of a Worker that is set to the database of production is stopped before the push.",
+  "scope": "`hard-eng drift` compares databases, tables, columns, indexes and buckets of Appwrite 1.8 and later, and only reads. No check, `verify` or push starts it. `hard-eng stack` makes the same comparison with its local server after the push. The rule `settings-shared` also reads `wrangler` files: the Appwrite and Supabase projects, the D1 databases and the Hyperdrive ids of an environment for tests beside the ones of production. Tables of Supabase, functions and sites are not compared.",
+  "undo": "Revert the commits of this branch. No stored result has a new form.",
+  "criteria": [
+    { "id": "left-out-changes-are-named", "text": "A column, type, index, right or bucket that a push left as it was is named, and the command fails.",
+      "proof": { "kind": "test", "file": "tests/stack_drift/mod.rs", "test": "each_change_that_a_push_left_out_is_named" } },
+    { "id": "same-tables-pass", "text": "The words, order and own settings of the server are no difference, and each call only reads.",
+      "proof": { "kind": "test", "file": "tests/stack_drift/mod.rs", "test": "the_same_tables_in_the_words_of_the_server_are_no_difference" } },
+    { "id": "removals-wait", "text": "What live holds and the file does not is told, and fails only with `--strict`.",
+      "proof": { "kind": "test", "file": "tests/stack_drift/mod.rs", "test": "a_removal_that_waits_is_told_and_stops_only_when_asked" } },
+    { "id": "no-guess", "text": "A missing right, an old server or half a list is never called the same, and the key goes over no open line.",
+      "proof": { "kind": "test", "file": "tests/stack_drift/mod.rs", "test": "what_cannot_be_compared_is_never_called_the_same" } },
+    { "id": "local-tables-are-new", "text": "A local stack that holds the tables of an older start runs no tests on them and says how to make them anew.",
+      "proof": { "kind": "test", "file": "tests/stack_drift/mod.rs", "test": "a_local_stack_with_the_tables_of_an_older_start_runs_no_tests" } },
+    { "id": "test-site-has-its-own-data", "text": "A new test site with the database of production is stopped, and an old one, another live site and an unknown one are not.",
+      "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_test_site_of_a_worker_has_no_database_of_the_live_site" } }
+  ]
+}

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 mod model;
 mod secret;
-pub(super) use model::LISTS;
+pub(super) use model::{LISTS, whole};
 
 /// `held` are the other config files now, which stand for a file that is gone, and `moved` are the
 /// judged config files at the base.
