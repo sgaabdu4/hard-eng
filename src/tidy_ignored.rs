@@ -1,4 +1,5 @@
 //! Which ignored files a tool or the main checkout can give again.
+use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
@@ -63,6 +64,8 @@ pub(crate) struct Places<'a> {
     pub(crate) main: Option<&'a Path>,
     /// The linked worktrees. A file of one of them is no copy that stays.
     pub(crate) linked: &'a [PathBuf],
+    /// The objects of the files in its commit, read when one is asked for.
+    pub(crate) held: OnceCell<HashSet<Vec<u8>>>,
 }
 
 impl Places<'_> {
@@ -134,6 +137,7 @@ impl Places<'_> {
             .find(|one| is_installed(one) && one.starts_with(folder));
         match installed {
             // Git lists each name of a folder that ignores itself, the folders in it too.
+            Some(top) if name.starts_with(top.join(".cache")) => self.exports(name, found),
             Some(top)
                 if top != name
                     && !is_repository(name)
@@ -178,12 +182,40 @@ impl Places<'_> {
             for inner in names {
                 self.walk(&inner, found);
             }
+            if is_installed(name) {
+                self.exports(&name.join(".cache"), found);
+            }
         } else if !kind.is_symlink()
-            && tidy_doubt::is_personal(name)
+            && (tidy_doubt::is_personal(name) || self.is_export(&path))
             && !tidy_cache::is_proved(self.tree, name)
         {
             self.keep(name, found);
         }
+    }
+
+    /// The exports in the cache that tools keep between the installed packages. Its other files are
+    /// not asked: tools have keys, databases and repositories of their own there.
+    fn exports(&self, name: &Path, found: &mut Vec<PathBuf>) {
+        let path = self.tree.join(name);
+        let kind = fs::symlink_metadata(&path).map(|one| one.file_type());
+        if found.len() >= NAMED || !kind.as_ref().is_ok_and(fs::FileType::is_dir) {
+            if kind.is_ok_and(|kind| kind.is_file()) && self.is_export(&path) {
+                self.keep(name, found);
+            }
+            return;
+        }
+        for inner in inside(&path, name).unwrap_or_default() {
+            self.exports(&inner, found);
+        }
+    }
+
+    /// Whether the file can be an export and Git does not hold its bytes. A build can copy a tracked file.
+    fn is_export(&self, path: &Path) -> bool {
+        if !tidy_doubt::can_hold_rows(path) {
+            return false;
+        }
+        let held = self.held.get_or_init(|| tidy_git::blobs(self.tree));
+        !tidy_git::blob_of(self.tree, path).is_some_and(|id| held.contains(&id))
     }
 
     /// The path with each link followed, when it is in the main checkout and in no linked worktree.

@@ -2,6 +2,7 @@
 use crate::booking;
 use crate::git;
 use crate::plain::one_line;
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
@@ -180,6 +181,24 @@ pub(crate) fn hidden(folder: &Path) -> Result<Option<PathBuf>, String> {
 pub(crate) fn tracked(folder: &Path) -> Result<Vec<PathBuf>, String> {
     let told = read(folder, &["ls-files", "-z"])?;
     Ok(records(&told).map(path).collect())
+}
+
+/// The object of each file in the commit of the worktree. None when Git does not tell, so nothing counts as held.
+pub(crate) fn blobs(folder: &Path) -> HashSet<Vec<u8>> {
+    let told = read(folder, &["ls-tree", "-r", "-z", "--full-tree", "HEAD"]).unwrap_or_default();
+    // A record is `100644 blob <object>`, a tab and the path. A link begins with 120000.
+    records(&told)
+        .filter(|record| record.starts_with(b"100"))
+        .filter_map(|record| record.split(|byte| b" \t".contains(byte)).nth(2))
+        .map(<[u8]>::to_owned)
+        .collect()
+}
+
+/// The object that the bytes of the file would have.
+pub(crate) fn blob_of(folder: &Path, file: &Path) -> Option<Vec<u8>> {
+    let args = ["hash-object", "--no-filters", "--"].map(OsStr::new);
+    let told = read(folder, &[&args, [file.as_os_str()].as_slice()].concat()).ok()?;
+    told.strip_suffix(b"\n").map(<[u8]>::to_owned)
 }
 
 /// The folders of the submodules that the index names.
