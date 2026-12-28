@@ -797,6 +797,57 @@ fn a_request_that_starts_the_deploy_of_another_workflow_is_named() {
 }
 
 #[test]
+fn a_deploy_command_to_production_needs_no_environment_to_be_judged() {
+    let job = |on: &str, steps: &str| {
+        format!(
+            "on:\n{on}jobs:\n  site:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n{steps}"
+        )
+    };
+    let run = |text: &str| format!("      - run: {text}\n");
+    let flag = run("npx vercel deploy --prod");
+    let named = run("npx wrangler deploy --env production");
+    let action =
+        "      - uses: amondnet/vercel-action@v25\n        with:\n          vercel-args: --prod\n";
+    let on_push = format!("{}        if: github.event_name == 'push'\n", flag);
+    let chosen = "      - run: |\n          if [ \"$GITHUB_REF\" = refs/heads/main ]; then\n            vercel --prod\n          fi\n";
+    for (on, steps, wanted) in [
+        ("  pull_request:\n", &*flag, vec![REQUEST]),
+        ("  pull_request:\n", &named, vec![REQUEST]),
+        ("  pull_request:\n", action, vec![REQUEST]),
+        ("  pull_request:\n", chosen, vec!["? a pull request"]),
+        ("  pull_request:\n", &run("npx vercel deploy"), vec![]),
+        ("  pull_request:\n", &run("npx vercel build --prod"), vec![]),
+        (MAIN, &flag, vec![]),
+        (MAIN_AND_REQUEST, &on_push, vec![]),
+        (MAIN_AND_REQUEST, &flag, vec![REQUEST]),
+        (BOTH, &named, vec![DEVELOP]),
+        (BOTH, &flag, vec![MAYBE_DEVELOP]),
+        ("  workflow_dispatch:\n", &flag, vec![]),
+    ] {
+        let text = job(on, steps);
+        let judged = judged_in(&[(WORKFLOW, &text)], Some("develop"));
+        assert_eq!(ways(&judged), wanted, "{text}");
+    }
+    let staging = job("  pull_request:\n", &flag)
+        .replace("    steps:", "    environment: staging\n    steps:");
+    assert_eq!(
+        ways(&judged_in(&[(WORKFLOW, &staging)], Some("develop"))),
+        [""; 0]
+    );
+    let pipeline = |rule: &str, line: &str| {
+        let text = format!("site:\n  rules:\n    - if: {rule}\n  script:\n    - {line}\n");
+        ways(&judged_in(&[(PIPELINE, &text)], Some("develop")))
+    };
+    let request = "$CI_PIPELINE_SOURCE == \"merge_request_event\"";
+    assert_eq!(pipeline(request, "npx vercel deploy --prod"), [REQUEST]);
+    assert_eq!(pipeline(request, "npx vercel deploy"), [""; 0]);
+    let develop = "$CI_COMMIT_BRANCH == \"develop\"";
+    assert_eq!(pipeline(develop, "npm run deploy:production"), [DEVELOP]);
+    let main = "$CI_COMMIT_BRANCH == \"main\"";
+    assert_eq!(pipeline(main, "npm run deploy:production"), [""; 0]);
+}
+
+#[test]
 fn a_mark_at_the_start_of_the_file_changes_nothing() {
     let text = format!("\u{feff}{}", workflow("  push:\n", "", "production"));
     assert_eq!(ways(&judged_in(&[(WORKFLOW, &text)], None)), [ANY]);

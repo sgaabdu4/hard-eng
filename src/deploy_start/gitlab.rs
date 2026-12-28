@@ -1,4 +1,5 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
+use super::github::known;
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
 use super::signs;
@@ -644,12 +645,30 @@ impl Job {
         })
     }
 
-    /// If the job brings something to its environment, which can also only hold the secrets of a test.
-    fn brings(&self, name: &str) -> Can {
+    fn lines(&self) -> Vec<&str> {
         let mut lines = Vec::new();
         let keys = ["before_script", "script"];
         let texts = keys.iter().filter_map(|key| self.fields.get(key));
         texts.for_each(|it| super::github::texts(it, &mut lines));
+        lines
+    }
+
+    /// How a job that names no environment goes to production by its own words.
+    fn by_command(&self) -> Option<(signs::Live, bool)> {
+        if self
+            .fields
+            .get("environment")
+            .is_some_and(|it| !it.is_null())
+        {
+            return None;
+        }
+        let lines = self.lines();
+        lines.into_iter().filter_map(signs::to_production).max()
+    }
+
+    /// If the job brings something to its environment, which can also only hold the secrets of a test.
+    fn brings(&self, name: &str) -> Can {
+        let lines = self.lines();
         let stage = self.fields.get("stage").and_then(Yaml::as_str);
         if signs::is_name(name)
             || stage.is_some_and(signs::is_name)
@@ -781,7 +800,7 @@ pub(super) fn deploys(project: &Project<'_>, text: &Yaml) -> Deploys {
     }
     let going: Vec<(&String, &Job)> = jobs
         .iter()
-        .filter(|(_, it)| it.deploys(&pipeline))
+        .filter(|(_, it)| it.deploys(&pipeline) || it.by_command().is_some())
         .collect();
     if going.is_empty() {
         return deploys;
@@ -876,12 +895,17 @@ pub(super) fn deploys(project: &Project<'_>, text: &Yaml) -> Deploys {
     for start in starts {
         for default in &defaults {
             reached(&start, default, &sources, &mut |job, names, can| {
+                let by_command = jobs.get(job).and_then(Job::by_command);
+                let goes = by_command.map_or_else(
+                    || is_production(names),
+                    |(live, is_sure)| known(live, is_sure, &start),
+                );
                 deploys.found.push(Deploy {
                     file: GITLAB_FILE.to_owned(),
                     job: job.to_owned(),
                     start: start.clone(),
                     default: default.clone(),
-                    can: can.and(is_production(names)),
+                    can: can.and(goes),
                 });
             });
         }

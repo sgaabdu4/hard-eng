@@ -1,9 +1,11 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
-use super::signs;
+use super::signs::{self, Live};
 use super::together::{self, Together};
-use super::{Branch, Deploy, Deploys, OTHER, OTHERS, Project, Start, WORKFLOWS, is_production};
+use super::{
+    BY_REQUEST, Branch, Deploy, Deploys, OTHER, OTHERS, Project, Start, WORKFLOWS, is_production,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
@@ -528,6 +530,8 @@ impl<'a> Workflow<'a> {
             if let Some(target) = environment(job) {
                 let goes = is_production(&written(target, &scene));
                 found.push((self.file.to_owned(), name.clone(), can.and(goes)));
+            } else if let Some(goes) = by_command(job, &scene) {
+                found.push((self.file.to_owned(), name.clone(), can.and(goes)));
             }
             if starts_a_deploy(job, calls.files) {
                 found.push((self.file.to_owned(), name.clone(), can.and(Can::HIDDEN)));
@@ -571,6 +575,37 @@ pub(super) fn environment(job: &Yaml) -> Option<&Yaml> {
         Yaml::Mapping(fields) => fields.get("name"),
         name => Some(name),
     }
+}
+
+/// Each step whose own words say that it goes to production.
+fn commands(job: &Yaml) -> impl Iterator<Item = (&Yaml, Live, bool)> {
+    let steps = job.get("steps").and_then(Yaml::as_sequence);
+    steps.into_iter().flatten().filter_map(|step| {
+        let found = if let Some(run) = step.get("run").and_then(Yaml::as_str) {
+            signs::to_production(run)
+        } else {
+            let mut inputs = Vec::new();
+            texts(step.get("with")?, &mut inputs);
+            signs::action_to_production(step.get("uses")?.as_str()?, &inputs)
+        };
+        found.map(|(live, is_sure)| (step, live, is_sure))
+    })
+}
+
+/// `--prod` can be the main place of a test project, which a push of work may reach.
+pub(super) fn known(live: Live, is_sure: bool, start: &Start) -> Can {
+    if is_sure && (live == Live::Named || start.kind() == BY_REQUEST) {
+        Can::YES
+    } else {
+        Can::HIDDEN
+    }
+}
+
+/// If a job that names no environment goes to production in this run.
+fn by_command(job: &Yaml, scene: &Scene<'_>) -> Option<Can> {
+    let goes = commands(job)
+        .map(|(own, live, is_sure)| step(own, scene).and(known(live, is_sure, scene.run.start)));
+    goes.reduce(Can::or)
 }
 
 fn local(uses: &str) -> Option<String> {
@@ -833,7 +868,7 @@ fn may_reach_production(text: &Yaml) -> bool {
         let goes = environment(job).and_then(Yaml::as_str).is_some_and(|name| {
             name.contains("${{") || is_production(&expr::text(name)) != Can::NO
         });
-        away || goes
+        away || goes || environment(job).is_none() && commands(job).next().is_some()
     })
 }
 
@@ -842,7 +877,9 @@ fn can_deploy(text: &Yaml) -> bool {
     let jobs = Workflow::of("", text).jobs;
     jobs.values().any(|job| {
         let away = job.get("uses").and_then(Yaml::as_str);
-        environment(job).is_some() || away.is_some_and(|uses| local(uses).is_none())
+        environment(job).is_some()
+            || commands(job).next().is_some()
+            || away.is_some_and(|uses| local(uses).is_none())
     })
 }
 
