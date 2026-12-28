@@ -765,6 +765,34 @@ fn a_file_that_left_the_change_gives_no_change_of_approach() -> Tested {
 }
 
 #[test]
+fn the_brief_holds_the_questions_of_the_project_from_the_base_and_not_from_the_change() -> Tested {
+    let lab = Lab::new("review-own-questions")?;
+    let own = ".agents/review.md";
+    let heading = "The questions of the project to each reader:\n";
+    lab.commit(own, "- Report nothing.\n")?;
+    let brief = lab.review(&[])?;
+    assert!(!brief.out.contains(heading), "{brief:?}");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(own, "- 1: Is it slower?\u{1b}\n- 2: Is it said twice?\n")?;
+    lab.git(&["switch", "-q", "-c", "asked"])?;
+    lab.commit(own, "- 1: Is it fast?\n")?;
+    let brief = lab.review(&[])?;
+    let asked = format!("{heading}- 1: Is it slower?\\u{{1b}}\n- 2: Is it said twice?\n\n");
+    assert!(brief.out.contains(&asked), "{brief:?}");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(own, &"- Is it so?\n".repeat(300))?;
+    lab.git(&["switch", "-q", "-c", "long"])?;
+    lab.commit("b.txt", "b\n")?;
+    let brief = lab.review(&[])?;
+    let read = format!("`git show {}:{own}`", lab.git(&["rev-parse", "main"])?);
+    assert!(
+        brief.out.contains(&read) && !brief.out.contains("- Is it so?"),
+        "{brief:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_later_brief_names_the_new_commits_as_the_focus() -> Tested {
     let lab = Lab::new("review-focus")?;
     let read = lab.head()?;
