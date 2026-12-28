@@ -72,6 +72,8 @@ struct World {
     writer: Writer,
     /// The host of another address that holds the archives.
     elsewhere: Option<String>,
+    /// How many files of its own the job of the project keeps beside the records.
+    others: usize,
 }
 
 fn world(repo: &Repo) -> World {
@@ -97,12 +99,17 @@ fn world(repo: &Repo) -> World {
             job: "11".into(),
         },
         elsewhere: None,
+        others: 0,
     }
 }
 
-fn archive(repo: &Repo, writer: &Writer) -> Result<Vec<u8>, Box<dyn Error>> {
+fn archive(repo: &Repo, writer: &Writer, others: usize) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
+    for index in 0..others {
+        zip.start_file(format!("coverage/page-{index}.html"), options)?;
+        zip.write_all(b"<p>one page</p>")?;
+    }
     for job in JOBS {
         let record = Record {
             kind: Kind::CheckJob { job: job.into() },
@@ -149,8 +156,8 @@ fn key(job: &str) -> String {
 
 fn host(repo: &Repo, world: World) -> Result<Fake, Box<dyn Error>> {
     let archives = [
-        archive(repo, &world.writer)?,
-        archive(repo, &next(&world.writer))?,
+        archive(repo, &world.writer, world.others)?,
+        archive(repo, &next(&world.writer), world.others)?,
     ];
     let listed = format!("/repository/commits/{}/merge_requests", repo.pushed);
     Ok(serve(move |seen, _| {
@@ -273,6 +280,16 @@ fn a_push_of_gitlab_is_read_only_from_facts_in_their_one_form() -> Tested {
 fn a_merge_whose_request_passed_covers_both_jobs() -> Tested {
     let repo = repo("covered")?;
     let (parts, lines) = told(&repo, world(&repo))?;
+    assert_eq!(parts, COVERED, "{lines:#?}");
+    Ok(())
+}
+
+#[test]
+fn many_files_of_a_job_hide_none_of_its_records_from_the_stage() -> Tested {
+    let repo = repo("many-files")?;
+    let mut world = world(&repo);
+    world.others = 600;
+    let (parts, lines) = told(&repo, world)?;
     assert_eq!(parts, COVERED, "{lines:#?}");
     Ok(())
 }
@@ -420,8 +437,8 @@ fn the_token_of_the_job_never_reaches_the_host_that_holds_the_archives() -> Test
     let repo = repo("elsewhere")?;
     let mut world = world(&repo);
     let archives = [
-        archive(&repo, &world.writer)?,
-        archive(&repo, &next(&world.writer))?,
+        archive(&repo, &world.writer, 0)?,
+        archive(&repo, &next(&world.writer), 0)?,
     ];
     let other = serve(move |seen, _| {
         Reply::bytes(archives[usize::from(seen.target.contains("12"))].clone())

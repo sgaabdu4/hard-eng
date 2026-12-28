@@ -604,7 +604,7 @@ fn archive(
     let fault = owner_fault(owner, run, request).err();
     match host.download(ask.repo, artifact.id) {
         Ok(bytes) => Archive {
-            read: Ok(read_archive(&bytes)),
+            read: Ok(read_archive(&bytes, host.packed())),
             gap: fault,
             fault: fault.is_some(),
         },

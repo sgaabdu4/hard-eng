@@ -8,7 +8,7 @@ use crate::install::gitlab::PIPELINE;
 use crate::install::pin::LOCK;
 use crate::jobs;
 use crate::plain::one_line;
-use crate::record::{Record, Unread, decimal, read_archive};
+use crate::record::{Packed, Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Prior, Verdict, plan};
 use crate::stage_host::{Ask, Gap, gather, job_spec};
 use crate::stage_source::{GitlabJobs, Source};
@@ -352,8 +352,8 @@ fn records_name(name: &str) -> Option<(&'static str, u32)> {
     Some((part, attempt))
 }
 
-fn count(bytes: &[u8]) -> Result<(usize, usize), String> {
-    let archive = read_archive(bytes).map_err(|unread| match unread {
+fn count(bytes: &[u8], packed: Packed) -> Result<(usize, usize), String> {
+    let archive = read_archive(bytes, packed).map_err(|unread| match unread {
         Unread::NotZip => unread.word().to_owned(),
         _ => format!("not read, {}", unread.word()),
     })?;
@@ -399,7 +399,7 @@ fn archives(host: &dyn Source, repo: &str, run: &Run, lines: &mut Vec<String>) {
         } else {
             match host.download(repo, artifact.id) {
                 Err(_) => "not read".to_owned(),
-                Ok(bytes) => match count(&bytes) {
+                Ok(bytes) => match count(&bytes, host.packed()) {
                     Ok((files, records)) => format!("read, {files} files, {records} records"),
                     Err(state) => state,
                 },
