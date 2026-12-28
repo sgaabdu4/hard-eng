@@ -4,7 +4,7 @@ use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::look;
 use crate::project_checks;
-use crate::record::{Kind, Record, read_archive};
+use crate::record::{Kind, Packed, Record, read_archive};
 use crate::settled_review::{Settled, settle};
 use crate::signed;
 use crate::work::{CheckError, TempFolder};
@@ -371,7 +371,7 @@ fn fetch_records(
             .filter(|name| jobs::host_job(name) == Some(host_job))
         {
             let outcome = match &archive {
-                Ok(bytes) => open(bytes, name),
+                Ok(bytes) => open(bytes, Packed::ByGithub, name),
                 Err(problem) => problem.clone(),
             };
             found.insert(name.clone(), outcome);
@@ -380,8 +380,8 @@ fn fetch_records(
     Ok(found)
 }
 
-pub(crate) fn open(bytes: &[u8], job: &str) -> Found {
-    let archive = match read_archive(bytes) {
+pub(crate) fn open(bytes: &[u8], packed: Packed, job: &str) -> Found {
+    let archive = match read_archive(bytes, packed) {
         Ok(archive) => archive,
         Err(unread) => {
             return Found::Unreadable(format!("the archive is not read: {}", unread.word()));

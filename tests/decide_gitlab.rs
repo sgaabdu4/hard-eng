@@ -273,6 +273,28 @@ fn a_record_of_the_whole_run_is_left_out_and_replaces_none() -> Tested {
 }
 
 #[test]
+fn many_other_files_of_a_job_do_not_hide_its_records_and_replace_none() -> Tested {
+    let case = case("gitlab-many-files")?;
+    let from = writer(CHECK_JOB);
+    let own = records(&case, "check", &from, "hard-eng-records");
+    let pages: Vec<(String, Vec<u8>)> = (0..600)
+        .map(|page| (format!("coverage/{page}.html"), Vec::new()))
+        .collect();
+
+    let mut world = standard(&case)?;
+    let kept = zip_of(&[pages.clone(), own].concat())?;
+    world.artifacts.insert(CHECK_JOB, kept);
+    allows(&judged(&case, world)?);
+
+    let mut world = standard(&case)?;
+    let elsewhere = records(&case, "check", &from, "coverage");
+    let kept = zip_of(&[pages, elsewhere].concat())?;
+    world.artifacts.insert(CHECK_JOB, kept);
+    refused(&judged(&case, world)?, "no-record");
+    Ok(())
+}
+
+#[test]
 fn a_retried_check_job_with_its_own_record_is_allowed() -> Tested {
     let case = case("gitlab-retried")?;
     let mut world = standard(&case)?;

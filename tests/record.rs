@@ -2,7 +2,7 @@ mod archives;
 
 use archives::{Entry, at_limit, broken, counted, padded, patched, written};
 use hard_eng::record::{
-    Evidence, Kind, Outcome, Record, Report, Subject, Unread, Writer, read_archive,
+    Evidence, Kind, Outcome, Packed, Record, Report, Subject, Unread, Writer, read_archive,
 };
 use serde_json::{Value, json};
 use std::error::Error;
@@ -235,7 +235,7 @@ const SECOND: &[u8] = b"{\"second\":2}";
 type Form = (&'static str, Vec<u8>, Result<usize, &'static str>);
 
 fn files_of(bytes: &[u8]) -> Result<usize, &'static str> {
-    read_archive(bytes)
+    read_archive(bytes, Packed::ByGithub)
         .map(|archive| archive.files)
         .map_err(Unread::word)
 }
@@ -785,7 +785,8 @@ fn the_zip_library_reads_the_zip64_field_of_an_entry_and_a_short_or_cut_field_is
     let wrong: Vec<String> = rows
         .iter()
         .filter_map(|(fact, bytes, want)| {
-            let got = read_archive(bytes).map(|archive| (archive.files, archive.records));
+            let got = read_archive(bytes, Packed::ByGithub)
+                .map(|archive| (archive.files, archive.records));
             let right = match (&got, want) {
                 (Ok((files, records)), Ok(count)) => files == count && *records == plain,
                 (Err(unread), Err(word)) => Unread::word(*unread) == *word,
@@ -859,7 +860,7 @@ fn a_coverage_report_is_read_by_its_exact_name_and_any_other_entry_is_only_count
             .iter()
             .map(|name| (name.as_str(), &b"left"[..], Stored)),
     );
-    let archive = read_archive(&written(&entries)?).map_err(Unread::word)?;
+    let archive = read_archive(&written(&entries)?, Packed::ByGithub).map_err(Unread::word)?;
     assert_eq!(archive.files, entries.len());
     assert_eq!(
         archive.records,
@@ -883,13 +884,42 @@ fn a_coverage_report_is_read_by_its_exact_name_and_any_other_entry_is_only_count
     let wrong: Vec<String> = rows
         .iter()
         .filter_map(|(fact, bytes, want)| {
-            let got = read_archive(bytes)
+            let got = read_archive(bytes, Packed::ByGithub)
                 .map(|archive| archive.reports.len())
                 .map_err(Unread::word);
             (got != *want).then(|| format!("{fact}: got {got:?}, want {want:?}"))
         })
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn only_the_own_folder_counts_in_an_archive_of_gitlab() -> Result<(), Box<dyn Error>> {
+    let record = "hard-eng-records/t/js-lint.json";
+    let zeros = vec![0; 64 * 1024 * 1024 + 1];
+    let names = |folder: &str, count: usize| -> Vec<String> {
+        (0..count).map(|n| format!("{folder}/{n}.html")).collect()
+    };
+    let read = |others: &[String], packed: Packed| -> Result<_, Box<dyn Error>> {
+        let mut entries = vec![(record, FIRST, Stored)];
+        entries.extend(others.iter().map(|name| (name.as_str(), &b""[..], Stored)));
+        entries.push(("coverage/js-lint.json", SECOND, Stored));
+        entries.push(("coverage/big.bin", zeros.as_slice(), Deflated));
+        Ok(read_archive(&written(&entries)?, packed)
+            .map(|archive| archive.records)
+            .map_err(Unread::word))
+    };
+    let own = vec![(record.to_owned(), String::from_utf8(FIRST.into())?)];
+    let many = names("coverage", 600);
+    assert_eq!(read(&many, Packed::ByGitlab)?, Ok(own.clone()));
+    assert_eq!(read(&many, Packed::ByGithub)?, Err("more than 512 entries"));
+    let kept = |count| names("hard-eng-records/t", count);
+    assert_eq!(read(&kept(511), Packed::ByGitlab)?, Ok(own));
+    assert_eq!(
+        read(&kept(512), Packed::ByGitlab)?,
+        Err("more than 512 entries")
+    );
     Ok(())
 }
 
@@ -904,7 +934,7 @@ fn the_records_of_the_run_over_the_whole_project_beside_those_of_a_check_are_onl
     // A project can hold the word in a name of its own, and only the folder of the tree counts.
     let named = "whole/js-lint.json".to_owned();
     let entries = [&own, &whole, &deeper, &named].map(|name| (name.as_str(), FIRST, Stored));
-    let archive = read_archive(&written(&entries)?).map_err(Unread::word)?;
+    let archive = read_archive(&written(&entries)?, Packed::ByGithub).map_err(Unread::word)?;
     let text = String::from_utf8(FIRST.into())?;
     assert_eq!(archive.files, 4);
     assert_eq!(archive.records, [(own, text.clone()), (named, text)]);
