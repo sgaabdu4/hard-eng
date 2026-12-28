@@ -92,7 +92,7 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
             "goes only with proof.tool. Next step: remove it, or name the tool in place of the script.".into()
         }
         Reason::NotInBase(path) => format!(
-            "names {path}, which the base does not hold, so it cannot pin what the base does. Next step: name a test of the base, or use the kind test."
+            "names {path}, which the base does not hold, {NOT_PINNED}. Next step: name a test of the base, or use the kind test."
         ),
         Reason::NotInHead(path) => format!(
             "names {path}, which this tree does not hold. Next step: add the file, or name the right one."
@@ -171,9 +171,20 @@ pub(crate) fn not_regular(file: &str) -> String {
     format!("{file} is not a regular file of the project. Next step: put a plain file there.")
 }
 
+pub(crate) const NOT_PINNED: &str = "so it cannot pin what the base does";
+
+/// The way out of a release stands before the others.
+pub(crate) fn for_release(fault: &str, branch: &str) -> String {
+    let branch = crate::plain::one_line(branch);
+    let why = format!(
+        "{NOT_PINNED}. The hard-eng.json of the base does not name {branch} as base_branch, so a plan that landed there counts as new. Next step: for a release of {branch}, bring base_branch into the base with a request of its own first; else"
+    );
+    fault.replace(&format!("{NOT_PINNED}. Next step:"), &why)
+}
+
 pub(crate) fn not_pinned(file: &str) -> String {
     format!(
-        "the base holds no test of this name in {file}, so it cannot pin what the base does. Next step: name a test of the base, or use the kind test."
+        "the base holds no test of this name in {file}, {NOT_PINNED}. Next step: name a test of the base, or use the kind test."
     )
 }
 

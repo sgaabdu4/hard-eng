@@ -9,6 +9,7 @@ use crate::outside;
 use crate::own_rules;
 use crate::plan_text;
 use crate::prepared::Copied;
+use crate::project::Project;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, Unfixed, plain};
 use crate::service;
@@ -84,6 +85,9 @@ pub(crate) fn run_and_name_copies(
     );
     for landing in &landings {
         trees.add_gone(landing.rows.values().flat_map(|row| &row.fixes));
+        // A landed pin was judged with the base of its own request, which held the file of its test.
+        let pins = landing.rows.values().filter(|row| row.fixes.is_empty());
+        trees.base.extend(pins.map(|row| row.test.file.clone()));
     }
     let verifying = Verifying {
         root: &root,
@@ -95,6 +99,7 @@ pub(crate) fn run_and_name_copies(
         landings: &landings,
         named: &named,
         leaves_service: config.leaves_service,
+        unnamed: unnamed_branch(&root, &base),
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
@@ -290,6 +295,15 @@ struct Verifying<'a> {
     landings: &'a [Landing],
     named: &'a Named,
     leaves_service: bool,
+    /// The branch for requests that the project names now, and at the base not yet.
+    unnamed: Option<String>,
+}
+
+/// Only the project file of the base says which branch takes requests, so a change cannot name one for itself.
+fn unnamed_branch(root: &Path, base: &str) -> Option<String> {
+    let of_base = Project::base_branch_at(root, base);
+    let of_head = Project::base_branch_at(root, "HEAD");
+    of_head.filter(|_| of_base.is_none())
 }
 
 struct Judged {
@@ -311,13 +325,28 @@ impl Verifying<'_> {
         own.map(|name| plan_text::own_commit(name))
     }
 
+    /// A release asks again for what landed on a branch that its base does not name.
+    fn for_release(&self, fault: String) -> String {
+        match &self.unnamed {
+            Some(branch) => plan_text::for_release(&fault, branch),
+            None => fault,
+        }
+    }
+
     fn faults(&self, reading: &Reading) -> Vec<String> {
         let lost = self
             .named
             .lost
             .iter()
             .map(|name| plan_text::lost_commit(name));
-        criteria_faults(reading).into_iter().chain(lost).collect()
+        let of_form = criteria_faults(reading).into_iter().map(|fault| {
+            if fault.contains(plan_text::NOT_PINNED) {
+                self.for_release(fault)
+            } else {
+                fault
+            }
+        });
+        of_form.chain(lost).collect()
     }
 
     fn plan(&self) -> Result<Summary, CheckError> {
@@ -800,7 +829,7 @@ impl Verifying<'_> {
         if self.holds(self.base, &test_facts(test))? || self.kept(row.id(), test, &[])?.is_some() {
             return Ok(None);
         }
-        Ok(Some(plan_text::not_pinned(&test.file)))
+        Ok(Some(self.for_release(plan_text::not_pinned(&test.file))))
     }
 
     fn test_fault(&self, test: &NamedTest) -> Option<String> {
