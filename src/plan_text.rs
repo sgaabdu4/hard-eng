@@ -294,6 +294,18 @@ pub(crate) fn device_regression(file: &str) -> String {
     )
 }
 
+pub(crate) fn deno_regression(file: &str) -> String {
+    format!(
+        "{file} holds a test of Deno, and a regression row needs a test that bun test runs on the old code. Next step: give this row the kind test."
+    )
+}
+
+pub(crate) fn no_deno_settings(file: &str) -> String {
+    format!(
+        "not run: {file} holds a test of Deno, and no deno.json stands in a folder above it, so no command of hard-eng starts it. Next step: add that file."
+    )
+}
+
 /// `landed`: the base holds a row with this ID.
 pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> String {
     use regression::Fault;
