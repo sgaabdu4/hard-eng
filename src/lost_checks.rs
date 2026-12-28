@@ -185,7 +185,7 @@ pub(crate) fn findings(
         .iter()
         .filter_map(|file| {
             let (old, new) = (olds.get(*file).cloned().unwrap_or_default(), now(file));
-            let is_written = is_generated(file, &old) || is_generated(file, &new);
+            let is_written = is_generated(file, if old.is_empty() { &new } else { &old });
             (!is_written).then(|| Texts {
                 file: (*file).to_owned(),
                 old,

@@ -4,8 +4,7 @@ use super::python::{
     takes_from, takes_from_root,
 };
 use super::{
-    Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, python, python_names, report,
-    text_of,
+    Files, NAMED, Run, Told, Tools, agrees, is_in_pack, python, python_names, report, text_of,
 };
 use crate::git;
 use crate::graph::join;
@@ -775,7 +774,7 @@ pub(super) fn judge(
     let mut notes = BTreeSet::new();
     for (number, one) in judged(run, &files.judged).into_iter().enumerate() {
         let (owner, mut sources) = (one.owner, one.sources);
-        sources.retain(|path| !is_generated(run.root, path));
+        sources.retain(|path| !files.is_by_tool(run.root, path));
         if sources.is_empty() {
             continue;
         }
