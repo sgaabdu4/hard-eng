@@ -1,7 +1,7 @@
 //! Which lines of a Python file need a test: not a comment, not the settings of a tool, not a step of a database migration.
 
 use super::python::{OwnTests, own_tests};
-use super::{is_generated, text_of};
+use super::text_of;
 use crate::git::{self, TreeHasher};
 use crate::work::base_name;
 use crate::work::{CheckError, Loaded};
@@ -155,10 +155,7 @@ pub(super) fn is_settings(root: &Path, path: &str) -> bool {
 
 /// A test must reach the lines of this file.
 pub(super) fn is_code(root: &Path, path: &str) -> bool {
-    path.ends_with(".py")
-        && !is_named_test(root, path)
-        && !is_settings(root, path)
-        && !is_generated(root, path)
+    path.ends_with(".py") && !is_named_test(root, path) && !is_settings(root, path)
 }
 
 /// The tool whose program runs the steps of this file, by the place of the file and by its own names.

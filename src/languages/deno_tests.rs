@@ -95,10 +95,11 @@ fn changed_code(loaded: &Loaded) -> Vec<String> {
             && !deno::is_test(path)
             && !holds_test(loaded, path)
             && git::is_project_file(&loaded.root, path)
-            && !super::is_generated(&loaded.root, path)
             && statement_lines(path, &bytes()) > 0
     });
-    paths.cloned().collect()
+    let mut paths = paths.cloned().collect();
+    super::leave_by_tool(&loaded.root, &loaded.base, &mut paths);
+    paths
 }
 
 /// The jobs of `verify` that this change needs.

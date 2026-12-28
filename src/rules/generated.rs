@@ -75,6 +75,15 @@ fn is_mark(c: char) -> bool {
     !c.is_alphanumeric() && c != '@'
 }
 
+/// A mark that names no tool frees nothing: whoever writes the code can put it there.
+fn names_tool(after: &str) -> bool {
+    ["by ", "from ", "with ", "using "]
+        .iter()
+        .find_map(|word| after.strip_prefix(word))
+        .is_some_and(|tool| !tool.trim_start().is_empty())
+        || after.starts_with("signedsource<<")
+}
+
 fn is_header(line: &str) -> bool {
     let words: Vec<&str> = line.split_whitespace().collect();
     let line = words.join(" ").to_lowercase();
@@ -83,8 +92,8 @@ fn is_header(line: &str) -> bool {
         return true;
     }
     loop {
-        if rest.split(' ').next() == Some("@generated") {
-            return true;
+        if let Some(after) = rest.strip_prefix("@generated ") {
+            return names_tool(after);
         }
         let is_alone = |after: &str| !after.trim_start().starts_with(char::is_alphabetic);
         let mut ends = WORDS.iter().filter_map(|words| rest.strip_prefix(words));

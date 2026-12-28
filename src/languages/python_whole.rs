@@ -5,7 +5,7 @@ use super::python::{self, MANIFEST, is_source, projects};
 use super::python_circles::{Edges, circles, new_circles};
 use super::python_code::{self, is_test_file, named_tests};
 use super::python_types::{installed, needs_packages};
-use super::{Files, NAMED, Run, Told, Tools, is_generated, is_in_pack, report, some, text_of};
+use super::{Files, NAMED, Run, Told, Tools, is_in_pack, report, some, text_of};
 use crate::git::{self, EMPTY_TREE};
 use crate::graph::{join, shown};
 use crate::private::PrivateFolder;
@@ -870,7 +870,8 @@ pub(super) fn judge(
         told.findings.extend(new);
         told.old.extend(old);
     }
-    let is_judged = |one: &Location| !is_source(&one.file) || !is_generated(run.root, &one.file);
+    let is_judged =
+        |one: &Location| !is_source(&one.file) || !files.is_by_tool(run.root, &one.file);
     told.findings.retain(is_judged);
     told.old.retain(is_judged);
     told.reports = now.reports;
