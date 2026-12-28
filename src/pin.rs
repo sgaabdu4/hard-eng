@@ -376,6 +376,15 @@ pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
     Ok(stays(root, base)?.is_none())
 }
 
+/// The version of each of the two lock files, where the address of its release names one.
+pub(crate) fn versions(root: &Path, base: &str) -> Option<(Option<String>, Option<String>)> {
+    let Ok(Seen::Both(locks)) = seen(root, base) else {
+        return None;
+    };
+    let version = |builds: &Builds| release(builds).ok().map(|(_, version)| version);
+    Some((version(&locks.before), version(&locks.after)))
+}
+
 /// What is not known about the order of the two versions. A later commit of the base can name a
 /// newer release than the one where the branch started.
 fn order(root: &Path, from: &str, tip: &str) -> Result<Option<String>, String> {
