@@ -18,7 +18,8 @@ fn put(repo: &Repo, path: &str, body: &str) -> Fine {
     if let Some(folder) = file.parent() {
         fs::create_dir_all(folder)?;
     }
-    Ok(fs::write(file, body)?)
+    fs::write(file, "")?;
+    repo.append(path, body)
 }
 
 fn commit(repo: &mut Repo) -> Fine {

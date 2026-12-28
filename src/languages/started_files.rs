@@ -275,6 +275,7 @@ fn starts(root: &Path, value: &Value, place: Place<'_>, lost: &str, found: &mut 
                 };
                 let own = text
                     .strip_prefix("./")
+                    .or_else(|| text.strip_prefix("$/"))
                     .map(|folder| folder.trim_end_matches('/'));
                 let is_lost = |own: &str| {
                     let folder = lost.rsplit_once('/').map_or("", |(folder, _)| folder);
