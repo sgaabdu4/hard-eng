@@ -125,8 +125,7 @@ pub(crate) fn settle(
         .map_err(|error| error.0)?;
     let branch = found.head.git_ref.clone();
     says(Step::Named(branch.clone()));
-    let stands = judged(host, root, repo, &found, head, says).unwrap_or_else(Stands::Needed);
-    Ok((branch, stands))
+    Ok((branch, judged(host, root, repo, &found, head, says)?))
 }
 
 fn judged(
@@ -216,6 +215,8 @@ fn judged(
     match host.found::<Branch>(&at) {
         Ok(None) => Ok(Stands::Gone),
         Ok(Some(now)) if now.commit.sha == head => Ok(Stands::NotOurs(why)),
-        _ => Ok(Stands::Needed(why)),
+        Ok(Some(_)) => Ok(Stands::Needed(why)),
+        // It can be deleted.
+        Err(_) => Err(why),
     }
 }

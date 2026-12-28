@@ -280,43 +280,12 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
         if note.proves(tree).is_none() {
             return Err("its branch has commits that were not merged".into());
         }
-        if is_deleted(tree) {
-            forget(repository, tree, note)?;
-            continue;
-        }
+        // A folder that is not there can be moved or on a disk that is away, so `assess` keeps it until Git prunes it.
         let done = repository.assess(tree).map_err(|why| why.what)?;
         refuse_use(repository, &done)?;
         set_aside(repository, tree, &done, note)?;
     }
     delete_branch(repository, note)
-}
-
-/// Somebody deleted the folder. With the folder around it gone too, it can lie on a disk that is not there now.
-fn is_deleted(tree: &Tree) -> bool {
-    let is_gone = |path: &Path| {
-        let found = path.symlink_metadata();
-        found.is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-    };
-    let has_place = tree.path.parent().is_some_and(Path::is_dir);
-    tree.locked.is_none() && is_gone(&tree.path) && has_place
-}
-
-fn forget(repository: &mut Repository, tree: &Tree, note: &Note) -> Result<(), String> {
-    let anchor = &repository.anchor;
-    let named = tree.path.join(".git");
-    let admins = fs::read_dir(repository.common.join("worktrees"))
-        .into_iter()
-        .flatten();
-    let is_its = |admin: &PathBuf| {
-        fs::read_to_string(admin.join("gitdir")).is_ok_and(|at| Path::new(at.trim_end()) == named)
-    };
-    let admin = admins.flatten().map(|one| one.path()).find(is_its);
-    let admin = admin.ok_or("its folder is not there")?;
-    let name = place(&repository.common, &tree.path, now())?;
-    keep_commits(anchor, &name, &logged(anchor, &admin, &note.tip)?)?;
-    tidy_git::remove(anchor, &tree.path)?;
-    repository.trees.retain(|one| one.path != tree.path);
-    Ok(())
 }
 
 /// What a run that nobody watches asks beyond `tidy`.
@@ -342,9 +311,18 @@ fn refuse_use(repository: &Repository, done: &Finished) -> Result<(), String> {
             "containers were started from it, and only `hard-eng tidy` by hand removes them".into(),
         ),
         // With no server no container runs.
-        Err(problem) if problem.to_lowercase().contains("connect to the docker") => Ok(()),
+        Err(problem) if is_off(&problem.to_lowercase()) => Ok(()),
         Err(problem) => Err(problem),
     }
+}
+
+/// A server that this account may not ask can run containers all the same.
+fn is_off(problem: &str) -> bool {
+    let words = [
+        "cannot connect to the docker daemon",
+        "failed to connect to the docker api",
+    ];
+    words.iter().any(|one| problem.contains(one)) && !problem.contains("permission denied")
 }
 
 fn set_aside(
@@ -353,16 +331,22 @@ fn set_aside(
     done: &Finished,
     note: &Note,
 ) -> Result<(), String> {
+    if !is_one_disk(&repository.common, &done.path) {
+        return Err("it is on another disk than the Git folder".into());
+    }
     let anchor = &repository.anchor;
     let name = place(&repository.common, &done.path, now())?;
     let to = repository.common.join(ASIDE).join(&name);
     keep_commits(anchor, &name, &logged(anchor, &done.admin, &note.tip)?)?;
     fs::rename(&done.path, &to).map_err(|error| {
         fs::remove_dir(&to).ok();
+        drop_names(anchor, &name);
         format!("it cannot be moved to the Git folder: {error}")
     })?;
     if let Err(problem) = tidy_git::remove(anchor, &tree.path) {
-        fs::rename(&to, &done.path).ok();
+        if fs::rename(&to, &done.path).is_ok() {
+            drop_names(anchor, &name);
+        }
         return Err(problem);
     }
     repository.trees.retain(|one| one.path != tree.path);
@@ -474,26 +458,30 @@ fn delete_old(anchor: &Path, common: &Path) {
         let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let list = [
-            "for-each-ref",
-            "--format=%(refname)",
-            &format!("{REFS}/{name}/"),
-        ];
-        let Ok(refs) = tidy_git::read(anchor, &list) else {
-            continue;
-        };
-        let refs = git::escaped(&refs);
-        let is_gone = |one: &str| tidy_git::read(anchor, &["update-ref", "-d", one]).is_ok();
-        if refs.lines().all(is_gone) {
+        if drop_names(anchor, name) {
             fs::remove_dir_all(&folder).ok();
         }
     }
 }
 
+/// Takes back the names that `keep_commits` gave. Gives whether none is left.
+fn drop_names(anchor: &Path, name: &str) -> bool {
+    let of = format!("{REFS}/{name}/");
+    let Ok(refs) = tidy_git::read(anchor, &["for-each-ref", "--format=%(refname)", &of]) else {
+        return false;
+    };
+    let is_gone = |one: &str| tidy_git::read(anchor, &["update-ref", "-d", one]).is_ok();
+    git::escaped(&refs).lines().all(is_gone)
+}
+
+fn is_one_disk(one: &Path, other: &Path) -> bool {
+    let disk = |path: &Path| fs::metadata(path).ok().map(|one| one.dev());
+    disk(one).is_some() && disk(one) == disk(other)
+}
+
 /// A folder on another disk cannot be moved to the Git folder in one step, so a person removes it.
 pub(crate) fn how(common: &Path, tree: &Path) -> &'static str {
-    let disk = |path: &Path| fs::metadata(path).ok().map(|one| one.dev());
-    if disk(common).is_some() && disk(common) == disk(tree) {
+    if is_one_disk(common, tree) {
         LATER
     } else {
         BY_HAND

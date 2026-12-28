@@ -184,6 +184,8 @@ struct World {
     deleted: (u16, Value),
     /// How long the host takes for a deletion.
     slow: Duration,
+    /// Whether the host answers nothing more about the branch after a deletion.
+    is_lost: bool,
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -211,6 +213,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         onto: json!([]),
         from: json!([]),
         slow: Duration::ZERO,
+        is_lost: false,
         deleted: (
             200,
             json!({"data": {"updateRefs": {"clientMutationId": null}}}),
@@ -335,6 +338,7 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
         "/rules/branches/release/next" => Reply::json(&world.rules),
         // An earlier request of the same branch, which is merged.
         "/pulls/5" => Reply::json(&with(pull(world), &world.after.1)),
+        "/branches/work" if world.is_lost && time > 1 => reply(&(500, json!({}))),
         "/branches/work" => world
             .source
             .as_ref()
@@ -1232,36 +1236,50 @@ fn a_host_that_is_slow_or_wrong_leaves_a_note_and_true_words() -> Tested {
     let kept: Value = serde_json::from_slice(&fs::read(&notes)?)?;
     assert_eq!(kept[0]["branch"], json!("work"), "{kept}");
     fs::remove_file(&notes)?;
-    let mut world = standard(&case)?;
-    world.source = branch(&case.head, false);
-    world.slow = Duration::from_secs(8);
-    let answer = ask(&case, world)?;
-    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
-    let words = "not known if the branch work is deleted";
-    assert!(answer.out.contains(words), "{}", answer.out);
-    assert!(answer.out.contains("refs/heads/work"), "{}", answer.out);
-    assert!(notes.exists());
+    let mut slow = standard(&case)?;
+    slow.slow = Duration::from_secs(8);
+    let mut lost = standard(&case)?;
+    lost.deleted = (500, json!({}));
+    lost.is_lost = true;
+    for mut world in [slow, lost] {
+        world.source = branch(&case.head, false);
+        let answer = ask(&case, world)?;
+        assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+        let words = "not known if the branch work is deleted";
+        assert!(answer.out.contains(words), "{}", answer.out);
+        assert!(answer.out.contains("refs/heads/work"), "{}", answer.out);
+        fs::remove_file(&notes)?;
+    }
     Ok(())
 }
 
 #[test]
-fn a_reader_that_leaves_after_the_answer_changes_no_exit_code() -> Tested {
-    let case = case("merge-reader")?;
-    let mut world = standard(&case)?;
-    world.source = branch(&case.head, false);
-    world.slow = Duration::from_millis(500);
-    let fake = start(world)?;
-    let mut child = program()?
-        .args(["merge", "--repo", REPO, "--pr", "7", "--method", "rebase"])
-        .current_dir(&case.root)
-        .env("GITHUB_ACTIONS", "true")
-        .env("GITHUB_API_URL", fake.address())
-        .env("GITHUB_TOKEN", "test-token")
-        .stdout(std::process::Stdio::piped())
-        .spawn()?;
-    let mut line = String::new();
-    BufReader::new(child.stdout.take().ok_or("no output")?).read_line(&mut line)?;
-    assert!(line.contains("is merged as"), "{line}");
-    assert_eq!(child.wait()?.code(), Some(0));
+fn a_reader_that_leaves_changes_no_exit_code_and_stops_no_clean_up() -> Tested {
+    for (name, waits) in [("merge-reader", true), ("merge-reader-gone", false)] {
+        let case = case(name)?;
+        let mut world = standard(&case)?;
+        world.source = branch(&case.head, false);
+        world.slow = Duration::from_millis(500);
+        let fake = start(world)?;
+        let mut child = program()?
+            .args(["merge", "--repo", REPO, "--pr", "7", "--method", "rebase"])
+            .current_dir(&case.root)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_API_URL", fake.address())
+            .env("GITHUB_TOKEN", "test-token")
+            .stdout(std::process::Stdio::piped())
+            .spawn()?;
+        let out = child.stdout.take().ok_or("no output")?;
+        if waits {
+            let mut line = String::new();
+            BufReader::new(out).read_line(&mut line)?;
+            assert!(line.contains("is merged as"), "{line}");
+        } else {
+            drop(out);
+        }
+        assert_eq!(child.wait()?.code(), Some(0), "{name}");
+        let calls = fake.targets();
+        assert!(calls.iter().any(|call| call.target == "/graphql"), "{name}");
+    }
     Ok(())
 }

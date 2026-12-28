@@ -9,11 +9,11 @@ use crate::host_write::{MergePull, Put, WriteHost};
 use crate::merged_branch::{self, Judged, Stands, Step};
 use crate::plain::one_line;
 use crate::settled_review::Settled;
+use crate::start;
 use crate::tidy::{self, By};
 use crate::tidy_merged::{self, Turn};
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::mpsc;
@@ -411,6 +411,11 @@ fn heard(root: &Path, asked: &[(u64, String)], settle: Settle) -> Vec<Heard> {
     all
 }
 
+/// A reader that left takes nothing from a merge that is done.
+fn say(line: &str) {
+    start::as_it_is(&start::told(format!("{line}\n"))).ok();
+}
+
 /// The command that makes the branch again. A name can hold words of a shell.
 fn back(branch: &str, head: &str) -> String {
     let place = git::shell_word(Path::new(&format!("{head}:refs/heads/{branch}")));
@@ -508,16 +513,11 @@ pub fn command(words: &[&str]) -> ExitCode {
     };
     match told {
         Ok((line, head, base)) => {
-            println!("{line}");
-            for line in red {
-                println!("{line}");
-            }
             // The answer is out before the clean-up, so nothing that comes now can hide it.
-            let mut out = std::io::stdout();
-            out.flush().ok();
+            say(&line);
+            red.iter().for_each(|line| say(line));
             for line in settle.map_or_else(Vec::new, |ask| clean_up(&config, &head, &base, ask)) {
-                // A reader that left after the answer takes nothing from the merge.
-                writeln!(out, "{line}").ok();
+                say(&line);
             }
             ExitCode::SUCCESS
         }

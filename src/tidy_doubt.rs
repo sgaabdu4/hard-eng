@@ -47,6 +47,8 @@ const PACKED: [&str; 6] = ["bz2", "gz", "lz4", "xz", "zip", "zst"];
 const ARCHIVES: [&str; 4] = ["7z", "tar", "tgz", "zip"];
 const OUTPUTS: [&str; 5] = [".cache", "build", "coverage", "dist", "target"];
 const EXPORTS: [&str; 3] = ["backup", "dump", "export"];
+/// `next build` writes these about its pages.
+const OF_NEXT: [&str; 2] = [".next/export-detail.json", ".next/export-marker.json"];
 /// A longer SQL file, or one that cannot be read, can hold rows.
 const READ: u64 = 1 << 20;
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
@@ -156,6 +158,9 @@ fn is_table(file: &Path) -> bool {
     };
     let name = inner.file_name().map(lower).unwrap_or_default();
     let is_said = |word: &str| name.windows(word.len()).any(|part| part == word.as_bytes());
+    if OF_NEXT.iter().any(|one| file.ends_with(one)) {
+        return false;
+    }
     ends(&inner, &ROWS) || ends(&inner, &["json"]) && EXPORTS.iter().any(|word| is_said(word))
 }
 
@@ -163,7 +168,26 @@ fn is_put_archive(file: &Path) -> bool {
     let is_archive = ends(file, &ARCHIVES) || ends(&file.with_extension(""), &["tar"]);
     let folder = file.parent().and_then(Path::file_name);
     let is_output = folder.is_some_and(|name| OUTPUTS.iter().any(|one| name == *one));
-    is_archive && is_output
+    is_archive && is_output && !is_beside_its_wheel(file)
+}
+
+/// Whether the build of a Python package made the archive: `name-1.0.tar.gz` stands beside `name-1.0-py3-none-any.whl`.
+fn is_beside_its_wheel(file: &Path) -> bool {
+    let name = file.file_name().and_then(|name| name.to_str());
+    let (Some(folder), Some(name)) = (
+        file.parent(),
+        name.and_then(|name| name.strip_suffix(".tar.gz")),
+    ) else {
+        return false;
+    };
+    let is_wheel = |other: &str| {
+        let rest = other
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('-'));
+        rest.is_some_and(|rest| rest.ends_with(".whl"))
+    };
+    let mut others = fs::read_dir(folder).into_iter().flatten().flatten();
+    others.any(|other| other.file_name().to_str().is_some_and(is_wheel))
 }
 
 /// Whether the file is an export of tables, or SQL that can hold rows of a database. Each doubt says yes.

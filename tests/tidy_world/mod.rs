@@ -22,6 +22,7 @@ if [ "$1 $2" = "context inspect" ]; then
     exit 0
 fi
 [ -f "$state/hang" ] && exec /bin/sleep 30
+if [ -s "$state/fail" ]; then /bin/cat "$state/fail" >&2; exit 1; fi
 if [ -f "$state/fail" ]; then echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
 for last; do :; done
 project=${last##*=}

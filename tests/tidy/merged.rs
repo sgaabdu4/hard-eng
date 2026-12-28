@@ -321,6 +321,16 @@ fn a_docker_with_no_server_keeps_nothing_and_one_that_has_a_fault_keeps_the_work
     run(&world)?;
     assert!(trees[1].exists());
     fs::remove_file(world.docker.join("endpoint"))?;
+    // The words of Docker 29 for an account that may not ask a server that runs.
+    fs::write(
+        world.docker.join("fail"),
+        "permission denied while trying to connect to the docker API at unix:///var/run/docker.sock\n",
+    )?;
+    run(&world)?;
+    assert!(trees[1].exists());
+    note(&world, &["fault"], None)?;
+    run(&world)?;
+    why(&world, "fault", "permission denied")?;
     fs::write(world.docker.join("fail"), "")?;
     note(&world, &["off"], None)?;
     run(&world)?;
@@ -329,25 +339,68 @@ fn a_docker_with_no_server_keeps_nothing_and_one_that_has_a_fault_keeps_the_work
 }
 
 #[test]
-fn a_folder_that_somebody_deleted_frees_its_branch_only_when_its_disk_is_there() -> Tested {
-    let (world, trees) = world("merged-by-rm", &[], &["here"])?;
-    let away = world.path("disk/wt-away");
-    fs::create_dir(world.path("disk"))?;
-    let add = [
-        "worktree",
-        "add",
-        "-q",
-        "-b",
-        "away",
-        World::text(&away)?,
-        "origin/main",
-    ];
-    world.git(&world.main, &add)?;
-    fs::remove_dir_all(&trees[0])?;
-    fs::rename(world.path("disk"), world.path("unplugged"))?;
-    note(&world, &["here", "away"], None)?;
+fn a_worktree_whose_folder_was_moved_keeps_its_index_until_git_prunes_it() -> Tested {
+    let (world, trees) = world("merged-moved", &[], &["moved"])?;
+    let away = world.path("away");
+    world.write(&trees[0], "staged.txt", "only in the index\n")?;
+    world.git(&trees[0], &["add", "staged.txt"])?;
+    fs::rename(&trees[0], &away)?;
+    note(&world, &["moved"], None)?;
     run(&world)?;
-    assert!(!world.has_branch("here")?);
-    why(&world, "away", "not there")?;
+    why(&world, "moved", "not there")?;
+    let staged = world.git(&away, &["show", ":staged.txt"])?;
+    assert_eq!(staged, "only in the index");
+    world.git(&world.main, &["worktree", "prune", "--expire", "now"])?;
+    note(&world, &["moved"], None)?;
+    run(&world)?;
+    assert!(!world.has_branch("moved")?);
+    Ok(())
+}
+
+/// The memory disk of Linux is another disk than that of the repository.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_worktree_on_another_disk_stays_and_leaves_no_names_behind() -> Tested {
+    let (world, _) = world("merged-disk", &[], &[])?;
+    let away = PathBuf::from(format!("/dev/shm/hard-eng-disk-{}", std::process::id()));
+    let place = World::text(&away)?;
+    world.git(
+        &world.main,
+        &["worktree", "add", "-q", "-b", "away", place, "origin/main"],
+    )?;
+    set_age(&world, &away, 1)?;
+    note(&world, &["away"], None)?;
+    let ran = run(&world);
+    let is_there = away.exists();
+    fs::remove_dir_all(&away)?;
+    ran?;
+    assert!(is_there);
+    why(&world, "away", "another disk")?;
+    let refs = world.git(&world.main, &["for-each-ref", "refs/hard-eng/removed/"])?;
+    assert!(refs.is_empty() && aside(&world).is_empty(), "{refs}");
+    Ok(())
+}
+
+#[test]
+fn what_a_build_writes_under_the_name_of_an_export_keeps_no_worktree() -> Tested {
+    let (world, trees) = world(
+        "merged-built",
+        &["package.json", "pyproject.toml"],
+        &["built", "put"],
+    )?;
+    for tree in &trees {
+        world.write(tree, ".next/export-marker.json", "{}\n")?;
+        world.write(tree, ".next/export-detail.json", "{}\n")?;
+        world.write(tree, "dist/app-0.1.tar.gz", "made\n")?;
+        world.write(tree, "dist/app-0.1-py3-none-any.whl", "made\n")?;
+    }
+    world.write(&trees[1], "dist/old.tar.gz", "only here\n")?;
+    for tree in &trees {
+        set_age(&world, tree, 1)?;
+    }
+    note(&world, &["built", "put"], None)?;
+    run(&world)?;
+    assert!(!trees[0].exists());
+    why(&world, "put", "dist/old.tar.gz")?;
     Ok(())
 }
