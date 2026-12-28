@@ -183,11 +183,25 @@ fn all_known(loaded: &work::Loaded) -> Result<Paths, String> {
     changes.map(|one| known(loaded, one).cloned()).collect()
 }
 
+/// Whether no tool of the tests takes the file by a rule of its own, so that each reader names it or its folder.
+fn is_only_read_by_name(path: &str) -> bool {
+    const ENDINGS: [&str; 12] = [
+        "md", "dart", "css", "png", "jpg", "jpeg", "webp", "avif", "svg", "gif", "ico", "woff2",
+    ];
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    !path.starts_with(".he/")
+        && (["pubspec.yaml", "pubspec.lock"].contains(&name)
+            || ending.is_some_and(|ending| ENDINGS.contains(&ending)))
+}
+
 /// The path of a change whose readers can be found.
 fn known<'a>(loaded: &work::Loaded, change: &'a git::Change) -> Result<&'a String, String> {
     let path = &change.path;
-    let is_known =
-        tsc::is_source(path) || is_text_for_people(path) || documents::is_plan(&loaded.root, path);
+    let is_known = tsc::is_source(path)
+        || is_text_for_people(path)
+        || is_only_read_by_name(path)
+        || documents::is_plan(&loaded.root, path);
     if change.deleted {
         return Err(format!("{path} is gone"));
     }

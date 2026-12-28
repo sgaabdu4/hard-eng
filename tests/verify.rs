@@ -687,6 +687,51 @@ fn a_document_runs_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Error
 }
 
 #[test]
+fn a_file_that_a_tool_reads_only_by_name_starts_only_its_readers() -> Result<(), Box<dyn Error>> {
+    let near = BTreeSet::from([
+        "packages/app-one/src/invoice.test.ts".to_owned(),
+        "packages/consumer/src/summary.test.ts".to_owned(),
+        "packages/shared/src/money.test.ts".to_owned(),
+    ]);
+    let far = "packages/app-two/src/far.test.ts";
+    let mut all = near.clone();
+    all.insert(far.to_owned());
+    let others = [
+        ("DESIGN.md", "# Design\n"),
+        ("packages/app-two/src/look.css", "a { color: red; }\n"),
+        ("functions/pubspec.lock", "packages: {}\n"),
+        ("functions/lib/main.dart", "void main() {}\n"),
+        ("images/logo.svg", "<svg/>\n"),
+    ];
+    let changed = [&[COMMENT], &others[..]].concat();
+    assert_eq!(started("verify-by-name", &[], &changed)?, near);
+    let ways = [
+        (
+            "design",
+            "expect(readFileSync(join(import.meta.dir, \"../../../DESIGN.md\"), \"utf8\")).toContain(\"Design\");",
+        ),
+        (
+            "css",
+            "expect(import.meta.resolve(\"./look.css\")).toBeDefined();",
+        ),
+        (
+            "folder",
+            "expect(readdirSync(join(import.meta.dir, \"../../../images\")).length).toBe(1);",
+        ),
+        (
+            "grep",
+            "expect(require(\"node:child_process\").execSync(\"git grep -l packages\")).toBeDefined();",
+        ),
+    ];
+    for (name, line) in ways {
+        let own = [(far, &*reading(line))];
+        let ran = started(&format!("verify-by-name-{name}"), &own, &changed)?;
+        assert_eq!(ran, all, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_plan_file_starts_only_the_tests_that_can_read_it() -> Result<(), Box<dyn Error>> {
     const PLAN: &str = "features/total/criteria.json";
     let near = BTreeSet::from([

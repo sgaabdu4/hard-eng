@@ -244,7 +244,7 @@ impl Scope {
     }
 }
 
-fn is_counted_test(root: &Path, package: &str, file: &str) -> bool {
+pub(crate) fn is_counted_test(root: &Path, package: &str, file: &str) -> bool {
     is_test_file(file)
         && !has_modules_folder(file)
         && !work::has_dot_folder(package, file)
