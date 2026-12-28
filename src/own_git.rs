@@ -13,12 +13,33 @@ const REACH: [&str; 6] = [
     "GIT_SSL_CAINFO",
 ];
 
-/// Brings one name of `origin` into the clone, with the access that the clone itself has.
+/// Brings one name of `origin` into the clone.
 pub(crate) fn fetched(root: &Path, name: &str) -> Result<(), String> {
+    let args = ["fetch", "--quiet", "--no-tags", "origin", name];
+    of_host(root, &args).map(|_| ())
+}
+
+/// The default branch as `origin` names it now. The clone's own note of it can be set by anyone here.
+pub(crate) fn default_now(root: &Path) -> Result<Option<String>, String> {
+    let said = of_host(root, &["ls-remote", "--symref", "origin", "HEAD"])?;
+    let said = String::from_utf8(said).map_err(|_| "git named no branch".to_owned())?;
+    let mut names = said.lines().filter_map(|line| {
+        let (name, _) = line.strip_prefix("ref: refs/heads/")?.split_once('\t')?;
+        Some(name.to_owned())
+    });
+    Ok(names.next())
+}
+
+/// What Git says after a call to the host, with the access that the clone itself has.
+fn of_host(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut command = tool_command(Path::new("git"), root);
     command
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["fetch", "--quiet", "--no-tags", "origin", name]);
+        // A question for a sign-in ends at once: nobody is there to answer it.
+        .env("GIT_ASKPASS", "false")
+        .env("SSH_ASKPASS", "false")
+        .env("SSH_ASKPASS_REQUIRE", "force")
+        .args(args);
     // `tool_command` gives no program the way out of this machine.
     for name in REACH {
         if let Some(value) = std::env::var_os(name) {
@@ -28,9 +49,10 @@ pub(crate) fn fetched(root: &Path, name: &str) -> Result<(), String> {
     let out = booking::output(&mut command, Stdio::null())
         .map_err(|error| format!("git cannot start: {}", error.kind()))?;
     if out.status.success() {
-        Ok(())
+        Ok(out.stdout)
     } else {
-        Err("git fetch failed".to_owned())
+        let name = args.first().copied().unwrap_or_default();
+        Err(format!("git {name} failed"))
     }
 }
 

@@ -1,4 +1,5 @@
 mod lessons;
+mod reports;
 
 use super::Tested;
 use super::counted::{Cost, Counted};

@@ -6,7 +6,7 @@ use crate::hook::repeat;
 use crate::learn::{Answer, Escaped};
 use crate::learn_store::Book;
 use crate::look_back_store;
-use crate::{blocked_write, check, git, jobs, rules};
+use crate::{blocked_write, check, git, jobs, raised, rules};
 use std::borrow::Cow;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
@@ -34,6 +34,8 @@ const ANSWER: &str = "hard-eng learn --cause <id> --assumed <text> --seen <text>
 struct Args<'a> {
     root: &'a Path,
     words: Words<'a>,
+    /// What every repository gains.
+    report: Option<raised::Words<'a>>,
 }
 
 enum Words<'a> {
@@ -48,6 +50,8 @@ enum Words<'a> {
         by: Option<&'a str>,
         reason: Option<&'a str>,
     },
+    /// An idea that belongs to no lesson.
+    Report,
 }
 
 struct Fault<'a> {
@@ -59,7 +63,12 @@ struct Fault<'a> {
 
 /// Exit 1: a cause that was seen twice has no answer. Exit 2: wrong use, or nothing is known.
 pub(crate) fn command(words: &[&str]) -> ExitCode {
-    let Some(Args { root, words }) = parse(words) else {
+    let Some(Args {
+        root,
+        words,
+        report,
+    }) = parse(words)
+    else {
         eprintln!("usage: hard-eng {}", usage_of("learn"));
         return ExitCode::from(2);
     };
@@ -68,9 +77,21 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         Words::Answer { id, texts } => answer(root, id, texts),
         Words::Escaped(fault) => escaped(root, &fault),
         Words::Lesson { id, by, reason } => lesson(root, id, by, reason),
+        Words::Report => Ok((String::new(), 0)),
     };
     match done {
-        Ok((text, code)) => crate::blocked_tell::said(&text, code),
+        Ok((text, code)) => {
+            let ended = crate::blocked_tell::said(&text, code);
+            // The answer is stored in each case, so a fault of the report undoes none.
+            let Some(report) = report else { return ended };
+            match project_of(root).and_then(|root| raised::add(&root, &report)) {
+                Ok(told) => crate::blocked_tell::said(&(told + "\n"), code),
+                Err(why) => {
+                    eprintln!("hard-eng learn: {why}");
+                    ExitCode::from(2)
+                }
+            }
+        }
         Err(why) => {
             eprintln!("hard-eng learn: {why}");
             ExitCode::from(2)
@@ -82,6 +103,7 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
     let [mut root, mut id, mut assumed, mut seen, mut result] = [None; 5];
     let [mut rule, mut file, mut job, mut now_by] = [None; 4];
     let [mut lesson, mut by, mut reason] = [None; 3];
+    let [mut general, mut serves] = [None; 2];
     let mut is_escaped = false;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
@@ -94,6 +116,8 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
             "--lesson" => &mut lesson,
             "--by" => &mut by,
             "--reason" => &mut reason,
+            "--general" => &mut general,
+            "--serves" => &mut serves,
             "--cause" => &mut id,
             "--assumed" => &mut assumed,
             "--seen" => &mut seen,
@@ -118,9 +142,22 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
         }),
         _ => return None,
     };
+    let report = match (general, serves) {
+        // The names of the project that the agent works in are refused, so no other project is named.
+        (Some(_), _) if root.is_some() => return None,
+        (Some(text), Some(serves)) => Some(raised::Words {
+            text,
+            serves,
+            about: lesson,
+        }),
+        (None, None) => None,
+        _ => return None,
+    };
     let words = match (id, assumed, seen, result, fault) {
         (None, None, None, None, None) => match lesson {
-            None if by.is_none() && reason.is_none() => Words::Tell,
+            None if by.or(reason).is_some() => return None,
+            None if report.is_some() => Words::Report,
+            None => Words::Tell,
             Some(id) if by.is_some() != reason.is_some() => Words::Lesson { id, by, reason },
             _ => return None,
         },
@@ -135,6 +172,7 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
     Some(Args {
         root: Path::new(root.unwrap_or(".")),
         words,
+        report,
     })
 }
 
@@ -156,6 +194,7 @@ fn tell(root: &Path) -> Result<(String, u8), String> {
         text.extend(repeated.into_iter().map(|line| line + "\n"));
     }
     text.extend(look_back_store::counted(root).map(|line| line + "\n"));
+    text.extend(raised::told(root).map(|lines| lines + "\n"));
     Ok((text, code))
 }
 

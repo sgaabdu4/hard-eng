@@ -92,6 +92,11 @@ fn read(seen: &mut Seen, mut rows: File) -> Option<()> {
     Some(())
 }
 
+/// A file of the project of `root` that no age removes.
+pub(crate) fn project_file(root: &Path, ending: &str) -> Option<PathBuf> {
+    Some(folder()?.join(format!("{}.{ending}", project(root)?)))
+}
+
 fn lessons_file(folder: &Path, project: &str) -> PathBuf {
     folder.join(format!("{project}.lessons"))
 }
@@ -203,7 +208,10 @@ fn is_old(file: &Path) -> bool {
 }
 
 fn remove_old(folder: &Path) {
-    let is_answer = |file: &PathBuf| file.extension().is_some_and(|end| end == "lessons");
+    let is_answer = |file: &PathBuf| {
+        file.extension()
+            .is_some_and(|end| end == "lessons" || end == "raised")
+    };
     for file in files(folder).filter(|file| is_old(file) && !is_answer(file)) {
         fs::remove_file(file).ok();
     }
