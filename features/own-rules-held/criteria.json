@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "outcome": "An agent that changes Hard Eng and knows nothing of its rules is stopped by the repository before the push, or is asked about them by the reader.",
+  "scope": "One table names each rule and the tests that hold it. The lint part of the gate, which runs before each push, refuses a rule that nothing holds, and a test, a check or a rule that goes with no reason. A test counts the programs that check and verify start after five kinds of change. The brief of a review holds the questions of the project. No check of a project changes.",
+  "undo": "Revert the commits.",
+  "criteria": [
+    {
+      "id": "table",
+      "text": "A rule that names no test and has no question for the reader is refused.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_rule_that_names_no_test_and_has_no_question" }
+    },
+    {
+      "id": "gone",
+      "text": "A test, a check or a rule goes only with its reason in a commit message.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason" }
+    },
+    {
+      "id": "work",
+      "text": "Check and verify start no more programs than now after a code edit, a test edit, a README line, a new plan and no change.",
+      "proof": { "kind": "test", "file": "tests/work_counts.rs", "test": "check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_change" }
+    },
+    {
+      "id": "reader",
+      "text": "The reader gets the questions of the base, never those that the change words itself.",
+      "proof": { "kind": "test", "file": "tests/review_run.rs", "test": "the_brief_holds_the_questions_of_the_project_from_the_base_and_not_from_the_change" }
+    },
+    {
+      "id": "apart",
+      "text": "The text for building Hard Eng and the block for projects share nothing.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_keeps_the_text_for_building_hard_eng_apart_from_the_block_for_projects" }
+    }
+  ]
+}

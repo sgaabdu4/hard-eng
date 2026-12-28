@@ -792,3 +792,210 @@ fn an_old_git_is_named_before_any_test() -> Tested {
     }
     Ok(())
 }
+
+/// A small project with one rule, one test and one check, whose state is the landed one.
+fn ruled(world: &World) -> Result<PathBuf, Box<dyn Error>> {
+    let root = world.dir.join("project");
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::create_dir_all(root.join("tests/all"))?;
+    fs::create_dir_all(root.join(".agents"))?;
+    fs::create_dir_all(root.join("rules"))?;
+    fs::copy(own.join("gate.sh"), root.join("gate.sh"))?;
+    fs::write(root.join("tests/all/main.rs"), "mod one;\n")?;
+    fs::write(root.join("tests/seconds.txt"), "3 one\n")?;
+    fs::write(root.join("tests/one.rs"), TWO_TESTS)?;
+    fs::write(root.join("rules/a.yml"), "id: no-loop\nlanguage: Dart\n")?;
+    fs::write(root.join("rules/b.yml"), "id: no-loop\nlanguage: Python\n")?;
+    fs::write(root.join("RULES.md"), RULED)?;
+    fs::write(root.join(".agents/review.md"), "- 2: Is it so?\n")?;
+    git_in(&root, &["init", "-q", "-b", "main"])?;
+    commit_all(&root, "base")?;
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    Ok(root)
+}
+
+const TWO_TESTS: &str = "#[test]\nfn works() {}\n\n#[test]\nfn holds() {}\n";
+const RULED: &str = "| # | Rule | Held by |\n| --- | --- | --- |\n| 1 | One | `one::works` |\n| 2 | Two | `one::holds`, reader |\n";
+
+fn git_in(root: &Path, words: &[&str]) -> Tested {
+    let done = hard_eng::work::tool_command(Path::new("git"), root)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+        ])
+        .args(words)
+        .status()?;
+    assert!(done.success(), "{words:?}");
+    Ok(())
+}
+
+fn commit_all(root: &Path, message: &str) -> Tested {
+    git_in(root, &["add", "-A"])?;
+    git_in(root, &["commit", "-q", "--allow-empty", "-m", message])
+}
+
+#[test]
+fn the_lint_part_refuses_a_rule_that_names_no_test_and_has_no_question() -> Tested {
+    let world = World::new("gate-rules", &["one::works"])?;
+    let root = ruled(&world)?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    let question = "- 2: Is it so?\n";
+    for (rules, questions, why) in [
+        (
+            RULED.replace("one::works", "one::gone"),
+            question,
+            "rule 1 names one::gone",
+        ),
+        (
+            RULED.replace("`one::works`", ""),
+            question,
+            "rule 1 is held by nothing",
+        ),
+        (RULED.to_owned(), "", "rule 2 has no question"),
+        (RULED.replace(", reader", ""), question, "asks for rule 2"),
+        (
+            RULED.replace("| 2 |", "| two |"),
+            "",
+            "this line is no rule: | two |",
+        ),
+    ] {
+        fs::write(root.join("RULES.md"), rules)?;
+        fs::write(root.join(".agents/review.md"), questions)?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(ran.code, Some(1), "{why}");
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> Tested {
+    let world = World::new("gate-gone", &["one::works"])?;
+    let root = ruled(&world)?;
+    fs::write(root.join("tests/one.rs"), "#[test]\nfn works() {}\n")?;
+    fs::write(root.join("rules/a.yml"), "")?;
+    fs::write(
+        root.join("RULES.md"),
+        RULED.lines().take(3).collect::<Vec<_>>().join("\n") + "\n",
+    )?;
+    fs::write(root.join(".agents/review.md"), "Nothing.\n")?;
+    commit_all(&root, "Less, as holds and no-loop are old")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(
+        ran.err.contains("holds\nno-loop (Dart)\nrule 2\ngate: "),
+        "{}",
+        ran.err
+    );
+    commit_all(&root, "Gone: `one::holds`, rule 2: the type says it")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(
+        !ran.err.contains("holds") && ran.err.contains("no-loop (Dart)"),
+        "{}",
+        ran.err
+    );
+    commit_all(&root, "Gone: no-loop (Dart):")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
+    commit_all(&root, "Gone: no-loop (Dart): the linter has it")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_test_that_moves_is_not_gone_and_a_host_without_the_landed_state_judges_nothing() -> Tested {
+    let world = World::new("gate-moved", &["one::works"])?;
+    let root = ruled(&world)?;
+    fs::create_dir_all(root.join("src"))?;
+    fs::write(root.join("tests/one.rs"), "#[test]\nfn works() {}\n")?;
+    fs::write(root.join("src/two.rs"), "    #[test]\n    fn holds() {}\n")?;
+    fs::write(
+        root.join("RULES.md"),
+        RULED.replace("one::holds", "two::holds"),
+    )?;
+    commit_all(&root, "Move a test")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    git_in(&root, &["update-ref", "-d", "refs/remotes/origin/main"])?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    let ran = world.gate_in(&root, &["lint"], &[("GITHUB_ACTIONS", "true")])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("origin/main is not here"), "{}", ran.err);
+    Ok(())
+}
+
+#[test]
+fn the_lint_part_counts_each_place_of_a_name_whatever_the_settings_of_the_person_are() -> Tested {
+    let world = World::new("gate-places", &["one::works"])?;
+    let root = ruled(&world)?;
+    let long = "#[test]\n#[cfg(any(\n    unix,\n    windows,\n    target_os = \"none\"\n))]\nfn works() {}\n\n#[test]\nfn holds() {}\n";
+    fs::write(root.join("tests/one.rs"), long)?;
+    fs::create_dir_all(root.join("src"))?;
+    fs::write(root.join("src/two.rs"), TWO_TESTS)?;
+    commit_all(&root, "the same names in a second file")?;
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    for (name, value) in [
+        ("color.ui", "always"),
+        ("grep.column", "true"),
+        ("grep.patternType", "fixed"),
+        ("submodule.recurse", "true"),
+    ] {
+        git_in(&root, &["config", name, value])?;
+    }
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    fs::remove_file(root.join("src/two.rs"))?;
+    commit_all(&root, "one file less")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("holds\nworks\ngate: "), "{}", ran.err);
+    Ok(())
+}
+
+#[test]
+fn the_lint_part_keeps_the_text_for_building_hard_eng_apart_from_the_block_for_projects() -> Tested
+{
+    let world = World::new("gate-texts", &["one::works"])?;
+    let root = ruled(&world)?;
+    fs::create_dir_all(root.join("text"))?;
+    let building = "- Never weaken the gate of this place.\n";
+    let block = "- State only what you read.\n";
+    let long = "- one more line for this text\n".repeat(80);
+    for (agents, block, why) in [
+        (building.to_owned(), block.to_owned(), None),
+        (
+            building.to_owned(),
+            format!("{block}{building}"),
+            Some("in both texts: - Never"),
+        ),
+        (
+            building.to_owned(),
+            format!("{block}- Run `./gate.sh lint`.\n"),
+            Some("tells how to build"),
+        ),
+        (
+            format!("{building}<!-- hard-eng:start -->\n"),
+            block.to_owned(),
+            Some("holds the block"),
+        ),
+        (long, block.to_owned(), Some("over 2047 bytes")),
+    ] {
+        fs::write(root.join("AGENTS.md"), agents)?;
+        fs::write(root.join("text/block.md"), block)?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(
+            ran.code,
+            Some(i32::from(why.is_some())),
+            "{why:?}: {}",
+            ran.err
+        );
+        assert!(
+            ran.err.contains(why.unwrap_or_default()),
+            "{why:?}: {}",
+            ran.err
+        );
+    }
+    Ok(())
+}
