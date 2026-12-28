@@ -4093,20 +4093,26 @@ fn without_returns(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
 
 /// The bytes of each file at `rev`, in the same order, from one start of Git.
 pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    // Git takes one name for each line.
-    if paths.iter().any(|path| path.contains('\n')) {
-        return paths.iter().map(|path| blob_at(root, rev, path)).collect();
-    }
-    let names = paths.iter().map(|path| format!("{rev}:./{path}\n"));
+    // Git takes one name for each line and drops a carriage return at its end, so such a name goes alone.
+    let is_alone = |path: &str| path.contains('\n') || path.ends_with('\r');
+    let names: String = paths
+        .iter()
+        .filter(|path| !is_alone(path))
+        .map(|path| format!("{rev}:./{path}\n"))
+        .collect();
     let args = ["cat-file", "--batch"];
-    let told = succeeded(&args, fed(root, &args, names.collect::<String>())?)?;
+    let told = if names.is_empty() {
+        Vec::new()
+    } else {
+        succeeded(&args, fed(root, &args, names)?)?
+    };
     let mut rest = told.as_slice();
     paths
         .iter()
         .map(|path| {
+            if is_alone(path) {
+                return blob_at(root, rev, path);
+            }
             let id = rest.split(|byte| *byte == b' ').next();
             id.and_then(|id| std::str::from_utf8(id).ok())
                 .and_then(|id| next_object(&mut rest, id, "blob"))
