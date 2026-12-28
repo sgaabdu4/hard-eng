@@ -21,7 +21,11 @@ pub(crate) mod yaml;
 
 use crate::cli;
 use crate::git::{self, Edit, TreeHasher};
+use crate::install::pin::LOCK as PROGRAM_LOCK;
+use crate::old;
+use crate::pin;
 use crate::plain::{self, Object};
+use crate::review_run::written_by_install;
 use crate::stack::find::split;
 use crate::versions::actions;
 use crate::work::{CheckError, has_modules_folder};
@@ -451,8 +455,30 @@ pub(crate) fn brought(moves: &[Move]) -> u64 {
 pub(crate) fn of_work(root: &Path, base: &str) -> Result<Answer, CheckError> {
     let from = git::compared(root, base)?.from;
     let tree = TreeHasher::new(root).hash()?;
-    let edits = git::edits_between(root, &from, &tree)?;
-    between(root, edits, &from, &tree)
+    let mut edits = git::edits_between(root, &from, &tree)?;
+    if pin::is_moved(root, &from) != Ok(true) {
+        return between(root, edits, &from, &tree);
+    }
+    let folder = git::prefix(root)?;
+    let written = written_by_install(&git::repository(root)?, root, (&from, &tree))?;
+    let is_own = |name: &str| [PROGRAM_LOCK, old::FILE].contains(&name);
+    edits.retain(|edit| {
+        !written.contains(&edit.path) && !edit.path.strip_prefix(&folder).is_some_and(is_own)
+    });
+    let (was, is) = pin::versions(root, &from).unwrap_or_default();
+    let of_program = Move {
+        file: format!("{folder}{PROGRAM_LOCK}"),
+        package: "hard-eng".to_owned(),
+        from: was,
+        to: is,
+    };
+    if edits.is_empty() {
+        return Ok(Answer::Yes(vec![of_program]));
+    }
+    Ok(match between(root, edits, &from, &tree)? {
+        Answer::Yes(moves) => Answer::Yes([vec![of_program], moves].concat()),
+        no => no,
+    })
 }
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
