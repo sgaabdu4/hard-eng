@@ -53,6 +53,120 @@ lint() {
         exit 1
     fi
     listed_files
+    held_rules
+    texts_apart
+    told_losses
+}
+
+# The settings of a person must not change what a list holds.
+listed_by_git() {
+    git -c color.ui=false -c color.grep=false -c grep.column=false -c grep.patternType=default -c submodule.recurse=false grep "$@"
+}
+
+# The tests of the files on the disk, or of a commit, each as "<file>::<test>".
+tests_of() {
+    listed_by_git -n -A9 -e '^ *#\[test\]' "${1:---untracked}" -- tests src | awk '
+        /^--$/ { open = 0 }
+        /\.rs:[0-9]+: *#\[test\]/ { open = 1; next }
+        open && match($0, /fn [a-z0-9_]+/) {
+            name = substr($0, RSTART + 3, RLENGTH - 3)
+            sub(/(\/mod)?\.rs-.*/, "")
+            sub(/.*\//, "")
+            print $0 "::" name
+            open = 0
+        }'
+}
+
+# Each rule of RULES.md names tests that exist, or has its question for the reader, or both.
+held_rules() {
+    [ -e RULES.md ] || return 0
+    found=$(tests_of "" | awk -F ' *[|] *' '
+        FILENAME == "-" { tests[$0]; next }
+        FILENAME == ARGV[2] {
+            if (match($0, /^- [0-9]+: ./)) { split($0, part, /[ :]/); asked[part[2]] }
+            next
+        }
+        /^[|] [0-9]+ [|]/ {
+            held = 0
+            count = split($4, names, /, */)
+            for (i = 1; i <= count; i++) {
+                name = names[i]
+                gsub(/`/, "", name)
+                if (name == "reader") {
+                    if ($2 in asked) held = 1
+                    else print "rule " $2 " has no question in .agents/review.md"
+                    delete asked[$2]
+                } else if (name in tests) held = 1
+                else print "rule " $2 " names " name ", and no test has that name"
+            }
+            if (!held) print "rule " $2 " is held by nothing"
+            next
+        }
+        /^[|]/ && !/^[|] (#|---) [|]/ { print "this line is no rule: " $0 }
+        END { for (rule in asked) print ".agents/review.md asks for rule " rule ", and its row does not say reader" }
+    ' - .agents/review.md RULES.md)
+    if [ -n "$found" ]; then
+        printf '%s\ngate: RULES.md does not hold. Name the test that stops a break, or write reader and its question.\n' "$found" >&2
+        exit 1
+    fi
+}
+
+# AGENTS.md is for the building of Hard Eng, and text/block.md is what each project gets.
+texts_apart() {
+    [ -e text/block.md ] || return 0
+    found=$({
+        grep -nE 'cargo|Cargo|gate\.sh|crate|building Hard Eng' text/block.md | sed 's/^/text\/block.md, for projects, tells how to build Hard Eng: /' || :
+        grep -n '<!-- hard-eng:' AGENTS.md | sed 's/^/AGENTS.md holds the block for projects: /' || :
+        awk 'NR == FNR { if (length($0) > 20) lines[$0]; next } $0 in lines { print "in both texts: " $0 }' AGENTS.md text/block.md
+        [ "$(wc -c <AGENTS.md)" -lt 2048 ] || echo "AGENTS.md is over 2047 bytes"
+    })
+    if [ -n "$found" ]; then
+        printf '%s\ngate: AGENTS.md is for the building of Hard Eng and text/block.md for each project. Keep them short and apart.\n' "$found" >&2
+        exit 1
+    fi
+}
+
+# The names of all tests, checks and rules in a commit.
+names_of_commit() {
+    tests_of "$1" | sed 's/.*:://'
+    listed_by_git -h -E '^(id|language): ' "$1" -- rules | awk '$1 == "id:" { id = $2; next } { print id " (" $2 ")" }'
+    listed_by_git -hoE '^pub const [A-Z_]+: &str = "[a-z-]+"' "$1" -- src/jobs.rs | sed 's/.*"\(.*\)"/\1/'
+    listed_by_git -hoE '^[|] [0-9]+ [|]' "$1" -- RULES.md | sed 's/[^0-9]*\([0-9]*\).*/rule \1/'
+}
+
+# What the commits since origin/main take away stands in one of their messages, with its reason.
+told_losses() {
+    if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
+        echo "gate: not judged, because origin/main is not here: which tests, checks and rules this change takes away." >&2
+        [ -z "${GITHUB_ACTIONS:-}" ] || exit 1
+        return 0
+    fi
+    [ "$base" != "$(git rev-parse HEAD)" ] || return 0
+    lists=$(mktemp -d)
+    names_of_commit "$base" | LC_ALL=C sort >"$lists/before"
+    names_of_commit HEAD | LC_ALL=C sort >"$lists/after"
+    if [ ! -s "$lists/before" ]; then
+        echo "gate: Git lists no test of origin/main, so nothing tells what this change takes away." >&2
+        exit 1
+    fi
+    # A name can stand in several files, so each of its places counts.
+    LC_ALL=C comm -23 "$lists/before" "$lists/after" >"$lists/gone"
+    found=$(git log --format=%B "$base..HEAD" | awk '
+        FILENAME == "-" {
+            if (match($0, /^Gone: .*[^ :]: +[^ ]/)) {
+                gsub(/`/, "")
+                split($0, part, /: +/)
+                count = split(part[2], names, /, */)
+                for (i = 1; i <= count; i++) { sub(/.*::/, "", names[i]); told[names[i]] }
+            }
+            next
+        }
+        !($0 in told)' - "$lists/gone")
+    rm -rf -- "$lists"
+    if [ -n "$found" ]; then
+        printf '%s\ngate: this is gone since origin/main. Bring it back, or give the reason in a commit message: Gone: <name>, <name>: <reason>\n' "$found" >&2
+        exit 1
+    fi
 }
 
 # Each test file stands directly in tests/, in the one program and in the table of times, and each name there has its file.
