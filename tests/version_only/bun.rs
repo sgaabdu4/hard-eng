@@ -1,4 +1,4 @@
-use super::{judge_rows, no, yes};
+use super::{Swap, file, judge, judge_rows, no, said, yes};
 
 const ROOT: &str = r#"{
   "name": "top",
@@ -707,4 +707,263 @@ fn a_change_of_pnpm_overrides_is_no_move_of_versions() {
         ),
     ];
     judge_rows(&project, &[LOCKED], rows);
+}
+
+/// Two packages ask for epsilon, and the one that had the higher version moves.
+#[test]
+fn a_higher_version_that_nobody_asks_for_any_more_may_go() {
+    let forced = r#""beta": { "epsilon": "3.0.0" }"#;
+    let other = r#""beta": { "theta": "3.0.0" }"#;
+    let asks = |lock: &str| {
+        let gamma = r#""dependencies": { "forge": "a/b" }"#;
+        let nested = r#""gamma/epsilon": ["epsilon@2.0.0", "", {}, "sha512-epsilon200"],"#;
+        lock.replace(forced, other)
+            .replace(
+                gamma,
+                r#""dependencies": { "epsilon": "^2.0.0", "forge": "a/b" }"#,
+            )
+            .replace(r#""kappa": ["#, &format!(r#"{nested} "kappa": ["#))
+    };
+    let (root, lock) = (ROOT.replace(forced, other), asks(LOCK));
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let now_one = [
+        (
+            LOCKED,
+            r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
+            r#""epsilon": ["epsilon@2.0.0", "", {}, "sha512-epsilon200"]"#,
+        ),
+        (
+            LOCKED,
+            r#""gamma/epsilon": ["epsilon@2.0.0", "", {}, "sha512-epsilon200"],"#,
+            "",
+        ),
+    ];
+    let with = |beta: &[(&'static str, &'static str, &'static str)]| [beta, &now_one].concat();
+    let moved = [
+        "bun.lock: beta 2.0.0 -> 2.1.0",
+        "bun.lock: epsilon 3.0.0 is gone",
+    ];
+    let rows = vec![
+        yes("asked for no more", &with(&beta!("{}")), &moved),
+        yes(
+            "asked for in an older range",
+            &with(&beta!(r#"{ "dependencies": { "epsilon": "^2.0.0" } }"#)),
+            &moved,
+        ),
+        no(
+            "a range that takes both",
+            &with(&beta!(r#"{ "dependencies": { "epsilon": ">=2.0.0" } }"#)),
+            "bun.lock moves epsilon to a lower version",
+        ),
+        no(
+            "a package that stays",
+            &now_one,
+            "bun.lock moves epsilon to a lower version",
+        ),
+    ];
+    judge_rows(&project, &[LOCKED], rows);
+}
+
+/// Two versions of alpha ask for delta. In the first project one of them has the lower version already, and in the
+/// second one an override for some versions gives both the higher one.
+#[test]
+fn a_lower_version_is_told_for_each_place_and_against_an_override_for_some_versions() {
+    let own = r#""delta": ["delta@1.4.0", "", {}, "sha512-delta140"],"#;
+    let lower = r#""delta": ["delta@1.2.0", "", {}, "sha512-delta120"],"#;
+    let nested = r#""app/alpha/delta": ["delta@1.2.0", "", {}, "sha512-delta120"],"#;
+    let end = r#""app/alpha": ["#;
+    let why = "bun.lock moves delta to a lower version";
+
+    let without = |text: &str| {
+        text.replace(r#""delta": "1.4.0", "#, "")
+            .replace(r#", "delta": "1.4.0""#, "")
+            .replace(r#""alpha": "1.9.0""#, r#""alpha": "^1.9.0""#)
+    };
+    let (root, lock) = (without(ROOT), without(LOCK));
+    let lock = lock.replace(end, &format!("{nested} {end}"));
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let gone = [(LOCKED, own, lower), (LOCKED, nested, "")];
+    let up = [
+        ("alpha@1.9.0", "alpha@1.9.1"),
+        ("sha512-alpha190", "sha512-alpha191"),
+    ];
+    let up = up.map(|(old, new)| (LOCKED, old, new));
+    let moved = [&up[..], &gone].concat();
+    judge_rows(
+        &project,
+        &[LOCKED],
+        vec![
+            no("one of two places", &gone, why),
+            no("a place whose package moves too", &moved, why),
+        ],
+    );
+
+    let some = r#""delta@<1.3.0": "1.4.0""#;
+    let root = ROOT.replace(r#""delta": "1.4.0""#, some);
+    let lock = LOCK
+        .replace(r#""delta": "1.4.0""#, r#""delta@<1.3.0": { ".": "1.4.0" }"#)
+        .replace(r#""delta": "^1.0.0""#, r#""delta": "1.2.0""#);
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let row = no(
+        "an override that counts no more",
+        &[(LOCKED, own, lower)],
+        why,
+    );
+    judge_rows(&project, &[LOCKED], vec![row]);
+}
+
+/// The entry of a package is compared with the entry that it follows, not with each one of its name.
+#[test]
+fn a_package_that_stands_twice_is_compared_with_the_entry_that_it_follows() {
+    let lock = |entries: &[Swap]| {
+        let entry = |(key, id, needs): &Swap| {
+            let hash = id.replace(['@', '.'], "");
+            format!(
+                r#""{key}": ["{id}", "", {{ "dependencies": {{ {needs} }} }}, "sha512-{hash}"]"#
+            )
+        };
+        let all: Vec<String> = entries.iter().map(entry).collect();
+        format!(
+            r#"{{ "lockfileVersion": 1, "workspaces": {{ "": {{ "name": "top", "dependencies": {{ "a": "^1.0.0", "b": "^1.0.0" }} }} }}, "packages": {{ {} }} }}"#,
+            all.join(", ")
+        )
+    };
+    let root = r#"{ "name": "top", "dependencies": { "a": "^1.0.0", "b": "^1.0.0" } }"#;
+    let why = "moves delta to a lower version";
+    let any = r#""delta": "^1.0.0""#;
+    let other = ("x", "x@2.0.0", "");
+    let of_b = ("b", "b@1.0.0", r#""x": "^1.0.0", "y": "1.0.0""#);
+    let of_y = (
+        "y",
+        "y@1.0.0",
+        r#""x": "2.0.0", "delta": "~1.2.0 || ~1.3.0""#,
+    );
+    let twice = lock(&[
+        ("a", "a@1.0.0", r#""x": "^1.0.0", "delta": "1.4.0""#),
+        of_b,
+        of_y,
+        other,
+        ("delta", "delta@1.2.0", ""),
+        ("a/x", "x@1.0.0", any),
+        ("a/delta", "delta@1.4.0", ""),
+        ("b/x", "x@1.0.0", any),
+    ]);
+    let falls = lock(&[
+        ("a", "a@1.1.0", r#""x": "^1.0.0", "delta": "1.2.0""#),
+        of_b,
+        of_y,
+        other,
+        ("delta", "delta@1.2.0", ""),
+        ("a/x", "x@1.0.0", any),
+        ("b/x", "x@1.0.0", any),
+    ]);
+    let rises = lock(&[
+        ("a", "a@1.1.0", ""),
+        of_b,
+        of_y,
+        other,
+        ("delta", "delta@1.3.0", ""),
+        ("b/x", "x@1.0.0", any),
+    ]);
+    let two = |top: Swap, of_top: Swap, nested: Swap, of_nested: Swap, of_a, of_b| {
+        lock(&[
+            ("a", "a@1.0.0", of_a),
+            ("b", "b@1.0.0", of_b),
+            top,
+            of_top,
+            nested,
+            of_nested,
+        ])
+    };
+    let (low, high) = (r#""x": "~1.8.0""#, r#""x": "^1.9.0""#);
+    let one = |of_b, x, delta| {
+        lock(&[
+            ("a", "a@1.1.0", ""),
+            ("b", "b@1.0.0", of_b),
+            ("x", x, any),
+            ("delta", delta, ""),
+        ])
+    };
+    let newer_on_top = two(
+        ("x", "x@1.9.0", any),
+        ("delta", "delta@1.4.0", ""),
+        ("b/x", "x@1.8.0", any),
+        ("b/x/delta", "delta@1.2.0", ""),
+        high,
+        low,
+    );
+    let older_on_top = two(
+        ("x", "x@1.8.0", any),
+        ("delta", "delta@1.2.0", ""),
+        ("b/x", "x@1.9.0", any),
+        ("b/x/delta", "delta@1.4.0", ""),
+        low,
+        high,
+    );
+    // The highest one stays, and another place falls.
+    let beside = |delta| {
+        lock(&[
+            ("a", "a@1.0.0", r#""delta": "~1.2.0 || ~1.4.0""#),
+            ("b", "b@1.0.0", any),
+            ("delta", "delta@1.5.0", ""),
+            ("a/delta", delta, ""),
+        ])
+    };
+    // Both versions stay, and one place goes from the high one to the low one.
+    let high_twice = lock(&[
+        ("a", "a@1.0.0", any),
+        ("b", "b@1.0.0", any),
+        ("delta", "delta@1.2.0", ""),
+        ("a/delta", "delta@1.5.0", ""),
+        ("b/delta", "delta@1.5.0", ""),
+    ]);
+    let high_once = lock(&[
+        ("a", "a@1.0.0", any),
+        ("b", "b@1.0.0", any),
+        ("delta", "delta@1.2.0", ""),
+        ("b/delta", "delta@1.5.0", ""),
+    ]);
+    // One package stands twice with two versions of delta, and each place climbs.
+    let climbs = |top_x, top, nested_x, nested| {
+        two(
+            ("x", top_x, any),
+            ("delta", top, ""),
+            ("b/x", nested_x, any),
+            ("b/x/delta", nested, ""),
+            r#""x": "^1.0.0""#,
+            r#""x": "^1.0.0""#,
+        )
+    };
+    let low_places = climbs("x@1.0.0", "delta@1.5.0", "x@1.0.0", "delta@1.2.0");
+    for (before, after, is_lower) in [
+        (&high_twice, high_once, true),
+        (
+            &low_places,
+            climbs("x@1.1.0", "delta@1.6.0", "x@1.1.0", "delta@1.3.0"),
+            false,
+        ),
+        (
+            &low_places,
+            climbs("x@1.1.0", "delta@1.4.0", "x@1.1.0", "delta@1.3.0"),
+            true,
+        ),
+        (
+            &climbs("x@1.8.0", "delta@1.2.0", "x@1.9.0", "delta@1.4.0"),
+            climbs("x@1.10.0", "delta@1.3.0", "x@1.10.0", "delta@1.5.0"),
+            false,
+        ),
+        (&beside("delta@1.4.0"), beside("delta@1.2.0"), true),
+        (&beside("delta@1.2.0"), beside("delta@1.4.0"), false),
+        (&twice, falls, true),
+        (&twice, rises, false),
+        (&newer_on_top, one(low, "x@1.8.1", "delta@1.2.0"), false),
+        (&older_on_top, one(high, "x@1.9.1", "delta@1.3.0"), true),
+    ] {
+        let got = said(judge(&[
+            file(TOP, root, root),
+            file(LOCKED, before, &after),
+        ]));
+        let is_told = got == Err(format!("{LOCKED} {why}"));
+        assert_eq!((is_told, got.is_err()), (is_lower, is_lower), "{got:?}");
+    }
 }
