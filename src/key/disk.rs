@@ -879,6 +879,17 @@ fn is_left_command(path: &str, file: &Path) -> bool {
         && fs::metadata(file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
+/// A build of the project keeps the state of its compiler here. Each compile of a job names a state of its own.
+fn is_state_of_a_compiler(path: &str, is_folder: bool) -> bool {
+    let mut parts = path.rsplit('/');
+    (is_folder
+        || parts
+            .next()
+            .is_some_and(|name| name.ends_with(".tsbuildinfo")))
+        && parts.next() == Some(".tmp")
+        && parts.next() == Some("node_modules")
+}
+
 /// Adds what stands directly in this folder and gives the folders in it.
 fn list_folder(
     place: &Scope<'_>,
@@ -920,6 +931,10 @@ fn list_folder(
         let path = join(dir, &name);
         let kind = entry.file_type().map_err(error)?;
         if kind.is_dir() && output.contains(&name.as_str()) {
+            continue;
+        }
+        if (kind.is_dir() || kind.is_file()) && is_state_of_a_compiler(&path, kind.is_dir()) {
+            folders.extend(kind.is_dir().then_some(path));
             continue;
         }
         if name == ".git" && nested.is_some() {
