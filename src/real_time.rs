@@ -217,16 +217,15 @@ pub(crate) fn judge<E>(
         return Ok(Pace::Fine);
     };
     let recent = recent()?;
-    // The time of each, and if the same long job ran. When none has it, the job is new.
+    // The time of each, and if the same long job ran.
     let mut times: Vec<(bool, u64)> = Vec::new();
     for other in others(run, &recent) {
         let mut worked = worked(other, jobs)?;
         let has_it = worked.iter().any(|job| job.name == longest);
         times.push((has_it, self::row(&mut worked).took));
     }
-    if times.iter().any(|(has_it, _)| *has_it) {
-        times.retain(|(has_it, _)| *has_it);
-    }
+    // When none has it, the job is new or rare. A new one stands in a changed workflow, which a person merges.
+    times.retain(|(has_it, _)| *has_it);
     let took = row.took / 60;
     let names: Vec<String> = row
         .names
@@ -244,7 +243,8 @@ pub(crate) fn judge<E>(
     // So many commits took at least this long, so it is no accident.
     let Some((_, usual)) = times.get(ENOUGH - 1).copied() else {
         return Ok(Pace::Told(format!(
-            " The checks worked for {took} minutes: {work}. The goal is {limit}. Too few other commits show if that is usual."
+            " The checks worked for {took} minutes: {work}. The goal is {limit}. Too few of the other commits that were read ran the longest job, {}, so nothing shows if that is usual.",
+            longest.escape_default()
         )));
     };
     // A busy day is no fault of the change.

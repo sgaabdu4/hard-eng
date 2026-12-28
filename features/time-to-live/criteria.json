@@ -150,11 +150,38 @@
     },
     {
       "id": "parts",
-      "text": "Parts of a matrix that are left out do not count, and limits of each step are added up.",
+      "text": "Parts of a matrix that are left out or have a group of their own do not count, and limits of each step are added up. A limit of 0 is none.",
       "proof": {
         "kind": "test",
         "file": "tests/way_too_long.rs",
         "test": "parts_that_are_left_out_and_limits_of_each_step_are_read"
+      }
+    },
+    {
+      "id": "started-itself",
+      "text": "A run that a job of the same workflow starts itself is nobody's wait, in whatever step, script or job the start stands.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_run_that_the_workflow_starts_itself_needs_nobody"
+      }
+    },
+    {
+      "id": "all-at-once",
+      "text": "Each job that is the slowest on a way that is too long is named in the same answer.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "each_slow_job_is_named_at_once"
+      }
+    },
+    {
+      "id": "own-sum",
+      "text": "The time that the program's own workflow gets is the sum of the limits in its text.",
+      "proof": {
+        "kind": "test",
+        "file": "src/deploy_start/way.rs",
+        "test": "our_own_workflow_gets_the_sum_of_the_limits_in_its_text"
       }
     },
     {
@@ -195,7 +222,7 @@
     },
     {
       "id": "too-few",
-      "text": "With too few other commits the time is told and stops nothing.",
+      "text": "When too few other commits ran the same long job, the time is told and stops nothing.",
       "proof": {
         "kind": "test",
         "file": "tests/decide.rs",

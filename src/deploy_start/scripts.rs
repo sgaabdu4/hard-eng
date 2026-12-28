@@ -145,8 +145,6 @@ pub(super) struct Script {
     pub(super) text: String,
     /// What it starts, when a shell reads it.
     programs: Option<Vec<Vec<String>>>,
-    /// The workflows that a shell text starts itself.
-    starts: Vec<String>,
     /// The code of a script of another language that waits for runs of one commit.
     waiting: Option<String>,
 }
@@ -232,15 +230,6 @@ pub(super) fn reached(command: &Command, read: &Read<'_>) -> Vec<Script> {
                 waiting.push((text, home.to_owned(), is_shell));
             }
         }
-        let is_asking = programs
-            .iter()
-            .flatten()
-            .any(|words| is_gh(words, "list") || words.iter().any(|word| word.contains("/runs")));
-        let starts = if is_asking {
-            signs::started_workflows(&text)
-        } else {
-            Vec::new()
-        };
         let waiting = if programs.is_none() {
             Some(code(&text)).filter(|text| lists_one_commit(text))
         } else {
@@ -249,7 +238,6 @@ pub(super) fn reached(command: &Command, read: &Read<'_>) -> Vec<Script> {
         all.push(Script {
             text,
             programs,
-            starts,
             waiting,
         });
     }
@@ -258,7 +246,7 @@ pub(super) fn reached(command: &Command, read: &Read<'_>) -> Vec<Script> {
 
 impl Script {
     /// If it asks the host for runs of this workflow for one commit, which somebody else has to start.
-    /// One that reads the last run of any commit waits for nobody, one that stops old runs neither, and one that starts the runs itself ends with the limit of its own job.
+    /// One that reads the last run of any commit waits for nobody, and one that stops old runs neither.
     pub(super) fn needs_runs(&self, path: &str, workflow: &Yaml) -> bool {
         let file = path.rsplit('/').next().unwrap_or(path);
         let title = workflow.get("name").and_then(Yaml::as_str);
@@ -266,8 +254,7 @@ impl Script {
             Some(programs) => {
                 let is_it = |name: &str| name == file || Some(name) == title || name == path;
                 let cancels = |words: &Vec<String>| is_gh(words, "cancel");
-                !self.starts.iter().any(|name| is_it(name))
-                    && !programs.iter().any(cancels)
+                !programs.iter().any(cancels)
                     && programs.iter().any(|words| asks(words, file, &is_it))
             }
             None => self
@@ -275,6 +262,20 @@ impl Script {
                 .as_ref()
                 .is_some_and(|text| text.contains(file)),
         }
+    }
+
+    /// If it starts a run of this workflow itself.
+    pub(super) fn starts_runs(&self, path: &str, workflow: &Yaml) -> bool {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        if self.programs.is_none() {
+            let text = code(&self.text);
+            let forms = ["createWorkflowDispatch", "/dispatches"];
+            return text.contains(file)
+                && (matches(&text, &STARTS) || forms.iter().any(|form| text.contains(form)));
+        }
+        let title = workflow.get("name").and_then(Yaml::as_str);
+        let is_it = |name: &String| name == file || Some(name.as_str()) == title || name == path;
+        signs::started_workflows(&self.text).iter().any(is_it)
     }
 }
 
@@ -293,18 +294,14 @@ static ONE_COMMIT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 static STARTS: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
-        r#"["']workflow["'],\s*["']run["']|(exec\w*|spawn\w*|run|system)\(\s*["'`]gh workflow run"#,
+        r#"["']workflow["'],\s*["']run["']|(exec\w*|spawn\w*|run|system)\(\s*["'`]gh workflow run|\$\s*`gh workflow run|\bgh\(\s*["'`]workflow run"#,
     )
     .ok()
 });
 
-/// If a script of another language lists runs of one commit and starts none itself.
+/// If a script of another language lists runs of one commit.
 fn lists_one_commit(text: &str) -> bool {
-    let starts = ["createWorkflowDispatch", "/dispatches"];
-    matches(text, &LISTS)
-        && matches(text, &ONE_COMMIT)
-        && !matches(text, &STARTS)
-        && !starts.iter().any(|form| text.contains(form))
+    matches(text, &LISTS) && matches(text, &ONE_COMMIT)
 }
 
 fn matches(text: &str, form: &LazyLock<Option<Regex>>) -> bool {

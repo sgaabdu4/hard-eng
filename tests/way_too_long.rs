@@ -730,6 +730,12 @@ fn parts_that_are_left_out_and_limits_of_each_step_are_read() -> Fine {
         );
         on_request(&[job("unit", "").replace("steps: [{run: make unit}]", &one)])
     };
+    let endless = on_request(&[job("unit", &limited(0))]);
+    let grouped = |group: &str| {
+        let more = "    strategy: {matrix: {part: [a, b, c, d]}}\n";
+        let group = format!("    concurrency: {{group: \"{group}\"}}\n");
+        on_request(&[job("unit", &[more, &group, &limited(10)].concat())])
+    };
     each(
         "parts",
         &[],
@@ -737,6 +743,93 @@ fn parts_that_are_left_out_and_limits_of_each_step_are_read() -> Fine {
             ("three parts of nine", &[(CHECKS, parts)], None),
             ("short steps", &[(CHECKS, steps(20))], None),
             ("a long step", &[(CHECKS, steps(40))], Some("45 min")),
+            ("a step without an end", &[(CHECKS, steps(0))], Some("6 h")),
+            ("a job without an end", &[(CHECKS, endless)], Some("6 h")),
+            (
+                "a group for each part",
+                &[(CHECKS, grouped("x-${{ matrix['part'] }}"))],
+                None,
+            ),
+            (
+                "the same by its place",
+                &[(CHECKS, grouped("x-${{ strategy.job-index }}"))],
+                None,
+            ),
+            (
+                "one group for all parts",
+                &[(CHECKS, grouped("matrix-${{ github.ref }}"))],
+                Some("40 min"),
+            ),
         ],
     )
+}
+
+#[test]
+fn a_run_that_the_workflow_starts_itself_needs_nobody() -> Fine {
+    let start = "gh workflow run rounds.yml --ref \"$HEAD\"";
+    let wait = "gh run list --workflow rounds.yml --commit \"$HEAD\"";
+    let step = |first: &str| {
+        let steps = format!("steps: [{{run: '{first}'}}, {{run: '{wait}'}}]");
+        gate(5).replace(&format!("steps: [{{run: node {GATE}}}]"), &steps)
+    };
+    let before = format!(
+        "{}  start:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: [{{run: '{start}'}}]\n",
+        step("true").replace("  gate:\n", "  gate:\n    needs: start\n")
+    );
+    let node = |text: &str| [(CHECKS, gate(5)), (GATE, format!("{text}\n{ASKS}"))];
+    let two = Some("2 h 5 min");
+    each(
+        "itself",
+        &[
+            (ROUNDS, FIVE_ROUNDS),
+            ("scripts/rounds.mjs", LIST),
+            ("scripts/start.sh", &format!("{start}\n")),
+        ],
+        &[
+            ("a step before", &[(CHECKS, step(start))], None),
+            (
+                "a script before",
+                &[(CHECKS, step("bash scripts/start.sh"))],
+                None,
+            ),
+            ("a job before", &[(CHECKS, before)], None),
+            (
+                "a program",
+                &node("await $`gh workflow run rounds.yml`;"),
+                None,
+            ),
+            (
+                "a helper of a program",
+                &node("gh('workflow run rounds.yml');"),
+                None,
+            ),
+            ("nobody", &[(CHECKS, step("true"))], two),
+            (
+                "another run",
+                &[(CHECKS, step("gh workflow run other.yml"))],
+                two,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn each_slow_job_is_named_at_once() -> Fine {
+    let mut repo = ready("way-each")?;
+    commit_empty(&mut repo)?;
+    let jobs = [
+        job("walk", &limited(35)),
+        job("lint", &limited(5)),
+        job("browsers", &limited(45)),
+        job("end", &needs("browsers", 5)),
+    ];
+    put(&repo, CHECKS, &on_request(&jobs))?;
+    let said = said(&repo, Outcome::Failure)?;
+    let found = said.iter().filter(|line| line.contains("way-too-long"));
+    assert_eq!(found.count(), 2, "{said:?}");
+    let said = said.concat();
+    for time in ["35 min", "50 min"] {
+        assert!(said.contains(&format!("can take {time} ")), "{said}");
+    }
+    Ok(())
 }

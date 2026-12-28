@@ -1,6 +1,9 @@
 //! If a command, an action or a name shows that a job brings something to a place. A word alone shows nothing, because tests and builds use the same ones.
 
 use crate::guard;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
 
 /// What a script, a make target or a job is called when it deploys.
 const WHOLE: [&str; 5] = ["promote", "publish", "release", "rollout", "ship"];
@@ -124,9 +127,7 @@ pub(super) fn is_action(uses: &str) -> bool {
 }
 
 pub(super) fn is_script(text: &str) -> bool {
-    guard::programs(&plain(text))
-        .iter()
-        .any(|words| is_command(words))
+    programs(text).iter().any(|words| is_command(words))
 }
 
 /// The workflows that a script starts through the host, by file or by name.
@@ -137,7 +138,7 @@ pub(super) fn started_workflows(text: &str) -> Vec<String> {
         path.ends_with("workflows").then(|| name.to_owned())
     };
     let mut found = Vec::new();
-    for words in guard::programs(&plain(text)) {
+    for words in programs(text).iter() {
         let program = words.first().map(|word| word.rsplit('/').next());
         if program == Some(Some("gh"))
             && let Some(at) = words
@@ -152,6 +153,22 @@ pub(super) fn started_workflows(text: &str) -> Vec<String> {
         }
     }
     found
+}
+
+type Programs = Rc<Vec<Vec<String>>>;
+
+thread_local! {
+    /// The scripts that were read already. One run asks for the same script once for each branch and each call.
+    static READ: RefCell<BTreeMap<String, Programs>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+fn programs(text: &str) -> Programs {
+    let known = READ.with_borrow(|read| read.get(text).cloned());
+    known.unwrap_or_else(|| {
+        let found = Rc::new(guard::programs(&plain(text)));
+        READ.with_borrow_mut(|read| read.insert(text.to_owned(), Rc::clone(&found)));
+        found
+    })
 }
 
 /// The text with a word in the place of each expression of the host.

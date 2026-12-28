@@ -918,12 +918,13 @@ fn paced(base: &Case, world: World) -> Result<Answer, Box<dyn Error>> {
 
 const LONG: &[Slot] = &[("build", 0, 0, 5), ("browsers", 5, 5, 45)];
 const QUICK: &[Slot] = &[("build", 0, 0, 5), ("browsers", 5, 5, 10)];
+const SHORT: &[Slot] = &[("a", 0, 0, 5), ("b", 5, 5, 10), ("all", 0, 0, 5)];
 const NO_BROWSERS: &[Slot] = &[("build", 0, 0, 2)];
 
 #[test]
 fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(), Box<dyn Error>> {
     let base = case("decide-real-time")?;
-    let rows: [Pace; 9] = [
+    let rows: [Pace; 10] = [
         ("within the goal", &[("all", 0, 0, 20)], &[QUICK; 5], None),
         (
             "a job got slower",
@@ -934,9 +935,15 @@ fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(
             ),
         ),
         (
-            "a new long job",
+            "a long job that none of the others ran",
             LONG,
             &[NO_BROWSERS; 5],
+            None,
+        ),
+        (
+            "a rare one that got slower",
+            LONG,
+            &[NO_BROWSERS, QUICK, NO_BROWSERS, QUICK, QUICK],
             Some("The longest is browsers with 40"),
         ),
         ("slow already", LONG, &[LONG; 3], None),
@@ -988,7 +995,7 @@ fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(
         (
             "a job that needs another",
             &[("a", 0, 0, 15), ("b", 15, 15, 30)],
-            &[NO_BROWSERS; 5],
+            &[SHORT; 5],
             Some("They were a, then b of"),
         ),
     ];
@@ -1011,10 +1018,11 @@ fn a_wait_for_a_machine_or_a_person_is_no_work() -> Result<(), Box<dyn Error>> {
     let queue: &[Slot] = &[("build", 0, 40, 45), ("browsers", 45, 80, 85)];
     // Four machines are busy with the first parts, so the last ones wait, although nothing they need is missing.
     let parts: &[Slot] = &[("a", 0, 0, 15), ("b", 0, 15, 30), ("c", 0, 30, 45)];
-    for own in [queue, parts] {
+    let short: &[Slot] = &[("a", 0, 0, 1), ("b", 0, 0, 1), ("c", 0, 0, 1)];
+    for (own, others) in [(queue, QUICK), (parts, short)] {
         let mut world = standard(&base)?;
         world.head_ran(&base.head, OWN, own);
-        world.others_ran(&[NO_BROWSERS; 5]);
+        world.others_ran(&[others; 5]);
         let answer = paced(&base, world)?;
         assert!(!answer.err.contains("checks-too-slow"), "{}", answer.err);
     }
@@ -1025,7 +1033,7 @@ fn a_wait_for_a_machine_or_a_person_is_no_work() -> Result<(), Box<dyn Error>> {
 fn a_long_time_in_a_project_with_few_commits_is_told_and_stops_nothing()
 -> Result<(), Box<dyn Error>> {
     let base = case("decide-real-time-few")?;
-    for others in [&[LONG, LONG][..], &[QUICK, QUICK], &[]] {
+    for others in [&[LONG, LONG][..], &[QUICK, QUICK], &[], &[NO_BROWSERS; 8]] {
         let mut world = standard(&base)?;
         world.head_ran(&base.head, OWN, LONG);
         world.others_ran(others);
@@ -1102,7 +1110,7 @@ fn a_job_that_is_run_again_counts_once_beside_those_of_the_first_attempt()
         let taken = taken.map(|(name, _, start, end)| slot((name, 100, *start, *end)));
         let jobs = taken.chain([slot(again)]).collect();
         world.timed.insert((OWN, 2), jobs);
-        world.others_ran(&[NO_BROWSERS; 5]);
+        world.others_ran(&[QUICK; 5]);
         let answer = paced(&base, world)?;
         let said = answer.err.contains("checks-too-slow");
         assert_eq!(said, is_refused, "{}", answer.err);
@@ -1127,7 +1135,7 @@ fn a_project_that_was_given_more_time_is_measured_against_it() -> Result<(), Box
     for (minutes, is_refused) in [(40, false), (41, true)] {
         let mut world = standard(&case)?;
         world.head_ran(&case.head, OWN, &[("all", 0, 0, minutes)]);
-        world.others_ran(&[NO_BROWSERS; 5]);
+        world.others_ran(&[SHORT; 5]);
         let answer = paced(&case, world)?;
         let said = answer.err.contains("checks-too-slow");
         assert_eq!(said, is_refused, "{}", answer.err);
