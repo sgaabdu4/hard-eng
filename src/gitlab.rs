@@ -1,6 +1,6 @@
 pub mod merge;
 
-use crate::decide::{self, Config, Ran, Read, Witness, changed_by_request};
+use crate::decide::{self, Config, Ran, Read, Witness, changed_by_request, opens_reports};
 use crate::decision::{Found, Reason, RunFact};
 use crate::forms::is_object_id;
 use crate::git;
@@ -516,10 +516,13 @@ impl Witness for Gitlab {
 
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let changed = changed_by_request(config, base, head)?;
+        let opens = opens_reports(config, base, head, &changed);
         let judge = |files: &BTreeSet<String>| {
             let touched: Vec<String> = changed
                 .iter()
-                .filter(|file| files.contains(*file) || file.starts_with(PINNED))
+                .filter(|file| {
+                    files.contains(*file) || file.starts_with(PINNED) || opens.contains(file)
+                })
                 .cloned()
                 .collect();
             if touched.is_empty() {

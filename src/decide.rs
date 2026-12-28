@@ -3,6 +3,7 @@ use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::look;
+use crate::project::{self, Project};
 use crate::project_checks;
 use crate::record::{Kind, Packed, Record, read_archive};
 use crate::settled_review::{Settled, settle};
@@ -28,6 +29,32 @@ pub(crate) fn changed_by_request(
 ) -> Result<Vec<String>, git::GitError> {
     let from = git::merge_base(&config.root, base, head).unwrap_or_else(|_| base.to_owned());
     git::changed_between(&config.root, &from, head, "")
+}
+
+/// The settings files that let reports go out to the public where the base does not, or that name another base branch, whose settings then count. A person says yes to that.
+pub(crate) fn opens_reports(
+    config: &Config,
+    base: &str,
+    head: &str,
+    changed: &[String],
+) -> Vec<String> {
+    let at = |commit: &str, path: &str| {
+        let text = git::file_at(&config.root, commit, path).ok()??;
+        let project = Project::partial(&String::from_utf8(text).ok()?).ok()?;
+        Some((project.report_to_hard_eng, project.base_branch))
+    };
+    let is_settings = |path: &&String| path.rsplit('/').next() == Some(project::FILE);
+    let opens = |path: &&String| match (at(base, path), at(head, path)) {
+        (Some((was_on, was)), Some((is_on, now))) => is_on && !was_on || was != now,
+        (None, now) => now.is_some_and(|(is_on, _)| is_on),
+        (Some(_), None) => false,
+    };
+    changed
+        .iter()
+        .filter(is_settings)
+        .filter(opens)
+        .cloned()
+        .collect()
 }
 
 pub struct Config {
@@ -108,7 +135,10 @@ impl Witness for Host {
 
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let mut changed = changed_by_request(config, base, head)?;
-        changed.retain(|path| JUDGES.iter().any(|judge| path.starts_with(judge)));
+        let opens = opens_reports(config, base, head, &changed);
+        changed.retain(|path| {
+            JUDGES.iter().any(|judge| path.starts_with(judge)) || opens.contains(path)
+        });
         if changed.is_empty() {
             Ok(Ok(()))
         } else {
