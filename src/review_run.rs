@@ -10,7 +10,7 @@ mod size;
 mod stored;
 mod written;
 
-pub(crate) use stored::{Stored, is_documents_since, stored};
+pub(crate) use stored::{Stored, declined, is_documents_since, stored};
 
 use cases::{Case, ShownBy, told_case};
 use part::{MOST_SHOWN, Part, part};

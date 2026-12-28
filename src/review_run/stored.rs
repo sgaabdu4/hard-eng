@@ -1,5 +1,7 @@
 use super::joined::reached;
-use super::{Change, Life, Loop, Record, Refusal, Round, decide, shelf_folder};
+use super::{
+    Change, Kind, Life, Loop, Record, Refusal, Round, data, decide, place_word, shelf_folder,
+};
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
 use crate::small_change::{is_documents, parts};
 use crate::tools::sha256_hex;
@@ -105,9 +107,10 @@ pub(super) enum Elsewhere {
 }
 
 pub(super) fn elsewhere(change: &Change) -> Result<Elsewhere, Refusal> {
-    let Change {
-        top, start, head, ..
-    } = change;
+    elsewhere_at(&change.top, &change.start, &change.head)
+}
+
+fn elsewhere_at(top: &Path, start: &str, head: &str) -> Result<Elsewhere, Refusal> {
     let Ok(records) = records(top)? else {
         return Ok(Elsewhere::Nothing);
     };
@@ -127,7 +130,7 @@ pub(super) fn elsewhere(change: &Change) -> Result<Elsewhere, Refusal> {
             read,
             start: from,
             points: 0,
-        } if from == *start && is_documents_since(top, &read, head)? => {
+        } if from == start && is_documents_since(top, &read, head)? => {
             let of_branch = records.iter().filter(|record| record.branch == branch);
             let mut lives = of_branch.flat_map(|record| &record.lives);
             let life = lives.find(|life| {
@@ -373,4 +376,53 @@ pub(super) fn records(root: &Path) -> Result<Result<Vec<Record>, Vec<PathBuf>>, 
     }
     records.sort_by(|left, right| left.branch.cmp(&right.branch));
     Ok(Ok(records))
+}
+
+/// Each must-fix point of this change that a reason settled and no repair, for the person who merges.
+pub(crate) fn declined(root: &Path, start: &str, head: &str) -> Result<Vec<String>, String> {
+    let why = |Refusal(why)| why;
+    let Ok(records) = records(root).map_err(why)? else {
+        return Ok(Vec::new());
+    };
+    let declined = |life: &Life| -> Vec<String> {
+        let declines = life.history.declines().into_iter();
+        declines
+            .filter(|(finding, _)| finding.kind() == Kind::MustFix)
+            .map(|(finding, decline)| {
+                let [claim, reason] = [finding.claim(), decline.reason()].map(data);
+                format!(
+                    "{} \"{claim}\", declined with \"{reason}\"",
+                    place_word(finding)
+                )
+            })
+            .collect()
+    };
+    let lives = records.iter().flat_map(|record| &record.lives);
+    let mut lives: Vec<Life> = lives
+        .filter(|life| !declined(life).is_empty())
+        .cloned()
+        .collect();
+    // Most changes have none, and the search below starts Git.
+    if lives.is_empty() {
+        return Ok(Vec::new());
+    }
+    let fault = |error: git::GitError| error.0;
+    let tree = git::tree_of(root, head).map_err(fault)?;
+    let own = git::commits_outside(root, start, &[head]).map_err(fault)?;
+    lives.retain(|life| {
+        life.rounds.iter().any(|round| {
+            let read = || git::tree_of(root, &round.head).is_ok_and(|read| read == tree);
+            own.contains(&round.head) || read()
+        })
+    });
+    lives.extend(match elsewhere_at(root, start, head).map_err(why)? {
+        Elsewhere::Clean(held) => vec![held.life],
+        Elsewhere::Documents(life, _) => vec![life],
+        Elsewhere::Parts(lives) => lives,
+        _ => Vec::new(),
+    });
+    let mut told: Vec<String> = lives.iter().flat_map(declined).collect();
+    told.sort();
+    told.dedup();
+    Ok(told)
 }
