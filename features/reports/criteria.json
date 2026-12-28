@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "outcome": "A lesson or a measured idea that helps every repository that uses Hard Eng becomes an issue of Hard Eng, with no private word in it.",
+  "scope": "The kind of mistake decides, and one repository is enough. The setting `report_to_hard_eng` is off by default, counts from the base branch as it is now, and only a person can switch it on through a request. Two reports a day for each project, and one for each lesson. Only words of a fixed public list may leave, so many good sentences have to be said again in plainer words. The account of `gh` that writes the issue is seen. The end of a thread asks the clients whose records are read, so not Antigravity. An issue is a report and gives nobody a permission.",
+  "undo": "Revert the commit. The file of the reports in the data folder is then read by nothing.",
+  "criteria": [
+    {
+      "id": "one-issue",
+      "text": "A lesson that any repository can use becomes one issue of Hard Eng, and one of this project alone none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "a_lesson_for_every_repository_becomes_one_issue_and_one_of_this_project_none"
+      }
+    },
+    {
+      "id": "off",
+      "text": "Nothing is asked, kept or sent until the base branch holds the setting.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "nothing_is_asked_kept_or_sent_until_the_base_branch_allows_it_now"
+      }
+    },
+    {
+      "id": "nothing-private",
+      "text": "A text with a word outside of the public list, or a name of the project, is refused with that word.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "only_public_words_leave_and_a_refusal_names_the_others"
+      }
+    },
+    {
+      "id": "no-double",
+      "text": "A report with no answer of GitHub is kept, and one that an issue holds already makes no second one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "a_report_with_no_answer_is_kept_and_an_issue_that_has_it_is_enough"
+      }
+    },
+    {
+      "id": "same-words",
+      "text": "The questions that a report can serve are those of RULES.md.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "the_15_questions_stand_in_the_rules_of_hard_eng_in_the_same_words"
+      }
+    },
+    {
+      "id": "a-person-switches-it-on",
+      "text": "A request that switches the reports on is left to a person.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_change_that_lets_reports_go_public_is_left_to_a_person"
+      }
+    }
+  ]
+}

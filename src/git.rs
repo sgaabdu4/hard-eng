@@ -2881,6 +2881,12 @@ pub(crate) fn setting(root: &Path, key: &str) -> Result<Option<String>, GitError
     Ok(Some(utf8(&succeeded(&args, output)?)?.trim().to_owned()))
 }
 
+/// The names and mail addresses of the people of the last commits.
+pub(crate) fn people(root: &Path, most: &str) -> Result<BTreeSet<String>, GitError> {
+    let listed = git(root, &["log", most, "--format=%an%n%ae%n%cn%n%ce"], None)?;
+    Ok(utf8(&listed)?.lines().map(str::to_owned).collect())
+}
+
 /// The address of each remote.
 pub(crate) fn remote_addresses(root: &Path) -> Result<Vec<String>, GitError> {
     let listed = git(root, &["remote", "-v"], None)?;

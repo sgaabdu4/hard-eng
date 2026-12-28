@@ -44,6 +44,9 @@ pub struct Project {
     /// What the settings and the code of a backend function do not tell.
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
+    /// What helps every repository becomes a public issue of Hard Eng, in words that name nothing of this one.
+    #[serde(default)]
+    pub report_to_hard_eng: bool,
     pub deploy_units: Vec<DeployUnit>,
 }
 
