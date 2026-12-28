@@ -3837,6 +3837,12 @@ fn hooks_and_stricter_settings_that_a_change_takes_out_are_told() -> Result<(), 
     let told = said_by(&repo, "check", 0)?;
     let line = format!("takes out of {codex}: the hooks of Hard Eng for PreToolUse Bash");
     assert!(told.contains(&line), "{told}");
+    // One own group for each tool takes nothing out.
+    let own = serde_json::json!([{ "matcher": ".*", "hooks": [{ "type": "command", "command": "hard-eng hook" }] }]);
+    hooks["hooks"]["PreToolUse"] = own;
+    put(&repo.root, codex, &hooks.to_string())?;
+    let told = said_by(&repo, "check", 0)?;
+    assert!(!told.contains(&format!("takes out of {codex}")), "{told}");
     put(&repo.root, codex, &kept)?;
 
     // The only file of its folder.

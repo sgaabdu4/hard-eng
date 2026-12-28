@@ -3491,6 +3491,7 @@ fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
             "cd ~/.local/share && apply_patch <<X\n*** Begin Patch\n*** Update File: a.md\n*** Move to: hard-eng/answers/p/a.answer\n*** End Patch\nX",
             "apply_patch '*** Begin Patch\n*** Delete File: /h/.local/share/hard-eng/answers/p/a.answer\n*** End Patch'",
             "cd ~/.local/share/hard-eng/answers/p && apply_patch < /tmp/p.diff",
+            "cd ~/.local/share/hard-eng/answers/p && apply_patch <<'X' < /tmp/p.diff\n*** Begin Patch\n*** Add File: /tmp/a.md\n+a\n*** End Patch\nX",
             "cd ~/.local/share/hard-eng/answers/p && cat /tmp/p.diff | apply_patch",
             "cd ~/.local/share/hard-eng/answers/p && apply_patch \"$(cat /tmp/p.diff)\"",
             "claude -p 'ab12cd34 yes'",
