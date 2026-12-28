@@ -309,11 +309,11 @@ fn whole_run_problem(facts: &Facts<'_>) -> Option<Reason> {
         return None;
     }
     let is_red = |job: &&Job| !job.conclusion.as_deref().is_some_and(is_green);
-    let red: Vec<&str> = facts
+    let red: Vec<String> = facts
         .jobs
         .iter()
         .filter(is_red)
-        .map(|job| job.name.as_str())
+        .map(|job| job.name.escape_default().to_string())
         .collect();
     let check = match red.as_slice() {
         [] => "the run of the trusted workflow".to_owned(),

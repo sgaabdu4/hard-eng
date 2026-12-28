@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "An install in another project does not stop a run, because of an installed file only the bytes and the right to run it count.",
+  "scope": "The rights of installed files in the reading of the disk. Other bytes, and a lost right to run, still stop the run.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "shared-install", "text": "An install in another project does not stop a run, because of an installed file only the bytes and the right to run it count.",
+      "proof": { "kind": "test", "file": "tests/verify.rs", "test": "an_install_elsewhere_that_sets_the_rights_of_a_shared_file_stops_no_run" } }
+  ]
+}

@@ -316,11 +316,7 @@ pub(super) fn open_points(life: &Life) -> Result<usize, String> {
     let files = BTreeMap::new();
     let decided = decide(&Loop { history, files })
         .map_err(|fault| format!("a stored review round cannot be judged: {fault}"))?;
-    Ok(decided
-        .points
-        .iter()
-        .filter(|point| point.blocks() || point.waits)
-        .count())
+    Ok(decided.points.iter().filter(|point| point.blocks()).count())
 }
 
 /// The record of each branch, or each file that is not one.

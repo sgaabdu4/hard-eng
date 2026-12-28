@@ -4,7 +4,7 @@ use crate::git::{self, Change};
 use crate::work::Loaded;
 use crate::{install, plain, tsc, unjudged};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PROGRAM: &str = "hard-eng";
 const HOOKS_OFF: &str = "disableAllHooks";
@@ -20,14 +20,44 @@ const STRICTER: [(&str, bool); 8] = [
     ("noUncheckedIndexedAccess", true),
 ];
 
-/// The names of the events with a hook that starts the program.
-fn events(value: &Value, found: &mut BTreeSet<String>) {
+/// The events with a hook that starts the program, each with the tools that such a hook matches.
+type Events = BTreeMap<String, BTreeSet<String>>;
+
+fn events(value: &Value, found: &mut Events) {
     for (name, one) in value.as_object().into_iter().flatten() {
-        if one.is_array() && one.to_string().contains(PROGRAM) {
-            found.insert(name.clone());
+        let groups = one.as_array().into_iter().flatten();
+        for group in groups.filter(|group| group.to_string().contains(PROGRAM)) {
+            let tools = group["matcher"].as_str().unwrap_or_default().split('|');
+            let tools = tools.map(|tool| {
+                if ["*", ".*"].contains(&tool) {
+                    ""
+                } else {
+                    tool
+                }
+                .to_owned()
+            });
+            found.entry(name.clone()).or_default().extend(tools);
         }
         events(one, found);
     }
+}
+
+/// What the hooks of `before` matched and those of `after` do not. A hook with no matcher matches each tool.
+fn gone(before: &Events, after: &Events) -> Vec<String> {
+    let mut gone = Vec::new();
+    for (name, tools) in before {
+        let Some(left) = after.get(name) else {
+            gone.push(name.clone());
+            continue;
+        };
+        let lost: Vec<&str> = tools.difference(left).map(String::as_str).collect();
+        if !left.contains("") && !lost.is_empty() {
+            let lost = lost.iter().filter(|tool| !tool.is_empty()).copied();
+            let lost = lost.collect::<Vec<_>>().join("|");
+            gone.push(format!("{name} {lost}").trim_end().to_owned());
+        }
+    }
+    gone
 }
 
 /// The folder that a file speaks for. The files of the hooks have a folder of their own in it.
@@ -48,10 +78,10 @@ fn lost_in(path: &str, old: &str, new: &str) -> Option<String> {
     if install::HOOK_FILES.iter().any(|file| path.ends_with(file)) {
         let read = |text: &str| plain::object(text).map(Value::Object).unwrap_or_default();
         let (old, new) = (read(old), read(new));
-        let (mut before, mut after) = (BTreeSet::new(), BTreeSet::new());
+        let (mut before, mut after) = (Events::new(), Events::new());
         events(&old, &mut before);
         events(&new, &mut after);
-        let gone: Vec<&str> = before.difference(&after).map(String::as_str).collect();
+        let gone = gone(&before, &after);
         if !gone.is_empty() {
             return Some(format!("the hooks of Hard Eng for {}", gone.join(", ")));
         }

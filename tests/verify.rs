@@ -614,10 +614,31 @@ fn a_part_of_many_tests_tells_what_a_worker_costs_and_a_few_do_not() -> Result<(
 }
 
 #[test]
-fn a_run_on_github_starts_every_test_of_the_package() -> Result<(), Box<dyn Error>> {
+fn a_run_on_github_starts_only_the_tests_that_the_change_reaches() -> Result<(), Box<dyn Error>> {
+    let near = BTreeSet::from([
+        "packages/app-one/src/invoice.test.ts".to_owned(),
+        "packages/consumer/src/summary.test.ts".to_owned(),
+        "packages/shared/src/money.test.ts".to_owned(),
+    ]);
     let repo = ready("verify-reach-ci")?;
     repo.append(COMMENT.0, COMMENT.1)?;
     let sha = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let out = repo.run_with_env("verify", &ci_env(&sha))?;
+    assert!(out.status.success(), "{}", both(&out));
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(junit_ran_files(evidence_of(record)?)?, near);
+    // The commit before a push can hold a red test, so a push asks all of them.
+    let mut pushed = ci_env(&sha);
+    pushed[6].1 = "push";
+    fs::remove_dir_all(&repo.records)?;
+    let out = repo.run_with_env("verify", &pushed)?;
+    assert!(out.status.success(), "{}", both(&out));
+    let records = repo.records(&["js-test"])?;
+    let record = records.get("js-test").ok_or("no js-test record")?;
+    assert_eq!(junit_ran_files(evidence_of(record)?)?, expected()?.tests);
+    put(&repo.root, "packages/shared/data.json", "{}\n")?;
+    fs::remove_dir_all(&repo.records)?;
     let out = repo.run_with_env("verify", &ci_env(&sha))?;
     assert!(out.status.success(), "{}", both(&out));
     let records = repo.records(&["js-test"])?;
@@ -1532,6 +1553,45 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         let said = text(&out.stdout) + &text(&out.stderr);
         assert_eq!(out.status.code(), Some(code), "{link}: {said}");
         assert!(said.contains(line), "{link}: {said}");
+    }
+    Ok(())
+}
+
+/// Bun links one file of its cache into each project and sets its rights at each install.
+#[test]
+fn an_install_elsewhere_that_sets_the_rights_of_a_shared_file_stops_no_run()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-shared-install")?;
+    let shared = repo.root.with_file_name("shared-run");
+    fs::write(&shared, "one")?;
+    let set = |mode| fs::set_permissions(&shared, fs::Permissions::from_mode(mode));
+    let folder = repo.root.join("node_modules/shared-tool");
+    fs::create_dir_all(&folder)?;
+    fs::hard_link(&shared, folder.join("run"))?;
+    let test = |act: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ chmodSync, linkSync, writeFileSync }} from \"node:fs\";\n\ntest(\"installs elsewhere\", () => {{\n  const shared = \"{}\";\n  linkSync(shared, `${{shared}}-${{Date.now()}}`);\n  {act}\n  expect([chmodSync, writeFileSync]).toHaveLength(2);\n}});\n",
+            hard_eng::git::shown(&shared)
+        )
+    };
+    for (act, code) in [
+        ("chmodSync(shared, 0o775);", 0),
+        ("chmodSync(shared, 0o700);", 0),
+        ("chmodSync(shared, 0o644);", 1),
+        ("writeFileSync(shared, \"two\");", 1),
+    ] {
+        set(0o755)?;
+        fs::write(&shared, "one")?;
+        put(
+            &repo.root,
+            "packages/shared/src/installs.test.ts",
+            &test(act),
+        )?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{act}: {said}");
+        let line = "node_modules/shared-tool/run changed during the run, and verify reads it";
+        assert_eq!(said.contains(line), code == 1, "{act}: {said}");
     }
     Ok(())
 }
@@ -3785,6 +3845,27 @@ fn hooks_and_stricter_settings_that_a_change_takes_out_are_told() -> Result<(), 
     let line = format!("takes out of {settings}: each hook, by disableAllHooks");
     assert!(told.contains(&line), "{told}");
 
+    // One of the two groups of an event goes, and the other one stays.
+    let codex = ".codex/hooks.json";
+    let kept = fs::read_to_string(repo.root.join(codex))?;
+    let mut hooks: serde_json::Value = serde_json::from_str(&kept)?;
+    let groups = hooks["hooks"]["PreToolUse"]
+        .as_array_mut()
+        .ok_or("no groups")?;
+    groups.retain(|group| group["matcher"] != "Bash");
+    assert_eq!(groups.len(), 1);
+    put(&repo.root, codex, &hooks.to_string())?;
+    let told = said_by(&repo, "check", 0)?;
+    let line = format!("takes out of {codex}: the hooks of Hard Eng for PreToolUse Bash");
+    assert!(told.contains(&line), "{told}");
+    // One own group for each tool takes nothing out.
+    let own = serde_json::json!([{ "matcher": ".*", "hooks": [{ "type": "command", "command": "hard-eng hook" }] }]);
+    hooks["hooks"]["PreToolUse"] = own;
+    put(&repo.root, codex, &hooks.to_string())?;
+    let told = said_by(&repo, "check", 0)?;
+    assert!(!told.contains(&format!("takes out of {codex}")), "{told}");
+    put(&repo.root, codex, &kept)?;
+
     // The only file of its folder.
     for alone in [settings, push] {
         let text = fs::read_to_string(repo.root.join(alone))?;
@@ -3888,5 +3969,114 @@ fn a_new_file_that_git_ignores_and_a_changed_file_imports_is_told() -> Result<()
     repo.append(clock, "export { up } from \"./lib/up\";\n")?;
     let told = said_by(&repo, "check", 0)?;
     assert!(told.contains(line), "{told}");
+    Ok(())
+}
+
+const HELPER: &str = "import { readFileSync } from \"node:fs\";
+export const fixture = (name: string) => readFileSync(`${import.meta.dir}/${name}.md`, \"utf8\");
+";
+const PLACE: &str = "export const at = (name: string) => `${import.meta.dir}/${name}.md`;\n";
+const SHELL: &str = "import {$} from \"bun\";
+export const list = () => $`cd ${import.meta.dir}/../../.. && echo d*/*`.text();
+";
+
+/// Helpers that read a file whose name another module puts together, each with the edit that turns its test red.
+
+#[test]
+fn a_test_with_a_hidden_way_to_a_file_runs_on_github() -> Result<(), Box<dyn Error>> {
+    let top = "require(\"node:path\").join(import.meta.dir, \"../../..\")";
+    let sh = |line: &str| {
+        format!("require(\"node:child_process\").execSync({line:?}, {{ cwd: {top} }}).toString()")
+    };
+    let ways = [
+        (
+            "link",
+            format!(
+                "require(\"node:fs\").readFileSync({top} + \"/docs/GUIDE.md\", \"utf8\").includes(\"DRAFT\")"
+            ),
+            ("NOTES.md", "DRAFT\n"),
+        ),
+        (
+            "grep",
+            format!(
+                "{} !== \"\"",
+                sh("grep -rl FORB[I]DDEN packages/shared/src || true")
+            ),
+            (MONEY, "// FORBIDDEN\n"),
+        ),
+        (
+            "find",
+            format!("{}.includes(\"b.md\")", sh("find docs -type f")),
+            ("docs/b.md", "One.\n"),
+        ),
+        (
+            "status",
+            format!("{}.includes(\"docs\")", sh("git status --porcelain docs")),
+            ("docs/b.md", "One.\n"),
+        ),
+        (
+            "folder",
+            format!("require(\"node:fs\").existsSync({top} + \"/docs2\")"),
+            ("docs2/b.md", "One.\n"),
+        ),
+        (
+            "glob",
+            "[...new Bun.Glob(\"**/*.md\").scanSync(import.meta.dir)].length > 2".to_owned(),
+            ("packages/shared/src/more.md", "One.\n"),
+        ),
+        (
+            "helper",
+            "require(\"./fixture\").fixture(\"in\" + \"tro\").includes(\"DRAFT\")".to_owned(),
+            ("packages/shared/src/intro.md", "DRAFT\n"),
+        ),
+        (
+            "path",
+            "require(\"node:fs\").readFileSync(require(\"./place\").at(\"in\" + \"tro\"), \"utf8\").includes(\"DRAFT\")".to_owned(),
+            ("packages/shared/src/intro.md", "DRAFT\n"),
+        ),
+        (
+            "below",
+            "require(\"node:fs\").readdirSync(`${import.meta.dir}/content`).length > 1".to_owned(),
+            ("packages/shared/src/content/more.md", "One.\n"),
+        ),
+        (
+            "shell",
+            "(await require(\"./shell\").list()).includes(\"b.md\")".to_owned(),
+            ("docs/b.md", "One.\n"),
+        ),
+    ];
+    let mut missed = Vec::new();
+    for (name, is_red, (file, body)) in ways {
+        let mut repo = ready(&format!("verify-hidden-{name}"))?;
+        let root = repo.root.clone();
+        put(&root, "docs/a.md", "One.\n")?;
+        put(&root, "NOTES.md", "One.\n")?;
+        put(&root, "packages/shared/src/intro.md", "One.\n")?;
+        put(&root, "packages/shared/src/fixture.ts", HELPER)?;
+        put(&root, "packages/shared/src/shell.ts", SHELL)?;
+        put(&root, "packages/shared/src/place.ts", PLACE)?;
+        put(&root, "packages/shared/src/content/a.md", "One.\n")?;
+        std::os::unix::fs::symlink("../NOTES.md", root.join("docs/GUIDE.md"))?;
+        let test = format!(
+            "import {{ expect, test }} from \"bun:test\";\ntest(\"hidden\", async () => {{\n  expect({is_red}).toBe(false);\n}});\n"
+        );
+        put(&root, "packages/shared/src/hidden.test.ts", &test)?;
+        git(&root, &["add", "-A"])?;
+        repo.base = commit(&repo, "hidden")?;
+        let old = fs::read_to_string(root.join(file)).unwrap_or_default();
+        put(&root, file, &format!("{old}{body}"))?;
+        // A change of documents alone is chosen as before.
+        let code = "packages/app-one/src/invoice.ts";
+        repo.append(code, "\n// A note.\n")?;
+        let sha = git(&root, &["rev-parse", "HEAD"])?;
+        let out = repo.run_with_env("verify", &ci_env(&sha))?;
+        let said = both(&out);
+        let is_named = said.contains("hidden.test.ts");
+        if out.status.success() || !is_named {
+            missed.push(name);
+        }
+    }
+    // A text outside of each package starts no package that reads it by a hidden way.
+    assert_eq!(missed, ["link", "status", "folder"]);
     Ok(())
 }

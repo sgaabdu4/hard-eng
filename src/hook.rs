@@ -74,6 +74,13 @@ pub fn command(check: Check) -> ExitCode {
     }
 }
 
+/// Whether the hooks told of the start of this session.
+pub(crate) fn has_begun(session: &str) -> bool {
+    [Slot::start(session), Slot::turned(session)]
+        .iter()
+        .any(|slot| slot.read().is_some())
+}
+
 /// What a session start runs beside the session. Nobody reads its answer.
 pub(crate) fn fill() -> ExitCode {
     match crate::analyzer::fill(Path::new(".")) {
@@ -137,7 +144,11 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 })
                 .map(Reply::Deny)
         }
-        Kind::Start { is_new, is_helper } => session_start(&event, *is_new, *is_helper)
+        Kind::Start {
+            is_new,
+            is_resumed,
+            is_helper,
+        } => session_start(&event, *is_new, *is_resumed, *is_helper)
             .map(|line| Reply::Context("SessionStart", line)),
         Kind::Heard {
             words,
@@ -175,10 +186,13 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             project(&event).ok()?;
             Some(Reply::Deny(question_card::HELPER.into()))
         }
-        Kind::Edit(file) => {
-            let file = event.cwd.join(file);
-            handed::edited(&event.session, event.helper.as_deref(), &file);
-            approval::holds(&file).then(|| Reply::Deny(guard::FORGED.to_owned()))
+        Kind::Edit(files) => {
+            let files: Vec<PathBuf> = files.iter().map(|file| event.cwd.join(file)).collect();
+            for file in &files {
+                handed::edited(&event.session, event.helper.as_deref(), file);
+            }
+            let is_forged = files.iter().any(|file| approval::holds(file));
+            is_forged.then(|| Reply::Deny(guard::FORGED.to_owned()))
         }
         Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
         Kind::Called {
@@ -294,7 +308,8 @@ fn beside(root: &Path, session: &str) -> Option<String> {
     })
 }
 
-fn session_start(event: &Event, is_new: bool, is_helper: bool) -> Option<String> {
+/// A resumed session still holds what its last start said, so the same line is not said again, unless findings are open.
+fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool) -> Option<String> {
     let root = project(event).ok()?;
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
@@ -332,7 +347,8 @@ fn session_start(event: &Event, is_new: bool, is_helper: bool) -> Option<String>
         PushHookGap::Written(told) => format!(" {told}"),
         PushHookGap::Open(why, _) => format!(" {why} {}", install_step(event, &root)),
     });
-    Some(format!(
+    let has_open = open.is_some();
+    let line = format!(
         "Hard Eng: the base branch {base}.{}{}{}{}{}",
         open.unwrap_or_default(),
         gap.unwrap_or_default(),
@@ -345,7 +361,16 @@ fn session_start(event: &Event, is_new: bool, is_helper: bool) -> Option<String>
             .then(|| versions::start_line(&root))
             .flatten()
             .unwrap_or_default()
-    ))
+    );
+    if is_helper {
+        return Some(line);
+    }
+    let greeted = Slot::greeted(&event.session);
+    if is_resumed && !has_open && greeted.read().as_ref() == Some(&line) {
+        return None;
+    }
+    greeted.keep(&line);
+    Some(line)
 }
 
 /// A look with no Git: a manifest at the top or in the visible folders below it.
@@ -766,6 +791,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         });
     }
     let tree = git::TreeHasher::new(&root).hash().ok();
+    Slot::turned(&event.session).keep("");
     let start = Slot::start(&event.session);
     let began = start.read().unwrap_or_default();
     let (began_tree, began_commit) = match began.split_once(' ') {

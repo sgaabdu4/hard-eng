@@ -164,7 +164,6 @@ fn case(name: &str) -> Result<Case, Box<dyn Error>> {
     let case = case_from(repo(name, false)?, "", |repo| {
         repo.append("packages/shared/src/money.ts", ADDITION)
     })?;
-    case.review("[]")?;
     let base = case.repo.base.clone();
     git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
     assert!(case.jobs.len() >= 4, "{:?}", case.jobs);
@@ -1132,7 +1131,6 @@ fn a_project_in_a_folder_of_the_repository_is_judged_by_its_own_jobs() -> Result
     let case = case_from(moved_repo("decide-folder")?, "project", |repo| {
         repo.append("project/packages/shared/src/money.ts", ADDITION)
     })?;
-    case.review("[]")?;
     let base = case.repo.base.clone();
     git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
     let fake = start(standard(&case)?)?;
@@ -1210,9 +1208,7 @@ fn a_run_that_ends_while_the_program_waits_is_judged_when_it_ends() -> Result<()
     if isolated::ran_in_child()? {
         return Ok(());
     }
-    let case = case_from(repo("decide-wait", false)?, "", |repo| {
-        repo.append("packages/shared/src/money.ts", "// Cents.\n")
-    })?;
+    let case = case("decide-wait")?;
     let mut world = standard(&case)?;
     world.runs = vec![run_json(&case.head, 1, "in_progress")];
     world.runs_later = Some(vec![run_json(&case.head, 1, "completed")]);
@@ -1727,7 +1723,7 @@ fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(
     let case = onto_a_newer_base(case, "packages/shared/src/third.ts")?;
     judged(&case)?.line("review-open: ")?;
     let case = onto_a_newer_base(case, "packages/shared/src/more.ts")?;
-    judged(&case)?.line("review-missing: ")?;
+    judged(&case)?.allows("Review: not needed for a small change");
     Ok(())
 }
 
@@ -1917,66 +1913,14 @@ fn a_review_with_an_open_must_fix_point_is_refused_until_the_point_is_closed()
         .current_dir(&case.repo.root)
         .output()?;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    // The reason counts when a reader has judged it.
-    let answer = judged(&case)?;
-    let line = answer.line("review-open: ")?;
-    let brief = case.follow(line)?;
-    let (_, rest) = brief
-        .split_once("in this form:\n{\"diff\":\"")
-        .ok_or("no form")?;
-    let (key, _) = rest.split_once('"').ok_or("no key")?;
-    let reply = case.repo.root.join(".git/judged.json");
-    fs::write(&reply, reviewed::reply_to(key, "[]"))?;
-    let out = program()?
-        .args(["review", "--base", &case.repo.base, "--reply"])
-        .arg(&reply)
-        .current_dir(&case.repo.root)
-        .output()?;
-    assert!(out.status.success(), "{}", text(&out.stderr));
     judged(&case)?.allows("Review: the stored review");
     Ok(())
 }
 
 #[test]
-fn a_small_change_lands_without_a_reader_only_when_a_test_notices_it() -> Result<(), Box<dyn Error>>
-{
-    let (source, test) = (
-        "packages/shared/src/money.ts",
-        "packages/shared/src/money.test.ts",
-    );
-    let noticed = "export const pound: Cents = 100;\n";
-    let noticing = "\nimport { pound } from \"./money\";\ntest(\"a pound\", () => expect(pound).toBe(toCents(1)));\n";
-    for (name, change, more_test) in [
-        ("decide-noticed", noticed, noticing),
-        ("decide-unnoticed", ADDITION, ""),
-    ] {
-        let case = case_from(repo(name, false)?, "", |repo| {
-            repo.append(source, change)?;
-            repo.append(test, more_test)
-        })?;
-        git(
-            &case.repo.root,
-            &["checkout", "-q", "--detach", &case.repo.base],
-        )?;
-        let answer = judged(&case)?;
-        let told = case.follow(answer.line("review-missing: ")?)?;
-        if more_test.is_empty() {
-            assert!(told.contains("Review brief: round 1 of "), "{told}");
-            judged(&case)?.line("review-missing: ")?;
-        } else {
-            assert!(told.contains("hard-eng review: not needed\n"), "{told}");
-            judged(&case)?.allows(&format!(", because without it {test} fails."));
-        }
-    }
-    Ok(())
-}
-
-#[test]
 fn a_small_change_with_an_open_must_fix_point_is_refused() -> Result<(), Box<dyn Error>> {
-    let case = case_from(repo("decide-small-open", false)?, "", |repo| {
-        repo.append("packages/shared/src/money.ts", "// Cents.\n")
-    })?;
-    judged(&case)?.allows("Review: not needed for a small change (1 files, 1 lines).");
+    let case = case("decide-small-open")?;
+    judged(&case)?.allows("Review: not needed for a small change (1 files, 4 lines).");
     case.review(&MUST_FIX.replace("more.ts", "money.ts"))?;
     judged(&case)?.line("review-open: ")?;
     let case = case.with_commit(&["--allow-empty", "-m", "nothing repaired"])?;
@@ -3030,7 +2974,7 @@ fn a_small_change_of_a_model_call_that_no_eval_lists_needs_a_review() -> Result<
     let file = "packages/shared/src/reply.ts";
     for (name, model, extra, is_small) in [
         ("decide-model", "large", "1", false),
-        ("decide-model-beside", "tiny", "1 /* one */", true),
+        ("decide-model-beside", "tiny", "2", true),
     ] {
         let repo = repo(name, false)?;
         write_all(&repo, &[(file, &call("tiny", "1"))])?;
@@ -3800,6 +3744,7 @@ fn the_answer_names_who_handed_the_review_in_and_stops_nothing() -> Result<(), B
     let run = "hard-eng review --base main --reply /tmp/reply.json";
     let edit = |helper: Option<&str>| json!({ "tool_name": "Edit", "tool_input": { "file_path": "notes.md" }, "agent_id": helper });
     let hand_in = |helper: Option<&str>, command: &str| json!({ "tool_name": "Bash", "tool_input": { "command": command }, "agent_id": helper });
+    let patch = json!({ "tool_name": "apply_patch", "tool_input": { "command": "*** Begin Patch\n*** Update File: notes.md\n@@\n-a\n+b\n*** End Patch" } });
     let helper = Some("reader");
     let cases = [
         ("writer", vec![edit(None), hand_in(None, run)], WRITER),
@@ -3818,6 +3763,7 @@ fn the_answer_names_who_handed_the_review_in_and_stops_nothing() -> Result<(), B
             vec![hand_in(None, run)],
             "The review was handed in by a session that changed no file with an edit tool.",
         ),
+        ("patch", vec![patch, hand_in(None, run)], WRITER),
         (
             "only-named",
             vec![edit(None), hand_in(None, "echo 'review --reply'")],

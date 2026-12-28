@@ -486,9 +486,10 @@ impl Ran<'_> {
                     let second = scope.spawn(|| {
                         let _shared = booking::Shared::since(stops);
                         if !wait_for_the_first_build(&package, since, &state) {
-                            return Err(CheckError("the start before this one broke off".into()));
+                            return Ok(None);
                         }
                         self.started(unit, (runner, &package, &out_beside), beside)
+                            .map(Some)
                     });
                     let mut ending = Ending {
                         first: &state,
@@ -496,13 +497,18 @@ impl Ran<'_> {
                     };
                     let _shared = booking::Shared::since(stops);
                     let first = self.started(unit, (runner, &package, &out), next);
-                    ending.is_right = first.is_ok();
+                    let is_invalid = |one: &Done| matches!(one.part.outcome, Outcome::Invalid(_));
+                    ending.is_right = match &first {
+                        Ok(Ok(one)) => !is_invalid(one),
+                        first => first.is_ok(),
+                    };
                     drop(ending);
                     (first, second.join())
                 });
                 ends.push(first?);
                 let second = second.map_err(|_| CheckError("a start of tests broke off".into()));
-                ends.push(second??);
+                // One that did not begin says nothing: the first one tells why.
+                ends.extend(second??);
             } else {
                 ends.push(self.started(unit, (runner, &package, &out), next)?);
             }

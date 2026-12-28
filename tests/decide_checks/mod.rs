@@ -21,7 +21,7 @@ fn a_red_or_running_workflow_of_the_project_refuses_and_its_newest_run_counts()
     let red = "project-check-red: the workflow .github/workflows/app.yml (run";
     let open = "project-check-open: the workflow .github/workflows/app.yml (run";
     type Others = &'static [(u64, &'static str, Option<&'static str>)];
-    let rows: [(Others, &str); 14] = [
+    let rows: [(Others, &str); 18] = [
         (&[(201, "pull_request", Some("failure"))], red),
         (&[(201, "push", Some("timed_out"))], red),
         (&[(201, "pull_request", Some("cancelled"))], red),
@@ -55,6 +55,37 @@ fn a_red_or_running_workflow_of_the_project_refuses_and_its_newest_run_counts()
             open,
         ),
         (&[(201, "pull_request", Some("skipped"))], ""),
+        // A run that tested nothing hides no red one, and none that still runs.
+        (
+            &[
+                (201, "pull_request", Some("failure")),
+                (202, "pull_request", Some("skipped")),
+            ],
+            red,
+        ),
+        (
+            &[
+                (200, "push", Some("success")),
+                (201, "pull_request", Some("failure")),
+                (202, "pull_request", Some("cancelled")),
+            ],
+            red,
+        ),
+        (
+            &[
+                (200, "workflow_dispatch", Some("success")),
+                (201, "pull_request", Some("failure")),
+                (202, "pull_request", Some("cancelled")),
+            ],
+            red,
+        ),
+        (
+            &[
+                (201, "pull_request", None),
+                (202, "pull_request", Some("skipped")),
+            ],
+            open,
+        ),
         (&[(201, "deployment_status", Some("failure"))], red),
         (&[(201, "pull_request_review", Some("failure"))], red),
         // A run by hand, by a clock or by another program is a trial.
@@ -113,6 +144,29 @@ fn a_wait_also_covers_a_running_check_of_another_app() -> Result<(), Box<dyn Err
     world.suites_later = Some(suite("completed", Some("success")));
     let answer = ask(&case, &start(world)?, &["--wait", "20"])?;
     assert_eq!(answer.code, Some(0), "{}", answer.err);
+    Ok(())
+}
+
+#[test]
+fn a_wait_ends_when_the_answer_is_no_already() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-wait-no")?;
+    for row in ["red run", "run of no request", "red state"] {
+        let mut world = standard(&case)?;
+        world.runs.push(other_run(&case.head, 201, "push", None));
+        match row {
+            "red run" => world.runs[0]["conclusion"] = json!("failure"),
+            "run of no request" => world.runs[0]["pull_requests"] = json!([]),
+            _ => {
+                world.pulls[0]["mergeable_state"] = json!("blocked");
+                let red = json!([{"context": "preview", "state": "failure"}]);
+                world.outside = (json!([]), red);
+            }
+        }
+        let since = std::time::Instant::now();
+        let answer = ask(&case, &start(world)?, &["--wait", "40"])?;
+        assert_eq!(answer.code, Some(1), "{row}: {}", answer.out);
+        assert!(since.elapsed().as_secs() < 20, "{row}");
+    }
     Ok(())
 }
 

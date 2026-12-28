@@ -1,6 +1,8 @@
 use super::shell::{Call, RUN_TIME, Reading, Word};
 use super::{Refusal, fed, program, unwrap};
 use crate::approval;
+use crate::patch;
+use std::borrow::Cow;
 use std::ops::Range;
 use std::path::Path;
 
@@ -200,7 +202,8 @@ impl Store {
                 Some(word) if store.mentions(&word.source) || store.is_named_in(&word.source) => {
                     format!("{}/answers", store.data)
                 }
-                Some(word) => store.path(&word.text, call.at),
+                Some(word) => store.path(&store.given(reading, word, call.at), call.at),
+                None if first == "cd" => store.path("~", call.at),
                 None => String::new(),
             };
             let shells = reading.subshells.iter().chain(&reading.background);
@@ -289,6 +292,56 @@ impl Store {
             Some((start, _)) if "answers".starts_with(start) => Stands::Beside,
             _ => Stands::Apart,
         }
+    }
+
+    /// The text of a path that starts with a variable, with the value that the command gave it before.
+    fn given<'t>(&self, reading: &Reading, word: &'t Word, at: usize) -> Cow<'t, str> {
+        let text = Cow::Borrowed(&*word.text);
+        let source = word.source.trim_matches('"');
+        let Some(rest) = source.strip_prefix('$') else {
+            return text;
+        };
+        let (name, rest) = match rest.strip_prefix('{').and_then(|own| own.split_once('}')) {
+            Some(parts) => parts,
+            None => {
+                let name = rest.split('/').next().unwrap_or_default();
+                (name, rest.strip_prefix(name).unwrap_or_default())
+            }
+        };
+        if rest.contains('$') {
+            return text;
+        }
+        let mut before = reading.assigned.iter().filter(|one| one.at < at);
+        let last = before.rfind(|one| one.name == name);
+        match last.and_then(|one| one.values.last()) {
+            Some(value) if value.is_known() => Cow::Owned(format!("{}{rest}", value.text)),
+            None if name == "HOME" => Cow::Owned(format!("~{rest}")),
+            None if name == "XDG_DATA_HOME" => {
+                let own = self.data.strip_suffix("/hard-eng");
+                Cow::Owned(format!("{}{rest}", own.unwrap_or("~/.local/share")))
+            }
+            _ => text,
+        }
+    }
+
+    /// Whether the answers can lie in this folder or below it. A pattern counts as each name that starts
+    /// like it, and big and small letters are the same, as on a Mac.
+    fn can_lie_below(&self, folder: &str) -> bool {
+        let store = if folder.starts_with('~') {
+            // The home folder is not always known here.
+            "~/.local/share/hard-eng/answers".to_owned()
+        } else if folder.starts_with('/') && !self.data.is_empty() {
+            format!("{}/answers", self.data).to_lowercase()
+        } else {
+            return self.stands(folder) != Stands::Apart;
+        };
+        let small = folder.to_lowercase();
+        let own = small.split('/').filter(|part| !part.is_empty());
+        let mut parts = own.zip(store.split('/').filter(|part| !part.is_empty()));
+        parts.all(|(own, part)| match own.split_once(['*', '?', '[', '{']) {
+            Some((start, _)) => part.starts_with(start),
+            None => own == part,
+        }) || self.stands(folder) != Stands::Apart
     }
 
     /// Where the path in a word stands. A word can hold it behind an option, such as `--output=`.
@@ -493,10 +546,57 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
         "python" | "python3" | "node" | "bun" | "deno" | "ruby" | "perl" | "php" => {
             code(store, made, words, is_inside, &within)
         }
-        "unzip" | "patch" | "curl" | "wget" => is_inside || words.iter().any(around),
+        "apply_patch" | "applypatch" => is_inside || is_patched(store, reading, made, &call),
+        "patch" => is_inside || words.iter().any(around) || is_patched(store, reading, made, &call),
+        "unzip" | "curl" | "wget" => is_inside || words.iter().any(around),
         _ => is_inside || words.iter().any(within),
     };
     is_forged.then(|| Refusal::Named(FORGED.to_owned()))
+}
+
+/// Whether a patch can change a file of the answers. What cannot be read here can name each file below
+/// the folder where it is applied.
+fn is_patched(store: &Store, reading: &Reading, made: &Call, call: &Call) -> bool {
+    let at = made.at;
+    let here = store.here(at);
+    let mut before = "";
+    let mut folders = call.words.iter().filter_map(|word| {
+        let text = &*word.text;
+        let own = if ["-d", "--directory"].contains(&before) {
+            Some(text)
+        } else {
+            text.strip_prefix("--directory=")
+                .or_else(|| text.strip_prefix("-d").filter(|own| !own.is_empty()))
+        };
+        before = text;
+        own
+    });
+    let is_below = store.can_lie_below(here)
+        || folders.any(|folder| store.can_lie_below(&store.path(folder, at)));
+    let mut words = call.words.iter().skip(1);
+    let is_told = words.any(|word| store.word(word, at) == Stands::Inside);
+    let texts = call.words.iter().skip(1).chain(&call.input);
+    let mut texts = texts.chain(call.piped.iter().flatten());
+    let is_poured = call.piped.iter().next().is_none()
+        && reading.pipes.iter().any(|(_, part)| part.contains(&at));
+    let is_open = is_poured
+        || !call.files.is_empty()
+        || texts.clone().any(|word| !word.is_known())
+        || !texts.clone().any(|word| {
+            patch::files(&word.text).next().is_some() || headers(&word.text).next().is_some()
+        });
+    let is_named = |file: &str| store.stands(&store.path(file, at)) == Stands::Inside;
+    texts.any(|word| {
+        patch::files(&word.text).any(is_named)
+            || is_below && headers(&word.text).any(|file| file.to_lowercase().contains("answers/"))
+    }) || is_open && (is_below || is_told)
+}
+
+/// The files that the head lines of a plain patch name.
+fn headers(patch: &str) -> impl Iterator<Item = &str> {
+    let heads = ["--- ", "+++ ", "rename to ", "copy to ", "Index: "];
+    let named = move |line| heads.iter().find_map(|head| str::strip_prefix(line, *head));
+    patch.lines().filter_map(named)
 }
 
 /// Whether the command gives `hard-eng` a data folder of its own.

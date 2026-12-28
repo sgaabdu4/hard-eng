@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A change of DESIGN.md starts the job design, so a lost set of rules is refused also in a change of documents alone.",
+  "scope": "The start of the job design. What the job judges stays as it is.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "design-rules-alone", "text": "A change of DESIGN.md starts the job design, so a lost set of rules is refused also in a change of documents alone.",
+      "proof": { "kind": "test", "file": "tests/design_parts.rs", "test": "a_new_look_in_a_change_of_documents_alone_is_refused_where_no_folder_is_named" } }
+  ]
+}

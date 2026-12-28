@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A current uv.lock is not called old because uv writes the range of Python in a shorter form.",
+  "scope": "The range of Python in the rule lock-behind-manifest. A range that takes other versions stays a finding, now also with two lower limits or a compatible version.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "same-versions", "text": "Two forms of a range that take the same versions are no finding, and two that take others are.",
+      "proof": { "kind": "test", "file": "src/small_faults/python_lock.rs", "test": "a_lock_behind_a_group_or_the_python_of_its_manifest_is_named" } }
+  ]
+}

@@ -2,7 +2,6 @@ mod cases;
 mod error_text;
 mod form;
 mod joined;
-mod judged;
 mod part;
 mod renamed;
 mod size;
@@ -30,7 +29,6 @@ use crate::hidden_errors;
 use crate::hook::handed;
 use crate::made_images;
 use crate::model_calls;
-use crate::noticed;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
@@ -38,7 +36,6 @@ use crate::review::{
 };
 use crate::review_forms;
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
-use crate::settled_review;
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::CheckError;
@@ -88,7 +85,7 @@ fn refuse<T>(reason: impl Into<String>, next: &str) -> Result<T, Refusal> {
     Err(Refusal(format!("{}. Next step: {next}", reason.into())))
 }
 
-pub fn command(words: &[&str], bun: impl Fn() -> Result<Tool, String>) -> ExitCode {
+pub fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
     let Some(args) = parse(words) else {
         eprintln!("usage: hard-eng {}", crate::cli::usage_of("review"));
         return ExitCode::from(2);
@@ -326,7 +323,7 @@ impl Change {
             counting.iter().filter(from_start)
         };
         let found = same()
-            .rfind(|(_, life)| !life.unsettled().is_empty())
+            .rfind(|(_, life)| !life.blocking().is_empty())
             .or_else(|| same().find(|(_, life)| life.has_read(self)))
             .or_else(|| same().next())
             .or(counting.first());
@@ -346,7 +343,7 @@ impl Change {
                 git::commits_outside(&self.top, &self.head, &[read])
                     .is_ok_and(|outside| !outside.contains(read))
             };
-            if life.unsettled().is_empty() || !(is_held() || self.ended(life, later).is_none()) {
+            if life.blocking().is_empty() || !(is_held() || self.ended(life, later).is_none()) {
                 continue;
             }
             line(
@@ -401,7 +398,7 @@ impl Change {
                 .collect();
             let was_reset = to_base.iter().all(|how| how.starts_with("reset: "));
             let is_kept = || {
-                !life.unsettled().is_empty()
+                !life.blocking().is_empty()
                     && !self.is_judged(later)
                     && self.is_the_work_of(round, was_reset)
             };
@@ -438,7 +435,7 @@ impl Change {
     /// Whether one of these lives has a clean last round of a whole change of the branch over the base.
     fn is_judged(&self, later: &[Life]) -> bool {
         later.iter().any(|life| {
-            life.unsettled().is_empty()
+            life.blocking().is_empty()
                 && life.rounds.last().is_some_and(|Round { start, .. }| {
                     git::commits_outside(&self.top, &self.base, &[start])
                         .is_ok_and(|outside| !outside.contains(start))
@@ -555,25 +552,12 @@ impl Life {
             .collect())
     }
 
-    /// The must-fix points that are open, or declined with a reason that no reader has judged.
-    fn unsettled(&self) -> Vec<Point> {
+    fn blocking(&self) -> Vec<Point> {
         let files = BTreeMap::new();
         let history = self.history.clone();
         let mut points = decide(&Loop { history, files }).map_or(vec![], |decided| decided.points);
-        points.retain(|point| point.blocks() || point.waits);
-        points
-    }
-
-    fn blocking(&self) -> Vec<Point> {
-        let mut points = self.unsettled();
         points.retain(Point::blocks);
         points
-    }
-
-    /// Whether only the reasons of declined must-fix points of this very HEAD are left to judge.
-    fn is_to_judge(&self, change: &Change) -> bool {
-        let points = self.unsettled();
-        self.has_read(change) && !points.is_empty() && points.iter().all(|point| point.waits)
     }
 
     fn decided(&self, change: &Change) -> Result<(Decision, Option<RoundLines>), Refusal> {
@@ -684,7 +668,7 @@ impl Shelf {
     }
 }
 
-fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, bool), Refusal> {
+fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(String, bool), Refusal> {
     git::stop_fetches();
     let change = Change::read(args)?;
     let objects = change.objects(args)?;
@@ -715,7 +699,7 @@ fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, b
             }
             let is_open = life
                 .as_ref()
-                .is_some_and(|life| !life.unsettled().is_empty());
+                .is_some_and(|life| !life.blocking().is_empty());
             if let Some(life) = &life
                 && let Some(round) = life.rounds.last()
                 && round.start == change.start
@@ -778,27 +762,16 @@ fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, b
             if let Some(life) = &mut life
                 && !life.rounds.is_empty()
             {
-                cases::run(life, &change, &bun)?;
+                cases::run(life, &change, bun)?;
                 record.keep(place, life.clone());
                 shelf.save(record)?;
             }
             waits(find_first::unchecked(root, start, head))?;
-            let mut small = String::new();
-            if !is_open {
-                match told_small(&change, &bun).map_err(|error| Refusal(error.0))? {
-                    Ok(told) => {
-                        noted(blocked_write::answered(&change.top, &change.branch));
-                        return Ok((told, true));
-                    }
-                    Err(why) => small = why,
-                }
-            }
             let own = written(&change, args)?;
             let mut before = ended.map_or_else(String::new, |why| {
                 format!("Earlier rounds under this branch name do not count: {why}.\n\n")
             });
             before.push_str(&other.why);
-            before.push_str(&small);
             let text = brief(&change, &objects, life.as_ref(), &before, &left_out, &own)?;
             let Change {
                 top, branch, head, ..
@@ -809,28 +782,14 @@ fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, b
         Act::Reply(file) => {
             let Answer { diff, end, reply } = read_answer(file, &change)?;
             let mut life = life.unwrap_or_default();
-            if life.unsettled().iter().any(|point| point.waits) && handed::is_by_writer() {
-                return refuse(
-                    format!(
-                        "the reply {} is not recorded: it judges a must-fix point that this side declined, and the session that hands it in changed files itself",
-                        data(&shown(file))
-                    ),
-                    &format!("have the reviewer session run `{again} --reply <file>` itself."),
-                );
-            }
-            let is_judged = life.is_to_judge(&change);
-            if life.has_read(&change) && !is_judged {
+            if life.has_read(&change) {
                 return refuse(
                     format!("round {} has already read this HEAD", life.rounds.len()),
                     &format!("run `{again}` to see its result."),
                 );
             }
             let part = part(&change, &objects, Some(&life))?;
-            let (key, mark) = if is_judged {
-                judged::marks(&life, &change)
-            } else {
-                (part.key(&change), part.end_mark(&change))
-            };
+            let key = part.key(&change);
             if diff.as_ref() != Some(&key) {
                 let why = diff.map_or_else(
                     || "it names no diff".to_owned(),
@@ -846,7 +805,7 @@ fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, b
                     ),
                 );
             }
-            if end != Some(mark) {
+            if end != Some(part.end_mark(&change)) {
                 return refuse(
                     format!(
                         "the reply {} is not recorded: its end mark is not the one of the brief, so the reviewer did not get or did not read the brief up to its end",
@@ -859,24 +818,16 @@ fn run(args: &Args, bun: impl Fn() -> Result<Tool, String>) -> Result<(String, b
             }
             let points: Vec<Option<NonZeroU32>> =
                 reply.findings().iter().map(Finding::point).collect();
-            let reply = if is_judged {
-                life.history.with_open_points(reply)
-            } else {
-                reply
-            };
             if let Err(fault) = life.history.add(Entry::Read(reply)) {
                 return bad_reply(file, &at_finding(&fault, &points));
             }
             life.from = None;
-            // The lines of this HEAD have their round already.
-            if !is_judged {
-                life.rounds.push(Round {
-                    head: change.head.clone(),
-                    base: change.base.clone(),
-                    start: change.start.clone(),
-                    after: part.after(),
-                });
-            }
+            life.rounds.push(Round {
+                head: change.head.clone(),
+                base: change.base.clone(),
+                start: change.start.clone(),
+                after: part.after(),
+            });
             let (mut text, is_clean) = decision(&life, &change, &left_out)?;
             record.keep(place, life);
             shelf.save(record)?;
@@ -1055,32 +1006,6 @@ fn told_held(held: &Held, change: &Change, left_out: &str) -> String {
     out
 }
 
-/// `Ok`: the answer for a small change that a test notices. `Err`: what its reader is told.
-fn told_small(
-    change: &Change,
-    bun: impl FnOnce() -> Result<Tool, String>,
-) -> Result<Result<String, String>, CheckError> {
-    let Change {
-        root, start, head, ..
-    } = change;
-    let edits = git::edits_between(root, start, head)?;
-    let Some(why) = settled_review::is_small(root, (start, head), &edits)? else {
-        return Ok(Err(String::new()));
-    };
-    let small = noticed::Small { root, start, head };
-    Ok(match small.find(&edits, bun)? {
-        None => Err(String::new()),
-        Some(noticed::Answer::Not(why)) => Err(format!(
-            "This small change has a reader, because {why}.\n\n"
-        )),
-        Some(noticed::Answer::By(tests)) => Ok(format!(
-            "hard-eng review: not needed\nHead: {head}\nDiff: {}\nIt is {why}, and without it {}.\nNext step: go on without a reader.\n",
-            change.diff(),
-            settled_review::fails(&tests)
-        )),
-    })
-}
-
 /// The answer for a HEAD that brings only what another branch already took in.
 fn told_landed(name: &str, change: &Change, left_out: &str) -> String {
     let mut out = format!(
@@ -1144,9 +1069,6 @@ fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> S
 }
 
 fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, bool), Refusal> {
-    if life.is_to_judge(change) {
-        return Ok((judged::brief(life, change), true));
-    }
     let again = &change.again;
     let (decided, lines) = life.decided(change)?;
     let is_read = life.has_read(change);
@@ -1158,15 +1080,14 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
                 "commit any repair, run `{again}`, and give the brief to a separate reviewer session."
             ),
         ),
-        // `is_to_judge` gave the brief of this step above.
-        Step::Judge | Step::Clean => (
+        Step::Clean => (
             "clean",
             "the review of this HEAD is done; a new commit needs a new round.".to_owned(),
         ),
         Step::Repair => (
             "repair",
             format!(
-                "for each must-fix point commit a test that fails, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}, and then another reader judges the reason."
+                "for each must-fix point commit a test that fails, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
         Step::ChangeApproach { .. } => (
@@ -1291,7 +1212,7 @@ fn told_point(out: &mut String, point: &Point) {
 }
 
 fn told_blocking(out: &mut String, life: &Life) {
-    for Point { finding, .. } in &life.unsettled() {
+    for Point { finding, .. } in &life.blocking() {
         told(out, "must fix", &place_word(finding));
         told(out, "claim", finding.claim());
     }
@@ -1577,33 +1498,8 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
         }
         out.push('\n');
     }
-    let waiting: Vec<String> = decided
-        .points
-        .iter()
-        .filter(|point| point.waits)
-        .map(|point| point.number.to_string())
-        .collect();
-    if !waiting.is_empty() {
-        line(
-            out,
-            &format!(
-                "Judge the reason of each declined must-fix point that no reader has judged yet: {}. The side that wrote the change gave it. Report such a point again with its number when the reason is wrong; leave it out when the reason holds.",
-                waiting.join(", ")
-            ),
-        );
-    }
     if !life.history.declines().is_empty() {
-        let others = if waiting.is_empty() {
-            "one"
-        } else {
-            "another one"
-        };
-        line(
-            out,
-            &format!(
-                "Declined points. Report {others} again only with new proof against the reason, as a new finding with no number."
-            ),
-        );
+        out.push_str("Declined points. Report one again only with new proof against the reason, as a new finding with no number.\n");
         told_declines(out, &life.history);
         out.push('\n');
     }

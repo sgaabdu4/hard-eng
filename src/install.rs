@@ -39,6 +39,7 @@ pub(crate) const FILES: [&str; 5] = [
     hooks::ANTIGRAVITY,
 ];
 
+pub(crate) const CODEX_HOOKS: &str = hooks::CODEX;
 pub(crate) const HOOK_FILES: [&str; 3] = [hooks::CLAUDE, hooks::CODEX, hooks::ANTIGRAVITY];
 
 /// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.

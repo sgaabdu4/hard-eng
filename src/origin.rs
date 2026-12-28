@@ -6,7 +6,7 @@ use crate::record::{Writer, decimal};
 use crate::work::CheckError;
 
 pub fn in_ci(writer: &Writer, ci: Option<std::ffi::OsString>) -> bool {
-    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
+    is_hosted(writer)
         || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0")
 }
 
@@ -24,6 +24,12 @@ pub fn is_request(get: impl Fn(&str) -> Option<String>) -> bool {
             && !holds("CI_MERGE_REQUEST_EVENT_TYPE", "merge_train")
 }
 
+/// The same, but a machine of an unknown host tells of no request.
+pub(crate) fn is_known_request(get: impl Fn(&str) -> Option<String>) -> bool {
+    let holds = |name: &str| get(name).as_deref() == Some("true");
+    (holds("GITHUB_ACTIONS") || holds("GITLAB_CI")) && is_request(get)
+}
+
 /// The branch that a run of the host for a request judges.
 pub(crate) fn request_branch(get: impl Fn(&str) -> Option<String>) -> Option<String> {
     let holds = |name: &str| get(name).as_deref() == Some("true");
@@ -37,10 +43,14 @@ pub(crate) fn request_branch(get: impl Fn(&str) -> Option<String>) -> Option<Str
     get(name).filter(|name| !name.is_empty())
 }
 
+/// If the host runs it, and not the machine of a writer.
+pub(crate) fn is_hosted(writer: &Writer) -> bool {
+    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
+}
+
 /// If a run of the host, and not a person, judges a request here.
 pub(crate) fn judges_request(writer: &Writer) -> bool {
-    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
-        && is_request(|name| std::env::var(name).ok())
+    is_hosted(writer) && is_request(|name| std::env::var(name).ok())
 }
 
 pub fn current() -> Result<Writer, CheckError> {

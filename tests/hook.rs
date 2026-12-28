@@ -648,7 +648,7 @@ fn another_event_or_tool_gets_no_answer() -> Tested {
             input["hook_event_name"] = event.into();
             assert_eq!(session.reply(&input)?, Value::Null, "{event}");
         }
-        for tool in ["Write", "apply_patch", "mcp__a__b"] {
+        for tool in ["Write", "update_plan", "mcp__a__b"] {
             let input = json!({
                 "session_id": "a", "cwd": root, "hook_event_name": "PreToolUse",
                 "tool_name": tool, "tool_input": { "command": "git push --no-verify" },
@@ -1945,6 +1945,8 @@ fn a_fault_that_the_session_pushed_to_the_base_branch_still_blocks() -> Tested {
     repo.append(MONEY, "\nexport const   mine = 1;\n")?;
     git(root, &["commit", "-q", "-a", "-m", "mine"])?;
     git(root, &["push", "-q", "origin", "HEAD:main"])?;
+    // The start keeps its time, also after a turn end.
+    std::thread::sleep(Duration::from_millis(1_100));
     let reason = session.blocked()?;
     assert!(reason.contains(MONEY), "{reason}");
     assert!(!reason.contains("theirs.ts"), "{reason}");
@@ -2644,6 +2646,28 @@ fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check
 }
 
 #[test]
+fn a_resumed_session_is_told_only_what_it_has_not_heard() -> Tested {
+    let (root, data) = plain("hook-resume-line")?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    let first = session.context("startup")?;
+    for _ in 0..2 {
+        assert_eq!(session.start("resume")?, Value::Null);
+    }
+    assert_eq!(session.context("compact")?, first, "the text was cut away");
+    assert_eq!(session.context("startup")?, first);
+    git(
+        &root,
+        &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+    )?;
+    let other = session.context("resume")?;
+    assert_ne!(other, first);
+    assert_eq!(session.start("resume")?, Value::Null);
+    session.id = "another session".into();
+    assert_eq!(session.context("resume")?, other);
+    Ok(())
+}
+
+#[test]
 fn a_session_start_tells_an_absent_pre_push_hook_with_the_one_step() -> Tested {
     let (root, data) = plain("hook-no-push-hook")?;
     let session = Session::new(Client::Claude, &root, &data);
@@ -2925,7 +2949,17 @@ fn antigravity_is_guarded_in_its_own_form() -> Tested {
     assert!(reason.contains("--no-verify"), "{denied}");
     assert_eq!(denied, json!({ "decision": "deny", "reason": reason }));
     assert_eq!(call("run_command", "git status")?, Value::Null);
-    assert_eq!(call("write_file", "git commit --no-verify")?, Value::Null);
+    let write = |name: &str, path: &Path| {
+        let args = json!({ "Path": path, "Content": "git commit --no-verify" });
+        let call = json!({ "toolCall": { "id": "1", "name": name, "args": args } });
+        session.reply(&antigravity("PreToolUse", &root, &call))
+    };
+    for name in ["write_file", "edit_file"] {
+        assert_eq!(write(name, &root.join("a.md"))?, Value::Null);
+        let answer = data.join("hard-eng/answers/p/a.answer");
+        assert_eq!(write(name, &answer)?["decision"], "deny", "{name}");
+    }
+    assert_eq!(call("read_file", "git commit --no-verify")?, Value::Null);
     let odd = json!({ "toolCall": { "name": "run_command", "args": {} } });
     let denied = session.reply(&antigravity("PreToolUse", &root, &odd))?;
     assert_eq!(denied["decision"], "deny");

@@ -439,7 +439,7 @@ pub(crate) fn judge(deltas: &[Delta], shown: &Shown<'_>) -> Vec<Fault> {
             .collect();
         if !missing.is_empty() {
             fault(format!(
-                "new part {}: use a part that exists, or write in the comment above it why each close one cannot do the job, one line each: `Not {}: <what exactly it cannot do>`. Close are: {}",
+                "new part {}: use a close one, or write in the comment above it what each cannot do, one line each: `Not {}: <what exactly>`. Close are: {}",
                 delta.lead,
                 delta
                     .closest
