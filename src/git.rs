@@ -2888,6 +2888,29 @@ pub(crate) fn is_on_a_remote(root: &Path, commit: &str) -> Result<bool, GitError
     Ok(!git(root, &args, None)?.is_empty())
 }
 
+/// The last commit that was made in this worktree from this second on. One that a pull or a switch brought is none.
+pub(crate) fn commit_since(root: &Path, second: u64) -> Result<Option<String>, GitError> {
+    let since = format!("--since=@{second}");
+    let args = [
+        "log",
+        "--walk-reflogs",
+        "--grep-reflog=^commit",
+        "--max-count=1",
+        "--format=%H",
+        &since,
+        "HEAD",
+    ];
+    let out = git(root, &args, None)?;
+    let commit = utf8(&out)?.trim();
+    Ok((!commit.is_empty()).then(|| commit.to_owned()))
+}
+
+/// If no file that Git knows differs from the last commit.
+pub(crate) fn has_no_edit(root: &Path) -> Result<bool, GitError> {
+    let args = ["status", "--porcelain", "--untracked-files=no"];
+    Ok(git(root, &args, None)?.is_empty())
+}
+
 /// The names of the variables with which Git points a child at a repository.
 pub(crate) fn local_vars(root: &Path) -> Result<Vec<String>, GitError> {
     let mut command = person_git(&trusted_git(root)?, root);

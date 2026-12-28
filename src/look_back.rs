@@ -1,5 +1,6 @@
 //! What repeats in the record that a client keeps of a thread, counted without a model. No input or output.
 
+use crate::approval::now;
 use crate::guard;
 use crate::hook;
 use crate::tools::sha256_hex;
@@ -12,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FORMAT: u32 = 1;
+/// Read on real threads: from 5 threads on 16 of 20 repeats were lessons, with 3 or 4 only 6 of 12, so those are listed.
+const ASKED_FROM: usize = 5;
 /// From this number on a repeat is told.
 const LEAST: u32 = 3;
 const MOST_FAILURES: usize = 300;
@@ -422,12 +425,32 @@ fn program(programs: &[Vec<String>]) -> Option<String> {
 fn delivers(command: &str, programs: &[Vec<String>]) -> bool {
     let is_other = |words: &Vec<String>| {
         let sends_nothing = |word: &String| matches!(&**word, "--help" | "-h" | "--delete" | "-d");
-        name(words) == "git" && words.iter().any(sends_nothing)
+        after_git(words).is_some_and(|words| words.iter().any(sends_nothing))
     };
     command.contains("push")
         && !programs.is_empty()
         && !programs.iter().any(is_other)
-        && !guard::pushed_from(command, Path::new("")).is_empty()
+        && (!guard::pushed_from(command, Path::new("")).is_empty()
+            || programs.iter().any(|words| is_started_push(words)))
+}
+
+/// The words after `git`, also behind a program that starts it.
+fn after_git(words: &[String]) -> Option<&[String]> {
+    let git = words
+        .iter()
+        .position(|word| word == "git" || word.ends_with("/git"))?;
+    words.get(git + 1..)
+}
+
+/// A push behind a program that starts it and that the reader of commands does not know.
+fn is_started_push(words: &[String]) -> bool {
+    let words = match after_git(words) {
+        Some([option, _, words @ ..]) if option == "-C" => words,
+        Some(words) => words,
+        None => return false,
+    };
+    let is_dry = words.iter().any(|word| word == "-n" || word == "--dry-run");
+    words.first().is_some_and(|word| word == "push") && !is_dry
 }
 
 /// A push behind a pipe ends well although the other side refused it.
@@ -573,6 +596,12 @@ pub(crate) struct Seen {
     is_stopped: bool,
     /// Work was handed over since the last look at all threads.
     pub is_delivered: bool,
+    /// A failure or a word against the work came since then.
+    #[serde(default)]
+    pub has_news: bool,
+    /// When the record was read first.
+    #[serde(default)]
+    pub born: u64,
 }
 
 fn digest(parts: &[&str]) -> String {
@@ -596,6 +625,8 @@ impl Seen {
             against: Vec::new(),
             is_stopped: false,
             is_delivered: false,
+            has_news: false,
+            born: now(),
         }
     }
 
@@ -603,7 +634,7 @@ impl Seen {
         self.format == FORMAT && self.record == record
     }
 
-    fn origin(&self) -> &str {
+    pub(crate) fn origin(&self) -> &str {
         self.origin.as_ref().unwrap_or(&self.record)
     }
 
@@ -644,11 +675,13 @@ impl Seen {
                 }
             }
             Event::Stopped => {
+                self.has_news = true;
                 self.steered += u32::from(!self.is_stopped);
                 self.is_stopped = true;
             }
             Event::Said(words) => {
                 if is_against(&words) {
+                    self.has_news = true;
                     self.steered += u32::from(!self.is_stopped);
                     if self.against.len() == LEAST as usize {
                         self.against.remove(0);
@@ -678,6 +711,7 @@ impl Seen {
                 asked: 0,
                 answered: 0,
             });
+        self.has_news = true;
         failure.times += 1;
         failure.asked = call.row;
         failure.answered = self.place;
@@ -812,8 +846,9 @@ impl Repeat<'_> {
     /// What a turn end may tell of the thread that it ends, by a name that holds no word. A repeat in one thread is right work too often.
     fn name(&self, origin: &str) -> Option<String> {
         match self {
-            Repeat::Across { all, .. } => {
-                let is_here = all.iter().any(|one| one.seen.origin() == origin);
+            Repeat::Across { threads, all } => {
+                let is_here =
+                    *threads >= ASKED_FROM && all.iter().any(|one| one.seen.origin() == origin);
                 let slip = all.first()?.failure.slip.clone();
                 slip.filter(|_| is_here)
             }
@@ -885,7 +920,7 @@ pub(crate) fn told(all: &[&Seen], rows: Rows) -> Vec<String> {
     lines.take(MOST_TOLD).collect()
 }
 
-/// The lines on the thread `of`, each with its name, without those that were told before.
+/// The lines on the thread `of`, each with its name, without those that it was asked before.
 pub(crate) fn untold(
     all: &[&Seen],
     of: &Seen,

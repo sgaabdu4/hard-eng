@@ -658,15 +658,21 @@ impl Thread {
     }
 }
 
+/// With one more thread the slip is common enough to be asked for.
+const BEFORE: [&str; 4] = ["a1", "a2", "a3", "a4"];
 const SAYS: &str =
     "Hard Eng: the work is handed over, and this came back in the threads of this project:";
 
 #[test]
 fn a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it() -> Tested {
     let world = world("says")?;
-    slipped(&world, &["one", "two"])?;
+    slipped(&world, &BEFORE)?;
     let mut other = world.thread("other");
     other.starts()?;
+    let mut fourth = world.thread("a4");
+    fourth.starts()?;
+    fourth.call("git push", "done", 0)?;
+    assert_eq!(fourth.ends()?.out, "", "four threads are only listed");
     let mut thread = world.thread("three");
     thread.starts()?;
     thread.fails(SLIP.0, SLIP.1)?;
@@ -690,7 +696,7 @@ fn a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it()
     assert!(reason.starts_with(SAYS), "{reason}");
     assert!(
         reason.contains(
-            "- in 3 threads, in this one: \"gh pr view\" failed with \"unknown field\"\n"
+            ": in 5 threads, in this one: \"gh pr view\" failed with \"unknown field\"\n"
         ),
         "{reason}"
     );
@@ -701,7 +707,151 @@ fn a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it()
     later.starts()?;
     later.fails(SLIP.0, SLIP.1)?;
     later.call("git push", "done", 0)?;
-    assert_eq!(later.ends()?.out, "", "said again in another thread");
+    assert!(later.ends()?.out.contains(SAYS), "nobody answered it");
+    assert_eq!(later.ends()?.out, "");
+    Ok(())
+}
+
+/// A thread that makes the slip and hands its work over, with the id of the question.
+fn asked(world: &World, name: &str) -> Result<(String, Option<String>), Box<dyn Error>> {
+    let mut thread = world.thread(name);
+    thread.starts()?;
+    thread.fails(SLIP.0, SLIP.1)?;
+    thread.call("git push", "done", 0)?;
+    let said = thread.ends()?.out;
+    let id = said.split("\\n- ").nth(1).and_then(|line| line.get(..8));
+    let id = id.map(str::to_owned);
+    Ok((said, id))
+}
+
+fn answers(world: &World, words: &[&str]) -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let out = program()?
+        .args(["learn", "--lesson"])
+        .args(words)
+        .current_dir(&world.root)
+        .env("XDG_DATA_HOME", &world.data)
+        .output()?;
+    Ok((out.status.code(), text(&out.stdout) + &text(&out.stderr)))
+}
+
+#[test]
+fn a_lesson_that_is_right_work_is_asked_never_again() -> Tested {
+    let world = world("lesson-reason")?;
+    slipped(&world, &BEFORE)?;
+    let (_, id) = asked(&world, "three")?;
+    let id = id.ok_or("no id")?;
+    assert!(world.told()?.contains(&format!("1 open ({id}).")));
+    let (code, said) = answers(&world, &[&id, "--reason", "The server was away."])?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(asked(&world, "four")?.0, "");
+    let counted = "Lessons: 1 asked, 0 became a check, 1 needed none, 0 open.";
+    assert!(world.told()?.contains(counted), "{}", world.told()?);
+    Ok(())
+}
+
+#[test]
+fn a_thread_is_asked_one_time_and_an_answer_outlives_the_counts() -> Tested {
+    let world = world("lesson-once")?;
+    slipped(&world, &BEFORE)?;
+    let id = asked(&world, "three")?.1.ok_or("no id")?;
+    let mut thread = world.thread("three");
+    thread.calls = 9;
+    for words in ["No, blue.", "Why red?", "Still red."] {
+        thread.says(words)?;
+    }
+    thread.call("git push", "done", 0)?;
+    assert_eq!(thread.ends()?.out, "", "asked two times");
+    answers(&world, &[&id, "--reason", "Right work."])?;
+    let folder = world.data.join("hard-eng/look-back");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(40 * 24 * 60 * 60);
+    for entry in fs::read_dir(&folder)? {
+        fs::File::options()
+            .write(true)
+            .open(entry?.path())?
+            .set_modified(old)?;
+    }
+    slipped(&world, &["b1", "b2", "b3", "b4"])?;
+    assert_eq!(asked(&world, "five")?.0, "");
+    Ok(())
+}
+
+#[test]
+fn a_check_that_does_not_hold_is_named_to_be_widened_and_text_is_no_check() -> Tested {
+    let world = world("lesson-check")?;
+    slipped(&world, &BEFORE)?;
+    let id = asked(&world, "three")?.1.ok_or("no id")?;
+    write(&world.root, "docs/lesson.md", "Do not.\n")?;
+    write(&world.root, "tests/a.test.ts", "\n")?;
+    for (words, why) in [
+        (
+            vec![&*id, "--by", "docs/lesson.md"],
+            "text stops no mistake",
+        ),
+        (
+            vec![&*id, "--by", "tests/b.test.ts"],
+            "no file of the project",
+        ),
+        (vec!["00000000", "--by", "tests/a.test.ts"], "open are "),
+        (vec![&*id], "usage: "),
+        (
+            vec![&*id, "--by", "tests/a.test.ts", "--reason", "a"],
+            "usage: ",
+        ),
+    ] {
+        let (code, said) = answers(&world, &words)?;
+        assert!(code == Some(2) && said.contains(why), "{said}");
+    }
+    let (code, said) = answers(&world, &[&id, "--by", "tests/a.test.ts"])?;
+    assert_eq!(code, Some(0), "{said}");
+    let mut old = world.thread("a1");
+    old.starts()?;
+    old.fails(SLIP.0, SLIP.1)?;
+    old.call("git push", "done", 0)?;
+    assert_eq!(old.ends()?.out, "", "its work is older than the check");
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+    let again = asked(&world, "four")?.0;
+    assert!(
+        again.contains("(tests/a.test.ts was to stop this and did not, so widen it)"),
+        "{again}"
+    );
+    Ok(())
+}
+
+#[test]
+fn work_is_handed_over_when_a_remote_holds_it_however_it_got_there() -> Tested {
+    let world = world("handed-over")?;
+    git(&world.root, &["remote", "add", "origin", "/none"])?;
+    let main = "refs/remotes/origin/main";
+    git(
+        &world.root,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", main],
+    )?;
+    let remote = |commit: &str| git(&world.root, &["update-ref", main, commit]);
+    remote("HEAD")?;
+    slipped(&world, &BEFORE)?;
+    let mut thread = world.thread("three");
+    thread.starts()?;
+    thread.fails(SLIP.0, SLIP.1)?;
+    assert!(!thread.ends()?.out.contains(SAYS), "no work was done yet");
+    let tree = git(&world.root, &["rev-parse", "HEAD^{tree}"])?;
+    let other = ["commit-tree", &tree, "-p", "HEAD", "-m", "of another"];
+    let other = git(&world.root, &other)?;
+    remote(&other)?;
+    git(&world.root, &["merge", "-q", "--ff-only", &other])?;
+    assert!(!thread.ends()?.out.contains(SAYS), "a pull is no work");
+    write(&world.root, "docs/a.md", "a\n")?;
+    git(&world.root, &["add", "-A"])?;
+    git(&world.root, &["commit", "-q", "-m", "docs: a"])?;
+    assert!(!thread.ends()?.out.contains(SAYS), "no remote holds it");
+    remote("HEAD")?;
+    write(&world.root, "docs/a.md", "b\n")?;
+    assert!(!thread.ends()?.out.contains(SAYS), "an edit is open");
+    git(&world.root, &["checkout", "-q", "--", "docs/a.md"])?;
+    let mut said = String::new();
+    for _ in 0..2 {
+        said += &thread.ends()?.out;
+    }
+    assert_eq!(said.matches(SAYS).count(), 1, "{said}");
     Ok(())
 }
 
@@ -727,7 +877,7 @@ fn a_repeat_in_one_thread_is_not_said_and_much_steering_is() -> Tested {
 #[test]
 fn only_a_push_that_sends_something_hands_work_over() -> Tested {
     let world = world("no-push")?;
-    slipped(&world, &["one", "two"])?;
+    slipped(&world, &BEFORE)?;
     let mut thread = world.thread("three");
     thread.starts()?;
     thread.fails(SLIP.0, SLIP.1)?;
@@ -740,11 +890,18 @@ fn only_a_push_that_sends_something_hands_work_over() -> Tested {
         ("git push --help", ""),
         ("git push origin --delete old", ""),
         ("git push origin x 2>&1 | tail -3", refused),
+        ("launcher -q git push --dry-run", ""),
+        ("launcher -q git log push", ""),
+        ("launcher git push origin --delete old", ""),
     ] {
         thread.call(command, answer, 0)?;
         assert_eq!(thread.ends()?.out, "", "{command}");
     }
-    thread.call("git push origin x 2>&1 | tail -3", "x -> x", 0)?;
+    thread.call(
+        "launcher -n 19 git -C . push -u origin x >log 2>&1; echo $?",
+        "0",
+        0,
+    )?;
     assert!(thread.ends()?.out.contains(SAYS));
     Ok(())
 }
@@ -752,7 +909,7 @@ fn only_a_push_that_sends_something_hands_work_over() -> Tested {
 #[test]
 fn a_thread_hears_its_own_words_and_none_of_another() -> Tested {
     let world = world("own-words")?;
-    for name in ["one", "two"] {
+    for name in BEFORE {
         let mut thread = world.thread(name);
         thread.fails(&format!("curl -H SECRET-{name} https://x"), FAULT)?;
         thread.ends()?;
@@ -763,7 +920,7 @@ fn a_thread_hears_its_own_words_and_none_of_another() -> Tested {
     thread.call("git push", "done", 0)?;
     let said = thread.ends()?.out;
     assert!(
-        said.contains("in 3 threads, in this one") && !said.contains("SECRET"),
+        said.contains("in 5 threads, in this one") && !said.contains("SECRET"),
         "{said}"
     );
     Ok(())
@@ -798,7 +955,7 @@ fn a_red_run_behind_another_command_is_no_slip() -> Tested {
 #[test]
 fn nothing_is_said_while_a_merge_is_open() -> Tested {
     let world = world("merge-open")?;
-    slipped(&world, &["one", "two"])?;
+    slipped(&world, &BEFORE)?;
     let mut thread = world.thread("three");
     thread.starts()?;
     thread.fails(SLIP.0, SLIP.1)?;
