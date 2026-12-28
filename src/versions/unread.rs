@@ -15,6 +15,7 @@ fn kind(file: &str) -> Option<&'static str> {
         "pyproject.toml" => "Python",
         _ if is_requirements => "Python",
         "deno.json" | "deno.jsonc" => "Deno",
+        "Package.swift" | "Package.resolved" | "Podfile" => "Swift",
         ".gitlab-ci.yml" => "includes of GitLab",
         _ => return None,
     })

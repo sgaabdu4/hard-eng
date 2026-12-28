@@ -9,6 +9,7 @@ use super::rule::{AGE, order};
 use super::tree::{From, Tree};
 use crate::booking::Hold;
 use crate::packages::tool;
+use crate::plain;
 use crate::stack::find::split;
 use crate::supply;
 use crate::version_only::{Answer, joined, of_work};
@@ -138,9 +139,33 @@ fn change(root: &Path, bun: &Path, steps: &[&Step<'_>], before: &Before<'_>) -> 
     stays_behind(root, steps).map_err(line)?;
     match of_work(root, "HEAD") {
         Ok(Answer::Yes(_)) => Ok(()),
-        Ok(Answer::No { file, why }) => Err(line(format!("{file} {why}"))),
+        Ok(Answer::No { file, why }) => {
+            let mut lines = vec![format!("{file} {why}")];
+            lines.extend(steps.iter().filter_map(|step| patched(before, step)));
+            Err(lines)
+        }
         Err(error) => Err(line(error.0)),
     }
+}
+
+/// What a person does with a package that a patch of the project changes: Bun ties the patch to one version.
+fn patched(before: &Before<'_>, step: &Step<'_>) -> Option<String> {
+    let lock = plain::object(before.text(&lock(step.folder))).ok()?;
+    let patches = lock.get("patchedDependencies")?.as_object()?;
+    let is_own = |key: &&String| {
+        step.held
+            .iter()
+            .any(|one| **key == format!("{}@{}", one.name, one.version))
+    };
+    let key = patches.keys().find(is_own)?;
+    let file = patches
+        .get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("its file");
+    Some(format!(
+        "{key} has a patch of this project, {file}. Next step: set {} to {} by hand in package.json and in the key of patchedDependencies, run bun install --ignore-scripts, and test that the patch still does its work",
+        step.name, step.to
+    ))
 }
 
 /// Bun starts the scanner of its settings at each install, also with `--ignore-scripts`.
