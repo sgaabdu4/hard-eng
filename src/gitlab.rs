@@ -7,6 +7,7 @@ use crate::git;
 use crate::host::{self, Job, Next, Pull, PullSide, RepoName};
 use crate::jobs;
 use crate::pipeline;
+use crate::record::Packed;
 use crate::tools;
 use crate::work::CheckError;
 use serde::Deserialize;
@@ -688,9 +689,9 @@ impl Witness for Gitlab {
                 .iter()
                 .filter(|name| jobs::host_job(name) == Some(host_job))
             {
-                let outcome = archive
-                    .as_ref()
-                    .map_or(Found::NoArtifact, |bytes| decide::open(bytes, name));
+                let outcome = archive.as_ref().map_or(Found::NoArtifact, |bytes| {
+                    decide::open(bytes, Packed::ByGitlab, name)
+                });
                 found.insert(name.clone(), outcome);
             }
         }
