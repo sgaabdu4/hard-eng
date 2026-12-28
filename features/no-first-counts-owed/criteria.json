@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A project with no old finding needs no file of first counts.",
+  "scope": "The answer of hard-eng old when the base holds no such file.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "nothing-owed", "text": "No finding and no file is no fault, and a new finding still is one.",
+      "proof": { "kind": "test", "file": "tests/old/first.rs", "test": "a_project_with_no_finding_and_no_list_owes_nothing" } }
+  ]
+}
