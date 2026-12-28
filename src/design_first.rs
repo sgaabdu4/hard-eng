@@ -125,8 +125,13 @@ fn is_page(tree: &Tree<'_>, path: &str, text: &str) -> bool {
 
 /// Whether a code text makes a widget or a view that shows something.
 fn has_capital_call(code: &str) -> bool {
+    makes(code, &|word| !SHELLS.contains(&word))
+}
+
+/// Whether a code text calls such a name, also through a named constructor.
+fn makes(code: &str, is_wanted: &dyn Fn(&str) -> bool) -> bool {
     let is_word = |sign: char| sign.is_alphanumeric() || sign == '_';
-    code.match_indices(['(', '{']).any(|(at, _)| {
+    code.match_indices(['(', '{', '.']).any(|(at, _)| {
         let before = code.get(..at).unwrap_or_default().trim_end();
         let word = before.rsplit(|sign| !is_word(sign)).next();
         let word = word.unwrap_or_default();
@@ -134,7 +139,7 @@ fn has_capital_call(code: &str) -> bool {
         let is_told = ["class", "struct", "extends"]
             .iter()
             .any(|mark| ahead.ends_with(mark));
-        word.starts_with(|sign: char| sign.is_uppercase()) && !SHELLS.contains(&word) && !is_told
+        word.starts_with(|sign: char| sign.is_uppercase()) && is_wanted(word) && !is_told
     })
 }
 
@@ -180,9 +185,7 @@ fn takes(
     let named = |lang: Lang| {
         let own = real.iter().filter(move |one| one.0 == lang);
         let names: Vec<&str> = own.map(|one| one.1.as_str()).collect();
-        let code = code_of(text);
-        let mut words = code.split(|sign: char| !sign.is_alphanumeric() && sign != '_');
-        words.any(|word| names.contains(&word))
+        makes(&code_of(text), &|word| names.contains(&word))
     };
     match ending(path) {
         "dart" => Some(named(Lang::Dart)),
@@ -241,19 +244,50 @@ fn library_now(folders: &[String], files: &BTreeSet<String>, read: Read<'_>) -> 
     Library::read(folders, &texts, read)
 }
 
-/// Whether the project has a library and no page that draws from it yet. Its unused parts then wait for their first page.
-pub(crate) fn waiting_library(root: &Path) -> Result<Vec<String>, CheckError> {
-    let read = |path: &str| git::project_text(root, path);
-    let tree = Tree::new(git::tree_paths(root, ".")?.into_iter().collect(), &read);
-    let folders = folders_now(root, &tree.files)?;
-    let library = library_now(&folders, &tree.files, &read);
-    let is_waiting = !folders.is_empty() && is_before_pages(&tree, &folders, &library, &read);
-    Ok(if is_waiting { folders } else { Vec::new() })
+/// The library while no page draws from it yet. Its parts then wait for their first page.
+#[derive(Default)]
+pub(crate) struct Waiting {
+    folders: Vec<String>,
+    /// The source files of the library.
+    pub files: BTreeSet<String>,
+}
+
+impl Waiting {
+    pub(crate) fn of(root: &Path) -> Result<Waiting, CheckError> {
+        let read = |path: &str| git::project_text(root, path);
+        let tree = Tree::new(git::tree_paths(root, ".")?.into_iter().collect(), &read);
+        let folders = folders_now(root, &tree.files)?;
+        let library = library_now(&folders, &tree.files, &read);
+        // A folder with such a name and no part in it is no design system.
+        let waits =
+            !real_parts(&library).is_empty() && is_before_pages(&tree, &folders, &library, &read);
+        if !waits {
+            return Ok(Waiting::default());
+        }
+        let inside = tree.files.iter().filter(|path| under(&folders, path));
+        let files = inside
+            .filter(|path| !parts::is_aside(path))
+            .cloned()
+            .collect();
+        Ok(Waiting { folders, files })
+    }
+
+    pub(crate) fn holds(&self, path: &str) -> bool {
+        under(&self.folders, path)
+    }
 }
 
 fn folders_now(root: &Path, files: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
     let named = Project::screens(root).map_err(|why| CheckError(why.to_string()))?;
     Ok(crate::design::library_of(&named.unwrap_or_default(), files))
+}
+
+/// Whether an edit can bring a first page, by the name of a file that is not there yet.
+pub(crate) fn may_open(edited: &[PathBuf]) -> bool {
+    edited.iter().any(|path| {
+        let named = path.to_str();
+        named.is_some_and(|name| can_draw(name) && is_named_page(name)) && !path.exists()
+    })
 }
 
 /// Why an agent cannot write this page yet: the project has no page and no part of a design system.
@@ -374,7 +408,14 @@ pub(crate) fn judge(
         .iter()
         .filter(|(path, text)| is_page(tree, path, text) && is_new(path))
         .collect();
-    let is_start = !new.is_empty() && before.is_before_pages(&tree.files, folders);
+    // A page that only moves is no first one.
+    let gone = before.changes.iter().filter(|change| {
+        let old = || before.read(&change.path);
+        change.deleted
+            && can_draw(&change.path)
+            && old().is_some_and(|text| draws(&change.path, &text))
+    });
+    let is_start = new.len() > gone.count() && before.is_before_pages(&tree.files, folders);
     if is_start && let Some((first, _)) = new.first() {
         let real = real_parts(head);
         let mut walker = walker_of(tree, &real);

@@ -196,8 +196,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             if is_forged {
                 return Some(Reply::Deny(guard::FORGED.to_owned()));
             }
-            // Only a file that is not there yet can be a first page.
-            if files.iter().all(|file| file.exists()) {
+            if !design_first::may_open(&files) {
                 return None;
             }
             let root = project(&event).ok()?;

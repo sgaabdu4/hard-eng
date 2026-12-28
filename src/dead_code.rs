@@ -4,8 +4,7 @@ use crate::booking;
 use crate::dart_decimate;
 use crate::dart_layers;
 use crate::dart_lints;
-use crate::design_first;
-use crate::design_library::under;
+use crate::design_first::Waiting;
 use crate::fallow::aged::Ages;
 use crate::fallow::started::started;
 use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE, Unbuilt};
@@ -285,6 +284,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                         generated: &generated,
                         links: &links,
                         unlisted: &unlisted,
+                        starts,
                         layers: &dart_layers,
                     };
                     dart_decimate::marked(&program, root, &sources, output)
@@ -301,8 +301,18 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             }
         };
         let now = match start(&run.root, &run.listed, &none)? {
-            Ok(now) => without_waiting(&run.root, now)?,
+            Ok(now) => now,
             Err(why) => return Ok(Err(why)),
+        };
+        let waiting = waiting(run, &now)?;
+        // What the waiting parts import waits with them.
+        let now = if waiting.files.is_empty() {
+            now
+        } else {
+            match start(&run.root, &run.listed, &waiting.files)? {
+                Ok(now) => without(&waiting, now),
+                Err(why) => return Ok(Err(why)),
+            }
         };
         // With no finding there is nothing to compare, so the base needs no checkout.
         let before = if now.is_empty() || run.base_files.is_empty() {
@@ -325,7 +335,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         if by.is_empty() {
             return Ok(Ok((now, fresh, before.is_some(), Vec::new())));
         }
-        let starts: BTreeSet<String> = by.keys().cloned().collect();
+        let starts = by.keys().chain(&waiting.files).cloned().collect();
         let is_fresh = |file: &str| {
             let mut places = fresh.iter();
             places.any(|place| place.0 == file && place.2 == UNUSED_FILE)
@@ -334,7 +344,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         let told: Vec<String> = told.map(|(file, by)| format!("{file} (by {by})")).collect();
         // What these files import is used too, so Fallow judges once more with them as a start.
         let now = match start(&run.root, &run.listed, &starts)? {
-            Ok(now) => without_waiting(&run.root, now)?,
+            Ok(now) => without(&waiting, now),
             Err(why) => return Ok(Err(why)),
         };
         let fresh = self::fresh(run, &now, before.as_ref())?;
@@ -404,14 +414,23 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
     })
 }
 
+fn is_unused(rule: &str) -> bool {
+    rule == dart_decimate::DEAD_FILE || rule.contains("/unused-") || rule.contains("/unrendered-")
+}
+
 /// A design system comes before the pages, so its parts wait for the first page and are not dead.
-fn without_waiting(root: &Path, mut now: Marked) -> Result<Marked, CheckError> {
-    let is_unused = |rule: &str| rule.contains("/unused-") || rule.contains("/unrendered-");
-    if now.keys().any(|(_, _, rule)| is_unused(rule)) {
-        let folders = design_first::waiting_library(root)?;
-        now.retain(|(file, _, rule), _| !(is_unused(rule) && under(&folders, file)));
+fn waiting(run: &Run, now: &Marked) -> Result<Waiting, CheckError> {
+    let is_judged = matches!(run.language, Language::Script | Language::Dart);
+    if is_judged && now.keys().any(|(_, _, rule)| is_unused(rule)) {
+        Waiting::of(&run.root)
+    } else {
+        Ok(Waiting::default())
     }
-    Ok(now)
+}
+
+fn without(waiting: &Waiting, mut now: Marked) -> Marked {
+    now.retain(|(file, _, rule), _| !(is_unused(rule) && waiting.holds(file)));
+    now
 }
 
 /// The findings that the base does not have. `before`: none when the base could not be read.

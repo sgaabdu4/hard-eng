@@ -9,7 +9,7 @@
     { "id": "no-fake", "text": "An empty folder or a part that shows nothing does not count.",
       "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "an_empty_folder_and_an_empty_shell_are_no_design_system" } },
     { "id": "parts-alone", "text": "A change with the design system alone passes, and its parts are not dead code.",
-      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_design_system_alone_owes_no_page_and_its_first_page_draws_from_it" } },
+      "proof": { "kind": "test", "file": "tests/dead_code.rs", "test": "the_parts_of_a_design_system_wait_for_their_first_page_with_what_they_import" } },
     { "id": "left-alone", "text": "A project with pages and one with no screen get no new stop.",
       "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_project_with_pages_and_one_with_no_screen_are_left_alone" } },
     { "id": "before-it-is-written", "text": "The hook refuses the first page before it is written, for Claude, Codex and Antigravity.",

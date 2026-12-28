@@ -16,7 +16,7 @@ use std::process::{Command, Output};
 pub const VERSION: &str = "0.0.83";
 const SCHEMA: &str = "dart-decimate.report.v1";
 const COPY: &str = "dart-decimate/code-duplication";
-const DEAD_FILE: &str = "dart-decimate/dead-file";
+pub(crate) const DEAD_FILE: &str = "dart-decimate/dead-file";
 const UNUSED: &str = "no program, test or public library uses this file. Remove it, or use it";
 const COMPLEX: &str = "dart-decimate/high-";
 /// A package can bring native code, a code generator, a command or a rule set that no Dart file imports.
@@ -195,6 +195,8 @@ pub(crate) struct Sources<'a> {
     /// Links to a file. The tool reads each as one more file, and it is judged at its target.
     pub(crate) links: &'a BTreeSet<String>,
     pub(crate) unlisted: &'a Unlisted,
+    /// The files that count as used, although nothing starts them yet.
+    pub(crate) starts: &'a BTreeSet<String>,
     pub(crate) layers: &'a Layers,
 }
 
@@ -359,6 +361,7 @@ pub(crate) fn marked(
     let mut entries = entries(root, sources.packages, &files)?;
     let mut named = targets(root, &links);
     named.extend(sources.unlisted.files.iter().cloned());
+    named.extend(sources.starts.iter().cloned());
     entries.extend(files.intersection(&named).cloned());
     let ignored: Vec<String> = left_out.iter().map(|dir| literal(dir) + "**").collect();
     let own = TempFolder::create("hard-eng-dart-decimate")?;

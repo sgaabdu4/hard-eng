@@ -162,7 +162,16 @@ fn an_empty_folder_and_an_empty_shell_are_no_design_system() -> Fine {
 #[test]
 fn a_design_system_alone_owes_no_page_and_its_first_page_draws_from_it() -> Fine {
     let mut repo = based("first-alone", &json!({}), &[("web/package.json", REACT)])?;
-    put(&repo, "web/src/components/atoms/title.tsx", TITLE)?;
+    let part = format!(
+        "import {{ shown }} from \"../../text\";\n\n{}",
+        TITLE.replace("{text}", "{shown(text)}")
+    );
+    put(&repo, "web/src/components/atoms/title.tsx", &part)?;
+    put(
+        &repo,
+        "web/src/text.ts",
+        "export function shown(text: string): string {\n  return text.trim();\n}\n",
+    )?;
     let ran = check(&repo)?;
     assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
     commit(&mut repo)?;
@@ -208,6 +217,15 @@ fn a_project_with_pages_and_one_with_no_screen_are_left_alone() -> Fine {
 fn a_second_page_beside_the_start_page_of_a_new_app_waits_too() -> Fine {
     let start = [("web/package.json", REACT), ("web/src/App.tsx", BILL)];
     let repo = based("first-start", &json!({}), &start)?;
+    fs::rename(
+        repo.root.join("web/src/App.tsx"),
+        repo.root.join("web/src/HomePage.tsx"),
+    )?;
+    passes(&check(&repo)?);
+    fs::rename(
+        repo.root.join("web/src/HomePage.tsx"),
+        repo.root.join("web/src/App.tsx"),
+    )?;
     repo.edit("web/src/App.tsx", |text| text.replace("Bills", "Sales"))?;
     passes(&check(&repo)?);
     put(&repo, "web/src/pages/bill.tsx", BILL)?;

@@ -522,3 +522,17 @@ fn a_new_file_in_no_layer_is_named_only_where_the_settings_ask_for_it() -> Fine 
     ])?;
     names(&project, &["lib/b.dart:1 dart-decimate/boundary-violation"])
 }
+
+#[test]
+fn the_widgets_of_a_design_system_wait_for_their_first_page_with_what_they_import() -> Fine {
+    let base = [PUBSPEC, ("lib/main.dart", "void main() {}\n")];
+    let project = project("dart-dead-waiting", &base)?;
+    let part = "import '../../words.dart';\n\nclass AppTitle extends StatelessWidget {\n  @override\n  Widget build(BuildContext context) => Text(shown());\n}\n";
+    project.edit(&[
+        ("lib/ui/atoms/app_title.dart", part),
+        ("lib/words.dart", "String shown() => 'a';\n"),
+    ])?;
+    names(&project, &[])?;
+    project.edit(&[("lib/lonely.dart", "int lonely() => 1;\n")])?;
+    names(&project, &["lib/lonely.dart:1 dart-decimate/dead-file"])
+}

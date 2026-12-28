@@ -1188,3 +1188,37 @@ fn a_change_of_words_alone_needs_no_run_and_no_checkout_is_left() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn the_parts_of_a_design_system_wait_for_their_first_page_with_what_they_import() -> Fine {
+    let mut project = Project::new("dead-waiting")?;
+    let part = "import { shown } from \"../text\";\n\nexport function Title({ text }: { text: string }) {\n  return <h1>{shown(text)}</h1>;\n}\n";
+    project.write("packages/shared/src/atoms/title.tsx", part)?;
+    project.write(
+        "packages/shared/src/text.ts",
+        "export function shown(text: string): string {\n  return text.trim();\n}\n",
+    )?;
+    project.passes()?;
+    // A file that no part uses is dead, and so is a part once a page draws from another one.
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.names(&[&format!("{LONELY}:1 fallow/unused-file")])?;
+    fs::remove_file(project.repo.root.join(LONELY))?;
+    project.commit()?;
+    let page = "import { Title } from \"./atoms/title\";\n\nexport function HomePage() {\n  return <Title text=\"Home\" />;\n}\n";
+    project.write("packages/shared/src/home-page.tsx", page)?;
+    let index = "export { HomePage } from \"./home-page\";\n";
+    let old = fs::read_to_string(project.repo.root.join(INDEX))?;
+    project.write(INDEX, &(old + index))?;
+    project.passes()?;
+    let second = "packages/shared/src/atoms/second.tsx";
+    project.write(second, &part.replace("Title", "Second"))?;
+    project.names(&[&format!("{second}:1 fallow/unused-file")])
+}
+
+#[test]
+fn a_folder_with_the_name_of_a_library_and_no_part_in_it_waits_for_nothing() -> Fine {
+    let project = Project::new("dead-no-library")?;
+    let print = "packages/shared/src/ui/print.ts";
+    project.write(print, "export const print = 1;\n")?;
+    project.names(&[&format!("{print}:1 fallow/unused-file")])
+}
