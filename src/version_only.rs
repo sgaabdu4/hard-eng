@@ -13,6 +13,7 @@ mod overrides;
 mod package_json;
 mod python;
 mod requirements;
+pub(crate) mod sdk;
 mod sets;
 mod tables;
 mod toml_file;
@@ -84,6 +85,10 @@ enum Format {
     DenoSpec,
     DenoLock,
     Actions,
+    /// `hard-eng.json`, of which only the version of the SDK can move.
+    Settings,
+    /// A file that names the SDK version of the settings beside it.
+    Follower,
 }
 
 fn format_of(path: &str) -> Option<Format> {
@@ -104,6 +109,8 @@ fn format_of(path: &str) -> Option<Format> {
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             Some(Format::Requirements)
         }
+        _ if sdk::is_settings(path) => Some(Format::Settings),
+        _ if sdk::is_follower(path) => Some(Format::Follower),
         _ if actions::is_read(path) => Some(Format::Actions),
         _ => None,
     }
@@ -155,12 +162,29 @@ type Named<T> = Result<T, (String, String)>;
 
 fn moves(files: &[File]) -> Named<Vec<Move>> {
     let mut all = Vec::new();
+    let mut sdks: Vec<(&str, tables::Moved)> = Vec::new();
     for file in files {
         let path = &file.edit.path;
-        let moved = format_of(path)
-            .ok_or_else(|| "has an unknown name".to_owned())
-            .and_then(|format| format.moves(&file.before, &file.after))
-            .map_err(|why| (path.clone(), why))?;
+        if format_of(path) == Some(Format::Settings) {
+            let moved = Format::Settings.moves(&file.before, &file.after);
+            let moved = moved.map_err(|why| (path.clone(), why))?;
+            sdks.extend(moved.into_iter().map(|one| (split(path).0, one)));
+        }
+    }
+    for file in files {
+        let path = &file.edit.path;
+        let with_sdk = sdks.iter().find(|(folder, (name, from, to))| {
+            is_changed(file)
+                && sdk::is_beside(folder, path)
+                && sdk::moved(&file.before, (name, from, to)) == file.after
+        });
+        let moved = match with_sdk {
+            Some((_, one)) => vec![one.clone()],
+            None => format_of(path)
+                .ok_or_else(|| "has an unknown name".to_owned())
+                .and_then(|format| format.moves(&file.before, &file.after))
+                .map_err(|why| (path.clone(), why))?,
+        };
         let version = |text: String| Some(text).filter(|text| !text.is_empty());
         all.extend(moved.into_iter().map(|(package, from, to)| Move {
             file: path.clone(),
@@ -213,6 +237,10 @@ impl Format {
             Format::DenoLock => judge(json, deno::lock),
             Format::Requirements => requirements::moves(before, after),
             Format::Actions => actions::moves(before, after),
+            Format::Settings => judge(json, sdk::settings),
+            Format::Follower => {
+                Err("changes more than the version of an SDK that hard-eng.json moves too".into())
+            }
         }
     }
 }
