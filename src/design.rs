@@ -137,7 +137,7 @@ pub(crate) fn config(
     let is_due = |change: &Change| {
         change.path == FILE || is_screen(&change.path) || pages::is_start(&change.path)
     };
-    if !changes.iter().any(is_due) {
+    if !changes.iter().any(is_due) && !are_rules_changed(root, changes) {
         return Ok(None);
     }
     let mut files = git::tracked(root)?;
@@ -217,6 +217,15 @@ fn rules_at(root: &Path, rev: &str) -> Result<Option<String>, CheckError> {
     }
     let linked = target(&text).and_then(|path| read_at(root, rev, &path));
     Ok(Some(linked.unwrap_or_default()))
+}
+
+/// Whether the design rules are among the changes, also where `DESIGN.md` is a link to them.
+fn are_rules_changed(root: &Path, changes: &[Change]) -> bool {
+    let link = fs::read_link(root.join(RULES_FILE)).ok();
+    let linked = link.and_then(|link| target(link.to_str()?));
+    changes
+        .iter()
+        .any(|change| change.path == RULES_FILE || Some(&change.path) == linked.as_ref())
 }
 
 fn rules_now(root: &Path) -> Option<String> {
@@ -428,9 +437,7 @@ impl Judged {
 
     /// A plainly new look is the choice of the person.
     fn look(&mut self, run: &Run<'_>) -> Result<(), CheckError> {
-        if !run.changes.iter().any(|change| change.path == RULES_FILE)
-            || git::resolve(run.root, run.base).is_err()
-        {
+        if !are_rules_changed(run.root, run.changes) || git::resolve(run.root, run.base).is_err() {
             return Ok(());
         }
         let now = rules_now(run.root);

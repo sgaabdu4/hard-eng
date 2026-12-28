@@ -535,6 +535,30 @@ fn a_plainly_new_look_needs_the_yes_of_the_person_and_another_change_of_the_rule
 }
 
 #[test]
+fn a_new_look_in_a_change_of_documents_alone_is_refused_where_no_folder_is_named() -> Fine {
+    let rules = "# Design\n\n- A page has one action.\n- Blue is the only colour of a link.\n";
+    let new = "# Design\n\n- Dark, loud and round.\n";
+    let files = [("site/next.config.mjs", "export default {};\n")];
+    for (name, file) in [("plain", "DESIGN.md"), ("linked", "docs/look.md")] {
+        let mut files = files.to_vec();
+        files.push((file, rules));
+        let mut repo = based(&format!("design-rules-{name}"), &json!({}), &files)?;
+        if file != "DESIGN.md" {
+            std::os::unix::fs::symlink(file, repo.root.join("DESIGN.md"))?;
+            git(&repo.root, &["add", "-A"])?;
+            git(&repo.root, &["commit", "-q", "-m", "link"])?;
+            repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        }
+        put(&repo, "README.md", "# Other\n")?;
+        assert_eq!(check(&repo)?.found(), Vec::<String>::new());
+        put(&repo, file, new)?;
+        let ran = check(&repo)?;
+        assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
 fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine {
     let repo = based("design-export-forms", &library(), &base_files())?;
     let forms = [
