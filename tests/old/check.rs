@@ -276,6 +276,75 @@ fn a_release_with_several_requests_owes_what_they_owed_together() -> Fine {
     Ok(())
 }
 
+/// Without a run over the present files nobody knows if a lower count holds, so the host makes one.
+#[test]
+fn the_host_runs_over_the_present_files_for_a_first_count_that_a_small_change_lowers() -> Fine {
+    let repo = plain("check-lowered")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "src/steps.py", "print(1)\n")?;
+    started(&repo)?;
+    put(&repo, FILE, &entries(&[(WAITS, 25, 0)]))?;
+    let base = commit(&repo)?;
+    // A changed line makes the request a small one, which owes nothing.
+    put(&repo, "src/steps.py", "print(2)\n")?;
+    for (first, code) in [(20, 0), (19, 1)] {
+        put(&repo, FILE, &entries(&[(WAITS, first, 0)]))?;
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "{first}: {}", said.text);
+    }
+    Ok(())
+}
+
+/// Two requests are merged into a branch, and that branch is released into the one it started from.
+#[test]
+fn a_release_of_two_merged_requests_takes_an_entry_at_zero_that_the_other_branch_lacks() -> Fine {
+    const OTHER: &str = "a rule";
+    let repo = plain("check-release-pair")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    started(&repo)?;
+    git(&repo.root, &["branch", "-M", "main"])?;
+    git(&repo.root, &["switch", "-q", "-c", "develop"])?;
+    for (request, first, counted) in [("one", 3, 0), ("two", 5, 1)] {
+        git(&repo.root, &["switch", "-q", "-c", request])?;
+        put(&repo, "tests/pages.py", &waits(first..=20))?;
+        let steps = (0..30).map(|step| format!("print(\"{request} {step}\")\n"));
+        put(&repo, "src/more.py", &steps.collect::<String>())?;
+        put(
+            &repo,
+            FILE,
+            &entries(&[(OTHER, 0, 0), (WAITS, 20, counted)]),
+        )?;
+        whole(&repo)?;
+        let said = old(&repo, &["count", "--base", "develop"])?;
+        assert_eq!(said.code, Some(0), "{request}: {}", said.text);
+        commit(&repo)?;
+        git(&repo.root, &["switch", "-q", "develop"])?;
+        git(
+            &repo.root,
+            &["merge", "-q", "--no-ff", "--no-edit", request],
+        )?;
+    }
+    let merges = git(
+        &repo.root,
+        &["rev-list", "--merges", "--count", "main..develop"],
+    )?;
+    assert_eq!(merges, "2");
+    // The second request finds the entry in its base, so it counts for it too.
+    let held = entries(&[(OTHER, 0, 1), (WAITS, 20, 2)]);
+    assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
+    whole(&repo)?;
+    let said = old(&repo, &["--base", "main"])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(
+        said.has("This request must clear 0 findings"),
+        "{}",
+        said.text
+    );
+    let said = check(&repo, "main", CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    Ok(())
+}
+
 /// The first counts come on the default branch, go into the branch that joins the requests, are
 /// counted there two times and come back.
 #[test]

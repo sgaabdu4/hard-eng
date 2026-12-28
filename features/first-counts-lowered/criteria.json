@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "outcome": "A branch can lower its first counts of old findings, so its release into a branch that held fewer is possible.",
+  "scope": "Lower first counts, down to 0. No first count rises, no entry goes alone, and no counted request is taken back.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "first-counts-lowered", "text": "A request may lower a first count down to 0, and then owes by the lower count.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_first_count_can_be_lowered_down_to_zero_and_its_entry_stays" } },
+    { "id": "never-below-the-findings", "text": "A request cannot lower a first count so far that it allows less than its files have, because a new version would give the findings above it new steps.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_request_that_owes_nothing_brings_no_first_count_below_its_findings" } },
+    { "id": "counted-requests-stay", "text": "The same holds for a rule that requests already counted, also when the request counts once more.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_lower_first_count_allows_what_is_there_after_the_counted_requests_too" } },
+    { "id": "release-step", "text": "A refused release names each first count that its branch must lower before, one line for each rule. A rule with the first count of the base file is not named.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_refused_release_names_the_counts_that_its_branch_must_lower_first" } },
+    { "id": "lowered-with-a-new-version", "text": "A release that also moves the version takes the lowered first counts.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_release_with_a_moved_version_takes_first_counts_that_were_lowered" } },
+    { "id": "zero-entry-the-base-lacks", "text": "An entry with first 0 of a rule that the base file does not hold allows nothing, so it does not stop a release. One with first 1 does.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "an_entry_at_zero_of_a_rule_that_the_base_file_lacks_lets_a_release_pass" } },
+    { "id": "finding-at-zero-is-new", "text": "A finding of such a rule is not old.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_finding_of_a_rule_that_the_base_file_lacks_is_new_at_a_first_count_of_zero" } },
+    { "id": "counting-keeps-the-entry", "text": "The command that counts keeps such an entry.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "counting_a_request_keeps_an_entry_at_zero_that_the_base_file_lacks" } },
+    { "id": "new-version-keeps-the-entry", "text": "The same holds with a moved version, and pin --write keeps the entry.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_moved_version_keeps_an_entry_at_zero_that_the_base_file_lacks" } },
+    { "id": "restarted-is-not-lowered", "text": "A rule that a new version starts again lower was not lowered by the request, so the next step does not say so.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_rule_that_starts_again_lower_was_not_lowered_by_the_request" } },
+    { "id": "lowered-is-judged-on-the-host", "text": "The check of the host runs over the present files for a lowered first count.",
+      "proof": { "kind": "test", "file": "tests/old/check.rs", "test": "the_host_runs_over_the_present_files_for_a_first_count_that_a_small_change_lowers" } },
+    { "id": "release-of-merged-requests", "text": "A release of two merged requests takes such an entry.",
+      "proof": { "kind": "test", "file": "tests/old/check.rs", "test": "a_release_of_two_merged_requests_takes_an_entry_at_zero_that_the_other_branch_lacks" } }
+  ]
+}
