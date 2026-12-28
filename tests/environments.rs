@@ -331,7 +331,7 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
                 "APPWRITE_DATABASE_ID = \"live\"",
                 "APPWRITE_DATABASE_ID = \"REPLACE_ME\"",
             ),
-            true,
+            false,
         ),
         (
             two(
@@ -348,6 +348,37 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
             false,
         ),
         (routed("shop.dev/*"), true),
+        (routed("shop-staging.example/*"), false),
+        (
+            two(
+                "APPWRITE_DATABASE_ID = \"live\"",
+                "APPWRITE_DATABASE_ID = \"${TEST_DB}\"",
+            ),
+            false,
+        ),
+        (two("DB_ID = \"$ID\"", "DB_ID = \"$ID\""), false),
+        (
+            two(
+                "APPWRITE_DATABASE_MAIN = \"live\"",
+                "APPWRITE_DATABASE_MAIN = \"test\"",
+            ),
+            false,
+        ),
+        (
+            two(
+                "APPWRITE_API_ENDPOINT = \"https://a.example.com\"",
+                "APPWRITE_API_ENDPOINT = \"https://b.example.com\"",
+            ),
+            false,
+        ),
+        (
+            two(
+                "APPWRITE_ENDPOINT_URL = \"https://a.example.com\"",
+                "APPWRITE_ENDPOINT_URL = \"https://b.example.com\"",
+            ),
+            false,
+        ),
+        (two("REDIS_DB = \"0\"", "REDIS_DB = \"1\""), true),
         (routed("api.example.com/test/*"), true),
         (routed("dev1.example.com/*"), false),
         (d1("0a1b2c3d-0000-4000-8000-00000000000a"), true),
@@ -768,16 +799,37 @@ fn a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in() -> T
         assert!(!is_bad || said.contains("Take 28.12.0 or later"), "{said}");
         Ok(())
     };
-    for bad in ["11.0.0", "^27.3.0", "28.11.0"] {
+    for bad in ["11.0.0", "^27.3.0", "27", "~28.2.0", "28.11.0"] {
         judge("package.json", &package(bad), true)?;
     }
-    for good in ["10.0.0", "28.12.0", "~28.14.0", "29.0.1", "latest"] {
+    for good in [
+        "10.0.0", "28.12.0", "28", "^28.2.0", ">=11.0.0", "~28.14.0", "29.0.1", "latest",
+    ] {
         judge("package.json", &package(good), false)?;
     }
     judge("deploy.sh", &script("npx appwrite-cli@28.2.0"), true)?;
     judge("deploy.sh", &script("npx appwrite-cli@25"), true)?;
     judge("deploy.sh", &script("npx appwrite-cli@28"), false)?;
     judge("deploy.sh", &script("appwrite-cli"), false)?;
+    judge(
+        "deploy.sh",
+        &script("/usr/bin/npx appwrite-cli@27.3.0"),
+        true,
+    )?;
+    for good in [
+        "npm ci # appwrite-cli@27.3.0 deletes",
+        "echo appwrite-cli 27.3.0 is old;",
+        "npm rm -g appwrite-cli@27.3.0;",
+    ] {
+        judge("deploy.sh", &script(good), false)?;
+    }
+    let lock = r#"{"lockfileVersion": 1, "packages": {"appwrite-cli": ["appwrite-cli@28.2.0", "", {}, ""]}}"#;
+    judge("bun.lock", lock, true)?;
+    judge(
+        "package-lock.json",
+        r#"{"resolved": "https://registry.npmjs.org/appwrite-cli/-/appwrite-cli-28.2.0.tgz"}"#,
+        true,
+    )?;
     judge(
         "mise.toml",
         "[tools]\n\"npm:appwrite-cli\" = \"22.0.0\"\n",
@@ -795,6 +847,14 @@ fn a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in() -> T
         ],
     )?;
     old.write("package.json", &package("27.3.0").replace("true", "false"))?;
+    assert!(!old.check()?.contains(rule));
+    // The line itself changes, and the file moves.
+    old.write(
+        "package.json",
+        &package("27.3.0").replace("27.3.0\"", "27.3.0\",\n    \"zod\": \"4.0.0\""),
+    )?;
+    assert!(!old.check()?.contains(rule));
+    old.write("app/package.json", &package("27.3.0"))?;
     assert!(!old.check()?.contains(rule));
     Ok(())
 }

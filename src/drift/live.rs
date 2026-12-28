@@ -55,13 +55,12 @@ impl Server {
         let mut answer = answer.map_err(failed)?;
         let status = answer.status().as_u16();
         let text = answer.body_mut().read_to_string().map_err(failed)?;
-        let text = text.replace(&self.key, "[hidden]");
         let body: Option<Value> = serde_json::from_str(&text).ok();
         match body {
             Some(Value::Object(body)) if status == 200 => Ok(body),
             Some(body) if status != 200 => {
                 let said = body.get("message").and_then(Value::as_str);
-                let said = one_line(said.unwrap_or("no reason"));
+                let said = one_line(&said.unwrap_or("no reason").replace(&self.key, "[hidden]"));
                 let next = match status {
                     401 | 403 => format!(". Next step: give the key the scopes {SCOPES}"),
                     404 if said.to_lowercase().contains("route") => {

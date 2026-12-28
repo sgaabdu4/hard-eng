@@ -91,19 +91,39 @@ fn wanted<'o>(of: &'o Object, name: &str) -> Option<&'o Value> {
     get(of, name).or_else(|| (name == "default").then(|| of.get(name)).flatten())
 }
 
-/// The moment in one form. `None` for one with a clock that is not UTC.
-fn moment(value: &Value) -> Option<String> {
-    let text = value.as_str()?.replacen(' ', "T", 1);
-    let (day, clock) = text.split_once('T').unwrap_or((&text, "00:00:00"));
-    let clock = clock
-        .strip_suffix('Z')
-        .or_else(|| clock.strip_suffix("+00:00"))
-        .unwrap_or(clock);
-    if clock.contains(['+', '-']) {
-        return None;
-    }
-    let (clock, part) = clock.split_once('.').unwrap_or((clock, ""));
-    Some(format!("{day}T{clock}.{}", part.trim_end_matches('0')))
+/// The minute in UTC, counted from one fixed day, and the seconds. A text with no clock of its own counts as UTC.
+fn moment(value: &Value) -> Option<(i64, String)> {
+    let text = value.as_str()?.trim().replacen(' ', "T", 1);
+    let (day, clock) = text.split_once('T').unwrap_or((&text, "00:00"));
+    let number = |text: &str| text.parse::<i64>().ok();
+    let hours = |text: &str| {
+        let (hour, minute) = text.split_once(':').unwrap_or((text, "0"));
+        Some(number(hour)? * 60 + number(minute)?)
+    };
+    let clock = clock.trim_end_matches('Z');
+    let (clock, ahead) = if let Some((clock, zone)) = clock.split_once('+') {
+        (clock, hours(zone)?)
+    } else if let Some((clock, zone)) = clock.split_once('-') {
+        (clock, -hours(zone)?)
+    } else {
+        (clock, 0)
+    };
+    let mut parts = clock.splitn(3, ':');
+    let minutes = number(parts.next()?)? * 60 + number(parts.next()?)?;
+    let seconds = parts.next().unwrap_or("00");
+    let (whole, part) = seconds.split_once('.').unwrap_or((seconds, ""));
+    let seconds = format!("{whole}.{}", part.trim_end_matches('0'));
+    let mut parts = day.splitn(3, '-').map(number);
+    let (year, month, day) = (parts.next()??, parts.next()??, parts.next()??);
+    // The year begins in March, so that the day of a leap year is its last one.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let leaps = year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
+    let days = year * 365 + leaps + (month * 153 + 2) / 5 + day;
+    Some((days * 1440 + minutes - ahead, seconds))
 }
 
 fn text<'o>(of: &'o Object, name: &str) -> Option<&'o str> {
@@ -313,8 +333,7 @@ impl Found {
                 && matches!(both, (Some(Value::String(_)), Some(Value::String(_))))
                 && match (both.0.and_then(moment), both.1.and_then(moment)) {
                     (Some(stated), Some(held)) => stated == held,
-                    // Two clocks are not compared.
-                    _ => true,
+                    _ => false,
                 };
             // The server gives no size for a type that has none, and no push can set one.
             let has_no_size = get(live, "size").is_none();

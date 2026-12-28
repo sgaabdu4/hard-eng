@@ -5,7 +5,7 @@ use super::{Found, SHARED};
 use crate::plain::{Object, one_line};
 use crate::schema_step;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const FILES: [&str; 3] = ["wrangler.json", "wrangler.jsonc", "wrangler.toml"];
 const LIVE: [&str; 3] = ["live", "prod", "production"];
@@ -36,15 +36,24 @@ const TESTS: [&str; 23] = [
     "uat",
 ];
 const BACKENDS: [&str; 2] = ["appwrite", "supabase"];
-/// How the name of a setting ends that holds the id of a database inside a project.
-const INSIDE: [&str; 7] = [
-    "database",
+/// Words of a setting that holds the id of a database inside a project.
+const INSIDE: [&str; 3] = ["database", "db", "tablesdb"];
+/// Words of a setting that holds the address of the server.
+const SERVERS: [&str; 3] = ["endpoint", "host", "url"];
+/// The address of a sign-in or of a redirect is not the one of the server.
+const OTHER_ADDRESS: [&str; 8] = [
+    "auth", "callback", "failure", "login", "oauth", "redirect", "site", "success",
+];
+/// Words that a build puts before the name of a setting.
+const PUBLIC: [&str; 7] = ["app", "expo", "next", "nuxt", "public", "react", "vite"];
+/// What a name says of a database when it holds no other word.
+const PLAIN: [&str; 6] = [
     "databaseid",
+    "database",
     "databasename",
-    "db",
     "dbid",
+    "db",
     "dbname",
-    "tablesdbid",
 ];
 const IDS: [&str; 3] = ["project", "projectid", "projectref"];
 /// Each binding of a database with the name of its id.
@@ -66,39 +75,37 @@ fn backend(name: &str) -> Option<&'static str> {
     BACKENDS.into_iter().find(|one| joined.contains(one))
 }
 
-/// What a block names beside the id of a project. One id can stand on two servers, and one project can hold a database for each environment.
+/// What a block names beside the id of a project, by the name of the setting. One id can stand on two servers, and one project can hold a database for each environment.
 #[derive(Default)]
-struct Beside {
-    server: Option<String>,
-    databases: BTreeSet<String>,
-}
+struct Beside(BTreeMap<String, String>);
 
 impl Beside {
     fn of(vars: &Object, backend: &str) -> Beside {
-        let texts = || {
-            let texts = vars
-                .iter()
-                .filter_map(|(name, value)| Some((words(name).concat(), value.as_str()?.trim())));
-            texts.filter(|(_, text)| is_filled(text))
+        let is_beside = |name: &str| {
+            let words = words(name);
+            let has = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+            let rest = words.iter().filter(|word| !PUBLIC.contains(&word.as_str()));
+            let plain = rest.cloned().collect::<String>();
+            let is_named = plain.contains(backend)
+                && (has(&INSIDE) || plain.contains("tablesdb") || has(&SERVERS));
+            !has(&OTHER_ADDRESS) && (is_named || PLAIN.contains(&&*plain) || plain == "endpoint")
         };
-        // The address of a sign-in or of a redirect is not the one of the server.
-        let host = |end: &str| {
-            let end = format!("{backend}{end}");
-            let (_, text) = texts().find(|(name, _)| name.ends_with(&end))?;
-            let address = url::Url::parse(text).ok()?;
-            address.host_str().map(str::to_lowercase)
-        };
-        let databases = texts().filter(|(name, _)| INSIDE.iter().any(|end| name.ends_with(end)));
-        Beside {
-            server: host("endpoint").or_else(|| host("url")),
-            databases: databases.map(|(_, text)| text.to_owned()).collect(),
-        }
+        let texts = vars.iter().filter(|(name, _)| is_beside(name));
+        let texts = texts.filter_map(|(name, value)| {
+            let text = value.as_str()?.trim();
+            let host = url::Url::parse(text).ok();
+            let host = host.and_then(|url| url.host_str().map(str::to_lowercase));
+            Some((name.clone(), host.unwrap_or_else(|| text.to_owned())))
+        });
+        Beside(texts.filter(|(_, text)| !text.is_empty()).collect())
     }
 
+    /// Also when one of the two is not known yet: only what is surely the same is stopped.
     fn is_apart(&self, other: &Beside) -> bool {
-        let has_both = !self.databases.is_empty() && !other.databases.is_empty();
-        has_both && self.databases.is_disjoint(&other.databases)
-            || matches!((&self.server, &other.server), (Some(one), Some(two)) if one != two)
+        self.0.iter().any(|(name, text)| {
+            let there = other.0.get(name);
+            there.is_some_and(|there| there != text || !is_filled(text))
+        })
     }
 }
 
@@ -136,7 +143,11 @@ fn databases(block: &Object) -> Databases {
         let place = format!("vars.{name}");
         let address = url::Url::parse(text).ok();
         // A public picture is read by everybody and changes nothing.
-        let is_public = |url: &url::Url| url.path().starts_with("/storage/v1/object/public/");
+        let is_public = |url: &url::Url| {
+            let path = url.path();
+            path.starts_with("/storage/v1/object/public/")
+                || path.starts_with("/storage/v1/render/image/public/")
+        };
         if address.as_ref().is_some_and(is_public) {
             continue;
         }
@@ -177,7 +188,12 @@ fn has_route(block: &Object) -> bool {
     patterns.any(|pattern| {
         let host = pattern.rsplit("://").next().unwrap_or(pattern);
         let host = host.split('/').next().unwrap_or(host);
-        !host.rsplit('.').skip(2).any(is_test)
+        // `shop.dev` is live, and `shop-staging.com` is not.
+        let mut labels = host.rsplit('.').skip(1);
+        let is_domain_of_test = labels
+            .next()
+            .is_some_and(|name| words(name).len() > 1 && is_test(name));
+        !is_domain_of_test && !labels.any(is_test)
     })
 }
 

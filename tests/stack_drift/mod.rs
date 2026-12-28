@@ -19,7 +19,7 @@ fn stated() -> Value {
             "attributes": [
                 { "key": "title", "type": "string", "size": 64, "required": true, "array": false, "default": null },
                 { "key": "count", "type": "double", "required": false, "min": 0, "max": 9, "default": 1 },
-                { "key": "day", "type": "datetime", "required": false, "default": "2026-01-01T00:00:00Z" },
+                { "key": "day", "type": "datetime", "required": false, "default": "2025-12-31 23:00-01:00" },
                 { "key": "kind", "type": "string", "format": "enum", "elements": ["b", "a"], "size": 255, "required": false },
                 { "key": "owner", "type": "relationship", "relatedCollection": "people", "relationType": "manyToOne", "twoWay": true, "twoWayKey": "notes" }
             ],
