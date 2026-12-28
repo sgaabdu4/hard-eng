@@ -266,6 +266,7 @@ mod unwritable;
 pub mod verify;
 pub mod version_only;
 pub mod versions;
+mod way_change;
 mod weaker;
 pub mod web_guide;
 mod whole;

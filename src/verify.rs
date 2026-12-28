@@ -115,18 +115,12 @@ impl Scope {
     }
 
     /// Leaves out the tests that the change cannot reach.
-    fn narrow(&mut self, loaded: &work::Loaded, in_ci: bool) {
+    fn narrow(&mut self, loaded: &work::Loaded) {
         if self.tests.is_empty() || self.is_part || self.said.is_some() {
             return;
         }
         let all = self.tests.len();
-        // Nobody repeats a run on the host, so it starts the tests with a hidden way to the change too.
-        let reached = if in_ci {
-            crate::js_reach::surely_reached
-        } else {
-            crate::js_reach::reached
-        };
-        match reached(loaded, &self.tests) {
+        match crate::js_reach::reached(loaded, &self.tests) {
             Ok(tests) if tests.len() < all => {
                 work::stat(&format!(
                     "js-test: {} of {all} test files can reach the change",
@@ -274,7 +268,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     }
     // Another change always reaches a test, so only a start asks which ones.
     if crate::js_reach::only_documents(loaded) {
-        found.narrow(loaded, false);
+        found.narrow(loaded);
     }
     if !is_emptied {
         let lost = lost_with_the_shape(loaded, &played, &was_played);
@@ -419,13 +413,11 @@ pub(crate) fn tells(text: &str, file: &str) -> bool {
 pub(crate) fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
     let changed: BTreeSet<&str> = loaded.changes.iter().map(|one| one.path.as_str()).collect();
     let read = |file: &str| {
-        if !changed.contains(file) {
-            return loaded.text(file);
+        if changed.contains(file) {
+            loaded.base_text(file)
+        } else {
+            loaded.text(file)
         }
-        let bytes = git::file_at(&loaded.root, &loaded.base, file)
-            .ok()
-            .flatten();
-        bytes.and_then(|bytes| String::from_utf8(bytes).ok())
     };
     if !loaded.names_playwright() && !graph::names_playwright(&loaded.base_files, read) {
         return BTreeSet::new();
@@ -954,9 +946,8 @@ fn verify_changed(
     let mut scope = scope(loaded)?;
     let in_ci = origin::in_ci(&writer, ci);
     let all = scope.tests.clone();
-    // The commit before a push can be red, and then a test that this push does not reach must still say so.
-    if !in_ci || origin::is_known_request(|name| std::env::var(name).ok()) {
-        scope.narrow(loaded, in_ci);
+    if !in_ci {
+        scope.narrow(loaded);
     }
     scope.leave_out_format(loaded, &options.tools.bun)?;
     if !plan_starts(loaded, &scope).0.is_empty()
@@ -1355,7 +1346,9 @@ pub(crate) fn keys_of(
     }
     let mut scope = scope(&loaded)?;
     let all = scope.tests.clone();
-    scope.narrow(&loaded, in_ci);
+    if !in_ci {
+        scope.narrow(&loaded);
+    }
     let records = work::absolute(&options.records)?;
     let narrowed = (&mut scope, all);
     let ((plans, _), tree, reuse) =
