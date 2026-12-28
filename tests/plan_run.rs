@@ -623,6 +623,28 @@ fn a_test_in_the_commit_of_its_fix_or_after_it_is_run_on_the_code_before_the_fix
 }
 
 #[test]
+fn a_later_change_of_the_fixed_file_takes_no_proof_away() -> Tested {
+    let row = criteria(&[total_row()]);
+    let later = format!("{FIXED}export const later = 1;\n");
+    let project = Project::new("plan-fix-then-later")?;
+    project.commit(&[(CRITERIA, &row), (TEST, &plain_test()), (FIX, FIXED)])?;
+    project.commit(&[(FIX, &later)])?;
+    project
+        .plan("verify")?
+        .says(0, &[&proved_at(&project.base)]);
+
+    let project = Project::new("plan-fix-then-later-easy")?;
+    let easy = test_text(NAME, "expect(sum(2, 0)).toBe(2);");
+    project.commit(&[(CRITERIA, &row), (TEST, &easy), (FIX, FIXED)])?;
+    project.commit(&[(FIX, &later)])?;
+    let told = project.plan("verify")?;
+    let passes = format!("on the old code (commit {}) the test passes", project.base);
+    told.says(1, &[&passes]);
+    told.lacks(&["proved;"]);
+    Ok(())
+}
+
+#[test]
 fn a_row_that_the_default_branch_or_the_base_branch_of_the_project_holds_is_settled() -> Tested {
     let project = Project::new("plan-landed-elsewhere")?;
     git(&project.top, &["checkout", "-q", "-b", "develop"])?;

@@ -12,7 +12,7 @@ use crate::plan_text;
 use crate::prepared::Copied;
 use crate::project::Project;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
-use crate::regression_run::{self, Ask, History, Unfixed, plain};
+use crate::regression_run::{self, Answer, Ask, History, Unfixed, plain};
 use crate::service;
 use crate::test_calls::is_test_file;
 use crate::test_calls::{self, Calls};
@@ -310,7 +310,7 @@ fn unnamed_branch(root: &Path, base: &str) -> Option<String> {
 struct Judged {
     faults: Vec<String>,
     settled: Vec<String>,
-    asks: Vec<(String, Ask)>,
+    asks: Vec<Asked>,
 }
 
 /// What a landed row and its test at the head have in common with the landing.
@@ -441,10 +441,10 @@ impl Verifying<'_> {
         let is_faulty = !lines.is_empty();
         let mut copied = Copied::default();
         // The rows with no fault of their own run too, so that all is told at one time.
-        asks.retain(|(name, _)| !lines.iter().any(|line| line.contains(name.as_str())));
+        asks.retain(|one| !lines.iter().any(|line| line.contains(one.name.as_str())));
         let proved = match self.prove(&head, bun, &asks, (&mut lines, &mut copied)) {
             Err(CheckError(why)) if is_faulty => {
-                let names: Vec<&str> = asks.iter().map(|(name, _)| name.as_str()).collect();
+                let names: Vec<&str> = asks.iter().map(|one| one.name.as_str()).collect();
                 let runs = if names.len() == 1 { "run" } else { "runs" };
                 lines.push(format!("owed: the {runs} of {}: {why}", names.join(", ")));
                 0
@@ -627,7 +627,22 @@ impl Verifying<'_> {
                             files: facts.fixes.clone(),
                         }),
                     };
-                    judged.asks.push((name.clone(), ask));
+                    let early = regression::before_early_fix(facts).filter(|_| !from_head);
+                    let early = early.map(|commit| Ask {
+                        commit: commit.to_owned(),
+                        name: test.name.clone(),
+                        replay_file: test.file.clone(),
+                        head_file: test.file.clone(),
+                        unfixed: Some(Unfixed {
+                            commit: facts.base.id.clone(),
+                            files: facts.fixes.clone(),
+                        }),
+                    });
+                    judged.asks.push(Asked {
+                        name: name.clone(),
+                        ask,
+                        early,
+                    });
                 }
                 Choice::Settled => {
                     let is_same = match self.base_row(id) {
@@ -872,13 +887,13 @@ impl Verifying<'_> {
         &self,
         head: &str,
         bun: impl FnOnce() -> Result<Tool, String>,
-        asks: &[(String, Ask)],
+        asks: &[Asked],
         (lines, copied): (&mut Vec<String>, &mut Copied),
     ) -> Result<usize, CheckError> {
         if asks.is_empty() {
             return Ok(0);
         }
-        let wanted: Vec<Ask> = asks.iter().map(|(_, ask)| ask.clone()).collect();
+        let wanted: Vec<Ask> = asks.iter().map(|one| one.ask.clone()).collect();
         let bun = if wanted.iter().any(Ask::needs_bun) {
             Some(bun().map_err(CheckError)?)
         } else {
@@ -886,8 +901,22 @@ impl Verifying<'_> {
         };
         // The packages of the project stand on the disk, and a checkout of the head has none.
         let answers = regression_run::run(self.disk, head, bun.as_ref(), &wanted)?;
+        let mut told: Vec<(&str, &Ask, Answer)> = Vec::new();
+        let mut again = Vec::new();
+        for (one, answer) in asks.iter().zip(answers) {
+            match &one.early {
+                Some(early) if answer.passes_before() => again.push((one, early)),
+                _ => told.push((&one.name, &one.ask, answer)),
+            }
+        }
+        if !again.is_empty() {
+            let wanted: Vec<Ask> = again.iter().map(|(_, early)| (*early).clone()).collect();
+            let answers = regression_run::run(self.disk, head, bun.as_ref(), &wanted)?;
+            let answers = again.into_iter().zip(answers);
+            told.extend(answers.map(|((one, early), answer)| (&*one.name, early, answer)));
+        }
         let mut proved = 0;
-        for ((name, ask), answer) in asks.iter().zip(answers) {
+        for (name, ask, answer) in told {
             if answer.state == State::Proved {
                 proved += 1;
                 lines.push(format!(
@@ -912,6 +941,14 @@ impl Verifying<'_> {
         }
         Ok(proved)
     }
+}
+
+/// A regression row to run.
+struct Asked {
+    name: String,
+    ask: Ask,
+    /// What to run when the test passes before a later change of the files of its fix.
+    early: Option<Ask>,
 }
 
 fn test_of(proof: &Proof) -> Option<&NamedTest> {
