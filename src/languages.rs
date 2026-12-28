@@ -26,12 +26,14 @@ mod workflows;
 
 use crate::apple;
 use crate::booking::{self, Booking};
+use crate::by_tool::ByTool;
 use crate::git::{self, Added, Change};
 use crate::jobs;
 use crate::owed::Why;
 use crate::plain::first_of;
 use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
+use crate::rules::has_generated_name;
 use crate::store::Store;
 use crate::supply::{self, Answer};
 use crate::tools::Proof;
@@ -215,21 +217,39 @@ struct Files {
     judged: Vec<String>,
     generated: Vec<String>,
     packs: Vec<String>,
+    /// The change gives these files the mark of a tool, and the base holds them as work of a person.
+    claimed: BTreeSet<String>,
 }
 
 impl Files {
-    fn of(kind: &Kind, root: &Path, changes: &[Change]) -> Files {
+    fn of(
+        kind: &Kind,
+        root: &Path,
+        base: &str,
+        changes: &[Change],
+    ) -> Result<Files, git::GitError> {
         let (packs, own): (Vec<String>, Vec<String>) = changed(kind, root, changes)
             .map(str::to_owned)
             .partition(|path| is_in_pack(path));
-        let (generated, judged) = own
-            .into_iter()
-            .partition(|path| kind.reach != Reach::Whole && is_generated(root, path));
-        Files {
+        let marked = own.iter().filter(|path| is_generated(root, path)).cloned();
+        let ByTool { written, claimed } = ByTool::by(root, base, marked.collect(), is_marked)?;
+        let is_free = |path: &String| match kind.reach {
+            Reach::Whole => false,
+            // A comment proves no tool, and a way in stays one whoever wrote it.
+            _ if kind.job == jobs::RISKY_CODE => has_generated_name(path),
+            Reach::File | Reach::Named => written.contains(path),
+        };
+        let (generated, judged) = own.into_iter().partition(is_free);
+        Ok(Files {
             judged,
             generated,
             packs,
-        }
+            claimed,
+        })
+    }
+
+    fn is_by_tool(&self, root: &Path, path: &str) -> bool {
+        is_generated(root, path) && !self.claimed.contains(path)
     }
 
     fn note(&self) -> Option<String> {
@@ -258,9 +278,21 @@ fn is_in_pack(path: &str) -> bool {
 }
 
 fn is_generated(root: &Path, path: &str) -> bool {
-    text_of(root, path).is_some_and(|text| {
-        crate::rules::is_generated(path, &text) || shell::is_written(path, &text)
-    })
+    text_of(root, path).is_some_and(|text| is_marked(path, &text))
+}
+
+/// Takes the files that a tool wrote out of `paths`. A mark that the change puts on work of a person frees nothing.
+fn leave_by_tool(root: &Path, base: &str, paths: &mut Vec<String>) {
+    let marked = paths
+        .iter()
+        .filter(|path| is_generated(root, path))
+        .cloned();
+    let by_tool = ByTool::by(root, base, marked.collect(), is_marked).unwrap_or_default();
+    paths.retain(|path| !by_tool.written.contains(path));
+}
+
+fn is_marked(path: &str, text: &str) -> bool {
+    crate::rules::is_generated(path, text) || shell::is_written(path, text)
 }
 
 fn text_of(root: &Path, path: &str) -> Option<String> {
@@ -433,7 +465,7 @@ fn run(run: &Run<'_>) -> Result<Ended, CheckError> {
 }
 
 fn answer(run: &Run<'_>, kind: &Kind) -> Result<(Answer, Vec<Kept>), CheckError> {
-    let files = Files::of(kind, run.root, run.changes);
+    let files = Files::of(kind, run.root, run.base, run.changes)?;
     if let Some(told) = (kind.known)(run, &files) {
         return done(run, kind, &files, told, true);
     }
@@ -610,7 +642,7 @@ pub(crate) fn format(loaded: &Loaded) -> Result<Option<Result<String, String>>, 
     let Some(kind) = KINDS.iter().find(|kind| kind.job == jobs::PY_FORMAT) else {
         return Ok(None);
     };
-    let files = Files::of(kind, root, changes);
+    let files = Files::of(kind, root, &loaded.base, changes)?;
     if files.judged.is_empty() {
         return Ok(None);
     }

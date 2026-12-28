@@ -11,7 +11,7 @@ use super::python_code::{
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
 use super::{Told, answer_of, is_in_pack, text_of};
 use crate::booking::{self, Booking};
-use crate::git::{self, Added, AddedLine, Change};
+use crate::git::{self, Added, AddedLine};
 use crate::graph::{join, shown};
 use crate::jobs;
 use crate::named_files::Readers;
@@ -175,9 +175,11 @@ fn owner_of<'a>(projects: &'a [Project], path: &str) -> Option<&'a Project> {
     }
 }
 
-fn changed_code(root: &Path, projects: &[Project], changes: &[Change]) -> Vec<String> {
-    let left = changes.iter().filter(|change| !change.deleted);
-    left.map(|change| &change.path)
+fn changed_code(loaded: &Loaded, projects: &[Project]) -> Vec<String> {
+    let root = loaded.root.as_path();
+    let left = loaded.changes.iter().filter(|change| !change.deleted);
+    let mut paths: Vec<String> = left
+        .map(|change| &change.path)
         .filter(|path| {
             is_own(path)
                 && is_code(root, path)
@@ -185,7 +187,9 @@ fn changed_code(root: &Path, projects: &[Project], changes: &[Change]) -> Vec<St
                 && owner_of(projects, path).is_some()
         })
         .cloned()
-        .collect()
+        .collect();
+    super::leave_by_tool(root, &loaded.base, &mut paths);
+    paths
 }
 
 /// The jobs of `verify` that this change needs.
@@ -194,7 +198,7 @@ pub(super) fn wanted(loaded: &Loaded) -> Vec<&'static str> {
     let has_tests = projects
         .iter()
         .any(|one| !one.tests.is_empty() || one.lost.is_some());
-    let has_code = !changed_code(&loaded.root, &projects, &loaded.changes).is_empty();
+    let has_code = !changed_code(loaded, &projects).is_empty();
     let all = [(jobs::PY_TEST, has_tests), (jobs::PY_COVERED, has_code)];
     let needed = all.into_iter().filter(|(_, needed)| *needed);
     needed.map(|(job, _)| job).collect()
@@ -1186,7 +1190,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified
         return Ok(Verified::default());
     }
     let projects = reached(loaded);
-    let changed = changed_code(&loaded.root, &projects, &loaded.changes);
+    let changed = changed_code(loaded, &projects);
     let run = &Verify {
         loaded,
         root: &loaded.root,
