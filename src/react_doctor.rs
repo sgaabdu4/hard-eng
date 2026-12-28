@@ -83,6 +83,8 @@ struct Finding {
 }
 
 /// The two scans. The lint takes the changed files alone, and the security rules read the whole package.
+/// Only the lint searches for copied markup: it names a copy in a changed file. The other scan would name
+/// the first file with a copy, also when the change only takes a copy away.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scan {
     Lint,
@@ -373,7 +375,9 @@ pub(crate) fn marked(
             match scan {
                 // The dot keeps a name that starts with a dash a path.
                 Scan::Lint => args.extend(linted.iter().map(|file| format!("./{file}").into())),
-                Scan::Security => args.extend(["--no-lint", "--scope", "full"].map(Into::into)),
+                Scan::Security => {
+                    args.extend(["--no-lint", "--no-dead-code", "--scope", "full"].map(Into::into));
+                }
             }
             // The score of a package comes from the network, so only a change of the packages asks for it.
             if scan == Scan::Lint || !has_new_packages {
@@ -431,10 +435,7 @@ pub(crate) fn marked(
             let found = match read(&report, &done, (scan, &linted)) {
                 Ok((found, large)) => {
                     let shown = |why: String| format!("{} ({why})", graph::shown(package));
-                    // Both scans say the same.
-                    if scan == Scan::Security {
-                        left.extend(large.into_iter().map(shown));
-                    }
+                    left.extend(large.into_iter().map(shown));
                     found
                 }
                 Err(why) => return Ok(Err(why)),

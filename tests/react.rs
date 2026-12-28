@@ -445,18 +445,20 @@ fn a_very_large_old_file_stops_no_change_and_is_named() -> Fine {
     Ok(())
 }
 
-#[test]
-fn a_new_copy_of_markup_that_has_old_copies_is_named_in_its_file() -> Fine {
+/// A component with enough markup to count as a copy of another one.
+fn copied(name: &str) -> String {
     let rows = (0..12).map(|one| {
         format!("<li className=\"i{one}\">\n<b className=\"b{one}\">Name</b>\n<span>{{name}}</span>\n</li>\n")
     });
     let rows: String = rows.collect();
-    let text = |name: &str| {
-        format!(
-            "export function {name}({{ name }}: {{ name: string }}) {{\n  return (\n    <section className=\"a\">\n<ul className=\"l\">\n{rows}</ul>\n</section>\n  );\n}}\n"
-        )
-    };
-    let (one, two, three) = (text("One"), text("Two"), text("Three"));
+    format!(
+        "export function {name}({{ name }}: {{ name: string }}) {{\n  return (\n    <section className=\"a\">\n<ul className=\"l\">\n{rows}</ul>\n</section>\n  );\n}}\n"
+    )
+}
+
+#[test]
+fn a_new_copy_of_markup_that_has_old_copies_is_named_in_its_file() -> Fine {
+    let (one, two, three) = (copied("One"), copied("Two"), copied("Three"));
     let base = [MANIFEST, ("src/a.tsx", &one), ("src/b.tsx", &two)];
     let all = project("react-copies", &base, &[("src/c.tsx", &three)])?.check()?;
     assert_eq!(
@@ -464,6 +466,20 @@ fn a_new_copy_of_markup_that_has_old_copies_is_named_in_its_file() -> Fine {
         ["src/c.tsx:3 react-doctor/duplicate-jsx-subtree"],
         "{all}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_change_that_takes_one_of_three_old_copies_away_passes() -> Fine {
+    let (one, two, three) = (copied("One"), copied("Two"), copied("Three"));
+    let base = [
+        MANIFEST,
+        ("src/a.tsx", one.as_str()),
+        ("src/b.tsx", &two),
+        ("src/c.tsx", &three),
+    ];
+    let all = project("react-copies-less", &base, &[("src/a.tsx", GOOD)])?.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
     Ok(())
 }
 
@@ -504,14 +520,14 @@ fn the_score_of_packages_is_asked_only_when_they_change() -> Fine {
     let base = [("package.json", "{}\n"), ("web/package.json", MANIFEST.1)];
     let all = told("react-no-score", &base, &[("web/src/a.tsx", GOOD)])?;
     let lint = "./src/a.tsx --no-supply-chain --blocking warning --no-respect-inline-disables";
-    let rest = "--no-lint --scope full --no-supply-chain --blocking warning";
+    let rest = "--no-lint --no-dead-code --scope full --no-supply-chain --blocking warning";
     assert!(all.contains(lint) && all.contains(rest), "{all}");
     let all = told(
         "react-score",
         &base[..1],
         &[("web/package.json", MANIFEST.1)],
     )?;
-    let rest = "--no-lint --scope full --blocking warning";
+    let rest = "--no-lint --no-dead-code --scope full --blocking warning";
     assert!(all.contains(rest) && !all.contains("./"), "{all}");
     Ok(())
 }
