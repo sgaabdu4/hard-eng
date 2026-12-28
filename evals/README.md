@@ -52,11 +52,28 @@ Add a `Task` in `tasks/correct.py` or `tasks/faults.py` with the words, a grader
 
 ## Two versions
 
-`versions/compare.py` holds a new version against the last public one. It needs no model and costs no money. `ci.yml` runs it when `Cargo.toml` names another version than the base, on the six public projects of `versions/cases.json`: TypeScript, React, Python, Dart, Shell and Rust. Both programs get the same work: the last changes of the project, one planted fault for each kind, commands that the guard must refuse or allow, and a mistake that comes back in five threads.
+`.github/actions/versions/compare.py` holds a changed program against the last public one. It needs no model and costs no money. `ci.yml` runs it for each request that changes the program, on the six public projects of `versions/cases.json`: TypeScript, React, Python, Dart, Shell and Rust. Both programs get the same work: the last changes of the project, one planted fault for each kind, commands that the guard must refuse or allow, and a mistake that comes back in five threads.
 
-The table has one number for each quality. A worse number fails `gate`. Repair it, or write `Worse: <quality>: <reason>` into a commit message of the version. The reasons are read from all commits since the last public version. The time is the middle of three rounds, and 15 percent more is noise. A planted fault counts only when the finding names one of its `rules`. One that neither version names lowers both numbers, so `strict` shows what is still missing. A finding on a real change that is gone is listed and stops nothing, because it can be a false alarm that was repaired. A tool whose newest release nobody tells is listed too.
+The table has one number for each of the first 14 questions of `RULES.md`. A worse number fails `gate`, and no text excuses it. The time is the middle of three rounds of the real changes, in which the two take turns to go first, and 15 percent more is noise. Only cases with the same findings in both count for the tokens. A single case that the last version got right and the new one does not is a loss, whatever else is better. A worse time is measured four more times before it counts. A planted fault counts only when the finding names one of its `rules`. One that neither version names lowers both numbers, so `strict` shows what is still missing. A finding on a real change that is gone is listed and stops nothing, because it can be a false alarm that was repaired. A tool whose newest release nobody tells is listed too.
+
+Good work goes through:
+
+- A rule or tool that got another name: add the new name to the `rules` of the fault. It counts when the last version did not say it there already.
+- A new check: add a fault that the last version misses. Its rule may name something in one real change of each project, which is listed for the reader. In more than one it counts as a false alarm.
+- An added case has to be right in the new version. It counts in no other number, so it hides no loss.
+
+A change cannot reach its own judge:
+
+- `ci.yml` takes the judge and its cases from the last public version. `decide` leaves a change of `.github/actions/` and of `ci.yml` to a person.
+- A change adds cases to `versions/cases.json`. One that takes away or alters a case or a project fails, and a new project waits for the next version, because it brings commands.
+- Each run gives the planted files, their words, the folders and the threads other names.
+- The judge compares itself, its cases and both programs before and after. A difference proves nothing and fails.
+
+What it does not see: what one request adds and the next one takes away before a version is public. The tests and the `Gone:` lines hold that. A gain is printed and is no condition, because a rule that asked for one stopped 17 of 54 past commits, all of them landed: tool upgrades, a faster read, tests inside `src`.
+
+The programs and the judge run as the same user on one machine. A program that attacks the memory of the judge is not held back, so a reader looks for code that knows of its trial.
 
 ```sh
-python3 evals/versions/compare.py --old OLD --new NEW --work DIR --out FILE --repository ky
-python3 evals/versions/compare.py --old OLD --new NEW --work DIR --out FILE --source ky=FOLDER --offline
+python3 .github/actions/versions/compare.py --old OLD --new NEW --work DIR --out FILE --repository ky
+python3 .github/actions/versions/compare.py --old OLD --new NEW --work DIR --out FILE --source ky=FOLDER --offline
 ```
