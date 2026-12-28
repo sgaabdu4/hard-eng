@@ -798,6 +798,39 @@ fn a_change_to_a_workflow_file_is_left_to_a_person_and_names_the_file() -> Resul
 }
 
 #[test]
+fn a_change_that_lets_reports_go_public_is_left_to_a_person() -> Result<(), Box<dyn Error>> {
+    for (name, was, now, is_left) in [
+        ("decide-reports-on", false, true, true),
+        ("decide-reports-stay", true, true, false),
+        ("decide-reports-off", true, false, false),
+    ] {
+        let settings = |is_on: bool, more: &str| {
+            format!(
+                "{{\"schema_version\": 1, \"deploy_units\": [], \"report_to_hard_eng\": {is_on}}}{more}"
+            )
+        };
+        let repo = repo(name, false)?;
+        fs::write(repo.root.join("hard-eng.json"), settings(was, ""))?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "settings"])?;
+        let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let mut repo = repo;
+        repo.base = base.clone();
+        let case = case_from(repo, "", |repo| {
+            repo.append("packages/shared/src/money.ts", ADDITION)?;
+            fs::write(repo.root.join("hard-eng.json"), settings(now, "\n"))?;
+            Ok(())
+        })?;
+        git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+        let fake = start(standard(&case)?)?;
+        let answer = ask(&case, &fake, &[])?;
+        let is_named = answer.err.contains("changes or removes hard-eng.json");
+        assert_eq!(is_named, is_left, "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_workflow_that_only_the_base_changed_is_no_change_of_the_pull_request()
 -> Result<(), Box<dyn Error>> {
     let mut case = case("decide-base-workflow")?;

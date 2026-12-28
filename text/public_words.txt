@@ -1,0 +1,102 @@
+a about above accept accepted access across act action actions active add added adding address adds after
+again against agent agents ago agree ahead alias aliases alike all allocation allocations allow allowed allows
+almost alone along already also although always am among an analyzer and angular another answer answers
+antigravity any anything anyway apart api app apply approval approve approves apps appwrite are area
+aren argument arguments around array as ask asked asks assert assertion assertions asserts assigned ast async
+at automatic automatically available avoid avoids await away babel back background backup bad bar base based
+bash batch batching be because become becomes been before began begin begins behind being below benchmark
+benchmarks best better between big binary biome blank block blocked blocks body bot both bottom
+boundaries boundary braces branch branches break breaks bridge bring brings broken browser browsers bug
+bugs build building builds built bun busy but button buttons by byte bytes cache cached caches caching call
+called calls came can cannot canvas capture captures cargo case cases catch catches caught cause causes cd
+certain chain chance change changed changes changing char character characters cheap cheaper check checked
+checker checking checks choice choose chosen chrome ci class classes claude clean cleaner cleanup clear
+clearer clears cli click clicks clock clone close closed closes code codex cold collector color
+colour colours column columns combine come comes command commands comment comments commit commits common
+compare compared compares comparison compile compiled compiler compiles complete component components composer
+concurrency concurrent condition config conflict connect connection console constant constants constructor
+contain contains content contrast control copied copies copy correct cost costs could couldn count counted
+counter counts cover coverage covered covers cpu cpus crash create created creates css current cursor cut cuts
+cycle d dart data database databases date day days dead deadline deadlock debounce debug decide decides
+decision deep default defaults define defines delay delete deleted deletes deno depend dependencies dependency
+depends deploy deployment deployments deploys depth describe design detect detects diagram diagrams did didn
+diff differ difference different diffs directory disk display django do docker docs document documents does
+doesn doing don done double doubles down download downloads draft draw draws drop dropped drops due duplicate
+duplicates during each eager earlier early edge edit edited edits effect efficient either else empty enable
+end ended ending endpoint ends eng engine enough ensure entry environment environments equal error errors
+escape eslint estimate eval evals even event events ever every exact exactly example examples except exception
+exceptions executable exist existing exists exit exits expect expected expensive expire explain expo export
+exports express extra fact fail failed failing fails failure failures false far fast fastapi faster fastest
+fault faults feature features fetch fetched few fewer field fields file files filled filter filtered final
+find finding findings finds fine finish finished finishes finite firebase firefox firestore first fit fits
+five fix fixed fixes fixture fixtures flag flags flaky flask flutter focus fold folder folders follow followed
+follows font fonts for forever forget forgets form format formats formatted formatter found four frame frames
+framework free fresh from front full fully function functions further gap gaps garbage gate gave gb gemini
+general generate generated generates generic generics get gets git github gitlab give given gives go goes
+going gone good got gpu gradle graph graphql great green grid group groups grow growth guard guess guide had
+half halve halves hand handed handle handled handles handling hang hanging hangs happen happens hard has hash
+have header headers heap heavy height held help helper helpers helps here hidden hide high higher history hit
+hits hold holds hook hooks host hosts hot hour hours how however html http https i icon id idea ideas idle ids
+if ignore ignored ignores image images import imported imports impossible improve improves in include included
+includes incremental index indexes indexing information inherit inner input inputs inside install installed
+installs instance instances instead integer integration interface into invalid invalidate ios is isn issue it
+item items its itself java javascript jest job jobs join joined js json jsx judge judged judges jump jumps
+just keep keeps kept key keyboard keys kill killed kind kinds know known knows kotlin kubernetes label labels
+lacks landed lands language languages laravel large larger last late latency later latest layer layout lazy
+lead leads leak leaks learn least leave leaves left lefthook length less lesson lessons let level library
+light like limit limits line lines link links lint linter lints linux list listed lists little live ll load
+loaded loader loading loads local lock locked lockfile locks log login logs long longer longest look looked
+looks loop loops lose loses lost lot low lower mac machine machines macos made main make makes making manifest
+many map mark markdown marked marks match matched matches matter matters maven maximum may mb mean means
+measure measured measures medium memoize memory menu merge merged merges merging message messages method
+methods middle might migration minimum minute minutes miss missed misses missing mistake mistakes mock mocks
+mode model models modern modified module modules moment more most mouse move moved moves ms much multiple must
+mutable mutation mutations mypy mysql name named names narrow native near nearest need needed needs neither
+nested network never new newer newest next no nobody node none nor normal not note notes nothing now nowhere
+npm null nullable number numbers nuxt object objects obvious of off offline often old older on once one ones
+only open opened opengrep opens operation optimized option optional options or order os other others otherwise
+our out output outputs outside over overlap overlaps own owner pack package packages packed page pages
+pagination pair parallel parameter parameters parent parse parsed parser parses part parts pass passed passes
+password past patch path paths pattern patterns pause per percent percentage perhaps permission permissions
+person pick picture pictures piece pieces pin pinned pins pipeline pipelines pixel pixels place places plain
+plan platform platforms playwright plugin plugins pnpm point points poll polling pool port ports possible
+postgres postgresql pr prefer prepare prepared preserve prettier pretty prevent prevents preview previous
+print prints prisma private problem problems process processes processor processors produce produces
+production profile profiler profiles program programs progress project projects prompt proof protect prove
+proved proves provide provider pub pull push pushed pushes put pyrefly pyright pytest python queries query
+question questions queue quick quicker quiet quite quote quoted race rails random range rare rather raw re
+reach reached reaches react read reader readers reading reads ready real really reason reasons rebase rebuild
+rebuilds recent record records red redis redo reduce refactor reference references refresh refusal refuse
+refused refuses regex region register registry regression regressions reject relative release released
+releases relevant reload remain remark remote remove removed removes removing rename renamed render rendered
+renderer renders reopen repair repaired repairs repeat repeated repeats replace replaced replaces reply report
+reports repositories repository request requests require required requires rerun rerunning reset resolve
+resolved resolver response rest restart restore result results retries retry return returned returns reuse
+reused reuses revert review reviewer reviews revision rewrite right risk risky riverpod role root round rounds
+route routes row rows ruby ruff rule rules run runner runners running runs runtime rust s safari safe safely
+same sample samples sandbox save saved saves saving say says scan scanner schedule scheduled schema scope
+screen screens script scripts scroll sdk search second seconds secret secrets section security see seen select
+self semgrep send sends sense sent separate sequence serial server servers service session sessions set sets
+setting settings setup seven several shadow shape share shared shares shell shellcheck shift short shorter
+should show shown shows side sign signal silent similar simple simpler since single six size sizes skeleton
+skill skills skip skipped skipping skips slot slow slower slowest slows small smaller smallest snapshot
+snapshots so socket solid some something sometimes soon sort sorted source sources space speed split splits
+spread sql sqlite stable stack stage stale stand standard start started starting starts startup state
+statement states static status stay stays stdout step steps sticky still stood stop stopped stops storage
+store stored stores story storybook stream strict stricter string strings strong stub stubs style styles
+styling subset such suggest suite suites supabase support supports sure surface svelte swallow swallows swift
+switch symbol sync syntax system t table tables tablet tag tags tailwind take taken takes taking target task
+tasks tell tells template templates temporary ten terminal terraform test tested testing tests text texts than
+that the their them then there these they thing things third this those though thread threads three threshold
+throttle through throughout throughput throw throws tidy time timeout timeouts timer times timing title to
+together token tokens told toml too took tool toolchain tools top total touch touched touches toward trace
+track tracked tree trees tried tries trigger true truncate trust try tsconfig turn turned turns twice two type
+typed types typescript ui undefined under understand undo unique unit unknown unless unlike unlock unnecessary
+unread unsafe unsteady until untracked unused up update updated updates upgrade upload upper url use used
+useful useless user uses using usual usually utf uv valid validate value values variable variables variant ve
+vercel verify version versions very via view virtual visible vite vitest vue wait waited waiting waits walk
+want wants warm warn warning warnings was waste wasted wastes watch way ways we web webkit webpack week weeks
+well went were what whatever when where wherever whether which while white who whole whose why wide widen
+wider width will win window windows with within without won word words work worked worker workers workflow
+workflows works workspace worktree worktrees would wrapper write writer writes writing written wrong wrote x
+yaml yarn year yes yet you your zero zig zod zone zustand
