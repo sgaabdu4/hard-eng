@@ -234,16 +234,19 @@ impl Copies {
         self.files.is_empty()
     }
 
-    /// Writes the files that this checkout ignores too, because another one would change its tree. Gives their number.
-    pub(crate) fn lend(&self, checkout: &Path) -> Result<usize, CheckError> {
+    /// Writes the files that this checkout ignores too, because another one would change its tree. Gives their names.
+    pub(crate) fn lend(&self, checkout: &Path) -> Result<BTreeSet<String>, CheckError> {
         self.write(checkout)?;
         let ignored: BTreeSet<String> = git::ignored_files(checkout)?.into_iter().collect();
-        let (kept, others): (Vec<&String>, Vec<&String>) =
-            self.files.keys().partition(|file| ignored.contains(*file));
+        let (kept, others): (BTreeSet<String>, BTreeSet<String>) = self
+            .files
+            .keys()
+            .cloned()
+            .partition(|file| ignored.contains(file));
         for file in others {
             std::fs::remove_file(checkout.join(file)).map_err(work::io)?;
         }
-        Ok(kept.len())
+        Ok(kept)
     }
 
     /// Whether a made Dart file of the folder is a part of another one, which does not compile without it.
