@@ -60,10 +60,13 @@ impl Server {
             Some(Value::Object(body)) if status == 200 => Ok(body),
             Some(body) if status != 200 => {
                 let said = body.get("message").and_then(Value::as_str);
-                let said = one_line(said.unwrap_or("no reason"));
+                let said = said.unwrap_or("no reason").replace(&self.key, "[hidden]");
+                let said = one_line(&said);
                 let next = match status {
                     401 | 403 => format!(". Next step: give the key the scopes {SCOPES}"),
-                    404 => ". A server before Appwrite 1.8 has no such call".to_owned(),
+                    404 if said.to_lowercase().contains("route") => {
+                        ". A server before Appwrite 1.8 has no such call".to_owned()
+                    }
                     _ => String::new(),
                 };
                 Err(format!("GET {path} ended with {status}: {said}{next}"))
@@ -100,10 +103,10 @@ impl Server {
 
     pub(super) fn held(&self, stated: &Stated) -> Result<Held, String> {
         let mut held = Held::default();
-        if stated.has_tables {
+        if stated.has_databases {
             for database in self.list("/tablesdb", "databases")? {
                 let id = id(&database)?;
-                let tables = if stated.databases.contains(&id) {
+                let tables = if stated.has_tables && stated.databases.contains_key(&id) {
                     self.list(&format!("/tablesdb/{}/tables", part(&id)), "tables")?
                 } else {
                     Vec::new()
@@ -111,7 +114,7 @@ impl Server {
                 for table in tables {
                     held.tables.insert((id.clone(), self::id(&table)?), table);
                 }
-                held.databases.insert(id);
+                held.databases.insert(id, database);
             }
         }
         if stated.has_buckets {

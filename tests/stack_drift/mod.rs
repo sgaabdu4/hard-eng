@@ -98,7 +98,7 @@ fn the_same_tables_in_the_words_of_the_server_are_no_difference() -> Tested {
         0,
         &[
             "the project demo at http://localhost:",
-            "holds the tables",
+            "holds the databases, tables, buckets",
             "Not compared: functions",
         ],
     );
@@ -146,6 +146,31 @@ fn each_change_that_a_push_left_out_is_named() -> Tested {
             "/columns/4/relatedTable",
             json!("pets"),
             "main.notes.owner: live has relatedTable \"pets\"",
+        ),
+        (
+            "/columns/0/default",
+            json!("x"),
+            "main.notes.title: live has default \"x\", the file null",
+        ),
+        (
+            "/columns/2/default",
+            json!("2027-01-01T00:00:00Z"),
+            "main.notes.day: live has default",
+        ),
+        (
+            "/columns/4/relationType",
+            json!("oneToOne"),
+            "main.notes.owner: live has relationType",
+        ),
+        (
+            "/columns/4/twoWay",
+            json!(false),
+            "main.notes.owner: live has twoWay false",
+        ),
+        (
+            "/columns/4/twoWayKey",
+            json!("memos"),
+            "main.notes.owner: live has twoWayKey \"memos\"",
         ),
         (
             "/indexes/0/columns",
@@ -279,7 +304,7 @@ fn what_cannot_be_compared_is_never_called_the_same() -> Tested {
         ),
         (
             404,
-            r#"{"message":"Route not found"}"#,
+            r#"{"message":"Route not found, asked with PLANTEDKEY"}"#,
             "A server before Appwrite 1.8",
         ),
         (200, "<html>", "no JSON object"),
@@ -304,11 +329,40 @@ fn what_cannot_be_compared_is_never_called_the_same() -> Tested {
     ] {
         drift(&project, &address, words)?.says(2, &["usage: hard-eng drift"]);
     }
-    project.write("other/appwrite.json", "{}")?;
+    project.write(
+        CONFIG,
+        r#"{"projectId":"demo","buckets":[],"tables":{"notes":1}}"#,
+    )?;
+    drift(&project, &address, &[])?.says(2, &["tables is no list"]);
+    project.write("other/appwrite.staging.config.json", "{}")?;
     drift(&project, &address, &[])?.says(2, &["more than one config file", "--config"]);
-    let other = ["--config", "other/appwrite.json", "--project", "demo"];
+    let other = [
+        "--config",
+        "other/appwrite.staging.config.json",
+        "--project",
+        "demo",
+    ];
     drift(&project, &address, &other)?.says(2, &["states no tables and no buckets"]);
     assert_eq!(server.requests(), [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_file_with_databases_alone_is_compared_with_these_alone() -> Tested {
+    let (project, server) = project("drift-databases")?;
+    let file = |name: &str| format!(r#"{{"projectId":"demo","tablesDB":[{{"$id":"{name}"}}]}}"#);
+    project.write(CONFIG, &file("main"))?;
+    drift(&project, &at(&server), &["--strict"])?.says(0, &["holds the databases of"]);
+    project.write(CONFIG, &file("second"))?;
+    drift(&project, &at(&server), &[])?.says(1, &["the database second: live lacks it"]);
+    let sound = r#"{"$id":"main","name":"Main","enabled":false}"#;
+    let held = format!(r#"{{"total":1,"databases":[{sound}]}}"#);
+    server.answers("GET /v1/tablesdb", 200, &held);
+    project.write(
+        CONFIG,
+        r#"{"projectId":"demo","tablesDB":[{"$id":"main","enabled":true}]}"#,
+    )?;
+    drift(&project, &at(&server), &[])?.says(1, &["the database main: live has enabled false"]);
     Ok(())
 }
 
@@ -333,6 +387,12 @@ fn a_local_stack_with_the_tables_of_an_older_start_runs_no_tests() -> Tested {
         ],
     );
     assert!(!log.contains("program"), "{log}");
+    holds(
+        &server,
+        &[changed("/columns/4/relationType", json!("oneToOne"))?],
+    );
+    let (told, _) = run()?;
+    told.says(1, &["main.notes.owner: live has relationType"]);
     holds(&server, &[changed("/columns/0/size", json!(32))?]);
     let (told, _) = run()?;
     told.says(7, &["note", "main.notes.title: live has size 32"]);
