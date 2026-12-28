@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "outcome": "A lesson or a measured idea that helps every repository that uses Hard Eng becomes an issue of Hard Eng, with no private word in it.",
+  "scope": "The kind of mistake decides, and one repository is enough. The setting `report_to_hard_eng` is off by default, counts from the base branch that the default branch of the host names, is read at the host again before a report is sent, and only a person can switch it on through a request. Two reports a day for each project, and one for each lesson. Only words of a fixed public list may leave, so many good sentences have to be said again in plainer words. Code cannot close this fully: public words together can still tell something. The account of `gh` that writes the issue is seen. The end of a thread asks the clients whose records are read, so not Antigravity. An issue is a report and gives nobody a permission.",
+  "undo": "Revert the commit. The file of the reports in the data folder is then read by nothing.",
+  "criteria": [
+    {
+      "id": "one-issue",
+      "text": "A lesson that any repository can use becomes one issue of Hard Eng, and one of this project alone none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "a_lesson_for_every_repository_becomes_one_issue_and_one_of_this_project_none"
+      }
+    },
+    {
+      "id": "off",
+      "text": "Nothing is asked, kept or sent until the base branch holds the setting.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "nothing_is_asked_kept_or_sent_until_the_base_branch_allows_it_now"
+      }
+    },
+    {
+      "id": "nothing-private",
+      "text": "A report is one line of at most 12 words of the public list, with no digit, sign or capital and no name of the project. Anything else is refused with that word.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "only_public_words_leave_and_a_refusal_names_the_others"
+      }
+    },
+    {
+      "id": "no-double",
+      "text": "A report with no answer of GitHub is kept, and one that an issue holds already makes no second one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "a_report_with_no_answer_is_kept_and_an_issue_that_has_it_is_enough"
+      }
+    },
+    {
+      "id": "same-words",
+      "text": "The questions that a report can serve are those of RULES.md.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "the_15_questions_stand_in_the_rules_of_hard_eng_in_the_same_words"
+      }
+    },
+    {
+      "id": "a-person-switches-it-on",
+      "text": "A request that switches the reports on, or names another base branch, is left to a person.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_change_that_lets_reports_go_public_is_left_to_a_person"
+      }
+    },
+    {
+      "id": "own-names",
+      "text": "An author of the project is refused as a word, and a bot, a scheme and a short name are no name of it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "a_bot_a_scheme_and_a_short_name_name_no_project_and_an_author_does"
+      }
+    },
+    {
+      "id": "asked-at-host",
+      "text": "A report leaves only when the host says just then that reports are on, and with no answer in time it is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "the_host_is_asked_just_before_a_report_leaves"
+      }
+    },
+    {
+      "id": "named-base",
+      "text": "The switch counts on the base branch that the default branch of the host names.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "the_switch_counts_on_the_base_that_the_default_branch_of_the_host_names"
+      }
+    },
+    {
+      "id": "one-send",
+      "text": "Two commands at the same time make one issue.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "two_commands_at_the_same_time_make_one_issue"
+      }
+    },
+    {
+      "id": "github-limit",
+      "text": "GitHub gets 20 seconds, then the report is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "github_gets_20_seconds_and_the_report_is_kept"
+      }
+    },
+    {
+      "id": "quiet-cost",
+      "text": "A turn end reads the switch only when it has a question.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "a_turn_end_asks_git_for_the_switch_only_with_a_question"
+      }
+    },
+    {
+      "id": "host-default",
+      "text": "The host says which branch is the default one, so a note in this clone switches nothing on.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/reports.rs",
+        "test": "the_host_says_which_branch_is_the_default_one_and_not_the_note_in_this_clone"
+      }
+    }
+  ]
+}
