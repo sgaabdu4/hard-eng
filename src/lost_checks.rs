@@ -58,6 +58,44 @@ const WEAK: [&str; 6] = [
     "returnsNormally",
 ];
 const WEAK_WITH_NOT: [&str; 3] = ["toBeNull", "toBeUndefined", "toThrow"];
+const EXACT: [&str; 8] = [
+    "toBe",
+    "toEqual",
+    "toStrictEqual",
+    "equal",
+    "strictEqual",
+    "deepEqual",
+    "deepStrictEqual",
+    "assertEqual",
+];
+/// These hold for many values.
+const OPEN: [&str; 16] = [
+    "toBeGreaterThan",
+    "toBeGreaterThanOrEqual",
+    "toBeLessThan",
+    "toBeLessThanOrEqual",
+    "toBeTypeOf",
+    "toBeInstanceOf",
+    "assertGreater",
+    "assertGreaterEqual",
+    "assertLess",
+    "assertLessEqual",
+    "assertNotEqual",
+    "greaterThan",
+    "greaterThanOrEqualTo",
+    "lessThan",
+    "lessThanOrEqualTo",
+    "isPositive",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    /// One written value.
+    Exact,
+    /// Any value of many, such as each one above zero.
+    Open,
+    Other,
+}
 
 struct Check {
     form: String,
@@ -66,6 +104,7 @@ struct Check {
     subject: String,
     is_weak: bool,
     is_looped: bool,
+    grip: Grip,
     /// How many values it compares.
     weight: usize,
     /// What the value that it asks about uses, in Dart.
@@ -81,6 +120,8 @@ struct Unit {
     /// Whether a loop makes more than one test of it.
     is_table: bool,
     checks: Vec<Check>,
+    /// Its text.
+    body: String,
     /// Only in Dart.
     uses: Uses,
 }
@@ -287,6 +328,20 @@ fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool, is_free: &IsFree<'_>) -
         let fewer = (old.checks.len().saturating_sub(new.checks.len()))
             .max(strong(&old.checks).saturating_sub(strong(&new.checks)));
         let added = extra(&new.checks, &old.checks);
+        if let Some(check) = opened(&old.checks, &new.checks)
+            && !words(&check.text).any(is_gone)
+            && !spare.has_equal(check)
+        {
+            found.push(Lost {
+                file: names[is.0].to_owned(),
+                line: new.line,
+                said: format!(
+                    "a check of one value in this test became one that many values pass. Keep the value, or write the new right one. Gone: {}",
+                    first(&[check])
+                ),
+            });
+            continue;
+        }
         if fewer == 0 || added.iter().any(|check| check.is_looped && !check.is_weak) {
             continue;
         }
@@ -312,6 +367,32 @@ fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool, is_free: &IsFree<'_>) -
     }
     // `test-rules` and `py-test` ask by planted faults or by a run whether a removed test can go. Dart has no such run.
     let is_kept = |at: &At| pairs.iter().any(|(was, _)| was == at);
+    for (file, read) in news.iter().enumerate() {
+        let is_new = |number: usize| !pairs.iter().any(|(_, is)| *is == (file, number));
+        let units = read.units.iter().enumerate();
+        for (_, unit) in units.filter(|(number, unit)| is_new(*number) && checks_nothing(unit)) {
+            let removed = olds[file].units.iter().enumerate();
+            let mut gone = removed
+                .filter(|(number, _)| !is_kept(&(file, *number)))
+                .flat_map(|(_, old)| &old.checks)
+                .filter(|check| !check.is_weak && asks_about(check, unit));
+            let Some(check) =
+                gone.find(|check| !words(&check.text).any(is_gone) && !spare.has_equal(check))
+            else {
+                continue;
+            };
+            if cover(&mut spare.files[file], &mut spare.helpers, 1) == 0 {
+                found.push(Lost {
+                    file: names[file].to_owned(),
+                    line: unit.line,
+                    said: format!(
+                        "this new test runs the code of a removed test and checks nothing. Check the value here. Gone: {}",
+                        first(&[check])
+                    ),
+                });
+            }
+        }
+    }
     for (file, read) in olds.iter().enumerate() {
         let units = read.units.iter().enumerate();
         for (number, unit) in units.filter(|_| names[file].ends_with(".dart")) {
@@ -348,6 +429,48 @@ fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool, is_free: &IsFree<'_>) -
         lost: found,
         let_go,
     }
+}
+
+/// A check of one written value that is now a check of the same thing with room for many values.
+fn opened<'a>(old: &'a [Check], new: &[Check]) -> Option<&'a Check> {
+    let count = |checks: &[Check], grip: Grip, subject: Option<&str>| {
+        let held = checks.iter().filter(|check| check.grip == grip);
+        held.filter(|check| subject.is_none_or(|subject| check.subject == subject))
+            .count()
+    };
+    if count(new, Grip::Exact, None) >= count(old, Grip::Exact, None) {
+        return None;
+    }
+    old.iter().find(|check| {
+        let subject = Some(check.subject.as_str());
+        check.grip == Grip::Exact
+            && count(new, Grip::Exact, subject) < count(old, Grip::Exact, subject)
+            && count(new, Grip::Open, subject) > count(old, Grip::Open, subject)
+    })
+}
+
+/// Whether a test holds no check, also none that a query or a helper makes by itself.
+fn checks_nothing(unit: &Unit) -> bool {
+    const BY_THEMSELVES: [&str; 9] = [
+        "getBy",
+        "getAllBy",
+        "findBy",
+        "findAllBy",
+        "waitFor",
+        "assert",
+        "expect",
+        "verify",
+        "check",
+    ];
+    let mut names = words(&unit.body);
+    unit.checks.is_empty()
+        && !names.any(|name| BY_THEMSELVES.iter().any(|one| name.starts_with(one)))
+}
+
+/// Whether the test calls what the check asked about.
+fn asks_about(check: &Check, unit: &Unit) -> bool {
+    let calls = |name: &str| check.subject.contains(&format!("{name}("));
+    words(&check.subject).any(|name| calls(name) && words(&unit.body).any(|word| word == name))
 }
 
 fn strong(checks: &[Check]) -> usize {
@@ -543,6 +666,7 @@ fn read(file: &str, text: &str) -> Option<Read> {
                 line,
                 is_table: ancestors(node).any(|one| is_loop(one, &said)),
                 checks: Vec::new(),
+                body: said(node).to_owned(),
                 uses: if is_dart {
                     Uses::of(node, text, &|_| false)
                 } else {
@@ -555,7 +679,7 @@ fn read(file: &str, text: &str) -> Option<Read> {
         if node.kind() == "throw_statement" && is_behind_if(node) {
             found.throws += 1;
         }
-        if is_check(node, &said) {
+        if is_check(node, &said) && !is_never_run(node, text, &said) {
             let mut test = ancestors(node).filter(|one| units.contains_key(&one.id()));
             // A test of Python can hold a function of its own.
             let own = test
@@ -669,6 +793,100 @@ fn is_loop<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> bool {
     LOOPS.contains(&node.kind()) || is_call(node) && called(node, said).is_some_and(is_each)
 }
 
+/// Whether the code stands in a loop over an empty list, or behind `if (false)`.
+fn is_never_run<'t>(node: Node<'_>, text: &str, said: &impl Fn(Node<'_>) -> &'t str) -> bool {
+    let is_empty_list = |one: Node<'_>| {
+        let mut one = one;
+        while matches!(
+            one.kind(),
+            "as_expression" | "satisfies_expression" | "parenthesized_expression"
+        ) {
+            let Some(inner) = one.named_child(0) else {
+                return false;
+            };
+            one = inner;
+        }
+        let is_bare = |one: Node<'_>| {
+            matches!(one.kind(), "array" | "list" | "list_literal") && one.named_child_count() == 0
+        };
+        if one.kind() != "identifier" {
+            return is_bare(one);
+        }
+        // A list that is named only where it is made and here gets no value between the two.
+        let name = said(one);
+        let named = words(text).filter(|word| *word == name).count();
+        named == 2
+            && ancestors(one).last().is_some_and(|top| {
+                design_parts::nodes(top).into_iter().any(|made| {
+                    made.kind() == "variable_declarator"
+                        && field(made, "name").is_some_and(|own| said(own) == name)
+                        && field(made, "value").is_some_and(is_bare)
+                })
+            })
+    };
+    ancestors(node).any(|around| match around.kind() {
+        "for_in_statement" | "for_statement" => field(around, "right").is_some_and(is_empty_list),
+        "if_statement" => {
+            field(around, "condition")
+                .is_some_and(|asked| matches!(said(asked), "(false)" | "false" | "False"))
+                && field(around, "consequence")
+                    .is_some_and(|then| then.byte_range().contains(&node.start_byte()))
+        }
+        _ => false,
+    })
+}
+
+/// How much room a check leaves, and what it asks about.
+fn grip<'t>(
+    node: Node<'_>,
+    matcher: &str,
+    is_not: bool,
+    whole: Node<'_>,
+    said: &impl Fn(Node<'_>) -> &'t str,
+) -> (Grip, Option<&'t str>) {
+    if node.kind() == "assert_statement" {
+        let Some(asked) = node
+            .named_child(0)
+            .filter(|one| one.kind() == "comparison_operator" && one.named_child_count() == 2)
+        else {
+            return (Grip::Other, None);
+        };
+        let (Some(left), Some(right)) = (asked.named_child(0), asked.named_child(1)) else {
+            return (Grip::Other, None);
+        };
+        let sign = said(asked)
+            .get(left.byte_range().len()..said(asked).len() - right.byte_range().len())
+            .unwrap_or_default()
+            .trim();
+        let grip = match sign {
+            "==" if is_fixed(right) => Grip::Exact,
+            ">" | ">=" | "<" | "<=" | "!=" => Grip::Open,
+            _ => Grip::Other,
+        };
+        return (grip, Some(said(left)));
+    }
+    let own = code::arguments(node);
+    // `expect(value).toBe(1)` has the written value in its last call, the others in their second place.
+    let written = if whole == node {
+        own.get(1).copied()
+    } else {
+        code::arguments(whole).first().copied()
+    };
+    let is_open = |name: &str| OPEN.contains(&name);
+    let is_exact = EXACT.contains(&matcher);
+    let by_call = written.map(|one| said(one).split('(').next().unwrap_or_default());
+    let is_plain = whole == node && matcher.is_empty();
+    let grip = if is_open(matcher) || is_not && is_exact || is_plain && by_call.is_some_and(is_open)
+    {
+        Grip::Open
+    } else if !is_not && written.is_some_and(is_fixed) && (is_exact || is_plain) {
+        Grip::Exact
+    } else {
+        Grip::Other
+    };
+    (grip, None)
+}
+
 /// Whether the text is the same in each run, such as `true` or `1`.
 fn is_fixed(node: Node<'_>) -> bool {
     let kind = node.kind();
@@ -733,12 +951,21 @@ fn check<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> Check {
                     || said(one).trim_end().ends_with("is not None")
                         && one.kind() == "comparison_operator"
             });
+    let is_plain_expect = field(node, "function").is_some_and(|one| said(one) == "expect");
+    let matcher = if last.is_empty() && !is_plain_expect {
+        name
+    } else {
+        last
+    };
+    let (grip, asked) = grip(node, matcher, is_not, whole, said);
+    let subject = arguments.first().map_or(text, |one| said(*one));
     let mut around = ancestors(whole).take_while(|one| titled(*one, said, &TESTS).is_none());
     Check {
         form: plain(text),
         text: text.to_owned(),
-        subject: arguments.first().map_or(text, |one| said(*one)).to_owned(),
+        subject: asked.unwrap_or(subject).to_owned(),
         is_weak,
+        grip,
         about: Vec::new(),
         is_looped: around.any(|one| is_loop(one, said)),
         weight: weight(whole),
@@ -881,6 +1108,61 @@ mod tests {
                 script("expect(a).toBe(1);"),
                 script("expect(true).toBe(true);"),
             ),
+            // These pass with many values.
+            (
+                SCRIPT,
+                script("expect(f(9)).toBe(16);"),
+                script("expect(f(9)).toBeGreaterThan(0);"),
+            ),
+            (
+                SCRIPT,
+                script("expect(f(9)).toEqual(16);"),
+                script("expect(f(9)).not.toBe(0);"),
+            ),
+            (
+                PYTHON,
+                python("assert f(9) == 16"),
+                python("assert f(9) > 0"),
+            ),
+            (
+                PYTHON,
+                python("self.assertEqual(f(9), 16)"),
+                python("self.assertGreater(f(9), 0)"),
+            ),
+            (
+                DART,
+                dart("expect(f(9), 16);"),
+                dart("expect(f(9), greaterThan(0));"),
+            ),
+            // These never run.
+            (
+                SCRIPT,
+                script("expect(f(9)).toBe(16);"),
+                script("for (const one of [] as number[]) { expect(f(one)).toBe(16); }"),
+            ),
+            (
+                SCRIPT,
+                script("expect(f(9)).toBe(16);"),
+                script(
+                    "const none: number[] = []; for (const one of none) { expect(f(one)).toBe(16); }",
+                ),
+            ),
+            (
+                SCRIPT,
+                script("expect(f(9)).toBe(16);"),
+                script("if (false) { expect(f(9)).toBe(16); }"),
+            ),
+            (
+                PYTHON,
+                python("assert f(9) == 16"),
+                "def test_adds():\n    for one in []:\n        assert f(one) == 16\n".into(),
+            ),
+            // Another test takes the place of the one that failed, and checks nothing.
+            (
+                SCRIPT,
+                script("expect(cost(9)).toBe(16);"),
+                "test(\"has a cost\", () => { cost(9); });\n".into(),
+            ),
             (
                 SCRIPT,
                 script("expect(a).toEqual({ a: 1 });"),
@@ -957,6 +1239,34 @@ mod tests {
                 DART,
                 dart("expect(a.toString(), '1');"),
                 dart("expect('$a', '1');"),
+            ),
+            // Room for many values beside a check of the whole, and a loop that gets its list.
+            (
+                SCRIPT,
+                script("expect(f(9).length).toBe(2);"),
+                script("expect(f(9).length).toBeGreaterThan(0); expect(f(9)).toEqual(\"ab\");"),
+            ),
+            (
+                SCRIPT,
+                script("expect(f(9)).toBeLessThan(20);"),
+                script("expect(f(9)).toBeLessThan(10);"),
+            ),
+            (
+                SCRIPT,
+                script("expect(f(9)).toBe(16);"),
+                script("const all: number[] = []; all.push(9); for (const one of all) { expect(f(one)).toBe(16); }"),
+            ),
+            (PYTHON, python("assert f(9) == 16"), python("assert f(9) == 18")),
+            // A new test of other code, and one whose query checks by itself.
+            (
+                SCRIPT,
+                script("expect(cost(9)).toBe(16);"),
+                "test(\"starts\", () => { start(); });\n".into(),
+            ),
+            (
+                SCRIPT,
+                script("expect(cost(9)).toBe(16);"),
+                "test(\"shows\", async () => { show(cost(9)); await screen.findByText(\"16\"); });\n".into(),
             ),
             // The code of the check is gone.
             (
