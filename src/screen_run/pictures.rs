@@ -8,7 +8,7 @@ use crate::screen_page::said;
 use crate::tools::sha256_hex;
 use crate::work::{CheckError, io};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,9 @@ pub(crate) struct Pictured {
     /// The digest of each changed element with what it showed and shows.
     pub change: String,
     pub shapes: Shapes,
+    /// The hosts outside this machine that the pages of the change called and did not reach.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub blocked: BTreeSet<String>,
     /// Each element with its tag and its first words.
     pub names: BTreeMap<String, String>,
     /// The files with the views of the page at the head, and at the base.
@@ -243,6 +246,7 @@ pub(super) fn take(
             head: new.files,
             base: old.map_or_else(Vec::new, |old| old.files),
             left_out: new.left_out,
+            blocked: &base.blocked | &head.blocked,
         });
     }
     let bytes = serde_json::to_vec(&list).map_err(|error| CheckError(error.to_string()))?;
