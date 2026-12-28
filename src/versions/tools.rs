@@ -1,6 +1,6 @@
 //! The tools of a `tools.lock.json` in the form of this program, each by its address.
 use super::rule::{Known, order};
-use super::tree::{Found, From, Held, Kind, Tree};
+use super::tree::{Forced, Found, From, Held, Kind, Tree};
 use super::{actions, packages};
 use crate::host::{Host, is_repo_name};
 use crate::registry;
@@ -90,6 +90,7 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
                 line: None,
                 version: tool.version,
                 from: From::Tool(sources),
+                forced: Forced::default(),
             });
         }
     }
