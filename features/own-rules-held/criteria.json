@@ -15,6 +15,11 @@
       "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason" }
     },
     {
+      "id": "emptied",
+      "text": "An emptied or hidden test, and a rule in other words, are refused like one that is gone.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_lint_part_refuses_an_emptied_or_hidden_test_and_a_rule_in_other_words" }
+    },
+    {
       "id": "work",
       "text": "Check and verify start no more programs than now after a code edit, a test edit, a README line, a new plan and no change.",
       "proof": { "kind": "test", "file": "tests/work_counts.rs", "test": "check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_change" }
