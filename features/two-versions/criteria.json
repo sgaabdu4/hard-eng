@@ -1,23 +1,53 @@
 {
   "schema_version": 1,
-  "outcome": "A new version of Hard Eng that is worse than the last public one in any quality does not merge, unless a commit says why.",
-  "scope": "When Cargo.toml names another version than the base, ci.yml builds the program as a release holds it and compares it with the public program of the base, on six public projects in six languages. Each quality gets a number: time, processor time, equal answers, tokens, planted faults, stops on past changes, refused commands, faults at the end of the turn, faults that are no longer named, allowed commands that stop, learning, pinned tools that are behind, clients and projects with an answer. The gate job needs it. No check of a project changes, and a change without a new version starts none of it.",
+  "outcome": "A change that makes Hard Eng worse than the last public version in any of the measured qualities does not merge, and no text excuses it.",
+  "scope": "When a change touches what the program is built from, ci.yml builds the program as a release holds it and compares it with the newest public one, on six public projects in six languages. Each of the first 14 questions of RULES.md gets a number. The judge and its cases come from the last public version, and a change only adds cases. The gate job needs the comparison. No check of a project changes.",
   "undo": "Revert the commits.",
   "criteria": [
     {
       "id": "worse",
-      "text": "A version that no longer names a planted fault fails until a commit message gives the reason, and a version that does the same passes.",
-      "proof": { "kind": "test", "file": "tests/eval_runner.rs", "test": "a_version_that_got_worse_is_refused_until_a_commit_says_why" }
+      "text": "A version that loses a single planted fault, refused command or allowed command fails, also when it gains another one, and a version that does the same passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/eval_runner.rs",
+        "test": "a_version_that_got_worse_is_refused"
+      }
+    },
+    {
+      "id": "starts",
+      "text": "Each file that the program holds starts the comparison.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/proved.rs",
+        "test": "every_file_that_the_program_holds_starts_the_comparison"
+      }
     },
     {
       "id": "gate",
-      "text": "The gate job fails when a new version was not compared or got worse, and asks for no comparison when the version is the same.",
-      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them" }
+      "text": "The gate job fails when a changed program was not compared or got worse, and asks for no comparison when the program is the same.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them"
+      }
     },
     {
       "id": "started",
       "text": "The comparison starts also when nobody asked if the push is proved.",
-      "proof": { "kind": "test", "file": "tests/proved.rs", "test": "a_job_behind_the_question_starts_also_when_nobody_asked_it" }
+      "proof": {
+        "kind": "test",
+        "file": "tests/proved.rs",
+        "test": "a_job_behind_the_question_starts_also_when_nobody_asked_it"
+      }
+    },
+    {
+      "id": "dead",
+      "text": "Code that lost its last use and eight repeated lines are refused at the lint, before the tests.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_lint_part_refuses_dead_or_repeated_code"
+      }
     }
   ]
 }
