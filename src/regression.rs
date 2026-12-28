@@ -129,6 +129,17 @@ pub(crate) fn before_fix(row: &Facts) -> Option<&str> {
         .map(|step| step.parent)
 }
 
+/// The commit before the first change of a fix path, when the test came with that change or after it. A later change of
+/// the same files then says nothing about the fault.
+pub(crate) fn before_early_fix(row: &Facts) -> Option<&str> {
+    let Stop::Start(start) = walk(row, &row.test.file, row.commits.len()).stop else {
+        return None;
+    };
+    let mut early = steps(row).take(start + 1);
+    let is_early = early.any(|step| !step.commit.changes.is_disjoint(&row.fixes));
+    is_early.then(|| before_fix(row)).flatten()
+}
+
 fn is_unchanged(row: &Facts, file: &str) -> bool {
     row.base_row.as_ref().is_some_and(|old| {
         old.test.name == row.test.name && old.fixes == row.fixes && old.test.file == file
