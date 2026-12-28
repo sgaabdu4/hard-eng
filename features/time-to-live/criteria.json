@@ -159,7 +159,7 @@
     },
     {
       "id": "started-itself",
-      "text": "A run that a job of the same workflow starts itself is nobody's wait, in whatever step, script or job the start stands.",
+      "text": "A run that a job of the same run starts itself is nobody's wait, in whatever step, script, job or called workflow the start stands. A start behind the wait does not count.",
       "proof": {
         "kind": "test",
         "file": "tests/way_too_long.rs",
@@ -173,6 +173,15 @@
         "kind": "test",
         "file": "tests/way_too_long.rs",
         "test": "each_slow_job_is_named_at_once"
+      }
+    },
+    {
+      "id": "no-time",
+      "text": "A job that takes no time of its own, such as a call of another project's workflow, keeps the way before it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_job_that_takes_no_time_keeps_the_way_before_it"
       }
     },
     {

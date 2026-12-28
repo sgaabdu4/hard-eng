@@ -300,6 +300,7 @@ fn a_file_with_the_name_of_our_workflow_gets_no_more_time() -> Fine {
     )
 }
 
+const CALLED: &str = ".github/workflows/called.yml";
 const NIGHTLY: &str = "on:\n  schedule: [{cron: '0 3 * * *'}]\n  workflow_dispatch: {}\njobs:\n  all:\n    runs-on: ubuntu-latest\n    timeout-minutes: 300\n    steps: [{run: make all}]\n";
 
 #[test]
@@ -731,6 +732,8 @@ fn parts_that_are_left_out_and_limits_of_each_step_are_read() -> Fine {
         on_request(&[job("unit", "").replace("steps: [{run: make unit}]", &one)])
     };
     let endless = on_request(&[job("unit", &limited(0))]);
+    let of_part = "    strategy: {matrix: {t: [0, 10]}}\n    timeout-minutes: ${{ matrix.t }}\n";
+    let one_endless = on_request(&[job("unit", of_part)]);
     let grouped = |group: &str| {
         let more = "    strategy: {matrix: {part: [a, b, c, d]}}\n";
         let group = format!("    concurrency: {{group: \"{group}\"}}\n");
@@ -744,7 +747,21 @@ fn parts_that_are_left_out_and_limits_of_each_step_are_read() -> Fine {
             ("short steps", &[(CHECKS, steps(20))], None),
             ("a long step", &[(CHECKS, steps(40))], Some("45 min")),
             ("a step without an end", &[(CHECKS, steps(0))], Some("6 h")),
-            ("a job without an end", &[(CHECKS, endless)], Some("6 h")),
+            (
+                "a job without an end",
+                &[(CHECKS, endless)],
+                Some("because a `timeout-minutes` of 0 is no limit"),
+            ),
+            (
+                "one part without an end",
+                &[(CHECKS, one_endless)],
+                Some("6 h"),
+            ),
+            (
+                "a group with the word in its name",
+                &[(CHECKS, grouped("${{ format('matrix-{0}', github.ref) }}"))],
+                Some("40 min"),
+            ),
             (
                 "a group for each part",
                 &[(CHECKS, grouped("x-${{ matrix['part'] }}"))],
@@ -772,10 +789,15 @@ fn a_run_that_the_workflow_starts_itself_needs_nobody() -> Fine {
         let steps = format!("steps: [{{run: '{first}'}}, {{run: '{wait}'}}]");
         gate(5).replace(&format!("steps: [{{run: node {GATE}}}]"), &steps)
     };
-    let before = format!(
-        "{}  start:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: [{{run: '{start}'}}]\n",
-        step("true").replace("  gate:\n", "  gate:\n    needs: start\n")
+    let starts = format!(
+        "  start:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps: [{{run: '{start}'}}]\n"
     );
+    let before = step("true").replace("  gate:\n", "  gate:\n    needs: start\n") + &starts;
+    let behind = step("true") + &starts.replace("  start:\n", "  start:\n    needs: gate\n");
+    let caller = format!(
+        "on: {{pull_request: {{}}}}\njobs:\n{starts}  gate:\n    needs: start\n    uses: ./{CALLED}\n"
+    );
+    let called = step("true").replace("on: {pull_request: {}}", "on: {workflow_call: {}}");
     let node = |text: &str| [(CHECKS, gate(5)), (GATE, format!("{text}\n{ASKS}"))];
     let two = Some("2 h 5 min");
     each(
@@ -805,6 +827,16 @@ fn a_run_that_the_workflow_starts_itself_needs_nobody() -> Fine {
             ),
             ("nobody", &[(CHECKS, step("true"))], two),
             (
+                "a job that waits for it",
+                &[(CHECKS, behind)],
+                Some("2 h 10 min"),
+            ),
+            (
+                "the workflow that calls it",
+                &[(CHECKS, caller), (CALLED, called)],
+                None,
+            ),
+            (
                 "another run",
                 &[(CHECKS, step("gh workflow run other.yml"))],
                 two,
@@ -821,15 +853,56 @@ fn each_slow_job_is_named_at_once() -> Fine {
         job("walk", &limited(35)),
         job("lint", &limited(5)),
         job("browsers", &limited(45)),
-        job("end", &needs("browsers", 5)),
+        job("end", &needs("[walk, browsers]", 5)),
     ];
     put(&repo, CHECKS, &on_request(&jobs))?;
     let said = said(&repo, Outcome::Failure)?;
     let found = said.iter().filter(|line| line.contains("way-too-long"));
     assert_eq!(found.count(), 2, "{said:?}");
     let said = said.concat();
-    for time in ["35 min", "50 min"] {
+    for time in ["40 min", "50 min"] {
         assert!(said.contains(&format!("can take {time} ")), "{said}");
     }
     Ok(())
+}
+
+#[test]
+fn a_job_that_takes_no_time_keeps_the_way_before_it() -> Fine {
+    let skipped = "on: {workflow_call: {}}\njobs:\n  none:\n    if: ${{ false }}\n    runs-on: ubuntu-latest\n    steps: [{run: make none}]\n";
+    let away = "acme/tools/.github/workflows/c.yml@3d3c42e5aac5ba805825da76410c181273ba90b1";
+    let between = |uses: &str| {
+        let middle = format!("  middle:\n    needs: walk\n    uses: {uses}\n");
+        let jobs = [
+            job("walk", &limited(25)),
+            middle,
+            job("end", &needs("middle", 25)),
+        ];
+        on_request(&jobs)
+    };
+    let deploy = format!("  deploy:\n    needs: walk\n    uses: {away}\n");
+    let push = workflow(
+        "{push: {branches: [main]}}",
+        &[job("walk", &limited(60)), deploy],
+    );
+    each(
+        "no-time",
+        &[(CALLED, skipped)],
+        &[
+            (
+                "a workflow of another project",
+                &[(CHECKS, between(away))],
+                Some("50 min"),
+            ),
+            (
+                "a called one that does nothing",
+                &[(CHECKS, between(&format!("./{CALLED}")))],
+                Some("50 min"),
+            ),
+            (
+                "a deploy of another project",
+                &[(CHECKS, push)],
+                Some("a push can take 1 h before it is live"),
+            ),
+        ],
+    )
 }

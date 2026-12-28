@@ -27,6 +27,7 @@ enum Limit {
     Written,
     Missing,
     Unread,
+    Zero,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,10 +108,19 @@ impl Rows {
         all.reduce(longer).unwrap_or_default()
     }
 
-    fn after(self, before: &Row) -> Rows {
+    /// Each way to here with each way from here. What takes no time of its own keeps the way before it.
+    fn then(self, next: Rows) -> Rows {
+        if next.0.is_empty() {
+            return self;
+        }
+        if self.0.is_empty() {
+            return next;
+        }
         let mut all = Rows::default();
-        for row in self.0.into_values() {
-            all.add(before.clone().then(row));
+        for row in self.0.values() {
+            for next in next.0.values() {
+                all.add(row.clone().then(next.clone()));
+            }
         }
         all
     }
@@ -150,7 +160,7 @@ struct Reader<'a> {
     asked: Option<RefCell<BTreeMap<Command, Asked>>>,
 }
 
-fn minutes(value: Option<&Yaml>, scene: &Scene<'_>) -> Option<u64> {
+fn minutes(value: Option<&Yaml>, scene: &Scene<'_>) -> Option<Vec<u64>> {
     let read = |value: &Value| {
         let number = match value {
             Value::Number(number) => Some(*number),
@@ -160,19 +170,23 @@ fn minutes(value: Option<&Yaml>, scene: &Scene<'_>) -> Option<u64> {
         format!("{:.0}", number.ceil()).parse::<u64>().ok()
     };
     let known: Option<Vec<u64>> = github::written(value?, scene).iter().map(read).collect();
-    known?.into_iter().max()
+    known.filter(|known| !known.is_empty())
+}
+
+fn most(known: &[u64]) -> Option<u64> {
+    known.iter().copied().max()
 }
 
 /// The time of a job in which each step has its own limit.
 fn of_steps(job: &Yaml, scene: &Scene<'_>) -> Option<u64> {
     let steps = job.get("steps")?.as_sequence()?;
-    let each = steps
-        .iter()
-        .map(|step| minutes(step.get("timeout-minutes"), scene));
+    let each = steps.iter().map(|step| {
+        // A step with 0 has no limit.
+        let known = minutes(step.get("timeout-minutes"), scene);
+        most(&known.filter(|known| !known.contains(&0))?)
+    });
     let each: Option<Vec<u64>> = each.collect();
-    // A step with 0 has no limit.
-    each.filter(|each| !each.contains(&0))
-        .map(|each| each.into_iter().fold(0, u64::saturating_add))
+    each.map(|each| each.into_iter().fold(0, u64::saturating_add))
 }
 
 /// How often a job runs one after another because of its matrix.
@@ -225,7 +239,8 @@ fn turns(job: &Yaml, scene: &Scene<'_>) -> u64 {
         let mut asked = group.split("${{").skip(1);
         asked.any(|part| {
             let part = part.split("}}").next().unwrap_or(part);
-            part.contains("matrix") || part.contains("strategy.")
+            let forms = ["matrix.", "matrix[", "matrix)", "strategy."];
+            forms.iter().any(|form| part.contains(form))
         })
     };
     let is_one_group = group(job).is_some_and(|group| !is_own(group));
@@ -233,6 +248,7 @@ fn turns(job: &Yaml, scene: &Scene<'_>) -> u64 {
         Some(1)
     } else {
         minutes(strategy.and_then(|it| it.get("max-parallel")), scene)
+            .and_then(|known| most(&known))
     };
     side_by_side.map_or(1, |most| jobs.div_ceil(most.max(1)))
 }
@@ -257,6 +273,13 @@ impl Reader<'_> {
         };
         let down = [above, &[workflow.file]].concat();
         let mut own: BTreeMap<&str, Span> = BTreeMap::new();
+        let starters = Starters {
+            reader: self,
+            workflow,
+            runs: &runs,
+            top: down.first().copied().unwrap_or(workflow.file),
+            held: RefCell::default(),
+        };
         for (name, job) in &workflow.jobs {
             if runs.get(name) == Some(&Can::NO) {
                 continue;
@@ -272,21 +295,24 @@ impl Reader<'_> {
                 Span::default()
             } else {
                 let stated = job.get("timeout-minutes");
-                let limit = minutes(stated, &scene)
-                    .filter(|limit| *limit > 0)
-                    .or_else(|| stated.is_none().then(|| of_steps(job, &scene)).flatten());
+                let known = minutes(stated, &scene);
+                let (limit, told) = match &known {
+                    Some(known) if known.contains(&0) => (None, Limit::Zero),
+                    Some(known) => (most(known), Limit::Written),
+                    None if stated.is_some() => (None, Limit::Unread),
+                    None => match of_steps(job, &scene) {
+                        Some(sum) => (Some(sum), Limit::Written),
+                        None => (None, Limit::Missing),
+                    },
+                };
                 let row = Row::of(Step {
                     file: workflow.file.to_owned(),
                     job: name.clone(),
                     minutes: limit.unwrap_or(NO_LIMIT),
-                    limit: match (limit, stated) {
-                        (Some(_), _) => Limit::Written,
-                        (None, None) => Limit::Missing,
-                        (None, Some(_)) => Limit::Unread,
-                    },
+                    limit: told,
                 });
                 Span {
-                    whole: Rows::of(self.with_asked(workflow, &runs, (job, &scene), row)),
+                    whole: Rows::of(self.with_asked(&starters, (name, job, &scene), row)),
                     live: None,
                 }
             };
@@ -306,9 +332,8 @@ impl Reader<'_> {
     /// The time of a job with the runs by hand that must be green before it can be. A run that a job of the same workflow starts needs nobody, and its wait ends with the limit of the job that waits.
     fn with_asked(
         &self,
-        workflow: &Workflow<'_>,
-        runs: &BTreeMap<String, Can>,
-        (job, scene): (&Yaml, &Scene<'_>),
+        starters: &Starters<'_>,
+        (name, job, scene): (&str, &Yaml, &Scene<'_>),
         row: Row,
     ) -> Row {
         let Some(held) = &self.asked else { return row };
@@ -322,35 +347,15 @@ impl Reader<'_> {
             }));
         }
         all.sort_by_key(|(.., row)| Reverse(row.minutes));
-        let most = all.into_iter().find(|(file, ..)| {
-            let text = self.files.get(file);
-            !text.is_some_and(|text| self.is_started(workflow, runs, scene, (file, text)))
-        });
+        let most = all
+            .into_iter()
+            .find(|(file, ..)| !starters.has_started(file, name, scene));
         let Some((file, runs, by_hand)) = most else {
             return row;
         };
         let mut all = row.then(by_hand);
         all.asked = Some((file, runs));
         all
-    }
-
-    /// If a job of this workflow starts a run of another one itself.
-    fn is_started(
-        &self,
-        workflow: &Workflow<'_>,
-        runs: &BTreeMap<String, Can>,
-        scene: &Scene<'_>,
-        (file, text): (&str, &Yaml),
-    ) -> bool {
-        let jobs = workflow.jobs.iter();
-        let mut jobs = jobs.filter(|(name, _)| runs.get(name.as_str()) != Some(&Can::NO));
-        jobs.any(|(_, job)| {
-            let commands = scripts::of_job(job, scene, self.read);
-            let mut scripts = commands
-                .iter()
-                .flat_map(|command| scripts::reached(command, self.read));
-            scripts.any(|script| script.starts_runs(file, text))
-        })
     }
 
     /// The longest way of a run that a person starts, with each choice that is open.
@@ -411,6 +416,82 @@ impl Reader<'_> {
     }
 }
 
+/// The jobs of one run that start a run of another workflow themselves.
+struct Starters<'a> {
+    reader: &'a Reader<'a>,
+    workflow: &'a Workflow<'a>,
+    runs: &'a BTreeMap<String, Can>,
+    /// The workflow that the host starts, which calls this one or is it.
+    top: &'a str,
+    /// For each file the jobs of this workflow that start it, and if one of a workflow does that calls this one or is called.
+    held: RefCell<BTreeMap<String, (BTreeSet<String>, bool)>>,
+}
+
+impl Starters<'_> {
+    /// If somebody else than this job, or one that waits for it, starts a run of the file.
+    fn has_started(&self, file: &str, name: &str, scene: &Scene<'_>) -> bool {
+        let known = self.held.borrow().get(file).cloned();
+        let (jobs, is_elsewhere) = known.unwrap_or_else(|| {
+            let found = self.of(file, scene);
+            self.held
+                .borrow_mut()
+                .insert(file.to_owned(), found.clone());
+            found
+        });
+        is_elsewhere || jobs.iter().any(|job| job == name || !self.waits(job, name))
+    }
+
+    fn of(&self, file: &str, scene: &Scene<'_>) -> (BTreeSet<String>, bool) {
+        let files = self.reader.files;
+        let Some(text) = files.get(file) else {
+            return (BTreeSet::new(), false);
+        };
+        let starts = |job: &Yaml| {
+            let commands = scripts::of_job(job, scene, self.reader.read);
+            let mut scripts = commands
+                .iter()
+                .flat_map(|command| scripts::reached(command, self.reader.read));
+            scripts.any(|script| script.starts_runs(file, text))
+        };
+        let own = self.workflow.jobs.iter();
+        let own = own.filter(|(name, _)| self.runs.get(name.as_str()) != Some(&Can::NO));
+        let own: BTreeSet<String> = own
+            .filter(|(_, job)| starts(job))
+            .map(|(name, _)| name.clone())
+            .collect();
+        let others = github::reached(files, self.top);
+        let mut others = others
+            .into_iter()
+            .chain(files.get(self.top))
+            .filter(|other| Some(*other) != files.get(self.workflow.file))
+            .filter_map(|other| other.get("jobs")?.as_mapping());
+        let is_elsewhere = others.any(|jobs| jobs.values().any(starts));
+        (own, is_elsewhere)
+    }
+
+    /// If a job starts only when the other one has ended.
+    fn waits(&self, job: &str, other: &str) -> bool {
+        let mut seen = BTreeSet::from([job.to_owned()]);
+        let mut open = vec![job.to_owned()];
+        while let Some(job) = open.pop() {
+            let text = self.workflow.jobs.iter().find(|(name, _)| **name == job);
+            for need in text
+                .map(|(_, job)| github::words(job.get("needs")))
+                .into_iter()
+                .flatten()
+            {
+                if need == other {
+                    return true;
+                }
+                if seen.insert(need.clone()) {
+                    open.push(need);
+                }
+            }
+        }
+        false
+    }
+}
+
 fn dispatch(text: &Yaml) -> Option<&Yaml> {
     let on = github::triggers(text)?;
     if github::words(Some(on))
@@ -445,7 +526,7 @@ fn delivers(name: &str, job: &Yaml, scene: &Scene<'_>, files: &Files) -> bool {
 
 /// The rows of a workflow from the time of each job that runs.
 fn joined(workflow: &Workflow<'_>, own: &BTreeMap<&str, Span>) -> Span {
-    let mut ends: BTreeMap<&str, Row> = BTreeMap::new();
+    let mut ends: BTreeMap<&str, Rows> = BTreeMap::new();
     let mut all = Span::default();
     // The jobs that a deploy waits for, with the deploy.
     let mut before: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
@@ -479,21 +560,20 @@ fn joined(workflow: &Workflow<'_>, own: &BTreeMap<&str, Span>) -> Span {
             for (need, _) in &needed {
                 waits.extend(before.get(*need).into_iter().flatten());
             }
-            let row = needed
-                .into_iter()
-                .map(|(_, row)| row.clone())
-                .reduce(longer)
-                .unwrap_or_default();
+            let mut way = Rows::default();
+            for (_, rows) in needed {
+                way.extend(rows.clone());
+            }
             if let Some(live) = &span.live {
                 let held = all.live.get_or_insert_default();
-                held.extend(live.clone().after(&row));
+                held.extend(way.clone().then(live.clone()));
                 to_live.insert(name);
                 to_live.extend(&waits);
             }
-            let rows = span.whole.clone().after(&row);
+            let way = way.then(span.whole.clone());
             before.insert(name, waits);
-            ends.insert(name, rows.longest());
-            all.whole.extend(rows);
+            all.whole.extend(way.clone());
+            ends.insert(name, way);
         }
     }
     // Jobs of one group run one after the other, whatever they need.
@@ -619,6 +699,7 @@ impl Way {
         let limited = match step.limit {
             Limit::Written => "",
             Limit::Missing => ", because it has no `timeout-minutes`",
+            Limit::Zero => ", because a `timeout-minutes` of 0 is no limit",
             Limit::Unread => {
                 ", because its `timeout-minutes` cannot be read from the files. Write a plain number"
             }
