@@ -765,22 +765,32 @@ impl Push<'_> {
             .collect();
         if open.is_empty() {
             let words = format!("{} jobs have a stored pass", lines.len());
-            // The secret job read the disk, so where that differs it did not read `HEAD`.
-            return if is_same && lines.iter().any(|line| line.job == jobs::SECRETS) {
-                self.history(branch, base, commit, &words)
-            } else {
-                self.scanned(branch, base, commit, &words)
-            };
+            return self.with_passes(branch, base, commit, (lines, is_same), &words);
         }
-        let mut commands: Vec<String> = Vec::new();
-        for line in &open {
-            if let Some(command) = owed::command(&line.job, &base.id, named, None) {
-                let command = format!("`{command}`");
-                if !commands.contains(&command) {
-                    commands.push(command);
-                }
+        let release = self.release(branch, base, commit);
+        if let Some((name, whole)) = &release {
+            let there = OfTree::read(&self.full, &tree, &whole.id, named)?.lines;
+            let passed = |line: &owed::Line| line.state == owed::State::Passed;
+            if !there.is_empty() && there.iter().all(passed) {
+                let words = format!(
+                    "{} jobs have a stored pass against {name}, for a request into it",
+                    there.len()
+                );
+                return self.with_passes(branch, base, commit, (&there, is_same), &words);
             }
         }
+        let commands = |lines: &[&owed::Line], base: &str| {
+            let mut commands: Vec<String> = Vec::new();
+            for line in lines {
+                if let Some(command) = owed::command(&line.job, base, named, None) {
+                    let command = format!("`{command}`");
+                    if !commands.contains(&command) {
+                        commands.push(command);
+                    }
+                }
+            }
+            commands.join(" and ")
+        };
         let fix = if open.iter().any(|line| line.state == owed::State::Failed) {
             "fix the findings, "
         } else {
@@ -801,9 +811,54 @@ impl Push<'_> {
         }
         refused.lines.push(format!(
             "Next step: {fix}run {}, {AGAIN}",
-            commands.join(" and ")
+            commands(&open, &base.id)
         ));
+        let is_elsewhere = |line: &&owed::Line| matches!(&line.state, owed::State::Owed { why, .. } if *why == owed::Why::OtherBase);
+        if let Some((name, whole)) = &release
+            && open.iter().any(is_elsewhere)
+        {
+            let all: Vec<&owed::Line> = lines.iter().collect();
+            refused.lines.push(format!(
+                "For a request into {name}: run {}, {AGAIN}",
+                commands(&all, &whole.id)
+            ));
+        }
         refused.lines.extend(self.saved_alone(branch, commit)?);
         Ok(refused)
+    }
+
+    fn with_passes(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+        (lines, is_same): (&[owed::Line], bool),
+        words: &str,
+    ) -> Result<Summary, CheckError> {
+        // The secret job read the disk, so where that differs it did not read `HEAD`.
+        if is_same && lines.iter().any(|line| line.job == jobs::SECRETS) {
+            self.history(branch, base, commit, words)
+        } else {
+            self.scanned(branch, base, commit, words)
+        }
+    }
+
+    /// The default branch as the base of a branch that holds all of it, when requests go to another one. A release
+    /// is such a branch, and no pass against the branch for requests can hold for it.
+    fn release(&self, branch: &Branch<'_>, base: &Base, commit: &str) -> Option<(&str, Base)> {
+        let work = self.work.as_ref()?;
+        let Default::Tip(tip) = &self.default else {
+            return None;
+        };
+        let has_own = branch.name == work.default || branch.name == work.named;
+        let is_whole = || git::merge_base(&self.full, commit, tip).is_ok_and(|one| one == *tip);
+        (!has_own && base.id != *tip && is_whole()).then(|| {
+            let whole = Base {
+                id: tip.clone(),
+                commit: Some(tip.clone()),
+                is_empty_remote: false,
+            };
+            (work.default.as_str(), whole)
+        })
     }
 }
