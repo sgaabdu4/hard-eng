@@ -640,25 +640,57 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
     }
 }
 
+/// A test with variants runs once for each, and its result is that of the last one here.
+const WORST_LAST: [Run; 5] = [
+    Run::Passed,
+    Run::Skipped,
+    Run::FailedByTest,
+    Run::TimedOut,
+    Run::DidNotStart,
+];
+
+/// The title as the file writes it: Flutter adds the variant of a widget test to it.
+fn without_variant(title: &str) -> Option<&str> {
+    let (title, _) = title.strip_suffix(')')?.rsplit_once(" (variant: ")?;
+    Some(title)
+}
+
+fn run_of_end(end: &CaseEnd) -> Run {
+    match end {
+        CaseEnd::Passed => Run::Passed,
+        CaseEnd::Skipped => Run::Skipped,
+        CaseEnd::Failed(kind) => match kind.as_deref() {
+            Some("AssertionError") => Run::FailedByTest,
+            Some("TimeoutError") => Run::TimedOut,
+            _ => Run::DidNotStart,
+        },
+    }
+}
+
 fn run_of(name: &str, cases: &[Ended]) -> Result<Run, String> {
     let ends_of = |is_named: &dyn Fn(&Ended) -> bool| -> Vec<&CaseEnd> {
         let named = cases.iter().filter(|case| is_named(case));
         named.map(|case| &case.end).collect()
     };
-    let ends = ends_of(&|case| {
-        case.name == name || test_calls::in_groups(&case.groups, &case.name) == name
-    });
+    let is_it = |case: &Ended, title: &str| {
+        title == name || test_calls::in_groups(&case.groups, title) == name
+    };
+    let ends = ends_of(&|case| is_it(case, &case.name));
+    if ends.is_empty() {
+        let of_variant = |case: &Ended| {
+            let title = without_variant(&case.name);
+            title.is_some_and(|title| is_it(case, title))
+        };
+        let runs = ends_of(&of_variant).into_iter().map(run_of_end);
+        if let Some(worst) = runs.max_by_key(|run| WORST_LAST.iter().position(|one| one == run)) {
+            return Ok(worst);
+        }
+    }
     let failed = |end: &CaseEnd| matches!(end, CaseEnd::Failed(_));
     match ends.as_slice() {
         [] if cases.iter().any(|case| failed(&case.end)) => Ok(Run::DidNotStart),
         [] => Ok(Run::NotListed),
-        [CaseEnd::Passed] => Ok(Run::Passed),
-        [CaseEnd::Skipped] => Ok(Run::Skipped),
-        [CaseEnd::Failed(kind)] => Ok(match kind.as_deref() {
-            Some("AssertionError") => Run::FailedByTest,
-            Some("TimeoutError") => Run::TimedOut,
-            _ => Run::DidNotStart,
-        }),
+        [end] => Ok(run_of_end(end)),
         several => Err(format!(
             "the test report names this test {} times, so its result is not known. Next step: give each test of the file a name of its own.",
             several.len()
