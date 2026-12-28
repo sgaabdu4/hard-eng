@@ -574,10 +574,14 @@ impl Due {
                     }),
             );
             if places.len() == before || wrong.contains("hard-eng: ") {
-                let lines: Vec<&str> = wrong
+                // The line of a finding is cut at its end, so the cause comes first.
+                let beside = ["new: ", "usage: ", "memory booking: "];
+                let mut lines: Vec<&str> = wrong
                     .lines()
-                    .filter(|line| !line.starts_with("new: ") && !line.starts_with("usage: "))
+                    .filter(|line| !beside.iter().any(|start| line.starts_with(start)))
                     .collect();
+                let cause = lines.iter().position(|line| line.starts_with("hard-eng: "));
+                lines.rotate_left(cause.unwrap_or_default());
                 stops.push(format!("{}: {}", entry.app, lines.join(" ")));
             }
         }
