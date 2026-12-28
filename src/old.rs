@@ -24,7 +24,7 @@ use std::process::ExitCode;
 
 pub(crate) use first::FILE;
 pub(crate) use gate::{checked, is_asked, runs_whole};
-pub(crate) use renew::{Fate, Judged, fitting, judge, wanted};
+pub(crate) use renew::{Fate, Judged, fitting, judge, to_write, wanted, with_aside};
 pub(crate) use set::{Place, Set};
 use set::{Stored, stored, stored_but_types, stored_of};
 
@@ -442,6 +442,59 @@ fn before_last(cohorts: &[Cohort], present: &[Cohort], is_renewed: bool) -> Opti
     (is_same && is_raised).then(|| before.collect())
 }
 
+/// The first counts of the base commit, or the lower ones of the present files. A lower one allows less at each later
+/// request, and 0 allows nothing. So a branch can bring its file down to what the branch that it is released into held.
+/// An entry stays, because without one nobody asks for a finding that comes back.
+fn lowered(cohorts: Vec<Cohort>, present: Option<&[Cohort]>) -> Vec<Cohort> {
+    let first = |one: &Cohort| {
+        let now = present?.iter().find(|now| now.rule == one.rule)?;
+        Some(one.first.min(now.first))
+    };
+    let lower = |one: Cohort| Cohort {
+        first: first(&one).unwrap_or(one.first),
+        ..one
+    };
+    cohorts.into_iter().map(lower).collect()
+}
+
+/// An entry with first 0 for a rule that the base file does not hold allows nothing. So it is set aside before the
+/// present file is compared with that file. Gives the other entries, and those set aside.
+fn set_aside(base: &[Cohort], present: &[Cohort]) -> (Vec<Cohort>, Vec<Cohort>) {
+    let is_compared = |now: &Cohort| now.first > 0 || base.iter().any(|one| one.rule == now.rule);
+    present.iter().cloned().partition(is_compared)
+}
+
+/// What the file of a branch must say before its release can pass: each first count that is above `given`, with the count
+/// to write. No command of the release can do it, because the branch asks for its own file again. A rule with the first
+/// count of the `base` file, with or without requests counted on it, was changed by nobody, so the branch has nothing to
+/// write for it.
+fn to_lower(base: &[Cohort], given: &[Cohort], present: &[Cohort]) -> Vec<String> {
+    let is_of_base = |now: &Cohort| {
+        let mut all = base.iter();
+        all.any(|one| {
+            (&one.rule, one.first) == (&now.rule, now.first) && now.counted >= one.counted
+        })
+    };
+    let lower = present.iter().filter(|now| !is_of_base(now));
+    let lower = lower.filter_map(|now| {
+        let of_given = given.iter().find(|one| one.rule == now.rule);
+        let first = of_given.map_or(0, |one| one.first);
+        let rule = crate::plain::one_line(&now.rule);
+        (now.first > first).then(|| format!("{rule}: first {first}"))
+    });
+    let lower: Vec<String> = lower.collect();
+    let head = format!(
+        "If this request releases a branch, write these lower counts into {FILE} of that branch first, in a request of its own, and clear what is above them:"
+    );
+    let head = (!lower.is_empty()).then_some(head);
+    head.into_iter().chain(lower).collect()
+}
+
+/// If the present file is that of the base commit.
+pub(crate) fn is_of_base(base: &[Cohort], present: &[Cohort]) -> bool {
+    set_aside(base, present).0 == base
+}
+
 fn before_last_of(one: &Cohort) -> Cohort {
     Cohort {
         counted: one.counted.saturating_sub(1),
@@ -621,21 +674,23 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     if is_there(root) && !git::is_project_file(root, FILE) {
         return Err(refused("", "it is not a regular file"));
     }
-    let cohorts = match (renewal(root, &from, &cohorts, asked)?, here(root)) {
-        (Renewal::Known(judged, _), Ok(present)) => {
-            fitting(&judged, present.as_deref().unwrap_or_default()).unwrap_or(cohorts)
-        }
+    let present = here(root);
+    let is_read = present.is_ok();
+    let present = present.ok().flatten().unwrap_or_default();
+    let (kept, aside) = set_aside(&cohorts, &present);
+    let cohorts = match renewal(root, &from, &cohorts, asked)? {
+        Renewal::Known(judged, _) if is_read => fitting(&judged, &present).unwrap_or(cohorts),
+        Renewal::None => lowered(cohorts, Some(&present)),
         _ => cohorts,
     };
     let mut lines = Vec::new();
     let kind = asked.kind(root, &from, &tree, &mut lines)?.0;
     if kind == SMALL || kind == HOTFIX {
-        let present = here(root).ok().flatten().unwrap_or_default();
-        let is_right = present == cohorts || before_last(&cohorts, &present, false).is_some();
+        let is_right = kept == cohorts || before_last(&cohorts, &kept, false).is_some();
         let (what, next) = if is_right {
             ("stays as it is", "none".to_owned())
         } else {
-            write(root, &cohorts, false)?;
+            write(root, &with_aside(cohorts, &aside), false)?;
             (
                 "is written again from the base commit",
                 format!("commit {FILE}"),
@@ -650,7 +705,7 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             is_free: true,
         });
     }
-    let raised = counted_once_more(&cohorts);
+    let raised = with_aside(counted_once_more(&cohorts), &aside);
     let is_known = write(root, &raised, false)?;
     let mut lines = vec![format!(
         "hard-eng old: {FILE} counts this request, one more than the base commit {}",
@@ -809,7 +864,7 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked
         }
         if !lines.is_empty() {
             next = Some(format!(
-                "Next step: write into {FILE} at most the counts of the base commit and no entry for a rule with 0 findings there"
+                "Next step: write into {FILE} at most the counts of the base commit, and 0 for a rule with no finding there. A branch that is released can lower its file so in a request of its own first"
             ));
         }
     } else {
@@ -1014,6 +1069,13 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         ));
     }
     let renewal = renewal(root, &base, &cohorts, asked)?;
+    let (kept, aside) = match &present {
+        Some(present) => {
+            let (kept, aside) = set_aside(&cohorts, present);
+            (Some(kept), aside)
+        }
+        None => (None, Vec::new()),
+    };
     let is_renewed = matches!(renewal, Renewal::Known(..));
     let (named, kind) = if is_renewed && asked.kind.is_none_or(|kind| kind == VERSION_ONLY) {
         lines.push(format!(
@@ -1024,8 +1086,10 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     } else {
         asked.kind(root, &base, &tree, &mut lines)?
     };
-    let cohorts = match renewal {
-        Renewal::None => cohorts,
+    let of_file = cohorts.clone();
+    // What this version gives for each rule, which a request can only lower.
+    let (cohorts, given) = match renewal {
+        Renewal::None => (lowered(cohorts.clone(), present.as_deref()), cohorts),
         Renewal::NotKnown(why) => {
             lines.extend(why);
             return Ok(Said {
@@ -1038,6 +1102,8 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 lines.push(format!(
                     "{FILE} is not that of the base commit with what this version finds there"
                 ));
+                let present = present.as_deref().unwrap_or_default();
+                lines.extend(to_lower(&of_file, &wanted(&judged), present));
                 lines.push(format!("Next step: {step}"));
                 return Ok(Said {
                     lines,
@@ -1064,23 +1130,33 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                     is_free: false,
                 });
             }
-            held
+            (held, wanted(&judged))
         }
     };
-    let is_same = present.as_ref() == Some(&cohorts);
-    let raised = present
+    let is_lower = |one: &&Cohort| {
+        let of_version = given.iter().find(|given| given.rule == one.rule);
+        of_version.is_some_and(|given| one.first < given.first)
+    };
+    let brought_down: BTreeSet<String> = cohorts
+        .iter()
+        .filter(is_lower)
+        .chain(&aside)
+        .map(|one| one.rule.clone())
+        .collect();
+    let is_same = kept.as_ref() == Some(&cohorts);
+    let raised = kept
         .as_deref()
         .and_then(|present| before_last(&cohorts, present, is_renewed));
     // A rule that no request counted since the base commit has nothing to pay here.
     let counted: BTreeSet<String> = cohorts
         .iter()
-        .zip(present.iter().flatten())
+        .zip(kept.iter().flatten())
         .filter(|(old, new)| new.counted > old.counted)
         .map(|(old, _)| old.rule.clone())
         .collect();
     let is_counted = raised.is_some();
     let is_one_more = raised.as_ref() == Some(&cohorts);
-    let cohorts = raised.unwrap_or(cohorts);
+    let cohorts = with_aside(raised.unwrap_or(cohorts), &aside);
     let count = format!("hard-eng old count{}{flag}", asked.base_flag());
     let is_kept = is_same || is_counted;
     let over = of_present.as_ref().and_then(|now| {
@@ -1109,6 +1185,11 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(format!(
             "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: {count}"
         ));
+        lines.extend(to_lower(
+            &of_file,
+            &given,
+            present.as_deref().unwrap_or_default(),
+        ));
     }
     let Some(now) = of_present.as_ref().or(of_base.as_ref()) else {
         lines.push(if kind.owes() {
@@ -1119,16 +1200,31 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(format!("Next step: hard-eng whole{flag}"));
         return Ok(Said {
             lines,
-            is_free: !kind.owes() && is_kept,
+            is_free: !kind.owes() && is_kept && brought_down.is_empty(),
         });
     };
     let estimate = estimated(&cohorts, now);
     lines.extend(estimate.rows.iter().map(|(rule, row)| row_text(rule, row)));
     let (sum, must) = dues(&estimate);
-    let is_old = estimate.rows.iter().all(|(rule, row)| match row {
-        Ok(_) => true,
-        Err(fault) => asked.is_check && gate::is_left_to_check(rule, *fault),
+    // A first count that this request brings down holds what the files have, also after the counted requests. Nobody
+    // could raise it again, and a new version would give the findings above it new steps.
+    // The merged file holds the present counts, so a request that owes nothing is asked by them.
+    let present_counted = |rule: &str| {
+        let mut all = present.iter().flatten().filter(|_| !kind.owes());
+        all.find(|one| one.rule == rule).map(|one| one.counted)
+    };
+    let is_below = estimate.rows.iter().any(|(rule, row)| {
+        let is_above = |held: &debt::Numbers| {
+            let counted = present_counted(rule).unwrap_or(held.counted);
+            debt::allowed(held.first, counted).is_ok_and(|allowed| held.now > allowed)
+        };
+        brought_down.contains(rule) && row.as_ref().map_or(true, is_above)
     });
+    let is_old = !is_below
+        && estimate.rows.iter().all(|(rule, row)| match row {
+            Ok(_) => true,
+            Err(fault) => asked.is_check && gate::is_left_to_check(rule, *fault),
+        });
     let is_paid = is_old && estimate.rows.values().all(|row| must_go(row) == 0);
     let is_known = of_present.is_some();
     let unpaid: u64 = estimate
@@ -1145,6 +1241,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     // The first counts of a new version are those of the base commit, so what is above them is of
     // this request, and the next one could not pass with it.
     let is_open = is_renewed && !kind.owes() && !(is_known && is_old);
+    let is_too_low = is_below || !brought_down.is_empty() && !is_known;
     lines.push(if kind.owes() && is_known {
         format!("This request must clear {must}")
     } else if kind.owes() {
@@ -1180,10 +1277,15 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(others.head(now));
         lines.extend(cut(told));
     }
-    lines.push(if !kind.owes() && is_kept && !is_open && !is_unpaid {
+    let is_free = !kind.owes() && is_kept && !is_open && !is_too_low && !is_unpaid;
+    lines.push(if is_free {
         "Next step: none".into()
     } else if !is_known {
         format!("Next step: hard-eng whole{flag}")
+    } else if is_too_low {
+        format!(
+            "Next step: write no first count into {FILE} that allows less than the present files have, or clear the findings above it, then hard-eng whole{flag}"
+        )
     } else if is_unpaid && unpaid > 0 && !is_open {
         format!(
             "Next step: clear {} that the counted requests had to clear, then hard-eng whole{flag}",
@@ -1207,7 +1309,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         is_free: if kind.owes() {
             is_known && is_paid && if asked.is_check { is_counted } else { is_kept }
         } else {
-            is_kept && !is_open && !is_unpaid
+            is_free
         },
     })
 }

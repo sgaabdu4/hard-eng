@@ -418,6 +418,85 @@ fn a_release_with_a_moved_version_and_several_counted_requests_owes_what_they_ow
     Ok(())
 }
 
+/// Requests on the released branch brought first counts down, and another one moved the version.
+#[test]
+fn a_release_with_a_moved_version_takes_first_counts_that_were_lowered() -> Fine {
+    let base = entries(&[(README, 9, 0), (WAITS, 20, 0)]);
+    let world = World::new("pin-lowered", &[(PAGES, &waits(20)), (FILE, &base)])?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    for (rows, left, code) in [
+        (vec![(README, 0, 2), (WAITS, 20, 2)], 16, 0),
+        (vec![(README, 0, 2), (WAITS, 18, 2)], 15, 0),
+        (vec![(README, 0, 2), (WAITS, 18, 2)], 16, 1),
+        (vec![(README, 10, 2), (WAITS, 18, 2)], 15, 1),
+        (vec![(WAITS, 18, 2)], 15, 1),
+    ] {
+        world.put(PAGES, &waits(left))?;
+        world.put(FILE, &entries(&rows))?;
+        world.whole()?;
+        let said = world.old()?;
+        assert_eq!(said.code, Some(code), "{rows:?} {left}: {}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_moved_version_keeps_an_entry_at_zero_that_the_base_file_lacks() -> Fine {
+    const OTHER: &str = "a rule";
+    let base = entries(&[(VAR, 0, 0)]);
+    let files = [
+        (PAGES, waits(20)),
+        ("README.md", "# app\n\nA new Flutter project.\n".to_owned()),
+        (FILE, base),
+    ];
+    let files = files.each_ref().map(|(file, text)| (*file, text.as_str()));
+    let world = World::new("pin-aside", &files)?;
+    world.put(LOCK, &newer()?)?;
+    // This version finds the starter readme on the base commit, and the request has repaired it.
+    world.put("README.md", "# app\n\nSells bread.\n")?;
+    let brought = entries(&[(VAR, 0, 0), (OTHER, 0, 1), (README, 0, 1)]);
+    world.put(FILE, &brought)?;
+    world.whole()?;
+    world.pin(&["--write"])?.ends(0);
+    let held = entries(&[(OTHER, 0, 1), (VAR, 0, 0), (README, 0, 1), (WAITS, 20, 0)]);
+    assert_eq!(world.held()?, held);
+    world.whole()?;
+    world.pin(&[])?.ends(0);
+    world.old()?.ends(0);
+    // A finding of such a rule is new.
+    world.put("README.md", "# app\n\nA new Flutter project.\n")?;
+    world.whole()?;
+    world.old()?.ends(1);
+    Ok(())
+}
+
+/// The new version starts a rule again with fewer findings than the base file had at first.
+#[test]
+fn a_rule_that_starts_again_lower_was_not_lowered_by_the_request() -> Fine {
+    let base = entries(&[(WAITS, 20, 5)]);
+    let world = World::new("pin-again", &[(PAGES, &waits(15)), (FILE, &base)])?;
+    world.put(LOCK, &newer()?)?;
+    // The file is still that of the base, so `pin --write` is the step and no branch has to lower a count.
+    world.whole()?;
+    let said = world.old()?;
+    said.ends(1);
+    assert!(!said.text.contains("releases a branch"), "{}", said.text);
+    world.pin(&["--write"])?.ends(0);
+    assert_eq!(world.held()?, entries(&[(WAITS, 15, 0)]));
+    let not_old = "Next step: clear the findings that are not old, then hard-eng whole";
+    let too_low = "Next step: write no first count into hard-eng.old.json that allows less than the present files have, or clear the findings above it, then hard-eng whole";
+    for (first, left, next) in [(15, 16, not_old), (14, 15, too_low)] {
+        world.put(PAGES, &waits(left))?;
+        world.put(FILE, &entries(&[(WAITS, first, 0)]))?;
+        world.whole()?;
+        let said = world.old()?;
+        said.ends(1);
+        said.shows(&[next]);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_release_with_a_request_counted_before_the_moved_version_asks_each_rule_for_its_own() -> Fine {
     let vars = |count: usize| -> String {

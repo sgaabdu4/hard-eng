@@ -159,3 +159,32 @@ fn a_project_with_no_finding_and_no_list_owes_nothing() -> Fine {
     assert!(!clear.holds("worktree add"), "{}", clear.text);
     Ok(())
 }
+
+/// The list of known faults grows with the days, so `check` stops no request for that. A request that brings the count
+/// down by hand is another thing: nobody would ask for these faults again.
+#[test]
+fn a_first_count_of_known_package_faults_is_not_brought_below_what_the_files_have() -> Fine {
+    let repo = ready("first-package-faults")?;
+    let lock = fs::read_to_string(repo.root.join("bun.lock"))?;
+    let (_, after) = lock.split_once("[\"bun-types@").ok_or("no package")?;
+    let (at, _) = after.split_once('"').ok_or("no version")?;
+    faults::store_list(&repo.xdg, &format!("bun-types@{at} GHSA-old CWE-79\n"), 0)?;
+    whole(&repo)?;
+    let said = old(&repo, &["start"])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let base = commit(&repo)?;
+    let held = fs::read_to_string(repo.root.join(FILE))?;
+    let lower = held.replace("\"first\":1", "\"first\":0");
+    assert!(
+        held.contains("\"packages bun-types@") && held != lower,
+        "{held}"
+    );
+    for (first, code) in [(held, 0), (lower, 1)] {
+        fs::write(repo.root.join(FILE), &first)?;
+        let said = on_host(&repo, &base)?;
+        assert_eq!(said.code, Some(code), "{first}: {}", said.text);
+        let next = "Next step: write no first count into hard-eng.old.json that allows less";
+        assert_eq!(said.holds(next), code == 1, "{first}: {}", said.text);
+    }
+    Ok(())
+}

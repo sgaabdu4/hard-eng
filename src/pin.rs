@@ -824,9 +824,9 @@ fn told(
             lines.push("A made-up login passes in an address at a host that is reserved for examples, such as db.example.com".into());
         }
     }
-    let wanted = old::wanted(judged);
     let file = old::FILE;
     let present = ground.present.as_deref().unwrap_or_default();
+    let wanted = old::to_write(judged, present);
     let mut is_held = old::fitting(judged, present).is_some();
     if !is_known {
         lines.push(format!(
@@ -847,7 +847,7 @@ fn told(
             "{} --write",
             step(&asked.base, &git::root_flag(&asked.root))
         );
-        lines.push(if present == ground.base {
+        lines.push(if old::is_of_base(&ground.base, present) {
             format!("Next step: {step}, or repair the findings that are new with this version")
         } else {
             format!("{file} is not what this run gives. Next step: {step}")

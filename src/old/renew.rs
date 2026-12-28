@@ -1,6 +1,7 @@
 //! The first counts of a request that moves the program to another version.
 use super::first;
 use super::set::Set;
+use super::set_aside;
 use crate::debt::{self, Cohort};
 use crate::jobs;
 use std::collections::{BTreeMap, BTreeSet};
@@ -129,11 +130,34 @@ pub(crate) fn wanted(judged: &[Judged]) -> Vec<Cohort> {
     judged.iter().filter_map(Judged::wanted).collect()
 }
 
+fn of_base_file(judged: &[Judged]) -> Vec<Cohort> {
+    judged.iter().filter_map(|one| one.held.clone()).collect()
+}
+
+/// The entries to write: these, and those set aside whose rule has none of them. So a branch that is released keeps
+/// each entry that it has.
+pub(crate) fn with_aside(mut cohorts: Vec<Cohort>, aside: &[Cohort]) -> Vec<Cohort> {
+    let has_none = |now: &&Cohort| !cohorts.iter().any(|one| one.rule == now.rule);
+    let more: Vec<Cohort> = aside.iter().filter(has_none).cloned().collect();
+    cohorts.extend(more);
+    cohorts.sort_by(|one, two| one.rule.cmp(&two.rule));
+    cohorts
+}
+
+/// What `pin --write` writes over the present file.
+pub(crate) fn to_write(judged: &[Judged], present: &[Cohort]) -> Vec<Cohort> {
+    let (_, aside) = set_aside(&of_base_file(judged), present);
+    with_aside(wanted(judged), &aside)
+}
+
 /// The first counts that the present file stands for, when it holds what this version gives. A
 /// release brings counted requests from before and after the move, so each rule has its own number.
 pub(crate) fn fitting(judged: &[Judged], present: &[Cohort]) -> Option<Vec<Cohort>> {
+    let (present, aside) = set_aside(&of_base_file(judged), present);
     let mut found = Vec::new();
-    for one in judged {
+    // An entry that is set aside allows less than each one that this version could give its rule.
+    let is_asked = |one: &&Judged| !aside.iter().any(|now| now.rule == one.rule);
+    for one in judged.iter().filter(is_asked) {
         let of_now = present.iter().find(|now| now.rule == one.rule);
         let holds = |may: &Cohort| {
             let now = of_now.filter(|now| now.counted >= may.counted)?;
@@ -144,7 +168,9 @@ pub(crate) fn fitting(judged: &[Judged], present: &[Cohort]) -> Option<Vec<Cohor
                 .is_some_and(|held| now.first == held.first && now.counted >= held.counted);
             // A release can count a rule again after its first requests cleared some.
             let is_restarted = one.fate == Fate::Counted && now.first < may.first && !is_of_base;
-            (now.first == may.first || is_restarted).then(|| Cohort {
+            // A request before the release can have brought its first count down, which allows less.
+            let is_lowered = one.held.as_ref() == Some(may) && now.first < may.first;
+            (now.first == may.first || is_restarted || is_lowered).then(|| Cohort {
                 first: now.first,
                 ..may.clone()
             })
