@@ -204,6 +204,8 @@ mod planted_run;
 mod printed;
 #[path = "../private_names.rs"]
 mod private_names;
+#[path = "../protected_push.rs"]
+mod protected_push;
 #[path = "../proved.rs"]
 mod proved;
 #[path = "../push.rs"]

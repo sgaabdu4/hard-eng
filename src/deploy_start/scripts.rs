@@ -5,8 +5,8 @@ use super::way::Read;
 use std::collections::BTreeSet;
 use yaml_serde::Value as Yaml;
 
-const ENDINGS: [&str; 9] = [
-    ".mjs", ".cjs", ".js", ".mts", ".ts", ".py", ".sh", ".rb", ".dart",
+const ENDINGS: [&str; 10] = [
+    ".mjs", ".cjs", ".js", ".mts", ".ts", ".py", ".sh", ".rb", ".dart", ".ps1",
 ];
 const MOST: usize = 400;
 
@@ -49,8 +49,17 @@ fn is_script(word: &str) -> bool {
     ENDINGS.iter().any(|end| word.ends_with(end)) && !word.contains("$")
 }
 
+/// The endings of scripts that a shell reads.
+const SHELLS: [&str; 4] = ["bash", "ps1", "sh", "zsh"];
+
 /// The command of a job with the text of each script of the project that it reaches.
 pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
+    let texts = texts(command, read).into_iter();
+    texts.map(|(_, text)| text).collect::<Vec<_>>().join("\n")
+}
+
+/// The same in parts, each with whether a shell reads it.
+pub(super) fn texts(command: &str, read: &Read<'_>) -> Vec<(bool, String)> {
     let (folder, run) = command.split_once('\n').unwrap_or(("", command));
     let mut all = run.to_owned();
     let mut named: BTreeSet<(String, String)> = BTreeSet::new();
@@ -81,10 +90,12 @@ pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
         }
         named = later;
     }
+    let mut found = vec![(true, all.clone())];
     let mut seen = BTreeSet::new();
     let mut waiting: Vec<String> = Vec::new();
     for word in words(&all).filter(|word| is_script(word)) {
-        waiting.extend(["", folder].iter().filter_map(|at| joined(at, word)));
+        let word = word.replace('\\', "/");
+        waiting.extend(["", folder].iter().filter_map(|at| joined(at, &word)));
     }
     while let Some(path) = waiting.pop() {
         if seen.len() >= MOST || !seen.insert(path.clone()) {
@@ -104,10 +115,14 @@ pub(super) fn whole(command: &str, read: &Read<'_>) -> String {
                 waiting.extend(ends.chain(inside).filter(|path| read(path).is_some()));
             }
         }
-        all.push('\n');
-        all.push_str(&text);
+        let ending = path
+            .rsplit('/')
+            .next()
+            .and_then(|name| name.rsplit_once('.'));
+        let is_shell = ending.is_none_or(|(_, ending)| SHELLS.contains(&ending));
+        found.push((is_shell, text));
     }
-    all
+    found
 }
 
 /// If a script asks the host for the runs of a workflow.

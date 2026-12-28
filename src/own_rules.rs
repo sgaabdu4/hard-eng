@@ -35,12 +35,13 @@ pub(crate) const PARTS: &str = "parts";
 const NOTED_FILES: usize = 10;
 const NO_FILE: &str = "the project holds no file for it";
 /// The rules about deploys. The program reads them with code of its own and not with a pattern.
-const DEPLOYS: [&str; 5] = [
+const DEPLOYS: [&str; 6] = [
     deploy_start::BY_BRANCH,
     deploy_start::BY_REQUEST,
     deploy_start::MIXED,
     deploy_start::REPEATED,
     deploy_start::TOO_LONG,
+    deploy_start::PUSHES,
 ];
 
 /// Why no check reads this rule. `None`: the program holds no such rule.
@@ -979,6 +980,9 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let ways = way_change::weigh(run.root, run.base, run.changes)?;
     deploys.old += ways.old;
     deploys.new.extend(ways.new);
+    let pushes = way_change::pushes(run.root, run.base, run.changes)?;
+    deploys.old += pushes.old;
+    deploys.new.extend(pushes.new);
     judged.old += deploys.old;
     for found in &deploys.new {
         judged.block(&found.file, found.line, found.rule);
