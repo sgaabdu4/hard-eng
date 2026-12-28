@@ -8,7 +8,7 @@ use crate::install::gitlab::PIPELINE;
 use crate::install::pin::LOCK;
 use crate::jobs;
 use crate::plain::one_line;
-use crate::record::{Record, Unread, decimal, read_archive};
+use crate::record::{Packed, Record, Unread, decimal, read_archive};
 use crate::stage::{Class, Now, Prior, Verdict, plan};
 use crate::stage_host::{Ask, Gap, gather, job_spec};
 use crate::stage_source::{GitlabJobs, Source};
@@ -353,7 +353,7 @@ fn records_name(name: &str) -> Option<(&'static str, u32)> {
 }
 
 fn count(bytes: &[u8]) -> Result<(usize, usize), String> {
-    let archive = read_archive(bytes).map_err(|unread| match unread {
+    let archive = read_archive(bytes, Packed::ByGithub).map_err(|unread| match unread {
         Unread::NotZip => unread.word().to_owned(),
         _ => format!("not read, {}", unread.word()),
     })?;

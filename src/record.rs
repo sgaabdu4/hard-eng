@@ -214,7 +214,20 @@ pub(crate) const WHOLE: &str = "whole";
 /// The folder that the jobs of GitLab keep.
 const KEPT: &str = "hard-eng-records/";
 
-pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
+/// Whose archive it is. GitLab packs every file that a job keeps into one, and GitHub only what the step names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Packed {
+    ByGithub,
+    ByGitlab,
+}
+
+impl Packed {
+    fn is_ours(self, name: &str) -> bool {
+        self == Self::ByGithub || name.starts_with(KEPT)
+    }
+}
+
+pub fn read_archive(bytes: &[u8], packed: Packed) -> Result<Archive, Unread> {
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| Unread::NotZip)?;
     let count = plain_count(bytes).ok_or(Unread::NotPlain)?;
     if archive.has_duplicate_names() {
@@ -223,15 +236,22 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     if archive.len() != count {
         return Err(Unread::NotPlain);
     }
-    if archive.len() > MAX_ENTRIES {
-        return Err(Unread::Entries);
-    }
+    let mut ours = 0;
     let mut unpacked: u64 = 0;
     let mut names = BTreeSet::new();
     for index in 0..archive.len() {
         let entry = archive.by_index_data(index).map_err(|_| Unread::Unpacked)?;
-        if !names.insert(entry.name().map_err(|_| Unread::Unopenable)?.into_owned()) {
+        let name = entry.name().map_err(|_| Unread::Unopenable)?.into_owned();
+        let is_ours = packed.is_ours(&name);
+        if !names.insert(name) {
             return Err(Unread::Doubled);
+        }
+        if !is_ours {
+            continue;
+        }
+        ours += 1;
+        if ours > MAX_ENTRIES {
+            return Err(Unread::Entries);
         }
         if !matches!(entry.compression(), Stored | Deflated) {
             return Err(Unread::Unopenable);
@@ -249,6 +269,9 @@ pub fn read_archive(bytes: &[u8]) -> Result<Archive, Unread> {
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|_| Unread::Unopenable)?;
         let name = entry.name().map_err(|_| Unread::Unopenable)?.into_owned();
+        if !packed.is_ours(&name) {
+            continue;
+        }
         let file = entry.is_file();
         found.files += usize::from(file);
         // `check` keeps the run over the whole project beside its own records, for the old findings.
