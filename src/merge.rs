@@ -73,7 +73,8 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
 pub(crate) fn stood_in(settled: &Settled) -> String {
     let review = (!settled.is_read).then_some(settled.review.as_str());
     let eval = settled.is_eval_waived.then_some(settled.eval.trim());
-    let said: Vec<&str> = review.into_iter().chain(eval).collect();
+    let time = Some(settled.time.trim()).filter(|time| !time.is_empty());
+    let said: Vec<&str> = review.into_iter().chain(eval).chain(time).collect();
     if said.is_empty() {
         return String::new();
     }

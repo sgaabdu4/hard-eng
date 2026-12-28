@@ -98,6 +98,7 @@ pub enum Reason {
     Eval(Fault),
     ProjectRed { check: String, ended: String },
     ProjectOpen { check: String, status: String },
+    TooSlow(String),
 }
 
 impl Reason {
@@ -156,6 +157,7 @@ impl Reason {
             Reason::Eval(fault) => fault.word.text(),
             Reason::ProjectRed { .. } => "project-check-red",
             Reason::ProjectOpen { .. } => "project-check-open",
+            Reason::TooSlow(_) => "checks-too-slow",
         }
     }
 
@@ -218,6 +220,7 @@ impl Reason {
             Reason::Eval(fault) => fault.why.clone(),
             Reason::ProjectRed { check, ended } => format!("{check} ended with {ended} for the head commit, and a red check of the project stops a merge too. Next step: read its log, repair the cause and push, or run it again when the cause was outside the change"),
             Reason::ProjectOpen { check, status } => format!("{check} is {status} for the head commit, not completed. Next step: wait for its end, then run the command again"),
+            Reason::TooSlow(why) => format!("{why}. Next step: run only what the change can affect, and run jobs side by side. If only the machines were slow, run it again. Where the project needs more, a person sets `way_minutes` in hard-eng.json"),
         }
     }
 }

@@ -2,6 +2,9 @@
 use super::{Host, HostError, Next, PAGE, Run, Runs, listed};
 use serde::Deserialize;
 
+/// A project with many workflows for each commit fills a page with a few commits.
+const RECENT_PAGES: u64 = 4;
+
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Suite {
     pub id: u64,
@@ -40,6 +43,22 @@ impl Host {
         let path = format!("/repos/{repo}/actions/runs?head_sha={head_sha}&per_page={PAGE}");
         let (runs, next): (Runs, Next) = self.page(&path)?;
         listed(&path, Some(runs.total_count), runs.workflow_runs, next)
+    }
+
+    /// The newest green runs of all requests.
+    pub(crate) fn recent_runs(&self, repo: &str) -> Result<Vec<Run>, HostError> {
+        let mut all = Vec::new();
+        for page in 1..=RECENT_PAGES {
+            let path = format!(
+                "/repos/{repo}/actions/runs?event=pull_request&status=success&per_page={PAGE}&page={page}"
+            );
+            let (runs, next): (Runs, Next) = self.page(&path)?;
+            all.extend(runs.workflow_runs);
+            if next == Next::No {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     /// What each app of the host reported for a commit.

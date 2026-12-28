@@ -450,6 +450,9 @@ fn job_of(found: PipelineJob) -> Job {
         steps: None,
         run_id: None,
         head_branch: None,
+        created_at: None,
+        started_at: None,
+        completed_at: None,
     }
 }
 
@@ -657,6 +660,7 @@ impl Witness for Gitlab {
             run: Some(run),
             jobs,
             others: Vec::new(),
+            all: Vec::new(),
         }))
     }
 

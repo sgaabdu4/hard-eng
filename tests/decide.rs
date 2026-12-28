@@ -294,6 +294,10 @@ struct World {
     pulls: Vec<Value>,
     runs: Vec<Value>,
     runs_later: Option<Vec<Value>>,
+    /// The finished runs of all commits.
+    recent: Vec<Value>,
+    /// The jobs of one attempt of a run, for the runs that a test times.
+    timed: BTreeMap<(u64, u64), Vec<Value>>,
     runs_link: Option<&'static str>,
     attempt: u32,
     jobs: Vec<Value>,
@@ -355,6 +359,8 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         pulls: vec![pull(&case.head, &case.repo.base)],
         runs: vec![run_json(&case.head, 1, "completed")],
         runs_later: None,
+        recent: Vec::new(),
+        timed: BTreeMap::new(),
         runs_link: None,
         attempt: 1,
         jobs: Vec::new(),
@@ -423,6 +429,11 @@ fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port:
             .min(world.pulls.len() - 1);
         return Reply::json(&world.pulls[at]);
     }
+    if rest == "/actions/runs" && target.contains("status=success") {
+        return Reply::json(
+            &json!({"total_count": world.recent.len(), "workflow_runs": world.recent}),
+        );
+    }
     if rest == "/actions/runs" {
         let later = counts.1.fetch_add(1, Ordering::SeqCst) > 0;
         let runs = match (&world.runs_later, later) {
@@ -437,6 +448,11 @@ fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port:
                 .collect(),
             ..Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}))
         };
+    }
+    let timed = (world.timed.iter())
+        .find(|((run, attempt), _)| rest == format!("/actions/runs/{run}/attempts/{attempt}/jobs"));
+    if let Some((_, jobs)) = timed {
+        return Reply::json(&json!({"total_count": jobs.len(), "jobs": jobs}));
     }
     if rest == jobs_path {
         return Reply::json(&json!({"total_count": world.jobs.len(), "jobs": world.jobs}));
@@ -793,6 +809,299 @@ fn a_change_to_a_workflow_file_is_left_to_a_person_and_names_the_file() -> Resul
         refused(&answer, "workflow-changed", None);
         assert!(answer.err.contains("a person decides"), "{}", answer.err);
         assert!(answer.err.contains(file), "{}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn more_time_for_the_way_to_live_is_left_to_a_person() -> Result<(), Box<dyn Error>> {
+    for (name, before, after, is_refused) in [
+        ("decide-more-time", None, Some(400), true),
+        ("decide-other-time", Some(20), Some(400), true),
+        ("decide-no-time", Some(20), None, true),
+        ("decide-same-time", Some(20), Some(20), false),
+    ] {
+        let file = "hard-eng.json";
+        let mut repo = repo(name, false)?;
+        let plain = fs::read_to_string(repo.root.join(file))?;
+        let with = |minutes: Option<u64>, more: &str| {
+            let time = minutes.map_or_else(String::new, |it| format!("\"way_minutes\": {it}, "));
+            plain.replacen('{', &format!("{{{more}{time}"), 1)
+        };
+        fs::write(repo.root.join(file), with(before, ""))?;
+        git(
+            &repo.root,
+            &["commit", "-q", "-a", "--allow-empty", "-m", "time"],
+        )?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let changed = with(after, "\n");
+        let case = case_from(repo, "", |repo| {
+            repo.append("packages/shared/src/money.ts", ADDITION)?;
+            fs::write(repo.root.join(file), changed)?;
+            Ok(())
+        })?;
+        let base = case.repo.base.clone();
+        git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+        let fake = start(standard(&case)?)?;
+        let answer = ask(&case, &fake, &[])?;
+        let is_told = answer.err.contains("workflow-changed") && answer.err.contains(file);
+        assert_eq!(is_told, is_refused, "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+/// A job with the minutes of a day at which it was ready, began and ended.
+type Slot = (&'static str, u64, u64, u64);
+
+/// A name, the jobs of the head, those of other commits, and the words of a refusal.
+type Pace = (
+    &'static str,
+    &'static [Slot],
+    &'static [&'static [Slot]],
+    Option<&'static str>,
+);
+
+const SLOW: &str = ".github/workflows/slow.yml";
+const OWN: u64 = RUN + 1;
+
+fn at(minute: u64) -> String {
+    format!("2026-12-27T{:02}:{:02}:00Z", minute / 60, minute % 60)
+}
+
+fn slot((name, ready, start, end): Slot) -> Value {
+    let mut job = job_json(name, "", 1, "success");
+    job["created_at"] = json!(at(ready));
+    job["started_at"] = json!(at(start));
+    job["completed_at"] = json!(at(end));
+    job
+}
+
+/// A run of `head` with the time that the host tells for the whole of it.
+fn timed(head: &str, id: u64, jobs: &[Slot]) -> Value {
+    let mut run = run_json(head, 1, "completed");
+    let ends = jobs.iter().map(|(.., end)| *end);
+    let starts = jobs.iter().map(|(_, ready, ..)| *ready);
+    run["run_started_at"] = json!(at(starts.min().unwrap_or(0)));
+    run["updated_at"] = json!(at(ends.max().unwrap_or(0)));
+    run["id"] = json!(id);
+    run
+}
+
+impl World {
+    /// A run of the project's own workflow for the head, beside the one that `decide` reads the records of.
+    fn head_ran(&mut self, head: &str, id: u64, jobs: &[Slot]) {
+        let mut run = timed(head, id, jobs);
+        run["path"] = json!(SLOW);
+        self.runs.push(run);
+        self.takes(id, jobs);
+    }
+
+    /// Green runs of other commits, the newest first.
+    fn others_ran(&mut self, runs: &[&[Slot]]) {
+        for (at, jobs) in (1000..).zip(runs) {
+            self.recent.push(timed(&format!("{at:040}"), at, jobs));
+            self.takes(at, jobs);
+        }
+    }
+
+    fn takes(&mut self, run: u64, jobs: &[Slot]) {
+        let jobs = jobs.iter().map(|job| slot(*job)).collect();
+        self.timed.insert((run, 1), jobs);
+    }
+}
+
+fn paced(base: &Case, world: World) -> Result<Answer, Box<dyn Error>> {
+    ask(base, &start(world)?, &[])
+}
+
+const LONG: &[Slot] = &[("build", 0, 0, 5), ("browsers", 5, 5, 45)];
+const QUICK: &[Slot] = &[("build", 0, 0, 5), ("browsers", 5, 5, 10)];
+const NO_BROWSERS: &[Slot] = &[("build", 0, 0, 2)];
+
+#[test]
+fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time")?;
+    let rows: [Pace; 7] = [
+        ("within the goal", &[("all", 0, 0, 20)], &[QUICK; 5], None),
+        (
+            "a job got slower",
+            LONG,
+            &[QUICK; 5],
+            Some(
+                "worked for 45 minutes one after the other; the goal is 20, and 10 are usual here",
+            ),
+        ),
+        (
+            "a new long job",
+            LONG,
+            &[NO_BROWSERS; 5],
+            Some("The longest is browsers with 40"),
+        ),
+        ("slow already", LONG, &[LONG; 3], None),
+        (
+            "commits that needed none of the long jobs",
+            LONG,
+            &[
+                NO_BROWSERS,
+                LONG,
+                NO_BROWSERS,
+                LONG,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                LONG,
+            ],
+            None,
+        ),
+        (
+            "side by side",
+            &[("a", 0, 0, 15), ("b", 0, 2, 17), ("c", 0, 0, 15)],
+            &[NO_BROWSERS; 5],
+            None,
+        ),
+        (
+            "a job that needs another",
+            &[("a", 0, 0, 15), ("b", 15, 15, 30)],
+            &[NO_BROWSERS; 5],
+            Some("They were a, then b of"),
+        ),
+    ];
+    for (name, own, others, told) in rows {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, own);
+        world.others_ran(others);
+        let answer = paced(&base, world)?;
+        let is_refused = answer.err.contains("checks-too-slow");
+        assert_eq!(is_refused, told.is_some(), "{name}: {}", answer.err);
+        let told = told.unwrap_or_default();
+        assert!(answer.err.contains(told), "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_wait_for_a_machine_or_a_person_is_no_work() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-queue")?;
+    let queue: &[Slot] = &[("build", 0, 40, 45), ("browsers", 45, 80, 85)];
+    // Four machines are busy with the first parts, so the last ones wait, although nothing they need is missing.
+    let parts: &[Slot] = &[("a", 0, 0, 15), ("b", 0, 15, 30), ("c", 0, 30, 45)];
+    for own in [queue, parts] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, own);
+        world.others_ran(&[NO_BROWSERS; 5]);
+        let answer = paced(&base, world)?;
+        assert!(!answer.err.contains("checks-too-slow"), "{}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_long_time_in_a_project_with_few_commits_is_told_and_stops_nothing()
+-> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-few")?;
+    for others in [&[LONG, LONG][..], &[QUICK, QUICK], &[]] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, LONG);
+        world.others_ran(others);
+        let answer = paced(&base, world)?;
+        assert_eq!(answer.code, Some(0), "{}", answer.err);
+        let told = "The checks worked for 45 minutes: build, then browsers of";
+        assert!(answer.out.contains(told), "{}", answer.out);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_shorter_run_beside_it_hides_no_long_one() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-hidden")?;
+    for ended in ["skipped", "cancelled"] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, LONG);
+        world.head_ran(&base.head, OWN + 1, &[("browsers", 50, 50, 51)]);
+        world.runs[2]["conclusion"] = json!(ended);
+        world.others_ran(&[QUICK; 5]);
+        let answer = paced(&base, world)?;
+        assert!(
+            answer.err.contains("checks-too-slow"),
+            "{ended}: {}",
+            answer.err
+        );
+
+        // The other way round: green in time, then a long one that somebody stopped.
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, QUICK);
+        world.head_ran(&base.head, OWN + 1, LONG);
+        world.runs[2]["conclusion"] = json!(ended);
+        world.others_ran(&[QUICK; 5]);
+        let answer = paced(&base, world)?;
+        assert!(
+            !answer.err.contains("checks-too-slow"),
+            "{ended}: {}",
+            answer.err
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_job_that_is_run_again_counts_once_beside_those_of_the_first_attempt()
+-> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-again")?;
+    for (first, again, is_refused) in [
+        // The second attempt is short, and the first one held the long job.
+        (LONG, ("lint", 100, 100, 101), true),
+        // The same job twice, each time within the goal.
+        (
+            &[("build", 0, 0, 5), ("browsers", 5, 5, 20)][..],
+            ("browsers", 100, 100, 115),
+            false,
+        ),
+    ] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, first);
+        let run = &mut world.runs[1];
+        run["run_attempt"] = json!(2);
+        run["run_started_at"] = json!(at(100));
+        run["updated_at"] = json!(at(116));
+        // The host lists the jobs that it takes over once more, as made after their own start.
+        let taken = first.iter().filter(|(name, ..)| *name != again.0);
+        let taken = taken.map(|(name, _, start, end)| slot((name, 100, *start, *end)));
+        let jobs = taken.chain([slot(again)]).collect();
+        world.timed.insert((OWN, 2), jobs);
+        world.others_ran(&[NO_BROWSERS; 5]);
+        let answer = paced(&base, world)?;
+        let said = answer.err.contains("checks-too-slow");
+        assert_eq!(said, is_refused, "{}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_that_was_given_more_time_is_measured_against_it() -> Result<(), Box<dyn Error>> {
+    let file = "hard-eng.json";
+    let mut repo = repo("decide-real-time-given", false)?;
+    let plain = fs::read_to_string(repo.root.join(file))?;
+    let given = plain.replacen('{', "{\"way_minutes\": 40, ", 1);
+    fs::write(repo.root.join(file), given)?;
+    git(&repo.root, &["commit", "-q", "-a", "-m", "time"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let case = case_from(repo, "", |repo| {
+        repo.append("packages/shared/src/money.ts", ADDITION)
+    })?;
+    let base = case.repo.base.clone();
+    git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+    for (minutes, is_refused) in [(40, false), (41, true)] {
+        let mut world = standard(&case)?;
+        world.head_ran(&case.head, OWN, &[("all", 0, 0, minutes)]);
+        world.others_ran(&[NO_BROWSERS; 5]);
+        let answer = paced(&case, world)?;
+        let said = answer.err.contains("checks-too-slow");
+        assert_eq!(said, is_refused, "{}", answer.err);
+        assert_eq!(
+            said,
+            answer.err.contains("the goal is 40"),
+            "{}",
+            answer.err
+        );
     }
     Ok(())
 }

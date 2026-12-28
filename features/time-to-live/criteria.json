@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "outcome": "Nobody can make the way of a change to live slow without a person who agrees. A new check of six hours is refused with its hours and the name of the slowest job.",
+  "scope": "The rule `way-too-long` adds up the `timeout-minutes` of the jobs in GitHub's workflows that run one after the other before a request can merge, and in a push before the last deploy ends, also in called workflows and in runs of the same commit that a script asks for although a person starts them. A change is refused only when the project's slowest way gets longer. `way_minutes` in hard-eng.json sets another limit, and only a person merges a change of it. Not judged: the pipeline of GitLab, a push that shows no deploy, a called workflow of another repository, and the time that a run waits for a machine. `decide` also reads how long the jobs of a request really worked.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "long-gate",
+      "text": "A new job of six hours is refused with its hours, and a job of 20 minutes beside the others passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_new_gate_of_six_hours_is_refused_with_its_hours"
+      }
+    },
+    {
+      "id": "in-a-row",
+      "text": "Jobs that wait for each other count together, also the parts of a matrix that run one after another, and jobs side by side do not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "jobs_in_a_row_count_together_and_jobs_side_by_side_do_not"
+      }
+    },
+    {
+      "id": "by-hand",
+      "text": "Runs that a person starts count when a script of a check waits for them, one time for each round that the script names.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "rounds_that_a_person_starts_count_when_a_check_of_the_request_waits_for_them"
+      }
+    },
+    {
+      "id": "through-names",
+      "text": "Such a wait is found behind a script name in package.json and in a shell file too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_wait_that_comes_in_through_a_named_script_or_a_shell_file_is_found"
+      }
+    },
+    {
+      "id": "beside-the-work",
+      "text": "A run by the clock and rounds that nothing waits for are no part of the way.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "rounds_that_nothing_waits_for_and_a_run_by_the_clock_are_nobodys_wait"
+      }
+    },
+    {
+      "id": "own-limit",
+      "text": "A project can give itself more time or less with `way_minutes`.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_person_can_give_a_project_more_time_or_less"
+      }
+    },
+    {
+      "id": "moved",
+      "text": "A slow job that only moves to another file is no new wait, and one that gets slower on the way is.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_slow_job_that_only_moves_to_another_file_is_no_new_wait"
+      }
+    },
+    {
+      "id": "own-name",
+      "text": "A file that only has the name of the program's own workflow gets no more time.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_file_with_the_name_of_our_workflow_gets_no_more_time"
+      }
+    },
+    {
+      "id": "same-commit",
+      "text": "A script that reads the last run of any commit, or that starts the run itself, waits for nobody.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "only_runs_of_this_commit_that_somebody_else_starts_are_a_wait"
+      }
+    },
+    {
+      "id": "up-to-the-deploy",
+      "text": "Of a push only what stands before a deploy counts: no job behind it, no clean-up, no test that deploys nothing and no other branch.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_push_waits_only_up_to_its_deploy"
+      }
+    },
+    {
+      "id": "true-limit",
+      "text": "A limit that a called workflow gets as a number is read, and one that no file tells is named as such.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_limit_that_a_called_workflow_gets_is_read_and_one_that_no_file_tells_is_named"
+      }
+    },
+    {
+      "id": "true-row",
+      "text": "The refusal names the jobs that run one after the other, and the slowest of these.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "the_slowest_job_is_one_of_those_that_run_one_after_the_other"
+      }
+    },
+    {
+      "id": "each-start",
+      "text": "A wait is found behind a shell file, a file beside it, a script name and an action of the project, and a word that is no name starts nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_wait_is_found_behind_each_way_to_start_a_script"
+      }
+    },
+    {
+      "id": "person-decides",
+      "text": "A changed `way_minutes` is left to a person.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "more_time_for_the_way_to_live_is_left_to_a_person"
+      }
+    },
+    {
+      "id": "real-time",
+      "text": "A request whose jobs really worked over 20 minutes one after the other, and far longer than usual, is refused with both numbers. A project that is slow already is not, also when most commits needed none of its long jobs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "checks_that_ran_longer_than_the_goal_and_than_usual_are_refused"
+      }
+    },
+    {
+      "id": "no-waiting",
+      "text": "The time in which a job waits for a machine, a person or another run does not count.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_wait_for_a_machine_or_a_person_is_no_work"
+      }
+    },
+    {
+      "id": "too-few",
+      "text": "With too few other commits the time is told and stops nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_long_time_in_a_project_with_few_commits_is_told_and_stops_nothing"
+      }
+    },
+    {
+      "id": "not-hidden",
+      "text": "A skipped or stopped run beside it neither hides a long run nor counts as one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_shorter_run_beside_it_hides_no_long_one"
+      }
+    },
+    {
+      "id": "run-again",
+      "text": "A second attempt does not hide the time of the first, and a job that is run again counts once.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_job_that_is_run_again_counts_once_beside_those_of_the_first_attempt"
+      }
+    },
+    {
+      "id": "real-time-given",
+      "text": "A project that a person gave more time is measured against that time.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_project_that_was_given_more_time_is_measured_against_it"
+      }
+    }
+  ]
+}

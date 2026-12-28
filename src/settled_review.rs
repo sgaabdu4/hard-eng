@@ -34,6 +34,8 @@ pub struct Settled {
     /// Empty when the change touches no feature with an eval.
     pub eval: String,
     pub is_eval_waived: bool,
+    /// Empty when the checks were fast enough.
+    pub time: String,
 }
 
 pub(crate) fn settle(

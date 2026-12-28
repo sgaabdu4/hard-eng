@@ -252,6 +252,8 @@ pub struct Run {
     pub run_attempt: u32,
     pub status: String,
     pub conclusion: Option<String>,
+    pub run_started_at: Option<String>,
+    pub updated_at: Option<String>,
     pub head_repository: Option<RepoName>,
     pub head_commit: Option<HeadCommit>,
     pub pull_requests: Option<Vec<RunPull>>,
@@ -335,6 +337,9 @@ pub struct Job {
     pub steps: Option<Vec<Step>>,
     pub run_id: Option<u64>,
     pub head_branch: Option<String>,
+    pub created_at: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

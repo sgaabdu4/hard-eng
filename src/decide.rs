@@ -3,7 +3,9 @@ use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::look;
+use crate::project;
 use crate::project_checks;
+use crate::real_time::{self, Pace};
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
 use crate::signed;
@@ -49,6 +51,8 @@ pub struct Ran {
     pub jobs: Vec<host::Job>,
     /// The project's other workflows that are red or not completed.
     pub others: Vec<Reason>,
+    /// Every run that the host lists for it.
+    pub all: Vec<host::Run>,
 }
 
 /// Whether a check of the project still runs, and none is red.
@@ -88,6 +92,10 @@ pub trait Witness {
     fn outside(&self, _: &Config, _: &Pull) -> Result<Vec<Reason>, CheckError> {
         Ok(Vec::new())
     }
+    /// Whether the checks of the head ran too long.
+    fn slow(&self, _: &Config, _base: &str, _all: &[host::Run]) -> Result<Pace, CheckError> {
+        Ok(Pace::Fine)
+    }
     fn records(
         &self,
         config: &Config,
@@ -95,6 +103,12 @@ pub trait Witness {
         expected: &[String],
         jobs_found: &[host::Job],
     ) -> Result<BTreeMap<String, Found>, CheckError>;
+}
+
+fn way_minutes(config: &Config, rev: &str) -> Result<Option<u64>, git::GitError> {
+    let text = git::file_at(&config.root, rev, project::FILE)?;
+    let text = text.and_then(|text| String::from_utf8(text).ok());
+    Ok(text.and_then(|text| project::way_minutes(&text)))
 }
 
 impl Witness for Host {
@@ -108,7 +122,11 @@ impl Witness for Host {
 
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let mut changed = changed_by_request(config, base, head)?;
-        changed.retain(|path| JUDGES.iter().any(|judge| path.starts_with(judge)));
+        let at = |rev: &str| way_minutes(config, rev);
+        let is_time = changed.iter().any(|path| path == project::FILE) && at(base)? != at(head)?;
+        changed.retain(|path| {
+            JUDGES.iter().any(|judge| path.starts_with(judge)) || (is_time && path == project::FILE)
+        });
         if changed.is_empty() {
             Ok(Ok(()))
         } else {
@@ -117,7 +135,8 @@ impl Witness for Host {
     }
 
     fn run(&self, config: &Config, head: &str) -> Read<Ran> {
-        let (found, others) = latest_runs(config, self, head)?;
+        let all = self.all_runs(&config.repo, head)?;
+        let (found, others) = latest_runs(config, &all);
         let jobs = match found
             .as_ref()
             .filter(|run| run.is_named && run.status == "completed")
@@ -129,6 +148,7 @@ impl Witness for Host {
             run: found,
             jobs,
             others,
+            all,
         }))
     }
 
@@ -140,6 +160,13 @@ impl Witness for Host {
         let suites = self.suites(&config.repo, &last.head.sha)?;
         let states = self.states(&config.repo, &last.head.sha)?;
         Ok(project_checks::outside(suites, states))
+    }
+
+    fn slow(&self, config: &Config, base: &str, all: &[host::Run]) -> Result<Pace, CheckError> {
+        let allowed = way_minutes(config, base)?;
+        let recent = || self.recent_runs(&config.repo);
+        let jobs = |run: &host::Run, attempt| self.jobs(&config.repo, run.id, attempt);
+        Ok(real_time::judge(all, allowed, recent, &jobs)?)
     }
 
     fn records(
@@ -224,6 +251,7 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         run,
         jobs: jobs_found,
         others,
+        all,
     } = ran;
 
     let records = match &run {
@@ -245,6 +273,11 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
     if !expected.is_empty() {
         settled.unsettled.extend(others);
         settled.unsettled.extend(host.outside(config, &last)?);
+        match host.slow(config, &base, &all)? {
+            Pace::Fine => {}
+            Pace::Told(time) => settled.time = time,
+            Pace::Slow(reason) => settled.unsettled.push(reason),
+        }
     }
     let facts = Facts {
         repo: &config.repo,
@@ -297,31 +330,29 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
         .collect())
 }
 
-fn latest_runs(
-    config: &Config,
-    host: &Host,
-    head: &str,
-) -> Result<(Option<RunFact>, Vec<Reason>), CheckError> {
-    let runs = host.all_runs(&config.repo, head)?;
-    let others = project_checks::others(&config.repo, &runs);
+fn latest_runs(config: &Config, runs: &[host::Run]) -> (Option<RunFact>, Vec<Reason>) {
+    let others = project_checks::others(&config.repo, runs);
     let listed = |run: &host::Run| run.pull_requests.clone().unwrap_or_default();
     let is_named = |run: &host::Run| listed(run).iter().any(|one| one.number == config.pull);
     let newest = runs
-        .into_iter()
+        .iter()
         .filter(|run| run.path == jobs::WORKFLOW && run.event == "pull_request")
         .filter(|run| is_named(run) || listed(run).is_empty())
         .max_by_key(|run| run.id)
         .map(|run| RunFact {
-            is_named: is_named(&run),
+            is_named: is_named(run),
             id: run.id,
-            head_sha: run.head_sha,
+            head_sha: run.head_sha.clone(),
             attempt: run.run_attempt,
-            status: run.status,
-            conclusion: run.conclusion,
-            head_repo: run.head_repository.map(|repo| repo.full_name),
+            status: run.status.clone(),
+            conclusion: run.conclusion.clone(),
+            head_repo: run
+                .head_repository
+                .as_ref()
+                .map(|repo| repo.full_name.clone()),
             job_ids: None,
         });
-    Ok((newest, others))
+    (newest, others)
 }
 
 fn fetch_records(

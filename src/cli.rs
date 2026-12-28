@@ -752,7 +752,7 @@ fn run_decide(words: &[&str]) -> ExitCode {
         Ok(outcome) => match outcome.decision {
             Decision::Allow => {
                 println!(
-                    "hard-eng decide: allow {request} {} of {} at {} ({} jobs: {}). {} {}{}",
+                    "hard-eng decide: allow {request} {} of {} at {} ({} jobs: {}). {} {}{}{}",
                     config.pull,
                     config.repo,
                     outcome.head,
@@ -760,7 +760,8 @@ fn run_decide(words: &[&str]) -> ExitCode {
                     outcome.jobs.join(", "),
                     outcome.settled.review,
                     outcome.settled.proof,
-                    outcome.settled.eval
+                    outcome.settled.eval,
+                    outcome.settled.time
                 );
                 ExitCode::SUCCESS
             }
