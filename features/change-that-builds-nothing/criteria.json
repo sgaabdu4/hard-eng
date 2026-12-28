@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "A change that cannot reach what the project builds starts no build, no browser test and none of the JavaScript tests that do not read it.",
+  "scope": "Who reads a changed file decides, not its ending. A place or a kind that the program does not know counts as code. Open: a script that lists every file of the project counts as a reader of each one, so such a project gains less; a deploy workflow of the project itself still decides alone when it runs.",
+  "undo": "Revert the commits. No stored result has a new form.",
+  "criteria": [
+    {
+      "id": "nothing-built",
+      "text": "`hard-eng scripts` starts no build and no journey after a change of texts for people and agents, or of unit tests, that no build and no journey reads. It starts all as before when a file of the project names, lists, links to or packs the changed one, when a journey changed, and for any other file.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_scripts.rs",
+        "test": "a_change_that_nothing_built_reads_starts_no_build_and_no_journey"
+      }
+    },
+    {
+      "id": "links-and-generated",
+      "text": "A text that a link leads to counts as read, and `check:generated` runs after each change.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/own_scripts.rs",
+        "test": "a_text_that_a_link_leads_to_and_a_check_of_it_still_count"
+      }
+    },
+    {
+      "id": "readers-only",
+      "text": "A changed design note, style sheet, picture or Dart file starts only the JavaScript tests that can read it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/verify.rs",
+        "test": "a_file_that_a_tool_reads_only_by_name_starts_only_its_readers"
+      }
+    }
+  ]
+}

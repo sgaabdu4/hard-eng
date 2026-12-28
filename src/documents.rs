@@ -138,7 +138,10 @@ fn contains(text: &str, name: &str) -> bool {
 }
 
 /// Settings of a tool that makes a website of the Markdown files. It finds them by a rule of its own, which no text names.
-const SITES: [&str; 8] = [
+const SITES: [&str; 11] = [
+    "eleventy.config.",
+    ".eleventy.",
+    "gatsby-config.",
     "docusaurus.config.",
     "mkdocs.y",
     "_config.yml",
@@ -155,6 +158,10 @@ fn is_of_a_site(file: &str) -> bool {
         || file
             .split('/')
             .any(|part| [".vitepress", ".vuepress"].contains(&part))
+}
+
+pub(crate) fn has_site(listed: &BTreeSet<String>) -> bool {
+    listed.iter().any(|file| is_of_a_site(file))
 }
 
 /// The changed paths, where the files that can read a document stand for it when it lies in no package.
@@ -176,7 +183,7 @@ pub(crate) fn as_read(
     };
     let is_document = |path: &&String| is_text_for_people(path) && is_free(path);
     let (documents, mut kept): (Vec<&String>, Vec<&String>) = changed.iter().partition(is_document);
-    if packages.iter().all(|dirs| dirs.is_empty()) || listed.iter().any(|file| is_of_a_site(file)) {
+    if packages.iter().all(|dirs| dirs.is_empty()) || has_site(listed) {
         return changed.to_vec();
     }
     if !documents.is_empty() {
