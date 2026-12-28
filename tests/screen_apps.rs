@@ -2002,6 +2002,29 @@ fn the_pictures_show_a_changed_part_inside_a_scroll_area_and_name_it_by_its_word
 }
 
 #[test]
+fn the_brief_names_each_host_that_no_page_reached() -> Tested {
+    let project = Project::plain("sa-lkb")?;
+    let calls = "<p id=t>Orders come</p><script>fetch('https://api.example.com/orders').catch(() => { t.textContent = 'No connection' })</script>";
+    let put = |rest: &str, word: &str| {
+        let part = format!("<h1>Orders</h1><p>{word}</p>{rest}");
+        project.commit(&[
+            ("hard-eng.json", &one_app(".", "server.ts")),
+            ("a.html", &page("", &part)),
+        ])
+    };
+    let base = put("", "All of the week")?;
+    put("", "All of the month")?;
+    let told =
+        "No page reached api.example.com, because the browser lets no call leave this machine.";
+    let brief = project.look(&base, &[])?;
+    brief.says(0, &["1 screen of HEAD"], &[]);
+    assert!(!brief.out.contains("No page reached"), "{}", brief.out);
+    put(calls, "All of the month")?;
+    project.look(&base, &[])?.says(0, &[told], &[]);
+    Ok(())
+}
+
+#[test]
 fn a_screen_whose_pictures_are_the_same_as_at_the_base_gets_no_look() -> Tested {
     let project = Project::plain("sa-lke")?;
     let put = |scale: &str, word: &str| {

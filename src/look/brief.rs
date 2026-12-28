@@ -2,6 +2,7 @@
 use super::shelf::{Shelf, State};
 use super::{Change, Look, MOST_LOOKS, Point, Seen, Stand, Stands, Taken, WITHOUT_LOOK};
 use crate::git::shown;
+use crate::plain::first_of;
 use crate::screen_moved::{Shapes, moved};
 use crate::tools::sha256_hex;
 use serde::Deserialize;
@@ -11,6 +12,7 @@ use std::fmt::Write as _;
 const RULES: &str = include_str!("../look_rules.md");
 const FORM: &str = r#"{"look":"<the mark of this brief>","screens":[{"screen":1,"shows":"<4 words or more, copied from the picture>","answers":[{"point":3,"is_gone":true,"seen":"<what the picture shows now>"}],"points":[{"rule":"crowded","place":"<the part of the screen, with its words>","claim":"<what is wrong for the person who uses it>","remedy":"<the smallest change that repairs it>"}]}]}"#;
 const SHOWN_WORDS: usize = 4;
+const HOSTS: usize = 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -342,6 +344,18 @@ Rules:
             out,
             "The person approved this design: {}. What it shows is decided, also against a rule above, and is no fault. A screen that shows it in another way is a point of the rule `one look`.",
             files.join(" ")
+        );
+    }
+    let blocked: BTreeSet<&str> = owed
+        .iter()
+        .flat_map(|one| &one.seen.picture.blocked)
+        .map(String::as_str)
+        .collect();
+    if !blocked.is_empty() {
+        let _ = writeln!(
+            out,
+            "No page reached {}, because the browser lets no call leave this machine. That a part is empty, or shows an error or no connection for that reason, is no fault.",
+            first_of(&Vec::from_iter(blocked), HOSTS)
         );
     }
     for (at, one) in owed.iter().enumerate() {

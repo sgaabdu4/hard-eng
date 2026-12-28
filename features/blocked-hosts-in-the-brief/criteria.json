@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "The reader of the pictures knows which hosts no page reached.",
+  "scope": "The brief of hard-eng look.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "named", "text": "A blocked host stands in the brief, and a change that calls none has no such line.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "the_brief_names_each_host_that_no_page_reached" } }
+  ]
+}
