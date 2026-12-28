@@ -9,6 +9,7 @@ use crate::install::pin::LOCK;
 use crate::pin;
 use crate::plain::one_line;
 use crate::work::has_modules_folder;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const NAME: &str = "hard-eng";
@@ -48,6 +49,7 @@ fn held(tree: &Tree<'_>, file: &str) -> Result<Held, String> {
             repo,
             prefix: pin::TAG.to_owned(),
         }]),
+        needs: BTreeSet::new(),
     })
 }
 

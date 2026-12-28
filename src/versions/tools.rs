@@ -7,7 +7,7 @@ use crate::registry;
 use crate::stack::find::split;
 use crate::tools::parse_lock;
 use crate::work::has_modules_folder;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FILE: &str = "tools.lock.json";
@@ -90,6 +90,7 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
                 line: None,
                 version: tool.version,
                 from: From::Tool(sources),
+                needs: BTreeSet::new(),
             });
         }
     }

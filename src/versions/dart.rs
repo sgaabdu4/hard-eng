@@ -12,6 +12,7 @@ use crate::version_only::{above, is_member, joined, yaml};
 use crate::work::has_modules_folder;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use ureq::tls::TlsConfig;
@@ -90,6 +91,7 @@ fn locked(tree: &Tree<'_>, lock: &str, found: &mut Found) -> Result<(), String> 
                 registry,
                 folder: (!is_free).then(|| split(lock).0.to_owned()),
             }),
+            needs: BTreeSet::new(),
         });
     }
     Ok(())

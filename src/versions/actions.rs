@@ -57,6 +57,7 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
                         line: Some(one.line),
                         version: tag.to_owned(),
                         from: From::Host { commit },
+                        needs: BTreeSet::new(),
                     });
                 }
                 None => {

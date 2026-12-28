@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "An override is offered no release that its users cannot take, and one that changes nothing or lowers a version is named.",
+  "scope": "The overrides of package.json in versions and versions move, also those for some versions only.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "users", "text": "A release outside the range of a user waits with its reason, and the step below it moves.",
+      "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "an_override_moves_no_further_than_its_users_can_take" } },
+    { "id": "some", "text": "An override for some versions moves beside the direct package.",
+      "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "an_override_for_some_versions_moves_beside_the_direct_package" } }
+  ]
+}

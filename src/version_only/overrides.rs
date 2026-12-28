@@ -1,5 +1,6 @@
 //! The range that Bun takes for a need: that of its override, of its catalog or its own.
 
+use super::number::are_apart;
 use crate::plain::Object;
 use serde_json::Value;
 
@@ -11,6 +12,8 @@ pub(super) struct Rule<'a> {
     parent: &'a str,
     pub name: &'a str,
     pub value: &'a str,
+    /// The versions that the key names, or empty for all.
+    versions: &'a str,
     is_sure: bool,
 }
 
@@ -50,7 +53,7 @@ fn resolved<'a>(file: &'a Object, name: &str, range: &'a str) -> &'a str {
 }
 
 /// The package of a key, and if the key names all its versions.
-fn package(key: &str) -> Option<(&str, bool)> {
+pub(crate) fn package(key: &str) -> Option<(&str, bool)> {
     let at = key.char_indices().skip(1).find(|(_, sign)| *sign == '@');
     let name = key.get(..at.map_or(key.len(), |(at, _)| at))?;
     let has_scope = name.starts_with('@');
@@ -84,6 +87,7 @@ pub(super) fn rules(file: &Object) -> Result<Vec<Rule<'_>>, String> {
                 parent,
                 name,
                 value: resolved(file, name, own),
+                versions: key.get(name.len() + 1..).unwrap_or_default(),
                 is_sure,
             }));
         }
@@ -106,7 +110,10 @@ pub(super) fn wants<'a>(
 ) -> Wants<'a> {
     let has_alias = range.starts_with("npm:");
     let holds = rules.iter().filter(|rule| {
-        !has_alias && rule.name == name && (rule.parent.is_empty() || owner.contains(&rule.parent))
+        !has_alias
+            && rule.name == name
+            && (rule.parent.is_empty() || owner.contains(&rule.parent))
+            && (rule.versions.is_empty() || !are_apart(rule.versions, resolved(file, name, range)))
     });
     let is_sure =
         |rule: &&Rule<'_>| rule.is_sure && (rule.parent.is_empty() || owner == [rule.parent; 2]);

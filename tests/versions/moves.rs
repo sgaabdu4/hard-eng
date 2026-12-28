@@ -348,3 +348,60 @@ sed -i "s/^\( *\)\"a\": \"[^\"]*\"/\1$new/" bun.lock
     assert!(shop.changed()?.is_empty());
     Ok(())
 }
+
+#[test]
+fn an_override_moves_no_further_than_its_users_can_take() -> Fine {
+    let forced = r#"{ "name": "root", "dependencies": { "user": "1.0.0", "newer": "1.0.0" }, "overrides": { "major": "1.0.0", "nobody": "1.0.0" } }"#;
+    let shop = shop("move-override", &[("package.json", forced)])?;
+    shop.refreshed()?;
+    let told = text(&shop.run(&[])?.stdout);
+    let waits = "held package major in package.json: 1.0.0 -> 3.0.0 waits, because newer asks for ^1.1.0 and gets this version by an override";
+    for line in [
+        waits,
+        "override major in package.json: it gives newer the version 1.0.0, and that package asks for ^1.1.0",
+        "override nobody in package.json: bun.lock holds no package that it gives a version, so it changes nothing. Next step: remove it",
+    ] {
+        assert!(told.lines().any(|own| own == line), "{line}: {told}");
+    }
+    assert!(
+        told.contains("package major in package.json: 1.0.0 -> 1.3.0"),
+        "{told}"
+    );
+    assert!(!told.contains("gives user"), "{told}");
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let moved = forced.replace(r#""major": "1.0.0""#, r#""major": "1.3.0""#);
+    assert_eq!(shop.read("package.json")?, moved);
+    is_only_versions(&shop)?;
+    shop.ground.commit("moved")?;
+    let out = shop.run(&["move", "major"])?;
+    let all = text(&out.stdout);
+    let waits = "held package major: 1.3.0 -> 3.0.0 waits, because newer asks for ^1.1.0 and gets this version by an override";
+    assert!(all.lines().any(|own| own == waits), "{all}");
+    Ok(())
+}
+
+#[test]
+fn an_override_for_some_versions_moves_beside_the_direct_package() -> Fine {
+    let text_of = |own: &str, some: &str| {
+        format!(
+            r#"{{ "name": "root", "dependencies": {{ "user": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@1": "{some}" }} }}"#
+        )
+    };
+    let shop = shop("move-some", &[("package.json", &text_of("2.0.0", "1.0.0"))])?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(
+        shop.read("package.json")?,
+        text_of("3.0.0", "1.3.0"),
+        "{} {}",
+        said(&out),
+        shop.ground.git(&["show", "HEAD:bun.lock"])?
+    );
+    let lock = shop.read("bun.lock")?;
+    for id in ["major@3.0.0", "major@1.3.0"] {
+        assert!(lock.contains(&format!("[\"{id}\", \"\",")), "{id}: {lock}");
+    }
+    is_only_versions(&shop)
+}

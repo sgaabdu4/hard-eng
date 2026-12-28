@@ -6,6 +6,7 @@ use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, now, program};
 use crate::git;
 use crate::plain::first_of;
+use crate::version_only::bun_lock::Need;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -138,9 +139,13 @@ fn verdict(
         dates.extend(program::age(held, known));
         let Judged {
             verdict,
+            kept,
             hold,
             fault,
         } = holds.judge(held, known, (ages, copy.read));
+        if let Some(kept) = kept {
+            add(Word::Held, stops(held, kept));
+        }
         if let Some(hold) = hold {
             add(Word::Held, waits(held, hold));
         }
@@ -154,7 +159,7 @@ fn verdict(
                 detail.push_str(base.map_or("", |base| advice(held, base)));
             }
             is_open |= word == Word::NotKnown && known.faults.contains_key(&held.version);
-            if word != Word::Newest || hold.is_none() {
+            if word != Word::Newest || hold.is_none() && kept.is_none() {
                 add(word, detail);
             }
         }
@@ -215,15 +220,28 @@ fn waits(held: &Held, hold: &Hold) -> String {
     )
 }
 
+fn stops(held: &Held, (release, need): (&str, &Need)) -> String {
+    format!(
+        ": {} -> {release} waits, because {} asks for {} and gets this version by an override",
+        held.version, need.owner, need.range
+    )
+}
+
 /// The line for a name that a person wants to move and that is not due.
 pub(super) fn stays(
     held: &Held,
-    (verdict, hold): (Verdict, Option<&Hold>),
+    Judged {
+        verdict,
+        kept,
+        hold,
+        ..
+    }: Judged<'_>,
     known: &Known,
 ) -> String {
-    let (word, detail) = match hold {
-        Some(hold) => (Word::Held, waits(held, hold)),
-        None => told(held, verdict, known),
+    let (word, detail) = match (hold, kept) {
+        (Some(hold), _) => (Word::Held, waits(held, hold)),
+        (None, Some(kept)) => (Word::Held, stops(held, kept)),
+        (None, None) => told(held, verdict, known),
     };
     format!("{} {}{detail}", word.text(), held.key())
 }

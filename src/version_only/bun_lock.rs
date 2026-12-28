@@ -277,6 +277,42 @@ pub(crate) fn entered(file: &Object, name: &str) -> Result<Vec<Entered>, String>
     Ok(of_name.map(Entry::entered).collect())
 }
 
+/// Who takes one version of a package.
+#[derive(Default)]
+pub(crate) struct Takers {
+    /// If a workspace of the project is one of them.
+    pub is_own: bool,
+    pub needs: BTreeSet<Need>,
+}
+
+/// The range that a package itself asks for, whatever an override makes of it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Need {
+    pub owner: String,
+    pub range: String,
+}
+
+pub(crate) fn takers(file: &Object, name: &str, version: &str) -> Result<Takers, String> {
+    let lock = Lock::read(file)?;
+    let mut found = Takers::default();
+    for ((place, _, need), link) in reached(&lock)?.0 {
+        let is_it = link.id.is_some_and(|(_, source)| source == version);
+        if need != name || !is_it || link.range.starts_with("npm:") {
+            continue;
+        }
+        match lock.entries.get(place.as_str()) {
+            Some(owner) => {
+                found.needs.insert(Need {
+                    owner: owner.name.to_owned(),
+                    range: link.range.to_owned(),
+                });
+            }
+            None => found.is_own = true,
+        }
+    }
+    Ok(found)
+}
+
 /// The links of one workspace. The lock can hold packages of its own under its name.
 fn of_space<'a>(
     lock: &'a Lock<'a>,

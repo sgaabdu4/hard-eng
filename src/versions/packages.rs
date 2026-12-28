@@ -6,12 +6,14 @@ use crate::packages::{tool, unix_seconds};
 use crate::plain::{self, Object};
 use crate::registry;
 use crate::stack::find::split;
-use crate::version_only::bun_lock::{Entered, direct, disagrees, entered};
+use crate::version_only::bun_lock::{Entered, Need, direct, disagrees, entered, takers};
+use crate::version_only::number::{SIGNS, fits, split as split_range};
+use crate::version_only::overrides::package;
 use crate::version_only::{above, joined};
 use crate::work::{has_modules_folder, os};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const MANIFEST: &str = "package.json";
@@ -79,7 +81,7 @@ fn project(
             *file
         };
         match one.held {
-            Some(entry) => add(entry, &one.name, file, top, found),
+            Some(entry) => add(entry, (&one.name, BTreeSet::new()), (file, top), found),
             None => {
                 let name = &one.name;
                 found.leave(format!("{file}: {lock} holds no version of {name}"));
@@ -90,21 +92,69 @@ fn project(
         return Ok(());
     }
     let overrides = held.get("overrides").and_then(Value::as_object);
-    for (name, value) in overrides.into_iter().flatten() {
-        if !value.is_string() {
+    for (key, value) in overrides.into_iter().flatten() {
+        if value
+            .as_object()
+            .is_none_or(|own| own.keys().any(|key| key != "."))
+            && !value.is_string()
+        {
             found.leave(format!(
-                "{root}: the override {name} holds other overrides, and they are not read"
+                "{root}: the override {key} holds other overrides, and they are not read"
+            ));
+        }
+        // The lock holds an override for some versions as an object with this one key.
+        let Some(value) = value.as_str().or_else(|| value.get(".")?.as_str()) else {
+            continue;
+        };
+        let Some((name, is_whole)) = package(key) else {
+            found.leave(format!(
+                "{root}: the override {key} has a form that is not read"
             ));
             continue;
+        };
+        let mut entries = entered(&held, name)?;
+        if !is_whole {
+            let is_given = |entry: &Entered| {
+                let version = order(&entry.source);
+                version.is_some_and(|version| fits(value, &version) == Some(true))
+            };
+            entries.retain(is_given);
         }
-        for entry in entered(&held, name)? {
-            add(entry, name, &root, top, found);
+        if entries.is_empty() {
+            found.note(format!(
+                "override {key} in {root}: {lock} holds no package that it gives a version, so it changes nothing. Next step: remove it"
+            ));
+        }
+        for entry in entries {
+            let takers = takers(&held, name, &entry.source)?;
+            for need in takers.needs.iter().filter(|need| asks_higher(need, &entry)) {
+                found.note(format!(
+                    "override {key} in {root}: it gives {} the version {}, and that package asks for {}",
+                    need.owner, entry.source, need.range
+                ));
+            }
+            let needs = if takers.is_own {
+                BTreeSet::new()
+            } else {
+                takers.needs
+            };
+            add(entry, (name, needs), (&root, top), found);
         }
     }
     Ok(())
 }
 
-fn add(entry: Entered, name: &str, file: &str, folder: &str, found: &mut Found) {
+fn asks_higher(need: &Need, entry: &Entered) -> bool {
+    let lowest = order(split_range(&need.range, &SIGNS).1);
+    lowest.is_some_and(|lowest| order(&entry.source).is_some_and(|given| given < lowest))
+}
+
+fn add(
+    entry: Entered,
+    (name, needs): (&str, BTreeSet<Need>),
+    (file, folder): (&str, &str),
+    found: &mut Found,
+) {
     let Entered {
         name: real,
         source,
@@ -121,6 +171,7 @@ fn add(entry: Entered, name: &str, file: &str, folder: &str, found: &mut Found) 
                 folder: folder.to_owned(),
                 elsewhere: registry::elsewhere(&address),
             },
+            needs,
         });
         return;
     }
