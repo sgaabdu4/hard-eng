@@ -228,7 +228,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 let is_quiet = reply.is_none() && !has_helper && blocks.read().is_none();
                 let is_done = || is_handed_over(&root, &session);
                 if let Some(lines) = look_back_store::turn_end(&record, &root, is_quiet, &is_done) {
-                    return Some(Reply::Block(came_back(&lines)));
+                    return Some(Reply::Block(came_back(&lines, crate::raised::is_on(&root))));
                 }
             }
             reply
@@ -1014,6 +1014,8 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
     })
 }
 
+/// Asked only where the project reports to Hard Eng.
+const REPORT: &str = " Can another repository make this mistake too, or did this work show how each repository gets faster or safer? Add `--general <what each one gains, with no private word> --serves <fast, strict, early or another of the 15 questions>`: it becomes a public issue of Hard Eng.";
 /// Without it the last message tells of the repair only, and the answer with its questions is lost.
 const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
@@ -1032,9 +1034,10 @@ fn is_handed_over(root: &Path, session: &str) -> bool {
     made().unwrap_or(false) && is_there().unwrap_or(false)
 }
 
-fn came_back(lines: &[String]) -> String {
+fn came_back(lines: &[String], is_reporting: bool) -> String {
+    let report = if is_reporting { REPORT } else { "" };
     format!(
-        "Hard Eng: the work is handed over, and this came back in the threads of this project:\n{}\nNext step, for each: make it impossible with code, in a change of its own: a clearer error, a type, a name, a script, a rule or a test that fails on the old mistake. Widen a check that exists before you add one, and write no line for agents. Then run `hard-eng learn --lesson <id> --by <test file or rule>`. Nothing to change? `hard-eng learn --lesson <id> --reason <why>`.\n{WHOLE_ANSWER}",
+        "Hard Eng: the work is handed over, and this came back in the threads of this project:\n{}\nNext step, for each: make it impossible with code, in a change of its own: a clearer error, a type, a name, a script, a rule or a test that fails on the old mistake. Widen a check that exists before you add one, and write no line for agents. Then run `hard-eng learn --lesson <id> --by <test file or rule>`. Nothing to change? `hard-eng learn --lesson <id> --reason <why>`.{report}\n{WHOLE_ANSWER}",
         lines.join("\n")
     )
 }
