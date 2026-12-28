@@ -88,6 +88,11 @@ pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
 }
 
+/// The same for a tree that holds these files.
+pub(crate) fn is_of_deno_among(files: &BTreeSet<&str>, path: &str) -> bool {
+    owner(|file| files.contains(file), path).is_some()
+}
+
 /// The names that an import map gives to a package or a file. `text` is that map, or settings of Deno that hold one.
 fn mapped(text: &str) -> BTreeSet<String> {
     let held = plain::object(text).unwrap_or_default();
