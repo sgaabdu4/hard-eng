@@ -1027,11 +1027,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
         |file, line| fresh.has(file, line),
     ));
-    judged.add(crate::old_appwrite::judge(
-        run.root,
-        run.changes,
-        |file, line| fresh.has(file, line),
-    ));
+    judged.add(crate::old_appwrite::judge(run.root, run.base, run.changes)?);
     let mut small = crate::small_faults::judge(
         &texts,
         |file, line| fresh.has(file, line),

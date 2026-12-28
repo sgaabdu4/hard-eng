@@ -4,18 +4,23 @@
 use crate::git::{self, Change};
 use crate::recordings::{Finding, Found};
 use crate::schema_step;
-use crate::work::{base_name, has_modules_folder, is_yaml};
+use crate::work::{CheckError, base_name, has_modules_folder, is_yaml};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 pub(crate) const RULE: &str = "appwrite-cli-deletes";
 const PACKAGE: &str = "appwrite-cli";
-const FILES: [&str; 5] = [
+const FILES: [&str; 7] = [
+    ".mise.toml",
     "Dockerfile",
     "Makefile",
+    "bun.lock",
     "mise.toml",
-    ".mise.toml",
+    "package-lock.json",
     "package.json",
 ];
+/// A line with one of these takes the tool away.
+const GONE: [&str; 4] = [" remove ", " rm ", " un ", " uninstall "];
 
 fn is_read(path: &str) -> bool {
     let name = base_name(path);
@@ -27,23 +32,72 @@ pub(crate) fn reads(changes: &[Change]) -> bool {
     left.any(|change| is_read(&change.path))
 }
 
-/// The lowest version that the text after the name of the package allows, when it deletes.
+/// The version that the text after the name of the package brings, when it deletes.
 fn deletes(after: &str) -> Option<&str> {
-    let start = after.trim_start_matches(|sign: char| " \t\"'@:=^~>".contains(sign));
-    // `appwrite-cli-linux` and `appwrite-cli and 12 more` name no version.
-    let has_sign = after.starts_with(['@', '"', '\'', ':', '=', ' ']) && start.len() < after.len();
+    let quote = ['"', '\''];
+    // `name@1`, `"name": "1"`, `"name" = "1"`, or the address `name-1.tgz` in a lock.
+    let version = if let Some(rest) = after.strip_prefix('@') {
+        rest
+    } else if let Some(rest) = after.strip_prefix('-') {
+        rest.split_once(".tgz")?.0
+    } else {
+        let rest = after.strip_prefix(quote).unwrap_or(after).trim_start();
+        rest.strip_prefix([':', '='])?
+            .trim_start()
+            .strip_prefix(quote)?
+    };
+    let start = version.trim_start_matches(['^', '~', '=', 'v']);
+    let is_newest = version.starts_with('^');
     let end = start.find(|sign: char| !sign.is_ascii_digit() && sign != '.');
-    let version = start.get(..end.unwrap_or(start.len()))?;
-    let mut parts = version.split('.').map(|part| part.parse::<u32>().ok());
-    let major = parts.next()??;
-    // `28` alone gives the newest 28.
-    let is_old = match (major, parts.next()) {
+    let number = start.get(..end.unwrap_or(start.len()))?;
+    let mut parts = number.split('.').map(|part| part.parse::<u32>().ok());
+    let is_old = match (parts.next()??, parts.next()) {
         (11..28, _) => true,
-        (28, Some(Some(minor))) => minor < 12,
+        // `28` and `^28.2.0` give the newest 28.
+        (28, Some(Some(minor))) => minor < 12 && !is_newest,
         _ => false,
     };
-    let is_version = after.starts_with('@') || version.contains('.');
-    (has_sign && is_version && is_old).then_some(version)
+    is_old.then_some(number)
+}
+
+/// Each such version of a file with the number of its line.
+fn versions<'t>(path: &str, text: &'t str) -> Vec<(u32, &'t str)> {
+    let mut all = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let line = if path.ends_with(".json") {
+            line
+        } else {
+            line.split(" #").next().unwrap_or(line)
+        };
+        let start = line.trim_start();
+        if start.starts_with('#')
+            || start.starts_with("//")
+            || GONE.iter().any(|word| line.contains(word))
+        {
+            continue;
+        }
+        let number = u32::try_from(at + 1).unwrap_or(u32::MAX);
+        let version = line.split(PACKAGE).skip(1).find_map(deletes);
+        all.extend(version.map(|version| (number, version)));
+    }
+    all
+}
+
+/// The versions that the base holds, in whatever file.
+fn before(root: &Path, base: &str) -> Result<BTreeSet<String>, CheckError> {
+    let failed = |error: git::GitError| CheckError(error.0);
+    let mut all = BTreeSet::new();
+    let paths = git::files_at(root, base, ".").map_err(failed)?;
+    for path in paths.iter().filter(|path| is_read(path)) {
+        let bytes = git::file_at(root, base, path).map_err(failed)?;
+        let text = String::from_utf8(bytes.unwrap_or_default()).unwrap_or_default();
+        all.extend(
+            versions(path, &text)
+                .into_iter()
+                .map(|(_, version)| version.to_owned()),
+        );
+    }
+    Ok(all)
 }
 
 fn states_tables(root: &Path) -> bool {
@@ -63,11 +117,7 @@ fn states_tables(root: &Path) -> bool {
     })
 }
 
-pub(crate) fn judge(
-    root: &Path,
-    changes: &[Change],
-    is_fresh: impl Fn(&str, u32) -> bool,
-) -> Found {
+pub(crate) fn judge(root: &Path, base: &str, changes: &[Change]) -> Result<Found, CheckError> {
     let mut found = Found::default();
     let left = changes.iter().filter(|change| !change.deleted);
     for path in left
@@ -75,22 +125,10 @@ pub(crate) fn judge(
         .filter(|path| is_read(path))
     {
         let text = git::project_text(root, path).unwrap_or_default();
-        for (at, line) in text.lines().enumerate() {
-            let is_comment = line.trim_start().starts_with(['#', '/']);
-            let version = line
-                .split_once(PACKAGE)
-                .and_then(|(_, after)| deletes(after));
-            let Some(version) = version.filter(|_| !is_comment) else {
-                continue;
-            };
-            let number = u32::try_from(at + 1).unwrap_or(u32::MAX);
-            if !is_fresh(path, number) {
-                found.old += 1;
-                continue;
-            }
+        for (line, version) in versions(path, &text) {
             found.findings.push(Finding {
                 file: path.to_owned(),
-                line: number,
+                line,
                 rule: RULE,
                 message: format!(
                     "{PACKAGE} {version} deletes each database and table that the config file does not name when it pushes with --force. Take 28.12.0 or later"
@@ -98,8 +136,15 @@ pub(crate) fn judge(
             });
         }
     }
-    if !found.findings.is_empty() && !states_tables(root) {
-        found.findings.clear();
+    if found.findings.is_empty() || !states_tables(root) {
+        return Ok(Found::default());
     }
-    found
+    let held = before(root, base)?;
+    let all = found.findings.len();
+    found.findings.retain(|one| {
+        let version = one.message.split(' ').nth(1).unwrap_or_default();
+        !held.contains(version)
+    });
+    found.old = all - found.findings.len();
+    Ok(found)
 }

@@ -181,7 +181,7 @@ fn run(asked: &Asked<'_>) -> Result<(String, bool), String> {
     if !left.is_empty() {
         said += &format!("Not compared: {}\n", left.join(", "));
     }
-    Ok((said, is_same))
+    Ok((said.replace(key.trim(), "[hidden]"), is_same))
 }
 
 /// Ends with 0 when live is as stated, with 1 when it differs and with 2 when that is not known.
