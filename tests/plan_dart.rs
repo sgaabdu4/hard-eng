@@ -48,7 +48,14 @@ for name in $(sed -n -e "s/^import '\(.*\)';/\1/p" -e "s/^part '\(.*\)';/\1/p" l
 done
 say '{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","testCount":1,"line":null,"url":null},"type":"group","time":1}'
 say '{"group":{"id":3,"suiteID":0,"parentID":2,"name":"sum","testCount":1,"line":5,"url":null},"type":"group","time":1}'
-say '{"test":{"id":4,"name":"sum keeps the total","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+variant=
+if [ -e "$HOME/variants" ]; then
+  first=' (variant: TargetPlatform.android)'; [ ! -e "$HOME/bare" ] || first=
+  say '{"test":{"id":5,"name":"sum keeps the total'"$first"'","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+  say '{"testID":5,"result":"success","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":1}'
+  variant=' (variant: TargetPlatform.iOS)'
+fi
+say '{"test":{"id":4,"name":"sum keeps the total'"$variant"'","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
 if grep -q "a - b" lib/sum.dart; then
   if [ -e "$HOME/widget" ]; then
     say '{"testID":4,"messageType":"print","message":"══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══\nThe following '"$(cat "$HOME/widget")"' was thrown running a test:\nx","type":"print","time":2}'
@@ -251,6 +258,23 @@ fn a_widget_test_fails_by_its_check_only_when_flutter_says_so() -> Tested {
     Ok(())
 }
 
+/// #2044: Flutter runs a test once for each variant and adds that one to its title.
+#[test]
+fn a_test_with_variants_is_proved_by_the_one_that_fails_on_the_old_code() -> Tested {
+    let project = Project::new("flutter-variants", "", FLUTTER)?;
+    write(&project.top, &[("home/variants", "")])?;
+    says(&project.proved(FIXED)?, 0, &["fails on the old code"]);
+    let project = Project::new("flutter-variant-fails", "", FLUTTER)?;
+    write(&project.top, &[("home/variants", "")])?;
+    let still = "int sum(int a, int b) => a - b + 0;\n";
+    says(&project.proved(still)?, 1, &["the test fails"]);
+    Ok(())
+}
+
+    // Flutter adds nothing for a variant that describes itself with no text.
+    let bare = Project::new("flutter-variant-bare", "", FLUTTER)?;
+    write(&bare.top, &[("home/variants", ""), ("home/bare", "")])?;
+    says(&bare.proved(still)?, 1, &["the test fails"]);
 #[test]
 fn a_dart_test_gets_a_copy_of_an_ignored_source_file_on_both_sides() -> Tested {
     let project = Project::new("dart-ignored", "", DART)?;

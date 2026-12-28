@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A Flutter test with variants can prove a row of a plan.",
+  "scope": "How a run finds the named test in the report. With several variants the worst result counts.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "variants", "text": "The test counts by its title without the variant, and one failing variant makes it fail.",
+      "proof": { "kind": "test", "file": "tests/plan_dart.rs", "test": "a_test_with_variants_is_proved_by_the_one_that_fails_on_the_old_code" } }
+  ]
+}
