@@ -1269,6 +1269,32 @@ fn data_of_bytes(bytes: &[u8]) -> String {
         .collect()
 }
 
+const OWN_QUESTIONS: &str = ".agents/review.md";
+const OWN_QUESTIONS_BYTES: usize = 2500;
+
+/// The questions of the project to each reader, from the base, so that no change words those of its own review.
+fn own_questions(top: &Path, base: &str) -> Result<String, Refusal> {
+    let Some(text) = git::file_at(top, base, OWN_QUESTIONS)? else {
+        return Ok(String::new());
+    };
+    let text = data_of_lines(&text);
+    Ok(if text.len() > OWN_QUESTIONS_BYTES {
+        format!(
+            "The project has questions for each reader. They are over {OWN_QUESTIONS_BYTES} bytes, so read them with `git show {base}:{OWN_QUESTIONS}`.\n\n"
+        )
+    } else {
+        format!(
+            "The questions of the project to each reader:\n{}\n\n",
+            text.trim_end()
+        )
+    })
+}
+
+fn data_of_lines(bytes: &[u8]) -> String {
+    let lines = bytes.split(|byte| *byte == b'\n').map(data_of_bytes);
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 fn brief(
     change: &Change,
     objects: &ObjectGit,
@@ -1338,6 +1364,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     out.push_str(&model_calls::questions(root, top, seen, head)?);
     out.push_str(&made_images::question(top, seen, head)?);
     out.push_str(&crate::design::questions(root, seen, head).map_err(|why| GitError(why.0))?);
+    out.push_str(&own_questions(top, start)?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {
