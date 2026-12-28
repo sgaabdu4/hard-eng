@@ -1,3 +1,4 @@
+use super::actions::{copy_all, write};
 use super::before::leave_old;
 use super::{
     Files, Run, Told, Tools, actions, agrees, report, started_files, switch_offs, text_of,
@@ -9,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const LINTER: &str = "actionlint";
@@ -19,7 +20,7 @@ pub(super) const TOOLS: [&str; 3] = [LINTER, AUDITOR, SHELL];
 pub(super) const FOLDER: &str = ".github/workflows";
 const LABEL: &str = "runner-label";
 pub(super) const SYNTAX: &str = "syntax-check";
-/// It asks for the `$/` path, which actionlint refuses.
+/// It asks for the `$/` path, which a project can write and need not.
 const LEFT_OUT: &str = "self-repository";
 /// A right to write for all jobs counts also when the workflow has one job, though the program calls that an opinion.
 const RIGHTS: &str = "excessive-permissions";
@@ -219,12 +220,50 @@ pub(super) fn started(
     Ok(read.and_then(|(found, raw)| agrees(LINTER, &output, found.len()).map(|()| (found, raw))))
 }
 
+/// The text with `./` for `$/`, the place in the own repository that actionlint does not know, or none when it holds no such place.
+fn with_known_places(text: &str) -> Option<String> {
+    let mut is_changed = false;
+    let lines = text.split_inclusive('\n').map(|line| {
+        let rest = line.trim_start_matches([' ', '-', '{']);
+        let named = rest
+            .strip_prefix("uses:")
+            .map(|rest| rest.trim_start_matches([' ', '"', '\'']));
+        if named.is_none_or(|named| !named.starts_with("$/")) {
+            return line.to_owned();
+        }
+        is_changed = true;
+        line.replacen("$/", "./", 1)
+    });
+    let text = lines.collect();
+    is_changed.then_some(text)
+}
+
+/// The project, or a copy of its workflows and actions when one of `workflows` has a place that actionlint does not know.
+fn folder_to_read(run: &Run<'_>, workflows: &[String]) -> Result<PathBuf, CheckError> {
+    let text = |file: &str| text_of(run.root, file).unwrap_or_default();
+    let mut known = workflows.iter().map(|file| with_known_places(&text(file)));
+    if !known.any(|text| text.is_some()) {
+        return Ok(run.root.to_owned());
+    }
+    let place = run.dir.join("workflows.known");
+    copy_all(run, &place)?;
+    for file in run.files(is_workflow) {
+        let text = text(&file);
+        write(
+            &place.join(&file),
+            &with_known_places(&text).unwrap_or(text),
+        )?;
+    }
+    Ok(place)
+}
+
 fn lint(run: &Run<'_>, workflows: &[String], tools: &Tools<'_, '_>) -> Result<Linted, CheckError> {
+    let folder = folder_to_read(run, workflows)?;
     let start = |labels: &[String]| -> Result<_, CheckError> {
         let settings = run.dir.join("workflows.settings.yaml");
         let text = json!({ "self-hosted-runner": { "labels": labels } }).to_string();
         fs::write(&settings, text).map_err(io)?;
-        let mut command = linter(run.root, tools)?;
+        let mut command = linter(&folder, tools)?;
         command.arg("-config-file").arg(settings);
         command.args(path_args(workflows));
         started(command, tools)

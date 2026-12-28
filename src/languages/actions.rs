@@ -43,7 +43,7 @@ const STEPS_AT: usize = 3;
 
 type Linted = Result<(Vec<Location>, Value), String>;
 
-fn write(place: &Path, text: &str) -> Result<(), CheckError> {
+pub(super) fn write(place: &Path, text: &str) -> Result<(), CheckError> {
     if let Some(above) = place.parent() {
         fs::create_dir_all(above).map_err(io)?;
     }
@@ -152,6 +152,12 @@ fn with_plain_shell(step: &Value) -> Value {
     {
         *shell = json!("bash");
     }
+    // Actionlint does not know this form for the own repository.
+    if let Some(uses) = step.get_mut("uses")
+        && let Some(place) = uses.as_str().and_then(|uses| uses.strip_prefix("$/"))
+    {
+        *uses = json!(format!("./{place}"));
+    }
     step
 }
 
@@ -227,6 +233,16 @@ fn of_workflows(text: &str) -> Vec<(u32, &'static str)> {
         .collect()
 }
 
+/// All actions of the project in a folder of their own.
+pub(super) fn copy_all(run: &Run<'_>, place: &Path) -> Result<(), CheckError> {
+    fs::create_dir_all(place.join(".git")).map_err(io)?;
+    for path in run.files(is_action) {
+        let text = text_of(run.root, &path).unwrap_or_default();
+        copy(run.root, place, &path, &text)?;
+    }
+    Ok(())
+}
+
 /// The findings of the changed actions.
 pub(super) fn lint(
     run: &Run<'_>,
@@ -234,11 +250,7 @@ pub(super) fn lint(
     tools: &Tools<'_, '_>,
 ) -> Result<Linted, CheckError> {
     let place = run.dir.join("workflows.actions");
-    fs::create_dir_all(place.join(".git")).map_err(io)?;
-    for path in run.files(is_action) {
-        let text = text_of(run.root, &path).unwrap_or_default();
-        copy(run.root, &place, &path, &text)?;
-    }
+    copy_all(run, &place)?;
     let mut own = Vec::new();
     let mut silent = Vec::new();
     for (number, path) in changed.iter().enumerate() {

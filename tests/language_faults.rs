@@ -408,6 +408,34 @@ fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
 }
 
 #[test]
+fn the_short_form_for_an_own_action_is_judged_as_the_long_one() -> Tested {
+    let action = "name: one\ndescription: One.\ninputs:\n  word: { description: A word., required: true }\nruns:\n  using: composite\n  steps: [{ run: 'true', shell: bash }]\n";
+    let repo = project("faults-own-form", &[("tools/one/action.yml", action)])?;
+    let file = ".github/workflows/tests.yml";
+    let step = |more: &str| workflow(&format!("uses: $/tools/one{more}"), "ubuntu-latest");
+    passes(&repo, file, &step("\n        with: { word: a }"))?;
+    stops(&repo, file, &step(""), "missing input \"word\"")?;
+    stops(
+        &repo,
+        file,
+        &workflow("run: echo $/tools/${{ gone.one }}", "ubuntu-latest"),
+        "tests.yml:14 expression",
+    )?;
+    let label = workflow(
+        "uses: $/tools/one\n        with: { word: a }",
+        "ubuntu-lates",
+    );
+    stops(&repo, file, &label, "tests.yml:10 runner-label")?;
+    fs::remove_file(repo.root.join("tools/one/action.yml"))?;
+    stops(
+        &repo,
+        file,
+        &step("\n        with: { word: a }"),
+        "tools/one",
+    )
+}
+
+#[test]
 fn a_pattern_in_the_settings_makes_no_runner_label_known() -> Tested {
     let repo = project("faults-label", &[])?;
     let file = ".github/workflows/tests.yml";
