@@ -814,7 +814,7 @@ fn ruled(world: &World) -> Result<PathBuf, Box<dyn Error>> {
     Ok(root)
 }
 
-const TWO_TESTS: &str = "#[test]\nfn works() {}\n\n#[test]\nfn holds() {}\n";
+const TWO_TESTS: &str = "#[test]\nfn works() { run(); }\n\n#[test]\nfn holds() { run(); }\n";
 const RULED: &str = "| # | Rule | Held by |\n| --- | --- | --- |\n| 1 | One | `one::works` |\n| 2 | Two | `one::holds`, reader |\n";
 
 fn git_in(root: &Path, words: &[&str]) -> Tested {
@@ -874,7 +874,10 @@ fn the_lint_part_refuses_a_rule_that_names_no_test_and_has_no_question() -> Test
 fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> Tested {
     let world = World::new("gate-gone", &["one::works"])?;
     let root = ruled(&world)?;
-    fs::write(root.join("tests/one.rs"), "#[test]\nfn works() {}\n")?;
+    fs::write(
+        root.join("tests/one.rs"),
+        "#[test]\nfn works() { run(); }\n",
+    )?;
     fs::write(root.join("rules/a.yml"), "")?;
     fs::write(
         root.join("RULES.md"),
@@ -885,7 +888,8 @@ fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> 
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1));
     assert!(
-        ran.err.contains("holds\nno-loop (Dart)\nrule 2\ngate: "),
+        ran.err
+            .contains("holds\nno-loop (Dart)\nrule 2: Two\nrule 2: holds\nrule 2: reader\ngate: "),
         "{}",
         ran.err
     );
@@ -897,10 +901,67 @@ fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> 
         "{}",
         ran.err
     );
-    commit_all(&root, "Gone: no-loop (Dart):")?;
-    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
+    for less in ["Gone: no-loop (Dart):", "Gone: no-loop (Dart): ."] {
+        commit_all(&root, less)?;
+        assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
+    }
     commit_all(&root, "Gone: no-loop (Dart): the linter has it")?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    Ok(())
+}
+
+#[test]
+fn the_lint_part_refuses_an_emptied_or_hidden_test_and_a_rule_in_other_words() -> Tested {
+    let world = World::new("gate-emptied", &["one::works"])?;
+    let root = ruled(&world)?;
+    let holds = "#[test]\nfn holds() { run(); }\n";
+    let landed = [TWO_TESTS, RULED];
+    for (tests, rules, why) in [
+        (
+            landed[0].replace(holds, "#[test]\nfn holds() {}\n"),
+            RULED.to_owned(),
+            "no test has that name",
+        ),
+        (
+            landed[0].replace(holds, "#[test]\nfn holds() -> Tested {\n    Ok(())\n}\n"),
+            RULED.replace("`one::holds`, ", ""),
+            "holds\n",
+        ),
+        (
+            landed[0].replace(holds, &format!("#[cfg(any())]\n{holds}")),
+            RULED.to_owned(),
+            "tests/one.rs:4:#[cfg(any())]",
+        ),
+        (
+            landed[0].replace(holds, &format!("/*\n{holds}*/\n")),
+            RULED.to_owned(),
+            "tests/one.rs:4:/*",
+        ),
+        (
+            landed[0].to_owned(),
+            RULED.replace("| Two |", "| Anything |"),
+            "rule 2: Two\n",
+        ),
+        (
+            landed[0].to_owned(),
+            RULED.replace("`one::holds`, ", ""),
+            "rule 2: holds\n",
+        ),
+    ] {
+        fs::write(root.join("tests/one.rs"), tests)?;
+        fs::write(root.join("RULES.md"), rules)?;
+        commit_all(&root, "Less")?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(ran.code, Some(1), "{why}: {}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+    }
+    fs::remove_file(root.join(".agents/review.md"))?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert!(
+        ran.err.contains(".agents/review.md is not here"),
+        "{}",
+        ran.err
+    );
     Ok(())
 }
 
@@ -909,8 +970,14 @@ fn a_test_that_moves_is_not_gone_and_a_host_without_the_landed_state_judges_noth
     let world = World::new("gate-moved", &["one::works"])?;
     let root = ruled(&world)?;
     fs::create_dir_all(root.join("src"))?;
-    fs::write(root.join("tests/one.rs"), "#[test]\nfn works() {}\n")?;
-    fs::write(root.join("src/two.rs"), "    #[test]\n    fn holds() {}\n")?;
+    fs::write(
+        root.join("tests/one.rs"),
+        "#[test]\nfn works() { run(); }\n",
+    )?;
+    fs::write(
+        root.join("src/two.rs"),
+        "    #[test]\n    fn holds() { run(); }\n",
+    )?;
     fs::write(
         root.join("RULES.md"),
         RULED.replace("one::holds", "two::holds"),
@@ -930,7 +997,7 @@ fn a_test_that_moves_is_not_gone_and_a_host_without_the_landed_state_judges_noth
 fn the_lint_part_counts_each_place_of_a_name_whatever_the_settings_of_the_person_are() -> Tested {
     let world = World::new("gate-places", &["one::works"])?;
     let root = ruled(&world)?;
-    let long = "#[test]\n#[cfg(any(\n    unix,\n    windows,\n    target_os = \"none\"\n))]\nfn works() {}\n\n#[test]\nfn holds() {}\n";
+    let long = "#[test]\n#[cfg(any(\n    unix,\n    windows,\n    target_os = \"none\"\n))]\nfn works() { run(); }\n\n#[test]\nfn holds() { run(); }\n";
     fs::write(root.join("tests/one.rs"), long)?;
     fs::create_dir_all(root.join("src"))?;
     fs::write(root.join("src/two.rs"), TWO_TESTS)?;

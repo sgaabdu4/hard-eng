@@ -53,6 +53,7 @@ lint() {
         exit 1
     fi
     listed_files
+    hidden_tests
     held_rules
     texts_apart
     told_losses
@@ -63,23 +64,47 @@ listed_by_git() {
     git -c color.ui=false -c color.grep=false -c grep.column=false -c grep.patternType=default -c submodule.recurse=false grep "$@"
 }
 
-# The tests of the files on the disk, or of a commit, each as "<file>::<test>".
+# A block comment and a condition that never holds take tests away without a sign.
+hidden_tests() {
+    [ -d tests ] || return 0
+    found=$(listed_by_git -nE --untracked -e '^ *(#!?\[cfg\( *any\( *\) *\)|/\*)' -- 'tests/*.rs' 'src/*.rs' | grep -v '\*/' || :)
+    if [ -n "$found" ]; then
+        printf '%s\ngate: tests can go here with no sign. Write a comment with // and leave out a condition that never holds.\n' "$found" >&2
+        exit 1
+    fi
+}
+
+# The tests of the files on the disk, or of a commit, each as "<file>::<test>". One with an empty body is none.
 tests_of() {
     listed_by_git -n -A9 -e '^ *#\[test\]' "${1:---untracked}" -- tests src | awk '
+        function tell() { if (name != "") print name; name = "" }
+        name != "" {
+            line = $0
+            sub(/^.*\.rs-[0-9]+-/, "", line)
+            if (line ~ /^ *(Ok\(\(\)\))?$/) next
+            if (line ~ /^ *}$/) name = ""
+            tell()
+        }
         /^--$/ { open = 0 }
         /\.rs:[0-9]+: *#\[test\]/ { open = 1; next }
         open && match($0, /fn [a-z0-9_]+/) {
-            name = substr($0, RSTART + 3, RLENGTH - 3)
+            open = 0
+            if ($0 ~ /{ *(Ok\(\(\)\))? *}$/) next
+            test = substr($0, RSTART + 3, RLENGTH - 3)
             sub(/(\/mod)?\.rs-.*/, "")
             sub(/.*\//, "")
-            print $0 "::" name
-            open = 0
-        }'
+            name = $0 "::" test
+        }
+        END { tell() }'
 }
 
 # Each rule of RULES.md names tests that exist, or has its question for the reader, or both.
 held_rules() {
     [ -e RULES.md ] || return 0
+    if [ ! -e .agents/review.md ]; then
+        echo "gate: .agents/review.md is not here. It holds the questions of RULES.md for the reader." >&2
+        exit 1
+    fi
     found=$(tests_of "" | awk -F ' *[|] *' '
         FILENAME == "-" { tests[$0]; next }
         FILENAME == ARGV[2] {
@@ -131,7 +156,15 @@ names_of_commit() {
     tests_of "$1" | sed 's/.*:://'
     listed_by_git -h -E '^(id|language): ' "$1" -- rules | awk '$1 == "id:" { id = $2; next } { print id " (" $2 ")" }'
     listed_by_git -hoE '^pub const [A-Z_]+: &str = "[a-z-]+"' "$1" -- src/jobs.rs | sed 's/.*"\(.*\)"/\1/'
-    listed_by_git -hoE '^[|] [0-9]+ [|]' "$1" -- RULES.md | sed 's/[^0-9]*\([0-9]*\).*/rule \1/'
+    # A rule in other words and one that a test no longer holds are gone too.
+    listed_by_git -hE '^[|] [0-9]+ [|]' "$1" -- RULES.md | awk -F ' *[|] *' '{
+        print "rule " $2 ": " $3
+        count = split($4, names, /, */)
+        for (i = 1; i <= count; i++) {
+            gsub(/`|.*::/, "", names[i])
+            print "rule " $2 ": " names[i]
+        }
+    }'
 }
 
 # What the commits since origin/main take away stands in one of their messages, with its reason.
@@ -153,7 +186,7 @@ told_losses() {
     LC_ALL=C comm -23 "$lists/before" "$lists/after" >"$lists/gone"
     found=$(git log --format=%B "$base..HEAD" | awk '
         FILENAME == "-" {
-            if (match($0, /^Gone: .*[^ :]: +[^ ]/)) {
+            if (match($0, /^Gone: .*[^ :]: +[^ ]+ +[^ ]/)) {
                 gsub(/`/, "")
                 split($0, part, /: +/)
                 count = split(part[2], names, /, */)
@@ -161,10 +194,11 @@ told_losses() {
             }
             next
         }
-        !($0 in told)' - "$lists/gone")
+        { name = $0; if (name ~ /^rule [0-9]+: /) sub(/: .*/, "", name) }
+        !(name in told)' - "$lists/gone")
     rm -rf -- "$lists"
     if [ -n "$found" ]; then
-        printf '%s\ngate: this is gone since origin/main. Bring it back, or give the reason in a commit message: Gone: <name>, <name>: <reason>\n' "$found" >&2
+        printf '%s\ngate: this is gone since origin/main. Bring it back, or give the reason in a commit message, on one line and in two words or more: Gone: <name>, rule <number>: <reason>\n' "$found" >&2
         exit 1
     fi
 }
