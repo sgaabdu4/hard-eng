@@ -1,10 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.27
+## New in 0.1.28
 
-- **Releases:** a finished plan with a pin no longer stops a release, when the main branch names the branch that the plan landed on as `base_branch`. `verify` tells on your computer each wrong row of a plan that needs no test run.
+- **Flutter and Dart versions:** `versions` lists the exact Flutter or Dart version of `hard-eng.json`, `versions move` moves it, and such a change lands like each other version.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.27/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.28/text/pages/update.md).
 
 ## What it does
 
@@ -43,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.27-linux-x64.gz` and `hard-eng-0.1.27-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.28-linux-x64.gz` and `hard-eng-0.1.28-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
