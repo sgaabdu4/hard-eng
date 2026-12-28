@@ -1,6 +1,7 @@
 //! Sets the versions of packages in the text of a `package.json`, each at its exact place.
 use super::rule::order;
-use crate::version_only::number::{SIGNS, split};
+use crate::version_only::number::{SIGNS, Version, fits, split};
+use crate::version_only::overrides::package;
 use jsonc_parser::ast::{Object, ObjectProp, Value};
 use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
@@ -40,9 +41,30 @@ fn tables<'a, 'b>(file: &'b Object<'a>) -> Vec<&'b ObjectProp<'a>> {
     found
 }
 
+/// The wanted version, and those that it replaces.
+pub(super) struct Wanted<'a> {
+    pub(super) to: &'a str,
+    pub(super) from: Vec<&'a str>,
+}
+
+impl Wanted<'_> {
+    /// Whether the value of an override for some versions only, such as `ws@8`, goes along.
+    fn is_for(&self, range: &str, old: &Version) -> bool {
+        let of_old = |from: &&str| {
+            order(from).is_some_and(|from| from.stays_in_caret() == old.stays_in_caret())
+        };
+        let takes = |version: &Version| fits(range, version) != Some(false);
+        self.from.iter().any(of_old) && order(self.to).is_some_and(|to| takes(&to) || !takes(old))
+    }
+}
+
 /// `to` holds the wanted version of each name. A place that already has it, or a higher one,
 /// stays.
-pub(super) fn moved(text: &str, to: &BTreeMap<&str, &str>, form: Form) -> Result<String, String> {
+pub(super) fn moved(
+    text: &str,
+    to: &BTreeMap<&str, Wanted<'_>>,
+    form: Form,
+) -> Result<String, String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let parsed = parse_to_ast(body, &CollectOptions::default(), &ParseOptions::default())
         .map_err(|why| format!("package.json cannot be read: {why}"))?;
@@ -62,6 +84,9 @@ pub(super) fn moved(text: &str, to: &BTreeMap<&str, &str>, form: Form) -> Result
             },
             None => (place.name.as_str(), &*value.value),
         };
+        let some = package(name).filter(|(_, is_whole)| alias.is_none() && !is_whole);
+        let versions = some.and_then(|(own, _)| name.get(own.len() + 1..));
+        let name = some.map_or(name, |(own, _)| own);
         let Some(wanted) = to.get(name) else { continue };
         if ["catalog:", "workspace:"]
             .iter()
@@ -76,6 +101,10 @@ pub(super) fn moved(text: &str, to: &BTreeMap<&str, &str>, form: Form) -> Result
                 value.value
             ));
         };
+        if versions.is_some_and(|range| !wanted.is_for(range, &old)) {
+            continue;
+        }
+        let wanted = wanted.to;
         if Some(old) >= order(wanted) {
             continue;
         }

@@ -2,7 +2,7 @@
 use super::age::Ages;
 use super::rule::{DAY, Known, Verdict, judge_by};
 use super::tell::date;
-use super::tree::{Held, Kind};
+use super::tree::{Bar, Held, Kind};
 use crate::git;
 use crate::own_git;
 use crate::packages::unix_seconds;
@@ -38,6 +38,8 @@ pub(super) struct Holds {
 pub(super) struct Judged<'a> {
     /// Without the held release. A move follows this one.
     pub(super) verdict: Verdict,
+    /// The release that an override does not take, when it changes the verdict.
+    pub(super) kept: Option<(&'a str, Bar<'a>)>,
     /// The hold, when it changes the verdict.
     pub(super) hold: Option<&'a Hold>,
     /// A known fault whose repair is held. It stays a fault for whoever reads the lines.
@@ -45,33 +47,47 @@ pub(super) struct Judged<'a> {
 }
 
 impl Holds {
-    pub(super) fn judge(
-        &self,
-        held: &Held,
-        known: &Known,
+    pub(super) fn judge<'a>(
+        &'a self,
+        held: &'a Held,
+        known: &'a Known,
         (ages, read): (&Ages<'_>, u64),
-    ) -> Judged<'_> {
+    ) -> Judged<'a> {
         let judge = |barred: &BTreeSet<&str>| match ages.of(held) {
             Ok(age) => judge_by(&age, &held.version, known, barred, read),
             Err(why) => Verdict::NotKnown(why),
         };
         let verdict = judge(&BTreeSet::new());
-        let Some(hold) = self.by_name.get(&held.key()) else {
-            return Judged {
-                verdict,
-                hold: None,
-                fault: None,
-            };
+        let releases = known.releases.keys().map(String::as_str);
+        let mut barred: BTreeSet<&str> = releases
+            .filter(|release| held.barred_by(release).is_some())
+            .collect();
+        let taken = if barred.is_empty() {
+            verdict.clone()
+        } else {
+            judge(&barred)
         };
-        let barred = BTreeSet::from([hold.version.as_str()]);
-        let rest = judge(&barred);
+        let kept = verdict.release().filter(|_| taken != verdict);
+        let kept = kept.and_then(|release| {
+            let (release, _) = known.releases.get_key_value(release)?;
+            Some((release.as_str(), held.barred_by(release)?))
+        });
+        let hold = self.by_name.get(&held.key());
+        let rest = match hold {
+            Some(hold) => {
+                barred.insert(&hold.version);
+                judge(&barred)
+            }
+            None => taken.clone(),
+        };
         let is_hidden = match (&verdict, &rest) {
             (Verdict::Fault { .. }, Verdict::Fault { .. }) => false,
             (Verdict::Fault { .. }, _) | (Verdict::Soon(_), Verdict::NoRepair(_)) => true,
             _ => false,
         };
         Judged {
-            hold: (rest != verdict).then_some(hold),
+            kept,
+            hold: hold.filter(|_| rest != taken),
             fault: is_hidden.then_some(verdict),
             verdict: rest,
         }

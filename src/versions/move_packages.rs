@@ -2,7 +2,7 @@
 //! is not used: it lays the package files out anew, and it leaves overrides and catalogs as they are.
 use super::above;
 use super::bun::{self, INSTALL};
-use super::manifest::{Form, moved};
+use super::manifest::{Form, Wanted, moved};
 use super::moves::{Before, Step, Why};
 use super::refresh::cut;
 use super::rule::{AGE, order};
@@ -105,7 +105,11 @@ fn change(root: &Path, bun: &Path, steps: &[&Step<'_>], before: &Before<'_>) -> 
         no_scanner(root, folder).map_err(line)?;
         let mut to = BTreeMap::new();
         for step in &steps {
-            if to.insert(step.name, step.to.as_str()).is_some() {
+            let wanted = Wanted {
+                to: &step.to,
+                from: step.held.iter().map(|one| one.version.as_str()).collect(),
+            };
+            if to.insert(step.name, wanted).is_some() {
                 return Err(line(format!(
                     "the versions of {} in use go to different releases",
                     step.name
@@ -212,7 +216,8 @@ fn stays_behind(root: &Path, steps: &[&Step<'_>]) -> Result<(), String> {
         for one in &here {
             let is_own = one.name == step.name
                 && matches!(&one.from, From::Bun { folder, .. } if folder == step.folder);
-            if is_own && order(&one.version) < order(&step.to) {
+            let is_behind = order(&one.version) < order(&step.to);
+            if is_own && is_behind && one.barred_by(&step.to).is_none() {
                 return Err(format!(
                     "{} still holds {} {} after the install",
                     lock(step.folder),

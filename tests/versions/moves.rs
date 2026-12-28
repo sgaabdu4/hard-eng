@@ -350,6 +350,63 @@ sed -i "s/^\( *\)\"a\": \"[^\"]*\"/\1$new/" bun.lock
 }
 
 #[test]
+fn an_override_moves_no_further_than_its_users_can_take() -> Fine {
+    let forced = r#"{ "name": "root", "dependencies": { "user": "1.0.0", "newer": "1.0.0" }, "overrides": { "major": "1.0.0", "nobody": "1.0.0" } }"#;
+    let shop = shop("move-override", &[("package.json", forced)])?;
+    shop.refreshed()?;
+    let told = text(&shop.run(&[])?.stdout);
+    let waits = "held package major in package.json: 1.0.0 -> 3.0.0 waits, because newer asks for ^1.1.0 and gets this version by an override";
+    for line in [
+        waits,
+        "override major in package.json: it gives newer the version 1.0.0, and that package asks for ^1.1.0",
+        "override nobody in package.json: bun.lock holds no package that it gives a version, so it changes nothing. Next step: remove it",
+    ] {
+        assert!(told.lines().any(|own| own == line), "{line}: {told}");
+    }
+    assert!(
+        told.contains("package major in package.json: 1.0.0 -> 1.3.0"),
+        "{told}"
+    );
+    assert!(!told.contains("gives user"), "{told}");
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let moved = forced.replace(r#""major": "1.0.0""#, r#""major": "1.3.0""#);
+    assert_eq!(shop.read("package.json")?, moved);
+    is_only_versions(&shop)?;
+    shop.ground.commit("moved")?;
+    let out = shop.run(&["move", "major"])?;
+    let all = text(&out.stdout);
+    let waits = "held package major: 1.3.0 -> 3.0.0 waits, because newer asks for ^1.1.0 and gets this version by an override";
+    assert!(all.lines().any(|own| own == waits), "{all}");
+    Ok(())
+}
+
+#[test]
+fn an_override_for_some_versions_moves_beside_the_direct_package() -> Fine {
+    let text_of = |own: &str, some: &str| {
+        format!(
+            r#"{{ "name": "root", "dependencies": {{ "user": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@1": "{some}" }} }}"#
+        )
+    };
+    let shop = shop("move-some", &[("package.json", &text_of("2.0.0", "1.0.0"))])?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(
+        shop.read("package.json")?,
+        text_of("3.0.0", "1.3.0"),
+        "{} {}",
+        said(&out),
+        shop.ground.git(&["show", "HEAD:bun.lock"])?
+    );
+    let lock = shop.read("bun.lock")?;
+    for id in ["major@3.0.0", "major@1.3.0"] {
+        assert!(lock.contains(&format!("[\"{id}\", \"\",")), "{id}: {lock}");
+    }
+    is_only_versions(&shop)
+}
+
+#[test]
 fn a_package_with_a_patch_of_the_project_is_refused_with_its_next_step() -> Fine {
     let patched = one(r#""steps": "1.0.0""#).replace(
         "{ \"name\"",
@@ -367,5 +424,61 @@ fn a_package_with_a_patch_of_the_project_is_refused_with_its_next_step() -> Fine
     let all = text(&out.stdout);
     assert!(all.lines().any(|own| own == step), "{all}");
     assert_eq!(shop.read("package.json")?, patched);
+    Ok(())
+}
+
+#[test]
+fn an_override_for_some_versions_keeps_to_them_when_a_user_takes_any() -> Fine {
+    let text_of = |own: &str, some: &str| {
+        format!(
+            r#"{{ "name": "root", "dependencies": {{ "lax": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@1": "{some}" }} }}"#
+        )
+    };
+    let shop = shop(
+        "move-some-any",
+        &[("package.json", &text_of("2.0.0", "1.0.0"))],
+    )?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(shop.read("package.json")?, text_of("3.0.0", "1.3.0"));
+    let told = text(&shop.run(&[])?.stdout);
+    let waits = "held package major in package.json: 1.3.0 -> 3.0.0 waits, because its override is for 1 alone";
+    assert!(told.lines().any(|line| line == waits), "{told}");
+    is_only_versions(&shop)
+}
+
+#[test]
+fn an_override_by_a_catalog_or_another_name_is_not_told_as_one_that_does_nothing() -> Fine {
+    for (name, value, words) in [
+        ("catalog", "catalog:", "package major in package.json"),
+        ("alias", "npm:major@1.0.0", "package major in package.json"),
+        (
+            "other",
+            "npm:low@1.0.0",
+            "package low in package.json: 1.0.0 -> 1.",
+        ),
+        (
+            "tag",
+            "latest",
+            "the override major@1 gives latest, and which entry of bun.lock that is, is not read",
+        ),
+    ] {
+        let root = format!(
+            r#"{{ "name": "root", "workspaces": {{ "packages": [], "catalog": {{ "major": "1.0.0" }} }}, "dependencies": {{ "user": "1.0.0", "newer": "1.0.0" }}, "overrides": {{ "major@1": "{value}" }} }}"#
+        );
+        let shop = shop(&format!("override-{name}"), &[("package.json", &root)])?;
+        shop.refreshed()?;
+        let told = text(&shop.run(&[])?.stdout);
+        assert!(!told.contains("changes nothing"), "{name}: {told}");
+        assert!(told.contains(words), "{name}: {told}");
+        // The version of another package answers no range of this one.
+        let is_compared = told.contains("that package asks for");
+        assert_eq!(
+            is_compared,
+            matches!(name, "catalog" | "alias"),
+            "{name}: {told}"
+        );
+    }
     Ok(())
 }
