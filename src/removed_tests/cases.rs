@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use tree_sitter::Node;
 
+const OF_DENO: &str = "Deno.test";
+
 #[derive(Debug, Clone)]
 pub(super) struct Case {
     pub(super) file: String,
@@ -63,17 +65,20 @@ pub(super) fn removed(
     if changed.is_empty() {
         return Ok(Removed::default());
     }
-    let skipped = |packages: &BTreeSet<String>, file: &str| {
-        graph::owner(packages.iter(), file)
-            .is_none_or(|package| work::has_dot_folder(package, file))
+    // A folder of Deno needs no package.
+    let skipped = |packages: &BTreeSet<String>, is_of_deno: bool, file: &str| {
+        !is_of_deno
+            && graph::owner(packages.iter(), file)
+                .is_none_or(|package| work::has_dot_folder(package, file))
     };
     let played_before = verify::played_at_base(loaded);
     let played = loaded.played(loaded.listed.iter().filter(|file| is_test_file(file)));
     let base_files: BTreeSet<&str> = loaded.base_files.iter().map(String::as_str).collect();
+    let was_of_deno = |file: &str| languages::was_of_deno(&base_files, file);
     let is_judged = |file: &&str| {
         base_files.contains(file)
             && !played_before.contains(*file)
-            && !skipped(&loaded.base_packages, file)
+            && !skipped(&loaded.base_packages, was_of_deno(file), file)
     };
     let olds: Vec<&str> = changed.iter().copied().filter(is_judged).collect();
     let texts = git::bytes_at(&loaded.root, &loaded.base, &olds)?;
@@ -84,7 +89,7 @@ pub(super) fn removed(
         let source = String::from_utf8(bytes).ok();
         match source.and_then(|source| linked(file, &source, &old_files)) {
             Some(cases) => {
-                let is_of_deno = languages::was_of_deno(&base_files, file);
+                let is_of_deno = was_of_deno(file);
                 before.extend(cases.into_iter().map(|case| Case { is_of_deno, ..case }));
             }
             None => unread.push(file.to_owned()),
@@ -93,7 +98,11 @@ pub(super) fn removed(
     for file in changed {
         if loaded.listed.contains(file)
             && !played.contains(file)
-            && !skipped(&loaded.head_packages, file)
+            && !skipped(
+                &loaded.head_packages,
+                languages::is_of_deno(&loaded.root, file),
+                file,
+            )
             && let Some(source) = loaded.text(file)
         {
             let cases = linked(file, &source, &loaded.listed).unwrap_or_default();
@@ -272,6 +281,7 @@ fn is_plain(source: &str, node: Node<'_>) -> bool {
         }
         let text = source.get(callee.byte_range()).unwrap_or_default();
         let name = text.split('(').next().unwrap_or_default();
+        let name = name.strip_prefix("Deno.").unwrap_or(name);
         let (first, words) = name.split_once('.').unwrap_or((name, "each"));
         words == "each" && !first.starts_with('x') && !name.contains('[')
     })
@@ -293,12 +303,18 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
     let mut parts = arguments
         .named_children(&mut cursor)
         .filter(|child| child.kind() != "comment");
-    let title_node = parts.next()?;
+    let first = parts.next()?;
+    let title_node = named(source, first).unwrap_or(first);
     let title = literal(title_node, source)
         .or_else(|| source.get(title_node.byte_range()))?
         .to_owned();
     let name = form(source, title_node);
-    let body: String = parts.map(|part| form(source, part)).collect();
+    let first = (title_node != first).then_some(first);
+    let body: String = first
+        .into_iter()
+        .chain(parts)
+        .map(|part| form(source, part))
+        .collect();
     let rows = table.map_or_else(Vec::new, |table| rows(source, table));
     let table = table.map_or_else(String::new, |table| form(source, table));
     let mut uses = BTreeSet::new();
@@ -323,6 +339,22 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         is_of_deno: false,
         links: BTreeMap::new(),
     })
+}
+
+/// The name in `Deno.test({ name, fn })` and in `Deno.test(function name() {})`.
+fn named<'tree>(source: &str, first: Node<'tree>) -> Option<Node<'tree>> {
+    if first.kind() == "function_expression" {
+        return first.child_by_field_name("name");
+    }
+    let mut cursor = first.walk();
+    let mut pairs = first
+        .named_children(&mut cursor)
+        .filter(|child| first.kind() == "object" && child.kind() == "pair");
+    let is_name = |pair: &Node<'_>| {
+        let key = pair.child_by_field_name("key");
+        key.and_then(|key| source.get(key.byte_range())) == Some("name")
+    };
+    pairs.find(is_name)?.child_by_field_name("value")
 }
 
 fn rows(source: &str, table: Node<'_>) -> Vec<String> {
@@ -360,6 +392,9 @@ fn table_of<'tree>(source: &str, callee: Node<'tree>) -> Option<Option<Node<'tre
                 return matches!(text(callee)?, "test" | "it" | "xtest" | "xit").then_some(table);
             }
             "member_expression" => {
+                if text(callee)? == OF_DENO {
+                    return Some(table);
+                }
                 let word = text(callee.child_by_field_name("property")?)?;
                 if word == "each" {
                     table = arguments;

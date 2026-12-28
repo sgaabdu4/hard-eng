@@ -461,6 +461,113 @@ fn a_removed_test_of_a_text_file_that_changed_is_named_in_a_pass() -> Fine {
     Ok(())
 }
 
+/// #2040: Bun cannot run such a test, so nothing says if the ones that stay catch the same.
+#[test]
+fn a_change_of_deno_tests_alone_owes_no_test_of_bun_and_names_what_left() -> Fine {
+    let (mut repo, _) = decided("rules-deno")?;
+    let ten = "Deno.test(\"ten\", () => {});\n";
+    let file = "functions/limit_test.ts";
+    fs::create_dir_all(repo.root.join("functions"))?;
+    fs::write(repo.root.join("functions/deno.json"), "{}\n")?;
+    let both = format!("{ten}Deno.test(\"more\", () => {{}});\n");
+    fs::write(repo.root.join(file), &both)?;
+    commit(&mut repo)?;
+    let line =
+        format!("Deno ran these test files, so the tests that left them are not judged: {file}");
+    // No test of Bun reaches such a change, so none is owed.
+    for (is_left, text) in [(false, format!("{both}{ten}")), (true, ten.to_owned())] {
+        fs::write(repo.root.join(file), text)?;
+        assert!(repo.run("check")?.status.success());
+        let out = repo.run("verify")?;
+        assert!(out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains(" 0 failed, 0 owed"), "{}", said(&out));
+        assert_eq!(said(&out).contains(&line), is_left, "{}", said(&out));
+    }
+    // The body of a test that names itself in an object is no part of its name.
+    let named = |body: &str| format!("Deno.test({{ name: \"ten\", fn: () => {{{body}}} }});\n");
+    fs::write(repo.root.join(file), named(""))?;
+    commit(&mut repo)?;
+    fs::write(repo.root.join(file), named(" void 1; "))?;
+    let out = repo.run("verify")?;
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(!said(&out).contains(&line), "{}", said(&out));
+    // The folder leaves with its settings, so only the old tree says that Deno ran the test.
+    fs::remove_dir_all(repo.root.join("functions"))?;
+    let out = repo.run("verify")?;
+    assert!(out.status.success(), "{}", said(&out));
+    let line = format!("Deno ran these removed tests, so they are not judged: {file}:1 ten");
+    assert!(said(&out).contains(&line), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
+fn a_test_of_bun_that_leaves_is_judged_whatever_deno_gets() -> Fine {
+    let (mut repo, edge) = decided("rules-deno-beside")?;
+    repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
+    let start = format!("{BIG_TEST}:8 removed-test: edge: ");
+    // Deno does not run the same words here.
+    let folder = repo.root.join("packages/app-two/functions");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("deno.json"), "{}\n")?;
+    let moved = edge.replace("test(", "Deno.test(");
+    let import = "import { expect } from \"bun:test\";\nimport { isBig } from \"../src/big\";\n";
+    fs::write(
+        folder.join("big_test.ts"),
+        format!("{import}if (Date.now() < 0) {{{moved}}}\n"),
+    )?;
+    let lines = refused(&repo)?;
+    assert!(
+        lines.iter().any(|line| line.starts_with(&start)),
+        "{lines:#?}"
+    );
+    fs::remove_dir_all(&folder)?;
+    // The old tree says that Bun ran the test that leaves, whatever settings stand in its folder now.
+    let alone = repo.root.join("packages/app-two/alone");
+    fs::create_dir_all(&alone)?;
+    let test = format!(
+        "{}{edge}",
+        import.replace("import { expect }", "import { expect, test }")
+    );
+    fs::write(alone.join("edge.test.ts"), test)?;
+    commit(&mut repo)?;
+    fs::remove_file(alone.join("edge.test.ts"))?;
+    fs::write(alone.join("deno.json"), "{}\n")?;
+    fs::remove_dir_all(&repo.records)?;
+    let lines = refused(&repo)?;
+    let start = "packages/app-two/alone/edge.test.ts:4 removed-test: edge: ";
+    assert!(
+        lines.iter().any(|line| line.starts_with(start)),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+/// Another program can start Deno, and nothing tells which files Deno reads then.
+#[test]
+fn a_change_of_deno_tests_owes_the_test_of_bun_that_starts_a_program() -> Fine {
+    let (mut repo, _) = decided("rules-deno-started")?;
+    let functions = repo.root.join("functions");
+    fs::create_dir_all(&functions)?;
+    fs::write(functions.join("deno.json"), "{}\n")?;
+    fs::write(
+        functions.join("limit_test.ts"),
+        "Deno.test(\"a\", () => {});\n",
+    )?;
+    fs::write(
+        repo.root.join("packages/app-two/src/start.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { spawnSync } from \"node:child_process\";\n\n\
+         test(\"starts\", () => {\n  expect(spawnSync(\"supabase\", [\"start\"])).toBeDefined();\n});\n",
+    )?;
+    commit(&mut repo)?;
+    fs::write(
+        functions.join("limit_test.ts"),
+        "Deno.test(\"a\", () => {});\nDeno.test(\"b\", () => {});\n",
+    )?;
+    let out = repo.run("verify")?;
+    assert!(said(&out).contains(" 1 test files"), "{}", said(&out));
+    Ok(())
+}
+
 /// From its old folder the test finds no package any more, so nothing can judge it.
 #[test]
 fn a_test_that_goes_while_its_package_moves_is_named_in_a_pass() -> Fine {

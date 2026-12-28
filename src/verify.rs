@@ -266,9 +266,13 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         let all = played.iter().filter(is_counted).cloned().collect();
         (found.unstarted, found.hosted) = crate::browser_starts::split(loaded, all);
     }
-    // Another change always reaches a test, so only a start asks which ones.
+    // Another change than these always reaches a test, so only a start asks which ones.
     if crate::js_reach::only_documents(loaded) {
         found.narrow(loaded);
+    } else if crate::js_reach::only_deno(loaded)
+        && crate::js_reach::reached(loaded, &found.tests).is_ok_and(|tests| tests.is_empty())
+    {
+        found.tests.clear();
     }
     if !is_emptied {
         let lost = lost_with_the_shape(loaded, &played, &was_played);
@@ -1174,6 +1178,15 @@ fn verify_changed(
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
     };
+    // The job for removed tests names them too, when it runs.
+    let is_said = rules_note
+        .iter()
+        .any(|note: &String| note.contains("Deno ran these removed tests"));
+    let of_deno = if is_said {
+        None
+    } else {
+        crate::removed_tests::of_deno(loaded)?
+    };
     let mut lines: Vec<String> = finished
         .iter()
         .map(|(job, _)| job)
@@ -1195,10 +1208,11 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(of_deno).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
+    lines.extend(of_deno);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(loaded.unowned());

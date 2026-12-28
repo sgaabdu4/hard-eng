@@ -129,6 +129,12 @@ pub(crate) fn only_documents(loaded: &work::Loaded) -> bool {
     paths.all(|path| is_text_for_people(path))
 }
 
+/// Whether Deno runs each changed file that people do not read.
+pub(crate) fn only_deno(loaded: &work::Loaded) -> bool {
+    let mut paths = loaded.changes.iter().map(|change| &change.path);
+    paths.all(|path| is_text_for_people(path) || languages::is_of_deno(&loaded.root, path))
+}
+
 /// The tests of `tests` that the change can reach, or why all of them must run.
 pub(crate) fn reached(loaded: &work::Loaded, tests: &Paths) -> Result<Paths, String> {
     let mut changed = Paths::new();
@@ -232,7 +238,10 @@ impl<'a> Project<'a> {
         let edges = self.edges.get_or_init(|| self.edges());
         targets.extend(edges.unknown.iter().cloned());
         let is_plan = |file: &String| !tsc::is_source(file) && !is_text_for_people(file);
-        let has_plan = changed.iter().any(is_plan);
+        // Another program can start Deno, as the one of Supabase does.
+        let is_run_from_outside =
+            |file: &String| is_plan(file) || languages::is_of_deno(&self.loaded.root, file);
+        let has_plan = changed.iter().any(is_run_from_outside);
         let open = self.texts.iter();
         let open = open.filter(|(_, text)| is_open(text, has_plan));
         targets.extend(open.map(|(file, _)| (*file).clone()));

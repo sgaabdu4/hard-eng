@@ -5,6 +5,7 @@ mod form;
 mod gone;
 
 use crate::graph::{self, Edges};
+use crate::languages;
 use crate::planted::{self, Fault};
 use crate::planted_run::{self, Bench, Clean, Limit, Tested, Verdict};
 use crate::report::{Location, Outcome};
@@ -164,6 +165,31 @@ pub(crate) fn judge_loaded(
         unread,
         ..told
     })
+}
+
+/// The line for removed tests that Deno ran, for a run in which no test of Bun is due.
+pub(crate) fn of_deno(loaded: &work::Loaded) -> Result<Option<String>, CheckError> {
+    let tests = loaded.changes.iter().map(|change| change.path.as_str());
+    let tests: Vec<&str> = tests.filter(|file| is_test_file(file)).collect();
+    if tests.is_empty() {
+        return Ok(None);
+    }
+    let base: BTreeSet<&str> = loaded.base_files.iter().map(String::as_str).collect();
+    let was_of_deno = |file: &str| languages::was_of_deno(&base, file);
+    if !tests.iter().any(|file| was_of_deno(file)) {
+        return Ok(None);
+    }
+    let cases::Removed { cases, unread, .. } = removed(loaded, None)?;
+    let cases = cases.into_iter().filter(|case| case.is_of_deno);
+    let unread = unread.into_iter().filter(|file| was_of_deno(file));
+    let files: BTreeSet<String> = cases.map(|case| case.file).chain(unread).collect();
+    let files: Vec<String> = files.into_iter().collect();
+    Ok((!files.is_empty()).then(|| {
+        format!(
+            "Deno ran these test files, so the tests that left them are not judged: {}",
+            files.join(", ")
+        )
+    }))
 }
 
 fn place(case: &Case) -> String {
