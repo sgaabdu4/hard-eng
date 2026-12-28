@@ -1,12 +1,14 @@
 //! A new project has its design system before its pages: the first page is drawn from real parts of the library.
 
-use crate::design_carriers::carriers;
-use crate::design_imports::{Module, Tree};
+use crate::design_imports::{Module, Tree, folders_of};
 use crate::design_library::{Library, under};
-use crate::design_own::{Drawn, FLUTTER_DIALOGS, FLUTTER_FRAMES, dart_calls, more, tags_of};
+use crate::design_own::{Drawn, FLUTTER_FRAMES, dart_calls, more, tags_of};
 use crate::design_pages::{self as pages, Reached, Template, Walker};
 use crate::design_parts::{self as parts, Lang, ending};
 use crate::design_proof::code_of;
+use crate::design_real::{
+    CONSTRUCTORS, FLUTTER_CONTROLS, body_of, calls, draws_dart, real_parts, shows,
+};
 use crate::git::{self, Change};
 use crate::project::Project;
 use crate::report::Location;
@@ -19,44 +21,64 @@ const RULE: &str = "design-first";
 const FILE: &str = "hard-eng.json";
 /// The page that a new app starts with is no sign of a grown project.
 const START_PAGES: usize = 1;
-const FLUTTER_CONTROLS: [&str; 20] = [
-    "Checkbox",
-    "CupertinoButton",
-    "CupertinoSwitch",
-    "CupertinoTextField",
-    "DropdownButton",
-    "DropdownButtonFormField",
-    "DropdownMenu",
-    "ElevatedButton",
-    "FilledButton",
-    "FloatingActionButton",
-    "IconButton",
-    "MaterialButton",
-    "OutlinedButton",
-    "Radio",
-    "SegmentedButton",
-    "Slider",
-    "Switch",
-    "TextButton",
-    "TextField",
-    "TextFormField",
-];
-const CONSTRUCTORS: [&str; 7] = [
-    "adaptive", "extended", "filled", "icon", "large", "outlined", "tonal",
-];
-const FLUTTER_TEXT: [&str; 2] = ["RichText", "Text"];
+/// So many files that draw are a grown project too, whatever their names say.
+const GROWN: usize = 5;
 const WEB_CONTROLS: [&str; 4] = ["button", "input", "select", "textarea"];
-/// Calls that show nothing, so a part made of them alone is an empty shell.
-const SHELLS: [&str; 6] = [
-    "EmptyView",
-    "Key",
-    "Placeholder",
-    "SizedBox",
-    "Spacer",
-    "ValueKey",
+/// Packages of an app that shows pages.
+const WEB_APPS: [&str; 11] = [
+    "@sveltejs/kit",
+    "astro",
+    "next",
+    "nuxt",
+    "preact",
+    "react",
+    "react-dom",
+    "react-native",
+    "solid-js",
+    "svelte",
+    "vue",
+];
+/// Pages that a server writes from a template, or by hand.
+const TEMPLATES: [&str; 13] = [
+    "blade.php",
+    "cshtml",
+    "ejs",
+    "erb",
+    "haml",
+    "hbs",
+    "html",
+    "j2",
+    "jinja",
+    "jsp",
+    "liquid",
+    "pug",
+    "twig",
+];
+/// Folders of what is no page, although its name can say so.
+const NO_PAGES: [&str; 6] = ["api", "email", "emails", "examples", "mail", "mails"];
+/// Files that stand around a page.
+const AROUND: [&str; 6] = [
+    "+error",
+    "+layout",
+    "_app",
+    "_document",
+    "_layout",
+    "layout",
+];
+/// Folders of small parts, whose names can end like the name of a page.
+const ATOMIC: [&str; 8] = [
+    "atom",
+    "atoms",
+    "molecule",
+    "molecules",
+    "organism",
+    "organisms",
+    "template",
+    "templates",
 ];
 
 type Read<'a> = &'a dyn Fn(&str) -> Option<String>;
+type Real = [(Lang, String, String)];
 
 /// A file of a kind that can draw a screen of the app.
 fn can_draw(path: &str) -> bool {
@@ -66,228 +88,333 @@ fn can_draw(path: &str) -> bool {
     ends.contains(&ending(path)) && !parts::is_aside(path)
 }
 
+fn is_in(path: &str, names: &[&str]) -> bool {
+    let mut folders = path.rsplit('/').skip(1);
+    folders.any(|folder| names.contains(&&*folder.to_lowercase()))
+}
+
+fn ends_like_a_page(path: &str) -> bool {
+    let stem = parts::file_name_of(path);
+    let is_longer = |end: &str| stem.strip_suffix(end).is_some_and(|rest| !rest.is_empty());
+    ["Page", "Screen"].iter().any(|end| is_longer(end))
+}
+
+/// Whether a file stands in the library and is no page there. A folder such as `ui` can hold whole screens too.
+fn is_shared(library: &[String], path: &str) -> bool {
+    under(library, path) && (!ends_like_a_page(path) || is_in(path, &ATOMIC))
+}
+
 /// Whether the place or the name of a file says that it is a whole page.
 fn is_named_page(path: &str) -> bool {
-    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    if name.starts_with("+page.") || name.starts_with("page.") {
-        return true;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let is_route = name.starts_with("+page.") || name.starts_with("page.");
+    let is_screen = |folder: &&&str| **folder != "features";
+    let screens: Vec<&str> = SCREENS.iter().filter(is_screen).copied().collect();
+    let stem = name.split(['.', '@']).next().unwrap_or(name);
+    !is_in(path, &NO_PAGES)
+        && !AROUND.contains(&stem)
+        && (is_route
+            || matches!(&*parts::file_name_of(path), "Page" | "Screen")
+            || ends_like_a_page(path)
+            || is_in(path, &screens))
+}
+
+/// Whether an app with pages holds the file, and not a server or a tool.
+fn is_in_app(files: &BTreeSet<String>, read: Read<'_>, path: &str) -> bool {
+    let above = |name: &str| -> Vec<String> {
+        let folders = folders_of(path).into_iter();
+        let all = folders.map(|folder| crate::graph::join(folder, name));
+        all.filter(|file| files.contains(file))
+            .filter_map(|file| read(&file))
+            .collect()
+    };
+    match ending(path) {
+        "dart" => {
+            let own = above("pubspec.yaml");
+            own.first()
+                .is_some_and(|text| text.contains("sdk: flutter"))
+        }
+        // A package of views alone is a library, and only an app has pages.
+        "swift" => files.iter().any(|file| file.contains(".xcodeproj/")),
+        _ => above("package.json").iter().any(|text| {
+            let mut names = WEB_APPS.iter();
+            names.any(|name| text.contains(&format!("\"{name}\"")))
+        }),
     }
-    let stem = parts::file_name_of(path);
-    ["Page", "Screen"].iter().any(|end| stem.ends_with(end))
-        || folders
-            .split('/')
-            .any(|folder| folder != "features" && SCREENS.contains(&&*folder.to_lowercase()))
 }
 
 /// Whether a file draws something of the app itself.
 fn draws(path: &str, text: &str) -> bool {
     match ending(path) {
         "dart" => {
-            let shows = || {
+            let is_built = || {
                 draws_dart(text)
-                    || is_named_page(path) && has_capital_call(&body_of(text, "Widget build("))
+                    || is_named_page(path) && shows(body_of(&code_of(text), "Widget build("))
             };
-            text.contains("Widget build(") && !prints(text) && shows()
+            text.contains("Widget build(") && !prints(text) && is_built()
         }
         "swift" => parts::read(path, text).is_some_and(|read| !read.parts.is_empty()),
         "js" if !text.contains("/>") && !text.contains("</") => false,
-        _ if holds_copies(text) => false,
-        _ => {
-            let module = Module::read(path, text);
-            module.draws || is_named_page(path) && !module.rendered.is_empty()
-        }
+        _ => !holds_copies(text) && Module::read(path, text).draws,
     }
-}
-
-fn draws_dart(text: &str) -> bool {
-    [
-        &FLUTTER_FRAMES[..],
-        &FLUTTER_DIALOGS,
-        &FLUTTER_CONTROLS,
-        &FLUTTER_TEXT,
-    ]
-    .iter()
-    .any(|names| !dart_calls(text, names, &CONSTRUCTORS).is_empty())
 }
 
 fn is_page(tree: &Tree<'_>, path: &str, text: &str) -> bool {
     let is_whole = || match ending(path) {
-        "dart" => !dart_calls(text, &FLUTTER_FRAMES, &[]).is_empty(),
-        // A package of views alone is a library, and only an app has pages.
-        "swift" => tree.files.iter().any(|file| file.contains(".xcodeproj/")),
+        "dart" => {
+            ["Page extends ", "Screen extends "]
+                .iter()
+                .any(|mark| text.contains(mark))
+                || !dart_calls(text, &FLUTTER_FRAMES, &[]).is_empty()
+        }
+        "swift" => !is_in(path, &["components", "designsystem"]),
         _ => {
             matches!(pages::page_of(tree, path), pages::Page::Yes(_))
                 || parts::file_name_of(path) == "App"
         }
     };
-    (is_named_page(path) || is_whole()) && draws(path, text)
+    let is_drawn = || match ending(path) {
+        "dart" | "swift" => draws(path, text),
+        // What it reaches through its imports says whether it shows something.
+        _ => !holds_copies(text),
+    };
+    (is_named_page(path) || is_whole()) && is_drawn() && is_in_app(&tree.files, tree.read, path)
 }
 
-/// Whether a code text makes a widget or a view that shows something.
-fn has_capital_call(code: &str) -> bool {
-    makes(code, &|word| !SHELLS.contains(&word))
+/// What a page has from the library.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Part,
+    /// It shows something, and no part.
+    None,
+    /// It cannot be followed.
+    Unknown,
+    /// It shows nothing, such as a page that only sends the reader on.
+    Blank,
 }
 
-/// Whether a code text calls such a name, also through a named constructor.
-fn makes(code: &str, is_wanted: &dyn Fn(&str) -> bool) -> bool {
-    let is_word = |sign: char| sign.is_alphanumeric() || sign == '_';
-    code.match_indices(['(', '{', '.']).any(|(at, _)| {
-        let before = code.get(..at).unwrap_or_default().trim_end();
-        let word = before.rsplit(|sign| !is_word(sign)).next();
-        let word = word.unwrap_or_default();
-        let ahead = before.strip_suffix(word).unwrap_or_default().trim_end();
-        let is_told = ["class", "struct", "extends"]
-            .iter()
-            .any(|mark| ahead.ends_with(mark));
-        word.starts_with(|sign: char| sign.is_uppercase()) && is_wanted(word) && !is_told
-    })
+struct Pages<'t, 'a> {
+    tree: &'t Tree<'a>,
+    library: &'t [String],
+    real: &'t Real,
+    walker: Walker<'a>,
+    /// The code of each Dart or Swift file outside the library, by the names that it declares.
+    declared: BTreeMap<&'static str, BTreeMap<String, String>>,
 }
 
-/// Whether a part of the library shows something itself or hands on the part of a package. An empty shell does not.
-fn is_real(lang: Lang, name: &str, file: &str, text: &str) -> bool {
-    match lang {
-        Lang::Dart => draws_dart(text) || has_capital_call(&body_of(text, "Widget build(")),
-        Lang::Swift => has_capital_call(&body_of(text, "var body")),
-        Lang::Web => {
-            let module = Module::read(file, text);
-            let is_handed = module
-                .handed
-                .iter()
-                .any(|(shown, _, spec)| shown == name && !spec.starts_with('.'));
-            let is_drawn = module.draws || !module.rendered.is_empty() || text.contains("styled");
-            is_handed || is_drawn && !carriers(file, text).contains(name)
+impl<'t, 'a> Pages<'t, 'a> {
+    fn new(tree: &'t Tree<'a>, library: &'t [String], real: &'t Real) -> Self {
+        let web = real.iter().filter(|one| one.0 == Lang::Web);
+        let web = web.map(|(_, name, file)| Template::part(name, file));
+        let walked = Tree::new(tree.files.clone(), tree.read);
+        Pages {
+            tree,
+            library,
+            real,
+            walker: Walker::new(walked, &web.collect::<Vec<_>>()),
+            declared: BTreeMap::new(),
         }
     }
-}
 
-fn body_of(text: &str, start: &str) -> String {
-    let code = code_of(text);
-    let body = code.split_once(start).map(|(_, body)| body.to_owned());
-    body.unwrap_or_default()
-}
+    fn names(&self, lang: Lang) -> Vec<&'t str> {
+        let own = self.real.iter().filter(|one| one.0 == lang);
+        own.map(|one| one.1.as_str()).collect()
+    }
 
-/// The parts of the library that are no empty shell.
-fn real_parts(library: &Library) -> Vec<(Lang, String, String)> {
-    let all = library.parts.iter().filter(|((lang, name), entry)| {
-        is_real(*lang, name, &entry.file, library.text_of(&entry.file))
-    });
-    all.map(|((lang, name), entry)| (*lang, name.clone(), entry.file.clone()))
-        .collect()
-}
+    /// Whether a screen draws one of the parts, itself or through what it is made of.
+    fn takes(&mut self, path: &str, text: &str) -> Takes {
+        match ending(path) {
+            "dart" | "swift" if !draws(path, text) => Takes::Blank,
+            "dart" => self.by_name(Lang::Dart, "dart", "class ", text),
+            "swift" => self.by_name(Lang::Swift, "swift", "struct ", text),
+            _ => self.on_the_web(path, text),
+        }
+    }
 
-/// Whether a screen draws one of the parts, itself or through the files that it imports. `None`: it cannot be followed.
-fn takes(
-    walker: &mut Walker<'_>,
-    real: &[(Lang, String, String)],
-    path: &str,
-    text: &str,
-) -> Option<bool> {
-    let named = |lang: Lang| {
-        let own = real.iter().filter(move |one| one.0 == lang);
-        let names: Vec<&str> = own.map(|one| one.1.as_str()).collect();
-        makes(&code_of(text), &|word| names.contains(&word))
-    };
-    match ending(path) {
-        "dart" => Some(named(Lang::Dart)),
-        "swift" => Some(named(Lang::Swift)),
-        _ => match walker.any_page(path) {
-            Reached::Template => Some(true),
-            Reached::Unjudged(_) => None,
-            Reached::Bare | Reached::Nothing => Some(false),
-        },
+    fn on_the_web(&mut self, path: &str, text: &str) -> Takes {
+        let names = self.names(Lang::Web);
+        // What no import can bring in must be drawn here, whatever else the page imports.
+        if names.is_empty() && Module::read(path, text).draws {
+            return Takes::None;
+        }
+        // Nuxt finds the parts of a template by their name, with the folder before it.
+        let is_named = |tag: &str| {
+            let tag = parts::file_name_of(tag);
+            names.iter().any(|name| tag.ends_with(name))
+        };
+        if ending(path) == "vue" && tags_of(path, text).iter().any(|(tag, _)| is_named(tag)) {
+            return Takes::Part;
+        }
+        match self.walker.any_page(path) {
+            Reached::Template => Takes::Part,
+            Reached::Unjudged(_) => Takes::Unknown,
+            Reached::Bare => Takes::None,
+            // A page of empty shells is a page too.
+            Reached::Nothing if !Module::read(path, text).rendered.is_empty() => Takes::None,
+            Reached::Nothing => Takes::Blank,
+        }
+    }
+
+    fn by_name(&mut self, lang: Lang, end: &'static str, mark: &str, text: &str) -> Takes {
+        let names = self.names(lang);
+        if names.is_empty() {
+            return Takes::None;
+        }
+        let (tree, library) = (self.tree, self.library);
+        let declared = self.declared.entry(end).or_insert_with(|| {
+            let own = tree
+                .files
+                .iter()
+                .filter(|path| ending(path) == end && can_draw(path) && !is_shared(library, path));
+            let codes = own.filter_map(|path| Some(code_of(&(tree.read)(path)?)));
+            codes
+                .flat_map(|code| {
+                    let told: Vec<String> = code.split(mark).skip(1).map(first_word).collect();
+                    told.into_iter().map(move |name| (name, code.clone()))
+                })
+                .collect()
+        });
+        let mut seen = BTreeSet::new();
+        let mut open = vec![code_of(text)];
+        while let Some(code) = open.pop() {
+            for (name, _) in calls(&code) {
+                if names.contains(&name) {
+                    return Takes::Part;
+                }
+                if seen.insert(name.to_owned()) {
+                    open.extend(declared.get(name).cloned());
+                }
+            }
+        }
+        Takes::None
     }
 }
 
-/// The files outside the library that draw, up to one more than a new app starts with.
-fn screens<'f>(
-    files: impl Iterator<Item = &'f String>,
-    library: &[String],
-    read: Read<'_>,
-) -> Vec<String> {
-    files
-        .filter(|path| can_draw(path) && !under(library, path))
-        .filter(|path| read(path).is_some_and(|text| draws(path, &text)))
+fn first_word(text: &str) -> String {
+    let is_word = |sign: &char| sign.is_alphanumeric() || *sign == '_';
+    text.chars().take_while(is_word).collect()
+}
+
+/// The files outside the library that draw, while the project has no more pages than a new app starts with.
+fn start_of(tree: &Tree<'_>, library: &[String]) -> Option<Vec<(String, String)>> {
+    let is_view = |path: &&String| {
+        let is_start = path.rsplit('/').next() == Some("index.html");
+        let mut ends = TEMPLATES.iter();
+        ends.any(|end| {
+            path.strip_suffix(end)
+                .is_some_and(|rest| rest.ends_with('.'))
+        }) && !is_start
+            && !parts::is_aside(path)
+            && !is_in(path, &NO_PAGES)
+    };
+    let mut pages = tree
+        .files
+        .iter()
+        .filter(is_view)
         .take(START_PAGES + 1)
-        .cloned()
-        .collect()
+        .count();
+    let mut found = Vec::new();
+    for path in &tree.files {
+        if pages > START_PAGES || found.len() >= GROWN {
+            return None;
+        }
+        if !can_draw(path) || is_shared(library, path) {
+            continue;
+        }
+        let Some(text) = (tree.read)(path) else {
+            continue;
+        };
+        let is_page = is_page(tree, path, &text);
+        if is_page || draws(path, &text) {
+            pages += usize::from(is_page);
+            found.push((path.clone(), text));
+        }
+    }
+    (pages <= START_PAGES && found.len() < GROWN).then_some(found)
+}
+
+fn parts_of(library: &[String], tree: &Tree<'_>) -> Vec<(Lang, String, String)> {
+    let inside = tree.files.iter().filter(|path| is_shared(library, path));
+    let texts: Vec<_> = inside
+        .map(|path| (path.clone(), (tree.read)(path)))
+        .collect();
+    shared_parts(&Library::read(library, &texts, tree.read), library)
+}
+
+fn shared_parts(read: &Library, library: &[String]) -> Vec<(Lang, String, String)> {
+    let mut real = real_parts(read);
+    real.retain(|(_, _, file)| !under(library, file) || is_shared(library, file));
+    real
 }
 
 /// Whether no page stands on the design system yet: at most the start page of the app, and it draws no part of the library.
-fn is_before_pages(tree: &Tree<'_>, folders: &[String], library: &Library, read: Read<'_>) -> bool {
-    let found = screens(tree.files.iter(), folders, read);
-    if found.len() > START_PAGES {
+fn is_before_pages(tree: &Tree<'_>, library: &[String]) -> bool {
+    // A grown project ends here, before its library is read.
+    let Some(found) = start_of(tree, library) else {
         return false;
-    }
-    let real = real_parts(library);
-    if real.is_empty() || found.is_empty() {
+    };
+    let real = if found.is_empty() {
+        Vec::new()
+    } else {
+        parts_of(library, tree)
+    };
+    if real.is_empty() {
         return true;
     }
-    let mut walker = walker_of(tree, &real);
-    found.iter().all(|path| {
+    let mut pages = Pages::new(tree, library, &real);
+    found
+        .iter()
+        .all(|(path, text)| matches!(pages.takes(path, text), Takes::None | Takes::Blank))
+}
+
+/// The files of a design system that no page draws from yet. They wait for their first page.
+pub(crate) fn waiting(
+    root: &Path,
+    unused: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, CheckError> {
+    let read = |path: &str| git::project_text(root, path);
+    let files: BTreeSet<String> = git::tree_paths(root, ".")?.into_iter().collect();
+    let library = library_now(root, &files)?;
+    if !unused.iter().any(|path| is_shared(&library, path)) {
+        return Ok(BTreeSet::new());
+    }
+    let tree = Tree::new(files, &read);
+    let real = parts_of(&library, &tree);
+    // One part that something uses shows that the library is in use, and then an unused part is dead.
+    let waits = !real.is_empty()
+        && real.iter().all(|(_, _, file)| unused.contains(file))
+        && is_before_pages(&tree, &library);
+    if !waits {
+        return Ok(BTreeSet::new());
+    }
+    let hands_on = |path: &&String| {
         let text = read(path).unwrap_or_default();
-        takes(&mut walker, &real, path, &text) == Some(false)
-    })
+        let is_list = |line: &str| line.starts_with("export ") && line.contains(['"', '\'']);
+        text.lines().any(is_list)
+            && text
+                .lines()
+                .all(|line| is_list(line) || line.trim().is_empty())
+    };
+    let lists = unused.iter().filter(|path| is_shared(&library, path));
+    let lists = lists.filter(hands_on).cloned();
+    Ok(real.iter().map(|one| one.2.clone()).chain(lists).collect())
 }
 
-fn walker_of<'a>(tree: &Tree<'a>, real: &[(Lang, String, String)]) -> Walker<'a> {
-    let web = real.iter().filter(|one| one.0 == Lang::Web);
-    let web = web.map(|(_, name, file)| Template::part(name, file));
-    Walker::new(
-        Tree::new(tree.files.clone(), tree.read),
-        &web.collect::<Vec<_>>(),
-    )
-}
-
-fn library_now(folders: &[String], files: &BTreeSet<String>, read: Read<'_>) -> Library {
-    let inside = files.iter().filter(|path| under(folders, path));
-    let texts: Vec<_> = inside.map(|path| (path.clone(), read(path))).collect();
-    Library::read(folders, &texts, read)
-}
-
-/// The library while no page draws from it yet. Its parts then wait for their first page.
-#[derive(Default)]
-pub(crate) struct Waiting {
-    folders: Vec<String>,
-    /// The source files of the library.
-    pub files: BTreeSet<String>,
-}
-
-impl Waiting {
-    pub(crate) fn of(root: &Path) -> Result<Waiting, CheckError> {
-        let read = |path: &str| git::project_text(root, path);
-        let tree = Tree::new(git::tree_paths(root, ".")?.into_iter().collect(), &read);
-        let folders = folders_now(root, &tree.files)?;
-        let library = library_now(&folders, &tree.files, &read);
-        // A folder with such a name and no part in it is no design system.
-        let waits =
-            !real_parts(&library).is_empty() && is_before_pages(&tree, &folders, &library, &read);
-        if !waits {
-            return Ok(Waiting::default());
-        }
-        let inside = tree.files.iter().filter(|path| under(&folders, path));
-        let files = inside
-            .filter(|path| !parts::is_aside(path))
-            .cloned()
-            .collect();
-        Ok(Waiting { folders, files })
-    }
-
-    pub(crate) fn holds(&self, path: &str) -> bool {
-        under(&self.folders, path)
-    }
-}
-
-fn folders_now(root: &Path, files: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
+fn library_now(root: &Path, files: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
     let named = Project::screens(root).map_err(|why| CheckError(why.to_string()))?;
     Ok(crate::design::library_of(&named.unwrap_or_default(), files))
 }
 
+/// Whether the name alone says that this file is a page of an app. A script can be the route of a server.
+fn is_surely_a_page(path: &str) -> bool {
+    can_draw(path) && ending(path) != "js" && is_named_page(path)
+}
+
 /// Whether an edit can bring a first page, by the name of a file that is not there yet.
 pub(crate) fn may_open(edited: &[PathBuf]) -> bool {
-    edited.iter().any(|path| {
-        let named = path.to_str();
-        named.is_some_and(|name| can_draw(name) && is_named_page(name)) && !path.exists()
-    })
+    edited
+        .iter()
+        .any(|path| path.to_str().is_some_and(is_surely_a_page) && !path.exists())
 }
 
 /// Why an agent cannot write this page yet: the project has no page and no part of a design system.
@@ -295,41 +422,52 @@ pub(crate) fn refusal(root: &Path, edited: &[PathBuf]) -> Option<String> {
     let paths = edited.iter().filter(|path| !path.exists());
     let paths = paths.filter_map(|path| path.strip_prefix(root).ok()?.to_str());
     let new: BTreeSet<String> = paths.map(str::to_owned).collect();
-    if !new.iter().any(|path| can_draw(path) && is_named_page(path)) {
+    if !new.iter().any(|path| is_surely_a_page(path)) {
         return None;
     }
     let read = |path: &str| git::project_text(root, path);
     let files: BTreeSet<String> = git::tree_paths(root, ".").ok()?.into_iter().collect();
     let all: BTreeSet<String> = files.union(&new).cloned().collect();
-    let folders = folders_now(root, &all).ok()?;
+    let library = library_now(root, &all).ok()?;
     if all
         .iter()
-        .any(|path| under(&folders, path) && can_draw(path))
+        .any(|path| can_draw(path) && is_shared(&library, path))
     {
         return None;
     }
     let page = new
         .iter()
-        .find(|path| can_draw(path) && is_named_page(path) && !under(&folders, path))?;
-    let is_grown = screens(files.iter(), &folders, &read).len() > START_PAGES;
-    (!is_grown).then(|| {
-        format!(
-            "{page} would be the first page, and the project has no design system yet. {}",
-            step(page)
-        )
-    })
+        .find(|path| is_surely_a_page(path) && is_in_app(&all, &read, path))?;
+    start_of(&Tree::new(files, &read), &library)?;
+    Some(format!(
+        "{page} would be the first page, and the project has no design system yet. {}",
+        step(page)
+    ))
 }
 
 /// The next step, with a folder for the parts beside the page.
 fn step(page: &str) -> String {
     let place = match ending(page) {
         "dart" => "lib/ui/atoms",
-        "swift" => "a folder such as DesignSystem",
+        "swift" => "a folder named design-system",
         _ => "components/atoms",
     };
     format!(
-        "Decide the parts that all pages share first, such as button, field, text and page frame: write them into {place}, then draw the page from them. Another folder goes into `library` of `screens` in {FILE}"
+        "Decide the parts that all pages share first, such as button, field, text and page frame. Write those that this page needs into {place}, then draw the page from them. If the shared parts stand in another folder, name it in `library` of `screens` in {FILE}"
     )
+}
+
+/// The words of a text, so that a new layout of the same code is no new text.
+fn words(text: &str) -> BTreeSet<&str> {
+    text.split(|sign: char| !sign.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+/// Whether most of a page is new, as when the start page of a new app becomes its first real page.
+fn is_rewritten(old: &str, new: &str) -> bool {
+    let (old, new) = (words(old), words(new));
+    new.difference(&old).count() * 2 > new.len()
 }
 
 /// The project at the base, as far as the first pages of a change need it.
@@ -349,7 +487,7 @@ impl Before<'_> {
     }
 
     /// Whether the base has no page on a design system.
-    fn is_before_pages(&self, files: &BTreeSet<String>, folders: &[String]) -> bool {
+    fn is_before_pages(&self, files: &BTreeSet<String>, library: &[String]) -> bool {
         let read = |path: &str| self.read(path);
         let mut all = files.clone();
         all.extend(self.changes.iter().map(|change| change.path.clone()));
@@ -360,54 +498,51 @@ impl Before<'_> {
             .and_then(|project| project.screens)
             .unwrap_or_default();
         let mut own = crate::design::library_of(&named, &all);
-        own.extend(folders.iter().cloned());
-        let tree = Tree::new(all, &read);
-        let library = library_now(&own, &tree.files, &read);
-        is_before_pages(&tree, &own, &library, &read)
+        own.extend(library.iter().cloned());
+        is_before_pages(&Tree::new(all, &read), &own)
+    }
+
+    /// The pages that a change brings, and those that it writes anew.
+    fn new_pages(&self, library: &[String], tree: &Tree<'_>) -> Vec<(String, String)> {
+        let changed = self.changes.iter().filter(|change| {
+            !change.deleted && can_draw(&change.path) && !is_shared(library, &change.path)
+        });
+        let texts =
+            changed.filter_map(|change| Some((change.path.clone(), (tree.read)(&change.path)?)));
+        let is_new = |path: &str, text: &str| {
+            let old = self.read(path);
+            old.is_none_or(|old| is_rewritten(&old, text))
+        };
+        texts
+            .filter(|(path, text)| is_page(tree, path, text) && is_new(path, text))
+            .collect()
     }
 
     /// If the change brings the first page of a project whose app the other rules do not know.
     pub(crate) fn opens(&self) -> Result<bool, CheckError> {
-        let is_new = |change: &&Change| !change.deleted && can_draw(&change.path);
-        let new: Vec<&Change> = self.changes.iter().filter(is_new).collect();
-        if new.is_empty() || git::resolve(self.root, self.base).is_err() {
+        let is_new = |change: &Change| !change.deleted && can_draw(&change.path);
+        if !self.changes.iter().any(is_new) || git::resolve(self.root, self.base).is_err() {
             return Ok(false);
         }
         let read = |path: &str| git::project_text(self.root, path);
         let files = git::tree_paths(self.root, ".")?.into_iter().collect();
-        let folders = folders_now(self.root, &files)?;
+        let library = library_now(self.root, &files)?;
         let tree = Tree::new(files, &read);
-        let is_first = |change: &&Change| {
-            !under(&folders, &change.path)
-                && read(&change.path).is_some_and(|text| is_page(&tree, &change.path, &text))
-        };
-        Ok(new.iter().any(is_first) && self.is_before_pages(&tree.files, &folders))
+        Ok(!self.new_pages(&library, &tree).is_empty()
+            && self.is_before_pages(&tree.files, &library))
     }
 }
 
 /// The findings of a change, and the pages whose imports cannot be followed.
 pub(crate) fn judge(
     before: &Before<'_>,
-    folders: &[String],
+    library: &[String],
     head: &Library,
     tree: &Tree<'_>,
 ) -> Result<(Vec<Location>, Vec<String>), CheckError> {
-    let changed = before.changes.iter().filter(|change| {
-        !change.deleted && can_draw(&change.path) && !under(folders, &change.path)
-    });
-    let texts: Vec<(&str, String)> = changed
-        .filter_map(|change| Some((change.path.as_str(), (tree.read)(&change.path)?)))
-        .collect();
     let mut found = Vec::new();
     let mut unread = Vec::new();
-    let is_new = |path: &str| {
-        let old = before.read(path);
-        old.is_none_or(|text| !draws(path, &text))
-    };
-    let new: Vec<&(&str, String)> = texts
-        .iter()
-        .filter(|(path, text)| is_page(tree, path, text) && is_new(path))
-        .collect();
+    let new = before.new_pages(library, tree);
     // A page that only moves is no first one.
     let gone = before.changes.iter().filter(|change| {
         let old = || before.read(&change.path);
@@ -415,40 +550,49 @@ pub(crate) fn judge(
             && can_draw(&change.path)
             && old().is_some_and(|text| draws(&change.path, &text))
     });
-    let is_start = new.len() > gone.count() && before.is_before_pages(&tree.files, folders);
-    if is_start && let Some((first, _)) = new.first() {
-        let real = real_parts(head);
-        let mut walker = walker_of(tree, &real);
-        let all = new.iter().map(|(path, text)| {
-            let is_taken = takes(&mut walker, &real, path, text);
-            if is_taken.is_none() {
-                unread.push((*path).to_owned());
+    let is_start = new.len() > gone.count() && before.is_before_pages(&tree.files, library);
+    if is_start {
+        let real = shared_parts(head, library);
+        let mut pages = Pages::new(tree, library, &real);
+        for (path, text) in &new {
+            match pages.takes(path, text) {
+                Takes::Part | Takes::Blank => {}
+                Takes::Unknown => unread.push(path.clone()),
+                Takes::None => found.push(path),
             }
-            is_taken
-        });
-        // Each page is asked, so that each one that cannot be followed is named.
-        let all: Vec<Option<bool>> = all.collect();
-        if all.iter().all(|one| *one == Some(false)) {
-            let why = if head.parts.is_empty() {
-                "this is the first page, and the project has no design system yet"
-            } else if real.is_empty() {
-                "this is the first page, and each part of the library is an empty shell that shows nothing"
+        }
+        // With no part at all one step repairs all pages.
+        if real.is_empty() {
+            found.truncate(1);
+        }
+        let why = if !real.is_empty() {
+            "this is a first page, and it draws no part of the library that shows something"
+        } else if head
+            .parts
+            .values()
+            .any(|part| is_shared(library, &part.file))
+        {
+            "this is the first page, and each part of the library is an empty shell that shows nothing"
+        } else {
+            "this is the first page, and the project has no design system yet"
+        };
+        let told = found.into_iter().enumerate().map(|(at, path)| Location {
+            file: path.clone(),
+            line: None,
+            rule: Some(RULE.to_owned()),
+            message: Some(if at == 0 {
+                format!("{why}. {}", step(path))
             } else {
-                "this is the first page, and no new page draws a part of the library that shows something"
-            };
-            found.push(Location {
-                file: (*first).to_owned(),
-                line: None,
-                rule: Some(RULE.to_owned()),
-                message: Some(format!("{why}. {}", step(first))),
-            });
+                why.to_owned()
+            }),
+        });
+        let told: Vec<Location> = told.collect();
+        // One step repairs both, so the page is named one time.
+        if !told.is_empty() {
+            return Ok((told, unread));
         }
     }
-    // One step repairs both, so the page is named one time.
-    if found.is_empty() && (is_start || !head.parts.is_empty()) {
-        found.extend(controls(before, folders, tree, &texts, is_start)?);
-    }
-    Ok((found, unread))
+    Ok((controls(before, library, tree, is_start)?, unread))
 }
 
 /// The buttons and fields that a file draws itself. The rules for React files name theirs already.
@@ -473,24 +617,28 @@ fn controls(
     before: &Before<'_>,
     folders: &[String],
     tree: &Tree<'_>,
-    texts: &[(&str, String)],
     is_start: bool,
 ) -> Result<Vec<Location>, CheckError> {
     let mut found = Vec::new();
     let mut clean: BTreeMap<bool, bool> = BTreeMap::new();
     let has_part = |is_dart: bool| {
-        let mut inside = tree.files.iter().filter(|path| under(folders, path));
+        let mut inside = tree.files.iter().filter(|path| is_shared(folders, path));
         inside.any(|path| can_draw(path) && (ending(path) == "dart") == is_dart)
     };
-    for (path, text) in texts {
-        let now = own_controls(path, text);
+    let changed = before.changes.iter().filter(|change| {
+        !change.deleted && can_draw(&change.path) && !is_shared(folders, &change.path)
+    });
+    for path in changed.map(|change| &change.path) {
+        let now = own_controls(path, &(tree.read)(path).unwrap_or_default());
         if now.is_empty() {
             continue;
         }
         let is_dart = ending(path) == "dart";
         let is_clean = *clean.entry(is_dart).or_insert_with(|| {
             let same = tree.files.iter().filter(|other| {
-                (ending(other) == "dart") == is_dart && can_draw(other) && !under(folders, other)
+                (ending(other) == "dart") == is_dart
+                    && can_draw(other)
+                    && !is_shared(folders, other)
             });
             let has_own = |other: &String| {
                 let old = before.read(other);
@@ -504,7 +652,7 @@ fn controls(
         let old = before.read(path);
         let old = old.map_or_else(Vec::new, |text| own_controls(path, &text));
         found.extend(more(now, &old).into_iter().map(|one| Location {
-            file: (*path).to_owned(),
+            file: path.clone(),
             line: Some(one.line),
             rule: Some(RULE.to_owned()),
             message: Some("a button or field outside the design library, and no other screen draws its own. Use the part of the library, or add the kind that this page needs there".to_owned()),

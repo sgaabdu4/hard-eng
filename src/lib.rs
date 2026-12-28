@@ -75,6 +75,7 @@ mod design_own;
 mod design_pages;
 mod design_parts;
 mod design_proof;
+mod design_real;
 mod design_styles;
 mod design_yes;
 mod docs;

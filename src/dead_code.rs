@@ -4,7 +4,7 @@ use crate::booking;
 use crate::dart_decimate;
 use crate::dart_layers;
 use crate::dart_lints;
-use crate::design_first::Waiting;
+use crate::design_first;
 use crate::fallow::aged::Ages;
 use crate::fallow::started::started;
 use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE, Unbuilt};
@@ -306,10 +306,10 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         };
         let waiting = waiting(run, &now)?;
         // What the waiting parts import waits with them.
-        let now = if waiting.files.is_empty() {
+        let now = if waiting.is_empty() {
             now
         } else {
-            match start(&run.root, &run.listed, &waiting.files)? {
+            match start(&run.root, &run.listed, &waiting)? {
                 Ok(now) => without(&waiting, now),
                 Err(why) => return Ok(Err(why)),
             }
@@ -335,7 +335,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         if by.is_empty() {
             return Ok(Ok((now, fresh, before.is_some(), Vec::new())));
         }
-        let starts = by.keys().chain(&waiting.files).cloned().collect();
+        let starts = by.keys().chain(&waiting).cloned().collect();
         let is_fresh = |file: &str| {
             let mut places = fresh.iter();
             places.any(|place| place.0 == file && place.2 == UNUSED_FILE)
@@ -419,17 +419,22 @@ fn is_unused(rule: &str) -> bool {
 }
 
 /// A design system comes before the pages, so its parts wait for the first page and are not dead.
-fn waiting(run: &Run, now: &Marked) -> Result<Waiting, CheckError> {
-    let is_judged = matches!(run.language, Language::Script | Language::Dart);
-    if is_judged && now.keys().any(|(_, _, rule)| is_unused(rule)) {
-        Waiting::of(&run.root)
-    } else {
-        Ok(Waiting::default())
+fn waiting(run: &Run, now: &Marked) -> Result<BTreeSet<String>, CheckError> {
+    let whole = [
+        UNUSED_FILE,
+        dart_decimate::DEAD_FILE,
+        dart_decimate::UNSHOWN,
+    ];
+    let unused = now.keys().filter(|place| whole.contains(&&*place.2));
+    let unused: BTreeSet<String> = unused.map(|place| place.0.clone()).collect();
+    if unused.is_empty() {
+        return Ok(unused);
     }
+    design_first::waiting(&run.root, &unused)
 }
 
-fn without(waiting: &Waiting, mut now: Marked) -> Marked {
-    now.retain(|(file, _, rule), _| !(is_unused(rule) && waiting.holds(file)));
+fn without(waiting: &BTreeSet<String>, mut now: Marked) -> Marked {
+    now.retain(|(file, _, rule), _| !(is_unused(rule) && waiting.contains(file)));
     now
 }
 

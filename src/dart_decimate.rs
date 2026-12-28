@@ -17,6 +17,8 @@ pub const VERSION: &str = "0.0.83";
 const SCHEMA: &str = "dart-decimate.report.v1";
 const COPY: &str = "dart-decimate/code-duplication";
 pub(crate) const DEAD_FILE: &str = "dart-decimate/dead-file";
+/// A widget that nothing draws, in a file that others may import.
+pub(crate) const UNSHOWN: &str = "dart-decimate/unrendered-widget";
 const UNUSED: &str = "no program, test or public library uses this file. Remove it, or use it";
 const COMPLEX: &str = "dart-decimate/high-";
 /// A package can bring native code, a code generator, a command or a rule set that no Dart file imports.

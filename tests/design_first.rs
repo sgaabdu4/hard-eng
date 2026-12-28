@@ -121,7 +121,7 @@ fn the_first_page_of_each_kind_of_app_waits_for_a_real_part_that_it_draws() -> F
         put(&repo, page, by_hand)?;
         stops(&check(&repo)?, page, "no design system yet");
         put(&repo, kind.part.0, kind.part.1)?;
-        stops(&check(&repo)?, page, "no new page draws a part");
+        stops(&check(&repo)?, page, "draws no part of the library");
         put(&repo, page, kind.drawn)?;
         passes(&check(&repo)?);
     }
@@ -179,7 +179,7 @@ fn a_design_system_alone_owes_no_page_and_its_first_page_draws_from_it() -> Fine
     stops(
         &check(&repo)?,
         "web/src/pages/bill.tsx",
-        "no new page draws a part",
+        "draws no part of the library",
     );
     put(&repo, "web/src/pages/bill.tsx", TITLED)?;
     passes(&check(&repo)?);
@@ -269,6 +269,191 @@ fn a_button_drawn_by_hand_stops_while_no_other_screen_has_one() -> Fine {
     Ok(())
 }
 
+/// A project of these files, with these new ones on it.
+fn with(name: &str, old: &[(&str, &str)], new: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
+    let repo = based(name, &json!({}), old)?;
+    for (path, text) in new {
+        put(&repo, path, text)?;
+    }
+    Ok(repo)
+}
+
+fn widget(name: &str, body: &str) -> String {
+    format!(
+        "class {name} extends StatelessWidget {{\n  @override\n  Widget build(BuildContext context) => {body};\n}}\n"
+    )
+}
+
+#[test]
+fn a_part_counts_wherever_the_first_page_draws_it() -> Fine {
+    let [.., flutter, _] = &KINDS;
+    let page = widget("BillPage", "BillBody()");
+    let body = widget("BillBody", "AppTitle('Bills')");
+    let files = [
+        flutter.part,
+        (flutter.page.0, page.as_str()),
+        ("shop/lib/bill_body.dart", body.as_str()),
+    ];
+    passes(&check(&with("first-far", &[flutter.settings], &files)?)?);
+
+    let part = widget("AppSelect<T>", "Text('a')");
+    let page = widget("BillPage", "AppSelect<List<int>>(1)");
+    let files = [
+        ("shop/lib/ui/atoms/app_select.dart", part.as_str()),
+        (flutter.page.0, page.as_str()),
+    ];
+    passes(&check(&with("first-typed", &[flutter.settings], &files)?)?);
+
+    let nuxt = "{\"name\": \"web\", \"dependencies\": {\"nuxt\": \"4.0.0\"}}";
+    let files = [
+        (
+            "web/components/atoms/AppTitle.vue",
+            "<template><h1><slot /></h1></template>\n",
+        ),
+        (
+            "web/pages/index.vue",
+            "<template><AtomsAppTitle>Bills</AtomsAppTitle></template>\n",
+        ),
+    ];
+    let repo = with("first-nuxt", &[("web/package.json", nuxt)], &files)?;
+    passes(&check(&repo)?);
+    Ok(())
+}
+
+#[test]
+fn pages_of_a_server_and_screens_in_the_folder_of_the_library_are_old_pages_too() -> Fine {
+    let old = [
+        ("web/package.json", REACT),
+        ("views/bills/index.html.erb", "<h1>Bills</h1>\n"),
+        ("views/bills/show.html.erb", "<h1>Bill</h1>\n"),
+    ];
+    let new = [("web/src/pages/bill.tsx", BILL)];
+    passes(&check(&with("first-server", &old, &new)?)?);
+
+    let [.., flutter, _] = &KINDS;
+    let old = [
+        flutter.settings,
+        ("shop/lib/ui/home/home_screen.dart", flutter.page.1),
+        ("shop/lib/ui/sale/sale_screen.dart", flutter.page.1),
+    ];
+    let repo = with("first-ui-old", &old, &[flutter.page])?;
+    passes(&check(&repo)?);
+    // The same place is judged in a new app.
+    let page = "shop/lib/ui/home/home_screen.dart";
+    let new = [(page, flutter.page.1)];
+    let repo = with("first-ui-new", &[flutter.settings], &new)?;
+    stops(&check(&repo)?, page, "no design system yet");
+    Ok(())
+}
+
+#[test]
+fn a_page_with_another_name_or_a_lost_import_waits_too() -> Fine {
+    let app =
+        "import { Board } from \"./board\";\n\nexport function App() {\n  return <Board />;\n}\n";
+    let files = [("web/src/App.tsx", app), ("web/src/board.tsx", BILL)];
+    let mut files = files.to_vec();
+    if let Some(board) = files.last_mut() {
+        board.1 = "export function Board() {\n  return <h1>Bills</h1>;\n}\n";
+    }
+    let react = [("web/package.json", REACT)];
+    let ran = check(&with("first-app", &react, &files)?)?;
+    stops(&ran, "web/src/App.tsx", "no design system yet");
+
+    let next = "{\"name\": \"web\", \"dependencies\": {\"next\": \"16.0.0\"}}";
+    let files = [
+        (
+            "web/app/page.tsx",
+            "export { default } from \"../src/bill\";\n",
+        ),
+        (
+            "web/src/bill.tsx",
+            "export default function Bill() {\n  return <h1>Bills</h1>;\n}\n",
+        ),
+    ];
+    let ran = check(&with(
+        "first-handed",
+        &[("web/package.json", next)],
+        &files,
+    )?)?;
+    stops(&ran, "web/app/page.tsx", "no design system yet");
+
+    let page = "web/src/pages/bill.tsx";
+    let lost = format!("import \"no-such-kit\";\n\n{BILL}");
+    let ran = check(&with("first-lost", &react, &[(page, &lost)])?)?;
+    stops(&ran, page, "no design system yet");
+    Ok(())
+}
+
+#[test]
+fn parts_that_only_look_like_parts_do_not_count() -> Fine {
+    let react = [("web/package.json", REACT)];
+    let (page, part) = (
+        "web/src/pages/bill.tsx",
+        "web/src/components/atoms/title.tsx",
+    );
+    let repo = with("first-looks", &react, &[(page, TITLED)])?;
+    for fake in [
+        "// styled\nexport function Title() {\n  return null;\n}\n",
+        "export function Title() {\n  return <div />;\n}\n",
+        "export function Title() {\n  return null;\n}\n\nexport function Note() {\n  return <p>a</p>;\n}\n",
+    ] {
+        put(&repo, part, fake)?;
+        let ran = check(&repo)?;
+        assert_eq!(first(&ran), [format!("{page} design-first")], "{fake}");
+    }
+    let [.., flutter, _] = &KINDS;
+    let new = [(flutter.page.0, flutter.drawn)];
+    let repo = with("first-boxes", &[flutter.settings], &new)?;
+    for body in ["Container()", "const Column()"] {
+        put(&repo, flutter.part.0, &widget("AppTitle", body))?;
+        stops(&check(&repo)?, flutter.page.0, "empty shell");
+    }
+    put(
+        &repo,
+        flutter.part.0,
+        &widget("AppTitle", "Container(color: ink)"),
+    )?;
+    passes(&check(&repo)?);
+    Ok(())
+}
+
+#[test]
+fn each_first_page_is_asked_and_a_few_loose_parts_are_no_grown_project() -> Fine {
+    let start = [
+        ("web/package.json", REACT),
+        ("web/src/App.tsx", BILL),
+        ("web/src/chart.tsx", BILL),
+        ("web/src/menu.tsx", BILL),
+    ];
+    let new = [
+        ("web/src/components/atoms/title.tsx", TITLE),
+        ("web/src/pages/bill.tsx", TITLED),
+        ("web/src/pages/buy.tsx", BILL),
+        ("web/src/pages/sale.tsx", BILL),
+    ];
+    let ran = check(&with("first-each", &start, &new)?)?;
+    let wanted = ["buy", "sale"].map(|name| format!("web/src/pages/{name}.tsx design-first"));
+    assert_eq!(first(&ran), wanted, "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn the_start_page_that_becomes_the_first_real_page_waits_too() -> Fine {
+    let next = "{\"name\": \"web\", \"dependencies\": {\"next\": \"16.0.0\"}}";
+    let start = "export default function Home() {\n  return <h1>Welcome</h1>;\n}\n";
+    let page = "web/app/page.tsx";
+    let real = "export default function Bills() {\n  const open = useOpenBills();\n  return (\n    <section>\n      <h1>Open bills</h1>\n      <ul>{open.map((bill) => <li key={bill.id}>{bill.amount}</li>)}</ul>\n    </section>\n  );\n}\n";
+    let repo = with(
+        "first-rewritten",
+        &[("web/package.json", next), (page, start)],
+        &[(page, real)],
+    )?;
+    stops(&check(&repo)?, page, "no design system yet");
+    put(&repo, page, &start.replace("Welcome", "Hello"))?;
+    passes(&check(&repo)?);
+    Ok(())
+}
+
 /// What the hook answers to an edit of these files, for Claude, Codex and Antigravity.
 fn edits(repo: &Repo, file: &str, more: &str) -> Result<[String; 3], Box<dyn Error>> {
     let patch = format!("*** Begin Patch\n*** Add File: {file}\n+a\n{more}*** End Patch\n");
@@ -335,5 +520,32 @@ fn the_first_page_is_refused_before_it_is_written_in_each_client() -> Fine {
         put(&repo, &format!("web/src/pages/{name}.tsx"), BILL)?;
     }
     assert!(is_quiet(edits(&repo, page, "")?));
+    Ok(())
+}
+
+#[test]
+fn the_hook_leaves_the_files_of_a_server_alone() -> Fine {
+    let server = "{\"name\": \"api\", \"dependencies\": {\"express\": \"5.0.0\"}}";
+    let old = [
+        ("api/package.json", server),
+        (
+            "frog/pubspec.yaml",
+            "name: api\ndependencies:\n  dart_frog: ^1.0.0\n",
+        ),
+        ("web/package.json", REACT),
+    ];
+    let repo = based("first-hook-server", &json!({}), &old)?;
+    put(&repo, "AGENTS.md", &hard_eng::install::marked_block())?;
+    for file in [
+        "api/routes/users.js",
+        "api/src/pages/print.tsx",
+        "frog/routes/index.dart",
+        "web/src/routes/api/+server.js",
+        "web/pages/api/pay.tsx",
+        "web/emails/WelcomePage.tsx",
+    ] {
+        let all = edits(&repo, file, "")?;
+        assert!(all.iter().all(String::is_empty), "{file}: {all:?}");
+    }
     Ok(())
 }

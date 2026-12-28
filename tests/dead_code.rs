@@ -1222,3 +1222,17 @@ fn a_folder_with_the_name_of_a_library_and_no_part_in_it_waits_for_nothing() -> 
     project.write(print, "export const print = 1;\n")?;
     project.names(&[&format!("{print}:1 fallow/unused-file")])
 }
+
+#[test]
+fn a_library_that_is_in_use_waits_for_no_page() -> Fine {
+    let mut project = Project::new("dead-library-used")?;
+    let part = "export function Title() {\n  return <h1>a</h1>;\n}\n";
+    project.write("packages/shared/src/ui/title.tsx", part)?;
+    let old = fs::read_to_string(project.repo.root.join(INDEX))?;
+    let index = "export { Title } from \"./ui/title\";\n";
+    project.write(INDEX, &(old + index))?;
+    project.commit()?;
+    let dead = "packages/shared/src/ui/dead.tsx";
+    project.write(dead, &part.replace("Title", "Dead"))?;
+    project.names(&[&format!("{dead}:1 fallow/unused-file")])
+}
