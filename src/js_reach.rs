@@ -161,7 +161,21 @@ pub(crate) fn surely_reached(loaded: &work::Loaded, tests: &Paths) -> Result<Pat
         };
         found.extend(reached.ok_or_else(|| format!("each test can load {file}"))?);
     }
+    // Then no start says how much the tests of the package run.
+    if found.is_empty() && changed.iter().any(|file| tsc::is_source(file)) {
+        return Err("a script changed and no test reaches it".to_owned());
+    }
     Ok(found)
+}
+
+/// The files that each test loads by its imports, or `None` when that cannot be known.
+pub(crate) fn loads(loaded: &work::Loaded, tests: &Paths) -> Option<BTreeMap<String, Paths>> {
+    let edges = Project::read(loaded).ok()?.edges();
+    let loads = tests.iter().map(|test| {
+        let files = edges.sources(Paths::from([test.clone()]));
+        (test.clone(), files)
+    });
+    Some(loads.collect())
 }
 
 fn all_known(loaded: &work::Loaded) -> Result<Paths, String> {
@@ -177,6 +191,9 @@ fn known<'a>(loaded: &work::Loaded, change: &'a git::Change) -> Result<&'a Strin
     if change.deleted {
         return Err(format!("{path} is gone"));
     }
+    if loaded.root.join(path).is_symlink() {
+        return Err(format!("{path} is a link"));
+    }
     if !is_known || !git::is_project_file(&loaded.root, path) {
         return Err(format!("any test can depend on {path}"));
     }
@@ -190,6 +207,8 @@ const FOLLOWED: usize = 60;
 struct Project<'a> {
     loaded: &'a work::Loaded,
     texts: Vec<(&'a String, String)>,
+    /// Each link that Git holds, with the file or folder of the project that it leads to.
+    links: Vec<(&'a String, String)>,
     edges: OnceLock<Edges>,
     reads: OnceLock<Vec<(&'a String, Reads)>>,
     /// What `is_open` accepts, and what it accepts with each program.
@@ -206,20 +225,60 @@ impl<'a> Project<'a> {
             Some(text) => text.clone(),
             None => loaded.text(file),
         };
-        let texts = files.filter_map(|file| Some((file, read(file)?)));
+        let texts: Vec<_> = files.filter_map(|file| Some((file, read(file)?))).collect();
+        let is_hidden = |(file, text): &&(&String, String)| {
+            file.ends_with(".toml") && text.contains("jsxImportSource")
+                || file.ends_with("package.json") && text.contains("jsx-import-source")
+        };
+        if let Some((file, _)) = texts.iter().find(is_hidden) {
+            return Err(format!("{file} names what each page loads"));
+        }
+        let top = loaded.root.canonicalize().map_err(|why| why.to_string())?;
+        let links = loaded.listed.iter().filter_map(|file| {
+            let link = loaded.root.join(file);
+            let target = link.is_symlink().then(|| link.canonicalize().ok())??;
+            let target = target.strip_prefix(&top).ok()?.to_str()?.to_owned();
+            Some((file, target))
+        });
         Ok(Self {
             loaded,
-            texts: texts.collect(),
+            links: links.collect(),
+            texts,
             edges: OnceLock::new(),
             reads: OnceLock::new(),
             open: Default::default(),
         })
     }
 
+    /// The files with each name that a link gives them.
+    fn names(&self, files: &Paths) -> Paths {
+        // A link into its own folder gives names without end, and its first ones say all.
+        const ROUNDS: usize = 4;
+        let mut found = files.clone();
+        for _ in 0..ROUNDS {
+            let more = found.iter().flat_map(|file| {
+                self.links.iter().filter_map(move |(link, target)| {
+                    let inside = match target.as_str() {
+                        "" => file.as_str(),
+                        target if target == file => return Some((*link).clone()),
+                        target => file.strip_prefix(target)?.strip_prefix('/')?,
+                    };
+                    Some(format!("{link}/{inside}"))
+                })
+            });
+            let more: Paths = more.collect();
+            if more.is_subset(&found) {
+                break;
+            }
+            found.extend(more);
+        }
+        found
+    }
+
     /// The changed files and those that read one of them by its name.
     fn readers(&self, changed: &Paths) -> Paths {
-        let mut found = changed.clone();
-        let mut next = changed.clone();
+        let mut found = self.names(changed);
+        let mut next = found.clone();
         while !next.is_empty() {
             let readers = self.texts.iter().filter(|(file, text)| {
                 !found.contains(*file) && next.iter().any(|one| documents::reads(file, text, one))
@@ -227,10 +286,9 @@ impl<'a> Project<'a> {
             let readers: Paths = readers.map(|(file, _)| (*file).clone()).collect();
             found.extend(readers.iter().cloned());
             // An import leads on from a script. Only a name leads on from another file.
-            next = readers
-                .into_iter()
-                .filter(|file| !tsc::is_source(file))
-                .collect();
+            let texts = readers.into_iter().filter(|file| !tsc::is_source(file));
+            next = self.names(&texts.collect());
+            found.extend(next.iter().cloned());
         }
         found
     }
@@ -264,6 +322,9 @@ impl<'a> Project<'a> {
             let all = named.into_iter().chain(inside);
             edges.imports.extend(all.map(|one| (file.clone(), one)));
         }
+        let links = self.links.iter();
+        let links = links.map(|(link, target)| ((*link).clone(), target.clone()));
+        edges.imports.extend(links);
         edges
     }
 
@@ -286,7 +347,8 @@ impl<'a> Project<'a> {
 
     /// The file, those that name it, and those that can read it by a name that does not stand in them.
     fn leading(&self, file: &str) -> Paths {
-        let mut found = self.readers(&Paths::from([file.to_owned()]));
+        let names = self.names(&Paths::from([file.to_owned()]));
+        let mut found = self.readers(&names);
         let reads = self.reads.get_or_init(|| {
             let scripts = self.texts.iter().filter(|(one, _)| can_run(one));
             let own = self.loaded.own_names.clone().unwrap_or_default();
@@ -294,7 +356,9 @@ impl<'a> Project<'a> {
                 .map(|(one, text)| (*one, Reads::of(one, text, &own)))
                 .collect()
         });
-        let free = reads.iter().filter(|(_, reads)| reads.holds(file));
+        let free = reads
+            .iter()
+            .filter(|(_, reads)| names.iter().any(|name| reads.holds(name)));
         found.extend(free.map(|(one, _)| (*one).clone()));
         found
     }
@@ -334,7 +398,7 @@ impl<'a> Project<'a> {
     fn reached(&self, tests: &Paths, changed: &Paths) -> Result<Paths, String> {
         let targets = self.readers(changed);
         let only_documents = changed.iter().all(|file| is_text_for_people(file));
-        if targets == *changed && only_documents {
+        if targets == self.names(changed) && only_documents {
             return Ok(Paths::new());
         }
         let edges = self.edges.get_or_init(|| self.edges());
