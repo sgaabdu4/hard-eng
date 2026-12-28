@@ -146,6 +146,7 @@ pub(crate) fn step(
 }
 
 pub(crate) use files::settings;
+pub(crate) use folders::is_config;
 
 /// The Appwrite config file at `path` with each list that it takes from another file.
 pub(crate) fn config_now(root: &Path, path: &str) -> Result<Object, String> {

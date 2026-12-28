@@ -66,7 +66,7 @@ fn asked<'a>(words: &[&'a str]) -> Result<Asked<'a>, String> {
 /// The one config file of the project.
 fn found(root: &Path) -> Result<String, String> {
     let files = git::tree_files(root, ".").map_err(|error| error.0)?;
-    let is_config = |path: &&String| is_own(path) && APPWRITE.contains(&split(path).1);
+    let is_config = |path: &&String| is_own(path) && schema_step::is_config(split(path).1);
     let all: Vec<&String> = files.iter().filter(is_config).collect();
     match all[..] {
         [one] => Ok(one.clone()),
@@ -101,14 +101,13 @@ fn is_id(text: &str) -> bool {
         .all(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte))
 }
 
-/// Nothing when the file states no tables and no buckets.
-fn compared(server: &Server, file: &Object) -> Result<Option<Vec<Difference>>, String> {
+/// The kinds of things that were compared, and what differs.
+type Compared = (Vec<&'static str>, Vec<Difference>);
+
+fn compared(server: &Server, file: &Object) -> Result<Compared, String> {
     let stated = Stated::of(file)?;
-    if stated.is_empty() {
-        return Ok(None);
-    }
     let live = server.held(&stated)?;
-    compare::compare(&stated, &live).map(Some)
+    Ok((stated.kinds(), compare::compare(&stated, &live)?))
 }
 
 /// What a server on this machine lacks of the config file, for `hard-eng stack` after its push.
@@ -120,7 +119,7 @@ pub(crate) fn local(
 ) -> Result<Vec<Difference>, String> {
     let file = schema_step::config_now(root, config)?;
     let server = Server::new(&format!("{address}/v1"), true, project, key);
-    Ok(compared(&server, &file)?.unwrap_or_default())
+    Ok(compared(&server, &file)?.1)
 }
 
 pub(crate) fn told(differences: &[&Difference]) -> String {
@@ -155,14 +154,16 @@ fn run(asked: &Asked<'_>) -> Result<(String, bool), String> {
         ));
     }
     let server = Server::new(&address, is_local, project, key.trim());
-    let all = compared(&server, &file)?;
-    let all = all.ok_or_else(|| format!("{config} states no tables and no buckets"))?;
+    let (kinds, all) = compared(&server, &file)?;
+    if kinds.is_empty() {
+        return Err(format!("{config} states no tables and no buckets"));
+    }
     let (more, wrong): (Vec<&Difference>, Vec<&Difference>) =
         all.iter().partition(|one| one.kind == Kind::More);
     let place = format!("the project {project} at {}", one_line(&address));
     let is_same = wrong.is_empty() && (more.is_empty() || !asked.is_strict);
     let mut said = if wrong.is_empty() {
-        format!("{place} holds the tables and buckets of {config}\n")
+        format!("{place} holds the {} of {config}\n", kinds.join(", "))
     } else {
         format!("{place} differs from {config}:\n{}", told(&wrong))
     };

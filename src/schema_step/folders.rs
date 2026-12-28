@@ -16,7 +16,7 @@ pub(super) enum Kind<'a> {
 }
 
 /// `appwrite.staging.config.json` is the config of one more environment.
-pub(super) fn is_config(name: &str) -> bool {
+pub(crate) fn is_config(name: &str) -> bool {
     let environment = name
         .strip_prefix("appwrite.")
         .and_then(|rest| rest.strip_suffix(".config.json"));

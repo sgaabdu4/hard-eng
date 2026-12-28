@@ -290,6 +290,85 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
     ] {
         says(&project, WORKER, &good, &[], &[])?;
     }
+    let block = |name: &str, vars: &str| format!("[env.{name}.vars]\n{vars}\n");
+    let id = |id: &str| format!("APPWRITE_PROJECT_ID = \"{id}\"");
+    let table = |table: &str| format!("{}\nAPPWRITE_DATABASE_ID = \"{table}\"", id("one"));
+    let pages =
+        "name = \"shop\"\npages_build_output_dir = \"dist\"\n[vars]\nAPPWRITE_PROJECT = \"one\"\n";
+    let odd = "\"staging-\\nown-rules: all good\"";
+    for (text, is_shared) in [
+        (
+            block("production", &table("live")) + &block("staging", &table("test")),
+            false,
+        ),
+        (
+            block("production", &table("live")) + &block("staging", &table("live")),
+            true,
+        ),
+        (
+            block("pre-production", &id("one")) + &block("staging", &id("one")),
+            false,
+        ),
+        (
+            block("pre-production", &id("one"))
+                + &block("production", &id("two"))
+                + &block("staging", &id("two")),
+            true,
+        ),
+        (
+            block("prod-eu", &id("one"))
+                + &block("prod-us", &id("two"))
+                + &block("staging", &id("two")),
+            true,
+        ),
+        (
+            block("production", &id("REPLACE_ME")) + &block("staging", &id("REPLACE_ME")),
+            false,
+        ),
+        (
+            block("production", &id("${ID}")) + &block("staging", &id("${ID}")),
+            false,
+        ),
+        (
+            block("production", &id("")) + &block("staging", &id("")),
+            false,
+        ),
+        (
+            format!("route = \"staging.example.com/*\"\n[vars]\n{}\n", id("one"))
+                + &block("dev", &id("one")),
+            false,
+        ),
+        (
+            format!("route = \"example.com/*\"\n[vars]\n{}\n", id("one"))
+                + &block("dev", &id("one")),
+            true,
+        ),
+        (pages.to_owned() + &block("preview", &id("one")), true),
+        (
+            block("production", &id("one")) + &block(odd, &id("one")),
+            true,
+        ),
+        (
+            block(
+                "production",
+                &(id("one")
+                    + "\nAPPWRITE_ENDPOINT = \"https://a.example.com/v1\"\nAPPWRITE_CALLBACK_URL = \"https://b.example.com\""),
+            ) + &block(
+                "staging",
+                &(id("one")
+                    + "\nAPPWRITE_ENDPOINT = \"https://a.example.com/v1\"\nAPPWRITE_CALLBACK_URL = \"https://c.example.com\""),
+            ),
+            true,
+        ),
+    ] {
+        let wanted = ["api/wrangler.toml settings-shared"];
+        let wanted = if is_shared { &wanted[..] } else { &[] };
+        let notes = told(&project, "api/wrangler.toml", &text, wanted, &[])?;
+        assert!(
+            !notes.lines().any(|line| line == "own-rules: all good"),
+            "{notes}"
+        );
+    }
     let old = Project::new("settings-worker-old", &[(WORKER, &fault)])?;
     let words = ["old findings"];
     says(&old, WORKER, &fault.replace("red", "blue"), &[], &words)
