@@ -213,15 +213,19 @@ fn write_programs(
     Ok(())
 }
 
-/// The files whose tests Dart lists as failed at the end. The name of a program with several files stands before that of the file.
+/// The files with a test that Dart marks as failed. The name of a program can stand before that of the file. Only newer
+/// versions of Dart's `test` also list the failed tests at the end.
 fn failed_files<'a>(files: &'a [(String, String)], red: Option<&Red>) -> Vec<&'a str> {
     let said = red.map(|red| red.said.as_str()).unwrap_or_default();
-    let Some((_, list)) = said.rsplit_once("\nFailing tests:\n") else {
-        return Vec::new();
-    };
-    let lines = list.lines().take_while(|line| line.starts_with("  "));
-    let named: BTreeSet<&str> = lines
-        .filter_map(|line| line.split_once("_test.dart: ")?.1.split(' ').next())
+    let marked = |line: &'_ str| line.starts_with('+') && line.ends_with(" [E]");
+    let named: BTreeSet<&str> = said
+        .lines()
+        .filter(|line| marked(line))
+        .filter_map(|line| {
+            let (_, test) = line.split_once(": ")?;
+            let of_program = test.split_once("_test.dart: ");
+            of_program.map_or(test, |(_, test)| test).split(' ').next()
+        })
         .collect();
     let files = files.iter().map(|(inner, _)| inner.as_str());
     files
@@ -650,7 +654,7 @@ mod tests {
     use super::{Red, failed_files};
 
     #[test]
-    fn only_the_files_that_dart_lists_as_failed_are_named() {
+    fn only_the_files_that_dart_marks_as_failed_are_named() {
         let files = [
             "test/a_test.dart",
             "test/deep/a_test.dart",
@@ -662,7 +666,7 @@ mod tests {
             said: said.to_owned(),
         };
         let listed = red(
-            "\n+3 -2: Some tests failed.\n\nFailing tests:\n  test/together/part_0_test.dart: deep/a_test.dart adds one\n  test/together/part_1_test.dart: b_test.dart group: adds\n\nConsider a_test.dart\n",
+            "+0 -1: test/together/part_0_test.dart: deep/a_test.dart adds one [E]\n  Expected: <2>\n  test/a_test.dart 2:35  main.<fn>\n+3 -2: b_test.dart group: adds [E]\n+3 -2: Some tests failed.\n",
         );
         assert_eq!(
             failed_files(&files, Some(&listed)),
@@ -671,7 +675,8 @@ mod tests {
         for said in [
             "",
             "Failed to load",
-            "\nFailing tests:\n  test/together/part_0_test.dart: loading\n",
+            "+0 -1: loading test/together/part_0_test.dart [E]\n",
+            "  the text a_test.dart of a test [E]\n",
         ] {
             assert!(failed_files(&files, Some(&red(said))).is_empty());
         }
