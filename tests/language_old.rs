@@ -269,27 +269,34 @@ fn old_faults_of_a_shell_script_stop_no_edit_and_a_new_one_does() -> Tested {
 
 #[test]
 fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested {
-    let head = "#!/bin/bash\ncount=1\necho $count\n";
-    let large = format!("{head}{}echo one\n", "# a line of words\n".repeat(12_000));
-    let caller = "#!/bin/bash\n. ./big.sh\necho one\n";
+    let dead = "stop() {\n  exit 1\n  echo never\n}\nstop\n";
+    let words = "# a line of words\n".repeat(12_000);
+    let large = format!("#!/bin/bash\n{words}echo one\n");
     let files = [
         ("big.sh", large.as_str()),
-        ("small.sh", &format!("{head}echo one\n")),
-        ("caller.sh", caller),
+        ("reads.sh", "#!/bin/bash\n. ./big.sh\necho one\n"),
+        ("far.sh", "#!/bin/bash\nsource \"./reads.sh\"\necho one\n"),
+        ("small.sh", "#!/bin/bash\n# goes with big.sh\necho one\n"),
+        (
+            "own.sh",
+            "#!/bin/bash\n# shellcheck extended-analysis=false\necho one\n",
+        ),
     ];
     let repo = project("large-shell", &files)?;
-    for file in ["big.sh", "small.sh", "caller.sh"] {
-        edit(&repo, file, "echo one", "echo two")?;
+    for (file, _) in files {
+        edit(&repo, file, "echo one\n", dead)?;
     }
-    // The old line of the large script is a finding only when nothing follows the number.
-    let heard = said(&repo, "check", 0)?;
-    let note = "too large to follow each value: big.sh, caller.sh";
-    has(&heard, &[note, "1 old finding on lines"]);
-    edit(&repo, "big.sh", "echo two", "cat $2")?;
-    edit(&repo, "small.sh", "echo two", "cat $2")?;
     let heard = said(&repo, "check", 1)?;
-    has(&heard, &["big.sh:12004 SC2086", "small.sh:4 SC2086"]);
-    lacks(&heard, &["big.sh:3 SC2086: ", "small.sh:3 SC2086"]);
+    let note =
+        "too large to look for unquoted values and code that never runs: big.sh, far.sh, reads.sh";
+    has(&heard, &["small.sh:5 SC2317", note]);
+    lacks(&heard, &["big.sh:", "reads.sh:", "far.sh:", "own.sh:"]);
+    edit(&repo, "small.sh", dead, "echo one\n")?;
+    // A plain number needs no quotes, and here nothing knows that it is one.
+    edit(&repo, "big.sh", dead, "count=1\necho $count\n")?;
+    said(&repo, "check", 0)?;
+    edit(&repo, "big.sh", "count=1\n", "count=`date`\nread count\n")?;
+    has(&said(&repo, "check", 1)?, &["big.sh:12003 SC2162"]);
     Ok(())
 }
 

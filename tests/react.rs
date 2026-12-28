@@ -483,6 +483,47 @@ fn a_change_that_takes_one_of_three_old_copies_away_passes() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_copy_that_goes_makes_no_other_one_new_in_a_file_that_is_read_too() -> Fine {
+    let user = |text: &str| format!("import \"./a\";\n{text}");
+    let (one, two) = (copied("One"), copied("Two"));
+    let twice = format!("{one}{two}");
+    let near = user(&copied("Near"));
+    let base = [
+        MANIFEST,
+        ("src/a.tsx", twice.as_str()),
+        ("src/b.tsx", &near),
+        ("src/c.tsx", &copied("Far")),
+    ];
+    let project = project("react-copies-near", &base, &[("src/a.tsx", &two)])?;
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    let touched = format!("{near}\nexport const more = 1;\n");
+    project.edit(&[("src/a.tsx", GOOD), ("src/b.tsx", &touched)])?;
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_new_copy_is_named_beside_an_old_one_in_a_file_that_is_read_too() -> Fine {
+    let (old, new) = (copied("Old"), copied("New"));
+    let base = [
+        MANIFEST,
+        ("src/a.tsx", old.as_str()),
+        ("src/b.tsx", &copied("Two")),
+    ];
+    let touched = format!("{old}\nexport const more = 1;\n");
+    let edits = [("src/a.tsx", touched.as_str()), ("src/c.tsx", &new)];
+    let all = project("react-copies-beside", &base, &edits)?.check()?;
+    assert_eq!(
+        places(&all),
+        ["src/c.tsx:3 react-doctor/duplicate-jsx-subtree"],
+        "{all}"
+    );
+    Ok(())
+}
+
 /// Says with which words it was started.
 const STAND_IN: &str = r#"
 import { writeFileSync } from "node:fs";

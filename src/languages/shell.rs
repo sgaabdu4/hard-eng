@@ -17,6 +17,8 @@ const UNREAD_SHELLS: [&str; 6] = ["zsh", "fish", "csh", "tcsh", "nu", "pwsh"];
 const NOT_FOLLOWED: u32 = 1091;
 /// ShellCheck follows the values through a script. In one of 290 KB, a common tool, this takes over a minute and several GB.
 const LARGE: u64 = 200_000;
+/// An unquoted value. When nothing follows the values, a plain number is one too.
+const UNQUOTED: u32 = 2086;
 
 /// A tool makes the script out of such a file, and its own signs are no shell.
 const TEMPLATES: [&str; 18] = [
@@ -243,19 +245,45 @@ fn callers(run: &Run<'_>, gone: &[&String], judged: &BTreeSet<&String>) -> Vec<S
         .collect()
 }
 
-/// The scripts that are very large together with the large ones that they name, and so may read.
+/// Whether a line of the script reads the file with this name into it.
+fn reads(text: &str, name: &str) -> bool {
+    let is_command = |word: &str| matches!(word, "." | "source" | "\\.");
+    let is_named = |word: &str| {
+        let word = word.trim_end_matches([';', ')', '}', '&', '|']);
+        let word = word.trim_matches(['"', '\'']);
+        word.rsplit(['/', '=']).next() == Some(name)
+    };
+    text.lines().any(|line| {
+        let is_hint = line.trim_start().starts_with("# shellcheck source=");
+        let mut words = line.split_whitespace();
+        let is_read = is_hint || !line.trim_start().starts_with('#') && words.any(is_command);
+        is_read && words.any(is_named)
+    })
+}
+
+/// The scripts that are very large together with the large ones that they read, also through another one.
 fn large(run: &Run<'_>, all: &[String]) -> BTreeSet<String> {
     let size = |path: &str| fs::metadata(run.root.join(path)).map_or(0, |about| about.len());
-    let parts = run.files(|path| has_ending(path) && size(path) > LARGE / 4);
-    let read = |path: &String| -> u64 {
-        let text = text_of(run.root, path).unwrap_or_default();
-        let named = parts.iter().filter(|part| {
-            let name = part.rsplit('/').next().unwrap_or(part);
-            *part != path && text.contains(name)
-        });
-        size(path) + named.map(|part| size(part)).sum::<u64>()
+    let scripts = run.files(has_ending);
+    if !scripts.iter().chain(all).any(|path| size(path) > LARGE / 4) {
+        return BTreeSet::new();
+    }
+    let whole = |path: &String| {
+        let mut held = BTreeSet::from([path]);
+        let mut left = vec![path];
+        while let Some(one) = left.pop() {
+            let text = text_of(run.root, one).unwrap_or_default();
+            for part in &scripts {
+                let name = part.rsplit('/').next().unwrap_or(part);
+                if !held.contains(part) && text.contains(name) && reads(&text, name) {
+                    held.insert(part);
+                    left.push(part);
+                }
+            }
+        }
+        held.into_iter().map(|part| size(part)).sum::<u64>()
     };
-    let is_large = |path: &&String| read(path) > LARGE;
+    let is_large = |path: &&String| whole(path) > LARGE;
     all.iter().filter(is_large).cloned().collect()
 }
 
@@ -299,7 +327,8 @@ fn found_in(
             "--source-path=SCRIPTDIR",
             "--format=json1",
         ])
-        .arg(format!("--extended-analysis={follows}"))
+        // Only this word is given, because the other one would undo what a script asks for itself.
+        .args((!follows).then_some("--extended-analysis=false"))
         .args(path_args(all));
     let output = tools.output(TOOL, command)?;
     let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
@@ -318,7 +347,7 @@ fn found_in(
                 let is_lost = is_gone(named) && !is_near(run.root, &one, named);
                 is_lost || is_own && !is_of_machine(run.root, &one, named)?
             }
-            None => is_own,
+            None => is_own && (follows || one.code != UNQUOTED),
         };
         if is_kept {
             findings.push(Location {
@@ -357,7 +386,10 @@ pub(super) fn judge(
         reports,
         note: (!large.is_empty()).then(|| {
             let names: Vec<&str> = large.iter().map(String::as_str).collect();
-            format!("too large to follow each value: {}", names.join(", "))
+            format!(
+                "too large to look for unquoted values and code that never runs: {}",
+                names.join(", ")
+            )
         }),
         ..Told::default()
     };

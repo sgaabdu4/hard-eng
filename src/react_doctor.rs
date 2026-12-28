@@ -46,6 +46,9 @@ const MOST_IMPORTERS: usize = 50;
 const COPIED_BYTES: u64 = 1 << 20;
 /// The search for copied markup, and how its report starts when a file or the project is too large for it.
 const COPIES: &str = "dead-code";
+/// The rule of this search, and the words before the place of the markup in its component.
+const COPY_RULE: &str = "duplicate-jsx-subtree";
+const COPY_PLACE: &str = "Composition path: ";
 const TOO_LARGE: &str = "Maintainability analysis was incomplete: ";
 /// Files that change no finding.
 const UNREAD: [&str; 4] = [".md", ".mdx", ".dart", ".py"];
@@ -80,11 +83,22 @@ struct Finding {
     rule: String,
     message: String,
     line: u32,
+    #[serde(default)]
+    related_locations: Vec<Related>,
+}
+
+/// Another copy of the same markup.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Related {
+    file_path: String,
+    line: u32,
+    message: String,
 }
 
 /// The two scans. The lint takes the changed files alone, and the security rules read the whole package.
-/// Only the lint searches for copied markup: it names a copy in a changed file. The other scan would name
-/// the first file with a copy, also when the change only takes a copy away.
+/// Only the lint searches for copied markup: it names the copies in the files that it takes. The other
+/// scan would name the first copy, also when the change only takes one away.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scan {
     Lint,
@@ -440,7 +454,7 @@ pub(crate) fn marked(
                 }
                 Err(why) => return Ok(Err(why)),
             };
-            for one in found {
+            for one in found.into_iter().flat_map(|one| each_copy(one, &linted)) {
                 let file = graph::join(package, &one.file_path);
                 if !files.contains(&file) || generated.contains(&file) {
                     continue;
@@ -456,11 +470,43 @@ pub(crate) fn marked(
     Ok(Ok(marked))
 }
 
+/// React Doctor names the first copy of a markup and tells the other ones beside it. Each copy in a file that
+/// was asked for counts for itself, so a new one is new beside an old one, and one that goes makes no other new.
+fn each_copy(mut one: Finding, asked: &BTreeSet<String>) -> Vec<Finding> {
+    let related = std::mem::take(&mut one.related_locations);
+    if one.rule != COPY_RULE {
+        return vec![one];
+    }
+    let about = one.message.split(COPY_PLACE).next().unwrap_or_default();
+    let others = related
+        .into_iter()
+        .filter(|other| asked.contains(&other.file_path));
+    let others: Vec<Finding> = others
+        .map(|other| {
+            let place = other.message.split_once(" at ").map(|(_, place)| place);
+            Finding {
+                file_path: other.file_path,
+                plugin: one.plugin.clone(),
+                rule: one.rule.clone(),
+                message: format!("{about}{COPY_PLACE}{}", place.unwrap_or(&other.message)),
+                line: other.line,
+                related_locations: Vec::new(),
+            }
+        })
+        .collect();
+    std::iter::once(one).chain(others).collect()
+}
+
 /// The part of the words that the same fault has on another day. The score of a package can move, so only its name counts.
 fn stays(finding: &Finding) -> String {
     if finding.plugin == SCORES {
         let name = finding.message.split('`').nth(1);
         return name.unwrap_or(&finding.message).to_owned();
+    }
+    if finding.rule == COPY_RULE {
+        // How many copies there are, and in how many files, is no part of one copy.
+        let place = finding.message.split(COPY_PLACE).nth(1);
+        return place.unwrap_or(&finding.message).to_owned();
     }
     without_numbers(&finding.message)
 }
@@ -539,6 +585,7 @@ fn a_moved_score_of_the_same_package_does_not_make_a_finding_new() {
             rule: "low-supply-chain-score".to_owned(),
             message: message.to_owned(),
             line: 0,
+            related_locations: Vec::new(),
         })
     };
     let old = of("`one@3.3.6` scored 25/100 on the vulnerability axis (minimum 50)");
