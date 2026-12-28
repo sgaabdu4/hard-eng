@@ -9,6 +9,7 @@ use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::local_backend;
+use crate::own_checks;
 use crate::pin_files;
 use crate::query_columns;
 use crate::reformatted::Reformatted;
@@ -974,6 +975,9 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     });
     let mut deploys = before_deploys.weigh(&fresh)?;
     deploys.unread.retain(|path, _| !partial.contains_key(path));
+    judged
+        .also
+        .extend(own_checks::note(run.root, run.base, run.changes)?);
     judged.old += deploys.old;
     for found in &deploys.new {
         judged.block(&found.file, found.line, found.rule);
