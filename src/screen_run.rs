@@ -40,7 +40,7 @@ use std::time::{Duration, Instant};
 use url::{Host, Url};
 
 pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... [--width <pixels>]... [--open <host>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex> [--steps-keep-data]]
-  with no --width: 390, 768 and 1280, and the page is also resized to 320, 1920 and 2560
+  with no --width: 390, 768 and 1280, and the page is also resized to 320, 1920 and 2560, and to two low windows, 844 x 390 and 1366 x 650
   --open <host>: a host that the pages may call, such as api.example.com or *.example.com; each other call that leaves this machine is blocked
   --views: adds two views to each route, one while its data does not come and one after it failed
   --old: names each old fault too; with --from HEAD and a --route it lists all faults that a page has now
@@ -57,7 +57,6 @@ const ALSO_NEW: &str = "Not each screen was measured, so no screen passed. Fix e
 /// The start of a line for screens that pass and may not show what they should.
 pub(crate) const UNPROVED: &str = "screen: not proved: ";
 const MOST_NAMED: usize = 3;
-pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
 /// The time that the tool gets to end after its answer.
 const END_TIME: Duration = Duration::from_secs(2);
@@ -909,7 +908,7 @@ impl<'a> Browser<'a> {
         dead: Option<usize>,
         holds: bool,
     ) -> Result<(), Why> {
-        let width = asked.width.to_string();
+        let (width, height) = (asked.width.to_string(), asked.height.to_string());
         let address = format!("{}{}", asked.origin, asked.path);
         self.close();
         let start = start_script(asked.state, asked.path);
@@ -928,7 +927,7 @@ impl<'a> Browser<'a> {
         })?;
         // The tool tells each command and answer to every account that asks its stream.
         self.act(&["stream", "disable"])?;
-        self.act(&["set", "viewport", &width, PAGE_HEIGHT])?;
+        self.act(&["set", "viewport", &width, &height])?;
         if let Some(sign_in) = entry.sign_in {
             self.sign_in(asked.origin, sign_in)?;
             if holds {
@@ -1227,10 +1226,15 @@ impl<'a> Browser<'a> {
         self.is_partial.set(false);
         let mut found = screen_flow::reduced(&page)?;
         for &width in shown.ends {
-            let end = Asked { width, ..*asked };
+            let end = Asked {
+                width,
+                height: screen_layout::height(width),
+                ..*asked
+            };
             if !self.add_end(&end, steps, entry, may_step, capture)? {
                 unchecked(format!(
-                    "{screen}: not checked after a resize to {width} px: a fault shows there, and to read it on a new page the steps would run again"
+                    "{screen}: not checked after a resize to {}: a fault shows there, and to read it on a new page the steps would run again",
+                    screen_layout::size(width)
                 ));
             }
         }
@@ -1265,8 +1269,8 @@ impl<'a> Browser<'a> {
         may_step: bool,
         capture: &mut Capture,
     ) -> Result<bool, Why> {
-        let width = end.width.to_string();
-        self.act(&["set", "viewport", &width, PAGE_HEIGHT])?;
+        let (width, height) = (end.width.to_string(), end.height.to_string());
+        self.act(&["set", "viewport", &width, &height])?;
         is_still(&self.eval(SETTLE_SCRIPT)?).map_err(Why::Unread)?;
         let read = || Resized::read(&self.eval(&resized_script())?, end.width).map_err(Why::Unread);
         let mut found = read()?;
@@ -1723,6 +1727,7 @@ fn asked<'a>(origin: &'a str, path: &'a str, shown: &Shown<'a>) -> (Asked<'a>, &
         path,
         state: shown.state.map(|(name, _)| name),
         width: shown.width,
+        height: screen_layout::HEIGHT,
         is_signed: shown.sign_in.is_some(),
     };
     (asked, shown.state.map_or(&[], |(_, steps)| steps))
@@ -2504,7 +2509,7 @@ fn fault_text(fault: &Fault) -> String {
         } => {
             let text = screen_layout::text(*rule, element, *amount);
             match resized {
-                Some(width) => format!("{text} after a resize to {width} px"),
+                Some(width) => format!("{text} after a resize to {}", screen_layout::size(*width)),
                 None => text,
             }
         }
