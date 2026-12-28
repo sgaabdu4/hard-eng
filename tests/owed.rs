@@ -726,6 +726,25 @@ fn verify_rejects_an_old_tree_base_key_or_unreadable_check_record() -> Fine {
     Ok(())
 }
 
+/// #2032: a build of the project keeps the state of its compiler in `node_modules/.tmp`.
+#[test]
+fn a_build_of_the_project_takes_no_stored_pass_away() -> Fine {
+    let repo = ws::ready("owed-build-state")?;
+    repo.append(MONEY, EDIT)?;
+    assert!(repo.run("check")?.status.success());
+    let folder = repo.root.join("node_modules/.tmp");
+    fs::create_dir(&folder)?;
+    for state in ["one", "two"] {
+        fs::write(folder.join("tsconfig.app.tsbuildinfo"), state)?;
+        let line = last(&repo.run("verify")?, 0, true);
+        assert!(line.ends_with(" passed here, 0 failed, 0 owed"), "{line}");
+    }
+    fs::write(folder.join("money.js"), "different input")?;
+    let line = last(&repo.run("verify")?, 0, false);
+    assert_eq!(line.matches("(other-inputs)").count(), 8, "{line}");
+    Ok(())
+}
+
 fn executable(path: &Path, body: &str) -> Fine {
     program_file::program_file(path, &format!("#!/bin/sh\n{body}\n"))
 }
