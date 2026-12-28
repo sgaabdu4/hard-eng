@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A build of the project makes no pass of check unknown to verify.",
+  "scope": "The state of a compiler in node_modules/.tmp, as verify reads it. Look and push are not a part of this. Each other installed file still counts.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "build", "text": "The state of a compiler takes no stored pass from verify, and another file there does.",
+      "proof": { "kind": "test", "file": "tests/owed.rs", "test": "a_build_of_the_project_takes_no_stored_pass_away" } }
+  ]
+}
