@@ -1,11 +1,13 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.20
+## New in 0.1.21
 
-- **Codex says when it is not guarded:** `check` and `verify` tell a Codex session whose hooks did not start, with the step that repairs it.
-- **One rule for file tools:** the tools that write files follow the same rule in Claude Code, Codex and Antigravity. Codex asks once to trust one new hook: open `/hooks` in the project.
+- **Fewer stopped runs:** an install in another project no longer stops a run (#2002).
+- **Fewer false stops:** the text of a Dart string over several lines is no switch-off (#1997). A `uv.lock` is judged by the Python versions that its range takes (#1998).
+- **Design:** a change of `DESIGN.md` alone starts the design check (#2001).
+- **Shorter output:** a finding keeps its repair on its line, and a session that goes on hears its start text once.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.20/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.21/text/pages/update.md).
 
 ## What it does
 
@@ -44,7 +46,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.20-linux-x64.gz` and `hard-eng-0.1.20-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.21-linux-x64.gz` and `hard-eng-0.1.21-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
