@@ -5,9 +5,12 @@ mod expr;
 pub(crate) mod github;
 mod gitlab;
 mod names;
+pub(crate) mod own;
 mod repeats;
+mod scripts;
 mod signs;
 mod together;
+pub(crate) mod waits;
 
 use expr::{Can, UNKNOWN, Value};
 use repeats::{Flow, Goes};
@@ -271,7 +274,7 @@ pub(crate) fn is_deploy_name(name: &str) -> bool {
 }
 
 /// The line that holds the key of a job. Only the place of a finding depends on it.
-fn line_of(text: &str, job: &str, file: &str) -> u32 {
+pub(crate) fn line_of(text: &str, job: &str, file: &str) -> u32 {
     let top = if file == STORE_FILE {
         "workflows"
     } else {

@@ -4,7 +4,7 @@ mod ws;
 
 use hard_eng::record::Outcome;
 use recorded::{Fine, add, check, job, line_of, mend, outcome, put, settings, upload, workflow};
-use ws::ready;
+use ws::{git, ready};
 
 const KEPT: &str = "  artifacts:\n    when: on_failure\n    expire_in: 1 week\n    access: developer\n    paths:\n      - test-results/\n";
 
@@ -349,7 +349,12 @@ fn uploads_refused(said: &recorded::Said) -> Vec<&str> {
 
 #[test]
 fn a_github_job_with_a_secret_passes_both_upload_rules_with_a_named_report() -> Fine {
-    let repo = ready("recording-both-rules")?;
+    let mut repo = ready("recording-both-rules")?;
+    let file = ".github/workflows/e2e.yml";
+    put(&repo, file, &workflow(&job("signed", "npm test", "")))?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "jobs"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     put(
         &repo,
         "playwright.config.ts",
@@ -357,7 +362,6 @@ fn a_github_job_with_a_secret_passes_both_upload_rules_with_a_named_report() -> 
     )?;
     let run = "|\n          npx playwright test\n          flutter test integration_test --file-reporter json:report.json\n        env:\n          PASSWORD: ${{ secrets.E2E_PASSWORD }}";
     let text = workflow(&job("signed", run, &upload("failure()", "test-results")));
-    let file = ".github/workflows/e2e.yml";
     put(&repo, file, &text)?;
     let said = check(&repo)?;
     let at = format!("{file}:{}", line_of(&text, "signed"));

@@ -7,7 +7,7 @@ use super::{Branch, Deploy, Deploys, OTHER, OTHERS, Project, Start, WORKFLOWS, i
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
-type Files = BTreeMap<String, Yaml>;
+pub(super) type Files = BTreeMap<String, Yaml>;
 pub(super) type Inputs = BTreeMap<String, Values>;
 
 /// A person, a clock or a finished release starts these, on purpose.
@@ -21,10 +21,10 @@ pub(super) struct Run<'a> {
     pub(super) event: &'a str,
     pub(super) start: &'a Start,
     /// The base branch of a request and the branch of a push.
-    branch: &'a str,
+    pub(super) branch: &'a str,
     /// The branch that a request comes from, when it is known.
-    head: Option<&'a str>,
-    actions: Vec<String>,
+    pub(super) head: Option<&'a str>,
+    pub(super) actions: Vec<String>,
     pub(super) default: &'a str,
 }
 
@@ -136,6 +136,9 @@ impl Run<'_> {
             "event.ref" if self.event == "push" => self.github("ref"),
             "event.repository.default_branch" => expr::text(self.default),
             _ if field.starts_with("event.workflow_run") && is_after => vec![Value::Hidden],
+            _ if field.starts_with("event.inputs") && self.event == "workflow_dispatch" => {
+                vec![Value::Hidden]
+            }
             _ if field.starts_with("event.workflow_run")
                 || field.starts_with("event.inputs")
                 || (field.starts_with("event.pull_request.") && !is_request)
@@ -410,12 +413,12 @@ fn results(can: Can, is_after_others: bool) -> Values {
 }
 
 /// A job of a file that a run reaches, and if the run gets to its deploy.
-type Reached = (String, String, Can);
+pub(super) type Reached = (String, String, Can);
 
 /// The called workflows of one run with what they are given.
 pub(super) struct Calls<'a> {
-    files: &'a Files,
-    seen: BTreeMap<(String, String), Vec<Reached>>,
+    pub(super) files: &'a Files,
+    pub(super) seen: BTreeMap<(String, String), Vec<Reached>>,
 }
 
 impl<'a> Calls<'a> {
@@ -438,7 +441,7 @@ pub(super) struct Workflow<'a> {
 }
 
 impl<'a> Workflow<'a> {
-    fn of(file: &'a str, text: &'a Yaml) -> Workflow<'a> {
+    pub(super) fn of(file: &'a str, text: &'a Yaml) -> Workflow<'a> {
         let jobs = text.get("jobs").and_then(Yaml::as_mapping);
         let named = |(name, job): (&Yaml, &'a Yaml)| Some((name.as_str()?.to_owned(), job));
         Workflow {
@@ -573,8 +576,12 @@ pub(super) fn environment(job: &Yaml) -> Option<&Yaml> {
     }
 }
 
-fn local(uses: &str) -> Option<String> {
-    let path = uses.strip_prefix("./").unwrap_or(uses);
+pub(super) fn local(uses: &str) -> Option<String> {
+    // `$/` stands for the repository that holds the calling file.
+    let path = ["./", "$/"]
+        .iter()
+        .find_map(|start| uses.strip_prefix(start))
+        .unwrap_or(uses);
     path.starts_with(WORKFLOWS).then(|| path.to_owned())
 }
 
@@ -606,7 +613,7 @@ fn filled(text: &Yaml, given: &Inputs) -> Inputs {
     all
 }
 
-fn triggers(text: &Yaml) -> Option<&Yaml> {
+pub(super) fn triggers(text: &Yaml) -> Option<&Yaml> {
     text.get("on").or_else(|| {
         let fields = text.as_mapping()?;
         fields.get(Yaml::Bool(true))
@@ -614,7 +621,7 @@ fn triggers(text: &Yaml) -> Option<&Yaml> {
 }
 
 /// The events of a workflow with their filters.
-fn events(text: &Yaml) -> Vec<(String, Option<&Yaml>)> {
+pub(super) fn events(text: &Yaml) -> Vec<(String, Option<&Yaml>)> {
     match triggers(text) {
         Some(Yaml::Mapping(all)) => all
             .iter()
@@ -745,7 +752,7 @@ pub(super) fn texts<'a>(value: &'a Yaml, found: &mut Vec<&'a str>) {
 }
 
 /// Each branch that the files name, one for each pattern, and one for all others.
-fn branches(files: &[&Yaml]) -> BTreeSet<String> {
+pub(super) fn branches(files: &[&Yaml]) -> BTreeSet<String> {
     let mut names = Names::default();
     for text in files {
         for (_, filter) in events(text) {
@@ -788,7 +795,7 @@ fn branches(files: &[&Yaml]) -> BTreeSet<String> {
 }
 
 /// A file with each workflow of the project that it calls, also through another one.
-fn reached<'a>(files: &'a Files, path: &str) -> Vec<&'a Yaml> {
+pub(super) fn reached<'a>(files: &'a Files, path: &str) -> Vec<&'a Yaml> {
     let mut seen = BTreeSet::new();
     let mut waiting = vec![path.to_owned()];
     let mut found = Vec::new();
@@ -987,7 +994,7 @@ fn open_inputs(text: &Yaml) -> Inputs {
         .collect()
 }
 
-fn starts(
+pub(super) fn starts(
     project: &Project<'_>,
     event: &str,
     filter: Option<&Yaml>,

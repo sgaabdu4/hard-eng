@@ -323,6 +323,38 @@ fn a_record_of_another_writer_is_refused() -> Tested {
 }
 
 #[test]
+fn a_change_of_the_own_checks_is_left_to_a_person() -> Tested {
+    let entry = r#"{"check": ".githooks/pre-commit", "why": "it reads the licences first", "minutes": 1, "caught": "one bad licence in May"}"#;
+    for (name, before, after, is_left) in [
+        ("gitlab-new-check", "", entry, true),
+        ("gitlab-same-check", entry, entry, false),
+    ] {
+        let mut repo = repo(name, false)?;
+        let file = repo.root.join("hard-eng.json");
+        let plain = fs::read_to_string(&file)?;
+        let with = |list: &str, more: &str| {
+            plain.replacen('{', &format!("{{{more}\"own_checks\": [{list}], "), 1)
+        };
+        fs::create_dir_all(repo.root.join(".githooks"))?;
+        fs::write(repo.root.join(".githooks/pre-commit"), "make licences\n")?;
+        fs::write(&file, with(before, ""))?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "checks"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let changed = with(after, "\n");
+        let case = case_from(repo, PIPELINE_FILE, |repo| {
+            repo.append("packages/shared/src/money.ts", ADDITION)?;
+            Ok(fs::write(&file, changed)?)
+        })?;
+        let answer = judged(&case, standard(&case)?)?;
+        let is_told =
+            answer.err.contains("workflow-changed") && answer.err.contains("hard-eng.json");
+        assert_eq!(is_told, is_left, "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_changed_pipeline_file_or_local_include_goes_to_a_person() -> Tested {
     let files = [
         ".gitlab-ci.yml",

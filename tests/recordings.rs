@@ -303,6 +303,9 @@ fn what_cannot_be_judged_in_a_workflow_is_named_and_an_old_job_is_counted() -> F
     suite(&repo)?;
     let old = workflow(&job("old", "npx playwright test", ""));
     put(&repo, ".github/workflows/old.yml", &old)?;
+    let names = ["away", "secret", "token", "maybe"];
+    let first = names.map(|name| job(name, "npm test", "")).concat();
+    put(&repo, ".github/workflows/new.yml", &workflow(&first))?;
     commit(&mut repo)?;
     let jobs = [
         "  away:\n    uses: someone/shared/.github/workflows/e2e.yml@main\n".to_owned(),

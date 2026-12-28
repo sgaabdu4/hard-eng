@@ -288,9 +288,11 @@ fn each_file_that_names_the_python_of_a_project_counts() -> Tested {
 #[test]
 fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
     let old = "name: Old\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
-    let repo = project("faults-workflow", &[(".github/workflows/old.yml", old)])?;
     let file = ".github/workflows/new.yml";
     let head = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-latest\n";
+    let first = format!("{head}    steps:\n      - run: echo first\n");
+    let files = [(".github/workflows/old.yml", old), (file, &*first)];
+    let repo = project("faults-workflow", &files)?;
     for rest in [
         "    strategy:\n      matrix:\n        python: [\"3.12\", \"3.13\"]\n    steps:\n      - run: echo \"Python ${{ matrix.python }}\"\n",
         "    permissions:\n      contents: write\n    steps:\n      - run: echo hi\n",
@@ -408,8 +410,9 @@ fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
 
 #[test]
 fn a_pattern_in_the_settings_makes_no_runner_label_known() -> Tested {
-    let repo = project("faults-label", &[])?;
     let file = ".github/workflows/tests.yml";
+    let first = workflow("run: echo first", "ubuntu-latest");
+    let repo = project("faults-label", &[(file, &first)])?;
     let text = workflow("run: echo hello", "ubuntu-lates");
     for (label, is_known) in [
         ("*", false),

@@ -170,7 +170,10 @@ fn old_faults_of_a_workflow_stop_no_edit_and_a_new_one_does() -> Tested {
     let file = ".github/workflows/tests.yml";
     let action = "name: own\ndescription: Own steps\nruns:\n  using: composite\n  steps:\n    - run: cat $HOME/a b\n      shell: bash\n    - run: echo one\n      shell: bash\n";
     let own = ".github/actions/own/action.yml";
-    let repo = project("old-workflow", &[(file, WORKFLOW), (own, action)])?;
+    let new = ".github/workflows/new.yml";
+    let first = workflow("run: echo first", "ubuntu-latest");
+    let files = [(file, WORKFLOW), (own, action), (new, &*first)];
+    let repo = project("old-workflow", &files)?;
     edit(&repo, file, "echo two", "echo three")?;
     edit(&repo, own, "echo one", "echo two")?;
     has(
@@ -193,7 +196,7 @@ fn old_faults_of_a_workflow_stop_no_edit_and_a_new_one_does() -> Tested {
     lacks(&heard, &["tests.yml:7 unpinned-uses:"]);
     write(&repo.root, file, WORKFLOW)?;
     let neat = workflow("run: echo one", "ubuntu-latest");
-    write(&repo.root, ".github/workflows/new.yml", &neat)?;
+    write(&repo.root, new, &neat)?;
     has(&said(&repo, "check", 0)?, &["0 failed"]);
     Ok(())
 }

@@ -41,6 +41,8 @@ impl Ran {
         self.said
             .lines()
             .filter_map(|line| line.strip_suffix(" (own-rules)"))
+            // The entry of a new job is for the tests of the own checks.
+            .filter(|line| !line.contains(" own-check-"))
             .filter_map(|line| Some(line.split_once(": ")?.0.to_owned()))
             .collect()
     }
