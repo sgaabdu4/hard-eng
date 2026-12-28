@@ -1,13 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.24
+## New in 0.1.25
 
-- **Clean-up:** `tidy` keeps a worktree when a tool folder in it holds the only export of a database as SQL text.
-- **Weaker tests:** a test whose check of one value now passes with many values, or never runs, is named. So is a check that is gone in the test that takes its place.
-- **Generated code:** a mark counts only when it names its tool. It hides no risky code, and a mark that a change adds to old code hides nothing.
-- **Deploys:** a job whose own command deploys to production is judged without an environment too.
+- **Your own questions in each review:** `.agents/review.md` can hold questions for the reviewer. The brief shows them as the base branch words them.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.24/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.25/text/pages/update.md).
 
 ## What it does
 
@@ -46,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.24-linux-x64.gz` and `hard-eng-0.1.24-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.25-linux-x64.gz` and `hard-eng-0.1.25-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
