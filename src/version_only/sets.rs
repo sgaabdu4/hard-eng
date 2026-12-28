@@ -19,9 +19,9 @@ fn ordered<'a>(set: &'a Set, name: &str) -> Result<Vec<(Version, &'a str)>, Stri
     Ok(found)
 }
 
-/// The packages that moved, came or went. An empty version stands for none. No package that stays
-/// has a lower highest version than before.
-pub(super) fn moves(old: &Set, new: &Set) -> Result<Vec<Moved>, String> {
+/// The packages that moved, came or went. An empty version stands for none. `is_highest_judged`: a package whose highest
+/// version is lower than before is refused.
+pub(super) fn moves(old: &Set, new: &Set, is_highest_judged: bool) -> Result<Vec<Moved>, String> {
     let names: BTreeSet<&String> = old
         .symmetric_difference(new)
         .map(|(name, _)| name)
@@ -30,6 +30,7 @@ pub(super) fn moves(old: &Set, new: &Set) -> Result<Vec<Moved>, String> {
     for name in names {
         let (was, is) = (ordered(old, name)?, ordered(new, name)?);
         if let (Some((was, _)), Some((is, _))) = (was.last(), is.last())
+            && is_highest_judged
             && is < was
         {
             return Err(format!("moves {name} to a lower version"));

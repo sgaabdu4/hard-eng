@@ -411,7 +411,15 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         all
     });
     let hashes: BTreeSet<&str> = old.entries.values().filter_map(Entry::hash).collect();
-    let scripts = old.entries.values().filter(|entry| entry.has_script());
+    // An older Bun wrote no sign of an install script, and no later one adds it to an entry that stays. The project
+    // names the packages whose script may run.
+    let trusted = old
+        .file
+        .get("trustedDependencies")
+        .and_then(Value::as_array);
+    let is_trusted = |name: &str| trusted.is_some_and(|all| all.iter().any(|one| one == name));
+    let had_script = |entry: &&Entry<'_>| entry.has_script() || is_trusted(entry.name);
+    let scripts = old.entries.values().filter(had_script);
     let scripts: BTreeSet<&str> = scripts.map(|entry| entry.name).collect();
     let mut brought = BTreeMap::new();
     let changed = |one: &Lock<'_>, key: &str, value: &Value| {
@@ -437,8 +445,13 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
                 "gives {name}@{version} the hash of another package"
             ));
         } else if entry.has_script() && !scripts.contains(name) {
+            let before = if old.entries.values().any(|entry| entry.name == name) {
+                "this lock names none for the version before, and trustedDependencies does not name it"
+            } else {
+                "no version of it had one"
+            };
             return Err(format!(
-                "brings {name}@{version} with an install script, and no version of it had one"
+                "brings {name}@{version} with an install script, and {before}"
             ));
         }
     }
@@ -455,6 +468,103 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The package or the workspace at this place of the lock: its name, and its source or an empty text.
+fn owner_of<'p, 'a: 'p>(lock: &Lock<'a>, place: &'p str) -> (&'p str, &'p str) {
+    let entry = lock.entries.get(place);
+    entry.map_or((place, ""), |entry| (entry.name, entry.source))
+}
+
+/// By the place of each owner of one name: its source, and what it got for one dependency.
+type Held<'a> = BTreeMap<&'a str, (&'a str, Vec<&'a str>)>;
+
+/// The first package of which a place gets an older version now, though its range or an override takes the one that it
+/// had. A place whose package stays is compared with itself, or with the same version of the package elsewhere. One
+/// whose package climbs takes over from itself and from the places that are gone, and of these the highest version
+/// that is not above its own counts. With none of them each place of the package counts in that way.
+/// One that asks for it for the first time is compared with the versions that the lock holds no more.
+fn lower<'a>(
+    (was, before): (&Lock<'a>, &'a Links<'a>),
+    (is, after): (&Lock<'a>, &'a Links<'a>),
+) -> Option<&'a str> {
+    let mut all: BTreeMap<(&str, &str, &str), Held<'a>> = BTreeMap::new();
+    for ((place, _, need), link) in before {
+        let Some((name, source)) = link.id else {
+            continue;
+        };
+        let owner = owner_of(was, place);
+        let held = all.entry((owner.0, need, name)).or_default();
+        let of_place = held.entry(place).or_insert((owner.1, Vec::new()));
+        of_place.1.push(source);
+    }
+    let stays: BTreeSet<_> = is.entries.values().map(Entry::id).collect();
+    let mut gone: BTreeMap<&str, Vec<Version>> = BTreeMap::new();
+    for entry in was
+        .entries
+        .values()
+        .filter(|one| !stays.contains(&one.id()))
+    {
+        gone.entry(entry.name).or_default().extend(entry.version());
+    }
+    let highest_of = |lock: &Lock<'_>, name: &str| {
+        let entries = lock.entries.values().filter(|entry| entry.name == name);
+        entries.filter_map(Entry::version).max()
+    };
+    let mut found = after.iter().filter_map(|((place, _, need), link)| {
+        let (name, source) = link.id?;
+        let now = Version::read(source)?;
+        let owner = owner_of(is, place);
+        let takes = |version: &Version| {
+            let rules = link.wants.maybe.iter().map(|rule| rule.value);
+            let mut ranges = rules.chain([link.wants.range]);
+            ranges.any(|range| fits(range, version) != Some(false))
+        };
+        // When the lock has no version as high as before, an owner that asks for a lower one now is a fall too.
+        let is_whole = highest_of(is, name) < highest_of(was, name);
+        let has_fallen = |had: &[Version], is_whole: bool| {
+            let mut had_higher = had.iter().filter(|version| **version > now);
+            !had.contains(&now) && had_higher.any(|version| is_whole || takes(version))
+        };
+        let Some(held) = all.get(&(owner.0, need, name)) else {
+            let had = gone.get(name).map_or(&[][..], Vec::as_slice);
+            let mut before = was.entries.values().map(Entry::id);
+            let is_new = !before.any(|id| id == (name, source));
+            return has_fallen(had, is_whole && is_new).then_some(name);
+        };
+        let of = |is_it: &dyn Fn(&str, &str) -> bool| -> Vec<&str> {
+            let of_places = held.iter().filter(|(at, (old, _))| is_it(at, old));
+            of_places
+                .flat_map(|(_, (_, got))| got.iter().copied())
+                .collect()
+        };
+        let own = Version::read(owner.1);
+        let highest = |is_it: &dyn Fn(&str) -> bool| -> Vec<&str> {
+            let olds = held.iter().filter(|(at, _)| is_it(at));
+            let olds = olds.filter_map(|(_, (old, _))| Version::read(old));
+            let nearest = olds
+                .filter(|old| own.as_ref().is_some_and(|own| old <= own))
+                .max();
+            nearest.map_or_else(Vec::new, |nearest| {
+                of(&|at, old| is_it(at) && Version::read(old).as_ref() == Some(&nearest))
+            })
+        };
+        let takes_over = |at: &str| at == place || owner_of(is, at).0 != owner.0;
+        let ways: [&dyn Fn() -> Vec<&'a str>; 5] = [
+            &|| of(&|at, old| at == place && old == owner.1),
+            &|| of(&|_, old| old == owner.1),
+            &|| highest(&takes_over),
+            &|| highest(&|_| true),
+            &|| of(&|_, _| true),
+        ];
+        let sources = ways
+            .iter()
+            .map(|way| way())
+            .find(|sources| !sources.is_empty())?;
+        let had: Vec<Version> = sources.into_iter().filter_map(Version::read).collect();
+        has_fallen(&had, is_whole).then_some(name)
+    });
+    found.next()
 }
 
 /// The packages that moved. An empty version stands for none.
@@ -529,7 +639,11 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
             .map(|entry| (entry.name.to_owned(), entry.source.to_owned()))
             .collect()
     };
-    sets::moves(&standard(&was), &standard(&is))
+    // One place can get an older version while the highest one of the package stays, or while both stay in the lock.
+    if let Some(name) = lower((&was, &before), (&is, &after)) {
+        return Err(format!("moves {name} to a lower version"));
+    }
+    sets::moves(&standard(&was), &standard(&is), false)
 }
 
 /// Where the lock does not say what a package file says.
