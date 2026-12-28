@@ -35,8 +35,16 @@ struct Args<'a> {
 
 enum Words<'a> {
     Tell,
-    Answer { id: &'a str, texts: [&'a str; 3] },
+    Answer {
+        id: &'a str,
+        texts: [&'a str; 3],
+    },
     Escaped(Fault<'a>),
+    Lesson {
+        id: &'a str,
+        by: Option<&'a str>,
+        reason: Option<&'a str>,
+    },
 }
 
 struct Fault<'a> {
@@ -56,6 +64,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         Words::Tell => tell(root),
         Words::Answer { id, texts } => answer(root, id, texts),
         Words::Escaped(fault) => escaped(root, &fault),
+        Words::Lesson { id, by, reason } => lesson(root, id, by, reason),
     };
     match done {
         Ok((text, code)) => crate::blocked_tell::said(&text, code),
@@ -69,6 +78,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
 fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
     let [mut root, mut id, mut assumed, mut seen, mut result] = [None; 5];
     let [mut rule, mut file, mut job, mut now_by] = [None; 4];
+    let [mut lesson, mut by, mut reason] = [None; 3];
     let mut is_escaped = false;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
@@ -78,6 +88,9 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
         }
         let slot = match *flag {
             "--root" => &mut root,
+            "--lesson" => &mut lesson,
+            "--by" => &mut by,
+            "--reason" => &mut reason,
             "--cause" => &mut id,
             "--assumed" => &mut assumed,
             "--seen" => &mut seen,
@@ -103,7 +116,12 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
         _ => return None,
     };
     let words = match (id, assumed, seen, result, fault) {
-        (None, None, None, None, None) => Words::Tell,
+        (None, None, None, None, None) => match lesson {
+            None if by.is_none() && reason.is_none() => Words::Tell,
+            Some(id) if by.is_some() != reason.is_some() => Words::Lesson { id, by, reason },
+            _ => return None,
+        },
+        _ if lesson.or(by).or(reason).is_some() => return None,
         (None, None, None, None, Some(fault)) => Words::Escaped(fault),
         (Some(id), Some(assumed), Some(seen), Some(result), None) => Words::Answer {
             id,
@@ -134,6 +152,7 @@ fn tell(root: &Path) -> Result<(String, u8), String> {
         text.push_str("What repeated in this project, in the threads of the last 30 days:\n");
         text.extend(repeated.into_iter().map(|line| line + "\n"));
     }
+    text.extend(look_back_store::counted(root).map(|line| line + "\n"));
     Ok((text, code))
 }
 
@@ -209,6 +228,40 @@ fn answer(root: &Path, id: &str, texts: [&str; 3]) -> Result<(String, u8), Strin
     };
     book.save(record)?;
     Ok((format!("Stored the answer for {what}.\n"), 0))
+}
+
+/// A line for agents ends no repeat, so only a file that a program reads or a known rule counts as a check.
+fn lesson(
+    root: &Path,
+    id: &str,
+    by: Option<&str>,
+    reason: Option<&str>,
+) -> Result<(String, u8), String> {
+    let reason = reason.map(|text| one_text("--reason", text)).transpose()?;
+    let by = by.map(|by| by.strip_prefix("./").unwrap_or(by));
+    if let Some(by) = by {
+        let ending = Path::new(by).extension().and_then(|end| end.to_str());
+        if matches!(ending, Some("md" | "mdx" | "mdc" | "txt")) {
+            return Err(format!(
+                "--by {by:?} is text, and text stops no mistake. Next step: name a test, a rule or a script, or say with --reason why no code can decide it."
+            ));
+        }
+        if root.join(by).is_file() {
+            inside("--by", by)?;
+        } else if !is_rule(by)? {
+            return Err(format!(
+                "--by {by:?} is no file of the project and no known rule. Next step: give the file from the project folder, or the id of the rule."
+            ));
+        }
+    }
+    look_back_store::answer(root, id, by, reason)?;
+    let text = match by {
+        Some(by) => format!(
+            "Stored: {by} ends it. A later thread that does it again is asked to widen it.\n"
+        ),
+        None => "Stored: nothing has to change. It is not asked again.\n".to_owned(),
+    };
+    Ok((text, 0))
 }
 
 fn is_word(text: &str) -> bool {

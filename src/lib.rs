@@ -112,6 +112,7 @@ mod layers;
 mod learn;
 mod learn_command;
 mod learn_store;
+mod lessons;
 pub mod limits;
 mod lint_wrong;
 mod live_data;

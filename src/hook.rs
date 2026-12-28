@@ -225,8 +225,9 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             }
             if let (Some(record), Some(root)) = (transcript, progress.root()) {
                 // A turn end that is silent on what it told before keeps that open.
-                let may_tell = reply.is_none() && !has_helper && blocks.read().is_none();
-                if let Some(lines) = look_back_store::turn_end(&record, &root, may_tell) {
+                let is_quiet = reply.is_none() && !has_helper && blocks.read().is_none();
+                let is_done = || is_handed_over(&root, &session);
+                if let Some(lines) = look_back_store::turn_end(&record, &root, is_quiet, &is_done) {
                     return Some(Reply::Block(came_back(&lines)));
                 }
             }
@@ -309,12 +310,7 @@ fn beside(root: &Path, session: &str) -> Option<String> {
 }
 
 /// A resumed session still holds what its last start said, so the same line is not said again, unless findings are open.
-fn session_start(
-    event: &Event,
-    is_new: bool,
-    is_resumed: bool,
-    is_helper: bool,
-) -> Option<String> {
+fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool) -> Option<String> {
     let root = project(event).ok()?;
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
@@ -371,7 +367,8 @@ fn session_start(
         return Some(line);
     }
     let greeted = Slot::greeted(&event.session);
-    if is_resumed && !has_open && greeted.read().as_ref() == Some(&line) {
+    let has_turned = || Slot::turned(&event.session).read().is_some();
+    if is_resumed && !has_open && has_turned() && greeted.read().as_ref() == Some(&line) {
         return None;
     }
     greeted.keep(&line);
@@ -1020,9 +1017,24 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
 /// Without it the last message tells of the repair only, and the answer with its questions is lost.
 const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
+/// This session made a commit, a remote holds what is checked out now, and no edit is left. How it got there does not matter.
+fn is_handed_over(root: &Path, session: &str) -> bool {
+    let made = || {
+        let start = Slot::start(session);
+        let made = git::commit_since(root, start.written()?).ok()??;
+        // The second of the start can hold the commit before it too.
+        Some(!start.read()?.ends_with(&made))
+    };
+    let is_there = || {
+        let head = git::resolve(root, "HEAD")?;
+        Ok::<_, GitError>(git::has_no_edit(root)? && git::is_on_a_remote(root, &head)?)
+    };
+    made().unwrap_or(false) && is_there().unwrap_or(false)
+}
+
 fn came_back(lines: &[String]) -> String {
     format!(
-        "Hard Eng: the work is handed over, and this came back in the threads of this project:\n{}\nNext step: run `hard-eng read learn`, and make each of them impossible with a check. Where code cannot decide it, write a line for a guide. Leave out what was right work.\n{WHOLE_ANSWER}",
+        "Hard Eng: the work is handed over, and this came back in the threads of this project:\n{}\nNext step, for each: make it impossible with code, in a change of its own: a clearer error, a type, a name, a script, a rule or a test that fails on the old mistake. Widen a check that exists before you add one, and write no line for agents. Then run `hard-eng learn --lesson <id> --by <test file or rule>`. Nothing to change? `hard-eng learn --lesson <id> --reason <why>`.\n{WHOLE_ANSWER}",
         lines.join("\n")
     )
 }
