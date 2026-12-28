@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "The file tools of Codex and Antigravity follow the same rule as those of Claude Code, and a Codex session without trusted hooks is told so.",
+  "scope": "The hooks for file tools and one line of check and verify. No rule goes away.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "file-tools", "text": "The file tools of each client follow one rule.",
+      "proof": { "kind": "test", "file": "tests/approval.rs", "test": "a_patch_writes_no_file_in_the_store_of_the_answers" } },
+    { "id": "trust-stays", "text": "The new hook leaves the trusted hook for commands as it is.",
+      "proof": { "kind": "test", "file": "tests/install.rs", "test": "the_group_for_patches_leaves_the_trusted_group_for_commands_as_it_is" } },
+    { "id": "told", "text": "A Codex session whose hooks did not start is told so.",
+      "proof": { "kind": "test", "file": "tests/other_languages.rs", "test": "a_codex_session_whose_hooks_did_not_start_is_told_so" } }
+  ]
+}
