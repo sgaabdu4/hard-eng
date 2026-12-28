@@ -108,7 +108,7 @@ Screens are opened in Chrome at three widths, with their data held back, failed 
 | `risky-code` | check | Opengrep | injection, unsafe addresses, weak crypto |
 | `own-rules` | check | own code, ast-grep | the rules in [`rules/`](rules/), and those for schema, queries, deploys, settings and documents |
 | `switch-offs-added` | check | own code | comments and settings that switch a check off |
-| `design` | check | own code | new parts of the design library, and pages that use its templates |
+| `design` | check | own code | the design system before the first page, new parts of the design library, and pages that use its templates |
 | `screens` | verify | agent-browser, Chrome, WebKit | the changed pages, before and after |
 | `database-calls` | verify | own code | what each request in a test asks the database |
 

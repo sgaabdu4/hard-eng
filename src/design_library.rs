@@ -238,6 +238,11 @@ impl Library {
         self.texts.get(file).map_or("", String::as_str)
     }
 
+    /// The text of a file with the ending of a platform or without it.
+    pub(crate) fn text_of(&self, file: &str) -> &str {
+        self.text(&without_platform(file))
+    }
+
     pub(crate) fn texts(&self) -> impl Iterator<Item = (&String, &String)> {
         self.texts.iter()
     }

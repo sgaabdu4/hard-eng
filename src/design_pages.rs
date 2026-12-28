@@ -344,6 +344,17 @@ pub(crate) struct Template {
     is_frame: bool,
 }
 
+impl Template {
+    /// Any part of the library, to follow whether a page draws it.
+    pub(crate) fn part(name: &str, file: &str) -> Template {
+        Template {
+            name: name.to_owned(),
+            file: file.to_owned(),
+            is_frame: false,
+        }
+    }
+}
+
 /// The templates among the files of the library.
 pub(crate) fn templates(folders: &[String], files: &[(String, Option<String>)]) -> Vec<Template> {
     let mut found = Vec::new();
@@ -598,6 +609,12 @@ impl<'a> Walker<'a> {
                 self.follow(walk, file, spec, ALL, shown);
             }
         }
+    }
+
+    /// What a file of any app reaches, with the layouts of a Next or SvelteKit page.
+    pub(crate) fn any_page(&mut self, page: &str) -> Reached {
+        let app = app_of(&self.tree, page).map_or(App::Astro, |(app, _)| app);
+        self.page(app, page)
     }
 
     pub(crate) fn page(&mut self, app: App, page: &str) -> Reached {

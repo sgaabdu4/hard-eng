@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "outcome": "A new project has real shared parts before its first page, and its pages draw from them.",
+  "scope": "The job design, the hook for file tools and the dead-code jobs. A project that has pages, and one without screens, are left alone.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "first-page-waits", "text": "The first page stops until it draws a real part, in React, Vue, Svelte, Flutter and SwiftUI.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "the_first_page_of_each_kind_of_app_waits_for_a_real_part_that_it_draws" } },
+    { "id": "no-fake", "text": "An empty folder or a part that shows nothing does not count.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "an_empty_folder_and_an_empty_shell_are_no_design_system" } },
+    { "id": "parts-alone", "text": "A change with the design system alone passes, and its parts are not dead code.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_design_system_alone_owes_no_page_and_its_first_page_draws_from_it" } },
+    { "id": "left-alone", "text": "A project with pages and one with no screen get no new stop.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_project_with_pages_and_one_with_no_screen_are_left_alone" } },
+    { "id": "before-it-is-written", "text": "The hook refuses the first page before it is written, for Claude, Codex and Antigravity.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "the_first_page_is_refused_before_it_is_written_in_each_client" } },
+    { "id": "own-control", "text": "The first button or field that a Vue, Svelte, Astro or Flutter screen draws by hand stops.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_button_drawn_by_hand_stops_while_no_other_screen_has_one" } }
+  ]
+}

@@ -8,6 +8,7 @@ mod state;
 use crate::approval::{self, Heard};
 use crate::blocked_write;
 use crate::booking;
+use crate::design_first;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::{self, PushHookGap, START};
@@ -192,7 +193,15 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 handed::edited(&event.session, event.helper.as_deref(), file);
             }
             let is_forged = files.iter().any(|file| approval::holds(file));
-            is_forged.then(|| Reply::Deny(guard::FORGED.to_owned()))
+            if is_forged {
+                return Some(Reply::Deny(guard::FORGED.to_owned()));
+            }
+            // Only a file that is not there yet can be a first page.
+            if files.iter().all(|file| file.exists()) {
+                return None;
+            }
+            let root = project(&event).ok()?;
+            design_first::refusal(&root, &files).map(Reply::Deny)
         }
         Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
         Kind::Called {

@@ -16,6 +16,13 @@ fn folders() -> Value {
     json!({ "library": [UI] })
 }
 
+/// Two old pages, so that the project is past its first page.
+const OLD: [(&str, &str); 2] = [
+    ("packages/app-one/lib/old/home.dart", HAND),
+    ("packages/app-one/lib/old/help.dart", HAND),
+];
+const HAND: &str = "class OldPage extends StatelessWidget {\n  Widget build(BuildContext context) => Text('old');\n}\n";
+
 fn view(body: &str) -> String {
     format!("export function View() {{\n  return (\n{body}  );\n}}\n")
 }
@@ -73,7 +80,8 @@ fn a_page_uses_the_dialog_of_the_library_and_draws_none_itself() -> Fine {
 #[test]
 fn a_library_with_no_dialog_and_no_frame_asks_for_none() -> Fine {
     let button = "export function Button() {\n  return null;\n}\n";
-    let files = [("packages/shared/src/ui/button.tsx", button)];
+    let [home, help] = OLD;
+    let files = [("packages/shared/src/ui/button.tsx", button), home, help];
     let repo = based("design-own-none", &folders(), &files)?;
     let drawn = view("    <dialog open>a</dialog>\n");
     put(&repo, &format!("{APP}/sale/view.tsx"), &drawn)?;
@@ -99,6 +107,8 @@ fn a_flutter_page_uses_the_frame_and_the_dialog_of_the_library() -> Fine {
     let files = [
         ("packages/shared/src/ui/app_scaffold.dart", FRAME),
         ("packages/shared/src/ui/confirm_dialog.dart", dialog),
+        OLD[0],
+        OLD[1],
     ];
     let repo = based("design-own-dart", &folders(), &files)?;
     let file = "packages/app-one/lib/sale.dart";
@@ -228,6 +238,8 @@ fn a_helper_of_the_tests_an_example_and_a_written_file_are_no_page() -> Fine {
     let files = [
         ("packages/shared/src/ui/dialog.tsx", DIALOG),
         ("app/lib/ui/app_scaffold.dart", FRAME),
+        OLD[0],
+        OLD[1],
     ];
     let repo = based("design-own-aside", &folders, &files)?;
     let page = FRAME.replace("AppScaffold", "Page");
@@ -277,7 +289,11 @@ fn a_helper_of_the_tests_an_example_and_a_written_file_are_no_page() -> Fine {
 fn a_flutter_app_with_no_library_makes_one_frame_when_two_pages_draw_it() -> Fine {
     let app = "packages/app-one/pubspec.yaml";
     let needs = "name: app_one\ndependencies:\n  flutter:\n    sdk: flutter\n";
-    let repo = based("design-own-frames", &json!({}), &[(app, needs)])?;
+    let repo = based(
+        "design-own-frames",
+        &json!({}),
+        &[(app, needs), OLD[0], OLD[1]],
+    )?;
     put(
         &repo,
         "packages/app-one/lib/sale.dart",

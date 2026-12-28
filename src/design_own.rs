@@ -13,14 +13,14 @@ use tree_sitter::Node;
 
 const DIALOG_RULE: &str = "own-dialog";
 const FRAME_RULE: &str = "own-frame";
-const FLUTTER_DIALOGS: [&str; 5] = [
+pub(crate) const FLUTTER_DIALOGS: [&str; 5] = [
     "AboutDialog",
     "AlertDialog",
     "CupertinoAlertDialog",
     "Dialog",
     "SimpleDialog",
 ];
-const FLUTTER_FRAMES: [&str; 2] = ["CupertinoPageScaffold", "Scaffold"];
+pub(crate) const FLUTTER_FRAMES: [&str; 2] = ["CupertinoPageScaffold", "Scaffold"];
 const MARKUP: [&str; 3] = ["vue", "svelte", "astro"];
 
 /// The parts of the library that a page takes in place of its own.
@@ -56,10 +56,10 @@ impl Owned {
 }
 
 /// A dialog or a frame that a file draws itself.
-struct Drawn {
-    line: u32,
+pub(crate) struct Drawn {
+    pub line: u32,
     /// The words of its tag or its name, so that an old one is known again on another line.
-    words: String,
+    pub words: String,
 }
 
 /// The dialogs that a file draws from plain elements.
@@ -111,12 +111,33 @@ fn web_dialogs(path: &str, source: &str) -> Vec<Drawn> {
         .collect()
 }
 
+/// Each start tag of a Vue, Svelte or Astro file with its name.
+pub(crate) fn tags_of(path: &str, source: &str) -> Vec<(String, Drawn)> {
+    if !MARKUP.contains(&ending(path)) {
+        return Vec::new();
+    }
+    let Some(tree) = parse(source, &grammar(SupportLang::Html)) else {
+        return Vec::new();
+    };
+    let tags = nodes(tree.root_node()).into_iter();
+    tags.filter(|node| matches!(node.kind(), "start_tag" | "self_closing_tag"))
+        .filter_map(|tag| {
+            let name = text(source, tag.named_child(0)?).to_owned();
+            let drawn = Drawn {
+                line: line(tag),
+                words: folded(text(source, tag)),
+            };
+            Some((name, drawn))
+        })
+        .collect()
+}
+
 fn folded(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The widgets of these names that a file builds, also with one of the named constructors.
-fn dart_calls(source: &str, names: &[&str], constructors: &[&str]) -> Vec<Drawn> {
+pub(crate) fn dart_calls(source: &str, names: &[&str], constructors: &[&str]) -> Vec<Drawn> {
     if !names.iter().any(|name| source.contains(name)) {
         return Vec::new();
     }
@@ -154,7 +175,7 @@ fn dart_calls(source: &str, names: &[&str], constructors: &[&str]) -> Vec<Drawn>
 }
 
 /// The parts of one kind that a file has more of than at the base, those with new words first.
-fn more(now: Vec<Drawn>, before: &[Drawn]) -> Vec<Drawn> {
+pub(crate) fn more(now: Vec<Drawn>, before: &[Drawn]) -> Vec<Drawn> {
     let count = now.len().saturating_sub(before.len());
     let mut old: BTreeMap<&str, usize> = BTreeMap::new();
     for one in before {

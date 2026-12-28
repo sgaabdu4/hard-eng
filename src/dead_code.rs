@@ -4,6 +4,8 @@ use crate::booking;
 use crate::dart_decimate;
 use crate::dart_layers;
 use crate::dart_lints;
+use crate::design_first;
+use crate::design_library::under;
 use crate::fallow::aged::Ages;
 use crate::fallow::started::started;
 use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE, Unbuilt};
@@ -299,7 +301,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             }
         };
         let now = match start(&run.root, &run.listed, &none)? {
-            Ok(now) => now,
+            Ok(now) => without_waiting(&run.root, now)?,
             Err(why) => return Ok(Err(why)),
         };
         // With no finding there is nothing to compare, so the base needs no checkout.
@@ -332,7 +334,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         let told: Vec<String> = told.map(|(file, by)| format!("{file} (by {by})")).collect();
         // What these files import is used too, so Fallow judges once more with them as a start.
         let now = match start(&run.root, &run.listed, &starts)? {
-            Ok(now) => now,
+            Ok(now) => without_waiting(&run.root, now)?,
             Err(why) => return Ok(Err(why)),
         };
         let fresh = self::fresh(run, &now, before.as_ref())?;
@@ -400,6 +402,16 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         hit: false,
         note: note_of(name, report.as_bytes()),
     })
+}
+
+/// A design system comes before the pages, so its parts wait for the first page and are not dead.
+fn without_waiting(root: &Path, mut now: Marked) -> Result<Marked, CheckError> {
+    let is_unused = |rule: &str| rule.contains("/unused-") || rule.contains("/unrendered-");
+    if now.keys().any(|(_, _, rule)| is_unused(rule)) {
+        let folders = design_first::waiting_library(root)?;
+        now.retain(|(file, _, rule), _| !(is_unused(rule) && under(&folders, file)));
+    }
+    Ok(now)
 }
 
 /// The findings that the base does not have. `before`: none when the base could not be read.

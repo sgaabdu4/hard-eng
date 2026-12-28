@@ -40,7 +40,7 @@ const SHARED: [&str; 6] = [
     "components",
 ];
 /// Folders of whole screens, also inside a folder such as `ui`.
-const SCREENS: [&str; 7] = [
+pub(crate) const SCREENS: [&str; 7] = [
     "screens", "screen", "pages", "page", "routes", "views", "features",
 ];
 const SETTINGS: [&str; 2] = ["tailwind.config.*", "*/tailwind.config.*"];
@@ -118,7 +118,7 @@ fn draws(path: &str, text: &str) -> bool {
 }
 
 /// A Dart file that draws a printed page.
-fn prints(text: &str) -> bool {
+pub(crate) fn prints(text: &str) -> bool {
     text.lines().any(|line| {
         let named = line
             .trim_start()
@@ -132,7 +132,7 @@ fn prints(text: &str) -> bool {
 }
 
 /// Mail and drawn pictures cannot read the tokens of the project, so they hold copies of them.
-fn holds_copies(text: &str) -> bool {
+pub(crate) fn holds_copies(text: &str) -> bool {
     ["@react-email/", "mjml", "next/og", "@vercel/og"]
         .iter()
         .any(|name| {

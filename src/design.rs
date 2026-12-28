@@ -1,5 +1,6 @@
 //! The design library of a project: a new part needs a proof, and its pages use its templates.
 
+use crate::design_first::{self as first, Before};
 use crate::design_imports::Tree;
 pub(crate) use crate::design_library::words_of;
 use crate::design_library::{Delta, Files, Library, RULES_FILE, deltas, dropped, new_look, under};
@@ -137,12 +138,19 @@ pub(crate) fn config(
     let is_due = |change: &Change| {
         change.path == FILE || is_screen(&change.path) || pages::is_start(&change.path)
     };
-    if !changes.iter().any(is_due) && !are_rules_changed(root, changes) {
-        return Ok(None);
-    }
-    let mut files = git::tracked(root)?;
-    files.extend(changes.iter().map(|change| change.path.clone()));
-    Ok(has_pages(root, &files).then_some(config))
+    let is_app = if changes.iter().any(is_due) || are_rules_changed(root, changes) {
+        let mut files = git::tracked(root)?;
+        files.extend(changes.iter().map(|change| change.path.clone()));
+        has_pages(root, &files)
+    } else {
+        false
+    };
+    let before = Before {
+        root,
+        base,
+        changes,
+    };
+    Ok((is_app || before.opens()?).then_some(config))
 }
 
 pub(crate) fn expected(config: Option<&Config>) -> Option<jobs::Expected> {
@@ -506,6 +514,34 @@ fn new_pages<'p>(
 }
 
 impl Judged {
+    /// The first pages of a project, which come after its design system. In a release what landed is no first page.
+    fn first(
+        &mut self,
+        run: &Run<'_>,
+        library: &[String],
+        head: &Library,
+        tree: &Tree<'_>,
+    ) -> Result<(), CheckError> {
+        if git::resolve(run.root, run.base).is_err() {
+            return Ok(());
+        }
+        let point = landed(run.root, run.base, &git::resolve(run.root, "HEAD")?)?;
+        let before = Before {
+            root: run.root,
+            base: point.as_deref().unwrap_or(run.base),
+            changes: run.changes,
+        };
+        let (findings, unread) = first::judge(&before, library, head, tree)?;
+        self.findings.extend(findings);
+        if !unread.is_empty() {
+            self.notes.push(format!(
+                "first pages whose parts cannot be followed: {}",
+                named(&unread)
+            ));
+        }
+        Ok(())
+    }
+
     fn styles(&mut self, run: &Run<'_>, tree: &Tree<'_>) -> Result<(), CheckError> {
         let library = union(&run.config.base.library, &run.config.head.library);
         let (findings, unjudged) =
@@ -706,6 +742,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     judged.styles(run, &tree)?;
     judged.starts(run, &tree)?;
     judged.own(run, &library, &head, &tree)?;
+    judged.first(run, &library, &head, &tree)?;
     judged.pages(run, &library, tree)?;
     written(run, judged)
 }
