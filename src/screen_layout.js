@@ -1637,6 +1637,7 @@
       opensMore,
       referred,
       pageWidth,
+      CHOICES,
       CONTROLS,
       MEDIA,
       POPUPS,
