@@ -876,6 +876,7 @@ pub struct Asked<'a> {
     pub path: &'a str,
     pub state: Option<&'a str>,
     pub width: u32,
+    pub height: u32,
     /// The page is opened after a sign-in.
     pub is_signed: bool,
 }
