@@ -498,13 +498,18 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
             let texts = call.words.iter().chain(&call.input);
             let mut texts = texts.chain(call.piped.iter().flatten());
             let is_named = |file: &str| store.stands(&store.path(file, at)) == Stands::Inside;
-            // The files of a patch that cannot be read here are not known, so its place decides.
+            // The files of a patch that cannot be read here are not known, so the words decide.
             let is_open = texts.clone().any(|word| !word.is_known())
                 || !texts
                     .clone()
                     .any(|word| patch::files(&word.text).next().is_some());
-            texts.any(|word| patch::files(&word.text).any(is_named))
-                || is_open && (is_inside || words.iter().any(within))
+            // Such a patch can also reach the store from a data folder above it.
+            let here = store.here(at);
+            let is_data =
+                is_around || store.stands(here) == Stands::Above && here.contains("/.local");
+            is_inside
+                || texts.any(|word| patch::files(&word.text).any(is_named))
+                || is_open && (is_data || words.iter().any(within))
         }
         "unzip" | "patch" | "curl" | "wget" => is_inside || words.iter().any(around),
         _ => is_inside || words.iter().any(within),

@@ -28,7 +28,14 @@ fn events(value: &Value, found: &mut Events) {
         let groups = one.as_array().into_iter().flatten();
         for group in groups.filter(|group| group.to_string().contains(PROGRAM)) {
             let tools = group["matcher"].as_str().unwrap_or_default().split('|');
-            let tools = tools.map(|tool| if tool == "*" { "" } else { tool }.to_owned());
+            let tools = tools.map(|tool| {
+                if ["*", ".*"].contains(&tool) {
+                    ""
+                } else {
+                    tool
+                }
+                .to_owned()
+            });
             found.entry(name.clone()).or_default().extend(tools);
         }
         events(one, found);
