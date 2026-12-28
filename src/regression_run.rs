@@ -283,6 +283,12 @@ pub(crate) struct Answer {
     pub(crate) built: BTreeSet<String>,
 }
 
+impl Answer {
+    pub(crate) fn passes_before(&self) -> bool {
+        matches!(&self.state, State::Failed(wrong) if wrong.contains(&(Side::Replay, Run::Passed)))
+    }
+}
+
 /// The files of a commit, with some of another one laid over them.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tree<'a> {
