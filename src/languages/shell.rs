@@ -7,6 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 pub(super) const TOOL: &str = "shellcheck";
@@ -14,6 +15,8 @@ const ENDINGS: [&str; 4] = ["sh", "bash", "dash", "ksh"];
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "ksh", "busybox"];
 const UNREAD_SHELLS: [&str; 6] = ["zsh", "fish", "csh", "tcsh", "nu", "pwsh"];
 const NOT_FOLLOWED: u32 = 1091;
+/// ShellCheck follows the values through a script. In one of 290 KB, a common tool, this takes over a minute and several GB.
+const LARGE: u64 = 200_000;
 
 /// A tool makes the script out of such a file, and its own signs are no shell.
 const TEMPLATES: [&str; 18] = [
@@ -104,6 +107,9 @@ fn program(bytes: &[u8]) -> Option<String> {
     }
     Some(first)
 }
+
+/// The findings and the reports they come from, or why there is no answer.
+type Found = Result<(Vec<Location>, Vec<Value>), String>;
 
 #[derive(Deserialize)]
 struct Report {
@@ -237,13 +243,54 @@ fn callers(run: &Run<'_>, gone: &[&String], judged: &BTreeSet<&String>) -> Vec<S
         .collect()
 }
 
-/// The findings of the scripts in `all`. Each one is told when `own` holds it, and for another one only a lost file is.
+/// The scripts that are very large together with the large ones that they name, and so may read.
+fn large(run: &Run<'_>, all: &[String]) -> BTreeSet<String> {
+    let size = |path: &str| fs::metadata(run.root.join(path)).map_or(0, |about| about.len());
+    let parts = run.files(|path| has_ending(path) && size(path) > LARGE / 4);
+    let read = |path: &String| -> u64 {
+        let text = text_of(run.root, path).unwrap_or_default();
+        let named = parts.iter().filter(|part| {
+            let name = part.rsplit('/').next().unwrap_or(part);
+            *part != path && text.contains(name)
+        });
+        size(path) + named.map(|part| size(part)).sum::<u64>()
+    };
+    let is_large = |path: &&String| read(path) > LARGE;
+    all.iter().filter(is_large).cloned().collect()
+}
+
+/// The findings of all scripts, those of the large ones without the values that they hold.
 fn found(
     run: &Run<'_>,
     tools: &Tools<'_, '_>,
-    all: &[String],
+    (all, large): (&[String], &BTreeSet<String>),
+    named: (&BTreeSet<&String>, &[&String]),
+) -> Result<Found, CheckError> {
+    let (quick, whole): (Vec<String>, Vec<String>) =
+        all.iter().cloned().partition(|path| large.contains(path));
+    let (mut findings, mut reports) = (Vec::new(), Vec::new());
+    for (part, follows) in [(whole, true), (quick, false)] {
+        if part.is_empty() {
+            continue;
+        }
+        match found_in(run, tools, (&part, follows), named)? {
+            Ok((found, report)) => {
+                findings.extend(found);
+                reports.extend(report);
+            }
+            Err(why) => return Ok(Err(why)),
+        }
+    }
+    Ok(Ok((findings, reports)))
+}
+
+/// The findings of the scripts in `all`. Each one is told when `own` holds it, and for another one only a lost file is.
+fn found_in(
+    run: &Run<'_>,
+    tools: &Tools<'_, '_>,
+    (all, follows): (&[String], bool),
     (own, gone): (&BTreeSet<&String>, &[&String]),
-) -> Result<Result<(Vec<Location>, Value), String>, CheckError> {
+) -> Result<Found, CheckError> {
     let mut command = tools.command(TOOL, run.root)?;
     command
         .args([
@@ -252,6 +299,7 @@ fn found(
             "--source-path=SCRIPTDIR",
             "--format=json1",
         ])
+        .arg(format!("--extended-analysis={follows}"))
         .args(path_args(all));
     let output = tools.output(TOOL, command)?;
     let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
@@ -281,7 +329,7 @@ fn found(
             });
         }
     }
-    Ok(Ok((findings, raw)))
+    Ok(Ok((findings, vec![raw])))
 }
 
 pub(super) fn judge(
@@ -299,19 +347,27 @@ pub(super) fn judge(
     if all.is_empty() {
         return Ok(Told::default());
     }
-    let (findings, raw) = match found(run, tools, &all, (&own, &gone))? {
+    let large = large(run, &all);
+    let (findings, reports) = match found(run, tools, (&all, &large), (&own, &gone))? {
         Ok(read) => read,
         Err(why) => return Ok(Told::fault(why)),
     };
     let mut told = Told {
         findings,
-        reports: vec![raw],
+        reports,
+        note: (!large.is_empty()).then(|| {
+            let names: Vec<&str> = large.iter().map(String::as_str).collect();
+            format!("too large to follow each value: {}", names.join(", "))
+        }),
         ..Told::default()
     };
     leave_old(run, &mut told, |run, before| {
         let all = before.paths();
         let own = all.iter().collect();
-        let found = found(&before.run(run), tools, &all, (&own, &[]))?;
+        // A script is read in the same way before and after the change, also when it grew.
+        let was = before.files.iter().filter(|(now, _)| large.contains(*now));
+        let large = was.map(|(_, was)| was.path.clone()).collect();
+        let found = found(&before.run(run), tools, (&all, &large), (&own, &[]))?;
         Ok(found.map(|(findings, _)| findings).unwrap_or_default())
     })?;
     told.findings

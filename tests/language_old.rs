@@ -267,6 +267,32 @@ fn old_faults_of_a_shell_script_stop_no_edit_and_a_new_one_does() -> Tested {
     Ok(())
 }
 
+#[test]
+fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested {
+    let head = "#!/bin/bash\ncount=1\necho $count\n";
+    let large = format!("{head}{}echo one\n", "# a line of words\n".repeat(12_000));
+    let caller = "#!/bin/bash\n. ./big.sh\necho one\n";
+    let files = [
+        ("big.sh", large.as_str()),
+        ("small.sh", &format!("{head}echo one\n")),
+        ("caller.sh", caller),
+    ];
+    let repo = project("large-shell", &files)?;
+    for file in ["big.sh", "small.sh", "caller.sh"] {
+        edit(&repo, file, "echo one", "echo two")?;
+    }
+    // The old line of the large script is a finding only when nothing follows the number.
+    let heard = said(&repo, "check", 0)?;
+    let note = "too large to follow each value: big.sh, caller.sh";
+    has(&heard, &[note, "1 old finding on lines"]);
+    edit(&repo, "big.sh", "echo two", "cat $2")?;
+    edit(&repo, "small.sh", "echo two", "cat $2")?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["big.sh:12004 SC2086", "small.sh:4 SC2086"]);
+    lacks(&heard, &["big.sh:3 SC2086: ", "small.sh:3 SC2086"]);
+    Ok(())
+}
+
 /// Commits the present files as the base.
 fn based(repo: &mut Repo) -> Tested {
     git(&repo.root, &["add", "-A"])?;
