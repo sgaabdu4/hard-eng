@@ -13,5 +13,5 @@ Answer each question for this change. Report a break of a rule as must_fix, with
 - 13: Does the reason of a `Gone:` line prove that the rule was useless or is covered?
 - 14: Does a check stop at its first fault, so that the next one shows only in the next run?
 - 15: Is a check loosened so that one project passes?
-- 16: Does the commit or the plan name the numbers before and after?
+- 16: Does the change say that something gets faster, cheaper or better, and does the comparison of the job `versions` or a test that was red before show it?
 - 18: Can something now merge or go out without a person that touches money, live data, a deletion or a release, or does it wait for a person with all proved?
