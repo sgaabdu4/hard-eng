@@ -1199,11 +1199,29 @@ fn the_parts_of_a_design_system_wait_for_their_first_page_with_what_they_import(
         "export function shown(text: string): string {\n  return text.trim();\n}\n",
     )?;
     project.passes()?;
+    let index = "packages/shared/src/atoms/index.ts";
+    project.write(
+        index,
+        "// The parts.\nexport {\n  Title,\n} from \"./title\";\n",
+    )?;
+    project.passes()?;
     // A file that no part uses is dead, and so is a part once a page draws from another one.
     project.write(LONELY, "export const lonely = 1;\n")?;
     project.names(&[&format!("{LONELY}:1 fallow/unused-file")])?;
     fs::remove_file(project.repo.root.join(LONELY))?;
     project.commit()?;
+    // An old part that still waits brings what it imports now.
+    let more = part.replace(
+        "../text\";",
+        "../text\";\nimport { look } from \"../look\";",
+    );
+    let more = more.replace("<h1>", "<h1 className={look}>");
+    project.write("packages/shared/src/atoms/title.tsx", &more)?;
+    project.write(
+        "packages/shared/src/look.ts",
+        "export const look = \"a\";\n",
+    )?;
+    project.passes()?;
     let page = "import { Title } from \"./atoms/title\";\n\nexport function HomePage() {\n  return <Title text=\"Home\" />;\n}\n";
     project.write("packages/shared/src/home-page.tsx", page)?;
     let index = "export { HomePage } from \"./home-page\";\n";

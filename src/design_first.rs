@@ -284,7 +284,19 @@ impl<'t, 'a> Pages<'t, 'a> {
     /// Whether a page draws a file that stands beside it or below it.
     fn has_piece(&self, page: &str, text: &str, piece: &str) -> bool {
         let folder = page.rsplit_once('/').map_or("", |(folder, _)| folder);
-        if !folder.is_empty() && !under(&[folder.to_owned()], piece) {
+        let is_far = !folder.is_empty() && !under(&[folder.to_owned()], piece);
+        // The start of an app, and a page that leads to others, draw whole pages and no pieces.
+        let is_start = matches!(&*parts::file_name_of(page), "App" | "Main");
+        let is_route = matches!(pages::page_of(self.tree, piece), pages::Page::Yes(_));
+        let leads = [
+            "NavigationLink",
+            "navigationDestination",
+            "TabView",
+            ".sheet(",
+        ];
+        let is_led_to = parts::file_name_of(piece).ends_with("View")
+            && leads.iter().any(|mark| text.contains(mark));
+        if is_far || is_start || is_route || is_led_to || ends_like_a_page(piece) {
             return false;
         }
         let mark = match ending(page) {
@@ -438,17 +450,26 @@ fn is_before_pages(tree: &Tree<'_>, library: &[String]) -> bool {
         .all(|(path, text)| matches!(pages.takes(path, text), Takes::None | Takes::Blank))
 }
 
-/// The new files of a design system that no page draws from yet. They wait for their first page.
+/// The files of a design system that no page draws from yet.
+#[derive(Default)]
+pub(crate) struct Waiting {
+    /// All of them. What they import is no dead code.
+    pub starts: BTreeSet<String>,
+    /// Those that the change brings.
+    pub new: BTreeSet<String>,
+}
+
+/// The files of a design system that no page draws from yet. They wait for their first page.
 pub(crate) fn waiting(
     before: &Before<'_>,
     unused: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, CheckError> {
+) -> Result<Waiting, CheckError> {
     let root = before.root;
     let read = |path: &str| git::project_text(root, path);
     let files: BTreeSet<String> = git::tree_paths(root, ".")?.into_iter().collect();
     let library = library_now(root, &files)?;
     if !unused.iter().any(|path| is_shared(&library, path)) {
-        return Ok(BTreeSet::new());
+        return Ok(Waiting::default());
     }
     let tree = Tree::new(files, &read);
     let real = parts_of(&library, &tree);
@@ -457,21 +478,26 @@ pub(crate) fn waiting(
         && real.iter().all(|(_, _, file)| unused.contains(file))
         && is_before_pages(&tree, &library);
     if !waits {
-        return Ok(BTreeSet::new());
+        return Ok(Waiting::default());
     }
+    // The list of the parts, which hands them on.
     let is_index = |path: &&String| {
-        let text = read(path).unwrap_or_default();
-        let is_list = |line: &str| line.starts_with("export ") && line.contains(['"', '\'']);
-        text.lines().any(is_list)
-            && text
-                .lines()
-                .all(|line| is_list(line) || line.trim().is_empty())
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.starts_with("index.")
+            || ending(path) == "dart" && {
+                let code = read(path).unwrap_or_default();
+                bare_code(&code).trim().is_empty() && code.contains("export ")
+            }
     };
     let lists = unused.iter().filter(|path| is_shared(&library, path));
     let lists = lists.filter(is_index).cloned();
-    let all = real.iter().map(|one| one.2.clone()).chain(lists);
+    let starts: BTreeSet<String> = real.iter().map(|one| one.2.clone()).chain(lists).collect();
     // What the base has is an old finding, or it lost its last use now and waits for nothing.
-    Ok(all.filter(|path| before.read(path).is_none()).collect())
+    let new = starts.iter().filter(|path| before.read(path).is_none());
+    Ok(Waiting {
+        new: new.cloned().collect(),
+        starts,
+    })
 }
 
 fn library_now(root: &Path, files: &BTreeSet<String>) -> Result<Vec<String>, CheckError> {
@@ -531,34 +557,44 @@ fn step(page: &str) -> String {
     )
 }
 
-/// The words of a code, so that a new layout of it, or a text in another language, is no new page.
-fn words(path: &str, text: &str) -> BTreeSet<String> {
-    let code = if matches!(ending(path), "dart" | "swift") {
-        bare_code(text)
-    } else {
-        let mut parts = text.split('>');
-        let first = parts.next().unwrap_or_default().to_owned();
-        parts.fold(first, |code, part| {
-            let shown = part.find('<').and_then(|at| part.get(..at));
-            let is_text = shown.is_some_and(|text| !text.contains(['{', '}', '(', ')', '=', ';']));
-            let left = if is_text {
-                part.split_once('<').map_or("", |(_, rest)| rest)
-            } else {
-                part
-            };
-            code + " " + left
-        })
-    };
-    code.split(|sign: char| !sign.is_alphanumeric())
+/// The words of a text, so that a new layout of the same code is no new text.
+fn words(text: &str) -> BTreeSet<&str> {
+    text.split(|sign: char| !sign.is_alphanumeric())
         .filter(|word| !word.is_empty())
-        .map(str::to_owned)
         .collect()
 }
 
-/// Whether most of a page is new, as when the start page of a new app becomes its first real page.
-fn is_rewritten(path: &str, old: &str, new: &str) -> bool {
-    let (old, new) = (words(path, old), words(path, new));
-    new.difference(&old).count() * 2 > new.len()
+/// The code of a page without the sentences that it shows, which can stand in another language.
+fn markup(path: &str, text: &str) -> String {
+    if matches!(ending(path), "dart" | "swift") {
+        return bare_code(text);
+    }
+    let mut parts = text.split('>');
+    let first = parts.next().unwrap_or_default().to_owned();
+    parts.fold(first, |code, part| {
+        let shown = part.split_once('<');
+        let is_sentence = |text: &str| !text.contains(['{', '}', '(', ')', '=', ';']);
+        let left = shown.filter(|(text, _)| is_sentence(text));
+        code + " " + left.map_or(part, |(_, rest)| rest)
+    })
+}
+
+/// Whether most of a page is new or most of the old one is gone, as when the start page of a new app becomes its first real page.
+/// What the page lost to one of the `others` is only split.
+fn is_rewritten(path: &str, old: &str, new: &str, others: &[String]) -> bool {
+    let (was, now) = (words(old), words(new));
+    let split: BTreeSet<&str> = others.iter().flat_map(|text| words(text)).collect();
+    let fresh = now.difference(&was).count();
+    let gone = was
+        .difference(&now)
+        .filter(|word| !split.contains(*word))
+        .count();
+    let is_new = fresh * 2 > now.len() || gone * 2 > was.len() && fresh * 5 > now.len();
+    is_new && {
+        let (old, new) = (markup(path, old), markup(path, new));
+        let (was, now) = (words(&old), words(&new));
+        was.symmetric_difference(&now).count() * 5 > was.union(&now).count()
+    }
 }
 
 /// The project at the base, as far as the first pages of a change need it.
@@ -600,11 +636,15 @@ impl Before<'_> {
         });
         let texts =
             changed.filter_map(|change| Some((change.path.clone(), (tree.read)(&change.path)?)));
+        let texts: Vec<(String, String)> = texts.collect();
+        let added = texts.iter().filter(|(path, _)| self.read(path).is_none());
+        let added: Vec<String> = added.map(|(_, text)| text.clone()).collect();
         let is_new = |path: &str, text: &str| {
             let old = self.read(path);
-            old.is_none_or(|old| is_rewritten(path, &old, text))
+            old.is_none_or(|old| is_rewritten(path, &old, text, &added))
         };
         texts
+            .into_iter()
             .filter(|(path, text)| is_page(tree, path, text) && is_new(path, text))
             .collect()
     }
@@ -642,7 +682,7 @@ pub(crate) fn judge(
         let gone: Vec<String> = gone
             .filter_map(|change| before.read(&change.path))
             .collect();
-        new.retain(|(path, text)| gone.iter().all(|old| is_rewritten(path, old, text)));
+        new.retain(|(path, text)| gone.iter().all(|old| is_rewritten(path, old, text, &[])));
         let real = shared_parts(head, library);
         let mut pages = Pages::new(tree, library, &real);
         for (path, text) in &new {
@@ -717,23 +757,39 @@ fn own_controls(path: &str, text: &str) -> Vec<Drawn> {
     }
 }
 
-/// Words in the name of the part that stands for a control.
-fn words_for(control: &str) -> &'static [&'static str] {
-    let low = control.to_lowercase();
-    let kinds: [(&str, &[&str]); 7] = [
-        ("button", &["Button"]),
-        ("textarea", &["Area", "Field"]),
-        ("field", &["Field", "Input"]),
-        ("input", &["Field", "Input"]),
-        ("select", &["Dropdown", "Select"]),
-        ("dropdown", &["Dropdown", "Select"]),
-        ("switch", &["Switch", "Toggle"]),
-    ];
-    let mut kinds = kinds.into_iter();
-    kinds
-        .find(|(kind, _)| low.contains(kind))
-        .map_or(&[], |(_, words)| words)
+/// The plain names of a part that stands for a control. A part with a job of its own, such as `SearchField`, is none.
+fn names_for(control: &str) -> &'static [&'static str] {
+    let name = first_word(control.trim_start_matches('<'));
+    let is_of = |kinds: &[&str]| {
+        let mut kinds = kinds.iter();
+        kinds.any(|kind| control.contains(&format!("type=\"{kind}\"")))
+    };
+    let is_text = !control.contains("type=")
+        || is_of(&[
+            "email", "number", "password", "search", "tel", "text", "url",
+        ]);
+    match name.as_str() {
+        "button" | "CupertinoButton" | "ElevatedButton" | "FilledButton" | "MaterialButton"
+        | "OutlinedButton" | "TextButton" => &["Button"],
+        "IconButton" => &["IconButton"],
+        "input" if is_text => &["Input", "TextInput", "TextField"],
+        "input" if is_of(&["checkbox"]) => &["Checkbox"],
+        "input" if is_of(&["radio"]) => &["Radio"],
+        "CupertinoTextField" | "TextField" | "TextFormField" => {
+            &["TextField", "Input", "TextInput"]
+        }
+        "textarea" => &["TextArea", "Textarea"],
+        "select" => &["Select"],
+        "Checkbox" => &["Checkbox"],
+        "CupertinoSwitch" | "Switch" => &["Switch"],
+        "Radio" => &["Radio"],
+        "Slider" => &["Slider"],
+        _ => &[],
+    }
 }
+
+/// Words that a project puts before the plain name of a part.
+const PLAIN: [&str; 5] = ["", "App", "Base", "Custom", "Ui"];
 
 /// The controls that the first pages draw outside the library, and later each one whose part the library has, while no old screen draws its own.
 fn controls(
@@ -754,22 +810,20 @@ fn controls(
         }
         let is_dart = ending(path) == "dart";
         let part_for = |control: &str| {
-            let words = words_for(control);
+            let wanted = names_for(control).iter();
+            let wanted: Vec<String> = wanted
+                .flat_map(|name| PLAIN.map(|word| format!("{word}{name}")))
+                .collect();
             let mut parts = head.parts.iter().filter(|((lang, _), part)| {
                 (*lang == Lang::Dart) == is_dart && is_shared(folders, &part.file)
             });
-            parts.find(|((_, name), _)| words.iter().any(|word| name.ends_with(word)))
+            parts.find(|((_, name), _)| wanted.contains(name))
         };
         let old = before.read(path);
         let old = old.map_or_else(Vec::new, |text| own_controls(path, &text));
         let new = more(now, &old).into_iter();
         let new: Vec<_> = new
-            .map(|one| {
-                (
-                    part_for(first_word(one.words.trim_start_matches('<')).as_str()),
-                    one,
-                )
-            })
+            .map(|one| (part_for(&one.words), one))
             .filter(|(part, _)| is_start || part.is_some())
             .collect();
         if new.is_empty() {

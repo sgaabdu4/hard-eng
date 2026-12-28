@@ -691,3 +691,92 @@ fn a_part_that_a_page_only_names_is_not_drawn() -> Fine {
     passes(&check(&repo)?);
     Ok(())
 }
+
+#[test]
+fn one_good_page_excuses_no_other_page() -> Fine {
+    let app = "import { HomePage } from \"./pages/HomePage\";\nimport { SalePage } from \"./pages/SalePage\";\n\nexport function App() {\n  return <Routes><Route element={<HomePage />} /><Route element={<SalePage />} /></Routes>;\n}\n";
+    let sale = "web/src/pages/SalePage.tsx";
+    let files = [
+        ("web/src/components/atoms/title.tsx", TITLE),
+        ("web/src/App.tsx", app),
+        ("web/src/pages/HomePage.tsx", TITLED),
+        (sale, BILL),
+    ];
+    let repo = with("first-router", &[("web/package.json", REACT)], &files)?;
+    stops(&check(&repo)?, sale, "draws no part of the library");
+
+    let [.., flutter, swift] = &KINDS;
+    let home = widget("HomePage", "AppTitle('a', onTap: () => open(BillPage()))");
+    let files = [
+        flutter.part,
+        flutter.page,
+        ("shop/lib/home_page.dart", home.as_str()),
+    ];
+    let repo = with("first-pushed", &[flutter.settings], &files)?;
+    stops(
+        &check(&repo)?,
+        flutter.page.0,
+        "draws no part of the library",
+    );
+
+    let home = "import SwiftUI\n\nstruct HomeView: View {\n  var body: some View { NavigationLink { BillView() } label: { AppTitle(text: \"a\") } }\n}\n";
+    let files = [swift.part, swift.page, ("Shop/HomeView.swift", home)];
+    let repo = with("first-linked", &[swift.settings], &files)?;
+    stops(&check(&repo)?, swift.page.0, "draws no part of the library");
+    Ok(())
+}
+
+/// The page that a new Vite app starts with, shortened.
+const STARTER: &str = "import { useState } from \"react\";\nimport viteLogo from \"/vite.svg\";\nimport \"./App.css\";\n\nexport function App() {\n  const [count, setCount] = useState(0);\n  return (\n    <>\n      <a href=\"https://vite.dev\" target=\"_blank\"><img src={viteLogo} className=\"logo\" alt=\"Vite logo\" /></a>\n      <h1>Vite + React</h1>\n      <div className=\"card\">\n        <button onClick={() => setCount((count) => count + 1)}>count is {count}</button>\n        <p>Edit src/App.tsx and save to test</p>\n      </div>\n      <p className=\"read-the-docs\">Click on the logo to learn more</p>\n    </>\n  );\n}\n";
+
+#[test]
+fn a_short_page_in_the_place_of_the_starter_waits_and_a_split_one_does_not() -> Fine {
+    let short = "export function App() {\n  return (\n    <main>\n      <h1>Invoices</h1>\n      <p>All open invoices</p>\n      <ul>\n        <li>Bakery</li>\n        <li>Garage</li>\n      </ul>\n    </main>\n  );\n}\n";
+    let app = "web/src/App.tsx";
+    let old = [("web/package.json", REACT), (app, STARTER)];
+    let repo = with("first-starter", &old, &[(app, short)])?;
+    stops(&check(&repo)?, app, "no design system yet");
+    // The starter that goes is not the page that comes.
+    fs::remove_file(repo.root.join(app))?;
+    let page = "web/src/pages/Bill.tsx";
+    put(&repo, page, &short.replace("App", "Bill"))?;
+    stops(&check(&repo)?, page, "no design system yet");
+
+    let new = [
+        (
+            app,
+            "import { Hero } from \"./Hero\";\n\nexport function App() {\n  return <Hero />;\n}\n",
+        ),
+        ("web/src/Hero.tsx", &STARTER.replace("App()", "Hero()")),
+    ];
+    passes(&check(&with("first-split", &old, &new)?)?);
+    Ok(())
+}
+
+#[test]
+fn a_control_is_told_only_the_plain_part_of_its_kind() -> Fine {
+    let [_, vue, ..] = &KINDS;
+    let part = |name: &str| format!("web/src/components/atoms/{name}.vue");
+    let field = "<template><input type=\"text\"></template>\n";
+    let button = "<template><button><slot /></button></template>\n";
+    let (close, search) = (part("AppCloseButton"), part("SearchField"));
+    let old = [
+        vue.settings,
+        vue.part,
+        (vue.page.0, vue.drawn),
+        (close.as_str(), button),
+        (search.as_str(), field),
+    ];
+    let page = "web/src/views/Buy.vue";
+    let drawn = vue.drawn.replace(
+        "</AppTitle>",
+        "</AppTitle><input type=\"checkbox\"><input type=\"file\"><button type=\"submit\">Pay</button>",
+    );
+    let repo = with("first-plain", &old, &[(page, &drawn)])?;
+    passes(&check(&repo)?);
+    put(&repo, &part("BaseButton"), button)?;
+    let ran = check(&repo)?;
+    assert_eq!(first(&ran).len(), 1, "{}", ran.said);
+    assert!(ran.told().contains("Use BaseButton"), "{}", ran.said);
+    Ok(())
+}

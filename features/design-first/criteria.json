@@ -18,6 +18,10 @@
       "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_button_drawn_by_hand_stops_where_the_library_has_one_and_no_old_screen_does_so" } },
     { "id": "no-way-around", "text": "A page with another name, a lost import, parts that only look like parts and a start page that is written anew stop too.",
       "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_page_with_another_name_or_a_lost_import_waits_too" } },
+    { "id": "starter-replaced", "text": "A real page in the place of the start page of a new app waits too, and a page that is only split or translated does not.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "a_short_page_in_the_place_of_the_starter_waits_and_a_split_one_does_not" } },
+    { "id": "each-page", "text": "A page that draws from the library excuses no other page.",
+      "proof": { "kind": "test", "file": "tests/design_first.rs", "test": "one_good_page_excuses_no_other_page" } },
     { "id": "still-dead", "text": "An unused part of a library that is in use is dead code as before.",
       "proof": { "kind": "test", "file": "tests/dead_code.rs", "test": "a_library_that_is_in_use_waits_for_no_page" } }
   ]
