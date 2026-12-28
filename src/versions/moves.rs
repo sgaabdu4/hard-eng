@@ -294,14 +294,14 @@ fn plan<'a>(
             }
             _ => continue,
         };
-        let holds::Judged { verdict, hold, .. } = holds.judge(held, known, (ages, read));
-        let to = match &verdict {
+        let judged = holds.judge(held, known, (ages, read));
+        let to = match &judged.verdict {
             Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
             _ => {
-                let is_unknown = matches!(verdict, Verdict::NotKnown(_));
+                let is_unknown = matches!(judged.verdict, Verdict::NotKnown(_));
                 is_open |= is_asked && is_unknown && known.faults.contains_key(&held.version);
                 if is_asked && (is_named || is_unknown) {
-                    lines.insert(stays(held, (verdict, hold), known));
+                    lines.insert(stays(held, judged, known));
                 }
                 continue;
             }
