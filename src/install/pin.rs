@@ -736,7 +736,7 @@ fn released(workflow: &str, base: &str) -> Option<String> {
 }
 
 /// Whether the workflow says another thing than its first line was written for.
-pub(super) fn is_changed(text: &str) -> bool {
+pub(crate) fn is_changed(text: &str) -> bool {
     let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
     first.trim_end() != stamp(rest)
 }
@@ -749,7 +749,7 @@ pub(crate) fn is_written(root: &Path) -> bool {
 }
 
 /// The first line, with a digest of what the YAML says, so a formatter may change blank lines, quotes, indents and comments.
-pub(super) fn stamp(body: &str) -> String {
+pub(crate) fn stamp(body: &str) -> String {
     let value = yaml_serde::from_str::<serde_json::Value>(body);
     let said = value.map_or_else(|_| body.to_owned(), |value| value.to_string());
     let digest = sha256_hex(said.as_bytes());
