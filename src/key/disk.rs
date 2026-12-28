@@ -872,6 +872,18 @@ fn walk(place: &Scope<'_>, entries: &mut Vec<Entry>, workers: usize) -> Result<(
         .map_or(Ok(()), |(_, fault)| Err(fault))
 }
 
+fn is_left_command(path: &str, file: &Path) -> bool {
+    let mut parts = path.rsplit('/').skip(1);
+    parts.next() == Some(".bin")
+        && parts.next() == Some("node_modules")
+        && fs::metadata(file).is_err_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            )
+        })
+}
+
 /// Adds what stands directly in this folder and gives the folders in it.
 fn list_folder(
     place: &Scope<'_>,
@@ -953,6 +965,10 @@ fn list_folder(
                     if is_interpreter(&root.join(dir), &name) && !target.starts_with(root) =>
                 {
                     format!("interpreter {link:?} {target:?} {:?}", Stat::read(target)?)
+                }
+                // An install leaves it behind for a command that the package has no longer, and no program starts it.
+                (None, None) if is_left_command(&path, &entry.path()) => {
+                    format!("link {link:?} nowhere")
                 }
                 (None, None) => {
                     return Err(
