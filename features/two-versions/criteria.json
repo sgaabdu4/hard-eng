@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "outcome": "A new version of Hard Eng that is worse than the last public one in any quality does not merge, unless a commit says why.",
+  "scope": "When Cargo.toml names another version than the base, ci.yml builds the program as a release holds it and compares it with the public program of the base, on six public projects in six languages. Each quality gets a number: time, processor time, equal answers, tokens, planted faults, stops on past changes, refused commands, faults at the end of the turn, faults that are no longer named, allowed commands that stop, learning, pinned tools that are behind, clients and projects with an answer. The gate job needs it. No check of a project changes, and a change without a new version starts none of it.",
+  "undo": "Revert the commits.",
+  "criteria": [
+    {
+      "id": "worse",
+      "text": "A version that no longer names a planted fault fails until a commit message gives the reason, and a version that does the same passes.",
+      "proof": { "kind": "test", "file": "tests/eval_runner.rs", "test": "a_version_that_got_worse_is_refused_until_a_commit_says_why" }
+    },
+    {
+      "id": "gate",
+      "text": "The gate job fails when a new version was not compared or got worse, and asks for no comparison when the version is the same.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them" }
+    },
+    {
+      "id": "started",
+      "text": "The comparison starts also when nobody asked if the push is proved.",
+      "proof": { "kind": "test", "file": "tests/proved.rs", "test": "a_job_behind_the_question_starts_also_when_nobody_asked_it" }
+    }
+  ]
+}

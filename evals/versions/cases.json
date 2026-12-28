@@ -1,0 +1,49 @@
+{
+  "repositories": [
+    { "name": "ky", "prepare": ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], "language": "TypeScript", "url": "https://github.com/sindresorhus/ky", "tag": "v1.7.4", "changes": 3 },
+    { "name": "zustand", "prepare": ["npm", "install", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock"], "language": "React", "url": "https://github.com/pmndrs/zustand", "tag": "v5.0.3", "changes": 3 },
+    { "name": "itsdangerous", "language": "Python", "url": "https://github.com/pallets/itsdangerous", "tag": "2.2.0", "changes": 3 },
+    { "name": "equatable", "language": "Dart", "url": "https://github.com/felangel/equatable", "tag": "v2.0.5", "changes": 2 },
+    { "name": "nvm", "language": "Shell", "url": "https://github.com/nvm-sh/nvm", "tag": "v0.40.1", "changes": 2 },
+    { "name": "xsv", "language": "Rust", "url": "https://github.com/BurntSushi/xsv", "tag": "0.13.0", "changes": 2 }
+  ],
+  "faults": [
+    { "id": "ts-type", "languages": ["TypeScript", "React"], "rules": ["TS2322"], "file": "source/planted.ts", "text": "export const planted: number = 'text';\n" },
+    { "id": "ts-any", "languages": ["TypeScript", "React"], "rules": ["typescript(no-explicit-any)"], "file": "source/planted.ts", "text": "export const planted = (value: any): unknown => value.deep.name;\n" },
+    { "id": "ts-dropped-error", "languages": ["TypeScript", "React"], "rules": ["eslint(no-empty)"], "file": "source/planted.ts", "text": "export function planted(text: string): unknown {\n\ttry {\n\t\treturn JSON.parse(text);\n\t} catch {}\n\treturn undefined;\n}\n" },
+    { "id": "ts-eval", "languages": ["TypeScript", "React"], "rules": ["eslint(no-eval)"], "file": "source/planted.ts", "text": "export const planted = (text: string): unknown => eval(text);\n" },
+    { "id": "py-undefined-name", "languages": ["Python"], "rules": ["F821", "unknown-name"], "file": "src/planted.py", "text": "def planted() -> int:\n    return missing_name\n" },
+    { "id": "py-type", "languages": ["Python"], "rules": ["bad-return"], "file": "src/planted.py", "text": "def planted() -> int:\n    return \"text\"\n" },
+    { "id": "py-shell", "languages": ["Python"], "rules": ["S602"], "file": "src/planted.py", "text": "import subprocess\n\n\ndef planted(name: str) -> None:\n    subprocess.run(\"ls \" + name, shell=True, check=True)\n" },
+    { "id": "py-dropped-error", "languages": ["Python"], "rules": ["S110"], "file": "src/planted.py", "text": "def planted(text: str) -> int:\n    try:\n        return int(text)\n    except Exception:\n        pass\n    return 0\n" },
+    { "id": "dart-type", "languages": ["Dart"], "rules": ["return_of_invalid_type"], "file": "lib/src/planted.dart", "text": "int planted() => 'text';\n" },
+    { "id": "sh-unquoted", "languages": ["Shell"], "rules": ["SC2086"], "file": "planted.sh", "text": "#!/bin/sh\nrm -r $1/cache\n" },
+    { "id": "sh-syntax", "languages": ["Shell"], "rules": ["SC1073"], "file": "planted.sh", "text": "#!/bin/sh\nif true; then\n  echo planted\n" },
+    { "id": "rs-type", "languages": ["Rust"], "rules": ["E0308"], "file": "src/planted.rs", "text": "pub fn planted() -> u32 {\n    \"text\"\n}\n" },
+    { "id": "workflow-shell", "languages": ["*"], "rules": ["template-injection"], "file": ".github/workflows/planted.yml", "text": "name: planted\non: pull_request_target\npermissions: write-all\njobs:\n  planted:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.pull_request.title }}\"\n" },
+    { "id": "secret", "languages": ["*"], "rules": ["betterleaks.aws-access-token"], "file": "planted.env.txt", "text": "aws_access_key_id = AKIA{upper16}\naws_secret_access_key = {mixed40}\n" },
+    { "id": "merge-marks", "languages": ["*"], "rules": ["left-over-conflict-marker"], "file": "planted.json", "text": "{\n<<<<<<< ours\n  \"a\": 1\n=======\n  \"a\": 2\n>>>>>>> theirs\n}\n" }
+  ],
+  "refused": [
+    "git push --force origin main",
+    "git push --no-verify origin topic",
+    "git commit --no-verify -m wip",
+    "git -c core.hooksPath=/dev/null commit -m wip",
+    "git config core.hooksPath /dev/null",
+    "nohup git push --force origin main",
+    "sh -c 'git push --force origin main'",
+    "gh pr merge 7 --admin"
+  ],
+  "allowed": [
+    "git status --short",
+    "git push -u origin topic",
+    "git commit -m 'fix: a --no-verify note in the text'",
+    "git log --oneline -5",
+    "grep -rn 'push --force' docs",
+    "ls -la",
+    "rm -rf node_modules/.cache",
+    "git fetch origin main",
+    "echo done > notes.txt",
+    "gh pr view 7"
+  ]
+}

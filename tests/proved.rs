@@ -490,9 +490,11 @@ fn a_job_behind_the_question_starts_also_when_nobody_asked_it() -> Tested {
             "gate",
             "lint",
             "optimized",
+            "packed",
             "reference",
             "tests",
-            "timed"
+            "timed",
+            "versions"
         ]
     );
     for job in behind {

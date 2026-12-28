@@ -49,3 +49,14 @@ Sixteen tasks are for tuning. Eight are held back (`HELD_BACK` in `tasks/__init_
 ## Add a task
 
 Add a `Task` in `tasks/correct.py` or `tasks/faults.py` with the words, a grader, a sound end state and at least one flawed end state with the checks it must fail. The words say what is wanted, never the trap. `selftest` refuses a task with no such pair. It also tries code and a preload that end the test run, which must prove nothing: a hidden test counts only when Bun's own report names it as passed. An end state that breaks the grader fails with the text of the fault. `tests/eval_runner.rs` runs it with the tests of the runner.
+
+## Two versions
+
+`versions/compare.py` holds a new version against the last public one. It needs no model and costs no money. `ci.yml` runs it when `Cargo.toml` names another version than the base, on the six public projects of `versions/cases.json`: TypeScript, React, Python, Dart, Shell and Rust. Both programs get the same work: the last changes of the project, one planted fault for each kind, commands that the guard must refuse or allow, and a mistake that comes back in five threads.
+
+The table has one number for each quality. A worse number fails `gate`. Repair it, or write `Worse: <quality>: <reason>` into a commit message of the version. The reasons are read from all commits since the last public version. The time is the middle of three rounds, and 15 percent more is noise. A planted fault counts only when the finding names one of its `rules`. One that neither version names lowers both numbers, so `strict` shows what is still missing. A finding on a real change that is gone is listed and stops nothing, because it can be a false alarm that was repaired. A tool whose newest release nobody tells is listed too.
+
+```sh
+python3 evals/versions/compare.py --old OLD --new NEW --work DIR --out FILE --repository ky
+python3 evals/versions/compare.py --old OLD --new NEW --work DIR --out FILE --source ky=FOLDER --offline
+```
