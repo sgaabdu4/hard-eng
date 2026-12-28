@@ -18,6 +18,8 @@ pub(super) struct Before {
     /// The line sets this variable, so its value is not the one of the shell.
     sets_pwd: bool,
     sets_cdpath: bool,
+    /// The folder that the store of the answers sees for a text that starts in another one.
+    pub stands: Option<String>,
 }
 
 /// Where the shell stands.

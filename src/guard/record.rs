@@ -1,12 +1,90 @@
+use super::options::{self, Argument, Form};
+use super::shell::Part;
 use super::shell::{Call, RUN_TIME, Reading, Word};
 use super::{Refusal, fed, program, unwrap};
 use crate::approval;
 use crate::patch;
-use std::borrow::Cow;
 use std::ops::Range;
-use std::path::Path;
 
 pub(crate) const FORGED: &str = "This writes an answer in the name of the person, or can do so. Only the hook that the client starts stores one, from the person's own message. Ask with `hard-eng ask`, show the text to the person, and read the answer with `hard-eng answers`. The files of the answers can be read with `cat`, `ls`, `grep`, `jq` or `find`.";
+
+const UNREAD_PATCH: &str = "The guard cannot read this patch, and from this folder it can reach the answers of the person. Next step: apply it in the folder of the project, or write the patch into the command as a here-document, with its `---` and `+++` lines and the end word in quotes.";
+
+/// How many variables stand behind one another.
+const DEPTH: usize = 4;
+
+/// The options of `patch` that take a value.
+const PATCH: Form = Form {
+    values: "dipoBzrVFDYgx",
+    attached: "",
+    long: &[
+        "directory",
+        "input",
+        "strip",
+        "output",
+        "prefix",
+        "suffix",
+        "reject-file",
+        "version-control",
+        "fuzz",
+        "ifdef",
+        "basename-prefix",
+        "get",
+    ],
+    short_forms: true,
+};
+
+/// The options of `git apply` that take a value.
+const GIT_APPLY: Form = Form {
+    values: "pC",
+    attached: "",
+    long: &[
+        "directory",
+        "exclude",
+        "include",
+        "whitespace",
+        "build-fake-ancestor",
+    ],
+    short_forms: true,
+};
+
+/// Options of `patch` and `git apply` that take no value.
+const PLAIN_FLAGS: [&str; 34] = [
+    "3way",
+    "allow-empty",
+    "allow-overlap",
+    "apply",
+    "backup",
+    "batch",
+    "binary",
+    "cached",
+    "check",
+    "context",
+    "dry-run",
+    "force",
+    "forward",
+    "ignore-space-change",
+    "ignore-whitespace",
+    "index",
+    "inaccurate-eof",
+    "intent-to-add",
+    "normal",
+    "numstat",
+    "quiet",
+    "recount",
+    "reject",
+    "remove-empty-files",
+    "reverse",
+    "silent",
+    "stat",
+    "summary",
+    "unidiff-zero",
+    "unified",
+    "unsafe-paths",
+    "verbose",
+    "posix",
+    "no-add",
+];
 
 /// Programs that write nothing, and shells, whose text is judged as a command of its own.
 const READERS: [&str; 76] = [
@@ -167,11 +245,11 @@ pub(super) struct Store {
 }
 
 impl Store {
-    pub(super) fn of(reading: &Reading, cwd: Option<&Path>, data: String) -> Store {
+    pub(super) fn of(reading: &Reading, start: &str, data: String) -> Store {
         let mut store = Store {
             data,
             moves: Vec::new(),
-            start: cwd.and_then(Path::to_str).unwrap_or_default().to_owned(),
+            start: start.to_owned(),
             names: Vec::new(),
         };
         // A second turn finds a variable that is set from another one.
@@ -195,17 +273,20 @@ impl Store {
             }
             let to = call.words.iter().skip(1).rfind(|word| word.text != "--");
             let to = match to {
-                Some(word) if word.text == "-" || word.text == "popd" => String::new(),
+                Some(word) if ["-", "$OLDPWD", "popd"].contains(&word.source.trim_matches('"')) => {
+                    store.last_folder(call.at)
+                }
                 Some(word) if word.is_known() || store.mentions(&word.text) => {
                     store.path(&word.text, call.at)
                 }
                 Some(word) if store.mentions(&word.source) || store.is_named_in(&word.source) => {
                     format!("{}/answers", store.data)
                 }
-                Some(word) => store.path(&store.given(reading, word, call.at), call.at),
+                Some(word) => store.path(&store.given(reading, word, call.at, DEPTH), call.at),
                 None if first == "cd" => store.path("~", call.at),
-                None => String::new(),
+                None => store.last_folder(call.at),
             };
+            let to = store.entered(to, call.at);
             let shells = reading.subshells.iter().chain(&reading.background);
             let own = shells.filter(|range| range.contains(&call.at));
             let own = own.min_by_key(|range| range.len()).cloned();
@@ -216,7 +297,53 @@ impl Store {
         store
     }
 
-    fn here(&self, at: usize) -> &str {
+    /// The folder before the last move, for `cd -` and `popd`.
+    fn last_folder(&self, at: usize) -> String {
+        let last = self
+            .moves
+            .iter()
+            .rfind(|(from, shell, _)| *from < at && shell.contains(&at));
+        last.map_or(&*self.start, |(from, ..)| self.here(*from))
+            .to_owned()
+    }
+
+    /// The folder after a move. One that only the run knows can be the same as before, so the command stays judged
+    /// where it stood.
+    fn entered(&self, to: String, at: usize) -> String {
+        if to.contains(RUN_TIME) && !self.can_lie_below(&to) {
+            self.here(at).to_owned()
+        } else {
+            to
+        }
+    }
+
+    /// The same store, seen by a command that starts in this folder.
+    fn starting(&self, start: String) -> Store {
+        Store {
+            data: self.data.clone(),
+            moves: Vec::new(),
+            start,
+            names: self.names.clone(),
+        }
+    }
+
+    /// The folder where this command starts, also behind `env -C`.
+    pub(super) fn folder_of(&self, reading: &Reading, made: &Call) -> String {
+        let of_env = unwrap(&mut made.clone(), &mut Vec::new());
+        let to = of_env.iter().rev().find_map(|option| match option {
+            Argument::Value(name, to) if ["-C", "--chdir"].contains(&&**name) => Some(to),
+            _ => None,
+        });
+        match to {
+            Some(to) => self.entered(
+                self.path(&self.given(reading, to, made.at, DEPTH), made.at),
+                made.at,
+            ),
+            None => self.here(made.at).to_owned(),
+        }
+    }
+
+    pub(super) fn here(&self, at: usize) -> &str {
         let mut moves = self.moves.iter();
         let last = moves.rfind(|(from, shell, _)| *from < at && shell.contains(&at));
         last.map_or(&*self.start, |(.., to)| to)
@@ -294,34 +421,56 @@ impl Store {
         }
     }
 
-    /// The text of a path that starts with a variable, with the value that the command gave it before.
-    fn given<'t>(&self, reading: &Reading, word: &'t Word, at: usize) -> Cow<'t, str> {
-        let text = Cow::Borrowed(&*word.text);
+    /// The text of a word with the values that the command gave its variables before.
+    fn given(&self, reading: &Reading, word: &Word, at: usize, depth: usize) -> String {
+        if word.is_known() || depth == 0 {
+            return word.text.clone();
+        }
         let source = word.source.trim_matches('"');
-        let Some(rest) = source.strip_prefix('$') else {
-            return text;
-        };
-        let (name, rest) = match rest.strip_prefix('{').and_then(|own| own.split_once('}')) {
-            Some(parts) => parts,
-            None => {
-                let name = rest.split('/').next().unwrap_or_default();
-                (name, rest.strip_prefix(name).unwrap_or_default())
+        if let Some((_, rest)) = source
+            .strip_prefix("${XDG_DATA_HOME:-")
+            .and_then(|own| own.split_once('}'))
+        {
+            return format!("{}{rest}", self.shared());
+        }
+        let mut text = String::new();
+        for part in &word.parts {
+            let name = match part {
+                Part::Text(own) => {
+                    text.push_str(own);
+                    continue;
+                }
+                Part::Variable { name, .. } => name,
+            };
+            let mut before = reading.assigned.iter().filter(|one| one.at < at);
+            let last = before.rfind(|one| one.name == *name);
+            match last.and_then(|one| Some((one.at, one.values.last()?))) {
+                Some((at, value)) => text.push_str(&self.given(reading, value, at, depth - 1)),
+                None if name == "HOME" => text.push('~'),
+                None if name == "XDG_DATA_HOME" => text.push_str(self.shared()),
+                None => text.push(RUN_TIME),
             }
-        };
-        if rest.contains('$') {
+        }
+        if !text.is_empty() {
             return text;
         }
-        let mut before = reading.assigned.iter().filter(|one| one.at < at);
-        let last = before.rfind(|one| one.name == name);
-        match last.and_then(|one| one.values.last()) {
-            Some(value) if value.is_known() => Cow::Owned(format!("{}{rest}", value.text)),
-            None if name == "HOME" => Cow::Owned(format!("~{rest}")),
-            None if name == "XDG_DATA_HOME" => {
-                let own = self.data.strip_suffix("/hard-eng");
-                Cow::Owned(format!("{}{rest}", own.unwrap_or("~/.local/share")))
-            }
-            _ => text,
+        let mut text = source.to_owned();
+        for (name, value) in [("XDG_DATA_HOME", self.shared()), ("HOME", "~")] {
+            text = text.replace(&format!("${{{name}}}"), value);
+            text = text.replace(&format!("${name}"), value);
         }
+        if text.contains(['$', '`']) {
+            word.text.clone()
+        } else {
+            text
+        }
+    }
+
+    /// The folder in which each program has its data folder.
+    fn shared(&self) -> &str {
+        self.data
+            .strip_suffix("/hard-eng")
+            .unwrap_or("~/.local/share")
     }
 
     /// Whether the answers can lie in this folder or below it. A pattern counts as each name that starts
@@ -411,6 +560,13 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
     let first = call.words.first().map_or("", |first| program(&first.text));
     let words = call.words.get(1..).unwrap_or_default();
     let at = made.at;
+    let near;
+    let store = if call.words.len() < made.words.len() {
+        near = store.starting(store.folder_of(reading, made));
+        &near
+    } else {
+        store
+    };
     let is_inside = store.stands(store.here(at)) == Stands::Inside;
     let is_around = is_inside || store.stands(store.here(at)) == Stands::Beside;
     let within = |word: &Word| store.word(word, at) == Stands::Inside;
@@ -537,6 +693,35 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
                 !is_value && !word.text.starts_with('-')
             });
             let is_read = act.is_some_and(|act| READS_OF_GIT.contains(&&*act.text));
+            if act.is_some_and(|act| act.text == "apply") {
+                if words
+                    .first()
+                    .is_some_and(|word| ["--help", "-h"].contains(&&*word.text))
+                {
+                    return None;
+                }
+                let mut near = store.starting(store.here(at).to_owned());
+                let before: Vec<&Word> = words
+                    .iter()
+                    .take_while(|word| word.text != "apply")
+                    .collect();
+                for (one, to) in before.iter().zip(before.iter().skip(1)) {
+                    if one.text == "-C" {
+                        let to = near.path(&store.given(reading, to, at, DEPTH), at);
+                        near = near.starting(near.entered(to, at));
+                    }
+                }
+                let own = words.iter().skip(before.len() + 1);
+                let own: Vec<Word> = own.cloned().collect();
+                match patched(&near, reading, made, first, &own) {
+                    Patched::Free => return None,
+                    Patched::Unread if !is_around => return unread_patch(),
+                    Patched::Unread | Patched::Named => {
+                        return Some(Refusal::Named(FORGED.to_owned()));
+                    }
+                    Patched::Apart => {}
+                }
+            }
             let is_output = |word: &Word| word.text.starts_with("--output") && within(word);
             let mut pairs = words.iter().zip(words.iter().skip(1));
             words.iter().any(is_output)
@@ -546,57 +731,194 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
         "python" | "python3" | "node" | "bun" | "deno" | "ruby" | "perl" | "php" => {
             code(store, made, words, is_inside, &within)
         }
-        "apply_patch" | "applypatch" => is_inside || is_patched(store, reading, made, &call),
-        "patch" => is_inside || words.iter().any(around) || is_patched(store, reading, made, &call),
+        "apply_patch" | "applypatch" | "patch" | "gpatch" => {
+            match patched(store, reading, made, first, words) {
+                Patched::Free => false,
+                Patched::Unread if !is_around => return unread_patch(),
+                Patched::Unread | Patched::Named => true,
+                Patched::Apart => {
+                    is_inside || ["patch", "gpatch"].contains(&first) && words.iter().any(around)
+                }
+            }
+        }
         "unzip" | "curl" | "wget" => is_inside || words.iter().any(around),
         _ => is_inside || words.iter().any(within),
     };
     is_forged.then(|| Refusal::Named(FORGED.to_owned()))
 }
 
-/// Whether a patch can change a file of the answers. What cannot be read here can name each file below
-/// the folder where it is applied.
-fn is_patched(store: &Store, reading: &Reading, made: &Call, call: &Call) -> bool {
+fn unread_patch() -> Option<Refusal> {
+    Some(Refusal::Named(UNREAD_PATCH.to_owned()))
+}
+
+/// What a patch can do to the answers.
+enum Patched {
+    /// The command changes no file.
+    Free,
+    /// It reaches none of them.
+    Apart,
+    /// It names a file of the answers.
+    Named,
+    /// It cannot be read here, and can name each file below the folder where it is applied.
+    Unread,
+}
+
+/// Whether a patch can change a file of the answers.
+fn patched(store: &Store, reading: &Reading, made: &Call, first: &str, words: &[Word]) -> Patched {
+    // Each other option can be the value of the one before it, or be taken back by a later one.
+    if let [word] = words
+        && ["--version", "--help", "-h"].contains(&&*word.text)
+    {
+        return Patched::Free;
+    }
     let at = made.at;
-    let here = store.here(at);
-    let mut before = "";
-    let mut folders = call.words.iter().filter_map(|word| {
-        let text = &*word.text;
-        let own = if ["-d", "--directory"].contains(&before) {
-            Some(text)
-        } else {
-            text.strip_prefix("--directory=")
-                .or_else(|| text.strip_prefix("-d").filter(|own| !own.is_empty()))
-        };
-        before = text;
-        own
+    let form = match first {
+        "patch" | "gpatch" => PATCH,
+        "git" => GIT_APPLY,
+        _ => Form::default(),
+    };
+    let (options, _) = options::scan(words, form, false);
+    let is_named = |name: &str, short: &str, long: &str| {
+        name == short || name.len() > 3 && long.starts_with(name)
+    };
+    // Another make of the program can read a name that is not whole as one that takes the next word.
+    let is_whole = options.iter().all(|option| match option {
+        Argument::Flag(name) => match name.strip_prefix("--") {
+            Some(name) => PLAIN_FLAGS.contains(&name),
+            None => true,
+        },
+        Argument::Value(name, _) => match name.strip_prefix("--") {
+            Some(name) => form.long.contains(&name),
+            None => true,
+        },
+        Argument::Operand(word) => word.is_known(),
+        Argument::Unreadable => false,
     });
-    let is_below = store.can_lie_below(here)
-        || folders.any(|folder| store.can_lie_below(&store.path(folder, at)));
-    let mut words = call.words.iter().skip(1);
-    let is_told = words.any(|word| store.word(word, at) == Stands::Inside);
-    let texts = call.words.iter().skip(1).chain(&call.input);
-    let mut texts = texts.chain(call.piped.iter().flatten());
-    let is_poured = call.piped.iter().next().is_none()
+    let here = store.starting(store.here(at).to_owned());
+    let mut near = here.starting(here.start.clone());
+    let mut is_sure = is_whole;
+    let (mut is_file, mut operands) = (false, 0);
+    for option in &options {
+        match option {
+            Argument::Value(name, to) if is_named(name, "-d", "--directory") => {
+                let to = near.path(&near.given(reading, to, at, DEPTH), at);
+                is_sure &= !to.contains(RUN_TIME);
+                near = near.starting(to);
+            }
+            Argument::Value(name, from) if is_named(name, "-i", "--input") => {
+                is_file |= from.text != "-";
+            }
+            Argument::Operand(from) => operands += usize::from(from.text != "-"),
+            Argument::Flag(_) | Argument::Value(..) | Argument::Unreadable => {}
+        }
+    }
+    // Each folder where the patch can be applied. One that is not sure takes no other away.
+    let mut places = vec![near];
+    if !is_sure {
+        let words = words
+            .iter()
+            .map(|word| here.given(reading, word, at, DEPTH));
+        let named = words.map(|text| here.starting(here.path(&text, at)));
+        places.extend(named);
+        places.push(here);
+    }
+    let is_apply = first == "apply_patch" || first == "applypatch";
+    // `patch old new.diff` and `git apply new.diff` read a file.
+    is_file |= first == "git" && operands > 0 || !is_apply && operands > 1;
+    let is_below = places.iter().any(|place| place.can_lie_below(&place.start));
+    let is_store = |stands: Stands| matches!(stands, Stands::Inside | Stands::Beside);
+    let is_told = words.iter().any(|word| is_store(store.word(word, at)))
+        || places
+            .iter()
+            .any(|place| is_store(place.stands(&place.start)));
+    let own = words.iter().filter(|_| is_apply);
+    let mut texts = own.chain(&made.input).chain(made.piped.iter().flatten());
+    let is_poured = made.piped.iter().next().is_none()
         && reading.pipes.iter().any(|(_, part)| part.contains(&at));
-    let is_open = is_poured
-        || !call.files.is_empty()
+    let is_open = is_file
+        || is_poured
+        || !made.files.is_empty()
         || texts.clone().any(|word| !word.is_known())
+        // Git writes a name in quotes when it holds other letters, as numbers.
+        || texts.clone().any(|word| has_quoted_name(&word.text))
         || !texts.clone().any(|word| {
             patch::files(&word.text).next().is_some() || headers(&word.text).next().is_some()
         });
-    let is_named = |file: &str| store.stands(&store.path(file, at)) == Stands::Inside;
-    texts.any(|word| {
-        patch::files(&word.text).any(is_named)
+    let is_answer = |file: &str| {
+        let mut places = places.iter();
+        places.any(|place| place.stands(&place.path(file, at)) == Stands::Inside)
+    };
+    let is_forged = texts.any(|word| {
+        patch::files(&word.text).any(is_answer)
             || is_below && headers(&word.text).any(|file| file.to_lowercase().contains("answers/"))
-    }) || is_open && (is_below || is_told)
+    });
+    let mut own = places.iter();
+    let is_in_store = own.any(|place| place.stands(&place.start) == Stands::Inside);
+    if is_forged || is_in_store || is_open && is_told {
+        Patched::Named
+    } else if is_open && is_below {
+        Patched::Unread
+    } else {
+        Patched::Apart
+    }
 }
 
 /// The files that the head lines of a plain patch name.
 fn headers(patch: &str) -> impl Iterator<Item = &str> {
-    let heads = ["--- ", "+++ ", "rename to ", "copy to ", "Index: "];
+    let heads = [
+        "--- ",
+        "+++ ",
+        "rename to ",
+        "copy to ",
+        "Index: ",
+        "diff --git ",
+    ];
     let named = move |line| heads.iter().find_map(|head| str::strip_prefix(line, *head));
-    patch.lines().filter_map(named)
+    head_lines(patch).filter_map(named)
+}
+
+/// Whether a head line of the patch holds a name in quotes. A line that the patch takes out can look like one.
+fn has_quoted_name(patch: &str) -> bool {
+    head_lines(patch).any(|line| {
+        let is_head = ["diff --git ", "+++ ", "--- "];
+        line.contains('"') && is_head.iter().any(|head| line.starts_with(head))
+    })
+}
+
+/// The lines of a patch outside of its changes. A change says itself how many lines it has.
+fn head_lines(patch: &str) -> impl Iterator<Item = &str> {
+    let (mut old, mut new) = (0_usize, 0_usize);
+    patch.lines().filter(move |line| {
+        let (is_old, is_new) = match line.chars().next() {
+            None | Some(' ') => (true, true),
+            Some('-') => (true, false),
+            Some('+') => (false, true),
+            Some('\\') => (false, false),
+            Some(_) => {
+                (old, new) = announced(line).unwrap_or_default();
+                return true;
+            }
+        };
+        let is_body = is_old && old > 0 || is_new && new > 0;
+        if is_body {
+            old = old.saturating_sub(usize::from(is_old));
+            new = new.saturating_sub(usize::from(is_new));
+        } else {
+            (old, new) = (0, 0);
+        }
+        !is_body
+    })
+}
+
+/// How many old and new lines `@@ -1,2 +1,3 @@` announces.
+fn announced(line: &str) -> Option<(usize, usize)> {
+    let (old, rest) = line.strip_prefix("@@ -")?.split_once(" +")?;
+    let (new, _) = rest.split_once(" @@")?;
+    let count = |text: &str| match text.split_once(',') {
+        Some((_, count)) => count.parse().ok(),
+        None => Some(1),
+    };
+    Some((count(old)?, count(new)?))
 }
 
 /// Whether the command gives `hard-eng` a data folder of its own.
