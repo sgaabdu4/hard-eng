@@ -3038,12 +3038,9 @@ fn signed_row(outcome: Ending) -> (&'static str, Option<&'static [u8]>) {
     }
 }
 
-fn closed_address() -> Result<String, Box<dyn Error>> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-    let port = listener.local_addr()?.port();
-    drop(listener);
-    Ok(format!("http://127.0.0.1:{port}"))
-}
+/// Nothing listens on port 1, and the system gives it to no other test. A port that a test opened and
+/// closed again can belong to the fake host of a test beside it.
+const CLOSED_ADDRESS: &str = "http://127.0.0.1:1";
 
 fn bounded(address: String, outcome: Ending) -> Host {
     let time = if outcome == Ending::Slow {
@@ -3137,7 +3134,7 @@ fn the_index_has_one_true_row_for_each_host_call_and_each_outcome() -> Result<()
             }
             let fake = serve(move |_, port| outcome_reply(outcome, port))?;
             let address = if outcome == Ending::Closed {
-                closed_address()?
+                CLOSED_ADDRESS.to_owned()
             } else {
                 fake.address()
             };
@@ -3151,11 +3148,10 @@ fn the_index_has_one_true_row_for_each_host_call_and_each_outcome() -> Result<()
         }
     }
     for outcome in OUTCOMES {
-        let closed = closed_address()?;
         let fake = serve(move |seen, port| {
             if seen.target == ZIP {
                 let place = if outcome == Ending::Closed {
-                    closed.clone()
+                    CLOSED_ADDRESS.to_owned()
                 } else {
                     format!("http://127.0.0.1:{port}")
                 };
