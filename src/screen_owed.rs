@@ -58,6 +58,8 @@ const KNOWN_STARTS: &str = "next vite astro svelte-kit parcel webpack webpack-de
 /// Words that start a program from another file or folder.
 const ELSEWHERE: &str =
     "make just task docker docker-compose podman turbo nx lerna foreman overmind --prefix --cwd -C";
+/// The folders of a project and of an app whose files are for its host or for agents.
+const OF_TOOLS: &str = ".github .he .agents .codex .claude";
 const NO_APP: &str =
     "the app has no framework that the program knows and no index.html in its folder";
 const DATA: &str = "it answers with data, and no import tells which page asks for it";
@@ -78,9 +80,27 @@ fn gives_data(app: &str, path: &str) -> bool {
             || below.starts_with("routes") && name == Some("+server"))
 }
 
+/// Files at the top of a project that no page can use.
+const NO_PAGE_READS: [&str; 2] = [crate::old::FILE, crate::deploy_start::GITLAB_FILE];
+
+/// The project can be a folder of the repository. Deeper in the app a folder of such a name can hold a page.
+fn is_of_tools(app: &str, path: &str) -> bool {
+    let is_one = |name: &str| OF_TOOLS.split(' ').any(|one| one == name);
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let mut folders = folder.split('/');
+    NO_PAGE_READS.contains(&name)
+        || match Path::new(path).strip_prefix(app) {
+            Ok(below) => {
+                let first = below.iter().next().and_then(|first| first.to_str());
+                first.is_some_and(|first| is_one(first) && first != name)
+            }
+            Err(_) => folders.any(is_one),
+        }
+}
+
 /// Whether a file that no page uses can be a part of a server whose start is not known.
 fn can_serve(app: &str, path: &str) -> bool {
-    !(path.starts_with(".github/")
+    !(is_of_tools(app, path)
         || path.ends_with(".md")
         || path.ends_with("LICENSE")
         || crate::verify::is_test_file(path)
@@ -1458,7 +1478,7 @@ pub(crate) fn owed_since(
     let files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();
     // With no page to name, a change that is more than native code and text owes each page.
     let is_apart = changed.iter().all(|path| {
-        path.starts_with(".github/")
+        is_of_tools(app, path)
             || path.ends_with(".md")
             || NATIVE_ENDINGS.split(' ').any(|end| path.ends_with(end))
     });

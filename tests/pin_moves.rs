@@ -1158,6 +1158,41 @@ fn own_text_in_a_file_of_install_is_an_other_file() -> Fine {
     Ok(())
 }
 
+/// #2041: the lock file and what install writes for it are one move of a version, in each command.
+#[test]
+fn a_pure_move_of_the_program_is_only_a_version_until_one_byte_differs() -> Fine {
+    let files = [(PAGES, "page = 1\n"), (LOCK, &older_release("0.1.18")?)];
+    let world = World::new("pin-only-versions", &files)?;
+    world.put(LOCK, &newer_release("0.1.24")?)?;
+    world.run(&["install"])?.ends(0);
+    let asked = || world.run(&["version-only", "--base", "HEAD"]);
+    let said = asked()?;
+    said.ends(0);
+    said.shows(&[".he/hard-eng.lock: hard-eng 0.1.18 -> 0.1.24"]);
+    world.put(FILE, "garbage")?;
+    let said = asked()?;
+    assert!(
+        said.text.contains("hard-eng.old.json: first counts"),
+        "{}",
+        said.text
+    );
+    fs::remove_file(world.root.join(FILE))?;
+
+    let hooks = ".agents/hooks.json";
+    let text = fs::read_to_string(world.root.join(hooks))?;
+    world.put(hooks, &format!("{text}\n"))?;
+    let said = asked()?;
+    said.ends(1);
+    assert!(said.text.contains(hooks), "{}", said.text);
+    world.put(hooks, &text)?;
+
+    world.put(PAGES, "page = 2\n")?;
+    let said = asked()?;
+    said.ends(1);
+    assert!(said.text.contains(PAGES), "{}", said.text);
+    Ok(())
+}
+
 #[test]
 fn pin_reads_the_lock_file_that_install_reads_and_leaves_out_what_install_writes() -> Fine {
     let world = World::new("pin-install", &[(PAGES, &waits(0))])?;

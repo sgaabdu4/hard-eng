@@ -1615,9 +1615,21 @@ fn a_server_that_starts_through_more_steps_owes_each_page_and_a_followed_one_doe
     for starts in unfollowed {
         assert_eq!(owed(starts, "src/api.ts")?, both, "{starts:?}");
         assert_eq!(owed(starts, "about.html")?, ["/about.html"], "{starts:?}");
-        for path in ["src/api.test.ts", "README.md", ".github/workflows/a.yml"] {
+        for path in [
+            "src/api.test.ts",
+            "README.md",
+            ".github/workflows/a.yml",
+            ".he/hard-eng.lock",
+            ".agents/hooks.json",
+            ".claude/settings.json",
+            ".codex/hooks.json",
+            ".gitlab-ci.yml",
+            "hard-eng.old.json",
+        ] {
             assert_eq!(owed(starts, path)?, none, "{starts:?} {path}");
         }
+        // Deeper in the app such a folder can hold a page.
+        assert_eq!(owed(starts, "src/.codex/view.tsx")?, both, "{starts:?}");
     }
     assert_eq!(owed(&["bunx", "serve", "."], "tools/seed.ts")?, none);
     Ok(())
