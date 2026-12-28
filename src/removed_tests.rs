@@ -130,9 +130,10 @@ pub(crate) fn judge_loaded(
     }
     let cases::Removed {
         cases: removed,
-        written,
+        mut written,
         unread,
     } = removed(loaded, reported)?;
+    written.retain(|file, _| !crate::languages::is_of_deno(&loaded.root, file));
     if removed.is_empty() {
         return Ok(Told {
             unread,
@@ -837,7 +838,12 @@ impl<'a> Judge<'a> {
             match verdict {
                 Verdict::Killed => {}
                 Verdict::Survived => {
-                    self.find(&case, &format!("no test that stays catches {place}"));
+                    let deno = if self.bench.leaves_out_deno() {
+                        ". The tests that Deno runs were not asked"
+                    } else {
+                        ""
+                    };
+                    self.find(&case, &format!("no test that stays catches {place}{deno}"));
                 }
                 Verdict::NotJudged(why) => {
                     self.find(
