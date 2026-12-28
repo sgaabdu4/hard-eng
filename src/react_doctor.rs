@@ -504,9 +504,10 @@ fn stays(finding: &Finding) -> String {
         return name.unwrap_or(&finding.message).to_owned();
     }
     if finding.rule == COPY_RULE {
-        // How many copies there are, and in how many files, is no part of one copy.
-        let place = finding.message.split(COPY_PLACE).nth(1);
-        return place.unwrap_or(&finding.message).to_owned();
+        // The copies of one file are counted by the element that they start with. A new name of the component,
+        // one more element around it and the number of the other copies make no copy new.
+        let element = finding.message.rsplit(" > ").next();
+        return element.unwrap_or_default().trim_end_matches('.').to_owned();
     }
     without_numbers(&finding.message)
 }

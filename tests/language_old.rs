@@ -277,23 +277,40 @@ fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested 
         ("reads.sh", "#!/bin/bash\n. ./big.sh\necho one\n"),
         ("far.sh", "#!/bin/bash\nsource \"./reads.sh\"\necho one\n"),
         ("small.sh", "#!/bin/bash\n# goes with big.sh\necho one\n"),
+        ("find.sh", "#!/bin/bash\nfind . -name big.sh\necho one\n"),
+        (
+            "none.sh",
+            "#!/bin/bash\n# shellcheck source=/dev/null\n. ./big.sh\necho one\n",
+        ),
+        ("sub/lib.sh", "#!/bin/bash\necho two\n"),
+        ("sub/beside.sh", "#!/bin/bash\n. ./lib.sh\necho one\n"),
+        ("lib.sh", large.as_str()),
         (
             "own.sh",
             "#!/bin/bash\n# shellcheck extended-analysis=false\necho one\n",
         ),
     ];
     let repo = project("large-shell", &files)?;
-    for (file, _) in files {
+    let edited = files.iter().filter(|(file, _)| !file.ends_with("lib.sh"));
+    for (file, _) in edited {
         edit(&repo, file, "echo one\n", dead)?;
     }
     let heard = said(&repo, "check", 1)?;
-    let note =
-        "too large to look for unquoted values and code that never runs: big.sh, far.sh, reads.sh";
-    has(&heard, &["small.sh:5 SC2317", note]);
+    let note = "are not judged: big.sh, far.sh, reads.sh";
+    let small = ["small.sh:5 SC2317", "find.sh:5 SC2317", "none.sh:6 SC2317"];
+    has(&heard, &small);
+    has(&heard, &["sub/beside.sh:5 SC2317", note]);
     lacks(&heard, &["big.sh:", "reads.sh:", "far.sh:", "own.sh:"]);
-    edit(&repo, "small.sh", dead, "echo one\n")?;
+    for file in ["small.sh", "find.sh", "none.sh", "sub/beside.sh"] {
+        edit(&repo, file, dead, "echo one\n")?;
+    }
     // A plain number needs no quotes, and here nothing knows that it is one.
-    edit(&repo, "big.sh", dead, "count=1\necho $count\n")?;
+    edit(
+        &repo,
+        "big.sh",
+        dead,
+        "count=1\necho $count\n: ${count:=2}\n",
+    )?;
     said(&repo, "check", 0)?;
     edit(&repo, "big.sh", "count=1\n", "count=`date`\nread count\n")?;
     has(&said(&repo, "check", 1)?, &["big.sh:12003 SC2162"]);

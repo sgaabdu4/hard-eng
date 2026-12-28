@@ -524,6 +524,23 @@ fn a_new_copy_is_named_beside_an_old_one_in_a_file_that_is_read_too() -> Fine {
     Ok(())
 }
 
+#[test]
+fn an_old_copy_with_a_new_name_or_one_more_element_around_it_is_old() -> Fine {
+    let base = format!("{}{}", copied("One"), copied("Two"));
+    let wrapped = copied("New")
+        .replace("    <section", "    <div>\n<section")
+        .replace("</section>\n", "</section>\n</div>\n");
+    let edit = format!("{}{wrapped}", copied("One"));
+    let all = project(
+        "react-copies-name",
+        &[MANIFEST, ("src/a.tsx", &base)],
+        &[("src/a.tsx", &edit)],
+    )?
+    .check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    Ok(())
+}
+
 /// Says with which words it was started.
 const STAND_IN: &str = r#"
 import { writeFileSync } from "node:fs";

@@ -17,8 +17,10 @@ const UNREAD_SHELLS: [&str; 6] = ["zsh", "fish", "csh", "tcsh", "nu", "pwsh"];
 const NOT_FOLLOWED: u32 = 1091;
 /// ShellCheck follows the values through a script. In a common tool of 150 KB that takes 20 seconds and 3 GB, and 73 seconds at 290 KB.
 const LARGE: u64 = 120_000;
-/// An unquoted value. When nothing follows the values, a plain number is one too.
-const UNQUOTED: u32 = 2086;
+/// Unquoted values. When nothing follows the values, a plain number is one too.
+const UNQUOTED: [u32; 2] = [2086, 2223];
+/// The words after which a shell reads the next one as a command.
+const BEFORE_COMMAND: [&str; 9] = ["then", "do", "else", "{", "(", "!", "&&", "||", "if"];
 
 /// A tool makes the script out of such a file, and its own signs are no shell.
 const TEMPLATES: [&str; 18] = [
@@ -247,17 +249,31 @@ fn callers(run: &Run<'_>, gone: &[&String], judged: &BTreeSet<&String>) -> Vec<S
 
 /// Whether a line of the script reads the file with this name into it.
 fn reads(text: &str, name: &str) -> bool {
-    let is_command = |word: &str| matches!(word, "." | "source" | "\\.");
     let is_named = |word: &str| {
         let word = word.trim_end_matches([';', ')', '}', '&', '|']);
         let word = word.trim_matches(['"', '\'']);
         word.rsplit(['/', '=']).next() == Some(name)
     };
-    text.lines().any(|line| {
-        let is_hint = line.trim_start().starts_with("# shellcheck source=");
-        let mut words = line.split_whitespace();
-        let is_read = is_hint || !line.trim_start().starts_with('#') && words.any(is_command);
-        is_read && words.any(is_named)
+    let mut hint = None;
+    text.lines().map(str::trim_start).any(|line| {
+        if let Some(path) = line.strip_prefix("# shellcheck source=") {
+            hint = Some(path.trim());
+            return false;
+        }
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let starts = |at: usize| {
+            let before = at.checked_sub(1).and_then(|before| words.get(before));
+            before.is_none_or(|word| word.ends_with(';') || BEFORE_COMMAND.contains(word))
+        };
+        let is_command = |word: &str| matches!(word, "." | "source" | "\\.");
+        let at = (0..words.len())
+            .find(|at| words.get(*at).is_some_and(|word| is_command(word)) && starts(*at));
+        // What the comment above the line names is read in its place.
+        let hint = hint.take();
+        at.is_some_and(|at| match hint {
+            Some(path) => is_named(path),
+            None => words.iter().skip(at + 1).any(|word| is_named(word)),
+        })
     })
 }
 
@@ -275,7 +291,10 @@ fn large(run: &Run<'_>, all: &[String]) -> BTreeSet<String> {
             let text = text_of(run.root, one).unwrap_or_default();
             for part in &scripts {
                 let name = part.rsplit('/').next().unwrap_or(part);
-                if !held.contains(part) && text.contains(name) && reads(&text, name) {
+                // Of two files with this name, the one beside the script is meant.
+                let beside = Path::new(one).with_file_name(name);
+                let is_meant = beside == Path::new(part) || !run.root.join(&beside).is_file();
+                if !held.contains(part) && is_meant && text.contains(name) && reads(&text, name) {
                     held.insert(part);
                     left.push(part);
                 }
@@ -347,7 +366,7 @@ fn found_in(
                 let is_lost = is_gone(named) && !is_near(run.root, &one, named);
                 is_lost || is_own && !is_of_machine(run.root, &one, named)?
             }
-            None => is_own && (follows || one.code != UNQUOTED),
+            None => is_own && (follows || !UNQUOTED.contains(&one.code)),
         };
         if is_kept {
             findings.push(Location {
@@ -387,7 +406,7 @@ pub(super) fn judge(
         note: (!large.is_empty()).then(|| {
             let names: Vec<&str> = large.iter().map(String::as_str).collect();
             format!(
-                "too large to look for unquoted values and code that never runs: {}",
+                "too large to follow their values, so unquoted values, code that never runs and calls before their function are not judged: {}",
                 names.join(", ")
             )
         }),
