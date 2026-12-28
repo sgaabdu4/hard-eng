@@ -86,6 +86,7 @@ mod fault_index;
 mod file_length;
 mod find_first;
 mod first_scan;
+mod floor_rounds;
 mod flutter_version;
 mod fold;
 mod foreign;

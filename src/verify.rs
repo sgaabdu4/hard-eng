@@ -35,6 +35,7 @@ pub type Options = work::Options<Tools>;
 use std::cell::{Cell, OnceCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 const JUNIT: &str = "js-test.junit.xml";
@@ -61,7 +62,11 @@ pub(crate) struct Start {
     pub(crate) junit: PathBuf,
     pub(crate) lcov: PathBuf,
     expected: BTreeSet<String>,
+    /// It ran tests that the change does not reach, for the floor of line cover.
+    pub(crate) is_later: bool,
 }
+
+const OUTPUT: &str = "js-test.output.txt";
 
 struct Ran {
     starts: Vec<Start>,
@@ -102,6 +107,8 @@ pub struct Scope {
     of_deno: BTreeSet<String>,
     /// Not all tests of the picked packages.
     is_part: bool,
+    /// The tests that a run in CI left out, because the change does not reach them.
+    left: BTreeSet<String>,
     /// How many tests run, and why.
     said: Option<String>,
 }
@@ -133,6 +140,13 @@ impl Scope {
                     tests.len()
                 ));
                 self.is_part = true;
+                if in_ci {
+                    self.left = self.tests.difference(&tests).cloned().collect();
+                    self.said = Some(format!(
+                        "{} of {all} test files run, because the change can reach only these",
+                        tests.len()
+                    ));
+                }
                 self.tests = tests;
             }
             Ok(_) if all < MANY => {}
@@ -152,7 +166,37 @@ impl Scope {
             "all {count} test files run, because the settings are refused"
         ));
         self.is_part = false;
+        self.left.clear();
         self.tests = all;
+    }
+
+    /// The same project with other tests.
+    fn with(&self, tests: BTreeSet<String>) -> Self {
+        Self {
+            tests,
+            vanished: Vec::new(),
+            stray: BTreeSet::new(),
+            is_format_only: false,
+            played: self.played.clone(),
+            unstarted: BTreeSet::new(),
+            hosted: BTreeSet::new(),
+            of_deno: self.of_deno.clone(),
+            is_part: false,
+            left: BTreeSet::new(),
+            said: None,
+        }
+    }
+
+    /// Takes tests that the change does not reach, because the floor of line cover needs them.
+    fn take(&mut self, tests: BTreeSet<String>) {
+        let reached = self.tests.len();
+        self.left.retain(|test| !tests.contains(test));
+        self.tests.extend(tests);
+        self.is_part = !self.left.is_empty();
+        let (ran, all) = (self.tests.len(), self.tests.len() + self.left.len());
+        self.said = Some(format!(
+            "{ran} of {all} test files run. After the first {reached} of them, the others had to show that the tests run enough of each changed package (cover-floor)"
+        ));
     }
 
     /// Tests that must run have no start.
@@ -219,6 +263,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         hosted: BTreeSet::new(),
         of_deno: BTreeSet::new(),
         is_part: false,
+        left: BTreeSet::new(),
         said: None,
     };
     if !loaded.has_package {
@@ -983,7 +1028,7 @@ fn verify_changed(
         begin()?;
         (None, test_job(loaded, &dir, &scope, None, reuse.key())?)
     } else {
-        let (ran, tested) = reuse.obtain(&naming, &dir, &scope, &begin)?;
+        let (ran, tested) = reuse.obtain(&naming, &dir, &mut scope, &begin)?;
         (Some(ran), tested)
     };
 
@@ -991,12 +1036,7 @@ fn verify_changed(
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
-        (Some(ran), _) => Source::Report(
-            ran.starts
-                .iter()
-                .map(|start| (start.folder.clone(), start.lcov.clone()))
-                .collect(),
-        ),
+        (Some(ran), _) => Source::Report(test_rules::reports_of(&ran.starts)),
     };
     let coverage_key = || match (&source, &reuse.named, &tested.outcome) {
         (Source::Report(parts), Some(Ok(test)), Outcome::Pass) if test.fault().is_none() => {
@@ -1371,7 +1411,12 @@ pub(crate) fn keys_of(
             match named {
                 Ok(named) => (
                     Ok(named.key.clone()),
-                    keys_of_reports(&loaded, named, &plans, reports)?,
+                    keys_of_reports(
+                        &loaded,
+                        named,
+                        (&plans, &all_folders(&loaded, &scope)),
+                        reports,
+                    )?,
                 ),
                 Err(cause) => (
                     Err(cause.0.clone()),
@@ -1455,7 +1500,7 @@ fn dart_key(
 fn keys_of_reports(
     loaded: &work::Loaded,
     test: &Named,
-    plans: &[Plan],
+    (plans, folders): (&[Plan], &[String]),
     reports: &Reports,
 ) -> Result<[Result<String, String>; 2], CheckError> {
     let folder = work::TempFolder::create("hard-eng-reports")?;
@@ -1466,6 +1511,15 @@ fn keys_of_reports(
             fs::write(&path, bytes).map_err(io)?;
         }
         parts.push((plan.folder.clone(), path));
+    }
+    for (number, bytes) in reports.range(plans.len()..) {
+        // The numbers of `later_starts`.
+        let place = (number - plans.len()).checked_rem(folders.len());
+        if let Some(name) = place.and_then(|place| folders.get(place)) {
+            let path = folder.path().join(number.to_string());
+            fs::write(&path, bytes).map_err(io)?;
+            parts.push((name.clone(), path));
+        }
     }
     Ok([
         key::coverage(loaded, test, &parts).map_err(|cause| cause.0),
@@ -1631,7 +1685,7 @@ impl Reuse {
         &mut self,
         naming: &Naming<'_>,
         dir: &Path,
-        scope: &Scope,
+        scope: &mut Scope,
         beside: &dyn Fn() -> Result<(), CheckError>,
     ) -> Result<(Ran, Job), CheckError> {
         let loaded = naming.loaded;
@@ -1662,6 +1716,40 @@ impl Reuse {
             let bun = &naming.options.tools.bun;
             if db_calls::counting(loaded)?.is_to_blame(loaded, bun, &tested.outcome)? {
                 (ran, tested) = start()?;
+            }
+            let mut round = 0;
+            while tested.outcome == Outcome::Pass
+                && !scope.left.is_empty()
+                && !crate::js_reach::only_documents(loaded)
+            {
+                let mut packages = scope.tests.clone();
+                packages.extend(scope.left.iter().cloned());
+                let short = test_rules::short_of_floor(loaded, &packages, &ran.starts)?;
+                if short.is_empty() {
+                    break;
+                }
+                let next = crate::floor_rounds::next(round, &scope.left, &short, |left| {
+                    crate::js_reach::loads(loaded, left)
+                });
+                let more = later_starts(loaded, scope, &next, plans.len(), round);
+                scope.take(next);
+                let kept = ran.starts.len();
+                let mut again = || -> Result<Job, CheckError> {
+                    ran.starts.truncate(kept);
+                    for (number, plan) in &more {
+                        let (mut start, text) =
+                            start_bun(lease, naming.options, loaded, plan, dir, *number)?;
+                        start.is_later = true;
+                        ran.starts.push(start);
+                        append(&dir.join(OUTPUT), &text)?;
+                    }
+                    test_job(loaded, dir, scope, Some(&ran), self.key())
+                };
+                tested = again()?;
+                if db_calls::counting(loaded)?.is_to_blame(loaded, bun, &tested.outcome)? {
+                    tested = again()?;
+                }
+                round += 1;
             }
             if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {
                 lease.partial();
@@ -1863,14 +1951,20 @@ fn restore(plans: &[Plan], outputs: Vec<Output>, dir: &Path, key: &str) -> Resul
             junit,
             lcov,
             expected: plan.expected.clone(),
+            is_later: false,
         });
     }
     fs::write(
-        dir.join("js-test.output.txt"),
+        dir.join(OUTPUT),
         format!("restored from the result store, key {key}\n"),
     )
     .map_err(io)?;
     Ok(Ran { starts })
+}
+
+fn append(path: &Path, text: &[u8]) -> Result<(), CheckError> {
+    let mut file = fs::File::options().append(true).open(path).map_err(io)?;
+    file.write_all(text).map_err(io)
 }
 
 fn remove_stale(result: std::io::Result<()>) -> Result<(), CheckError> {
@@ -1932,6 +2026,7 @@ fn start_bun(
             junit,
             lcov: coverage.join(LCOV),
             expected: plan.expected.clone(),
+            is_later: false,
         },
         log,
     ))
@@ -2025,6 +2120,33 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
     (plans, owners)
 }
 
+/// The starts for tests that a run of a part takes later, each with its number, by which `later_folder` knows its folder.
+fn later_starts(
+    loaded: &work::Loaded,
+    scope: &Scope,
+    tests: &BTreeSet<String>,
+    first: usize,
+    round: usize,
+) -> Vec<(usize, Plan)> {
+    let folders = all_folders(loaded, scope);
+    let mut later = scope.with(tests.clone());
+    later.is_part = true;
+    let plans = plan_starts(loaded, &later).0.into_iter();
+    plans
+        .filter_map(|plan| {
+            let place = folders.iter().position(|folder| *folder == plan.folder)?;
+            Some((first + round * folders.len() + place, plan))
+        })
+        .collect()
+}
+
+/// The folder of each start when all tests run.
+fn all_folders(loaded: &work::Loaded, scope: &Scope) -> Vec<String> {
+    let tests = scope.tests.union(&scope.left).cloned().collect();
+    let plans = plan_starts(loaded, &scope.with(tests)).0;
+    plans.into_iter().map(|plan| plan.folder).collect()
+}
+
 fn run_tests(
     options: &Options,
     loaded: &work::Loaded,
@@ -2039,7 +2161,7 @@ fn run_tests(
         starts.push(start);
         log.extend(text);
     }
-    fs::write(dir.join("js-test.output.txt"), log).map_err(io)?;
+    fs::write(dir.join(OUTPUT), log).map_err(io)?;
     Ok(Ran { starts })
 }
 
