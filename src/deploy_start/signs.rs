@@ -95,6 +95,112 @@ const PAIRS: [(&str, &[&str]); 40] = [
     ("yarn", &["publish"]),
 ];
 
+/// Words of a script that choose what it runs, so its commands are not sure to run.
+const CHOICES: [&str; 5] = ["[", "[[", "case", "if", "test"];
+/// Options whose value names the place of a deploy.
+const PLACES: [&str; 14] = [
+    "--context",
+    "--env",
+    "--environment",
+    "--mode",
+    "--namespace",
+    "--profile",
+    "--project",
+    "--stack",
+    "--stage",
+    "--target",
+    "-P",
+    "-e",
+    "-n",
+    "-s",
+];
+/// The commands of Vercel that put nothing into production.
+const NO_VERCEL_DEPLOY: [&str; 13] = [
+    "alias", "build", "domains", "env", "git", "inspect", "link", "list", "logs", "ls", "pull",
+    "teams", "whoami",
+];
+
+/// How sure the words of a command are about production.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Live {
+    /// `--prod` is the main place of a project, which can be one for tests.
+    Flag,
+    Named,
+}
+
+/// If a script sends something to a place that it calls production, and if it always does.
+pub(super) fn to_production(text: &str) -> Option<(Live, bool)> {
+    let programs = guard::programs(&plain(text));
+    let live = programs
+        .iter()
+        .filter_map(|words| command_to(words))
+        .max()?;
+    let is_choice = |word: &str| CHOICES.contains(&word);
+    let has_choice = text.contains("${{") || text.split_whitespace().any(is_choice);
+    Some((live, !has_choice))
+}
+
+/// The same for the inputs of an action that starts one of the programs, such as `cloudflare/wrangler-action`.
+pub(super) fn action_to_production(uses: &str, inputs: &[&str]) -> Option<(Live, bool)> {
+    let name = uses.split('@').next()?.rsplit('/').next()?;
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    let (program, _) = words.find_map(|word| PAIRS.iter().find(|(own, _)| *own == word))?;
+    let texts = inputs.iter().map(|text| format!("{program} {text}"));
+    texts.filter_map(|text| to_production(&text)).max()
+}
+
+fn command_to(words: &[String]) -> Option<Live> {
+    let bare = |word: &String| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        name.split('@').next().unwrap_or(name).to_owned()
+    };
+    // `npx vercel@latest` starts the program that it names.
+    let is_program = |word: &&String| PAIRS.iter().any(|(own, _)| *own == bare(word));
+    let first = words.first()?;
+    let step = |word: &&String| word.starts_with('-') || STEPS.contains(&word.as_str());
+    let at = if STARTERS.contains(&&*bare(first)) {
+        1 + words.iter().skip(1).take_while(step).count()
+    } else {
+        0
+    };
+    let mut own = words.to_vec();
+    if at > 0 && words.get(at).as_ref().is_some_and(is_program) {
+        own.drain(..at);
+    }
+    if let Some(word) = own.first_mut().filter(|word| is_program(&&**word)) {
+        *word = bare(word);
+    }
+    let rest = own.get(1..)?;
+    let is_vercel = own.first().is_some_and(|word| word == "vercel")
+        && !rest.iter().any(|word| {
+            NO_VERCEL_DEPLOY.contains(&word.as_str()) || LOCAL.contains(&word.as_str())
+        });
+    if !is_vercel && !is_command(&own) {
+        return None;
+    }
+    let is_live = |text: &str| {
+        let mut parts = text.split(|c: char| !c.is_alphanumeric());
+        parts.any(|part| ["prd", "prod", "production"].contains(&part))
+            && super::names_production(text).yes
+    };
+    let before = std::iter::once("").chain(rest.iter().map(String::as_str));
+    let is_named = rest
+        .iter()
+        .zip(before)
+        .any(|(word, before)| match word.split_once('=') {
+            Some((option, value)) => PLACES.contains(&option) && is_live(value),
+            None => word == "--production" || PLACES.contains(&before) && is_live(word),
+        });
+    // `npm run deploy:production` and `./deploy-prod.sh` name the place themselves.
+    let script = own.get(if at > 0 && at < own.len() { at } else { 0 });
+    if is_named || script.is_some_and(|word| is_live(&bare(word))) {
+        return Some(Live::Named);
+    }
+    rest.iter()
+        .any(|word| word == "--prod")
+        .then_some(Live::Flag)
+}
+
 /// The name of a job, a stage, a step, a script or a target.
 pub(super) fn is_name(text: &str) -> bool {
     let words: Vec<String> = text
@@ -274,6 +380,80 @@ pub(super) fn is_script_name(file: &str) -> bool {
         .iter()
         .any(|end| stem.ends_with(end))
         && is_name(stem)
+}
+
+#[test]
+fn a_deploy_to_production_is_told_from_one_to_another_place() {
+    for (text, wanted) in [
+        ("npx vercel deploy --prod", Some((Live::Flag, true))),
+        (
+            "vercel --prod --yes --token $TOKEN",
+            Some((Live::Flag, true)),
+        ),
+        (
+            "bunx vercel@latest --prebuilt --prod",
+            Some((Live::Flag, true)),
+        ),
+        (
+            "vercel deploy --target=production",
+            Some((Live::Named, true)),
+        ),
+        (
+            "cd app && netlify deploy --prod --dir out",
+            Some((Live::Flag, true)),
+        ),
+        (
+            "npx wrangler deploy --env production",
+            Some((Live::Named, true)),
+        ),
+        (
+            "firebase deploy --project shop-prod",
+            Some((Live::Named, true)),
+        ),
+        ("npm run deploy:production", Some((Live::Named, true))),
+        ("bash scripts/deploy-prod.sh", Some((Live::Named, true))),
+        (
+            "if [ \"$GITHUB_REF\" = refs/heads/main ]; then\n  vercel --prod\nfi",
+            Some((Live::Flag, false)),
+        ),
+        ("vercel pull --yes --environment=production", None),
+        ("vercel build --prod", None),
+        ("vercel deploy --prebuilt", None),
+        ("netlify deploy --alias pr-1", None),
+        ("wrangler deploy --env staging", None),
+        (
+            "firebase deploy --project shop-preprod --only hosting",
+            None,
+        ),
+        ("firebase deploy --project pre-prod", None),
+        ("supabase functions deploy live-scores", None),
+        ("npm ci --omit=dev --production", None),
+        ("npm run build:production", None),
+        ("wrangler deploy --env production --dry-run", None),
+        ("docker build --target production .", None),
+        (
+            "vercel ${{ github.ref == 'refs/heads/main' && '--prod' || '' }}",
+            None,
+        ),
+        ("echo vercel --prod", None),
+        ("npm run test:deploy-production", None),
+    ] {
+        assert_eq!(to_production(text), wanted, "{text}");
+    }
+    let action = |uses, inputs: &[&str]| action_to_production(uses, inputs);
+    assert_eq!(
+        action("amondnet/vercel-action@v25", &["x", "--prod"]),
+        Some((Live::Flag, true))
+    );
+    assert_eq!(
+        action(
+            "cloudflare/wrangler-action@v3",
+            &["deploy --env production"]
+        ),
+        Some((Live::Named, true))
+    );
+    assert_eq!(action("cloudflare/wrangler-action@v3", &["deploy"]), None);
+    assert_eq!(action("actions/checkout@v4", &["--prod"]), None);
 }
 
 #[test]
