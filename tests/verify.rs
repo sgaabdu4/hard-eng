@@ -2834,6 +2834,39 @@ fn the_owner_refuses_each_verify_key_that_a_run_would_not_write_with_its_cause()
     Ok(())
 }
 
+/// Bun leaves the link of a command behind when the newer package has no such command.
+#[test]
+fn only_a_left_command_of_an_install_may_point_at_nothing() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-keys-left-command")?;
+    repo.append(
+        "packages/shared/src/money.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let key = || -> Result<Result<String, String>, Box<dyn Error>> {
+        let keys = owner_keys(&repo, &Reports::new())?;
+        Ok(keys.jobs.get("js-test").ok_or("no key")?.clone())
+    };
+    let bin = repo.root.join("node_modules/.bin");
+    fs::create_dir_all(&bin)?;
+    let clean = key()??;
+    let left = bin.join("tsserver");
+    std::os::unix::fs::symlink("../left-server", &left)?;
+    let dangling = key()??;
+    assert_ne!(dangling, clean);
+    fs::write(repo.root.join("node_modules/left-server"), "it is here\n")?;
+    assert_ne!(key()??, dangling);
+    fs::remove_file(repo.root.join("node_modules/left-server"))?;
+    assert_eq!(key()??, dangling);
+
+    let refused = |link: &str| Err(format!("R2: the link {link} points at nothing"));
+    std::os::unix::fs::symlink("round", bin.join("round"))?;
+    assert_eq!(key()?, refused("node_modules/.bin/round"));
+    fs::remove_file(bin.join("round"))?;
+    std::os::unix::fs::symlink("absent", repo.root.join("node_modules/loose"))?;
+    assert_eq!(key()?, refused("node_modules/loose"));
+    Ok(())
+}
+
 #[test]
 fn with_no_test_to_start_the_test_key_is_the_identity_that_verify_writes_and_coverage_has_no_key()
 -> Result<(), Box<dyn Error>> {
