@@ -969,6 +969,30 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 is_free: said.is_free,
             });
         }
+        (Start::None, None) if of_base.as_ref().is_some_and(|set| set.total() == 0) => {
+            let (is_free, line) = match stored(root, &tree)? {
+                Stored::Set(set) if set.total() == 0 => (
+                    true,
+                    format!("now: 0 findings, so nothing is owed and this project needs no {FILE}"),
+                ),
+                Stored::Set(set) => (
+                    false,
+                    format!(
+                        "now: {}. There is no {FILE}, so none of them is old. Next step: clear them, then hard-eng whole{flag}",
+                        some(set.total(), "finding")
+                    ),
+                ),
+                none => (
+                    false,
+                    format!(
+                        "The findings of the present files are not known, because {}. Next step: hard-eng whole{flag}",
+                        why(none, "the present files")
+                    ),
+                ),
+            };
+            lines.push(line);
+            return Ok(Said { lines, is_free });
+        }
         (Start::None, None) => {
             lines.push(format!(
                 "There is no {FILE}, so no finding is old. Next step: hard-eng whole{flag}, then hard-eng old start{flag}"
