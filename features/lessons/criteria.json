@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "outcome": "A mistake that five or more threads of a project made is asked about when the work of such a thread is handed over, and the answer is a check or a reason that a person can read in `hard-eng learn`. A line of text for agents is no answer.",
+  "scope": "One question a thread. Repeats in 3 or 4 threads are only listed by `hard-eng learn`. Work counts as handed over after a push that was seen, or when a remote holds a commit that the session made and no edit is left. Another thread is asked the same only when a day went by with no answer. After an answer with a check the repeat is asked again when the check was in the checkout before the failure, as the time in the client's record and Git's own record of the checkout show, or when a week later it is still not there. Records of Antigravity are not read.",
+  "undo": "Revert the commit. The file of the answers in the data folder is then read by nothing.",
+  "criteria": [
+    {
+      "id": "asked-at-the-end",
+      "text": "The question comes once in a thread that made the mistake, after its work is handed over, from five threads on.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it"
+      }
+    },
+    {
+      "id": "check-had-its-chance",
+      "text": "A check is named as one that did not hold only when it was there before the failure.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "only_a_check_that_was_there_before_the_failure_is_named_to_be_widened"
+      }
+    },
+    {
+      "id": "widened-check",
+      "text": "An older check whose new part has not landed is not named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "an_older_check_whose_widening_has_not_landed_is_not_named"
+      }
+    },
+    {
+      "id": "no-text",
+      "text": "A file for people or agents is refused as a check, and a file that a program obeys is taken.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "text_is_no_check_and_a_file_that_a_program_obeys_is_one"
+      }
+    },
+    {
+      "id": "never-landed",
+      "text": "A check that never lands, or that goes away again, is asked for after a week. An empty or ignored file is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "a_check_that_is_not_there_after_a_week_is_asked_for"
+      }
+    },
+    {
+      "id": "subfolder",
+      "text": "The path of a check counts from the project folder, wherever the command runs, and for each project of a repository.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "a_check_is_found_from_each_project_folder_of_the_repository"
+      }
+    },
+    {
+      "id": "right-work",
+      "text": "What was right work is not asked again.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "a_lesson_that_is_right_work_is_asked_never_again"
+      }
+    }
+  ]
+}
