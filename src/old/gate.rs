@@ -1,10 +1,11 @@
 //! The question of `hard-eng check`: does this request clear enough of the old findings?
 
 use super::{
-    Asked, FILE, NONE_LEFT, Start, asked_kind_owes, is_ground_known, known, started, tell,
+    Asked, FILE, NONE_LEFT, Start, asked_kind_owes, here, is_ground_known, known, lowered, started,
+    tell,
 };
 use crate::check::Options;
-use crate::debt::Fault;
+use crate::debt::{Cohort, Fault};
 use crate::git::{self, TreeHasher, shell_word};
 use crate::install::pin::LOCK;
 use crate::jobs;
@@ -112,18 +113,25 @@ fn needs(root: &Path, asked: &Asked, early: &Early) -> Result<Option<Needs>, Che
         }),
         Start::Later if !asked_kind_owes(root, asked, base, &tree)? => None,
         Start::Later => Some(Needs::default()),
-        Start::Here(_) | Start::Moved(..) => match pin::is_moved(root, base) {
+        Start::Here(cohorts) | Start::Moved(_, cohorts) => match pin::is_moved(root, base) {
             Ok(true) => Some(Needs {
                 of_present: true,
                 ..of_base
             }),
             Err(_) => Some(Needs::default()),
             Ok(false) => Some(Needs {
-                of_present: asked_kind_owes(root, asked, base, &tree)?,
+                of_present: is_lowered(root, &cohorts)?
+                    || asked_kind_owes(root, asked, base, &tree)?,
                 ..Needs::default()
             }),
         },
     })
+}
+
+/// A first count that got lower, or that is gone, holds only for what the present files have.
+fn is_lowered(root: &Path, cohorts: &[Cohort]) -> Result<bool, CheckError> {
+    let present = here(root)?;
+    Ok(lowered(cohorts.to_vec(), present.as_deref(), |_| true) != cohorts)
 }
 
 /// If `check` of this change runs `hard-eng whole` for the old findings, which reads the list of

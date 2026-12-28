@@ -1401,6 +1401,50 @@ fn a_changed_file_of_first_counts_is_named_and_written_again_from_the_base() -> 
     Ok(())
 }
 
+/// The branch that a release goes into held fewer findings than the branch that got the file first.
+#[test]
+fn first_counts_can_be_lowered_and_an_entry_with_nothing_left_can_go() -> Fine {
+    const OTHER: &str = "a rule";
+    let repo = plain("old-lowered")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    started(&repo)?;
+    put(&repo, FILE, &entries(&[(OTHER, 25, 1), (WAITS, 20, 1)]))?;
+    put(&repo, "tests/pages.py", &waits(1..=9))?;
+    let base = commit(&repo)?;
+    let named = "is not that of the base commit, and it does not count one request more";
+    for (rows, now, code) in [
+        // Both get lower, one is taken out, and the request counts.
+        (vec![(OTHER, 12, 2), (WAITS, 12, 2)], 9, 0),
+        (vec![(WAITS, 12, 2)], 9, 0),
+        (vec![(WAITS, 20, 2)], 9, 0),
+        // A lower count allows less at once.
+        (vec![(WAITS, 10, 2)], 9, 1),
+        (vec![(WAITS, 8, 2)], 9, 1),
+        // Nothing rises, no request is taken back, and an entry with findings stays.
+        (vec![(OTHER, 26, 2), (WAITS, 20, 2)], 9, 1),
+        (vec![(OTHER, 12, 0), (WAITS, 12, 2)], 9, 1),
+        (vec![(OTHER, 25, 2)], 9, 1),
+    ] {
+        put(&repo, FILE, &entries(&rows))?;
+        put(&repo, "tests/pages.py", &waits(1..=now))?;
+        whole(&repo)?;
+        let said = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+        assert_eq!(said.code, Some(code), "{rows:?}: {}", said.text);
+        let is_named = rows
+            .iter()
+            .any(|(_, first, counted)| *first == 26 || *counted == 0)
+            || rows.len() == 1 && rows.iter().any(|(rule, ..)| *rule == OTHER);
+        assert_eq!(said.holds(named), is_named, "{rows:?}: {}", said.text);
+    }
+    // The command that counts leaves the lower file as it is.
+    put(&repo, FILE, &entries(&[(WAITS, 12, 1)]))?;
+    whole(&repo)?;
+    old(&repo, &["count", "--base", &base])?;
+    let held = fs::read_to_string(repo.root.join(FILE))?;
+    assert_eq!(held, entries(&[(WAITS, 12, 2)]));
+    Ok(())
+}
+
 #[test]
 fn a_project_in_a_folder_of_the_repository_has_its_own_first_counts() -> Fine {
     let repo = plain("old-folder")?;

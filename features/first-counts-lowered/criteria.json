@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A branch can lower its first counts of old findings, so its release into a branch that held fewer is possible.",
+  "scope": "Lower first counts, and an entry of a rule with no finding left. No first count rises, and no counted request is taken back.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "first-counts-lowered", "text": "A request may lower a first count or take out the entry of a rule with no finding left, and then owes by the lower count.",
+      "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "first_counts_can_be_lowered_and_an_entry_with_nothing_left_can_go" } }
+  ]
+}

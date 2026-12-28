@@ -442,6 +442,31 @@ fn before_last(cohorts: &[Cohort], present: &[Cohort], is_renewed: bool) -> Opti
     (is_same && is_raised).then(|| before.collect())
 }
 
+/// The first counts of the base commit as far as the present files still ask for them. A lower one, or none for a rule
+/// with nothing left, allows less at each later request. So a branch can bring its file down to what the branch that
+/// it is released into held. `is_gone`: whether the present files hold no finding of a rule.
+fn lowered(
+    cohorts: Vec<Cohort>,
+    present: Option<&[Cohort]>,
+    is_gone: impl Fn(&str) -> bool,
+) -> Vec<Cohort> {
+    let Some(present) = present.filter(|present| !present.is_empty()) else {
+        return cohorts;
+    };
+    let lower = |one: Cohort| match present.iter().find(|now| now.rule == one.rule) {
+        Some(now) => Some(Cohort {
+            first: one.first.min(now.first),
+            ..one
+        }),
+        None => (!is_gone(&one.rule)).then_some(one),
+    };
+    cohorts.into_iter().filter_map(lower).collect()
+}
+
+fn is_gone(now: &Set, rule: &str) -> bool {
+    now.counts().get(rule).is_none_or(|count| *count == 0)
+}
+
 fn before_last_of(one: &Cohort) -> Cohort {
     Cohort {
         counted: one.counted.saturating_sub(1),
@@ -624,6 +649,13 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let cohorts = match (renewal(root, &from, &cohorts, asked)?, here(root)) {
         (Renewal::Known(judged, _), Ok(present)) => {
             fitting(&judged, present.as_deref().unwrap_or_default()).unwrap_or(cohorts)
+        }
+        (Renewal::None, Ok(present)) => {
+            // Without a stored run the entry stays out, and the question for the request judges it.
+            let now = known(root, &tree)?;
+            lowered(cohorts, present.as_deref(), |rule| {
+                now.as_ref().is_none_or(|now| is_gone(now, rule))
+            })
         }
         _ => cohorts,
     };
@@ -809,7 +841,7 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked
         }
         if !lines.is_empty() {
             next = Some(format!(
-                "Next step: write into {FILE} at most the counts of the base commit and no entry for a rule with 0 findings there"
+                "Next step: write into {FILE} at most the counts of the base commit and no entry for a rule with 0 findings there. A branch that is released can lower its file so in a request of its own first"
             ));
         }
     } else {
@@ -997,7 +1029,9 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         asked.kind(root, &base, &tree, &mut lines)?
     };
     let cohorts = match renewal {
-        Renewal::None => cohorts,
+        Renewal::None => lowered(cohorts, present.as_deref(), |rule| {
+            of_present.as_ref().is_some_and(|now| is_gone(now, rule))
+        }),
         Renewal::NotKnown(why) => {
             lines.extend(why);
             return Ok(Said {
