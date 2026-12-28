@@ -461,6 +461,31 @@ fn a_removed_test_of_a_text_file_that_changed_is_named_in_a_pass() -> Fine {
     Ok(())
 }
 
+/// #2040: Bun cannot run such a test, so nothing says if the ones that stay catch the same.
+#[test]
+fn a_change_of_deno_tests_alone_owes_no_test_of_bun_and_names_what_left() -> Fine {
+    let (mut repo, _) = decided("rules-deno")?;
+    let ten = "Deno.test(\"ten\", () => {});\n";
+    let file = "functions/limit_test.ts";
+    fs::create_dir_all(repo.root.join("functions"))?;
+    fs::write(repo.root.join("functions/deno.json"), "{}\n")?;
+    let both = format!("{ten}Deno.test(\"more\", () => {{}});\n");
+    fs::write(repo.root.join(file), &both)?;
+    commit(&mut repo)?;
+    let line =
+        format!("Deno runs these test files, so the tests that left them are not judged: {file}");
+    // No test of Bun reaches such a change, so none is owed.
+    for (is_left, text) in [(false, format!("{both}{ten}")), (true, ten.to_owned())] {
+        fs::write(repo.root.join(file), text)?;
+        assert!(repo.run("check")?.status.success());
+        let out = repo.run("verify")?;
+        assert!(out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains(" 0 failed, 0 owed"), "{}", said(&out));
+        assert_eq!(said(&out).contains(&line), is_left, "{}", said(&out));
+    }
+    Ok(())
+}
+
 /// From its old folder the test finds no package any more, so nothing can judge it.
 #[test]
 fn a_test_that_goes_while_its_package_moves_is_named_in_a_pass() -> Fine {

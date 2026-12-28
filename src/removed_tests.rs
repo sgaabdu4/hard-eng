@@ -5,6 +5,7 @@ mod form;
 mod gone;
 
 use crate::graph::{self, Edges};
+use crate::languages;
 use crate::planted::{self, Fault};
 use crate::planted_run::{self, Bench, Clean, Limit, Tested, Verdict};
 use crate::report::{Location, Outcome};
@@ -132,6 +133,7 @@ pub(crate) fn judge_loaded(
         cases: removed,
         written,
         unread,
+        ..
     } = removed(loaded, reported)?;
     if removed.is_empty() {
         return Ok(Told {
@@ -153,6 +155,23 @@ pub(crate) fn judge_loaded(
         judge.judge(&removed, bun)
     })?;
     Ok(Told { unread, ..told })
+}
+
+/// The line for removed tests that Deno runs. Bun cannot plant a fault for them.
+pub(crate) fn of_deno(loaded: &work::Loaded) -> Result<Option<String>, CheckError> {
+    let is_of_deno = |change: &git::Change| {
+        is_test_file(&change.path) && languages::is_of_deno(&loaded.root, &change.path)
+    };
+    if !loaded.changes.iter().any(is_of_deno) {
+        return Ok(None);
+    }
+    let files = removed(loaded, None)?.of_deno;
+    Ok((!files.is_empty()).then(|| {
+        format!(
+            "Deno runs these test files, so the tests that left them are not judged: {}",
+            files.join(", ")
+        )
+    }))
 }
 
 fn place(case: &Case) -> String {

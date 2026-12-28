@@ -1,6 +1,7 @@
 use super::form::form;
 use crate::git;
 use crate::graph;
+use crate::languages;
 use crate::test_calls::{MODIFIERS, literal, parsed};
 use crate::verify::{self, is_test_file};
 use crate::work::{self, CheckError};
@@ -42,6 +43,8 @@ pub(super) struct Removed {
     pub(super) written: Written,
     /// The changed test files whose base text the program cannot read.
     pub(super) unread: Vec<String>,
+    /// The files of the removed cases that Deno runs.
+    pub(super) of_deno: Vec<String>,
 }
 
 /// `reported`: a case of a file in it that has no line there did not run. Without it the text of the file counts.
@@ -59,8 +62,10 @@ pub(super) fn removed(
         return Ok(Removed::default());
     }
     let skipped = |packages: &BTreeSet<String>, file: &str| {
-        graph::owner(packages.iter(), file)
-            .is_none_or(|package| work::has_dot_folder(package, file))
+        // A folder of Deno needs no package.
+        !languages::is_of_deno(&loaded.root, file)
+            && graph::owner(packages.iter(), file)
+                .is_none_or(|package| work::has_dot_folder(package, file))
     };
     let played_before = verify::played_at_base(loaded);
     let played = loaded.played(loaded.listed.iter().filter(|file| is_test_file(file)));
@@ -115,10 +120,16 @@ pub(super) fn removed(
             lines.insert(new.line);
         }
     }
+    let cases = unmatched(loaded, before, &now)?;
+    let (of_deno, cases): (Vec<Case>, Vec<Case>) = cases
+        .into_iter()
+        .partition(|case| languages::is_of_deno(&loaded.root, &case.file));
+    let of_deno: BTreeSet<String> = of_deno.into_iter().map(|case| case.file).collect();
     Ok(Removed {
-        cases: unmatched(loaded, before, &now)?,
+        cases,
         written,
         unread,
+        of_deno: of_deno.into_iter().collect(),
     })
 }
 
@@ -306,6 +317,9 @@ fn table_of<'tree>(source: &str, callee: Node<'tree>) -> Option<Option<Node<'tre
                 return matches!(text(callee)?, "test" | "it" | "xtest" | "xit").then_some(table);
             }
             "member_expression" => {
+                if text(callee)? == "Deno.test" {
+                    return Some(table);
+                }
                 let word = text(callee.child_by_field_name("property")?)?;
                 if word == "each" {
                     table = arguments;

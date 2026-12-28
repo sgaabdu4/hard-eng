@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A request that changes only tests of Deno can pass, and it says which of them were not judged.",
+  "scope": "verify, when Deno runs each changed file and no Bun test can reach one.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "deno-alone", "text": "Such a change owes no test of Bun, and a test that left a file of Deno is named as not judged.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "a_change_of_deno_tests_alone_owes_no_test_of_bun_and_names_what_left" } }
+  ]
+}

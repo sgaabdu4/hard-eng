@@ -129,6 +129,12 @@ pub(crate) fn only_documents(loaded: &work::Loaded) -> bool {
     paths.all(|path| is_text_for_people(path))
 }
 
+/// Whether Deno runs each changed file that people do not read.
+pub(crate) fn only_deno(loaded: &work::Loaded) -> bool {
+    let mut paths = loaded.changes.iter().map(|change| &change.path);
+    paths.all(|path| is_text_for_people(path) || languages::is_of_deno(&loaded.root, path))
+}
+
 /// The tests of `tests` that the change can reach, or why all of them must run.
 pub(crate) fn reached(loaded: &work::Loaded, tests: &Paths) -> Result<Paths, String> {
     let mut changed = Paths::new();
