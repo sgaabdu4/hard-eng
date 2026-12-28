@@ -387,10 +387,6 @@ fn a_file_of_first_counts_that_is_not_understood_is_refused_by_name() -> Fine {
             entries(&[(WAITS, 2, 1), (WAITS, 2, 1)]),
             "two entries of the rule own-rules fixed-waits-tests",
         ),
-        (
-            entries(&[(WAITS, 0, 1)]),
-            "the first count of the rule own-rules fixed-waits-tests is 0",
-        ),
         (entries(&[("", 2, 1)]), "an entry has no rule"),
         (
             entries(&[("secrets test.planted", 2, 1)]),
@@ -1398,6 +1394,56 @@ fn a_changed_file_of_first_counts_is_named_and_written_again_from_the_base() -> 
     assert_eq!(said.code, Some(1), "{}", said.text);
     assert!(said.holds("it is not a regular file"), "{}", said.text);
     assert_eq!(fs::read_to_string(outside)?, "kept");
+    Ok(())
+}
+
+/// The branch that a release goes into held fewer findings than the branch that got the file first.
+#[test]
+fn a_first_count_can_be_lowered_down_to_zero_and_its_entry_stays() -> Fine {
+    const OTHER: &str = "a rule";
+    let repo = plain("old-lowered")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    started(&repo)?;
+    put(&repo, FILE, &entries(&[(OTHER, 25, 1), (WAITS, 20, 1)]))?;
+    put(&repo, "tests/pages.py", &waits(1..=9))?;
+    let base = commit(&repo)?;
+    whole(&repo)?;
+    let named = "is not that of the base commit, and it does not count one request more";
+    for (rows, is_named, code) in [
+        (vec![(OTHER, 12, 2), (WAITS, 12, 2)], false, 0),
+        (vec![(OTHER, 0, 2), (WAITS, 12, 2)], false, 0),
+        (vec![(OTHER, 0, 2), (WAITS, 20, 2)], false, 0),
+        // A lower count allows less at once.
+        (vec![(OTHER, 25, 2), (WAITS, 10, 2)], false, 1),
+        (vec![(OTHER, 25, 2), (WAITS, 0, 2)], false, 1),
+        // Nothing rises, no request is taken back, and an entry stays.
+        (vec![(OTHER, 26, 2), (WAITS, 20, 2)], true, 1),
+        (vec![(OTHER, 12, 0), (WAITS, 12, 2)], true, 1),
+        (vec![(WAITS, 20, 2)], true, 1),
+    ] {
+        put(&repo, FILE, &entries(&rows))?;
+        whole(&repo)?;
+        let said = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+        assert_eq!(said.code, Some(code), "{rows:?}: {}", said.text);
+        assert_eq!(said.holds(named), is_named, "{rows:?}: {}", said.text);
+    }
+    // The command that counts leaves the lower file as it is.
+    put(&repo, FILE, &entries(&[(OTHER, 0, 1), (WAITS, 12, 1)]))?;
+    old(&repo, &["count", "--base", &base])?;
+    let held = fs::read_to_string(repo.root.join(FILE))?;
+    assert_eq!(held, entries(&[(OTHER, 0, 2), (WAITS, 12, 2)]));
+
+    // A finding that comes back after its count went down to 0 is not old.
+    put(&repo, FILE, &entries(&[(OTHER, 9, 1), (WAITS, 0, 1)]))?;
+    put(&repo, "tests/pages.py", "")?;
+    let base = commit(&repo)?;
+    put(&repo, FILE, &entries(&[(OTHER, 9, 2), (WAITS, 0, 2)]))?;
+    put(&repo, "tests/pages.py", &waits(1..=2))?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let above = format!("{WAITS}: now 2 is above the first count 0");
+    assert!(said.holds(&above), "{}", said.text);
     Ok(())
 }
 
