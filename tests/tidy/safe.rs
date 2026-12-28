@@ -155,6 +155,87 @@ fn data_and_a_file_of_a_person_in_a_tool_folder_keep_the_worktree() -> Tested {
     Ok(())
 }
 
+const TABLE: &str = "CREATE TABLE public.notes (id int, body text);\n";
+const COPY: &str = "COPY public.notes (id, body) FROM stdin;\n1\tkept\n\\.\n";
+/// Tables and rows, as a build copies them from the steps of a schema too.
+const FILLED: &str = "CREATE TABLE kinds (id int);\nINSERT INTO kinds VALUES (1);\n";
+
+#[test]
+fn the_only_export_of_a_database_in_a_tool_folder_keeps_the_worktree() -> Tested {
+    let (world, trees) = world("tidy-safe-export", &["web/package.json"], &["export"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    let file = "web/build/backup/notes.sql";
+    let long = format!("-- {}\n", "x".repeat(1 << 20));
+    for text in [
+        format!("{TABLE}INSERT INTO public.notes VALUES (1, 'kept');\n"),
+        format!("{TABLE}INSERT [dbo].[notes] ([id]) VALUES (1)\n"),
+        format!("{TABLE}{long}"),
+        "\u{feff}CREATE TABLE a(b);INSERT INTO a VALUES(1);\n".to_owned(),
+        // Rows alone.
+        COPY.to_owned(),
+        "copy a from stdin(FORMAT csv);\n1\n".to_owned(),
+        "INSERT INTO a VALUES(1);\n".to_owned(),
+        "REPLACE INTO `notes` VALUES (1, 'kept');\n".to_owned(),
+        // Two bytes a letter.
+        "C\0R\0E\0A\0T\0E\0".to_owned(),
+    ] {
+        world.write(tree, "web/build/made.o", "made\n")?;
+        world.write(tree, file, &text)?;
+        let out = world.tidy_from(&world.main, &["--dry-run"])?;
+        out.kept(tree, file)?;
+    }
+    fs::remove_file(tree.join(file))?;
+    for name in ["a.sql.zst", "a.sql.bz2"] {
+        let packed = format!("web/build/{name}");
+        keeps(&world, tree, &packed, &packed)?;
+    }
+    for name in [
+        "web/node_modules/.cache/backup/full.sql",
+        "web/node_modules/.cache/full.sql.gz",
+    ] {
+        world.write(tree, name, FILLED)?;
+        world
+            .tidy_from(&world.main, &["--dry-run"])?
+            .kept(tree, name)?;
+        fs::remove_file(tree.join(name))?;
+    }
+    for (name, text) in [
+        ("web/build/migrations/1.sql", TABLE),
+        ("web/node_modules/pkg/test/full.sql", FILLED),
+        ("web/node_modules/.cache/tool/own.db", "of a tool\n"),
+    ] {
+        world.write(tree, name, text)?;
+    }
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_a_tracked_sql_file_in_a_tool_folder_keeps_nothing() -> Tested {
+    let world = World::new("tidy-safe-steps")?;
+    world.write(&world.host, "package.json", "{}\n")?;
+    world.write(&world.host, "db/1.sql.gz", FILLED)?;
+    std::os::unix::fs::symlink("../build/latest.sql", world.host.join("db/latest.sql"))?;
+    world.commit(&world.host, "db/1.sql", FILLED)?;
+    world.push_host()?;
+    world.fetch()?;
+    world.write(&world.main, ".git/info/exclude", MORE_IGNORED)?;
+    let tree = world.merged("steps")?;
+    world.fetch()?;
+    let copy = "build/db/1.sql";
+    world.write(
+        &tree,
+        copy,
+        &format!("{FILLED}INSERT INTO kinds VALUES (2);\n"),
+    )?;
+    world
+        .tidy_from(&world.main, &["--dry-run"])?
+        .kept(&tree, copy)?;
+    world.write(&tree, copy, FILLED)?;
+    world.tidy()?.gone(&tree)?;
+    Ok(())
+}
+
 #[test]
 fn installed_packages_are_asked_at_their_top_only() -> Tested {
     let (world, trees) = world("tidy-safe-packages", &["Podfile"], &["installed"])?;

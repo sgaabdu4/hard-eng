@@ -1,5 +1,6 @@
 //! What in a folder of a tool can be a person's own file.
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -29,6 +30,15 @@ const MORE_DATA: [&str; 3] = ["realm", "safetensors", "symbols"];
 const NAMES: [&[u8]; 5] = [b".envrc", b"id_dsa", b"id_ecdsa", b"id_ed25519", b"id_rsa"];
 /// What a database writes beside itself holds data too.
 const BESIDE: [&str; 3] = ["db-journal", "db-shm", "db-wal"];
+const PACKED_SQL: [&[u8]; 5] = [
+    b".sql.bz2",
+    b".sql.gz",
+    b".sql.xz",
+    b".sql.zip",
+    b".sql.zst",
+];
+/// A longer SQL file, or one that cannot be read, can hold rows.
+const READ: u64 = 1 << 20;
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
 /// The files of one build are written close together.
 const ONE_BUILD: Duration = Duration::from_secs(10);
@@ -110,12 +120,36 @@ pub(crate) fn is_personal(path: &Path) -> bool {
         .chain(&BESIDE)
         .any(|one| end == one.as_bytes())
         || end.starts_with(b"sqlite")
-        || name.ends_with(b".sql.gz")
         || NAMES.contains(&name.as_slice());
     let is_recording = [b"mp4".as_slice(), b"mov"].contains(&end.as_slice())
         && !parts(path).any(|one| one == b"test-results" || one == b"playwright-report");
     let is_symbols = parts(path).any(|one| one.ends_with(b".dsym"));
     is_env(&name) || is_data || is_recording || is_upload(path) || is_symbols
+}
+
+fn is_packed_sql(path: &Path) -> bool {
+    let name = path.file_name().map(lower).unwrap_or_default();
+    PACKED_SQL.iter().any(|one| name.ends_with(one))
+}
+
+/// Whether the file is SQL that can hold rows of a database. Each doubt says yes.
+pub(crate) fn can_hold_rows(file: &Path) -> bool {
+    if is_packed_sql(file) {
+        return true;
+    }
+    if file.extension().map(lower).unwrap_or_default() != b"sql" {
+        return false;
+    }
+    let mut text = Vec::new();
+    let read = fs::File::open(file).and_then(|open| open.take(READ).read_to_end(&mut text));
+    // Text of two bytes a letter holds a zero.
+    if !read.is_ok_and(|size| (size as u64) < READ) || text.contains(&0) {
+        return true;
+    }
+    text.make_ascii_lowercase();
+    [b"insert".as_slice(), b"replace", b"copy"]
+        .iter()
+        .any(|word| text.windows(word.len()).any(|part| part == *word))
 }
 
 /// What a build of Next.js writes for one route.
@@ -184,7 +218,11 @@ fn ages(tree: &Path, folder: &Path, found: &mut Ages) {
             }
             continue;
         }
-        if !kind.is_file() || is_personal(&name) || entry.file_name() == ".DS_Store" {
+        if !kind.is_file()
+            || is_personal(&name)
+            || is_packed_sql(&name)
+            || entry.file_name() == ".DS_Store"
+        {
             continue;
         }
         let changed = entry.metadata().and_then(|one| one.modified()).ok();

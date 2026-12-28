@@ -7,6 +7,7 @@ use crate::tidy_git::{self, Tree};
 use crate::tidy_ignored::Places;
 use crate::tidy_mount;
 use crate::tidy_work::{self, Why, names, unread, why};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -308,6 +309,7 @@ impl Repository {
             tree: &path,
             main: self.main.as_deref(),
             linked: &linked,
+            held: OnceCell::new(),
         };
         tidy_work::contents(&places, Path::new(""))?;
         let made = tidy_git::made_here(&path).map_err(unread)?;
@@ -628,6 +630,7 @@ fn after_merge_with(table: &Path, folder: &Path, head: &str, base: &str) -> Opti
         tree: &top,
         main: checkout.as_deref(),
         linked: &canonical,
+        held: OnceCell::new(),
     };
     if let Err(mounted) = tidy_mount::refuse_mount(table, &top) {
         line.push_str(&format!(
