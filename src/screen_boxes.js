@@ -20,6 +20,7 @@
     opensMore,
     referred,
     pageWidth,
+    CHOICES,
     CONTROLS,
     MEDIA,
     POPUPS,
@@ -602,6 +603,93 @@
       if (!isWindow) add(element, "fixedLost", 1);
     }
   };
+  const withText = new Set();
+  for (const { element, kind } of ink)
+    for (let at = kind === "text" && element; at && !withText.has(at); at = above(at)) withText.add(at);
+
+  /** Two buttons beside each other that say the same, so nobody can tell what the second one does. */
+  const sameButton = () => {
+    const isButton = (element) =>
+      element instanceof HTMLElement && element.matches("button, [role=button]");
+    const known = new Map();
+    /** All that a button is called: its words and the names that its page gives it. */
+    const said = (element) => {
+      if (!known.has(element)) {
+        const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
+        const others = [...ids.map((id) => document.getElementById(id)), ...(element.labels ?? [])];
+        const names = [element.innerText, element.ariaLabel, element.title, ...others.map((one) => one?.textContent)];
+        known.set(element, names.map((name) => (name ?? "").replace(/\s+/g, " ").trim().toLowerCase()));
+      }
+      return known.get(element);
+    };
+    for (const button of shown) {
+      if (!isButton(button) || button.matches(`:disabled, [aria-disabled=true], ${CHOICES}`)) continue;
+      const [words, ...names] = said(button);
+      if (!/\p{L}{2}/u.test(words) || words.length > 40) continue;
+      const called = [words, ...names].join("\n");
+      const rect = box(button);
+      let count = 1;
+      let before = button.previousElementSibling;
+      for (let left = 20; before && left > 0; before = before.previousElementSibling, left -= 1) {
+        if (!isShownBox.has(before)) continue;
+        const other = box(before);
+        const isBeside = other.bottom > rect.top && other.top < rect.bottom;
+        if (!isBeside || !isButton(before)) break;
+        if (said(before).join("\n") === called) count += 1;
+      }
+      if (count > 1) add(button, "sameButton", count);
+    }
+  };
+
+  /** A thick line at one side of a box with round corners bends at its ends. */
+  const bentStripe = () => {
+    const ENDS = {
+      Left: ["TopLeft", "BottomLeft"],
+      Right: ["TopRight", "BottomRight"],
+      Top: ["TopLeft", "TopRight"],
+      Bottom: ["BottomLeft", "BottomRight"],
+    };
+    for (const element of shown) {
+      const own = style(element);
+      const rect = box(element);
+      if (own.borderRadius === "0px" || !withText.has(element) || rect.width < 24) continue;
+      const width = (side) =>
+        own[`border${side}Style`] === "none" ? 0 : parseFloat(own[`border${side}Width`]);
+      const [side, ...more] = Object.keys(ENDS).filter((one) => width(one) >= 3);
+      const isAlone = side && Object.keys(ENDS).every((one) => one === side || width(one) <= 1);
+      if (!isAlone || more.length > 0 || !drawsSide(element, side.toLowerCase())) continue;
+      // The thick foot of a button or a key is its shape.
+      if (side === "Bottom" && element.matches(`${CONTROLS}, kbd`)) continue;
+      if (ENDS[side].some((corner) => parseFloat(own[`border${corner}Radius`]) >= 2))
+        add(element, "bentStripe", width(side));
+    }
+  };
+
+  /** A name in the navigation of a wide screen that is cut, and that nothing gives whole. */
+  const cutName = () => {
+    if (innerWidth < 1024) return;
+    for (const element of shown) {
+      if (style(element).textOverflow !== "ellipsis" || element.scrollWidth <= element.clientWidth + 1)
+        continue;
+      const action = element.closest("a, button, [role=button], [role=link], [role=tab], [role=menuitem]");
+      if (!action || !element.closest("nav, aside, [role=navigation]")) continue;
+      if (element.clientWidth < 24) continue;
+      const plain = (text) => (text ?? "").replace(/\s+/g, " ").trim();
+      const words = plain(element.textContent);
+      // What follows the name, as the start of a message, may be cut.
+      if (!plain(action.textContent).startsWith(words)) continue;
+      const holders = [element, action, action.closest("[title]"), ...action.querySelectorAll("[title]")];
+      const isGiven = holders.some((one) =>
+        ["title", "aria-label"].some((name) => {
+          const given = plain(one?.getAttribute(name));
+          return given !== "" && (given.includes(words) || words.startsWith(given));
+        }),
+      );
+      if (!isGiven && !action.matches("[aria-describedby], [data-state=closed]:not([aria-expanded])"))
+        add(element, "cutName", element.scrollWidth - element.clientWidth);
+    }
+  };
+
   return [
     nestedScroll,
     lostEnd,
@@ -614,5 +702,8 @@
     flushBlock,
     farEnds,
     fixedLost,
+    sameButton,
+    bentStripe,
+    cutName,
   ];
 };
