@@ -3,6 +3,8 @@ use super::console::Setup;
 use super::find::split;
 use super::pin::{self, Pinned, Wanted};
 use super::{Waiting, compose, local_client, redact, tool};
+use crate::drift::{self, Difference, Kind};
+use crate::git;
 use crate::tools::{self, sha256_hex};
 use crate::work::TempFolder;
 use serde_json::Value;
@@ -29,6 +31,8 @@ const NAME_LENGTH: usize = 20;
 pub(crate) struct Appwrite {
     folder: PathBuf,
     config_folder: PathBuf,
+    root: PathBuf,
+    config: String,
     project: String,
     project_name: String,
     name: String,
@@ -180,6 +184,8 @@ impl Appwrite {
             hidden: redact::values(&at, &read)?,
             folder: at,
             config_folder: root.join(split(config).0),
+            root: root.to_path_buf(),
+            config: config.clone(),
             project_name: value("projectName").unwrap_or(project).to_owned(),
             project: project.to_owned(),
             cli: pin::pinned(root, folder, &CLI)?,
@@ -306,7 +312,44 @@ impl Appwrite {
         };
         waiting.refuse_interrupted()?;
         self.push(&address, &key)?;
+        self.compare(&address, &key)?;
         Ok(address)
+    }
+
+    /// A push leaves a removed or changed column of an older start as it was and ends well, so tests would run on old tables.
+    fn compare(&self, address: &str, key: &str) -> Result<(), String> {
+        let found = match drift::local(&self.root, &self.config, &self.project, (address, key)) {
+            Ok(found) => found,
+            Err(why) => {
+                eprintln!("hard-eng stack: note: the tables were not compared: {why}");
+                return Ok(());
+            }
+        };
+        let (shape, other): (Vec<&Difference>, Vec<&Difference>) =
+            found.iter().partition(|one| one.kind == Kind::Shape);
+        if !other.is_empty() {
+            eprint!(
+                "hard-eng stack: note: the local tables of an earlier start hold more than {} or other settings:\n{}",
+                self.config,
+                drift::told(&other)
+            );
+        }
+        if shape.is_empty() {
+            return Ok(());
+        }
+        let files: Vec<String> = self
+            .files
+            .iter()
+            .map(|file| format!("-f {file} "))
+            .collect();
+        Err(format!(
+            "the local tables are not the ones of {}, because the push keeps the data of an earlier start:\n{}Next step: `docker compose -p {} {}down --volumes` in {} deletes this local test data, and the next start makes the tables anew",
+            self.config,
+            drift::told(&shape),
+            self.name,
+            files.concat(),
+            git::shown(&self.folder)
+        ))
     }
 
     pub(crate) fn stop(&self) -> Result<(), String> {

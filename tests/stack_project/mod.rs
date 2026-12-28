@@ -268,7 +268,7 @@ impl Server {
         Ok(Server { port, seen })
     }
 
-    /// Answers a request that starts with `METHOD /path` with this status and body.
+    /// Answers a request of `METHOD /path`, or of it with one query, with this status and body.
     pub fn answers(&self, start: &str, status: u16, body: &str) {
         let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         seen.answers
@@ -313,10 +313,11 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Seen>) -> Tested {
         str::from_utf8(&body).unwrap_or("a body that is not UTF-8")
     ));
     let asked = format!("{call} ");
+    let plain = format!("{} ", call.split('?').next().unwrap_or_default());
     let held = seen
         .answers
         .iter()
-        .find(|(start, ..)| asked.starts_with(start))
+        .find(|(start, ..)| asked.starts_with(start) || plain.starts_with(start))
         .map(|(_, status, body)| (*status, body.clone()));
     let (status, text) = held.unwrap_or_else(|| usual(&call));
     let set = if call.ends_with("/sessions/email") && status == 201 {

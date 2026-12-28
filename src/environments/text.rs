@@ -409,7 +409,7 @@ pub(super) fn one_form(url: &Url) -> Option<String> {
 }
 
 /// If the host is this machine.
-pub(super) fn is_here(host: &str) -> bool {
+pub(crate) fn is_here(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let host = host.trim_end_matches('.').to_lowercase();
     let is_own = |ip: Ipv4Addr| ip.is_loopback() || ip.is_unspecified();

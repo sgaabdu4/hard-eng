@@ -1,6 +1,7 @@
 mod command;
 mod scratch;
 mod stack_appwrite;
+mod stack_drift;
 mod stack_project;
 
 use stack_project::{PROGRAM, Project, SUPABASE_FILES, Tested, utf8};

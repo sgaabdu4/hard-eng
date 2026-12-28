@@ -85,13 +85,19 @@ fn entries<'a>(
     found
 }
 
-pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, String> {
+/// The config file with each list that it takes from another file.
+pub(in super::super) fn whole(source: &Source) -> Result<Object, String> {
     let mut file = plain::object(&source.text)?;
     for (list, part) in &source.included {
         let part = plain::value(part.as_ref()?)?;
         let part = part.ok_or_else(|| format!("the included {list} holds no value"))?;
         file.insert((*list).to_owned(), part);
     }
+    Ok(file)
+}
+
+pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, String> {
+    let file = whole(source)?;
     let mut model = Model {
         project: text_of(&file, "projectId").map(str::to_owned),
         ..Model::default()

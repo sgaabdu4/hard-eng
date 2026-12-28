@@ -233,6 +233,68 @@ fn a_deploy_that_the_base_has_stops_no_change() -> Tested {
     )
 }
 
+const WORKER: &str = "apps/web/wrangler.jsonc";
+/// The top level is the live site, as the routes say.
+const WORKER_TEXT: &str = r#"{
+  // The live site.
+  "name": "shop",
+  "routes": [{ "pattern": "shop.example.com", "custom_domain": true }],
+  "vars": { "APPWRITE_ENDPOINT": "https://data.example.com/v1", "APPWRITE_PROJECT_ID": "liveproject", "COLOUR": "red" },
+  "d1_databases": [{ "binding": "DB", "database_id": "live-d1" }],
+  "env": {
+    "develop": {
+      "routes": [],
+      "vars": { "APPWRITE_ENDPOINT": "https://data.example.com/v1", "APPWRITE_PROJECT_ID": "testproject", "COLOUR": "red" },
+      "d1_databases": [{ "binding": "DB", "database_id": "test-d1" }]
+    }
+  }
+}"#;
+
+#[test]
+fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
+    let project = Project::new("settings-worker", &[(WORKER, WORKER_TEXT)])?;
+    let shared = "apps/web/wrangler.jsonc settings-shared";
+    let fault = WORKER_TEXT.replace("testproject", "liveproject");
+    let words = ["env.develop.vars.APPWRITE_PROJECT_ID", "Next step"];
+    let notes = told(&project, WORKER, &fault, &[shared], &words)?;
+    assert!(!notes.contains("liveproject"), "{notes}");
+    let d1 = WORKER_TEXT.replace("test-d1", "live-d1");
+    says(
+        &project,
+        WORKER,
+        &d1,
+        &[shared],
+        &["env.develop.d1_databases.DB"],
+    )?;
+    let toml = "name = \"shop\"\n[env.production.vars]\nSUPABASE_URL = \"https://one.supabase.co\"\n[env.staging.vars]\nSUPABASE_URL = \"https://one.supabase.co/\"\n";
+    let words = ["env.staging the same database as env.production"];
+    says(
+        &project,
+        "api/wrangler.toml",
+        toml,
+        &["api/wrangler.toml settings-shared"],
+        &words,
+    )?;
+    for good in [
+        // Another colour of the test site is no fault, and neither is one id on two servers.
+        WORKER_TEXT.replace("red", "blue"),
+        fault.replacen("https://data", "https://live", 1),
+        // Nothing says which site is live.
+        fault.replacen(
+            "\"routes\": [{ \"pattern\": \"shop.example.com\", \"custom_domain\": true }],",
+            "",
+            1,
+        ),
+        // A second live site may use the live data.
+        fault.replace("\"develop\"", "\"europe\""),
+    ] {
+        says(&project, WORKER, &good, &[], &[])?;
+    }
+    let old = Project::new("settings-worker-old", &[(WORKER, &fault)])?;
+    let words = ["old findings"];
+    says(&old, WORKER, &fault.replace("red", "blue"), &[], &words)
+}
+
 #[test]
 fn production_shares_no_place_with_another_environment() -> Tested {
     let project = Project::new("settings-shared", &GOOD)?;

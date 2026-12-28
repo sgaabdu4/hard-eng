@@ -1,6 +1,7 @@
 use crate::foreign;
 use crate::git::{self, Change};
 use crate::own_rules::Judged;
+use crate::plain::Object;
 use crate::work::{CheckError, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -142,6 +143,15 @@ pub(crate) fn step(
         },
     }
     told
+}
+
+pub(crate) use files::settings;
+
+/// The Appwrite config file at `path` with each list that it takes from another file.
+pub(crate) fn config_now(root: &Path, path: &str) -> Result<Object, String> {
+    let text = git::project_text(root, path);
+    let text = text.ok_or_else(|| format!("{path} cannot be read as a file of this project"))?;
+    appwrite::whole(&files::source_now(root, path, text)).map_err(|why| format!("{path}: {why}"))
 }
 
 /// The base text of each path in `wanted`. `None` stands for a text that is not UTF-8.
