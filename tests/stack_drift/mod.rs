@@ -20,10 +20,10 @@ fn stated() -> Value {
                 { "key": "title", "type": "string", "size": 64, "required": true, "array": false, "default": null },
                 { "key": "count", "type": "double", "required": false, "min": 0, "max": 9, "default": 1 },
                 { "key": "day", "type": "datetime", "required": false, "default": "2026-01-01T00:00:00Z" },
-                { "key": "kind", "type": "string", "format": "enum", "elements": ["b", "a"], "required": false },
+                { "key": "kind", "type": "string", "format": "enum", "elements": ["b", "a"], "size": 255, "required": false },
                 { "key": "owner", "type": "relationship", "relatedCollection": "people", "relationType": "manyToOne", "twoWay": true, "twoWayKey": "notes" }
             ],
-            "indexes": [{ "key": "by_title", "type": "key", "attributes": ["title"], "orders": ["ASC"] }]
+            "indexes": [{ "key": "by_title", "type": "key", "attributes": ["title"], "orders": ["asc"] }]
         }],
         "buckets": [{ "$id": "files", "enabled": true, "maximumFileSize": 500, "allowedFileExtensions": ["png", "jpg"] }]
     })
@@ -155,6 +155,11 @@ fn each_change_that_a_push_left_out_is_named() -> Tested {
         (
             "/columns/2/default",
             json!("2027-01-01T00:00:00Z"),
+            "main.notes.day: live has default",
+        ),
+        (
+            "/columns/2/default",
+            json!("2026-01-01T01:00:00"),
             "main.notes.day: live has default",
         ),
         (
@@ -353,6 +358,8 @@ fn a_file_with_databases_alone_is_compared_with_these_alone() -> Tested {
     let file = |name: &str| format!(r#"{{"projectId":"demo","tablesDB":[{{"$id":"{name}"}}]}}"#);
     project.write(CONFIG, &file("main"))?;
     drift(&project, &at(&server), &["--strict"])?.says(0, &["holds the databases of"]);
+    project.write(CONFIG, r#"{"projectId":"demo","tables":[]}"#)?;
+    drift(&project, &at(&server), &["--strict"])?.says(1, &["the database main"]);
     project.write(CONFIG, &file("second"))?;
     drift(&project, &at(&server), &[])?.says(1, &["the database second: live lacks it"]);
     let sound = r#"{"$id":"main","name":"Main","enabled":false}"#;

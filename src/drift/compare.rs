@@ -94,13 +94,16 @@ fn wanted<'o>(of: &'o Object, name: &str) -> Option<&'o Value> {
 /// The moment in one form. `None` for one with a clock that is not UTC.
 fn moment(value: &Value) -> Option<String> {
     let text = value.as_str()?.replacen(' ', "T", 1);
-    let plain = text
+    let (day, clock) = text.split_once('T').unwrap_or((&text, "00:00:00"));
+    let clock = clock
         .strip_suffix('Z')
-        .or_else(|| text.strip_suffix("+00:00"))?;
-    Some(match plain.split_once('.') {
-        Some((plain, part)) => format!("{plain}.{}", part.trim_end_matches('0')),
-        None => format!("{plain}."),
-    })
+        .or_else(|| clock.strip_suffix("+00:00"))
+        .unwrap_or(clock);
+    if clock.contains(['+', '-']) {
+        return None;
+    }
+    let (clock, part) = clock.split_once('.').unwrap_or((clock, ""));
+    Some(format!("{day}T{clock}.{}", part.trim_end_matches('0')))
 }
 
 fn text<'o>(of: &'o Object, name: &str) -> Option<&'o str> {
@@ -150,6 +153,8 @@ impl Stated {
                 Some(_) => return Err(format!("{list} is no list")),
             };
             stated.has_tables = true;
+            // A list with no table states that live has none.
+            stated.has_databases = true;
             for table in tables {
                 let name = |id: &str| Some(table.get(id)?.as_str()?.to_owned());
                 let (Some(database), Some(id), Some(table)) =
@@ -157,7 +162,6 @@ impl Stated {
                 else {
                     return Err(format!("{list} holds an entry with no $id and databaseId"));
                 };
-                stated.has_databases = true;
                 stated.databases.entry(database.clone()).or_default();
                 stated.tables.insert((database, id), table.clone());
             }
@@ -192,6 +196,9 @@ fn is_same(name: &str, stated: &Value, held: &Value) -> bool {
                 .collect(),
         )
     };
+    if name == "orders" {
+        return stated.to_string().eq_ignore_ascii_case(&held.to_string());
+    }
     if SETS.contains(&name) {
         return set(stated).is_some() && set(stated) == set(held);
     }
@@ -309,9 +316,11 @@ impl Found {
                     // Two clocks are not compared.
                     _ => true,
                 };
-            let names = COLUMN
-                .into_iter()
-                .filter(|name| !(is_one_moment && *name == "default"));
+            // The server gives no size for a type that has none, and no push can set one.
+            let has_no_size = get(live, "size").is_none();
+            let names = COLUMN.into_iter().filter(|name| {
+                !(is_one_moment && *name == "default" || has_no_size && *name == "size")
+            });
             self.settings(
                 Kind::Setting,
                 &thing,

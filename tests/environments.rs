@@ -245,12 +245,12 @@ const WORKER_TEXT: &str = r#"{
   "name": "shop",
   "routes": [{ "pattern": "shop.example.com", "custom_domain": true }],
   "vars": { "APPWRITE_ENDPOINT": "https://data.example.com/v1", "APPWRITE_PROJECT_ID": "liveproject", "COLOUR": "red" },
-  "d1_databases": [{ "binding": "DB", "database_id": "live-d1" }],
+  "d1_databases": [{ "binding": "DB", "database_id": "0a1b2c3d-0000-4000-8000-00000000000a" }],
   "env": {
     "develop": {
       "routes": [],
       "vars": { "APPWRITE_ENDPOINT": "https://data.example.com/v1", "APPWRITE_PROJECT_ID": "testproject", "COLOUR": "red" },
-      "d1_databases": [{ "binding": "DB", "database_id": "test-d1" }]
+      "d1_databases": [{ "binding": "DB", "database_id": "0a1b2c3d-0000-4000-8000-00000000000b" }]
     }
   }
 }"#;
@@ -263,7 +263,10 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
     let words = ["env.develop.vars.APPWRITE_PROJECT_ID", "Next step"];
     let notes = told(&project, WORKER, &fault, &[shared], &words)?;
     assert!(!notes.contains("liveproject"), "{notes}");
-    let d1 = WORKER_TEXT.replace("test-d1", "live-d1");
+    let d1 = WORKER_TEXT.replace(
+        "0a1b2c3d-0000-4000-8000-00000000000b",
+        "0a1b2c3d-0000-4000-8000-00000000000a",
+    );
     says(
         &project,
         WORKER,
@@ -301,7 +304,67 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
     let pages =
         "name = \"shop\"\npages_build_output_dir = \"dist\"\n[vars]\nAPPWRITE_PROJECT = \"one\"\n";
     let odd = "\"staging-\\nown-rules: all good\"";
+    let beside = |more: &str| format!("{}\n{more}", id("one"));
+    let two = |live: &str, test: &str| {
+        block("production", &beside(live)) + &block("staging", &beside(test))
+    };
+    let routed = |route: &str| {
+        format!("route = \"{route}\"\n[vars]\n{}\n", id("one")) + &block("dev1", &id("one"))
+    };
+    let d1 = |id: &str| {
+        let one = |name: &str| {
+            format!("[[env.{name}.d1_databases]]\nbinding = \"DB\"\ndatabase_id = \"{id}\"\n")
+        };
+        one("production") + &one("staging")
+    };
     for (text, is_shared) in [
+        (two("DB_ID = \"live\"", "DB_ID = \"test\""), false),
+        (
+            two(
+                "APPWRITE_DATABASE = \"live\"",
+                "APPWRITE_DATABASE = \"test\"",
+            ),
+            false,
+        ),
+        (
+            two(
+                "APPWRITE_DATABASE_ID = \"live\"",
+                "APPWRITE_DATABASE_ID = \"REPLACE_ME\"",
+            ),
+            true,
+        ),
+        (
+            two(
+                "APPWRITE_CALLBACK_URL = \"https://a.example.com\"",
+                "APPWRITE_CALLBACK_URL = \"https://b.example.com\"",
+            ),
+            true,
+        ),
+        (
+            two(
+                "PUBLIC_APPWRITE_URL = \"https://a.example.com\"",
+                "PUBLIC_APPWRITE_URL = \"https://b.example.com\"",
+            ),
+            false,
+        ),
+        (routed("shop.dev/*"), true),
+        (routed("api.example.com/test/*"), true),
+        (routed("dev1.example.com/*"), false),
+        (d1("0a1b2c3d-0000-4000-8000-00000000000a"), true),
+        (d1("00000000-0000-0000-0000-000000000000"), false),
+        (d1("xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"), false),
+        (
+            block("production", &id("%ID%")) + &block("staging", &id("%ID%")),
+            false,
+        ),
+        (
+            block("production", "SUPABASE_URL = \"https://one.supabase.co\"")
+                + &block(
+                    "staging",
+                    "PICTURES = \"https://one.supabase.co/storage/v1/object/public/a\"",
+                ),
+            false,
+        ),
         (
             block("production", &table("live")) + &block("staging", &table("test")),
             false,
@@ -376,7 +439,13 @@ fn a_test_site_of_a_worker_has_no_database_of_the_live_site() -> Tested {
     }
     let old = Project::new("settings-worker-old", &[(WORKER, &fault)])?;
     let words = ["old findings"];
-    says(&old, WORKER, &fault.replace("red", "blue"), &[], &words)
+    says(&old, WORKER, &fault.replace("red", "blue"), &[], &words)?;
+    let named = fault.replacen(
+        "\"env\": {",
+        "\"env\": { \"production\": { \"vars\": { \"APPWRITE_PROJECT_ID\": \"liveproject\" } },",
+        1,
+    );
+    says(&old, WORKER, &named, &[], &words)
 }
 
 #[test]

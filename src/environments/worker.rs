@@ -10,12 +10,16 @@ use std::collections::{BTreeMap, BTreeSet};
 const FILES: [&str; 3] = ["wrangler.json", "wrangler.jsonc", "wrangler.toml"];
 const LIVE: [&str; 3] = ["live", "prod", "production"];
 /// Words of the name of an environment that is never the live one.
-const TESTS: [&str; 17] = [
+const TESTS: [&str; 23] = [
+    "acceptance",
+    "ci",
     "demo",
     "dev",
     "develop",
     "development",
+    "e2e",
     "integration",
+    "local",
     "non",
     "nonprod",
     "pre",
@@ -25,17 +29,32 @@ const TESTS: [&str; 17] = [
     "sandbox",
     "stage",
     "staging",
+    "stg",
     "test",
     "testing",
+    "tst",
     "uat",
 ];
 const BACKENDS: [&str; 2] = ["appwrite", "supabase"];
+/// How the name of a setting ends that holds the id of a database inside a project.
+const INSIDE: [&str; 7] = [
+    "database",
+    "databaseid",
+    "databasename",
+    "db",
+    "dbid",
+    "dbname",
+    "tablesdbid",
+];
 const IDS: [&str; 3] = ["project", "projectid", "projectref"];
 /// Each binding of a database with the name of its id.
 const BINDINGS: [(&str, &str); 2] = [("d1_databases", "database_id"), ("hyperdrive", "id")];
 
 fn has(name: &str, list: &[&str]) -> bool {
-    words(name).iter().any(|word| list.contains(&word.as_str()))
+    words(name).iter().any(|word| {
+        let plain = word.trim_end_matches(|sign: char| sign.is_ascii_digit());
+        list.contains(&plain) || list.contains(&word.as_str())
+    })
 }
 
 fn is_test(name: &str) -> bool {
@@ -57,17 +76,19 @@ struct Beside {
 impl Beside {
     fn of(vars: &Object, backend: &str) -> Beside {
         let texts = || {
-            vars.iter().filter_map(|(name, value)| {
-                let joined = words(name).concat();
-                Some((joined, value.as_str()?.trim())).filter(|(name, _)| name.contains(backend))
-            })
+            let texts = vars
+                .iter()
+                .filter_map(|(name, value)| Some((words(name).concat(), value.as_str()?.trim())));
+            texts.filter(|(_, text)| is_filled(text))
         };
+        // The address of a sign-in or of a redirect is not the one of the server.
         let host = |end: &str| {
-            let mut named = texts().filter(|(name, _)| name.ends_with(end));
-            let address = url::Url::parse(named.next()?.1).ok()?;
+            let end = format!("{backend}{end}");
+            let (_, text) = texts().find(|(name, _)| name.ends_with(&end))?;
+            let address = url::Url::parse(text).ok()?;
             address.host_str().map(str::to_lowercase)
         };
-        let databases = texts().filter(|(name, _)| name.ends_with("databaseid"));
+        let databases = texts().filter(|(name, _)| INSIDE.iter().any(|end| name.ends_with(end)));
         Beside {
             server: host("endpoint").or_else(|| host("url")),
             databases: databases.map(|(_, text)| text.to_owned()).collect(),
@@ -81,9 +102,21 @@ impl Beside {
     }
 }
 
-/// An id that somebody still fills in, by hand or in the pipeline, names no database.
+/// An id that somebody or the pipeline still fills in names no database.
 fn is_filled(text: &str) -> bool {
-    !text.is_empty() && !is_placeholder(text) && !text.contains("${") && !text.contains("{{")
+    let is_open = |sign: &str| text.contains(sign);
+    !text.is_empty()
+        && !is_placeholder(text)
+        && !["$", "%", "{{", "@@"].into_iter().any(is_open)
+        && !text.starts_with("__")
+}
+
+/// The ids of Cloudflare are 32 hex digits, and one of zeros alone is an example.
+fn is_id(text: &str) -> bool {
+    let digits: Vec<char> = text.chars().filter(|sign| *sign != '-').collect();
+    digits.len() == 32
+        && digits.iter().all(char::is_ascii_hexdigit)
+        && digits.iter().any(|digit| Some(digit) != digits.first())
 }
 
 type Databases = BTreeMap<(&'static str, String), (String, Beside)>;
@@ -102,6 +135,11 @@ fn databases(block: &Object) -> Databases {
         };
         let place = format!("vars.{name}");
         let address = url::Url::parse(text).ok();
+        // A public picture is read by everybody and changes nothing.
+        let is_public = |url: &url::Url| url.path().starts_with("/storage/v1/object/public/");
+        if address.as_ref().is_some_and(is_public) {
+            continue;
+        }
         let host = address
             .as_ref()
             .and_then(url::Url::host_str)
@@ -121,7 +159,7 @@ fn databases(block: &Object) -> Databases {
         let list = block.get(binding).and_then(Value::as_array);
         for held in list.into_iter().flatten() {
             let text = held.get(id).and_then(Value::as_str).map(str::trim);
-            if let Some(text) = text.filter(|text| is_filled(text)) {
+            if let Some(text) = text.filter(|text| is_id(text)) {
                 let name = held.get("binding").and_then(Value::as_str);
                 let place = format!("{binding}.{}", name.unwrap_or(id));
                 all.insert((binding, text.to_owned()), (place, Beside::default()));
@@ -131,16 +169,20 @@ fn databases(block: &Object) -> Databases {
     all
 }
 
-/// If the block answers at an address that is not named after a test.
+/// If the block answers at an address that is not named after a test. The domain itself and the path say nothing.
 fn has_route(block: &Object) -> bool {
     let routes = block.get("routes").and_then(Value::as_array);
     let routes = routes.into_iter().flatten().chain(block.get("route"));
     let mut patterns = routes.filter_map(|route| route.get("pattern").unwrap_or(route).as_str());
-    patterns.any(|pattern| !is_test(pattern))
+    patterns.any(|pattern| {
+        let host = pattern.rsplit("://").next().unwrap_or(pattern);
+        let host = host.split('/').next().unwrap_or(host);
+        !host.rsplit('.').skip(2).any(is_test)
+    })
 }
 
 pub(super) fn judge(path: &str, text: &str, found: &mut Vec<Found>) {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
     if !FILES.contains(&name) {
         return;
     }
@@ -174,7 +216,11 @@ pub(super) fn judge(path: &str, text: &str, found: &mut Vec<Found>) {
                     "gives env.{name} the same database as {place}, which is production, so a test there changes live data. Next step: give env.{name} a project or database of its own"
                 );
                 let key = one_line(&format!("env.{name}.{setting}"));
-                found.push(Found::new(SHARED, path, &one_line(&why), key));
+                found.push(Found {
+                    // Another form of the file or another name of the live block is no new fault.
+                    same: format!("{folder} has a test site on live data"),
+                    ..Found::new(SHARED, path, &one_line(&why), key)
+                });
             }
         }
     }
