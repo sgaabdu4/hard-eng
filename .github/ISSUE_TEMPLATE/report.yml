@@ -1,0 +1,39 @@
+name: Report
+description: A fault, a gap or an idea. RULES.md holds the 15 questions that it is judged by.
+body:
+  - type: dropdown
+    id: quality
+    attributes:
+      label: Which of the 15 questions does it serve?
+      options:
+        - fast
+        - efficient
+        - deterministic
+        - few tokens
+        - strict
+        - relevant
+        - secure
+        - early
+        - no regressions
+        - autonomous
+        - learns
+        - up to date
+        - every client
+        - any repository
+        - best design
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen?
+      description: This repository is public. Leave out names, paths and code of a private project.
+    validations:
+      required: true
+  - type: textarea
+    id: proof
+    attributes:
+      label: What proves it?
+      description: A number, or the steps that show it.
+    validations:
+      required: true

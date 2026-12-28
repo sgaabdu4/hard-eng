@@ -1085,23 +1085,11 @@ fn uncovered(
             )));
         }
     };
-    let mut hits: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
-    for record in records {
-        if let Some(path) = record.project_path {
-            let known = hits.entry(path).or_default();
-            for (line, count) in record.lines {
-                *known.entry(line).or_default() += count;
-            }
-        }
-    }
+    let hits = report::hits(records);
     let mut told = Told::default();
     let mut tell = |file: &String, line: u32, message: &str| {
-        told.findings.push(Location {
-            file: file.clone(),
-            line: Some(line),
-            rule: Some("not-covered".to_owned()),
-            message: Some(message.to_owned()),
-        });
+        told.findings
+            .push(Location::not_covered(file, line, message));
     };
     for file in changed {
         if run.added.unknown.contains(file) {
