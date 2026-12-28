@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "The judgement of a Bun lock names no new install script and no lower version that is not there.",
+  "scope": "The rules for a change of versions alone in a bun.lock.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "script", "text": "A package that the project trusted before has no new install script, and an unknown one is told as unknown.",
+      "proof": { "kind": "test", "file": "tests/version_only/forced.rs", "test": "an_install_script_stays_with_its_package_and_a_new_one_is_a_no" } },
+    { "id": "lower", "text": "A higher version may go when nobody asks for it any more, and an owner that gets a lower one is told.",
+      "proof": { "kind": "test", "file": "tests/version_only/bun.rs", "test": "a_higher_version_that_nobody_asks_for_any_more_may_go" } }
+  ]
+}

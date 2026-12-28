@@ -391,29 +391,33 @@ fn an_optional_peer_of_a_package_file_stands_in_the_lock() {
 
 #[test]
 fn an_install_script_stays_with_its_package_and_a_new_one_is_a_no() {
-    let judged = |was: &str, now: &str| {
-        let script = r#""hasInstallScript": true"#;
-        let with = |version: &str, facts: &str| {
-            let facts = if facts.is_empty() { "" } else { script };
-            catalog_lock(version).replace("{},", &format!("{{ {facts} }},"))
+    const SCRIPT: &str = r#""hasInstallScript": true"#;
+    let judged = |top: &str, was: &str, now: &str| {
+        let lock = |version: &str, facts: &str| {
+            let start = r#"{ "lockfileVersion": 3,"#;
+            catalog_lock(version)
+                .replace("{},", &format!("{{ {facts} }},"))
+                .replace(start, &format!("{start} {top}"))
         };
-        let spaces =
-            |version: &str| format!(r#"{{ "packages": [], "catalog": {{ "a": "{version}" }} }}"#);
-        let (before, after) = (spaces("1.0.0"), spaces("1.1.0"));
+        let file_of = |version: &str| {
+            let spaces = format!(r#"{{ "packages": [], "catalog": {{ "a": "{version}" }} }}"#);
+            with_catalogs(&spaces, top)
+        };
         said(judge(&[
-            file(
-                "package.json",
-                &with_catalogs(&before, ""),
-                &with_catalogs(&after, ""),
-            ),
-            file("bun.lock", &with("1.0.0", was), &with("1.1.0", now)),
+            file("package.json", &file_of("1.0.0"), &file_of("1.1.0")),
+            file("bun.lock", &lock("1.0.0", was), &lock("1.1.0", now)),
         ]))
     };
     let moves = ["package.json", "bun.lock"].map(|file| format!("{file}: a 1.0.0 -> 1.1.0"));
-    assert_eq!(judged("script", "script"), Ok(moves.to_vec()));
-    assert_eq!(judged("script", ""), Ok(moves.to_vec()));
-    let why = "bun.lock brings a@1.1.0 with an install script, and no version of it had one";
-    assert_eq!(judged("", "script"), Err(why.to_owned()));
+    let trusts = |name: &str| format!(r#""trustedDependencies": ["{name}"],"#);
+    assert_eq!(judged("", SCRIPT, SCRIPT), Ok(moves.to_vec()));
+    assert_eq!(judged("", SCRIPT, ""), Ok(moves.to_vec()));
+    // The lock of an older Bun has no sign of a script at all.
+    assert_eq!(judged(&trusts("a"), "", SCRIPT), Ok(moves.to_vec()));
+    let why = "bun.lock brings a@1.1.0 with an install script, and this lock does not say if the version before had one, and trustedDependencies does not name it";
+    for top in [String::new(), trusts("b")] {
+        assert_eq!(judged(&top, "", SCRIPT), Err(why.to_owned()));
+    }
 }
 
 /// Bun writes the override of a range into its lock with a dot, and the package file has the text.
