@@ -1056,6 +1056,94 @@ fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
 }
 
 #[test]
+fn a_round_on_another_base_does_not_say_that_all_was_read() -> Tested {
+    let lab = Lab::new("review-stacked")?;
+    lab.git(&["branch", "low"])?;
+    lab.commit("b.txt", "more\n")?;
+    let file = lab.replies.join("low.json");
+    let first = lab.review_on("low", &[])?;
+    let (_, rest) = first
+        .out
+        .split_once("in this form:\n{\"diff\":\"")
+        .ok_or("no form")?;
+    let key = rest.split('"').next().unwrap_or_default();
+    write(&lab.replies, "low.json", &with_key(key, NONE))?;
+    lab.review_on("low", &["--reply", hard_eng::git::path_text(&file)?])?
+        .is(0, "clean");
+    let second = lab.review(&[])?;
+    second.is_brief(2);
+    assert!(second.out.contains("+first"), "{second:?}");
+    assert!(!second.out.contains("Earlier rounds read"), "{second:?}");
+    Ok(())
+}
+
+#[test]
+fn a_later_round_asks_about_rights_only_for_the_new_lines() -> Tested {
+    let lab = Lab::new("review-rights")?;
+    let asked = "Lines of this change touch sign-in, rights";
+    lab.commit("src/role.ts", "export const role = 1;\n")?;
+    let first = lab.review(&[])?;
+    assert!(first.out.contains(asked), "{first:?}");
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit(
+        "src/role.ts",
+        "export const role = 1;\nexport const size = 2;\n",
+    )?;
+    let second = lab.review(&[])?;
+    second.is_brief(2);
+    assert!(second.out.contains("+export const role = 1;"), "{second:?}");
+    assert!(!second.out.contains(asked), "{second:?}");
+    lab.reply(&must_fix("a.txt"))?.is(1, "change approach");
+    lab.commit(
+        "src/role.ts",
+        "export const role = 1;\nexport const tenant = 2;\n",
+    )?;
+    let third = lab.review(&[])?;
+    third.is_brief(3);
+    assert!(third.out.contains(asked), "{third:?}");
+    Ok(())
+}
+
+#[test]
+fn each_round_knows_the_goal_and_a_later_one_what_was_read() -> Tested {
+    let lab = Lab::new("review-goal")?;
+    let goal = "The goal of the change, from features/b%C3%BCro/criteria.json:\n  outcome: The total has the tax.\n  scope: Old carts stay.\n";
+    let read = "Earlier rounds read the lines that did not change since.";
+    lab.commit(
+        "features/büro/criteria.json",
+        r#"{"outcome":"The total has the tax.","scope":"Old carts stay.","criteria":[]}"#,
+    )?;
+    let first = lab.review(&[])?;
+    assert!(first.out.contains(goal), "{first:?}");
+    assert!(!first.out.contains(read), "{first:?}");
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let second = lab.review(&[])?;
+    second.is_brief(2);
+    assert!(second.out.contains(goal), "{second:?}");
+    assert!(second.out.contains(read), "{second:?}");
+    lab.commit("features/büro/criteria.json", "{")?;
+    let broken = lab.review(&[])?;
+    broken.is_brief(2);
+    assert!(!broken.out.contains("The goal of the change"), "{broken:?}");
+    Ok(())
+}
+
+#[test]
+fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
+    let lab = Lab::new("review-old-goal")?;
+    let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);
+    lab.commit("features/small/criteria.json", &plan(""))?;
+    lab.git(&["branch", "-f", "main"])?;
+    lab.commit("features/small/criteria.json", &plan("1"))?;
+    let brief = lab.review(&[])?;
+    let older = "The change also edits a plan that is older than it, so this is background and not its goal, from features/small/criteria.json:\n  outcome: Small faults are gone.\n";
+    assert!(brief.out.contains(older), "{brief:?}");
+    assert!(!brief.out.contains("The goal of the change"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_decline_after_a_new_commit_is_no_clean_result_for_it() -> Tested {
     let lab = Lab::new("review-late-decline")?;
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
