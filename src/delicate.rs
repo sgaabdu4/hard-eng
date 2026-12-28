@@ -20,7 +20,7 @@ pub fn is_delicate(path: &str) -> bool {
 }
 
 /// The lower-case words of a name, cut at signs, at digits, and where a capital starts a word.
-fn words(name: &str) -> Vec<String> {
+pub(crate) fn words(name: &str) -> Vec<String> {
     let letters: Vec<char> = name.chars().collect();
     let mut words = vec![String::new()];
     for (place, letter) in letters.iter().enumerate() {
