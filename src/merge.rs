@@ -74,7 +74,8 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
 pub(crate) fn stood_in(settled: &Settled) -> String {
     let review = (!settled.is_read).then_some(settled.review.as_str());
     let eval = settled.is_eval_waived.then_some(settled.eval.trim());
-    let said: Vec<&str> = review.into_iter().chain(eval).collect();
+    let declined = Some(settled.declined.trim()).filter(|told| !told.is_empty());
+    let said: Vec<&str> = review.into_iter().chain(eval).chain(declined).collect();
     if said.is_empty() {
         return String::new();
     }
@@ -96,6 +97,12 @@ fn a_yes_that_stood_in_for_a_review_or_an_eval_is_told() {
     assert_eq!(told(false, false), ". Review: none.");
     assert_eq!(told(true, true), ". Eval: stale.");
     assert_eq!(told(false, true), ". Review: none. Eval: stale.");
+    let declined = Settled {
+        is_read: true,
+        declined: " Declined must-fix points: a.".into(),
+        ..Settled::default()
+    };
+    assert_eq!(stood_in(&declined), ". Declined must-fix points: a.");
 }
 
 pub(crate) fn passed(decision: &Decision) -> Result<(), Vec<String>> {

@@ -1671,6 +1671,29 @@ fn a_review_that_is_older_than_the_last_commit_is_refused_with_the_other_reasons
     Ok(())
 }
 
+/// The case after another landing and a rebase onto it.
+fn onto_a_newer_base(mut case: Case, file: &str) -> Result<Case, Box<dyn Error>> {
+    let root = case.repo.root.clone();
+    let from = case.repo.base.clone();
+    git(&root, &["checkout", "-q", "--detach", &from])?;
+    fs::write(root.join(file), "export const other = 1;\n")?;
+    if file.ends_with("more.ts") {
+        planned(&case.repo)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "another landing"])?;
+    case.repo.base = git(&root, &["rev-parse", "HEAD"])?;
+    let onto = case.repo.base.clone();
+    let rebase = [
+        "rebase", "-q", "-X", "theirs", "--onto", &onto, &from, &case.head,
+    ];
+    git(&root, &rebase)?;
+    case.head = git(&root, &["rev-parse", "HEAD"])?;
+    case.tree = git(&root, &["rev-parse", "HEAD^{tree}"])?;
+    git(&root, &["checkout", "-q", "--detach", &onto])?;
+    Ok(case)
+}
+
 #[test]
 fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(), Box<dyn Error>> {
     let case = unread("decide-rebased")?;
@@ -1678,26 +1701,6 @@ fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(
     let root = case.repo.root.clone();
     let read = case.head.clone();
     let root_git = |words: &[&str]| git(&root, words);
-    let onto_a_newer_base = |mut case: Case, file: &str| -> Result<Case, Box<dyn Error>> {
-        let from = case.repo.base.clone();
-        git(&root, &["checkout", "-q", "--detach", &from])?;
-        fs::write(root.join(file), "export const other = 1;\n")?;
-        if file.ends_with("more.ts") {
-            planned(&case.repo)?;
-        }
-        git(&root, &["add", "-A"])?;
-        git(&root, &["commit", "-q", "-m", "another landing"])?;
-        case.repo.base = git(&root, &["rev-parse", "HEAD"])?;
-        let onto = case.repo.base.clone();
-        let rebase = [
-            "rebase", "-q", "-X", "theirs", "--onto", &onto, &from, &case.head,
-        ];
-        git(&root, &rebase)?;
-        case.head = git(&root, &["rev-parse", "HEAD"])?;
-        case.tree = git(&root, &["rev-parse", "HEAD^{tree}"])?;
-        git(&root, &["checkout", "-q", "--detach", &onto])?;
-        Ok(case)
-    };
     let case = onto_a_newer_base(case, "packages/shared/src/other.ts")?;
     judged(&case)?.allows("Review: the stored review");
     // The branch has rounds of its own with an open point, and nothing shows that the point is gone.
@@ -1913,7 +1916,33 @@ fn a_review_with_an_open_must_fix_point_is_refused_until_the_point_is_closed()
         .current_dir(&case.repo.root)
         .output()?;
     assert!(out.status.success(), "{}", text(&out.stderr));
-    judged(&case)?.allows("Review: the stored review");
+    let answer = judged(&case)?;
+    answer.allows("Review: the stored review");
+    answer.allows("Declined must-fix points, for you to judge: packages/shared/src/more.ts");
+    let declined = "declined with \"The number is right.\"";
+    answer.allows(declined);
+    let root = &case.repo.root;
+    git(root, &["checkout", "-q", "--detach", &case.head])?;
+    fs::write(root.join("NOTES.md"), "A note.\n")?;
+    let case = case.with_commit(&["--amend", "-m", "with a note"])?;
+    judged(&case)?.allows(declined);
+    Ok(())
+}
+
+#[test]
+fn a_declined_must_fix_point_is_told_after_a_rebase_too() -> Result<(), Box<dyn Error>> {
+    let case = unread("decide-declined-rebased")?;
+    case.review(MUST_FIX)?;
+    let answer = judged(&case)?;
+    case.follow(answer.line("review-open: ")?)?;
+    let out = program()?
+        .args(["review", "--base", &case.repo.base])
+        .args(["--decline", "1", "--reason", "The number is right."])
+        .current_dir(&case.repo.root)
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let case = onto_a_newer_base(case, "packages/shared/src/other.ts")?;
+    judged(&case)?.allows("declined with \"The number is right.\"");
     Ok(())
 }
 
