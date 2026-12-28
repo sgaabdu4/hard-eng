@@ -101,6 +101,27 @@ impl Set {
         counts
     }
 
+    /// Takes the findings of this job in these files out and tells each.
+    pub(crate) fn leave_out(&mut self, job: &str, files: &BTreeSet<String>) -> Vec<String> {
+        let mut left = Set::default();
+        for (key, held) in &mut self.0 {
+            if key.rule.split(' ').next() != Some(job) {
+                continue;
+            }
+            let places = held
+                .places
+                .extract_if(.., |place, _| files.contains(&place.file));
+            let places: BTreeMap<Place, u64> = places.collect();
+            let count = places.values().sum();
+            if count > 0 {
+                held.count -= count;
+                left.0.insert(key.clone(), Held { count, places });
+            }
+        }
+        self.0.retain(|_, held| held.count > 0);
+        left.told(|_| true)
+    }
+
     pub(crate) fn total(&self) -> u64 {
         self.0.values().map(|held| held.count).sum()
     }

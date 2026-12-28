@@ -10,12 +10,14 @@ use crate::host::is_repo_name;
 use crate::install::{self, pin::LOCK};
 use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
-use crate::plain::one_line;
+use crate::plain::{first_of, one_line};
 use crate::prepared::{Copies, Prepared, lend_python};
 use crate::project::{FILE as SETTINGS, Project};
 use crate::review_run::written_by_install;
+use crate::stack::find::split;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
+use crate::version_only::joined;
 use crate::version_only::number::Version;
 use crate::whole::{self, some};
 use crate::work::{CheckError, io, tool_command};
@@ -591,7 +593,7 @@ pub(crate) fn of_commit(
     if settings_of_now(root, place)? {
         written.insert(SETTINGS.to_owned());
     }
-    let has_generated = lend(root, place, commit)?;
+    let generated = lend(root, place, commit)?;
     println!("hard-eng pin: runs hard-eng whole there. In a large project this takes some minutes");
     let summary = whole::run(&Options {
         root: prepared.root().to_owned(),
@@ -610,7 +612,16 @@ pub(crate) fn of_commit(
             set.save(root, &tree)?;
         }
     }
-    if let Some(set) = old::known(root, &tree)? {
+    if let Some(mut set) = old::known(root, &tree)? {
+        let changed = changed_with(root, commit, &generated)?;
+        let left = set.leave_out(jobs::ANALYZE, &changed);
+        if !left.is_empty() {
+            set.save(root, &tree)?;
+            println!(
+                "hard-eng pin: this request changes what generated files are made from, and that commit was judged with those of now. So these are not counted as old: {}. When one of them is old, repair it here, or change that file in a request of its own",
+                first_of(&left, PLACES)
+            );
+        }
         return Ok(Ok(set));
     }
     let is_why =
@@ -618,19 +629,19 @@ pub(crate) fn of_commit(
     let mut lines: Vec<String> = summary.lines.into_iter().filter(is_why).collect();
     if has_changed {
         lines.insert(0, "the files of the commit changed during the install or the run, so its findings are not stored. Next step: let Git ignore what an install writes, or commit it, in a request that lands before this one".into());
-    } else if has_generated {
+    } else if !generated.is_empty() {
         lines.push("the generated files there are those of now. When this request also changes what they are made from, bring that change in a request of its own".into());
     }
     Ok(Err(lines))
 }
 
 /// A checkout has no file that a code generator wrote and no Python package, and without them a job stops.
-fn lend(root: &Path, place: &Path, commit: &str) -> Result<bool, CheckError> {
+fn lend(root: &Path, place: &Path, commit: &str) -> Result<BTreeSet<String>, CheckError> {
     let copies = Copies::read(root, &BTreeSet::from([commit]))?;
     let files = copies.lend(place)?;
     let mut lent = Vec::new();
-    if files > 0 {
-        lent.push(some(files, "generated file"));
+    if !files.is_empty() {
+        lent.push(some(files.len(), "generated file"));
     }
     if lend_python(root, place)? {
         lent.push("the Python packages".to_owned());
@@ -646,7 +657,33 @@ fn lend(root: &Path, place: &Path, commit: &str) -> Result<bool, CheckError> {
             "hard-eng pin: the project has too many files that Git ignores, so that commit gets none of them"
         );
     }
-    Ok(files > 0)
+    Ok(files)
+}
+
+/// The files that changed since the commit, when one of them is the source of a Dart file that a generator made, as
+/// `lib/a.dart` is for `lib/a.g.dart`.
+fn changed_with(
+    root: &Path,
+    commit: &str,
+    generated: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, CheckError> {
+    let place = git::prefix(root)?;
+    let now = TreeHasher::new(root).hash()?;
+    let changed = git::changed_between(root, commit, &now, &place)?;
+    let changed: BTreeSet<String> = changed
+        .iter()
+        .filter_map(|file| Some(file.strip_prefix(&place)?.to_owned()))
+        .collect();
+    let source = |file: &String| {
+        let (folder, name) = split(file);
+        let (stem, _) = name.strip_suffix(".dart")?.split_once('.')?;
+        Some(joined(folder, &format!("{stem}.dart")))
+    };
+    let is_stale = generated
+        .iter()
+        .filter_map(source)
+        .any(|source| changed.contains(&source));
+    Ok(if is_stale { changed } else { BTreeSet::new() })
 }
 
 /// The jobs of Dart read the packages that `pub get` names, each package its own list. It starts no
