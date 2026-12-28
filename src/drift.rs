@@ -160,6 +160,7 @@ fn run(asked: &Asked<'_>) -> Result<(String, bool), String> {
     }
     let (more, wrong): (Vec<&Difference>, Vec<&Difference>) =
         all.iter().partition(|one| one.kind == Kind::More);
+    let config = one_line(&config);
     let place = format!("the project {project} at {}", one_line(&address));
     let is_same = wrong.is_empty() && (more.is_empty() || !asked.is_strict);
     let mut said = if wrong.is_empty() {
