@@ -33,6 +33,7 @@ echo "${TOGETHER:+together }${LCOV:+measured }${FILES:- all}" >> "$HOME/starts"
 [ -z "$TOGETHER" ] || [ -d build ] || exit 9
 [ -z "$TOGETHER" ] || mkdir -p build/isolate_spawning_tester
 [ -z "$TOGETHER" ] || date +%N > build/isolate_spawning_tester/root.dill
+if [ -n "$LCOV" ] && grep -q '// has no report' $FILES; then exit 1; fi
 echo '{"protocolVersion":"0.1.1","runnerVersion":null,"pid":1,"type":"start","time":0}'
 set -- $FILES
 echo "{\"count\":$#,\"time\":1,\"type\":\"allSuites\"}"
@@ -395,6 +396,16 @@ fn a_stop_during_the_first_start_begins_no_second_one() -> Fine {
     let project = Project::new("together-stopped", &[("a", near)])?.edited()?;
     let said = project.verify(1)?;
     assert_eq!(project.starts()?, ["measured  a"], "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_first_start_without_a_report_begins_no_second_one_and_is_told() -> Fine {
+    let near = "import 'package:own/a.dart';; // has no report; // hits lib/a.dart:2";
+    let project = Project::new("together-no-report", &[("a", near)])?.edited()?;
+    let said = project.verify(1)?;
+    assert_eq!(project.starts()?, ["measured  a"], "{said}");
+    assert!(said.contains("the report holds no start event"), "{said}");
     Ok(())
 }
 
