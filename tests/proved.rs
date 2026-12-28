@@ -1,6 +1,7 @@
 mod scratch;
 
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -506,5 +507,62 @@ fn a_job_behind_the_question_starts_also_when_nobody_asked_it() -> Tested {
     }
     let reference = jobs["reference"]["if"].as_str().unwrap_or_default();
     assert!(reference.contains("needs.gate.result == 'success'"));
+    Ok(())
+}
+
+#[test]
+fn every_file_that_the_program_holds_starts_the_comparison() -> Tested {
+    let file: Value = yaml_serde::from_str(include_str!("../.github/workflows/ci.yml"))?;
+    let steps = file["jobs"]["build"]["steps"]
+        .as_array()
+        .ok_or("no steps")?;
+    let asks = steps.iter().filter_map(|step| step["run"].as_str());
+    let asks: Vec<&str> = asks.filter(|run| run.contains("version=same")).collect();
+    let [ask] = asks[..] else {
+        return Err(format!("{asks:?}").into());
+    };
+    let listed = ask.split(" -- ").nth(1).ok_or("no list")?;
+    let listed = listed.split(';').next().ok_or("no end")?;
+    let listed: BTreeSet<&str> = listed.split_whitespace().collect();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let held = Command::new("git")
+        .args([
+            "grep",
+            "-hoE",
+            "include_(str|bytes|dir)!\\([^)]*",
+            "--",
+            "src",
+            "build.rs",
+        ])
+        .current_dir(root)
+        .output()?;
+    let mut held: BTreeSet<String> = String::from_utf8(held.stdout)?
+        .lines()
+        .filter_map(|line| line.split('"').nth(1))
+        .filter_map(|path| path.strip_prefix("../"))
+        .map(|path| path.trim_start_matches("../"))
+        .filter_map(|path| path.split('/').next())
+        .filter(|top| root.join(top).exists() && *top != "tests")
+        .map(str::to_owned)
+        .collect();
+    assert!(
+        held.contains("release") && held.contains("text"),
+        "{held:?}"
+    );
+    held.extend(
+        [
+            "src",
+            "build.rs",
+            "Cargo.toml",
+            "Cargo.lock",
+            "rust-toolchain.toml",
+        ]
+        .map(str::to_owned),
+    );
+    let missing: Vec<&String> = held
+        .iter()
+        .filter(|top| !listed.contains(top.as_str()))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
     Ok(())
 }

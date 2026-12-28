@@ -108,13 +108,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Ask if this is a new version
+      - name: Ask if this changes the program
         id: version
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
         run: |
           git fetch --quiet --depth=1 origin "$BASE_SHA"
-          evals/versions/run.sh changed "$BASE_SHA" >> "$GITHUB_OUTPUT"
+          version=new
+          if git diff --quiet "$BASE_SHA" HEAD -- src text rules release evals/versions build.rs Cargo.toml Cargo.lock rust-toolchain.toml tools.lock.json; then version=same; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -322,7 +324,7 @@ jobs:
           overwrite: true
           retention-days: 1
 
-  # A new version is compared with the public one before it, on projects of others.
+  # A changed program is compared with the last public one, on projects of others. The judge comes from there too, so a change cannot alter it.
   versions:
     needs: [proved, build, packed]
     if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.outputs.version == 'new' && needs.packed.result == 'success' }}
@@ -331,7 +333,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        repository: [ky, zustand, itsdangerous, equatable, nvm, xsv]
+        repository: [ky, zustand, itsdangerous, equatable, bats, xsv]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -341,11 +343,35 @@ jobs:
         with:
           name: packed
           path: ${{ runner.temp }}/packed
+      - name: Install Dart, which Hard Eng takes from the machine
+        if: matrix.repository == 'equatable'
+        env:
+          ARCHIVE: https://storage.googleapis.com/dart-archive/channels/stable/release/3.10.0/sdk/dartsdk-linux-x64-release.zip
+          ARCHIVE_SHA256: a27681be873c3891692285db8d656e7494ca80c74e86613b8085fc6cffa3e31d
+        run: |
+          curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/dart.zip" "$ARCHIVE"
+          echo "$ARCHIVE_SHA256  $RUNNER_TEMP/dart.zip" | sha256sum -c
+          unzip -q "$RUNNER_TEMP/dart.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dart-sdk/bin" >> "$GITHUB_PATH"
+      - name: Take the judge and its cases from the last public version
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
+        run: |
+          lock=https://github.com/sgaabdu4/hard-eng/releases/latest/download/hard-eng.lock
+          old=$(curl --fail --silent --show-error --location --retry 3 "$lock" | sed -n 's|^linux-x64 .*/hard-eng-\([0-9.]*\)-linux-x64\.gz$|\1|p')
+          # The public versions before the first judge have none.
+          for from in "hard-eng-$old" "$BASE_SHA" HEAD; do
+            if git cat-file -e "$from:.github/actions/versions"; then break; fi
+          done
+          echo "The judge comes from $from"
+          mkdir "$RUNNER_TEMP/judge"
+          git archive "$from" .github/actions/versions evals/versions > "$RUNNER_TEMP/judge.tar"
+          tar -x -C "$RUNNER_TEMP/judge" -f "$RUNNER_TEMP/judge.tar"
       - name: Compare the two versions
         env:
           REPOSITORY: ${{ matrix.repository }}
           TRIAL_TOKEN: ${{ github.token }}
-        run: evals/versions/run.sh compare "$RUNNER_TEMP/packed/hard-eng" "$REPOSITORY" "$RUNNER_TEMP/versions"
+        run: '"$RUNNER_TEMP/judge/.github/actions/versions/run.sh" compare "$RUNNER_TEMP/packed/hard-eng" "$REPOSITORY" "$RUNNER_TEMP/versions"'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
