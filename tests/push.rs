@@ -2696,6 +2696,65 @@ fn the_base_branch_is_judged_by_its_own_tip_and_the_default_branch_as_before() -
     Ok(())
 }
 
+/// A release goes into the default branch, and there it owes another answer than in the branch for requests.
+#[test]
+fn a_release_is_pushed_with_its_passes_against_the_default_branch() -> Fine {
+    let (mut project, _) = workspace("push-release")?;
+    project.compiled_rules()?;
+    let settings = "{\"schema_version\": 1, \"base_branch\": \"develop\"}\n";
+    project.commit("hard-eng.json", settings)?;
+    git(&project.root, &["checkout", "-q", "--detach"])?;
+    git(&project.root, &["branch", "-q", "-D", "feature"])?;
+    let main = project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "develop"])?;
+    change_with_a_marking_test(&project)?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    let develop = project.head()?;
+    git(&project.root, &["switch", "-q", "-c", "release"])?;
+    project.edit(BODY, |money| {
+        money.replace("return -value;", "return 0 - value;")
+    })?;
+    project.commit_all("of the release")?;
+
+    let into_main = "For a request into main: run ";
+    let none = project.push("release")?;
+    has(&none, false, &[&format!("check --base {develop}")]);
+    assert!(!said(&none).contains(into_main), "{}", said(&none));
+    project.passed("check")?;
+    let half = project.push("release")?;
+    has(&half, false, &["(other-base)", into_main]);
+    has(&half, false, &[&format!("verify --base {main}")]);
+    project.passed("verify")?;
+    let words = "have a stored pass against main, for a request into it";
+    has(&project.push("release")?, true, &["release: pass, ", words]);
+
+    // A branch that lacks a commit of main is no release of it.
+    let ahead = git(
+        &project.root,
+        &[
+            "commit-tree",
+            &format!("{main}^{{tree}}"),
+            "-p",
+            &main,
+            "-m",
+            "ahead",
+        ],
+    )?;
+    let remote = "refs/remotes/origin/main";
+    git(&project.root, &["update-ref", remote, &ahead])?;
+    let lacking = project.push("release")?;
+    has(&lacking, false, &["(other-base)"]);
+    assert!(!said(&lacking).contains(into_main), "{}", said(&lacking));
+    git(&project.root, &["update-ref", remote, &main])?;
+
+    // A fault in the release has no pass against either branch.
+    project.append(BODY, "\nexport const   dirty = 1;\n")?;
+    project.commit_all("a fault")?;
+    has(&project.run("check")?, false, &["money.ts format"]);
+    has(&project.push("release")?, false, &["release: refused"]);
+    Ok(())
+}
+
 /// Compared with a default branch from before the move, each change is a part of the first version.
 #[test]
 fn a_missing_plan_is_told_although_the_default_branch_has_no_pin_yet() -> Fine {
