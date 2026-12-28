@@ -1,11 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.24
+## New in 0.1.25
 
-- **No slow way to live:** `check` adds up how long a change can wait before it is live. A change that takes this over 30 minutes is refused, with the slowest steps. `way_minutes` in the settings gives a project more time.
-- **No slow checks:** a request whose checks really ran over 20 minutes, and far longer than usual, is not merged.
+- **Your own questions in each review:** `.agents/review.md` can hold questions for the reviewer. The brief shows them as the base branch words them.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.24/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.25/text/pages/update.md).
 
 ## What it does
 
@@ -44,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.24-linux-x64.gz` and `hard-eng-0.1.24-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.25-linux-x64.gz` and `hard-eng-0.1.25-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
