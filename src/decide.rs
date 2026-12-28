@@ -31,26 +31,30 @@ pub(crate) fn changed_by_request(
     git::changed_between(&config.root, &from, head, "")
 }
 
-/// The settings files that let reports go out to the public where the base does not. A person says yes to that.
-pub(crate) fn opens_reports(
+/// The settings files with a part that only a person changes: reports that go public, and the project's own checks.
+pub(crate) fn settings_of_a_person(
     config: &Config,
     base: &str,
     head: &str,
     changed: &[String],
-) -> Vec<String> {
-    let is_on = |commit: &str, path: &str| {
-        let text = git::file_at(&config.root, commit, path).ok()??;
-        let project = Project::partial(&String::from_utf8(text).ok()?).ok()?;
-        Some(project.report_to_hard_eng)
+) -> Result<Vec<String>, git::GitError> {
+    let at = |commit: &str, path: &str| -> Result<_, git::GitError> {
+        let text = git::file_at(&config.root, commit, path)?;
+        let text = text.and_then(|text| String::from_utf8(text).ok());
+        let text = text.unwrap_or_default();
+        let is_on = Project::partial(&text).is_ok_and(|project| project.report_to_hard_eng);
+        Ok((is_on, project::own_checks(&text)))
     };
-    let is_settings = |path: &&String| path.rsplit('/').next() == Some(project::FILE);
-    let opens = |path: &&String| is_on(head, path) == Some(true) && is_on(base, path) != Some(true);
-    changed
-        .iter()
-        .filter(is_settings)
-        .filter(opens)
-        .cloned()
-        .collect()
+    let mut found = Vec::new();
+    for path in changed {
+        if path.rsplit('/').next() == Some(project::FILE) {
+            let ((was_on, before), (is_on, after)) = (at(base, path)?, at(head, path)?);
+            if is_on && !was_on || before != after {
+                found.push(path.clone());
+            }
+        }
+    }
+    Ok(found)
 }
 
 pub struct Config {
@@ -131,9 +135,9 @@ impl Witness for Host {
 
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let mut changed = changed_by_request(config, base, head)?;
-        let opens = opens_reports(config, base, head, &changed);
+        let settings = settings_of_a_person(config, base, head, &changed)?;
         changed.retain(|path| {
-            JUDGES.iter().any(|judge| path.starts_with(judge)) || opens.contains(path)
+            JUDGES.iter().any(|judge| path.starts_with(judge)) || settings.contains(path)
         });
         if changed.is_empty() {
             Ok(Ok(()))
