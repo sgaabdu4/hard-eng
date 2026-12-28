@@ -361,6 +361,31 @@ pub(super) fn same_range(one: &str, other: &str) -> bool {
     one_range(one).is_some_and(|one| one_range(other) == Some(one))
 }
 
+/// Whether it is sure that no version is in both ranges.
+pub(super) fn are_apart(one: &str, other: &str) -> bool {
+    let sets = |range: &str| -> Option<Vec<Vec<Bound>>> {
+        let sets = range.split("||").map(one_range);
+        sets.collect()
+    };
+    let (Some(one), Some(other)) = (sets(one), sets(other)) else {
+        return false;
+    };
+    let ends_before = |high: &Bound, low: &Bound| match (high, low) {
+        (Bound::UpTo(high), Bound::From(low)) => high < low,
+        (Bound::UpTo(high) | Bound::Below(high), Bound::After(low))
+        | (Bound::Below(high), Bound::From(low)) => high <= low,
+        _ => false,
+    };
+    let is_below = |one: &[Bound], other: &[Bound]| {
+        let ends = |high| other.iter().any(|low| ends_before(high, low));
+        one.iter().any(ends)
+    };
+    one.iter().all(|one| {
+        let is_apart = |other: &Vec<Bound>| is_below(one, other) || is_below(other, one);
+        other.iter().all(is_apart)
+    })
+}
+
 /// If the version is in the range of npm, or none for a range that is not understood. A
 /// pre-release is inside only when the range names one of the same three numbers.
 pub fn fits(range: &str, version: &Version) -> Option<bool> {

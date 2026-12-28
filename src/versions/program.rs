@@ -3,7 +3,7 @@ use super::rule::{DAY, Known, LATE, order};
 use super::store::{self, Copy, Stored};
 use super::tell::date;
 use super::tools::Source;
-use super::tree::{Found, From, Held, Kind, Tree};
+use super::tree::{Forced, Found, From, Held, Kind, Tree};
 use crate::git;
 use crate::install::pin::LOCK;
 use crate::pin;
@@ -48,6 +48,7 @@ fn held(tree: &Tree<'_>, file: &str) -> Result<Held, String> {
             repo,
             prefix: pin::TAG.to_owned(),
         }]),
+        forced: Forced::default(),
     })
 }
 
