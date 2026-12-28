@@ -418,6 +418,29 @@ fn a_release_with_a_moved_version_and_several_counted_requests_owes_what_they_ow
     Ok(())
 }
 
+/// Requests on the released branch brought first counts down, and another one moved the version.
+#[test]
+fn a_release_with_a_moved_version_takes_first_counts_that_were_lowered() -> Fine {
+    let base = entries(&[(README, 9, 0), (WAITS, 20, 0)]);
+    let world = World::new("pin-lowered", &[(PAGES, &waits(20)), (FILE, &base)])?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    for (rows, left, code) in [
+        (vec![(README, 0, 2), (WAITS, 20, 2)], 16, 0),
+        (vec![(README, 0, 2), (WAITS, 18, 2)], 15, 0),
+        (vec![(README, 0, 2), (WAITS, 18, 2)], 16, 1),
+        (vec![(README, 10, 2), (WAITS, 18, 2)], 15, 1),
+        (vec![(WAITS, 18, 2)], 15, 1),
+    ] {
+        world.put(PAGES, &waits(left))?;
+        world.put(FILE, &entries(&rows))?;
+        world.whole()?;
+        let said = world.old()?;
+        assert_eq!(said.code, Some(code), "{rows:?} {left}: {}", said.text);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_release_with_a_request_counted_before_the_moved_version_asks_each_rule_for_its_own() -> Fine {
     let vars = |count: usize| -> String {

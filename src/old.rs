@@ -442,6 +442,21 @@ fn before_last(cohorts: &[Cohort], present: &[Cohort], is_renewed: bool) -> Opti
     (is_same && is_raised).then(|| before.collect())
 }
 
+/// The first counts of the base commit, or the lower ones of the present files. A lower one allows less at each later
+/// request, and 0 allows nothing. So a branch can bring its file down to what the branch that it is released into held.
+/// An entry stays, because without one nobody asks for a finding that comes back.
+fn lowered(cohorts: Vec<Cohort>, present: Option<&[Cohort]>) -> Vec<Cohort> {
+    let first = |one: &Cohort| {
+        let now = present?.iter().find(|now| now.rule == one.rule)?;
+        Some(one.first.min(now.first))
+    };
+    let lower = |one: Cohort| Cohort {
+        first: first(&one).unwrap_or(one.first),
+        ..one
+    };
+    cohorts.into_iter().map(lower).collect()
+}
+
 fn before_last_of(one: &Cohort) -> Cohort {
     Cohort {
         counted: one.counted.saturating_sub(1),
@@ -625,6 +640,7 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         (Renewal::Known(judged, _), Ok(present)) => {
             fitting(&judged, present.as_deref().unwrap_or_default()).unwrap_or(cohorts)
         }
+        (Renewal::None, Ok(present)) => lowered(cohorts, present.as_deref()),
         _ => cohorts,
     };
     let mut lines = Vec::new();
@@ -809,7 +825,7 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked
         }
         if !lines.is_empty() {
             next = Some(format!(
-                "Next step: write into {FILE} at most the counts of the base commit and no entry for a rule with 0 findings there"
+                "Next step: write into {FILE} at most the counts of the base commit, and 0 for a rule with no finding there. A branch that is released can lower its file so in a request of its own first"
             ));
         }
     } else {
@@ -997,7 +1013,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         asked.kind(root, &base, &tree, &mut lines)?
     };
     let cohorts = match renewal {
-        Renewal::None => cohorts,
+        Renewal::None => lowered(cohorts, present.as_deref()),
         Renewal::NotKnown(why) => {
             lines.extend(why);
             return Ok(Said {
