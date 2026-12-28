@@ -28,6 +28,10 @@ const BUN: &str = "REMOVED_TESTS_BUN";
 
 /// Booking refuses the shared data folder, so the test runs again with its own. `true`: done there.
 fn ran_apart() -> Result<bool, Box<dyn Error>> {
+    ran_apart_with(&[])
+}
+
+fn ran_apart_with(more: &[(&str, &std::ffi::OsStr)]) -> Result<bool, Box<dyn Error>> {
     if std::env::var_os(BUN).is_some() {
         return Ok(false);
     }
@@ -39,6 +43,7 @@ fn ran_apart() -> Result<bool, Box<dyn Error>> {
         .args(["--exact", name])
         .env("XDG_DATA_HOME", data)
         .env(BUN, tool("bun")?)
+        .envs(more.iter().copied())
         .output()?;
     let said = format!(
         "{}{}",
@@ -154,6 +159,73 @@ fn a_removed_test_that_runs_much_code_is_judged_in_bounded_time() -> Fine {
     assert_eq!(judged(&project)?, []);
     let seconds = started.elapsed().as_secs();
     assert!(seconds < 90, "{seconds} s");
+    Ok(())
+}
+
+/// A `git` that writes one line for each start, first on the PATH.
+#[cfg(unix)]
+fn counted_git() -> Result<(std::ffi::OsString, std::path::PathBuf), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("removed-git-starts");
+    std::fs::create_dir_all(&folder)?;
+    let (git, log) = (folder.join("git"), folder.join("log"));
+    let path = std::env::var_os("PATH").ok_or("PATH")?;
+    let real = std::env::split_paths(&path)
+        .map(|one| one.join("git"))
+        .find(|one| one.is_file())
+        .ok_or("no git on PATH")?;
+    let shown = |path: &Path| hard_eng::git::shown(path);
+    let (log_name, real) = (shown(&log), shown(&real));
+    let script = format!("#!/bin/sh\necho \"$*\" >> '{log_name}'\nexec '{real}' \"$@\"\n");
+    std::fs::write(&git, script)?;
+    std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755))?;
+    let folders = std::iter::once(folder).chain(std::env::split_paths(&path));
+    Ok((std::env::join_paths(folders)?, log))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_release_with_many_changed_files_starts_git_as_often_as_a_small_change() -> Fine {
+    const LOG: &str = "REMOVED_TESTS_GIT_LOG";
+    if std::env::var_os(LOG).is_none() {
+        let (path, log) = counted_git()?;
+        assert!(ran_apart_with(&[
+            ("PATH", path.as_os_str()),
+            (LOG, log.as_os_str())
+        ])?);
+        return Ok(());
+    }
+    let log = std::env::var_os(LOG).ok_or("the log")?;
+    let starts = |many: usize| -> Result<Vec<String>, Box<dyn Error>> {
+        let manifest =
+            r#"{"name":"one","private":true,"devDependencies":{"@playwright/test":"1"}}"#;
+        let names: Vec<[String; 2]> = (0..many)
+            .map(|n| [format!("src/more{n}.ts"), format!("data/row{n}.txt")])
+            .collect();
+        let all = file(&[BULK, EDGE]);
+        let mut files = vec![
+            ("package.json", manifest),
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", all.as_str()),
+        ];
+        for [code, data] in &names {
+            files.extend([(code.as_str(), TAX), (data.as_str(), "old\n")]);
+        }
+        let project = Project::new(&format!("removed-many-{many}"), &files)?;
+        project.write("src/price.test.ts", &file(&[BULK]))?;
+        for [code, data] in &names {
+            project.write(code, &TAX.replace("> 0", "> 1"))?;
+            std::fs::remove_file(project.root.join(data))?;
+        }
+        std::fs::write(&log, "")?;
+        let found = judge(&project.root, &project.base, &bun()?)?;
+        assert!(matches!(found, Outcome::Findings { .. }), "{found:?}");
+        let told = std::fs::read_to_string(&log)?;
+        Ok(told.lines().map(str::to_owned).collect())
+    };
+    let (few, many) = (starts(2)?, starts(30)?);
+    assert!(!few.is_empty());
+    assert_eq!(few.len(), many.len(), "{few:#?}\n{many:#?}");
     Ok(())
 }
 
@@ -865,6 +937,34 @@ fn a_removed_case_runs_with_its_data_file_of_the_base_but_not_with_old_settings(
     for file in ["src/ten.txt", "bunfig.toml", "set.ts"] {
         project.remove(file)?;
     }
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 5, message)]
+    );
+    Ok(())
+}
+
+/// Git drops a carriage return at the end of a name that it reads from its input.
+#[test]
+fn a_data_file_whose_name_ends_in_a_carriage_return_is_not_taken_for_another() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let read = "import { readFileSync } from \"node:fs\";\n";
+    let edge = "test(\"edge price\", () => expect(price(Number(readFileSync(`${import.meta.dir}/ten\\r`, \"utf8\")))).toBe(2));\n";
+    let project = Project::new(
+        "removed-data-return",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/ten", "99"),
+            ("src/ten\r", "10"),
+            ("src/price.test.ts", &[HEAD, read, USE, BULK, edge].concat()),
+        ],
+    )?;
+    project.remove("src/ten")?;
+    project.remove("src/ten\r")?;
     project.write("src/price.test.ts", &file(&[BULK]))?;
     let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
     assert_eq!(

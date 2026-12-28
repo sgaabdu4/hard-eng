@@ -214,6 +214,8 @@ pub struct Loaded {
     /// The changed tool settings that owe no test.
     pub tool_configs: BTreeSet<String>,
     names_playwright: OnceLock<bool>,
+    /// The text at the base commit of each changed source and `.json` file.
+    base_texts: OnceLock<BTreeMap<String, String>>,
     untested: OnceLock<crate::covered::Untested>,
     /// What the change asks of the Swift code, worked out once.
     pub(crate) apple: OnceLock<Option<crate::apple::Asked>>,
@@ -302,6 +304,35 @@ impl Loaded {
 
     pub(crate) fn text(&self, file: &str) -> Option<String> {
         git::project_text(&self.root, file)
+    }
+
+    /// The text of a changed file at the base commit. One start of Git reads the sources of all changed files, because a release changes thousands.
+    pub(crate) fn base_text(&self, file: &str) -> Option<String> {
+        let is_kept = |file: &str| crate::tsc::is_source(file) || file.ends_with(".json");
+        let texts = self.base_texts.get_or_init(|| {
+            let there: BTreeSet<&str> = self.base_files.iter().map(String::as_str).collect();
+            let changed: BTreeSet<&str> = self
+                .changes
+                .iter()
+                .map(|change| change.path.as_str())
+                .filter(|path| is_kept(path) && there.contains(path))
+                .collect();
+            let names: Vec<&str> = changed.into_iter().collect();
+            // Without the texts each file is read by itself, so one that cannot be read hides no other.
+            let all = git::bytes_at(&self.root, &self.base, &names).unwrap_or_default();
+            let texts = names.into_iter().zip(all);
+            texts
+                .filter_map(|(name, bytes)| Some((name.to_owned(), String::from_utf8(bytes).ok()?)))
+                .collect()
+        });
+        if let Some(text) = texts.get(file) {
+            return Some(text.clone());
+        }
+        if is_kept(file) && !self.base_files.iter().any(|path| path == file) {
+            return None;
+        }
+        let bytes = git::file_at(&self.root, &self.base, file).ok()??;
+        String::from_utf8(bytes).ok()
     }
 
     /// The files of `tests` that Playwright runs. A project whose manifests do not name it has none.
@@ -500,6 +531,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         has_package,
         untyped,
         names_playwright: OnceLock::new(),
+        base_texts: OnceLock::new(),
         untested: OnceLock::new(),
         apple: OnceLock::new(),
         counting: OnceLock::new(),

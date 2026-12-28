@@ -413,13 +413,11 @@ pub(crate) fn tells(text: &str, file: &str) -> bool {
 pub(crate) fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
     let changed: BTreeSet<&str> = loaded.changes.iter().map(|one| one.path.as_str()).collect();
     let read = |file: &str| {
-        if !changed.contains(file) {
-            return loaded.text(file);
+        if changed.contains(file) {
+            loaded.base_text(file)
+        } else {
+            loaded.text(file)
         }
-        let bytes = git::file_at(&loaded.root, &loaded.base, file)
-            .ok()
-            .flatten();
-        bytes.and_then(|bytes| String::from_utf8(bytes).ok())
     };
     if !loaded.names_playwright() && !graph::names_playwright(&loaded.base_files, read) {
         return BTreeSet::new();

@@ -238,29 +238,25 @@ impl<'a> Judge<'a> {
             .filter(|(old, _)| !bench.files().contains(old) && is_code(old))
             .collect();
         let support = support(loaded, bench.files(), &base);
-        let mut beside = Over::new();
-        for file in &loaded.base_files {
+        let is_beside = |file: &&str| {
             let name = file.rsplit('/').next().unwrap_or(file);
             let is_data = !crate::tsc::is_source(file)
                 && !SETTINGS.contains(&name)
-                && !bench.files().contains(file);
-            if is_data || support.contains(file) {
-                beside.insert(
-                    file.clone(),
-                    git::blob_at(&loaded.root, &loaded.base, file)?,
-                );
-            }
-        }
+                && !bench.files().contains(*file);
+            is_data || support.contains(*file)
+        };
+        let old: Vec<&str> = loaded.base_files.iter().map(String::as_str).collect();
+        let old: Vec<&str> = old.into_iter().filter(is_beside).collect();
+        let texts = git::bytes_at(&loaded.root, &loaded.base, &old)?;
+        let names = old.into_iter().map(str::to_owned);
+        let mut beside: Over = names.zip(texts).collect();
         for (old, new) in &moved {
             if let Some(shim) = shim(old, new, bench.text(new).as_deref()) {
                 beside.insert(old.clone(), shim.into_bytes());
             }
         }
         let changed = loaded.changes.iter().map(|change| change.path.as_str());
-        let before = |file: &str| {
-            let bytes = git::file_at(&loaded.root, &loaded.base, file).ok()??;
-            String::from_utf8(bytes).ok()
-        };
+        let before = |file: &str| loaded.base_text(file);
         let code = changed.filter(|file| !support.contains(*file));
         let arrived = gone::arrived(bench.files(), code, &before, &|file| bench.text(file));
         let head = bench.edges();
