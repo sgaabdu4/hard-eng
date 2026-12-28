@@ -291,12 +291,13 @@ fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
     let repo = project("faults-workflow", &[(".github/workflows/old.yml", old)])?;
     let file = ".github/workflows/new.yml";
     let head = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-latest\n";
+    let limit = "    timeout-minutes: 10\n";
     for rest in [
         "    strategy:\n      matrix:\n        python: [\"3.12\", \"3.13\"]\n    steps:\n      - run: echo \"Python ${{ matrix.python }}\"\n",
         "    permissions:\n      contents: write\n    steps:\n      - run: echo hi\n",
         "    steps:\n      - run: ./upload.sh\n        env:\n          TOKEN: ${{ secrets.TOKEN }}\n",
     ] {
-        passes(&repo, file, &format!("{head}{rest}"))?;
+        passes(&repo, file, &format!("{head}{rest}{limit}"))?;
     }
     let run = "    steps:\n      - run: echo hi\n";
     for wide in ["permissions: write-all", "permissions:\n  contents: write"] {

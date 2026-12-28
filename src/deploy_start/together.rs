@@ -46,7 +46,7 @@ pub(super) fn is_shared(place: &str) -> bool {
 }
 
 /// If a job of a run brings something to its environment, which can also only hold the secrets of a test.
-fn brings(name: &str, job: &Yaml, scene: &Scene<'_>) -> Can {
+pub(super) fn brings(name: &str, job: &Yaml, scene: &Scene<'_>) -> Can {
     let has = |holder: &Yaml, key: &str, is_sign: fn(&str) -> bool| {
         let text = holder.get(key).and_then(Yaml::as_str);
         text.is_some_and(is_sign)

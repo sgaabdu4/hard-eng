@@ -81,7 +81,7 @@ pub fn workflow(jobs: &str) -> String {
 /// A job with the steps before and after the step that runs the suite.
 pub fn job(name: &str, run: &str, after: &str) -> String {
     format!(
-        "  {name}:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: {run}\n{after}"
+        "  {name}:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: {run}\n{after}    timeout-minutes: 10\n"
     )
 }
 
