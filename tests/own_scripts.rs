@@ -249,6 +249,194 @@ fn every_change_reaches_the_top_folder_and_the_journeys() -> Tested {
     Ok(())
 }
 
+type Files<'a> = &'a [(&'a str, &'a str)];
+
+#[test]
+fn a_change_that_nothing_built_reads_starts_no_build_and_no_journey() -> Tested {
+    const PLAYS: &str = "0 && playwright test";
+    const ALL: &str = "app-one build\n. build\njourneys test:ui\n";
+    let start = |ends: &str, name: &str, held: Files, edits: Files| {
+        let scripts_of = [
+            (".", "build", "0"),
+            ("app-one", "build", "0"),
+            ("journeys", "test:ui", ends),
+        ];
+        let mut repo = project(&format!("own-scripts-reach-{name}"), &scripts_of)?;
+        git(&repo.root, &["checkout", "-q", "--", "."])?;
+        for (files, is_held) in [(held, true), (edits, false)] {
+            for (path, text) in files {
+                let file = repo.root.join(path);
+                fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+                fs::write(file, text)?;
+            }
+            if is_held && !held.is_empty() {
+                git(&repo.root, &["add", "-A"])?;
+                git(&repo.root, &["commit", "-qm", "held"])?;
+                repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+            }
+        }
+        scripts(&repo)
+    };
+    let unit = "import { test } from \"bun:test\";\ntest(\"one\", () => {});\n";
+    let free: [(&str, Files, &str); 4] = [
+        (
+            "readme",
+            &[("README.md", "One.\n")],
+            "only people and agents",
+        ),
+        (
+            "agents",
+            &[
+                ("AGENTS.md", "One.\n"),
+                ("docs/a/b.md", "One.\n"),
+                (".agents/skills/one/SKILL.md", "One.\n"),
+            ],
+            "only people and agents",
+        ),
+        (
+            "unit",
+            &[("packages/app-one/one.test.ts", unit)],
+            "only unit tests",
+        ),
+        (
+            "both",
+            &[
+                ("packages/app-one/one.test.ts", unit),
+                ("README.md", "One.\n"),
+            ],
+            "only unit tests",
+        ),
+    ];
+    for (name, edits, why) in free {
+        let (code, told, started) = start(PLAYS, name, &[], edits)?;
+        assert_eq!((code, started.as_str()), (Some(0), ""), "{name}: {told}");
+        assert!(told.contains(why), "{name}: {told}");
+    }
+    let docs = [("docs/a.md", "One.\n")];
+    let readme = [("README.md", "One.\n")];
+    let journey = "import { test } from \"@playwright/test\";\ntest(\"one\", () => {});\n";
+    let bound: [(&str, Files, Files); 17] = [
+        (
+            "named",
+            &[(
+                "packages/app-one/help.ts",
+                "export const at = \"../../README.md\";\n",
+            )],
+            &readme,
+        ),
+        ("listed", &[("scripts/all.sh", "git ls-files\n")], &readme),
+        ("site", &[("mkdocs.yml", "site_name: one\n")], &readme),
+        (
+            "packed",
+            &[("Dockerfile", "COPY docs/ /app/docs/\n")],
+            &[("docs/a.md", "One.\n")],
+        ),
+        (
+            "in-a-package",
+            &[],
+            &[("packages/app-one/help.md", "One.\n")],
+        ),
+        (
+            "journey",
+            &[],
+            &[("packages/journeys/one.spec.ts", journey)],
+        ),
+        (
+            "imported",
+            &[("packages/app-one/use.ts", "import \"./one.test\";\n")],
+            &[("packages/app-one/one.test.ts", unit)],
+        ),
+        (
+            "language",
+            &[("scripts/build.sh", "cp docs/guide-$L.md dist\n")],
+            &[("docs/guide-en.md", "One.\n")],
+        ),
+        (
+            "version",
+            &[("scripts/build.sh", "cp -r docs/v$VERSION dist/docs\n")],
+            &[("docs/v2/setup.md", "One.\n")],
+        ),
+        (
+            "top-language",
+            &[("scripts/build.ts", "read(`../README.${lang}.md`);\n")],
+            &[("README.de.md", "One.\n")],
+        ),
+        ("setting", &[], &[("tsconfig.json", "{}\n")]),
+        (
+            "copied",
+            &[("scripts/build.sh", "cp -r docs dist/docs\n")],
+            &docs,
+        ),
+        (
+            "gatsby",
+            &[("gatsby-config.js", "export default {};\n")],
+            &docs,
+        ),
+        (
+            "quoted",
+            &[("scripts/build.ts", "cpSync(\"docs\", \"dist/docs\");\n")],
+            &docs,
+        ),
+        (
+            "below",
+            &[("scripts/build.ts", "cpSync(\"./docs/a\", \"dist\");\n")],
+            &[("docs/a/b.md", "One.\n")],
+        ),
+        ("star", &[("scripts/build.sh", "cp *.md dist\n")], &readme),
+        (
+            "folder",
+            &[(
+                "packages/app-one/pages.ts",
+                "require.context(\"../../docs\", true);\n",
+            )],
+            &docs,
+        ),
+    ];
+    for (name, held, edits) in bound {
+        let (code, told, started) = start(PLAYS, name, held, edits)?;
+        assert_eq!(code, Some(0), "{name}: {told}");
+        assert_eq!(started, ALL, "{name}: {told}");
+    }
+    let one = [("packages/app-one/one.test.ts", unit)];
+    let (_, told, started) = start("0 && bun test", "own-runner", &[], &one)?;
+    assert_eq!(started, ALL, "{told}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_text_that_a_link_leads_to_and_a_check_of_it_still_count() -> Tested {
+    let scripts_of = [
+        ("app-one", "build", "0"),
+        (".", "check:generated", "0"),
+        (".", "build", "0"),
+    ];
+    let mut repo = project("own-scripts-link", &scripts_of)?;
+    git(&repo.root, &["checkout", "-q", "--", "."])?;
+    fs::create_dir_all(repo.root.join("docs"))?;
+    fs::write(repo.root.join("docs/a.md"), "One.\n")?;
+    let (code, told, started) = scripts(&repo)?;
+    assert_eq!(
+        (code, started.as_str()),
+        (Some(0), ". check:generated\n"),
+        "{told}"
+    );
+    for (name, place) in [("a.md", "../../docs/a.md"), ("content", "../../docs")] {
+        let link = repo.root.join("packages/app-one").join(name);
+        std::os::unix::fs::symlink(place, &link)?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "link"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        fs::write(repo.root.join("docs/a.md"), format!("{name}\n"))?;
+        let (code, told, started) = scripts(&repo)?;
+        assert_eq!(code, Some(0), "{told}");
+        assert!(started.ends_with(". build\n"), "{name}: {told}");
+        fs::remove_file(link)?;
+        fs::remove_file(repo.root.with_file_name("log"))?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_change_of_a_journey_builds_the_app_that_it_opens_and_does_not_name() -> Tested {
     let journeys = "packages/journeys/package.json";

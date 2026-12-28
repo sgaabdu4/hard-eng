@@ -1,6 +1,7 @@
 //! The scripts of the project that prove more than its tests do. They are slow, so the hosted run starts them.
 
 use crate::graph::{self, ONE_PACKAGE};
+use crate::reach::Reach;
 use crate::verify::Tools;
 use crate::work::{self, CheckError, Options, Summary, TEST_ENV};
 use serde_json::Value;
@@ -10,16 +11,24 @@ use std::path::Path;
 use std::process::Command;
 
 /// In the order in which they start.
-const SCRIPTS: [&str; 4] = ["check:generated", BUILD, "test:integration", "test:ui"];
+const SCRIPTS: [&str; 4] = ["check:generated", BUILD, INTEGRATION, JOURNEYS];
 const BUILD: &str = "build";
+const INTEGRATION: &str = "test:integration";
+const JOURNEYS: &str = "test:ui";
 const PLAYWRIGHT: [&str; 2] = ["@playwright/test", "playwright"];
 
 pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     let root = &options.root;
     let loaded = work::load(root, &options.base)?;
+    let all = graph::packages(root);
+    let why = unread(&loaded, &all);
+    let scripts = match why {
+        // This one can judge the changed file itself.
+        Some(_) => &SCRIPTS[..1],
+        None => &SCRIPTS[..],
+    };
     let picked = loaded.pick.packages();
     let picked: BTreeSet<String> = picked.into_iter().map(str::to_owned).collect();
-    let all = graph::packages(root);
     let mut touched = picked.clone();
     // A package can load what the build of another one makes.
     let mut built = graph::with_dependencies(root, &picked).unwrap_or_else(|_| picked.clone());
@@ -52,7 +61,7 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     let bun = &options.tools.bun.path()?;
     let (mut ran, mut failed) = (Vec::new(), Vec::new());
     let mut has_browsers = false;
-    for script in SCRIPTS {
+    for &script in scripts {
         let from = match script {
             BUILD => &built,
             _ if is_test(script) => &played,
@@ -90,6 +99,7 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
         .map(|name| format!("{name} did not end well, its own words are above ({SELF})"))
         .collect();
     lines.extend(unstarted);
+    lines.extend(why.map(|why| format!("hard-eng {SELF}: no build and no journey, because {why}")));
     let passed = failed.is_empty();
     lines.push(if !passed {
         format!(
@@ -109,6 +119,33 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
 }
 
 const SELF: &str = "scripts";
+
+/// Why no build and no journey can tell anything about the change, or none when one can.
+fn unread(loaded: &work::Loaded, all: &BTreeSet<String>) -> Option<&'static str> {
+    if loaded.changes.is_empty() {
+        return None;
+    }
+    // Another runner than that of Playwright can start the unit tests.
+    let starts_units = |dir: &String| {
+        let scripts = manifest(&loaded.root, dir).unwrap_or_default();
+        let is_other = |text: &str| {
+            let all = programs(text);
+            let runs_tests = |words: &Vec<String>| {
+                let mut words = words.iter();
+                words.any(|word| ["test", "jest", "vitest"].contains(&word.as_str()))
+            };
+            let mut others = all.iter().filter(|one| !plays(&[(*one).clone()]));
+            !plays(&all) || others.any(runs_tests)
+        };
+        scripts["scripts"][INTEGRATION].is_string()
+            || scripts["scripts"][JOURNEYS].as_str().is_some_and(is_other)
+    };
+    match crate::reach::of(loaded) {
+        Reach::Nobody => Some("only people and agents read what changed"),
+        Reach::Tests if !all.iter().any(starts_units) => Some("only unit tests read what changed"),
+        _ => None,
+    }
+}
 
 /// These programs start scripts of a package by their names.
 const RUNNERS: [&str; 11] = [
