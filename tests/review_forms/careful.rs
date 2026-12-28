@@ -1,0 +1,124 @@
+//! The questions about rights and personal data, and about messages that go out with no person.
+
+use super::super::{Lab, Tested, places_of};
+
+const RIGHTS: &str =
+    "Does a secret or personal data reach a log, an error, the browser or another service?";
+const SENDS: &str = "Can a test or a staging run reach a real person?";
+
+const MANY: [(&str, &str); 9] = [
+    (
+        "src/team.ts",
+        "export async function change(request) {\n  await rows.update({ role: request.body.role });\n}\n",
+    ),
+    (
+        "src/files.ts",
+        "export const link = (id) => storage.getSignedUrl(id);\n",
+    ),
+    ("db/a.sql", "create policy \"all\" on notes using (true);\n"),
+    (
+        "lib/refund.dart",
+        "Future<void> back(Order order) => api.refund(order.total);\n",
+    ),
+    (
+        "src/remind.ts",
+        "export const run = async (all) => {\n  for (const one of all) await sendReminderEmail(one);\n};\n",
+    ),
+    (
+        "src/hello.py",
+        "def hello(person):\n    client.send_message(person.chat, 'Hello')\n",
+    ),
+    (
+        "vercel.json",
+        "{\n  \"jobs\": [\n    {\n      \"schedule\": \"0 5 * * *\"\n    }\n  ]\n}\n",
+    ),
+    (
+        "src/plain.ts",
+        "export const total = (rows) => rows.length;\n",
+    ),
+    (
+        "src/note.ts",
+        "// The role of the caller is read by sendMail(\nexport const note = <div role=\"status\" />;\n",
+    ),
+];
+
+#[test]
+fn each_file_with_rights_or_a_message_is_asked_about_at_its_first_added_place() -> Tested {
+    let lab = Lab::new("careful", &[])?;
+    for (path, text) in MANY {
+        lab.commit(&[(path, text)])?;
+    }
+    let text = lab.brief()?.text;
+    let rights = [
+        "db/a.sql:1",
+        "lib/refund.dart:1",
+        "src/files.ts:1",
+        "src/team.ts:2",
+    ];
+    assert_eq!(places_of(&text, RIGHTS), rights, "{text}");
+    let sends = ["src/hello.py:2", "src/remind.ts:2", "vercel.json:4"];
+    assert_eq!(places_of(&text, SENDS), sends, "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_test_a_document_and_an_old_line_are_not_asked_about() -> Tested {
+    let lab = Lab::new(
+        "careful-free",
+        &[("src/team.ts", "export const role = 1;\n")],
+    )?;
+    lab.commit(&[
+        (
+            "src/team.ts",
+            "export const role = 1;\nexport const size = 2;\n",
+        ),
+        ("src/team.test.ts", "expect(role).toBe(await sendMail());\n"),
+        ("docs/roles.md", "The role of a tenant.\n"),
+    ])?;
+    let text = lab.brief()?.text;
+    assert!(!text.contains(RIGHTS) && !text.contains(SENDS), "{text}");
+    Ok(())
+}
+
+#[test]
+fn in_a_job_that_sends_each_new_line_is_asked_about_and_beside_a_message_none() -> Tested {
+    let send = "await sendMail(one);\n";
+    let old = format!("cron.schedule('0 5 * * *', run);\n{send}");
+    let lab = Lab::new(
+        "careful-job",
+        &[("src/job.ts", &old), ("src/form.ts", send)],
+    )?;
+    let more = |old: &str| format!("{old}const wait = 1;\n");
+    lab.commit(&[("src/job.ts", &more(&old)), ("src/form.ts", &more(send))])?;
+    let text = lab.brief()?.text;
+    assert_eq!(places_of(&text, SENDS), ["src/job.ts:3"], "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_removed_check_is_asked_about_and_a_clock_or_a_dialog_is_not() -> Tested {
+    let old = "export const show = (all) => {\n  if (!all.hasPermission) return null;\n  return all.name;\n};\n";
+    let gate = "export const gate = (one) => one.isAdmin;\n";
+    let lab = Lab::new(
+        "careful-gone",
+        &[("src/show.ts", old), ("src/gate.ts", gate)],
+    )?;
+    lab.git(&["rm", "-q", "src/gate.ts"])?;
+    let screen = "const work = new Worker(new URL('./size.ts', import.meta.url));\nexport type Row = { schedule: string; acronym: string };\nsetInterval(tick, 1000);\nexport const box = (\n  <div\n    role=\"dialog\"\n  />\n);\n";
+    lab.commit(&[
+        (
+            "src/show.ts",
+            "export const show = (all) => {\n  return all.name;\n};\n",
+        ),
+        ("src/box.tsx", screen),
+        ("appwrite.json", "{\n  \"schedule\": \"\"\n}\n"),
+    ])?;
+    let text = lab.brief()?.text;
+    assert_eq!(
+        places_of(&text, RIGHTS),
+        ["src/gate.ts (removed file)", "src/show.ts (removed lines)"],
+        "{text}"
+    );
+    assert!(!text.contains(SENDS), "{text}");
+    Ok(())
+}

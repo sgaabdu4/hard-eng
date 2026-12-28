@@ -35,6 +35,7 @@ mod built;
 mod bun_pin;
 pub mod bunfig;
 mod by_tool;
+mod careful_questions;
 pub mod check;
 mod clean_run;
 mod clean_store;

@@ -1,5 +1,7 @@
 //! The questions about `await` in a loop and about React keys and copied state.
 
+mod careful;
+
 use super::{Lab, Tested, places_of};
 
 const AWAIT: &str = "Can these calls run together, or does each need the one before?";
