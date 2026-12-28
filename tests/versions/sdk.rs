@@ -1,0 +1,192 @@
+use super::fake_host::{Reply, Seen, serve};
+use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, ground, said, stamp, text};
+use super::ws::command;
+use hard_eng::tools::sha256_hex;
+use serde_json::{Value, json};
+use std::error::Error;
+use std::fs;
+use std::process::Output;
+
+fn flutter() -> Value {
+    let one = |hash: &str, channel: &str, version: &str, arch: &str, age: u64| {
+        json!({
+            "hash": hash, "channel": channel, "version": version, "dart_sdk_arch": arch,
+            "release_date": stamp(MIDNIGHT - age * DAY),
+        })
+    };
+    json!({
+        "current_release": { "beta": "b1", "stable": "s3" },
+        "releases": [
+            one("b1", "beta", "3.52.0-0.1.pre", "x64", 20),
+            one("s4", "stable", "3.51.0", "arm64", 30),
+            one("s3", "stable", "3.50.4", "x64", 2),
+            one("s2", "stable", "3.50.0", "x64", 40),
+            one("s1", "stable", "3.47.9", "x64", 90),
+        ],
+    })
+}
+
+/// The list of Flutter, and that of Dart with one file for each release.
+fn releases(seen: &Seen, _: u16) -> Reply {
+    let dart = "/dart-archive/channels/stable/release/";
+    let day = |version: &str, age: u64| {
+        let date = stamp(MIDNIGHT - age * DAY);
+        Reply::json(&json!({ "version": version, "date": date.get(..10), "revision": "1" }))
+    };
+    match seen.target.strip_prefix(dart) {
+        Some("latest/VERSION" | "3.14.5/VERSION") => day("3.14.5", 5),
+        Some("3.14.0/VERSION") => day("3.14.0", 20),
+        Some(_) => Reply::missing(),
+        None if seen.target.starts_with("/flutter_infra_release/") => Reply::json(&flutter()),
+        None if seen.target.starts_with("/storage/v1/b/dart-archive/o?") => {
+            let folders = ["3.13.1", "3.14.0", "3.14.5", "latest", "29803"];
+            let folders = folders.map(|name| format!("channels/stable/release/{name}/"));
+            Reply::json(&json!({ "prefixes": folders }))
+        }
+        None => Reply::missing(),
+    }
+}
+
+fn settings(more: &str) -> String {
+    format!("{{\n  \"schema_version\": 1,\n  {more},\n  \"deploy_units\": []\n}}\n")
+}
+
+fn refreshed(ground: &Ground) -> Result<Output, Box<dyn Error>> {
+    let host = serve(releases)?;
+    let mut refresh = ground.command(&["refresh"], READ)?;
+    refresh.env("HARD_ENG_TEST_SDKS", host.address());
+    Ok(refresh.output()?)
+}
+
+#[test]
+fn the_sdk_of_the_settings_is_judged_like_each_other_version() -> Fine {
+    let ground = ground("sdk")?;
+    ground.write("app/hard-eng.json", &settings("\"flutter\": \"3.47.9\""))?;
+    ground.write("tool/hard-eng.json", &settings("\"dart\": \"3.13.1\""))?;
+    let out = refreshed(&ground)?;
+    assert!(
+        said(&out).contains("2 of 2 names are known"),
+        "{}",
+        said(&out)
+    );
+    let out = ground.run(&[], READ)?;
+    let wanted = "\
+overdue SDK dart in tool/hard-eng.json: 3.13.1 -> 3.14.5, due since 2026-12-07
+overdue SDK flutter in app/hard-eng.json: 3.47.9 -> 3.50.0, due since 2026-11-17, and 3.50.4 is due from 2026-12-25
+hard-eng versions: by the copy of 2026-12-24: 2 overdue
+";
+    assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
+    assert_eq!(out.status.code(), Some(1));
+    Ok(())
+}
+
+const DEPLOY: &str = "jobs:
+  build:
+    steps:
+      - uses: o/flutter-action@1111111111111111111111111111111111111111 # v3.47.9
+        with:
+          flutter-version: 3.47.9
+          python-version: 3.47.9
+      - \"uses\": o/flutter-action@1111111111111111111111111111111111111111 # 3.47.9
+";
+
+#[test]
+fn a_move_of_flutter_changes_each_file_that_names_it_and_nothing_else() -> Fine {
+    let ground = ground("sdk-move")?;
+    let old = settings("\"note\": \"flutter 3.47.9\", \"flutter\" : \"3.47.9\"");
+    let files = [
+        ("hard-eng.json", old.as_str()),
+        (".fvmrc", "{\"flutter\": \"3.47.9\"}\n"),
+        (".github/workflows/deploy.yml", DEPLOY),
+        ("codemagic.yaml", "flutter: 3.47.9\n"),
+        ("other.yaml", "flutter: 3.47.90\n"),
+    ];
+    for (file, text) in files {
+        ground.write(file, text)?;
+    }
+    ground.commit("base")?;
+    ground.git(&["switch", "-q", "-c", "work"])?;
+    refreshed(&ground)?;
+
+    let out = ground.run(&["move"], READ)?;
+    let told = said(&out);
+    let step = "1 SDK is due too. Next step on a branch of its own: hard-eng versions move flutter";
+    assert!(told.contains(step), "{told}");
+    assert_eq!(ground.git(&["status", "--porcelain"])?, "");
+
+    let out = ground.run(&["move", "flutter"], READ)?;
+    let told = said(&out);
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    for line in [
+        "moved SDK flutter 3.47.9 -> 3.50.0 in hard-eng.json",
+        "codemagic.yaml still names 3.47.9.",
+        "git add -- .fvmrc .github/workflows/deploy.yml hard-eng.json",
+    ] {
+        assert!(told.contains(line), "{line}: {told}");
+    }
+    assert!(!told.contains("other.yaml"), "{told}");
+    let read = |file: &str| fs::read_to_string(ground.root.join(file));
+    let new = old.replace("\"flutter\" : \"3.47.9\"", "\"flutter\" : \"3.50.0\"");
+    assert_eq!(read("hard-eng.json")?, new);
+    assert_eq!(read(".fvmrc")?, "{\"flutter\": \"3.50.0\"}\n");
+    let deploy = DEPLOY.replace("flutter-version: 3.47.9", "flutter-version: 3.50.0");
+    assert_eq!(read(".github/workflows/deploy.yml")?, deploy);
+    assert_eq!(read("codemagic.yaml")?, files[3].1);
+    Ok(())
+}
+
+/// The texts of a move are those of install, so the request holds nothing but the version.
+#[test]
+fn a_moved_flutter_version_leaves_the_workflow_as_install_writes_it() -> Fine {
+    let workflow = ".github/workflows/ci.yml";
+    let ground = ground("sdk-install")?;
+    let run = |words: &[&str]| -> Result<Output, Box<dyn Error>> {
+        let mut program = command::program()?;
+        program
+            .args(words)
+            .env("XDG_DATA_HOME", &ground.xdg)
+            .env("HOME", &ground.tools);
+        Ok(program.current_dir(&ground.root).output()?)
+    };
+    let program = sha256_hex(&fs::read(env!("CARGO_BIN_EXE_hard-eng"))?);
+    let build = |platform: &str| {
+        let archive = "0".repeat(64);
+        format!("{platform} {archive} {program} https://example.invalid/{platform}.gz\n")
+    };
+    let lock = ["darwin-arm64", "linux-x64"].map(build).concat();
+    ground.write(".he/hard-eng.lock", &format!("hard-eng-lock 1\n{lock}"))?;
+    let app = "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n";
+    ground.write("pubspec.yaml", app)?;
+    let named = settings("\"base_branch\": \"main\", \"flutter\": \"3.47.9\"");
+    ground.write("hard-eng.json", &named)?;
+    ground.git(&["remote", "add", "origin", "https://example.invalid/a.git"])?;
+    ground.commit("base")?;
+    ground.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    let out = run(&["install"])?;
+    assert!(out.status.success(), "{}", said(&out));
+    ground.commit("installed")?;
+    ground.git(&["switch", "-q", "-c", "work"])?;
+
+    refreshed(&ground)?;
+    let out = ground.run(&["move", "flutter"], READ)?;
+    assert!(out.status.success(), "{}", said(&out));
+    let read = || fs::read_to_string(ground.root.join(workflow));
+    let moved = read()?;
+    assert!(moved.contains("Install Flutter 3.50.0"), "{moved}");
+    assert!(!moved.contains("3.47.9"), "{moved}");
+    let out = run(&["install"])?;
+    assert!(out.status.success(), "{}", said(&out));
+    assert_eq!(read()?, moved);
+
+    let judged = || run(&["version-only", "--base", "main"]);
+    let wanted = format!(
+        "hard-eng version-only: yes, this change only moves versions\n  {workflow}: flutter 3.47.9 -> 3.50.0\n  hard-eng.json: flutter 3.47.9 -> 3.50.0\n"
+    );
+    assert_eq!(said(&judged()?), wanted);
+    let weaker = moved.replace("sha256sum -c -", "cat");
+    assert_ne!(weaker, moved);
+    ground.write(workflow, &weaker)?;
+    let out = judged()?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    Ok(())
+}

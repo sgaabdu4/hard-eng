@@ -32,6 +32,8 @@ mod registry;
 #[path = "versions/rule.rs"]
 mod rule;
 mod scratch;
+#[path = "versions/sdk.rs"]
+mod sdk;
 #[path = "versions/silent.rs"]
 mod silent;
 #[path = "versions/tell.rs"]
