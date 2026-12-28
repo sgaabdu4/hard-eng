@@ -47,7 +47,33 @@ pub struct Project {
     /// What helps every repository becomes a public issue of Hard Eng, in words that name nothing of this one.
     #[serde(default)]
     pub report_to_hard_eng: bool,
+    /// The checks that the program does not know. Only a person merges a change of them.
+    #[serde(default)]
+    pub own_checks: Vec<OwnCheck>,
     pub deploy_units: Vec<DeployUnit>,
+}
+
+/// A check of the project itself, with what it costs and what it is good for.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnCheck {
+    /// `.github/workflows/<file>#<job>`, or a hook file, with `#<command>` for one of an agent.
+    pub check: String,
+    pub why: String,
+    /// How long it takes.
+    pub minutes: u64,
+    /// The faults that it found, or that it found none yet.
+    pub caught: String,
+}
+
+impl OwnCheck {
+    fn is_whole(&self) -> bool {
+        let is_told = |text: &str| text.split_whitespace().count() >= 3;
+        !self.check.trim().is_empty()
+            && is_told(&self.why)
+            && is_told(&self.caught)
+            && self.minutes > 0
+    }
 }
 
 /// What one backend function listens to and writes.
@@ -325,6 +351,10 @@ pub(crate) fn named_base(text: &str) -> Option<String> {
     Project::partial(text).ok()?.base_branch
 }
 
+pub(crate) fn own_checks(text: &str) -> Vec<OwnCheck> {
+    Project::partial(text).map_or_else(|_| Vec::new(), |project| project.own_checks)
+}
+
 fn is_outside(path: &str) -> bool {
     path != ROOT
         && path
@@ -485,6 +515,14 @@ impl Project {
             return Err(ProjectError(format!(
                 "the entry {:?} of functions needs a folder inside the project, or ., and its events or the tables that it writes, each like databases.main.tables.log or buckets.media",
                 one.folder
+            )));
+        }
+        let mut listed = BTreeSet::new();
+        let mut checks = project.own_checks.iter();
+        if let Some(one) = checks.find(|one| !one.is_whole() || !listed.insert(&one.check)) {
+            return Err(ProjectError(format!(
+                "the entry {:?} of own_checks is there once, with why and caught in three words or more each, and with its minutes above 0",
+                one.check
             )));
         }
         if project.flutter.is_some() && project.dart.is_some() {

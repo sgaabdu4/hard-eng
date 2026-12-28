@@ -37,6 +37,10 @@ const TO: [&str; 7] = [
 ];
 /// Programs that copy files to another machine.
 const COPIES: [&str; 4] = ["lftp", "rsync", "scp", "sftp"];
+/// Programs that run `surge` as the program that they name.
+const BRING: [&str; 7] = ["bun", "bunx", "npm", "npx", "pnpm", "pnpx", "yarn"];
+/// With one of these `surge` only asks or signs in.
+const ASKS: [&str; 6] = ["help", "list", "login", "logout", "token", "whoami"];
 /// Programs with the words that make them deploy.
 const PAIRS: [(&str, &[&str]); 40] = [
     ("amplify", &["publish", "push"]),
@@ -155,7 +159,7 @@ pub(super) fn started_workflows(text: &str) -> Vec<String> {
 }
 
 /// The text with a word in the place of each expression of the host.
-fn plain(text: &str) -> String {
+pub(super) fn plain(text: &str) -> String {
     let mut parts = text.split("${{");
     let mut all = parts.next().unwrap_or_default().to_owned();
     for part in parts {
@@ -163,6 +167,36 @@ fn plain(text: &str) -> String {
         all.push_str(part.split_once("}}").map_or("", |(_, rest)| rest));
     }
     all
+}
+
+/// If the text starts a program that brings something to a host. A script or a target with such a name says less.
+pub(super) fn is_host_program(text: &str) -> bool {
+    let is_named = |words: &[String]| {
+        is_surge(words)
+            || words.iter().enumerate().any(|(at, word)| {
+                let name = word.rsplit('/').next().unwrap_or(word);
+                let pair = PAIRS.iter().find(|(own, _)| *own == name);
+                let rest = words.get(at + 1..).unwrap_or_default();
+                pair.is_some_and(|(_, all)| rest.iter().any(|word| all.contains(&&**word)))
+            })
+    };
+    guard::programs(&plain(text))
+        .iter()
+        .any(|words| is_named(words) && is_command(words))
+}
+
+/// `surge` takes no word that says it deploys, so it has to stand where the program stands.
+fn is_surge(words: &[String]) -> bool {
+    let is_surge = |word: &String| word.rsplit('/').next() == Some("surge");
+    let Some(at) = words.iter().position(is_surge) else {
+        return false;
+    };
+    let brings = |word: &String| {
+        let word = word.as_str();
+        BRING.contains(&word) || ["dlx", "exec", "x"].contains(&word) || word.starts_with('-')
+    };
+    let next = words.get(at + 1);
+    words.iter().take(at).all(brings) && !next.is_some_and(|word| ASKS.contains(&&**word))
 }
 
 fn is_command(words: &[String]) -> bool {
@@ -174,6 +208,9 @@ fn is_command(words: &[String]) -> bool {
     // Such a run changes nothing in the shared place.
     if rest.iter().any(|word| LOCAL.contains(&&**word)) {
         return false;
+    }
+    if is_surge(words) {
+        return !goes_here(rest);
     }
     if COPIES.contains(&&*program) {
         return !goes_here(rest)
@@ -304,6 +341,8 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "npm run deploy -- --check=http://127.0.0.1:3000",
         "docker push ghcr.io/o/localhost-tools",
         "wrangler deploy --var HOOK:http://localhost:1",
+        "surge dist app.surge.sh",
+        "npx surge ./dist",
     ] {
         assert!(is_script(text), "{text}");
     }
@@ -336,6 +375,10 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "kubectl apply --server=https://127.0.0.1:6443 -f k8s",
         "aws s3 sync dist s3://site --endpoint-url http://localhost:4566",
         "rsync -a out/ user@localhost:/srv",
+        "npm i -g surge",
+        "make surge",
+        "surge list",
+        "surge --help",
     ] {
         assert!(!is_script(text), "{text}");
     }

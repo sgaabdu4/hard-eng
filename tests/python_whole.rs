@@ -122,7 +122,9 @@ fn the_last_call_that_goes_leaves_a_function_that_the_change_did_not_touch() -> 
 
 #[test]
 fn code_that_a_framework_or_a_settings_file_starts_is_used() -> Tested {
-    let repo = shop("whole-framework", &[])?;
+    let start = ".github/workflows/start.yml";
+    let first = workflow("run: echo first", "ubuntu-latest");
+    let repo = shop("whole-framework", &[(start, &first)])?;
     let app = "\"\"\"The pages.\"\"\"\n\nfrom collections.abc import Callable\nfrom html.parser import HTMLParser\n\nPAGES: list[Callable[[], str]] = []\n\n\ndef page(one: Callable[[], str]) -> Callable[[], str]:\n    \"\"\"Keep the page.\"\"\"\n    PAGES.append(one)\n    return one\n\n\n@page\ndef first() -> str:\n    \"\"\"Give the first page.\"\"\"\n    return \"first\"\n\n\nclass Words(HTMLParser):\n    \"\"\"Reads a page.\"\"\"\n\n    def error(self) -> None:\n        \"\"\"Do nothing.\"\"\"\n\n\nWords().feed(\"\")\n\n\ndef serve() -> int:\n    \"\"\"Start it.\"\"\"\n    return 0\n";
     write(&repo.root, "src/shop/app.py", app)?;
     let heard = said(&repo, "check", 1)?;
@@ -132,7 +134,7 @@ fn code_that_a_framework_or_a_settings_file_starts_is_used() -> Tested {
         "{heard}"
     );
     let starts = workflow("run: uvicorn shop.app:serve", "ubuntu-latest");
-    write(&repo.root, ".github/workflows/start.yml", &starts)?;
+    write(&repo.root, start, &starts)?;
     passes(&repo)
 }
 

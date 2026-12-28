@@ -198,8 +198,9 @@ const PINNED: &str = "de0fac2e4500dabe0009e67214ff5f5447ce83dd";
 
 #[test]
 fn a_workflow_fault_is_a_finding_of_the_program_that_knows_it() -> Tested {
-    let repo = project("lang-workflow", &[])?;
     let file = ".github/workflows/tests.yml";
+    let first = workflow("run: echo first", "ubuntu-latest");
+    let repo = project("lang-workflow", &[(file, &first)])?;
     let good = workflow("run: echo hello", "ubuntu-latest");
     write(&repo.root, file, &good)?;
     said(&repo, "check", 0)?;
@@ -294,8 +295,9 @@ fn an_action_is_judged_and_a_workflow_that_breaks_with_it_too() -> Tested {
 
 #[test]
 fn a_runner_of_the_project_needs_its_label_in_the_settings_and_they_hide_nothing_else() -> Tested {
-    let repo = project("lang-runner", &[])?;
     let file = ".github/workflows/tests.yml";
+    let first = workflow("run: echo first", "ubuntu-latest");
+    let repo = project("lang-runner", &[(file, &first)])?;
     let known = "[self-hosted, linux]";
     write(&repo.root, file, &workflow("run: echo hello", known))?;
     said(&repo, "check", 0)?;
