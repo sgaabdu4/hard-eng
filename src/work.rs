@@ -1036,6 +1036,18 @@ pub(crate) fn unique_parts() -> (u128, u64) {
     (nanos, NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
+/// A test counts the programs that a command starts. A line that is not written makes its exact count fail.
+#[cfg(debug_assertions)]
+fn write_start(list: &Path, program: &Path) {
+    use std::io::Write as _;
+    let name = program.file_name().unwrap_or_default();
+    let line = format!("{}\n", git::shown(Path::new(name)));
+    let opened = std::fs::OpenOptions::new().append(true).open(list);
+    if let Err(error) = opened.and_then(|mut file| file.write_all(line.as_bytes())) {
+        eprintln!("hard-eng: no start is counted: {error}");
+    }
+}
+
 pub fn tool_command(program: &Path, root: &Path) -> Command {
     let mut command = Command::new(program);
     command.current_dir(root).env_clear();
@@ -1049,6 +1061,10 @@ pub fn tool_command(program: &Path, root: &Path) -> Command {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
+    }
+    #[cfg(debug_assertions)]
+    if let Some(list) = std::env::var_os("HARD_ENG_TEST_STARTS") {
+        write_start(Path::new(&list), program);
     }
     if std::env::var_os("TMPDIR").is_some() {
         command.env("TMPDIR", git::temp_dir());
