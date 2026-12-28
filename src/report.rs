@@ -32,6 +32,17 @@ pub struct Location {
     pub message: Option<String>,
 }
 
+impl Location {
+    pub(crate) fn not_covered(file: &str, line: u32, message: &str) -> Location {
+        Location {
+            file: file.to_owned(),
+            line: Some(line),
+            rule: Some("not-covered".to_owned()),
+            message: Some(message.to_owned()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Pass,
@@ -119,6 +130,20 @@ pub enum LcovError {
         files: BTreeSet<String>,
         records: Vec<LcovFile>,
     },
+}
+
+/// How often each line of each file of the project ran.
+pub(crate) fn hits(records: Vec<LcovFile>) -> BTreeMap<String, BTreeMap<u32, u64>> {
+    let mut hits: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
+    for record in records {
+        if let Some(path) = record.project_path {
+            let known = hits.entry(path).or_default();
+            for (line, count) in record.lines {
+                *known.entry(line).or_default() += count;
+            }
+        }
+    }
+    hits
 }
 
 pub fn lcov_files<'a>(

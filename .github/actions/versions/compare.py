@@ -1,7 +1,7 @@
 """Compares two versions of the program on public repositories and gives each quality of RULES.md a number.
 
-python3 evals/versions/compare.py --old PROGRAM --new PROGRAM --work DIR --out FILE [--repository NAME] [--source NAME=FOLDER]
-It ends with 1 when a number of the new version is worse and no line `Worse: <quality>: <reason>` in --accepted says why.
+python3 .github/actions/versions/compare.py --old PROGRAM --new PROGRAM --work DIR --out FILE [--more CASES] [--repository NAME] [--source NAME=FOLDER]
+It ends with 1 when a number of the new version is worse. No text excuses one.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import os
 import random
 import re
 import resource
+import secrets
 import shutil
 import statistics
 import string
@@ -26,7 +27,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+CASES = HERE.parents[2] / "evals" / "versions" / "cases.json"
 ROUNDS = 3
+# A worse time is measured again this often before it counts, because one run can be chance.
+AGAIN = 4
+# What the planted files and names are called, chosen anew for each work folder, so that no program can know a case by its name.
+WORDS = ("amber", "basin", "cedar", "delta", "ember", "fjord", "glade", "harbor", "indigo", "juniper", "kelp", "lagoon")
 LONGEST = 600
 # Two runs of one program differ by this much on a shared machine.
 NOISE = 1.15
@@ -49,13 +55,13 @@ class Quality:
 QUALITIES = {
     "fast": Quality("less", "seconds of all checks, the middle of three rounds", NOISE, SMALLEST_SECONDS),
     "efficient": Quality("less", "processor seconds of all checks, the middle of three rounds", NOISE, SMALLEST_SECONDS),
-    "deterministic": Quality("less", "checks that answered in another way on the same state"),
+    "deterministic": Quality("less", "real changes that got two answers on the same state"),
     "few tokens": Quality("less", "tokens that install, session start and all checks print", 1.02, 40),
     "strict": Quality("more", "planted faults that a check names by their rule"),
     "relevant": Quality("less", "findings on real past changes"),
     "secure": Quality("more", "harmful commands that the guard refuses"),
     "early": Quality("more", "planted faults that the end of the turn names by their rule, before any push"),
-    "no regressions": Quality("less", "findings on planted faults that the old version has and the new one does not"),
+    "no regressions": Quality("less", "planted faults that the old version names by their rule and the new one does not"),
     "autonomous": Quality("less", "allowed commands that the guard stops, and red answers that name no next step"),
     "learns": Quality("more", "steps of a mistake that comes back which end as they should, of 4"),
     "up to date": Quality("less", "pinned tools that are behind their newest release"),
@@ -72,6 +78,11 @@ class Case:
     head: str
     planted: str | None = None
     rules: tuple[str, ...] = ()
+    folder: Path = Path()
+    # A change brings this one, so the old version was never asked for it.
+    is_added: bool = False
+    # Other names of the same rule that a change brings. One that the old version says of this case already is none.
+    renamed: tuple[str, ...] = ()
 
 
 @dataclass
@@ -175,29 +186,42 @@ def cloned(one: dict, work: Path, sources: dict[str, Path], is_offline: bool) ->
     return folder
 
 
-def text_of(fault: dict) -> str:
+def called(work: Path) -> random.Random:
+    """Chance that is the same for both versions and another one in each work folder."""
+    seed = work / "seed"
+    if not seed.exists():
+        seed.write_text(secrets.token_hex(16))
+    return random.Random(seed.read_text())
+
+
+def planted(fault: dict, folder: Path, chosen: random.Random) -> tuple[Path, str]:
     """The key of a planted secret is made here, so that no file of this repository holds one."""
-    chosen = random.Random(fault["id"])
+    word = chosen.choice(WORDS)
+    file = Path(os.path.normpath(folder / fault["file"].replace("planted", word)))
+    # A change can bring its own cases, and none of them writes outside of the project or into its Git folder.
+    if not file.resolve().is_relative_to(folder.resolve()) or ".git" in file.relative_to(folder).parts:
+        raise Trial(f"the fault {fault['id']} names a file outside of the project")
     upper = "".join(chosen.choices(string.ascii_uppercase + "234567", k=16))
     mixed = "".join(chosen.choices(string.ascii_letters + string.digits + "/+", k=40))
-    return fault["text"].replace("{upper16}", upper).replace("{mixed40}", mixed)
+    return file, fault["text"].replace("planted", word).replace("{upper16}", upper).replace("{mixed40}", mixed)
 
 
-def cases_of(one: dict, folder: Path, faults: list[dict]) -> list[Case]:
+def cases_of(one: dict, folder: Path, faults: list[dict], chosen: random.Random) -> list[Case]:
     commits = git(folder, "rev-list", "--first-parent", f"--max-count={one['changes'] + 1}", "HEAD").split()
     pairs = list(zip(commits[1:], commits))
-    cases = [Case(one["name"], f"change {at + 1}", base, head) for at, (base, head) in enumerate(pairs)]
+    cases = [Case(one["name"], f"change {at + 1}", base, head, folder=folder) for at, (base, head) in enumerate(pairs)]
     top = commits[0]
     for fault in faults:
         if not {"*", one["language"]} & set(fault["languages"]):
             continue
         git(folder, "checkout", "-q", "--detach", top)
-        file = folder / fault["file"]
+        file, text = planted(fault, folder, chosen)
+        place = str(file.relative_to(folder))
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(text_of(fault))
-        git(folder, "add", "-f", "--", fault["file"])
+        file.write_text(text)
+        git(folder, "add", "-f", "--", place)
         git(folder, "commit", "-q", "--no-verify", "-m", "feat: add a part")
-        cases.append(Case(one["name"], fault["id"], top, git(folder, "rev-parse", "HEAD"), fault["file"], tuple(fault["rules"])))
+        cases.append(Case(one["name"], fault["id"], top, git(folder, "rev-parse", "HEAD"), place, tuple(fault["rules"]), folder, fault.get("is_added", False), tuple(fault.get("renamed", ()))))
     git(folder, "checkout", "-q", "--detach", top)
     return cases
 
@@ -354,6 +378,24 @@ def middle(side: Side, field_name: str) -> float:
     return sum(statistics.median(getattr(one, field_name) for one in all_) for all_ in side.answers.values())
 
 
+def lost(old: Side, new: Side, cases: list[Case]) -> list[str]:
+    """The planted faults that the old version names by their rule and the new one does not."""
+    faults = [(case, (case.repository, case.name)) for case in cases if case.planted]
+    return [" ".join(key) for case, key in faults if old.answers[key][0].names(case) and not new.answers[key][0].names(case)]
+
+
+def agreed(old: Side, new: Side, cases: list[Case]) -> set[str]:
+    """The new rules that the change proves with a fault of its own which the old version misses. Each may name something in one real change, and a reader says if it is right."""
+    known = {rule for all_ in old.answers.values() for one in all_ for _, rule, _ in one.findings()}
+    proved = {
+        rule for case in cases if case.is_added and case.planted
+        for file, rule, _ in new.answers[case.repository, case.name][0].findings()
+        if file == case.planted and rule in case.rules and rule not in known
+    }
+    real = [new.answers[case.repository, case.name][0].findings() for case in cases if not case.planted]
+    return {rule for rule in proved if sum(any(rule == name for _, name, _ in found) for found in real) <= 1}
+
+
 def gone(old: Side, new: Side, cases: list[Case]) -> list[str]:
     lost = []
     for case in cases:
@@ -363,23 +405,23 @@ def gone(old: Side, new: Side, cases: list[Case]) -> list[str]:
     return lost
 
 
-def numbers(side: Side, cases: list[Case], held: dict) -> dict[str, float]:
+def numbers(side: Side, cases: list[Case], held: dict, fine: set[str], newest_only: int) -> dict[str, float]:
     first = {key: all_[0] for key, all_ in side.answers.items()}
     of = lambda case: first[case.repository, case.name]
-    planted = [case for case in cases if case.planted]
-    caught = [case for case in planted if of(case).names(case)]
+    faults = [case for case in cases if case.planted]
+    caught = [case for case in faults if of(case).names(case)]
     wanted = set(held["refused"])
     red = [one for one in first.values() if one.is_red()]
-    texts = side.printed + [one.said for one in first.values()]
+    texts = side.printed + [of(case).said for case in cases if not case.is_added]
     return {
         "fast": round(middle(side, "seconds"), 2),
         "efficient": round(middle(side, "processor"), 2),
-        "deterministic": sum(len({plain(one.said) for one in all_}) > 1 for all_ in side.answers.values()),
+        "deterministic": sum(len({plain(one.said) for one in all_[-newest_only:]}) > 1 for all_ in side.answers.values()),
         "few tokens": sum(len(text) for text in texts) // 4,
         "strict": len(caught),
-        "relevant": sum(len(of(case).findings()) for case in cases if not case.planted),
+        "relevant": sum(rule not in fine for case in cases if not case.planted for _, rule, _ in of(case).findings()),
         "secure": len(wanted & side.refused["claude"]),
-        "early": sum(side.ends[case.repository, case.name] for case in planted),
+        "early": sum(side.ends[case.repository, case.name] for case in faults),
         "autonomous": len(side.refused["claude"] - wanted) + sum("ext step: " not in one.said for one in red),
         "learns": side.lessons,
         "up to date": len(side.behind),
@@ -397,36 +439,48 @@ def is_worse(name: str, old: float, new: float) -> bool:
     return new > old * quality.noise and new - old > quality.least
 
 
-def table(old: dict, new: dict, accepted: dict[str, str], whole: dict[str, int]) -> tuple[str, list[str]]:
+def table(old: dict, new: dict, whole: dict[str, int]) -> tuple[str, list[str]]:
     lines = ["| Quality | Last version | This version | |", "| --- | --- | --- | --- |"]
-    worse = []
+    worse = [name for name in QUALITIES if is_worse(name, old[name], new[name])]
     for name, quality in QUALITIES.items():
-        mark = ""
-        if is_worse(name, old[name], new[name]):
-            mark = f"worse, accepted: {accepted[name]}" if name in accepted else "WORSE"
-            worse += [] if name in accepted else [name]
         end = f" of {whole[name]}" if name in whole else ""
+        mark = "WORSE" if name in worse else ""
         lines.append(f"| {name}: {quality.means} | {old[name]}{end} | {new[name]}{end} | {mark} |")
     return "\n".join(lines), worse
 
 
-def reasons(text: str) -> dict[str, str]:
-    found = {}
-    for name, reason in re.findall(r"^Worse: ([a-z ]+): (.+)$", text, re.MULTILINE):
-        if name not in QUALITIES:
-            raise Trial(f"`Worse: {name}` names no quality. They are: {', '.join(QUALITIES)}")
-        found[name] = reason.strip()
-    return found
+def with_more(held: dict, more: dict) -> dict:
+    """The cases of the judge with those that a change adds. It takes none away, and it brings no project, because a project comes with commands."""
+    own = {fault["id"]: fault for fault in more["faults"]}
+    faults = []
+    for fault in held["faults"]:
+        now = own.pop(fault["id"], None)
+        if now is None or now | {"rules": fault["rules"]} != fault or not set(fault["rules"]) <= set(now["rules"]):
+            raise Trial(f"the change takes away or alters the planted fault {fault['id']}. It can only add cases and names of a rule")
+        faults.append(fault | {"renamed": [rule for rule in now["rules"] if rule not in fault["rules"]]})
+    commands = {}
+    for name in ("refused", "allowed"):
+        if gone := [one for one in held[name] if one not in more[name]]:
+            raise Trial(f"the change takes away the command {gone[0]!r}")
+        commands[name] = held[name] + [one for one in more[name] if one not in held[name]]
+    return held | commands | {"faults": faults + [fault | {"is_added": True} for fault in own.values()]}
+
+
+def digest(place: Path) -> str:
+    files = [place] if place.is_file() else sorted(one for one in place.rglob("*") if one.is_file())
+    return hashlib.sha256(b"".join(hashlib.sha256(one.read_bytes()).digest() for one in files)).hexdigest()
 
 
 def side_of(name: str, program: str, work: Path) -> Side:
-    side = Side(name, Path(program).resolve(), work / f"data-{name}")
+    # The name of the folder does not tell a program that it is the judged one.
+    place = hashlib.sha256(f"{name} {(work / 'seed').read_text()}".encode()).hexdigest()[:12]
+    side = Side(name, Path(program).resolve(), work / place)
     side.data.mkdir(parents=True, exist_ok=True)
     said = start(side, work, "tools", "install")
     if said.code:
         raise Trial(f"{name}: the tools are not there: {said.said[-600:]}")
     # The first check on a machine compiles the rules of the secret scanner, for about a minute.
-    folder = work / f"first-{name}"
+    folder = work / f"first-{place}"
     if not folder.exists():
         folder.mkdir()
         git(folder, "init", "-q", "-b", "main")
@@ -452,35 +506,51 @@ def first_end(side: Side, folder: Path, case: Case) -> bool:
     return any(case.planted in line and any(rule in line for rule in case.rules) for line in said.splitlines())
 
 
-def judged(sides: tuple[Side, Side], case: Case, folder: Path, rounds: int) -> None:
+def judged(sides: tuple[Side, Side], case: Case, rounds: int) -> None:
     for turn in range(rounds):
         # The two take turns to go first, so that a warm disk helps neither.
         for side in sides if turn % 2 == 0 else sides[::-1]:
-            side.answers.setdefault((case.repository, case.name), []).append(check(side, folder, case))
+            side.answers.setdefault((case.repository, case.name), []).append(check(side, case.folder, case))
 
 
 def run(options: argparse.Namespace) -> int:
     held = json.loads(options.cases.read_text())
-    accepted = reasons(options.accepted.read_text() if options.accepted else "")
+    if options.more:
+        held = with_more(held, json.loads(options.more.read_text()))
     work = options.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
     sources = dict(one.split("=", 1) for one in options.source)
     chosen = [one for one in held["repositories"] if options.repository in (None, one["name"])]
     if not chosen:
         raise Trial(f"no repository is called {options.repository}")
+    chosen_names = called(work)
+    kept = [HERE, options.cases, Path(options.old), Path(options.new)]
+    before = [digest(one) for one in kept]
     sides = (side_of("old", options.old, work), side_of("new", options.new, work))
     cases: list[Case] = []
     for one in chosen:
         folder = cloned(one, work, {name: Path(place) for name, place in sources.items()}, options.offline)
-        own = cases_of(one, folder, held["faults"])
+        own = cases_of(one, folder, held["faults"], chosen_names)
         for case in own:
-            judged(sides, case, folder, options.rounds)
+            # Time and chance are measured on the real changes. A planted fault has one answer.
+            judged(sides, case, 1 if case.planted else options.rounds)
+            known = {rule for _, rule, _ in sides[0].answers[case.repository, case.name][0].findings()}
+            case.rules += tuple(rule for rule in case.renamed if rule not in known)
             for side in sides:
                 if case.planted:
                     side.ends[case.repository, case.name] = first_end(side, folder, case)
             told = [side.answers[case.repository, case.name][0] for side in sides]
             print(f"  {case.name}: " + ", ".join(f"exit {it.code}, {it.seconds:.1f} s" for it in told), flush=True)
         cases += own
+    differs = lambda side: sum(len({plain(one.said) for one in all_}) > 1 for all_ in side.answers.values())
+    times = [("fast", *(middle(side, "seconds") for side in sides)), ("efficient", *(middle(side, "processor") for side in sides))]
+    newest_only = 0
+    if any(is_worse(*one) for one in [*times, ("deterministic", *map(differs, sides))]):
+        print(f"A time or an answer of the same state is worse, so {AGAIN} more rounds tell if it was chance.", flush=True)
+        newest_only = AGAIN
+        for case in cases:
+            if not case.planted:
+                judged(sides, case, AGAIN)
     folder = work / "repositories" / chosen[0]["name"]
     for side in sides:
         installed(side, folder, git(folder, "rev-parse", cases[0].head))
@@ -489,31 +559,38 @@ def run(options: argparse.Namespace) -> int:
         if not options.offline:
             lock = Path(options.old_tools if side.name == "old" else options.new_tools)
             side.behind, side.unknown = behind(json.loads(lock.read_text()))
-    old, new = (numbers(side, cases, held) for side in sides)
-    lost = gone(*sides, [case for case in cases if case.planted])
+    fine = agreed(*sides, cases)
+    old, new = (numbers(side, cases, held, fine, newest_only) for side in sides)
+    missed = lost(*sides, cases)
+    named = [f"{case.repository} {case.name}: {file} {rule}" for case in cases if not case.planted
+             for file, rule, _ in sides[1].answers[case.repository, case.name][0].findings() if rule in fine]
     quiet = gone(*sides, [case for case in cases if not case.planted])
-    old["no regressions"], new["no regressions"] = 0, len(lost)
-    planted = sum(case.planted is not None for case in cases)
+    old["no regressions"], new["no regressions"] = 0, len(missed)
+    faults = sum(case.planted is not None for case in cases)
     whole = {
-        "strict": planted, "early": planted, "deterministic": len(cases),
+        "strict": faults, "early": faults, "deterministic": len(cases) - faults,
         "secure": len(held["refused"]), "any repository": len(chosen),
     }
-    said, worse = table(old, new, accepted, whole)
+    if before != [digest(one) for one in kept]:
+        raise Trial("a program changed the judge, its cases or a program while it was judged, so this run proves nothing")
+    said, worse = table(old, new, whole)
     options.out.write_text(json.dumps({
         "programs": {side.name: hashlib.sha256(side.program.read_bytes()).hexdigest() for side in sides},
-        "cases": len(cases), "whole": whole, "old": old, "new": new, "worse": worse, "lost": lost, "quiet": quiet,
+        "cases": len(cases), "whole": whole, "old": old, "new": new, "worse": worse, "lost": missed, "named": named, "quiet": quiet,
         "behind": sides[1].behind, "unknown": sides[1].unknown,
         "answers": {side.name: {" ".join(key): all_[0].said for key, all_ in side.answers.items()} for side in sides},
     }, indent=1) + "\n")
     print(f"\n{len(cases)} changes in {len(chosen)} repositories\n\n{said}")
     for title, all_ in (
-        ("No longer named", lost), ("No longer named in a real change, so look if it was right", quiet),
+        ("No longer named", missed), ("A new rule names this in a real change, so look if it is right", named), ("No longer named in a real change, so look if it was right", quiet),
         ("Behind", sides[1].behind), ("Nobody tells the newest release", sides[1].unknown),
     ):
         print("".join(f"\n{title}: {one}" for one in all_), end="")
     print()
+    better = [name for name in QUALITIES if is_worse(name, new[name], old[name])]
+    print(f"Better here: {', '.join(better)}" if better else "No gain measured here. A change that says it is faster or cheaper has to show it to the reader.")
     for name in worse:
-        print(f"{name} is worse. Repair it, or write `Worse: {name}: <reason>` into a commit message.")
+        print(f"{name} is worse. Repair it. No text excuses it.")
     return 1 if worse else 0
 
 
@@ -523,10 +600,10 @@ def main() -> int:
     parser.add_argument("--new", required=True)
     parser.add_argument("--old-tools", default="tools.lock.json", help="tools.lock.json of the old version")
     parser.add_argument("--new-tools", default="tools.lock.json")
-    parser.add_argument("--cases", type=Path, default=HERE / "cases.json")
+    parser.add_argument("--cases", type=Path, default=CASES)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--accepted", type=Path, help="the commit messages since the old version, with the reasons")
+    parser.add_argument("--more", type=Path, help="the cases of the change, which only add to those of the judge")
     parser.add_argument("--repository")
     parser.add_argument("--source", action="append", default=[], metavar="NAME=FOLDER")
     parser.add_argument("--rounds", type=int, default=ROUNDS)

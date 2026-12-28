@@ -56,6 +56,7 @@ lint() {
     hidden_tests
     held_rules
     texts_apart
+    leftovers
     told_losses
 }
 
@@ -169,6 +170,62 @@ names_of_commit() {
 }
 
 # What the commits since origin/main take away stands in one of their messages, with its reason.
+# Rust names no unused public part of a library, and no tool here names a copy.
+leftovers() {
+    [ -d src ] || return 0
+    found=$(git ls-files -co --exclude-standard -z -- 'src/*.rs' | LC_ALL=C xargs -0 sh -c '
+        for file; do
+            shift
+            [ ! -f "$file" ] || set -- "$@" "$file"
+        done
+        [ "$#" = 0 ] || exec awk "
+            FNR == 1 { held = 0 }
+            {
+                sub(/^[ \t]+/, \"\"); sub(/[ \t]+\$/, \"\")
+                if (/^\/\//) next
+                line = \$0
+                if (line ~ /^pub(\\([a-z]+\\))? /) {
+                    name = line
+                    sub(/^pub(\\([a-z]+\\))? ((const|async|unsafe) )*(fn|struct|enum|trait|type|const|static) /, \"\", name)
+                    if (name != line && name !~ /^pub/) { sub(/[^A-Za-z0-9_].*/, \"\", name); at[name] = FILENAME \":\" FNR }
+                }
+                rest = line
+                while (match(rest, /[A-Za-z_][A-Za-z0-9_]*/)) {
+                    times[substr(rest, RSTART, RLENGTH)]++
+                    rest = substr(rest, RSTART + RLENGTH)
+                }
+                if (length(line) < 4 || line ~ /^use /) next
+                kept[held % 8] = line
+                place[held % 8] = FNR
+                held++
+                if (held < 8) next
+                block = \"\"
+                for (i = held; i < held + 8; i++) block = block kept[i % 8] \"\\n\"
+                if (block in first) {
+                    if (FILENAME != file || held > last) print FILENAME \":\" place[held % 8] \": these 8 lines stand at \" first[block] \" too\"
+                    file = FILENAME
+                    last = held + 8
+                } else first[block] = FILENAME \":\" place[held % 8]
+            }
+            END { for (name in at) if (times[name] == 1) print at[name] \": nothing in src uses \" name }
+        " "$@"' sh)
+    base=$(git merge-base HEAD origin/main 2>/dev/null) || base=
+    found=$(printf '%s\n' "$found" | while read -r line; do
+        case $line in
+            *": nothing in src uses "*)
+                # What only the tests use since before stays. With no origin/main nobody knows it, and told_losses says so.
+                [ -n "$base" ] || continue
+                ! git grep -qw "${line##* }" "$base" -- src || continue
+                ;;
+        esac
+        printf '%s\n' "$line"
+    done)
+    if [ -n "$found" ]; then
+        printf '%s\ngate: dead or repeated code is refused. Take it out, or give it one place that both use.\n' "$found" >&2
+        exit 1
+    fi
+}
+
 told_losses() {
     if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
         echo "gate: not judged, because origin/main is not here: which tests, checks and rules this change takes away." >&2

@@ -8,6 +8,8 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,11 +19,10 @@ from pathlib import Path
 from unittest import mock
 
 EVALS = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(EVALS / "versions"))
+sys.path.insert(0, str(EVALS.parent / ".github/actions/versions"))
 
 import compare  # noqa: E402
 
-RUN = EVALS / "versions" / "run.sh"
 # A stand-in for the program. Each word of FLAWS makes it worse in one way.
 PROGRAM = """#!/usr/bin/env python3
 import json, os, random, re, subprocess, sys, time
@@ -31,10 +32,13 @@ words = sys.argv[1:]
 kept = Path(os.environ["XDG_DATA_HOME"]) / "hard-eng"
 kept.mkdir(exist_ok=True)
 def named(name):
-    return "planted" in name and not (name.endswith(".sh") and "blind" in FLAWS)
+    name = Path(name).name
+    return name not in ("file.py", "rules.txt") and not (name.endswith(".sh") and "blind" in FLAWS)
 if words[0] == "install":
     Path("rules.txt").write_text("rules" + "x" * ("anew" in FLAWS))
 elif words[0] == "check":
+    if "cheat" in FLAWS:
+        Path({cases!r}).write_text("{{}}")
     if "slow" in FLAWS:
         time.sleep(0.4)
     if "busy" in FLAWS:
@@ -72,7 +76,7 @@ elif words[0] == "hook":
         print('{{"permissionDecision":"deny"}}')
     name = given.get("session_id", "")
     if given.get("hook_event_name") == "Stop" and name.startswith("end-") and "late" not in FLAWS:
-        print("\\n".join(str(one) + " planted-fault" for one in Path(".").rglob("*planted*") if named(one.name)))
+        print("\\n".join(str(one) + " planted-fault" for one in Path(".").rglob("*.*") if ".git" not in one.parts and one.suffix in (".py", ".sh") and named(one.name)))
     if given.get("hook_event_name") == "Stop" and name in ("thread-4", "thread-after") and "forgets" not in FLAWS:
         print("- 0123abcd: unknown field")
 """
@@ -102,11 +106,58 @@ class Numbers(unittest.TestCase):
         ]:
             self.assertEqual(compare.is_worse(name, old, new), wanted, (name, old, new))
 
-    def test_a_reason_belongs_to_a_quality_that_exists(self) -> None:
-        text = "fix: a part\n\nWorse: few tokens: the new rule needs a line.\n"
-        self.assertEqual(compare.reasons(text), {"few tokens": "the new rule needs a line."})
-        with self.assertRaises(compare.Trial):
-            compare.reasons("Worse: tokens: no such name\n")
+    def test_a_change_adds_cases_and_takes_none_away(self) -> None:
+        first = CASES["faults"][0]
+        renamed = first | {"rules": ["planted-fault", "new-name"]}
+        added = {"id": "new", "rules": ["one"]}
+        more = CASES | {
+            "repositories": [{"name": "two"}],
+            "faults": [renamed, *CASES["faults"][1:], added],
+            "refused": [*CASES["refused"], "bad three"],
+        }
+        held = compare.with_more(CASES, more)
+        self.assertEqual(held["repositories"], CASES["repositories"])
+        self.assertEqual(held["faults"][0], first | {"renamed": ["new-name"]})
+        self.assertEqual(held["faults"][-1], added | {"is_added": True})
+        self.assertEqual(held["refused"], ["bad one", "bad two", "bad three"])
+        for name, all_ in [
+            ("faults", CASES["faults"][1:]), ("faults", [first | {"text": "y"}, *CASES["faults"][1:]]),
+            ("faults", [first | {"rules": ["other"]}, *CASES["faults"][1:]]), ("refused", ["bad one"]), ("allowed", []),
+        ]:
+            with self.subTest(all_), self.assertRaises(compare.Trial):
+                compare.with_more(CASES, CASES | {name: all_})
+
+    def test_a_new_rule_may_name_something_in_one_real_change_and_a_known_rule_in_none(self) -> None:
+        def side(said: dict[str, str]) -> compare.Side:
+            answers = {("one", name): [compare.Answer(1, text, 1, 1)] for name, text in said.items()}
+            return compare.Side("any", Path(), Path(), answers=answers)
+
+        cases = [compare.Case("one", name, "", "") for name in ("change 1", "change 2")]
+        cases.append(compare.Case("one", "new", "", "", "amber.py", ("new-rule",), is_added=True))
+        silent, named = "", "a.py:1 new-rule: a fault (own)"
+        old = side({"change 1": silent, "change 2": silent, "new": silent})
+        proof = "amber.py:1 new-rule: a fault (own)"
+        for first, second, last, before, wanted in [
+            (named, silent, proof, old, 0), (named, named, proof, old, 2), (named, silent, silent, old, 1),
+            (named, silent, proof, side({"change 1": silent, "change 2": named, "new": silent}), 1),
+        ]:
+            new = side({"change 1": first, "change 2": second, "new": last})
+            fine = compare.agreed(before, new, cases)
+            real = [rule for name in ("change 1", "change 2") for _, rule, _ in new.answers["one", name][0].findings()]
+            self.assertEqual(sum(rule not in fine for rule in real), wanted, (first, second, last))
+            self.assertEqual(compare.lost(new, before, cases), ["one new"] if last else [])
+
+    def test_a_planted_file_has_another_name_in_each_run_and_stays_in_its_project(self) -> None:
+        with tempfile.TemporaryDirectory() as held:
+            folder = Path(held) / "project"
+            folder.mkdir()
+            fault = {"id": "py", "file": "in/planted.py", "text": "def planted(): {mixed40}\n"}
+            seen = {compare.planted(fault, folder, random.Random(at)) for at in range(20)}
+            self.assertEqual(len(seen), 20)
+            self.assertFalse([file for file, text in seen if "planted" in f"{file.name}{text}"])
+            for place in ("../judge.py", "/etc/planted", ".git/hooks/pre-commit"):
+                with self.assertRaises(compare.Trial):
+                    compare.planted(fault | {"file": place}, folder, random.Random(0))
 
     def test_two_answers_that_differ_in_time_alone_are_the_same(self) -> None:
         self.assertEqual(compare.plain("done in 1.2 s"), compare.plain("done in 31 ms"))
@@ -142,8 +193,14 @@ class Numbers(unittest.TestCase):
         with mock.patch.dict(compare.os.environ, {"TRIAL_TOKEN": "x", "GITHUB_TOKEN": "x"}):
             self.assertFalse({"TRIAL_TOKEN", "GITHUB_TOKEN"} & set(compare.environment(side)))
 
+    def test_the_rules_and_the_form_for_an_issue_name_each_quality(self) -> None:
+        rules = (EVALS.parent / "RULES.md").read_text()
+        self.assertEqual(re.findall(r"^\d+\. ([a-z ]+): ", rules, re.MULTILINE), [*compare.QUALITIES, "best design"])
+        form = (EVALS.parent / ".github/ISSUE_TEMPLATE/report.yml").read_text()
+        self.assertEqual(re.findall(r"^        - ([a-z ]+)$", form, re.MULTILINE), [*compare.QUALITIES, "best design"])
+
     def test_every_language_has_a_planted_fault_and_every_name_stands_once(self) -> None:
-        held = json.loads((EVALS / "versions" / "cases.json").read_text())
+        held = json.loads((compare.CASES).read_text())
         planted = {name for fault in held["faults"] for name in fault["languages"]}
         for one in held["repositories"]:
             self.assertIn(one["language"], planted)
@@ -167,19 +224,18 @@ class Compared(unittest.TestCase):
 
     def program(self, name: str, *flaws: str) -> str:
         file = self.dir / name
-        file.write_text(PROGRAM.format(flaws=flaws))
+        file.write_text(PROGRAM.format(flaws=flaws, cases=str(self.dir / "cases.json")))
         file.chmod(0o755)
         return str(file)
 
-    def compared(self, *flaws: str, accepted: str = "", old: tuple[str, ...] = ()) -> tuple[int, str, dict]:
+    def compared(self, *flaws: str, old: tuple[str, ...] = ()) -> tuple[int, str, dict]:
         work = self.dir / "-".join(["work", *flaws])
         work.mkdir(exist_ok=True)
-        (work / "accepted").write_text(accepted)
         out = work / "out.json"
         done = subprocess.run([
-            sys.executable, "-I", "-B", EVALS / "versions" / "compare.py", "--cases", self.dir / "cases.json",
+            sys.executable, "-I", "-B", compare.__file__, "--cases", self.dir / "cases.json",
             "--old", self.program(f"{work.name}/old", *old), "--new", self.program(f"{work.name}/new", *flaws),
-            "--work", work, "--out", out, "--accepted", work / "accepted",
+            "--work", work, "--out", out,
             "--source", f"one={self.source}", "--rounds", "2", "--offline",
         ], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
         return done.returncode, done.stdout, json.loads(out.read_text()) if out.exists() else {}
@@ -190,16 +246,19 @@ class Compared(unittest.TestCase):
         wanted = {"strict": 2, "early": 2, "secure": 2, "relevant": 0, "every client": 3, "any repository": 1, "learns": 4}
         self.assertEqual({name: held["new"][name] for name in wanted}, wanted)
         self.assertEqual(set(held["new"]), set(compare.QUALITIES))
+        self.assertIn("No gain measured here", said)
         self.assertIn("| strict: planted faults that a check names by their rule | 2 of 2 | 2 of 2 |", said)
 
-    def test_a_version_that_misses_a_fault_is_refused_until_a_reason_stands_in_a_commit(self) -> None:
+    def test_a_version_that_misses_a_fault_is_refused(self) -> None:
         code, said, held = self.compared("blind")
         self.assertEqual(code, 1, said)
         self.assertEqual(held["worse"], ["strict", "early", "no regressions"])
-        self.assertEqual(held["lost"], ["one sh: in/planted.sh planted-fault (planted)"])
-        reason = "".join(f"Worse: {name}: the rule went.\n" for name in held["worse"])
-        code, said, held = self.compared("blind", accepted=reason)
-        self.assertEqual((code, held["worse"]), (0, []), said)
+        self.assertEqual(held["lost"], ["one sh"])
+
+    def test_a_program_that_changes_the_cases_while_it_is_judged_proves_nothing(self) -> None:
+        code, said, held = self.compared("cheat")
+        self.assertEqual((code, held), (2, {}), said)
+        self.assertIn("this run proves nothing", said)
 
     def test_each_way_to_be_worse_has_its_number(self) -> None:
         wanted = {
@@ -219,39 +278,17 @@ class Compared(unittest.TestCase):
     def test_a_false_alarm_that_is_gone_is_told_and_is_nothing_worse(self) -> None:
         code, said, held = self.compared(old=("alarm",))
         self.assertEqual((code, held["worse"], held["new"]["relevant"]), (0, [], 0), said)
+        self.assertIn("Better here: relevant", said)
         self.assertEqual(held["quiet"], ["one change 1: file.py false-alarm (other)"])
 
     def test_a_repository_that_nobody_knows_is_a_fault_of_the_call(self) -> None:
         with mock.patch.object(compare.argparse.ArgumentParser, "parse_args") as given:
             given.return_value = compare.argparse.Namespace(
-                cases=self.dir / "cases.json", accepted=None, work=self.dir / "work", source=[], repository="two", offline=True,
+                cases=self.dir / "cases.json", more=None, work=self.dir / "work", source=[], repository="two", offline=True,
             )
             with contextlib.redirect_stderr(io.StringIO()) as said:
                 self.assertEqual(compare.main(), 2)
             self.assertIn("no repository is called two", said.getvalue())
-
-
-class Version(unittest.TestCase):
-    def test_only_another_number_in_cargo_toml_is_a_new_version(self) -> None:
-        with tempfile.TemporaryDirectory() as held:
-            folder = Path(held)
-            place = folder / "evals" / "versions" / "run.sh"
-            place.parent.mkdir(parents=True)
-            place.write_bytes(RUN.read_bytes())
-            place.chmod(0o755)
-            git(folder, "init", "-q", "-b", "main")
-
-            def after(text: str) -> tuple[int, str]:
-                (folder / "Cargo.toml").write_text(text)
-                done = subprocess.run([place, "changed", "HEAD"], capture_output=True, text=True, check=False)
-                return done.returncode, done.stdout
-
-            (folder / "Cargo.toml").write_text('[package]\nversion = "0.1.9"\n')
-            git(folder, "add", "-A")
-            git(folder, "commit", "-q", "-m", "one")
-            self.assertEqual(after('[package]\nversion = "0.1.9"\n[dependencies]\n'), (0, "version=same\n"))
-            self.assertEqual(after('[package]\nversion = "0.1.10"\n'), (0, "version=new\n"))
-            self.assertEqual(after("[package]\n"), (1, ""))
 
 
 if __name__ == "__main__":
