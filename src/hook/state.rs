@@ -60,6 +60,11 @@ impl Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
 
+    /// The last turn end of one session. It stays while the session runs, when its start is long gone.
+    pub(super) fn turned(session: &str) -> Slot {
+        Slot::of("turn-turned", session.as_bytes())
+    }
+
     /// How many words the last message of one session had, when it was too long.
     pub(super) fn long(session: &str) -> Slot {
         Slot::of("turn-long", session.as_bytes())
