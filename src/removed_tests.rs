@@ -837,7 +837,12 @@ impl<'a> Judge<'a> {
             match verdict {
                 Verdict::Killed => {}
                 Verdict::Survived => {
-                    self.find(&case, &format!("no test that stays catches {place}"));
+                    let deno = if self.bench.leaves_out_deno() {
+                        ". The tests that Deno runs were not asked"
+                    } else {
+                        ""
+                    };
+                    self.find(&case, &format!("no test that stays catches {place}{deno}"));
                 }
                 Verdict::NotJudged(why) => {
                     self.find(

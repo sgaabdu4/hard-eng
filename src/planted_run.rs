@@ -218,6 +218,16 @@ impl Bench<'_> {
         self.tests.get_or_init(|| self.all_tests())
     }
 
+    /// Whether the project has a test that Deno runs, which no run here starts.
+    pub(crate) fn leaves_out_deno(&self) -> bool {
+        let of_deno = |file: &String| {
+            is_test_file(file)
+                && !work::has_modules_folder(file)
+                && crate::languages::is_of_deno(&self.root, file)
+        };
+        self.loaded.listed.iter().any(of_deno)
+    }
+
     fn all_tests(&self) -> BTreeSet<String> {
         let played = self
             .loaded
@@ -231,6 +241,7 @@ impl Bench<'_> {
                     && graph::owner(self.loaded.head_packages.iter(), file)
                         .is_some_and(|package| !work::has_dot_folder(package, file))
                     && !played.contains(*file)
+                    && !crate::languages::is_of_deno(&self.root, file)
                     && git::is_project_file(&self.root, file)
             })
             .cloned()
