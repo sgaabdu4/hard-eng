@@ -17,7 +17,7 @@ fn own_workflow(repo: &str) -> Option<String> {
     Some(file.split_once('@')?.0.to_owned())
 }
 
-/// The newest run of each other workflow, when it is red or not completed.
+/// The newest run of each other workflow that says something, when it is red or not completed.
 pub(crate) fn others(repo: &str, runs: &[Run]) -> Vec<Reason> {
     // The run that asks for the decision cannot end before it, and an earlier one of its workflow is red because
     // that decision was no.
@@ -27,6 +27,15 @@ pub(crate) fn others(repo: &str, runs: &[Run]) -> Vec<Reason> {
         own.as_deref() == Some(run.path.as_str())
             || id.as_deref() == Some(run.id.to_string().as_str())
     };
+    // A skipped or cancelled run tested nothing, so it takes no place of one that did.
+    let is_empty = |run: &Run| {
+        let ended = run.conclusion.as_deref();
+        run.status == "completed" && matches!(ended, Some("skipped" | "cancelled"))
+    };
+    let rank = |run: &Run| {
+        let is_cancelled = run.conclusion.as_deref() == Some("cancelled");
+        (!is_empty(run), is_cancelled, run.id)
+    };
     let mut newest: BTreeMap<(&str, &str), &Run> = BTreeMap::new();
     let counted = runs
         .iter()
@@ -35,7 +44,7 @@ pub(crate) fn others(repo: &str, runs: &[Run]) -> Vec<Reason> {
         .filter(|run| !is_own(run));
     for run in counted {
         let kept = newest.entry((&run.path, &run.event)).or_insert(run);
-        if kept.id < run.id {
+        if rank(kept) < rank(run) {
             *kept = run;
         }
     }

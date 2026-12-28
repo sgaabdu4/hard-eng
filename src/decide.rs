@@ -1,4 +1,4 @@
-use crate::decision::{self, Decision, Facts, Found, Reason, RunFact, about_all};
+use crate::decision::{self, Decision, Facts, Found, Reason, RunFact, about_all, is_green};
 use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
@@ -61,16 +61,19 @@ impl Ran {
     /// Whether a wait can still change the answer.
     fn is_open(&self, config: &Config, host: &dyn Witness) -> Result<bool, CheckError> {
         let is_running = |run: &RunFact| run.is_named && run.status != "completed";
-        if self.run.as_ref().is_none_or(is_running) || can_turn_green(&self.others) {
+        let Some(run) = self.run.as_ref().filter(|run| !is_running(run)) else {
             return Ok(true);
-        }
-        if !self.others.is_empty() {
+        };
+        // An answer that is no already stays no.
+        let is_right = run.is_named && run.conclusion.as_deref().is_none_or(is_green);
+        if !is_right || !(self.others.is_empty() || can_turn_green(&self.others)) {
             return Ok(false);
         }
-        Ok(match host.pull(config)? {
-            Ok(pull) => can_turn_green(&host.outside(config, &pull)?),
-            Err(_) => false,
-        })
+        let outside = match host.pull(config)? {
+            Ok(pull) => host.outside(config, &pull)?,
+            Err(_) => return Ok(false),
+        };
+        Ok(can_turn_green(&outside) || (outside.is_empty() && !self.others.is_empty()))
     }
 }
 
