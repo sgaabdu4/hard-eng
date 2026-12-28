@@ -17,6 +17,8 @@ mod requirements;
 #[path = "version_only/run.rs"]
 mod run;
 mod scratch;
+#[path = "version_only/sdk.rs"]
+mod sdk;
 #[path = "version_only/uv.rs"]
 mod uv;
 mod ws;

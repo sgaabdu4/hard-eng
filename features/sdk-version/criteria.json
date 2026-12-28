@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "The Flutter or Dart version of hard-eng.json is judged, moved and landed like each other version.",
+  "scope": "The commands versions, versions move and version-only for the exact SDK version of hard-eng.json, and the files beside it that name the same one. The review of such a change stays as it is.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "sdk-listed", "text": "versions says for the SDK of the settings if it is the newest, due or overdue.",
+      "proof": { "kind": "test", "file": "tests/versions/sdk.rs", "test": "the_sdk_of_the_settings_is_judged_like_each_other_version" } },
+    { "id": "sdk-moved", "text": "versions move changes the settings and the workflow to what install writes, and the change only moves a version.",
+      "proof": { "kind": "test", "file": "tests/versions/sdk.rs", "test": "a_moved_flutter_version_leaves_the_workflow_as_install_writes_it" } },
+    { "id": "sdk-alone", "text": "Any other change in the settings or in a file beside them makes the change no move of a version.",
+      "proof": { "kind": "test", "file": "tests/version_only/sdk.rs", "test": "another_change_beside_a_new_sdk_version_makes_a_no" } }
+  ]
+}

@@ -20,6 +20,7 @@ use url::Url;
 
 const MANIFEST: &str = "pubspec.yaml";
 const LOCK: &str = "pubspec.lock";
+const HERE: &str = "http://127.0.0.1:";
 const CALL_TIME: Duration = Duration::from_secs(30);
 const MOST_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -138,7 +139,7 @@ pub(super) fn ask(root: &Path, name: &str, all: &[&Held]) -> Result<Known, Strin
     let hosted = || {
         all.iter().filter_map(|one| match &one.from {
             From::Pub(hosted) => Some(hosted),
-            From::Bun { .. } | From::Host { .. } | From::Tool(_) => None,
+            From::Bun { .. } | From::Host { .. } | From::Tool(_) | From::Sdk => None,
         })
     };
     let registry = &hosted().next().ok_or("its registry is not known")?.registry;
@@ -173,7 +174,7 @@ fn fetched(registry: &str, name: &str) -> Result<Vec<u8>, String> {
     if name.is_empty() || !name.bytes().all(is_plain) {
         return Err("its name has a character that the program does not send".into());
     }
-    let is_here = registry.starts_with("http://127.0.0.1:");
+    let is_here = registry.starts_with(HERE);
     let plain = Url::parse(registry).ok().filter(|url| {
         (url.scheme() == "https" || is_here)
             && url.username().is_empty()
@@ -186,6 +187,13 @@ fn fetched(registry: &str, name: &str) -> Result<Vec<u8>, String> {
             "{LOCK} takes it from {registry}, and the program asks only a plain https address"
         ));
     };
+    let address = format!("{}/api/packages/{name}", url.as_str().trim_end_matches('/'));
+    get(&address, "the registry")
+}
+
+/// The answer of an address, which is a plain https one or on this machine. `who` is for the words of a failure.
+pub(super) fn get(address: &str, who: &str) -> Result<Vec<u8>, String> {
+    let is_here = address.starts_with(HERE);
     let mut config = ureq::Agent::config_builder()
         .https_only(!is_here)
         .http_status_as_error(false)
@@ -198,12 +206,11 @@ fn fetched(registry: &str, name: &str) -> Result<Vec<u8>, String> {
         config = config.tls_config(TlsConfig::builder().root_certs(roots).build());
     }
     let agent: ureq::Agent = config.build().into();
-    let address = format!("{}/api/packages/{name}", url.as_str().trim_end_matches('/'));
-    let failed = |error: ureq::Error| format!("the registry gave no answer: {error}");
-    let mut response = agent.get(&address).call().map_err(failed)?;
+    let failed = |error: ureq::Error| format!("{who} gave no answer: {error}");
+    let mut response = agent.get(address).call().map_err(failed)?;
     let status = response.status().as_u16();
     if status != 200 {
-        return Err(format!("the registry answered {status}"));
+        return Err(format!("{who} answered {status}"));
     }
     let body = response.body_mut().with_config().limit(MOST_BYTES);
     body.read_to_vec().map_err(failed)

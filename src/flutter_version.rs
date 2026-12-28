@@ -72,6 +72,9 @@ const MANAGERS: [(&str, Reader); 3] = [
     (".tool-versions", tool_version),
 ];
 
+/// The names of these files.
+pub(crate) const MANAGER_FILES: [&str; 3] = [MANAGERS[0].0, MANAGERS[1].0, MANAGERS[2].0];
+
 /// What each of these files names as the version of Flutter, as written. `Stated::read` refuses a broken one.
 pub(crate) fn managers_name(text: impl Fn(&str) -> Option<String>) -> Vec<(&'static str, String)> {
     let named = MANAGERS
