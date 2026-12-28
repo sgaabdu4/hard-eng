@@ -132,6 +132,26 @@ fn bad(name: &str) -> Result<Repo, Box<dyn Error>> {
     Ok(repo)
 }
 
+/// What a check puts into the conversation of an agent. A larger answer needs a reason, not a larger number.
+#[test]
+fn a_green_check_is_short_and_a_red_one_names_each_fault_once_and_whole() -> Fine {
+    let repo = ready("short-size")?;
+    repo.append(LIST, "\nexport const wide = 1;\n")?;
+    let green = say(&repo.run("check")?);
+    assert!(green.len() <= 700 && green.lines().count() <= 4, "{green}");
+    repo.append(LIST, BAD.replace("wide", "tall").as_str())?;
+    let red = repo.run("check")?;
+    let said = say(&red);
+    assert_eq!(red.status.code(), Some(1), "{said}");
+    for fault in ["no-explicit-any", "TS2322: ", "not in the standard format"] {
+        let lines = said.lines().filter(|line| line.contains(fault));
+        assert_eq!(lines.count(), 1, "{fault}: {said}");
+    }
+    assert!(!said.contains("... ("), "a finding is cut: {said}");
+    assert!(said.len() <= 1_500, "{} bytes: {said}", said.len());
+    Ok(())
+}
+
 #[test]
 fn a_failed_check_is_answered_again_with_the_same_text_and_no_tool_start() -> Fine {
     let repo = bad("short-repeat")?;
