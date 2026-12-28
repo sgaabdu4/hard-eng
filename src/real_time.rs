@@ -2,13 +2,13 @@
 
 use crate::decision::Reason;
 use crate::host::{Job, Run};
-use std::collections::{BTreeMap, BTreeSet};
+use std::cmp::Reverse;
 
 /// The goal: all checks of a request are through in this many minutes.
 pub const GOAL: u64 = 20;
 /// With fewer other commits than this, the project has no usual time yet.
 const ENOUGH: usize = 3;
-/// How many other commits tell the usual time.
+/// How many runs of other commits are read for the usual time.
 const COMPARED: usize = 8;
 
 /// The jobs of a run in one of its attempts.
@@ -53,23 +53,15 @@ fn is_whole(run: &Run) -> bool {
         && !matches!(ended, None | Some("skipped" | "cancelled"))
 }
 
-/// The newest run of each workflow. An older one of the same commit is a repeat, such as after a request was opened again.
-fn newest<'a>(runs: impl Iterator<Item = &'a Run>) -> Vec<&'a Run> {
-    let mut found: BTreeMap<&str, &Run> = BTreeMap::new();
-    for run in runs.filter(|run| is_whole(run)) {
-        let kept = found.entry(&run.path).or_insert(run);
-        if kept.id < run.id {
-            *kept = run;
-        }
-    }
-    found.into_values().collect()
-}
-
 /// If the host's own times leave room for more than that many minutes. A second attempt hides the time of the first.
 fn can_be_over(run: &Run, limit: u64) -> bool {
+    span(run).is_some_and(|span| run.run_attempt > 1 || span > limit * 60)
+}
+
+/// The seconds from the start of a run to its end, with each wait in it.
+fn span(run: &Run) -> Option<u64> {
     let at = |time: &Option<String>| time.as_deref().and_then(seconds);
-    let span = at(&run.run_started_at).zip(at(&run.updated_at));
-    span.is_some_and(|(start, end)| run.run_attempt > 1 || end.saturating_sub(start) > limit * 60)
+    at(&run.updated_at)?.checked_sub(at(&run.run_started_at)?)
 }
 
 /// A job that ran, with the seconds in which it was ready, began and ended.
@@ -161,40 +153,53 @@ fn row(worked: &mut [Worked]) -> Row {
     all
 }
 
-/// What another commit took, and the jobs that ran for it.
-struct Other {
-    took: u64,
-    ran: BTreeSet<String>,
-}
-
-fn others<E>(own: &Run, recent: &[Run], jobs: &Jobs<'_, E>) -> Result<Vec<Other>, E> {
+/// The runs of other commits that can tell the usual time: of the same workflow the longest ones, because a short one needed none of the long work.
+fn others<'a>(own: &Run, recent: &'a [Run]) -> Vec<&'a Run> {
     let is_other = |run: &&Run| {
-        run.head_sha != own.head_sha
+        is_whole(run)
+            && run.head_sha != own.head_sha
             && (run.head_branch.is_none() || run.head_branch != own.head_branch)
     };
-    let mut commits: BTreeMap<&str, Vec<&Run>> = BTreeMap::new();
-    let mut order = Vec::new();
-    for run in recent.iter().filter(is_other) {
-        let known = commits.entry(&run.head_sha).or_insert_with(|| {
-            order.push(run.head_sha.as_str());
-            Vec::new()
-        });
-        known.push(run);
+    let mut all: Vec<&Run> = recent.iter().filter(is_other).collect();
+    // A workflow file with a new name has no runs of its own yet.
+    if all.iter().any(|run| run.path == own.path) {
+        all.retain(|run| run.path == own.path);
     }
-    let mut found = Vec::new();
-    for commit in order.into_iter().take(COMPARED) {
-        let mut one = Other {
-            took: 0,
-            ran: BTreeSet::new(),
-        };
-        for run in newest(commits.remove(commit).unwrap_or_default().into_iter()) {
-            let mut worked = worked(run, jobs)?;
-            one.took = one.took.max(row(&mut worked).took);
-            one.ran.extend(worked.into_iter().map(|job| job.name));
+    all.sort_by_key(|run| Reverse(span(run)));
+    all.truncate(COMPARED);
+    all
+}
+
+/// The longest row of jobs of a commit. A newer run that did the same long job takes its place.
+fn slowest<'a, E>(
+    runs: &'a [Run],
+    limit: u64,
+    jobs: &Jobs<'_, E>,
+) -> Result<Option<(&'a Run, Row)>, E> {
+    let whole = || runs.iter().filter(|run| is_whole(run));
+    let mut most: Option<(&Run, Row)> = None;
+    for run in whole().filter(|run| can_be_over(run, limit)) {
+        let row = row(&mut worked(run, jobs)?);
+        if most.as_ref().is_none_or(|(_, most)| row.took > most.took) {
+            most = Some((run, row));
         }
-        found.push(one);
     }
-    Ok(found)
+    let Some((own, own_row)) = most.filter(|(_, row)| row.took > limit * 60) else {
+        return Ok(None);
+    };
+    let longest = own_row.longest.as_ref().map(|(name, _)| name.clone());
+    let mut newer: Vec<&Run> = whole()
+        .filter(|run| run.path == own.path && run.id > own.id)
+        .collect();
+    newer.sort_by_key(|run| Reverse(run.id));
+    for run in newer {
+        let mut worked = worked(run, jobs)?;
+        if worked.iter().any(|job| Some(&job.name) == longest.as_ref()) {
+            let row = row(&mut worked);
+            return Ok((row.took > limit * 60).then_some((run, row)));
+        }
+    }
+    Ok(Some((own, own_row)))
 }
 
 /// Compares the longest row of jobs of this commit with the goal and with the other commits.
@@ -205,27 +210,22 @@ pub(crate) fn judge<E>(
     jobs: &Jobs<'_, E>,
 ) -> Result<Pace, E> {
     let limit = allowed.unwrap_or(GOAL).max(GOAL);
-    let mut most: Option<(&Run, Row)> = None;
-    for run in newest(runs.iter()) {
-        if !can_be_over(run, limit) {
-            continue;
-        }
-        let row = row(&mut worked(run, jobs)?);
-        if most.as_ref().is_none_or(|(_, most)| row.took > most.took) {
-            most = Some((run, row));
-        }
-    }
-    let Some((run, row)) = most.filter(|(_, row)| row.took > limit * 60) else {
+    let Some((run, row)) = slowest(runs, limit, jobs)? else {
         return Ok(Pace::Fine);
     };
     let Some((longest, longest_took)) = row.longest else {
         return Ok(Pace::Fine);
     };
-    let mut others = others(run, &recent()?, jobs)?;
-    // A commit that needed none of the long work says nothing about this one. A job that never ran before is new.
-    let is_known = others.iter().any(|other| other.ran.contains(&longest));
-    if is_known {
-        others.retain(|other| other.ran.contains(&longest));
+    let recent = recent()?;
+    // The time of each, and if the same long job ran. When none has it, the job is new.
+    let mut times: Vec<(bool, u64)> = Vec::new();
+    for other in others(run, &recent) {
+        let mut worked = worked(other, jobs)?;
+        let has_it = worked.iter().any(|job| job.name == longest);
+        times.push((has_it, self::row(&mut worked).took));
+    }
+    if times.iter().any(|(has_it, _)| *has_it) {
+        times.retain(|(has_it, _)| *has_it);
     }
     let took = row.took / 60;
     let names: Vec<String> = row
@@ -240,14 +240,13 @@ pub(crate) fn judge<E>(
         run.path.escape_default(),
         run.id
     );
-    if others.len() < ENOUGH {
+    times.sort_unstable_by_key(|(_, took)| Reverse(*took));
+    // So many commits took at least this long, so it is no accident.
+    let Some((_, usual)) = times.get(ENOUGH - 1).copied() else {
         return Ok(Pace::Told(format!(
             " The checks worked for {took} minutes: {work}. The goal is {limit}. Too few other commits show if that is usual."
         )));
-    }
-    let mut times: Vec<u64> = others.iter().map(|other| other.took).collect();
-    times.sort_unstable();
-    let usual = times.get(times.len() * 3 / 4).copied().unwrap_or(0);
+    };
     // A busy day is no fault of the change.
     if row.took <= usual + usual / 2 {
         return Ok(Pace::Fine);

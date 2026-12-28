@@ -37,10 +37,14 @@ fn is_ours(file: &str, texts: &BTreeMap<String, String>) -> bool {
 }
 
 pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weighed, CheckError> {
-    let seen = RefCell::new(BTreeSet::new());
+    let seen = RefCell::new(BTreeMap::<String, Option<String>>::new());
     let now = |path: &str| {
-        seen.borrow_mut().insert(path.to_owned());
-        git::project_text(root, path)
+        let known = seen.borrow().get(path).cloned();
+        known.unwrap_or_else(|| {
+            let text = git::project_text(root, path);
+            seen.borrow_mut().insert(path.to_owned(), text.clone());
+            text
+        })
     };
     let mut paths = pipelines(root);
     let (all, texts) = ways(&paths, &now);
@@ -58,7 +62,7 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
         return Ok(Weighed::default());
     }
     let changed: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
-    if !changed.iter().any(|path| seen.borrow().contains(*path)) {
+    if !changed.iter().any(|path| seen.borrow().contains_key(*path)) {
         return Ok(Weighed {
             new: Vec::new(),
             old: long.len(),
@@ -67,17 +71,23 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
     let gone = changed.iter().map(|path| (*path).to_owned());
     paths.extend(gone.filter(|path| path.starts_with(".github/workflows/")));
     let fault = RefCell::new(None);
+    let older = RefCell::new(BTreeMap::<String, Option<String>>::new());
     let before = |path: &str| {
         if !changed.contains(path) {
-            return git::project_text(root, path);
+            return now(path);
         }
-        match git::file_at(root, base, path) {
-            Ok(text) => text.and_then(|text| String::from_utf8(text).ok()),
-            Err(why) => {
-                fault.borrow_mut().get_or_insert(why);
-                None
-            }
-        }
+        let known = older.borrow().get(path).cloned();
+        known.unwrap_or_else(|| {
+            let text = match git::file_at(root, base, path) {
+                Ok(text) => text.and_then(|text| String::from_utf8(text).ok()),
+                Err(why) => {
+                    fault.borrow_mut().get_or_insert(why);
+                    None
+                }
+            };
+            older.borrow_mut().insert(path.to_owned(), text.clone());
+            text
+        })
     };
     let (was, old_texts) = ways(&paths, &before);
     if let Some(why) = fault.into_inner() {
@@ -89,7 +99,9 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
         let is_old = was.iter().any(|old| {
             let is_ours = [(way.file.as_str(), &texts), (&old.file, &old_texts)]
                 .map(|(file, texts)| is_ours(file, texts));
-            is_ours[0] == is_ours[1] && old.start == way.start && old.minutes >= way.minutes
+            (old.file == way.file || is_ours == [false, false])
+                && old.start == way.start
+                && old.minutes >= way.minutes
         });
         if is_old {
             weighed.old += 1;

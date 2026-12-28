@@ -543,3 +543,200 @@ fn a_wait_is_found_behind_each_way_to_start_a_script() -> Fine {
         ],
     )
 }
+
+/// The first line of the program's own workflow over jobs that it holds.
+fn stamped(body: &str) -> Result<String, Box<dyn Error>> {
+    let said: serde_json::Value = yaml_serde::from_str(body)?;
+    let digest = hard_eng::tools::sha256_hex(said.to_string().as_bytes());
+    let digest = digest.get(..16).unwrap_or(&digest);
+    Ok(format!(
+        "# Written by `hard-eng install`, sha256:{digest}. Keep your own jobs in another file.\n{body}"
+    ))
+}
+
+#[test]
+fn an_edit_of_our_own_workflow_that_makes_it_no_slower_passes() -> Fine {
+    let own = ".github/workflows/ci.yml";
+    let jobs = |end| on_request(&[job("walk", &limited(50)), job("end", &needs("walk", end))]);
+    let ours = stamped(&jobs(50))?;
+    let edit = |from: &str, to: &str| {
+        assert!(ours.contains(from), "{ours}");
+        ours.replace(from, to)
+    };
+    let more = edit("{run: make walk}", "{run: make walk}, {run: make more}");
+    let quicker = edit(&needs("walk", 50), &needs("walk", 40));
+    let slower = edit(&needs("walk", 50), &needs("walk", 60));
+    let beside = on_request(&[job("unit", &limited(40))]);
+    each(
+        "ours",
+        &[(own, &ours)],
+        &[
+            ("one more step", &[(own, more)], None),
+            ("a shorter limit", &[(own, quicker)], None),
+            ("a longer one", &[(own, slower)], Some("1 h 50 min")),
+            ("a slow file beside it", &[(CHECKS, beside)], Some("40 min")),
+        ],
+    )
+}
+
+#[test]
+fn a_word_with_an_expression_of_the_host_is_read_to_its_end() -> Fine {
+    let packages = "{\"name\": \"tools\", \"scripts\": {\"build\": \"true\"}}\n";
+    let step = |run: &str| {
+        let step = format!("run: '{run}', working-directory: tools");
+        gate(5).replace(&format!("run: node {GATE}"), &step)
+    };
+    let zip = step("zip \"app-${{ matrix.os }}.zip\" dist");
+    let api = step("gh api \"repos/${{ github.repository }}/pulls/1/files\"");
+    let base = [("tools/package.json", packages)];
+    each(
+        "words",
+        &base,
+        &[
+            ("the name of a file", &[(CHECKS, zip)], None),
+            ("an address", &[(CHECKS, api)], None),
+        ],
+    )
+}
+
+#[test]
+fn a_script_counts_only_where_it_runs_and_a_hint_starts_nothing() -> Fine {
+    let nightly = ".github/workflows/nightly.yml";
+    let waits = "gh run list --workflow rounds.yml --commit \"$HEAD\"\n";
+    let step = |run: &str| gate(5).replace(&format!("run: node {GATE}"), &format!("run: '{run}'"));
+    let shell = |text: &str| {
+        let checks = step("bash scripts/own.sh");
+        [(CHECKS, checks), ("scripts/own.sh", text.to_owned())]
+    };
+    let node = |text: &str| [(CHECKS, gate(5)), (GATE, text.to_owned())];
+    let on_push = gate(5)
+        .replace("on: {pull_request: {}}", "on: {pull_request: {}, push: {}}")
+        .replace(
+            &format!("{{run: node {GATE}}}"),
+            "{if: github.event_name == 'push', run: bash scripts/wait.sh}",
+        );
+    let two = Some("2 h 5 min");
+    each(
+        "runs",
+        &[
+            (ROUNDS, FIVE_ROUNDS),
+            (nightly, NIGHTLY),
+            ("scripts/wait.sh", waits),
+            ("scripts/wait.mjs", ASKS),
+        ],
+        &[
+            (
+                "only linted",
+                &[(CHECKS, step("shellcheck scripts/wait.sh"))],
+                None,
+            ),
+            (
+                "only parsed",
+                &[(CHECKS, step("bash -n scripts/wait.sh"))],
+                None,
+            ),
+            (
+                "only named",
+                &[(CHECKS, step("echo see scripts/wait.sh"))],
+                None,
+            ),
+            (
+                "only tested",
+                &[(CHECKS, step("node --test scripts/wait.mjs"))],
+                None,
+            ),
+            ("a step of a push", &[(CHECKS, on_push)], None),
+            (
+                "run",
+                &[(CHECKS, step("bash -euo pipefail scripts/wait.sh"))],
+                two,
+            ),
+            (
+                "run by its path",
+                &[(CHECKS, step("./scripts/wait.sh"))],
+                two,
+            ),
+            (
+                "a hint for a person",
+                &shell(
+                    "gh run list --workflow rounds.yml --commit \"$HEAD\" | grep success || { echo 'Start gh workflow run rounds.yml first'; exit 1; }\n",
+                ),
+                two,
+            ),
+            (
+                "a comment",
+                &shell(&format!(
+                    "# start it with: gh workflow run rounds.yml\n{waits}"
+                )),
+                two,
+            ),
+            (
+                "a start of another workflow",
+                &shell(&format!("gh workflow run other.yml\n{waits}")),
+                two,
+            ),
+            (
+                "the title of the workflow",
+                &shell("gh run list -w Rounds -c \"$HEAD\"\n"),
+                two,
+            ),
+            (
+                "a stop of old runs",
+                &shell(&format!(
+                    "id=$({}--json databaseId)\ngh run cancel \"$id\"\n",
+                    waits.replace('\n', " ")
+                )),
+                None,
+            ),
+            (
+                "a variable with that name",
+                &shell(
+                    "headSha=$(gh run list --workflow nightly.yml --limit 1 --json headSha --jq '.[0].headSha')\n",
+                ),
+                None,
+            ),
+            (
+                "the same from the address",
+                &shell(
+                    "head_sha=$(gh api 'repos/o/n/actions/workflows/nightly.yml/runs?status=success&per_page=1' --jq '.workflow_runs[0].head_sha')\n",
+                ),
+                None,
+            ),
+            (
+                "the last run, unpacked",
+                &node(
+                    "const { workflow_runs } = await api('actions/workflows/nightly.yml/runs?per_page=1');\nconst [{ id, head_sha }] = workflow_runs;\nconsole.log(id, head_sha);\n",
+                ),
+                None,
+            ),
+            (
+                "a hint in a program",
+                &node(
+                    "// gh workflow run nightly.yml\nconst runs = await api('actions/workflows/nightly.yml/runs');\nif (!runs.some((run) => run.head_sha === head)) throw new Error('gh workflow run nightly.yml');\n",
+                ),
+                Some("5 h 5 min"),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn parts_that_are_left_out_and_limits_of_each_step_are_read() -> Fine {
+    let matrix = "    strategy: {max-parallel: 1, matrix: {os: [a, b, c], node: [1, 2, 3], exclude: [{os: b}, {os: c}]}}\n";
+    let parts = on_request(&[job("unit", &(matrix.to_owned() + &limited(5)))]);
+    let steps = |minutes: u64| {
+        let one = format!(
+            "steps: [{{run: make unit, timeout-minutes: {minutes}}}, {{run: make b, timeout-minutes: 5}}]"
+        );
+        on_request(&[job("unit", "").replace("steps: [{run: make unit}]", &one)])
+    };
+    each(
+        "parts",
+        &[],
+        &[
+            ("three parts of nine", &[(CHECKS, parts)], None),
+            ("short steps", &[(CHECKS, steps(20))], None),
+            ("a long step", &[(CHECKS, steps(40))], Some("45 min")),
+        ],
+    )
+}

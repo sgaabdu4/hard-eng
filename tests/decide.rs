@@ -896,10 +896,12 @@ impl World {
         self.takes(id, jobs);
     }
 
-    /// Green runs of other commits, the newest first.
+    /// Green runs of the same workflow for other commits, the newest first.
     fn others_ran(&mut self, runs: &[&[Slot]]) {
         for (at, jobs) in (1000..).zip(runs) {
-            self.recent.push(timed(&format!("{at:040}"), at, jobs));
+            let mut run = timed(&format!("{at:040}"), at, jobs);
+            run["path"] = json!(SLOW);
+            self.recent.push(run);
             self.takes(at, jobs);
         }
     }
@@ -921,7 +923,7 @@ const NO_BROWSERS: &[Slot] = &[("build", 0, 0, 2)];
 #[test]
 fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(), Box<dyn Error>> {
     let base = case("decide-real-time")?;
-    let rows: [Pace; 7] = [
+    let rows: [Pace; 9] = [
         ("within the goal", &[("all", 0, 0, 20)], &[QUICK; 5], None),
         (
             "a job got slower",
@@ -951,6 +953,31 @@ fn checks_that_ran_longer_than_the_goal_and_than_usual_are_refused() -> Result<(
                 LONG,
             ],
             None,
+        ),
+        (
+            "long work that was last needed many commits ago",
+            LONG,
+            &[
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                NO_BROWSERS,
+                LONG,
+                LONG,
+                LONG,
+            ],
+            None,
+        ),
+        (
+            "one slow commit is no habit",
+            LONG,
+            &[QUICK, QUICK, LONG, QUICK],
+            Some("10 are usual here"),
         ),
         (
             "side by side",
@@ -1025,6 +1052,14 @@ fn a_shorter_run_beside_it_hides_no_long_one() -> Result<(), Box<dyn Error>> {
             "{ended}: {}",
             answer.err
         );
+
+        // A newer green run, in which the long job had nothing to do.
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, LONG);
+        world.head_ran(&base.head, OWN + 1, NO_BROWSERS);
+        world.others_ran(&[QUICK; 5]);
+        let answer = paced(&base, world)?;
+        assert!(answer.err.contains("checks-too-slow"), "{}", answer.err);
 
         // The other way round: green in time, then a long one that somebody stopped.
         let mut world = standard(&base)?;
@@ -1103,6 +1138,30 @@ fn a_project_that_was_given_more_time_is_measured_against_it() -> Result<(), Box
             answer.err
         );
     }
+    Ok(())
+}
+
+#[test]
+fn more_time_that_a_person_gave_meanwhile_is_no_change_of_the_request() -> Result<(), Box<dyn Error>>
+{
+    let file = "hard-eng.json";
+    let repo = repo("decide-time-meanwhile", false)?;
+    let plain = fs::read_to_string(repo.root.join(file))?;
+    let root = repo.root.clone();
+    let mut case = case_from(repo, "", |repo| {
+        repo.append("packages/shared/src/money.ts", ADDITION)?;
+        Ok(fs::write(
+            repo.root.join(file),
+            plain.replacen('{', "{\n", 1),
+        )?)
+    })?;
+    git(&root, &["checkout", "-q", "--detach", &case.repo.base])?;
+    let given = plain.replacen('{', "{\"way_minutes\": 40, ", 1);
+    fs::write(root.join(file), given)?;
+    git(&root, &["commit", "-q", "-a", "-m", "time"])?;
+    case.repo.base = git(&root, &["rev-parse", "HEAD"])?;
+    let answer = ask(&case, &start(standard(&case)?)?, &[])?;
+    assert!(!answer.err.contains("workflow-changed"), "{}", answer.err);
     Ok(())
 }
 

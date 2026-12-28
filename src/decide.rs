@@ -123,7 +123,9 @@ impl Witness for Host {
     fn judge_changed(&self, config: &Config, base: &str, head: &str) -> Read<()> {
         let mut changed = changed_by_request(config, base, head)?;
         let at = |rev: &str| way_minutes(config, rev);
-        let is_time = changed.iter().any(|path| path == project::FILE) && at(base)? != at(head)?;
+        // The base can have moved since.
+        let from = git::merge_base(&config.root, base, head).unwrap_or_else(|_| base.to_owned());
+        let is_time = changed.iter().any(|path| path == project::FILE) && at(&from)? != at(head)?;
         changed.retain(|path| {
             JUDGES.iter().any(|judge| path.starts_with(judge)) || (is_time && path == project::FILE)
         });

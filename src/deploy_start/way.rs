@@ -11,6 +11,8 @@ use yaml_serde::Value as Yaml;
 /// GitHub stops a job without a limit of its own after this many minutes.
 const NO_LIMIT: u64 = 360;
 const PUSH: &str = "a push";
+/// How many jobs of a row a refusal names.
+const SHOWN: usize = 8;
 /// The longest way through the workflow that the program writes itself, with the jobs for a Mac.
 pub const OWN_WAY: u64 = 115;
 /// Each check of a request, and then the way to live, must be through in this time when it uses all of its limits.
@@ -111,6 +113,16 @@ fn minutes(value: Option<&Yaml>, scene: &Scene<'_>) -> Option<u64> {
     known?.into_iter().max()
 }
 
+/// The time of a job in which each step has its own limit.
+fn of_steps(job: &Yaml, scene: &Scene<'_>) -> Option<u64> {
+    let steps = job.get("steps")?.as_sequence()?;
+    let each = steps
+        .iter()
+        .map(|step| minutes(step.get("timeout-minutes"), scene));
+    let each: Option<Vec<u64>> = each.collect();
+    each.map(|each| each.into_iter().fold(0, u64::saturating_add))
+}
+
 /// How often a job runs one after another because of its matrix.
 fn turns(job: &Yaml, scene: &Scene<'_>) -> u64 {
     let strategy = job.get("strategy");
@@ -118,14 +130,41 @@ fn turns(job: &Yaml, scene: &Scene<'_>) -> u64 {
     let Some(matrix) = matrix else { return 1 };
     let mut jobs = 1_u64;
     let mut extra = 0_u64;
+    let mut parts: Vec<BTreeMap<&str, &Yaml>> = vec![BTreeMap::new()];
     for (name, values) in matrix {
-        let count = values.as_sequence().map_or(1, Vec::len);
-        let count = u64::try_from(count).unwrap_or(1);
+        let values = values.as_sequence().map_or(&[][..], Vec::as_slice);
+        let count = u64::try_from(values.len()).unwrap_or(1).max(1);
         match name.as_str() {
             Some("include") => extra = count,
-            Some("exclude") => {}
-            _ => jobs = jobs.saturating_mul(count.max(1)),
+            Some("exclude") | None => {}
+            Some(name) => {
+                jobs = jobs.saturating_mul(count);
+                // The host allows 256 parts.
+                if jobs <= 256 && !values.is_empty() {
+                    let with = |part: &BTreeMap<_, _>| {
+                        let part = part.clone();
+                        let next = move |value| {
+                            let mut part = part.clone();
+                            part.insert(name, value);
+                            part
+                        };
+                        values.iter().map(next).collect::<Vec<_>>()
+                    };
+                    parts = parts.iter().flat_map(with).collect();
+                }
+            }
         }
+    }
+    let out = matrix.get("exclude").and_then(Yaml::as_sequence);
+    for out in out.into_iter().flatten().filter_map(Yaml::as_mapping) {
+        let before = parts.len();
+        parts.retain(|part| {
+            let is_same = |(name, value): (&Yaml, &Yaml)| {
+                name.as_str().and_then(|name| part.get(name)) == Some(&value)
+            };
+            !out.iter().all(is_same)
+        });
+        jobs = jobs.saturating_sub(u64::try_from(before - parts.len()).unwrap_or(0));
     }
     if matrix.keys().all(|name| name.as_str() == Some("include")) {
         jobs = extra.max(1);
@@ -174,7 +213,8 @@ impl Reader<'_> {
                 Span::default()
             } else {
                 let stated = job.get("timeout-minutes");
-                let limit = minutes(stated, &scene);
+                let limit = minutes(stated, &scene)
+                    .or_else(|| stated.is_none().then(|| of_steps(job, &scene)).flatten());
                 let row = Row::of(Step {
                     file: workflow.file.to_owned(),
                     job: name.clone(),
@@ -186,13 +226,16 @@ impl Reader<'_> {
                     },
                 });
                 Span {
-                    whole: self.with_asked(job, row),
+                    whole: self.with_asked(job, &scene, row),
                     live: None,
                 }
             };
             one.whole = one.whole.times(turns);
             one.live = one.live.map(|row| row.times(turns));
-            if one.live.is_none() && delivers(name, job, &scene, self.files) {
+            if needed(run.start) == Some(PUSH)
+                && one.live.is_none()
+                && delivers(name, job, &scene, self.files)
+            {
                 one.live = Some(one.whole.clone());
             }
             own.insert(name, one);
@@ -201,10 +244,10 @@ impl Reader<'_> {
     }
 
     /// The time of a job with the runs by hand that must be green before it can be.
-    fn with_asked(&self, job: &Yaml, row: Row) -> Row {
+    fn with_asked(&self, job: &Yaml, scene: &Scene<'_>, row: Row) -> Row {
         let Some(held) = &self.asked else { return row };
         let mut most: Asked = None;
-        for command in scripts::of_job(job, self.read) {
+        for command in scripts::of_job(job, scene, self.read) {
             let known = held.borrow().get(&command).cloned();
             let one = known.unwrap_or_else(|| {
                 let found = self.asked(&command);
@@ -259,11 +302,14 @@ impl Reader<'_> {
     fn asked(&self, command: &Command) -> Asked {
         let mut most: Asked = None;
         let texts = scripts::reached(command, self.read);
-        let all = texts.join("\n");
-        for script in texts.iter().filter(|text| scripts::needs_runs(text)) {
+        let all: Vec<&str> = texts.iter().map(|script| script.text.as_str()).collect();
+        let all = all.join("\n");
+        for script in &texts {
             for (path, text) in self.files {
-                let name = path.rsplit('/').next().unwrap_or(path);
-                if dispatch(text).is_none() || starts_by_itself(text) || !script.contains(name) {
+                if dispatch(text).is_none()
+                    || starts_by_itself(text)
+                    || !script.needs_runs(path, text)
+                {
                     continue;
                 }
                 let one = self.by_hand(path, text);
@@ -510,7 +556,17 @@ impl Way {
         let named = |step: &Step| format!("`{}` {}", step.job, time(step.minutes));
         let row: Vec<String> = self.row.steps.iter().map(named).collect();
         let row = if row.len() > 1 {
-            format!(" These run one after the other: {}.", row.join(", "))
+            let left = row.len().saturating_sub(SHOWN);
+            let more = if left > 0 {
+                format!(" and {left} more")
+            } else {
+                String::new()
+            };
+            let shown: Vec<_> = row.into_iter().take(SHOWN).collect();
+            format!(
+                " These run one after the other: {}{more}.",
+                shown.join(", ")
+            )
         } else {
             String::new()
         };

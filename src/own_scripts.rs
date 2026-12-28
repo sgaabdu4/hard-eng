@@ -124,6 +124,8 @@ const RUNNERS: [&str; 11] = [
     "nx",
     "yarn",
 ];
+/// How many commands can stand inside each other. A word such as `a ${{ b }}` reads as itself again.
+const DEEPEST: usize = 3;
 /// With one of these words a runner starts the scripts of another package.
 const ELSEWHERE: [&str; 11] = [
     "-C",
@@ -192,11 +194,15 @@ fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
 
 /// Whether the words of a program start this script, of the same package or of another one.
 pub(crate) fn names(words: &[String], script: &str, is_same: bool) -> bool {
+    names_within(words, script, is_same, DEEPEST)
+}
+
+fn names_within(words: &[String], script: &str, is_same: bool, left: usize) -> bool {
     // A runner such as `concurrently` takes whole commands, each as one word.
-    let commands = words.iter().filter(|word| word.contains(' '));
+    let commands = words.iter().filter(|word| left > 0 && word.contains(' '));
     if commands
         .flat_map(|word| programs(word))
-        .any(|words| names(&words, script, is_same))
+        .any(|words| names_within(&words, script, is_same, left - 1))
     {
         return true;
     }

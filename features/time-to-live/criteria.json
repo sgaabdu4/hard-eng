@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Nobody can make the way of a change to live slow without a person who agrees. A new check of six hours is refused with its hours and the name of the slowest job.",
-  "scope": "The rule `way-too-long` adds up the `timeout-minutes` of the jobs in GitHub's workflows that run one after the other before a request can merge, and in a push before the last deploy ends, also in called workflows and in runs of the same commit that a script asks for although a person starts them. A change is refused only when the project's slowest way gets longer. `way_minutes` in hard-eng.json sets another limit, and only a person merges a change of it. Not judged: the pipeline of GitLab, a push that shows no deploy, a called workflow of another repository, and the time that a run waits for a machine. `decide` also reads how long the jobs of a request really worked.",
+  "scope": "The rule `way-too-long` adds up the `timeout-minutes` of the jobs in GitHub's workflows that run one after the other before a request can merge, and in a push before the last deploy ends, also in called workflows and in runs of the same commit that a script asks for although a person starts them. A change is refused only when the project's slowest way gets longer. `way_minutes` in hard-eng.json sets another limit, and only a person merges a change of it. Not judged: the pipeline of GitLab, a push that shows no deploy, a deploy that another finished workflow starts, a called workflow of another repository, and the time that a run waits for a machine. `decide` also reads how long the jobs of a request really worked.",
   "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
   "criteria": [
     {
@@ -122,12 +122,57 @@
       }
     },
     {
+      "id": "ours-edited",
+      "text": "An edit of the program's own workflow that makes it no slower passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "an_edit_of_our_own_workflow_that_makes_it_no_slower_passes"
+      }
+    },
+    {
+      "id": "host-words",
+      "text": "A command with an expression of the host is read to its end.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_word_with_an_expression_of_the_host_is_read_to_its_end"
+      }
+    },
+    {
+      "id": "only-what-runs",
+      "text": "Only a script that runs counts, and a hint or a comment that names a start does not take a wait away.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "a_script_counts_only_where_it_runs_and_a_hint_starts_nothing"
+      }
+    },
+    {
+      "id": "parts",
+      "text": "Parts of a matrix that are left out do not count, and limits of each step are added up.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/way_too_long.rs",
+        "test": "parts_that_are_left_out_and_limits_of_each_step_are_read"
+      }
+    },
+    {
       "id": "person-decides",
       "text": "A changed `way_minutes` is left to a person.",
       "proof": {
         "kind": "test",
         "file": "tests/decide.rs",
         "test": "more_time_for_the_way_to_live_is_left_to_a_person"
+      }
+    },
+    {
+      "id": "meanwhile",
+      "text": "More time that a person gave the project meanwhile is no change of the request.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "more_time_that_a_person_gave_meanwhile_is_no_change_of_the_request"
       }
     },
     {
