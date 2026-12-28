@@ -16,7 +16,7 @@ impl Thread {
 }
 
 /// With one more thread the slip is common enough to be asked for.
-const BEFORE: [&str; 4] = ["a1", "a2", "a3", "a4"];
+pub(super) const BEFORE: [&str; 4] = ["a1", "a2", "a3", "a4"];
 const SAYS: &str =
     "Hard Eng: the work is handed over, and this came back in the threads of this project:";
 const DAY: u64 = 24 * 60 * 60;
@@ -93,7 +93,7 @@ fn a_day_passes(world: &World) -> Tested {
 }
 
 /// A thread that makes the slip and hands its work over, with the id of the question.
-fn asked(world: &World, name: &str) -> Result<(String, Option<String>), Box<dyn Error>> {
+pub(super) fn asked(world: &World, name: &str) -> Result<(String, Option<String>), Box<dyn Error>> {
     asked_at(world, name, now()?, false)
 }
 
