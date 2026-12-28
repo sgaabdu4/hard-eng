@@ -233,6 +233,34 @@ fn a_plan_may_name_files_that_the_work_adds_and_a_fault_stops_it() -> Tested {
 }
 
 #[test]
+fn a_test_of_deno_proves_a_row_and_no_regression() -> Tested {
+    let project = Project::new("plan-deno-test")?;
+    let file = "functions/total.test.ts";
+    let code = "Deno.test(\"adds a price\", () => {});\nDeno.test({\n  name: \"adds two\",\n  fn() {},\n});\n";
+    let row = |id: &str, name: &str| test_row(id, "test", file, name);
+    let rows = criteria(&[row("one", "adds a price"), row("two", "adds two")]);
+    project.commit(&[(file, code), (CRITERIA, &rows)])?;
+    let untold =
+        "row 1 (one): not run: functions/total.test.ts holds a test of Deno, and no deno.json";
+    project.plan("verify")?.says(0, &[untold]);
+    project.commit(&[("functions/deno.json", "{}\n")])?;
+    let told = project.plan("verify")?;
+    told.says(0, &["verified 2 rows"]);
+    assert!(!told.out.contains("not run"), "{}", told.out);
+
+    project.commit(&[(CRITERIA, &criteria(&[row("one", "adds three")]))])?;
+    let gone = "row 1 (one): functions/total.test.ts holds no test of this name";
+    project.plan("verify")?.says(1, &[gone]);
+    let fault = regression_row("red", file, "adds a price", FIX);
+    project.commit(&[(CRITERIA, &criteria(&[fault]))])?;
+    let told =
+        "row 1 (red): functions/total.test.ts holds a test of Deno, and a regression row needs";
+    project.plan("plan")?.says(1, &[told]);
+    project.plan("verify")?.says(1, &[told]);
+    Ok(())
+}
+
+#[test]
 fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
     let project = Project::new("plan-test-waits")?;
     let old = "packages/app/old.test.ts";

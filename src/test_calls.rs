@@ -21,6 +21,7 @@ pub(crate) const MODIFIERS: [&str; 9] = [
     "todoIf",
 ];
 
+const DENO: &str = "Deno";
 const ON_A_DEVICE: &str = "integration_test";
 
 /// Whether a row of a criteria file can name a test of this file.
@@ -202,6 +203,12 @@ pub fn named<'a>(file: &str, source: &'a str, name: &str) -> Result<Calls<'a>, N
         [call] => Calls::One(call.text),
         _ => Calls::Several,
     })
+}
+
+/// Whether the one test that a name means is a `Deno.test`, which nothing but Deno can start.
+pub(crate) fn is_of_deno(file: &str, source: &str, name: &str) -> bool {
+    let calls = found(file, source, name).unwrap_or_default();
+    matches!(calls.as_slice(), [call] if call.text.starts_with(DENO))
 }
 
 /// The text of the one call that `name` names, without its title.
@@ -502,8 +509,13 @@ fn call_of<'a>(
         return None;
     }
     let found = modifiers(node.child_by_field_name("function")?, source, is_one)?;
-    let title = code::arguments(node).first().copied()?;
     let start = node.start_byte();
+    let first = code::arguments(node).first().copied()?;
+    let is_deno = source.get(start..)?.starts_with(DENO);
+    let title = match named_field(first, source) {
+        Some(name) if is_deno => name,
+        _ => first,
+    };
     let call = Call {
         text: source.get(node.byte_range())?,
         title: title.start_byte().checked_sub(start)?..title.end_byte().checked_sub(start)?,
@@ -513,6 +525,20 @@ fn call_of<'a>(
         is_plain: is_plain(node, source, words),
     };
     Some((literal(title, source)?, call))
+}
+
+/// The value of `name` in `Deno.test({ name: "sum", fn() {} })`.
+fn named_field<'a>(options: Node<'a>, source: &str) -> Option<Node<'a>> {
+    let mut cursor = options.walk();
+    let mut fields = options
+        .named_children(&mut cursor)
+        .filter(|field| field.kind() == "pair");
+    let is_name = |field: &Node<'_>| {
+        let key = field.child_by_field_name("key");
+        key.and_then(|key| source.get(key.byte_range())) == Some("name")
+    };
+    let field = fields.find(is_name)?;
+    field.child_by_field_name("value")
 }
 
 /// `None`: no group. `Some(None)`: a group whose title is no literal text.
@@ -575,9 +601,13 @@ fn modifiers<'a>(
                 return is_one(text(callee)?).then_some(found);
             }
             "member_expression" => {
+                let object = callee.child_by_field_name("object")?;
                 let word = text(callee.child_by_field_name("property")?)?;
+                if object.kind() == "identifier" && text(object) == Some(DENO) {
+                    return (word == "test" && is_one(word)).then_some(found);
+                }
                 found.push(*MODIFIERS.iter().find(|known| **known == word)?);
-                callee.child_by_field_name("object")?
+                object
             }
             // `blocTest<Counter, int>(…)` in Dart.
             "call_expression" | "instantiation_expression" => {
@@ -657,6 +687,20 @@ mod tests {
             ("// test('sum', () => {})", Calls::None),
             ("const a = \"test('sum', () => {})\"", Calls::None),
             ("other(", Calls::None),
+            (
+                "Deno.test(\n  'sum', () => {})",
+                Calls::One("Deno.test(\n  'sum', () => {})"),
+            ),
+            (
+                "Deno.test({ fn() {}, name: 'sum' })",
+                Calls::One("Deno.test({ fn() {}, name: 'sum' })"),
+            ),
+            ("Deno.test('sum', a); test('sum', b)", Calls::Several),
+            ("Deno.test(name, { name: 'sum' })", Calls::None),
+            ("Deno.test({ name: 'a', other: 'sum' })", Calls::None),
+            ("Deno.test('a', (t) => t.step('sum', b))", Calls::None),
+            ("Deno.bench('sum', () => {})", Calls::None),
+            ("Other.test('sum', () => {})", Calls::None),
         ];
         for (source, wanted) in cases {
             assert_eq!(named("a.test.ts", source, "sum"), Ok(wanted), "{source}");
