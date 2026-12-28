@@ -630,3 +630,53 @@ fn a_folder_of_another_tool_is_left_alone() -> Tested {
     says(&project, "environments/live/main.tf", "a = 2\n", &[], &[])?;
     says(&project, ".env.staging", "A=1\n", &[], &[])
 }
+
+#[test]
+fn a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in() -> Tested {
+    let config = r#"{"projectId": "p", "tablesDB": [{"$id": "main"}], "tables": []}"#;
+    let project = Project::new("settings-appwrite-cli", &[("appwrite.config.json", config)])?;
+    let package = |version: &str| {
+        format!(
+            "{{\n  \"private\": true,\n  \"devDependencies\": {{\n    \"appwrite-cli\": \"{version}\"\n  }}\n}}\n"
+        )
+    };
+    let script = |words: &str| format!("#!/bin/sh\nset -eu\n{words} push tables --all --force\n");
+    let rule = "appwrite-cli-deletes";
+    let judge = |path: &str, text: &str, is_bad: bool| -> Tested {
+        project.clean()?;
+        project.write(path, text)?;
+        let said = project.check()?;
+        assert_eq!(said.contains(rule), is_bad, "{path} {text}\n{said}");
+        assert!(!is_bad || said.contains("Take 28.12.0 or later"), "{said}");
+        Ok(())
+    };
+    for bad in ["11.0.0", "^27.3.0", "28.11.0"] {
+        judge("package.json", &package(bad), true)?;
+    }
+    for good in ["10.0.0", "28.12.0", "~28.14.0", "29.0.1", "latest"] {
+        judge("package.json", &package(good), false)?;
+    }
+    judge("deploy.sh", &script("npx appwrite-cli@28.2.0"), true)?;
+    judge("deploy.sh", &script("npx appwrite-cli@25"), true)?;
+    judge("deploy.sh", &script("npx appwrite-cli@28"), false)?;
+    judge("deploy.sh", &script("appwrite-cli"), false)?;
+    judge(
+        "mise.toml",
+        "[tools]\n\"npm:appwrite-cli\" = \"22.0.0\"\n",
+        true,
+    )?;
+    // Without tables in the config nothing can be deleted.
+    let bare = Project::new("settings-appwrite-cli-bare", &[("README.md", "a\n")])?;
+    bare.write("package.json", &package("27.3.0"))?;
+    assert!(!bare.check()?.contains(rule));
+    let old = Project::new(
+        "settings-appwrite-cli-old",
+        &[
+            ("appwrite.config.json", config),
+            ("package.json", &package("27.3.0")),
+        ],
+    )?;
+    old.write("package.json", &package("27.3.0").replace("true", "false"))?;
+    assert!(!old.check()?.contains(rule));
+    Ok(())
+}

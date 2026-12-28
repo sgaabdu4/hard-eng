@@ -200,6 +200,7 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
         || environments::reads(changes)
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
+        || crate::old_appwrite::reads(changes)
         || query_columns::reads(changes)
         || project.needs_documents()
 }
@@ -1022,6 +1023,11 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
     )?);
     judged.add(crate::plain_http::judge(
+        run.root,
+        run.changes,
+        |file, line| fresh.has(file, line),
+    ));
+    judged.add(crate::old_appwrite::judge(
         run.root,
         run.changes,
         |file, line| fresh.has(file, line),
