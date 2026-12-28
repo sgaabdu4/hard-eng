@@ -102,10 +102,19 @@ jobs:
     if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Ask if this is a new version
+        id: version
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
+        run: |
+          git fetch --quiet --depth=1 origin "$BASE_SHA"
+          evals/versions/run.sh changed "$BASE_SHA" >> "$GITHUB_OUTPUT"
       - name: Install the pinned toolchain
         run: rustup toolchain install
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -292,8 +301,62 @@ jobs:
           HARD_ENG_TEST_BROWSER: /opt/google/chrome/chrome
         run: ./gate.sh alone "$RUNNER_TEMP/programs"
 
+  packed:
+    needs: [proved, build]
+    if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.outputs.version == 'new' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Build the program as a release holds it
+        run: cargo build --locked --release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed
+          path: /home/runner/target/release/hard-eng
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # A new version is compared with the public one before it, on projects of others.
+  versions:
+    needs: [proved, build, packed]
+    if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.outputs.version == 'new' && needs.packed.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        repository: [ky, zustand, itsdangerous, equatable, nvm, xsv]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packed
+          path: ${{ runner.temp }}/packed
+      - name: Compare the two versions
+        env:
+          REPOSITORY: ${{ matrix.repository }}
+          TRIAL_TOKEN: ${{ github.token }}
+        run: evals/versions/run.sh compare "$RUNNER_TEMP/packed/hard-eng" "$REPOSITORY" "$RUNNER_TEMP/versions"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: versions-${{ matrix.repository }}
+          path: ${{ runner.temp }}/versions/numbers.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 30
+
   gate:
-    needs: [proved, stage, lint, build, tests, timed, alone, fixture, check, verify]
+    needs: [proved, stage, lint, build, tests, timed, alone, fixture, check, verify, versions]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -314,9 +377,11 @@ jobs:
           STAGE_CHECK: ${{ needs.stage.outputs.check }}
           STAGE_VERIFY: ${{ needs.stage.outputs.verify }}
           PROVED: ${{ needs.proved.outputs.proved }}
+          VERSION: ${{ needs.build.outputs.version }}
+          VERSIONS: ${{ needs.versions.result }}
           EVENT: ${{ github.event_name }}
         run: |
-          echo "proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, alone $ALONE, fixture $FIXTURE, check $CHECK, verify $VERIFY"
+          echo "proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, timed $TIMED, alone $ALONE, fixture $FIXTURE, check $CHECK, verify $VERIFY, ${VERSION:-no} version, versions $VERSIONS"
           wanted=success
           if test "$EVENT" = push && test "$PROVED" = yes; then wanted=skipped; fi
           test "$LINT" = "$wanted"
@@ -325,6 +390,11 @@ jobs:
           test "$TIMED" = "$wanted"
           test "$ALONE" = "$wanted"
           test "$FIXTURE" = "$wanted"
+          case "$wanted:$VERSION" in
+            success:new) test "$VERSIONS" = success ;;
+            success:same | skipped:) test "$VERSIONS" = skipped ;;
+            *) false ;;
+          esac
           # The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.
           covered() {
             test "$EVENT" = push && test "$1" = skipped && test "$STAGE" = success || return 1
