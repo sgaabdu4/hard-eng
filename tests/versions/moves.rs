@@ -405,3 +405,24 @@ fn an_override_for_some_versions_moves_beside_the_direct_package() -> Fine {
     }
     is_only_versions(&shop)
 }
+
+#[test]
+fn a_package_with_a_patch_of_the_project_is_refused_with_its_next_step() -> Fine {
+    let patched = one(r#""steps": "1.0.0""#).replace(
+        "{ \"name\"",
+        r#"{ "patchedDependencies": { "steps@1.0.0": "patches/steps.patch" }, "name""#,
+    );
+    let patch = "diff --git a/one.js b/one.js\nnew file mode 100644\n--- /dev/null\n+++ b/one.js\n@@ -0,0 +1 @@\n+1;\n";
+    let shop = shop(
+        "move-patched",
+        &[("package.json", &patched), ("patches/steps.patch", patch)],
+    )?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    let step = "  steps@1.0.0 has a patch of this project, patches/steps.patch. Next step: set steps to 1.2.0 by hand in package.json and in the key of patchedDependencies, run bun install --ignore-scripts, and test that the patch still does its work";
+    let all = text(&out.stdout);
+    assert!(all.lines().any(|own| own == step), "{all}");
+    assert_eq!(shop.read("package.json")?, patched);
+    Ok(())
+}
