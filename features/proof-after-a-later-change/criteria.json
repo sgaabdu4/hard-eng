@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A later change of a repaired file takes no proof away.",
+  "scope": "A regression row whose test came in the commit of its fix. A test that came after its fix is judged as before.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "later", "text": "The test runs on the code before the fix, and one that passes there proves nothing.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_later_change_of_the_fixed_file_takes_no_proof_away" } }
+  ]
+}
