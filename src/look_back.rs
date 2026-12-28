@@ -2,6 +2,7 @@
 
 use crate::guard;
 use crate::hook;
+use crate::packages::unix_seconds;
 use crate::tools::sha256_hex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -12,6 +13,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const FORMAT: u32 = 1;
+/// Read on real threads: from 5 threads on 16 of 20 repeats were lessons, with 3 or 4 only 6 of 12, so those are listed.
+const ASKED_FROM: usize = 5;
 /// From this number on a repeat is told.
 const LEAST: u32 = 3;
 const MOST_FAILURES: usize = 300;
@@ -136,6 +139,17 @@ fn events(line: &[u8]) -> Vec<Event> {
         ("event_msg", _, Some(payload)) => of_codex(&payload),
         _ => Vec::new(),
     }
+}
+
+/// When the client wrote the row, or 0 when it does not say.
+fn second_of(line: &[u8]) -> u64 {
+    #[derive(Deserialize)]
+    struct Stamp {
+        timestamp: String,
+    }
+    let stamp = serde_json::from_slice::<Stamp>(line).ok();
+    let second = stamp.and_then(|stamp| unix_seconds(&stamp.timestamp));
+    second.and_then(|at| at.try_into().ok()).unwrap_or(0)
 }
 
 fn said(line: &[u8]) -> Option<Event> {
@@ -548,6 +562,9 @@ struct Failure {
     slip: Option<String>,
     asked: u64,
     answered: u64,
+    /// The second of its last answer as the client wrote it, or 0.
+    #[serde(default)]
+    when: u64,
 }
 
 /// What is kept of one thread: counts, digests and places, and no word of it.
@@ -573,6 +590,9 @@ pub(crate) struct Seen {
     is_stopped: bool,
     /// Work was handed over since the last look at all threads.
     pub is_delivered: bool,
+    /// A failure or a word against the work came since then.
+    #[serde(default)]
+    pub has_news: bool,
 }
 
 fn digest(parts: &[&str]) -> String {
@@ -596,6 +616,7 @@ impl Seen {
             against: Vec::new(),
             is_stopped: false,
             is_delivered: false,
+            has_news: false,
         }
     }
 
@@ -603,7 +624,7 @@ impl Seen {
         self.format == FORMAT && self.record == record
     }
 
-    fn origin(&self) -> &str {
+    pub(crate) fn origin(&self) -> &str {
         self.origin.as_ref().unwrap_or(&self.record)
     }
 
@@ -611,14 +632,14 @@ impl Seen {
     pub(crate) fn read(&mut self, rows: &[u8]) {
         for line in rows.split_inclusive(|byte| *byte == b'\n') {
             for event in events(line) {
-                self.see(event);
+                self.see(event, line);
             }
             self.place += line.len() as u64;
         }
         self.trim();
     }
 
-    fn see(&mut self, event: Event) {
+    fn see(&mut self, event: Event, line: &[u8]) {
         match event {
             Event::Call { id, tool, command } => {
                 self.is_stopped = false;
@@ -640,15 +661,17 @@ impl Seen {
             }
             Event::Failed { id, text } => {
                 if let Some(call) = self.calls.remove(&digest(&[&id])) {
-                    self.fail(&call, &text);
+                    self.fail(&call, &text, second_of(line));
                 }
             }
             Event::Stopped => {
+                self.has_news = true;
                 self.steered += u32::from(!self.is_stopped);
                 self.is_stopped = true;
             }
             Event::Said(words) => {
                 if is_against(&words) {
+                    self.has_news = true;
                     self.steered += u32::from(!self.is_stopped);
                     if self.against.len() == LEAST as usize {
                         self.against.remove(0);
@@ -660,7 +683,7 @@ impl Seen {
         }
     }
 
-    fn fail(&mut self, call: &Call, text: &str) {
+    fn fail(&mut self, call: &Call, text: &str, when: u64) {
         let Some(fault) = fault(text, call.is_command) else {
             return;
         };
@@ -677,10 +700,13 @@ impl Seen {
                 slip: kind.program.map(slip),
                 asked: 0,
                 answered: 0,
+                when: 0,
             });
+        self.has_news = true;
         failure.times += 1;
         failure.asked = call.row;
         failure.answered = self.place;
+        failure.when = when;
     }
 
     /// What was seen least often, and longest ago, goes first.
@@ -812,8 +838,9 @@ impl Repeat<'_> {
     /// What a turn end may tell of the thread that it ends, by a name that holds no word. A repeat in one thread is right work too often.
     fn name(&self, origin: &str) -> Option<String> {
         match self {
-            Repeat::Across { all, .. } => {
-                let is_here = all.iter().any(|one| one.seen.origin() == origin);
+            Repeat::Across { threads, all } => {
+                let is_here =
+                    *threads >= ASKED_FROM && all.iter().any(|one| one.seen.origin() == origin);
                 let slip = all.first()?.failure.slip.clone();
                 slip.filter(|_| is_here)
             }
@@ -822,6 +849,15 @@ impl Repeat<'_> {
                 (seen.origin() == origin).then(|| digest(&["steered", origin]))
             }
         }
+    }
+
+    /// The second of the last failure of the thread, or 0.
+    fn when(&self, origin: &str) -> u64 {
+        let Repeat::Across { all, .. } = self else {
+            return 0;
+        };
+        let here = all.iter().filter(|one| one.seen.origin() == origin);
+        here.map(|one| one.failure.when).max().unwrap_or(0)
     }
 }
 
@@ -885,17 +921,18 @@ pub(crate) fn told(all: &[&Seen], rows: Rows) -> Vec<String> {
     lines.take(MOST_TOLD).collect()
 }
 
-/// The lines on the thread `of`, each with its name, without those that were told before.
+/// The lines on the thread `of`, each with its name. `added` gets the name and the second of the last failure in it, and gives the end of the line, or none to leave it out.
 pub(crate) fn untold(
     all: &[&Seen],
     of: &Seen,
-    is_told: &dyn Fn(&str) -> bool,
+    added: &dyn Fn(&str, u64) -> Option<String>,
     rows: Rows,
 ) -> Vec<(String, String)> {
     let lines = repeats(all);
     let lines = lines.iter().filter_map(|repeat| {
-        let name = repeat.name(of.origin()).filter(|name| !is_told(name))?;
-        Some((name, repeat.line(rows, Some(of.origin()))?))
+        let name = repeat.name(of.origin())?;
+        let end = added(&name, repeat.when(of.origin()))?;
+        Some((name, repeat.line(rows, Some(of.origin()))? + &end))
     });
     lines.take(MOST_AT_ONCE).collect()
 }

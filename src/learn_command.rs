@@ -8,7 +8,8 @@ use crate::learn_store::Book;
 use crate::look_back_store;
 use crate::{blocked_write, check, git, jobs, rules};
 use std::borrow::Cow;
-use std::path::{Component, Path};
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -25,6 +26,8 @@ const JOBS: [&str; 10] = [
     jobs::COVERED,
 ];
 const LONGEST: usize = 300;
+/// A shorter reason holds no reason.
+const SHORTEST: usize = 10;
 const WAIT: Duration = Duration::from_secs(10);
 const ANSWER: &str = "hard-eng learn --cause <id> --assumed <text> --seen <text> --result <text>";
 
@@ -35,8 +38,16 @@ struct Args<'a> {
 
 enum Words<'a> {
     Tell,
-    Answer { id: &'a str, texts: [&'a str; 3] },
+    Answer {
+        id: &'a str,
+        texts: [&'a str; 3],
+    },
     Escaped(Fault<'a>),
+    Lesson {
+        id: &'a str,
+        by: Option<&'a str>,
+        reason: Option<&'a str>,
+    },
 }
 
 struct Fault<'a> {
@@ -56,6 +67,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         Words::Tell => tell(root),
         Words::Answer { id, texts } => answer(root, id, texts),
         Words::Escaped(fault) => escaped(root, &fault),
+        Words::Lesson { id, by, reason } => lesson(root, id, by, reason),
     };
     match done {
         Ok((text, code)) => crate::blocked_tell::said(&text, code),
@@ -69,6 +81,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
 fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
     let [mut root, mut id, mut assumed, mut seen, mut result] = [None; 5];
     let [mut rule, mut file, mut job, mut now_by] = [None; 4];
+    let [mut lesson, mut by, mut reason] = [None; 3];
     let mut is_escaped = false;
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
@@ -78,6 +91,9 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
         }
         let slot = match *flag {
             "--root" => &mut root,
+            "--lesson" => &mut lesson,
+            "--by" => &mut by,
+            "--reason" => &mut reason,
             "--cause" => &mut id,
             "--assumed" => &mut assumed,
             "--seen" => &mut seen,
@@ -103,7 +119,12 @@ fn parse<'a>(words: &[&'a str]) -> Option<Args<'a>> {
         _ => return None,
     };
     let words = match (id, assumed, seen, result, fault) {
-        (None, None, None, None, None) => Words::Tell,
+        (None, None, None, None, None) => match lesson {
+            None if by.is_none() && reason.is_none() => Words::Tell,
+            Some(id) if by.is_some() != reason.is_some() => Words::Lesson { id, by, reason },
+            _ => return None,
+        },
+        _ if lesson.or(by).or(reason).is_some() => return None,
         (None, None, None, None, Some(fault)) => Words::Escaped(fault),
         (Some(id), Some(assumed), Some(seen), Some(result), None) => Words::Answer {
             id,
@@ -134,6 +155,7 @@ fn tell(root: &Path) -> Result<(String, u8), String> {
         text.push_str("What repeated in this project, in the threads of the last 30 days:\n");
         text.extend(repeated.into_iter().map(|line| line + "\n"));
     }
+    text.extend(look_back_store::counted(root).map(|line| line + "\n"));
     Ok((text, code))
 }
 
@@ -211,6 +233,101 @@ fn answer(root: &Path, id: &str, texts: [&str; 3]) -> Result<(String, u8), Strin
     Ok((format!("Stored the answer for {what}.\n"), 0))
 }
 
+/// Endings of files that people and agents read and no program obeys.
+const TEXTS: [&str; 11] = [
+    "adoc", "asciidoc", "markdown", "md", "mdc", "mdx", "org", "rst", "rtf", "text", "txt",
+];
+/// Files without an ending that a tool obeys.
+const TOOL_FILES: [&str; 11] = [
+    "codeowners",
+    "containerfile",
+    "dockerfile",
+    "gemfile",
+    "gnumakefile",
+    "jenkinsfile",
+    "justfile",
+    "makefile",
+    "podfile",
+    "procfile",
+    "rakefile",
+];
+
+/// A file without an ending counts as text, unless it can be run or a tool obeys it.
+fn is_text(root: &Path, by: &str) -> bool {
+    let name = Path::new(by).file_name().and_then(|name| name.to_str());
+    let name = name.unwrap_or(by).to_lowercase();
+    if let Some((_, ending)) = name.rsplit_once('.').filter(|(start, _)| !start.is_empty()) {
+        return TEXTS.contains(&ending);
+    }
+    let is_setting = name.strip_prefix('.').is_some_and(|name| {
+        ["rc", "ignore", "config", "attributes"]
+            .iter()
+            .any(|end| name.ends_with(end))
+    });
+    let file = std::fs::metadata(root.join(by))
+        .ok()
+        .filter(std::fs::Metadata::is_file);
+    file.is_some_and(|file| {
+        file.permissions().mode() & 0o111 == 0 && !is_setting && !TOOL_FILES.contains(&&*name)
+    })
+}
+
+/// An empty file stops nothing, and one that Git leaves out reaches no other checkout.
+fn stops_something(root: &Path, by: &str) -> Result<(), String> {
+    let text = std::fs::read(root.join(by)).map_err(|error| format!("{by}: {error}"))?;
+    let why = if text.trim_ascii().is_empty() {
+        "is empty"
+    } else if git::is_ignored(root, Path::new(by)).map_err(|error| error.0)? {
+        "is ignored by Git, so no other checkout gets it"
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "--by {by:?} {why}. Next step: name a file that stops the mistake and is committed."
+    ))
+}
+
+/// A line for agents ends no repeat, so only a file that a program reads or a known rule counts as a check.
+fn lesson(
+    root: &Path,
+    id: &str,
+    by: Option<&str>,
+    reason: Option<&str>,
+) -> Result<(String, u8), String> {
+    let reason = reason.map(|text| one_text("--reason", text)).transpose()?;
+    if reason.is_some_and(|text| text.chars().count() < SHORTEST) {
+        return Err("--reason says too little for a person to judge it. Next step: say in one sentence why nothing has to change.".into());
+    }
+    let root = &project_of(root)?;
+    let by = by.map(|by| by.strip_prefix("./").unwrap_or(by));
+    let (mut check, mut blob) = (by.map(str::to_owned), None);
+    if let Some(by) = by {
+        if is_text(root, by) {
+            return Err(format!(
+                "--by {by:?} is text, and text stops no mistake. Next step: name a test, a rule or a script, or say with --reason why no code can decide it."
+            ));
+        }
+        if root.join(by).is_file() {
+            inside("--by", by)?;
+            stops_something(root, by)?;
+            blob = Some(git::file_id(root, by).map_err(|error| error.0)?);
+            check = Some(blocked_write::prefix(root)? + by);
+        } else if !is_rule(by)? {
+            return Err(format!(
+                "--by {by:?} is no file of the project and no known rule. Next step: give the file from the project folder, or the id of the rule."
+            ));
+        }
+    }
+    look_back_store::answer(root, id, check, blob, reason)?;
+    let text = match by {
+        Some(by) => format!(
+            "Stored: {by} ends it. A later thread that has it and fails the same way is asked to widen it, and in a week also one that does not have it.\n"
+        ),
+        None => "Stored: nothing has to change. It is not asked again.\n".to_owned(),
+    };
+    Ok((text, 0))
+}
+
 fn is_word(text: &str) -> bool {
     let breaks = |c: char| c.is_control() || c.is_whitespace();
     !text.is_empty() && text.chars().count() <= LONGEST && !text.contains(breaks)
@@ -276,6 +393,15 @@ fn check_now_by(root: &Path, changes: &[git::Change], now_by: &str) -> Result<bo
     Ok(true)
 }
 
+fn project_of(root: &Path) -> Result<PathBuf, String> {
+    repeat::project_folder(root).ok_or_else(|| {
+        format!(
+            "{} is in no project of Hard Eng. Next step: run the same command with `--root <project folder>`.",
+            git::shown(root)
+        )
+    })
+}
+
 fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
     let Fault {
         rule,
@@ -297,12 +423,7 @@ fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
     if Path::new(now_by) == Path::new(file) {
         return Err("--now-by is the file of --file, and the faulty file cannot be what finds its fault. Next step: give the new test file or rule.".into());
     }
-    let root = &repeat::project_folder(root).ok_or_else(|| {
-        format!(
-            "{} is in no project of Hard Eng. Next step: run the same command with `--root <project folder>`.",
-            git::shown(root)
-        )
-    })?;
+    let root = &project_of(root)?;
     let Some(book) = book(root)? else {
         return Err(
             "nothing is stored for a detached HEAD. Next step: switch to the branch of the repair."

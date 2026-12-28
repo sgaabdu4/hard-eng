@@ -1,3 +1,5 @@
+mod lessons;
+
 use super::Tested;
 use super::counted::{Cost, Counted};
 use super::scratch::scratch;
@@ -7,6 +9,7 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -38,6 +41,7 @@ impl World {
             data: self.data.clone(),
             calls: 0,
             is_codex: false,
+            at: None,
         }
     }
 
@@ -72,10 +76,30 @@ struct Thread {
     data: PathBuf,
     calls: usize,
     is_codex: bool,
+    /// The second that its rows name.
+    at: Option<u64>,
+}
+
+fn now() -> Result<u64, Box<dyn Error>> {
+    let now = std::time::SystemTime::now();
+    Ok(now.duration_since(std::time::UNIX_EPOCH)?.as_secs())
+}
+
+/// The second in the form that the clients write.
+fn stamp(second: u64) -> Result<String, Box<dyn Error>> {
+    let out = Command::new("date")
+        .args(["-u", "-d", &format!("@{second}"), "+%Y-%m-%dT%H:%M:%S.120Z"])
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    Ok(text(&out.stdout).trim().to_owned())
 }
 
 impl Thread {
     fn row(&self, row: &Value) -> Tested {
+        let mut row = row.clone();
+        if let Some(at) = self.at {
+            row["timestamp"] = json!(stamp(at)?);
+        }
         let mut file = fs::File::options()
             .create(true)
             .append(true)
@@ -642,179 +666,5 @@ fn each_project_gets_only_its_part_of_a_thread() -> Tested {
     thread.ends()?;
     assert_eq!(world.told()?, NONE);
     assert!(told(&other, &world.data)?.contains("3 times in one thread: \"tool true\""));
-    Ok(())
-}
-
-impl Thread {
-    /// From here on a turn end has nothing to check, so it is silent.
-    fn starts(&self) -> Tested {
-        let mut input: Value = serde_json::from_str(&self.input())?;
-        input["hook_event_name"] = json!("SessionStart");
-        input["source"] = json!("startup");
-        Counted::new(self.data.join("watch"))?.run(self.hook()?, &input.to_string())?;
-        assert!(self.ends()?.out.contains("saw no change"));
-        assert_eq!(self.ends()?.out, "");
-        Ok(())
-    }
-}
-
-const SAYS: &str =
-    "Hard Eng: the work is handed over, and this came back in the threads of this project:";
-
-#[test]
-fn a_slip_of_many_threads_is_said_once_after_the_push_of_a_thread_that_made_it() -> Tested {
-    let world = world("says")?;
-    slipped(&world, &["one", "two"])?;
-    let mut other = world.thread("other");
-    other.starts()?;
-    let mut thread = world.thread("three");
-    thread.starts()?;
-    thread.fails(SLIP.0, SLIP.1)?;
-    assert_eq!(
-        thread.ends()?.out,
-        "",
-        "said before the work was handed over"
-    );
-    other.call("git push -u origin x", "done", 0)?;
-    assert_eq!(
-        other.ends()?.out,
-        "",
-        "said to a thread that did not make it"
-    );
-    thread.fails("git push -u origin x", "error: failed to push")?;
-    assert_eq!(thread.ends()?.out, "", "said after a push that failed");
-    thread.call("cd a && git push -u origin x", "done", 0)?;
-    let said: Value = serde_json::from_str(&thread.ends()?.out)?;
-    let reason = said["reason"].as_str().unwrap_or_default();
-    assert_eq!(said["decision"], "block");
-    assert!(reason.starts_with(SAYS), "{reason}");
-    assert!(
-        reason.contains(
-            "- in 3 threads, in this one: \"gh pr view\" failed with \"unknown field\"\n"
-        ),
-        "{reason}"
-    );
-    assert_eq!(thread.ends()?.out, "");
-    thread.call("git push", "done", 0)?;
-    assert_eq!(thread.ends()?.out, "", "said two times");
-    let mut later = world.thread("four");
-    later.starts()?;
-    later.fails(SLIP.0, SLIP.1)?;
-    later.call("git push", "done", 0)?;
-    assert_eq!(later.ends()?.out, "", "said again in another thread");
-    Ok(())
-}
-
-#[test]
-fn a_repeat_in_one_thread_is_not_said_and_much_steering_is() -> Tested {
-    let world = world("says-steering")?;
-    let mut thread = world.thread("one");
-    thread.starts()?;
-    for _ in 0..5 {
-        thread.fails("tool go", FAULT)?;
-    }
-    thread.call("git push", "done", 0)?;
-    assert_eq!(thread.ends()?.out, "");
-    for words in ["No, blue.", "Why red?", "Still red."] {
-        thread.says(words)?;
-    }
-    thread.call("git push", "done", 0)?;
-    let said = thread.ends()?.out;
-    assert!(said.contains(SAYS) && said.contains("Still red."), "{said}");
-    Ok(())
-}
-
-#[test]
-fn only_a_push_that_sends_something_hands_work_over() -> Tested {
-    let world = world("no-push")?;
-    slipped(&world, &["one", "two"])?;
-    let mut thread = world.thread("three");
-    thread.starts()?;
-    thread.fails(SLIP.0, SLIP.1)?;
-    let refused = " ! [rejected] x -> x (fetch first)\nerror: failed to push some refs";
-    for (command, answer) in [
-        ("git stash push", ""),
-        ("git push --dry-run", ""),
-        ("git push -n origin x", ""),
-        ("git commit -m push", ""),
-        ("git push --help", ""),
-        ("git push origin --delete old", ""),
-        ("git push origin x 2>&1 | tail -3", refused),
-    ] {
-        thread.call(command, answer, 0)?;
-        assert_eq!(thread.ends()?.out, "", "{command}");
-    }
-    thread.call("git push origin x 2>&1 | tail -3", "x -> x", 0)?;
-    assert!(thread.ends()?.out.contains(SAYS));
-    Ok(())
-}
-
-#[test]
-fn a_thread_hears_its_own_words_and_none_of_another() -> Tested {
-    let world = world("own-words")?;
-    for name in ["one", "two"] {
-        let mut thread = world.thread(name);
-        thread.fails(&format!("curl -H SECRET-{name} https://x"), FAULT)?;
-        thread.ends()?;
-    }
-    let mut thread = world.thread("three");
-    thread.starts()?;
-    thread.fails("curl -s https://y", FAULT)?;
-    thread.call("git push", "done", 0)?;
-    let said = thread.ends()?.out;
-    assert!(
-        said.contains("in 3 threads, in this one") && !said.contains("SECRET"),
-        "{said}"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_red_run_behind_another_command_is_no_slip() -> Tested {
-    let world = world("chains")?;
-    let chains = [
-        "git add -A && cargo test",
-        "npm ci && npm test",
-        "source .venv/bin/activate && pytest",
-        "set -o pipefail; cargo test 2>&1 | tail",
-        "git fetch -q && hard-eng check --base x",
-        "bash -c \"hard-eng check\"",
-        "npx hard-eng check",
-        "cargo nextest run",
-        "npx eslint .",
-        "make",
-    ];
-    for name in ["one", "two", "three"] {
-        let mut thread = world.thread(name);
-        for command in chains {
-            thread.fails(command, &format!("error: {command} {name}"))?;
-        }
-        thread.ends()?;
-    }
-    assert_eq!(world.told()?, NONE);
-    Ok(())
-}
-
-#[test]
-fn nothing_is_said_while_a_merge_is_open() -> Tested {
-    let world = world("merge-open")?;
-    slipped(&world, &["one", "two"])?;
-    let mut thread = world.thread("three");
-    thread.starts()?;
-    thread.fails(SLIP.0, SLIP.1)?;
-    thread.call("git push", "done", 0)?;
-    git(&world.root, &["checkout", "-q", "-b", "other"])?;
-    write(&world.root, "a.txt", "other\n")?;
-    git(&world.root, &["add", "-A"])?;
-    git(&world.root, &["commit", "-q", "-m", "other"])?;
-    git(&world.root, &["checkout", "-q", "work"])?;
-    write(&world.root, "a.txt", "work\n")?;
-    git(&world.root, &["add", "-A"])?;
-    git(&world.root, &["commit", "-q", "-m", "work"])?;
-    assert!(git(&world.root, &["merge", "-q", "other"]).is_err());
-    assert!(thread.ends()?.out.contains("in the middle of a merge"));
-    assert_eq!(thread.ends()?.out, "");
-    git(&world.root, &["reset", "-q", "--hard", "HEAD~1"])?;
-    assert!(thread.ends()?.out.contains(SAYS));
     Ok(())
 }
