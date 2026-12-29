@@ -104,7 +104,7 @@ fn test_row(id: &str, kind: &str, file: &str, name: &str) -> String {
 
 fn criteria(rows: &[String]) -> String {
     format!(
-        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","criteria":[{}]}}"#,
+        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","flow":"The sum is made in the same way","criteria":[{}]}}"#,
         rows.join(",")
     )
 }
@@ -198,6 +198,50 @@ impl Project {
         self.commit(&[(FIX, fix)])?;
         self.plan("verify")
     }
+}
+
+#[test]
+fn a_new_plan_says_at_the_start_how_the_way_changes_and_a_repair_does_not() -> Tested {
+    let project = Project::new("plan-flow")?;
+    let kept = r#""flow":"The sum is made in the same way","#;
+    let of = |kind: &str, flow: &str| {
+        let more = if kind == "regression" {
+            r#","fixes":["packages/app/total.ts"],"same_cause":"rg total"#.to_owned() + "\""
+        } else {
+            String::new()
+        };
+        let row = format!(
+            r#"{{"id":"a","text":"the total","proof":{{"kind":"{kind}","file":"packages/app/new.test.ts","test":"adds"{more}}}}}"#
+        );
+        criteria(&[row]).replace(kept, flow)
+    };
+    let plan = |text: String| {
+        project.write(&[(CRITERIA, &text)])?;
+        project.plan("plan")
+    };
+    plan(of("test", ""))?.says(1, &["flow is missing", "before the first change"]);
+    plan(of("regression", ""))?.says(0, &["in form"]);
+    plan(of("test", kept))?.says(0, &["in form"]);
+    plan(of(
+        "test",
+        r#""flow":["flowchart TD\n a[Old] --> b[Sum]","flowchart TD\n a[New] --> b[Sum]"],"#,
+    ))?
+    .says(0, &["in form"]);
+    plan(of(
+        "test",
+        r#""flow":["flowchart TD\n a[A label that is far too long] --> b[Sum]"],"#,
+    ))?
+    .says(0, &["GitHub can cut off the label"]);
+    for wrong in [
+        r#"["flowchart TD","flowchart TD","flowchart TD"]"#,
+        r#"["the cart sums","each line is summed"]"#,
+        r#"["```mermaid\nflowchart TD\n a --> b\n```"]"#,
+        r#""flowchart TD\n a --> b""#,
+    ] {
+        plan(of("test", &format!("\"flow\":{wrong},")))?
+            .says(1, &["list of one or two Mermaid texts"]);
+    }
+    Ok(())
 }
 
 #[test]

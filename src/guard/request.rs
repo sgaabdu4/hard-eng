@@ -3,6 +3,7 @@ use super::options::{Argument, Form, is_off, scan};
 use super::shell::{self, Call, RUN_TIME, Word};
 use super::{starts_elsewhere, unwrap, values, wait};
 use crate::git;
+use crate::request_shows::Shows;
 use std::path::{Component, Path, PathBuf};
 
 const UNREADABLE: &str = "The guard cannot read the body of this request";
@@ -359,6 +360,8 @@ struct Asked {
     /// The branch that the request brings, when the command names one.
     head: Option<Word>,
     repo: Option<String>,
+    /// The files that `--attach` uploads.
+    attached: Vec<Word>,
     draft: bool,
     creates: bool,
 }
@@ -438,13 +441,29 @@ pub(super) fn judge(
         return Some(why);
     }
     let not_default = crate::request::not_default(&root, base.as_deref());
+    let here = around.before.folder.path(around.cwd);
+    let attached = asked.attached.iter().map(|word| {
+        let file = spelled(word);
+        let file = file.split('#').next().unwrap_or_default();
+        here.unwrap_or(around.cwd).join(file)
+    });
+    let attached: Vec<PathBuf> = attached.collect();
+    let shows = here
+        .filter(|_| asked.creates)
+        .and_then(|here| shown(here, base.as_deref()?, asked.head.as_ref()));
     for source in &asked.bodies {
         let body = match body(source, around) {
             Ok(body) => body,
             Err(why) => return Some(format!("{UNREADABLE}: {why}. {WRITE_IT}")),
         };
-        let faults =
-            crate::request::faults(&body, &root, not_default.as_deref(), program == "glab");
+        let mut faults = crate::request::faults(
+            &body,
+            &root,
+            not_default.as_deref(),
+            program == "glab",
+            Some(&attached),
+        );
+        faults.extend(shows.iter().flat_map(|shows| shows.owed(&body)));
         if !faults.is_empty() {
             let lines: Vec<String> = faults.iter().map(ToString::to_string).collect();
             return Some(format!(
@@ -454,6 +473,24 @@ pub(super) fn judge(
         }
     }
     None
+}
+
+/// What the branch of the folder has to show, when the request brings that branch. What cannot be read is no reason to refuse.
+fn shown(here: &Path, base: &str, head: Option<&Word>) -> Option<Shows> {
+    let top = git::repository(here).ok()?;
+    let branch = git::branch(&top).ok().flatten();
+    // An owner can stand before the branch: `owner:branch`.
+    let asked = head.map(|head| head.text.rsplit(':').next().unwrap_or_default());
+    if asked.is_some() && asked != branch.as_deref() {
+        return None;
+    }
+    let inside = here
+        .ancestors()
+        .take_while(|folder| folder.starts_with(&top));
+    let mut projects = inside.filter(|folder| folder.join("hard-eng.json").is_file());
+    let root = projects.next().unwrap_or(&top);
+    let start = crate::request::start_of(root, base).ok()?;
+    Shows::of(root, &start).ok()
 }
 
 /// Why a request into the default branch would bring work that waits on `develop` along.
@@ -547,6 +584,7 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
             "add-project",
             "add-reviewer",
             "assignee",
+            "attach",
             "base",
             "body",
             "body-file",
@@ -599,6 +637,7 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
                 (true, "-F" | "--body-file") | (false, "--description-file") => {
                     asked.bodies.push(Source::File(value));
                 }
+                (true, "--attach") => asked.attached.push(value),
                 (true, "-B" | "--base") | (false, "-b" | "--target-branch") => {
                     asked.base = Some(value);
                 }
@@ -743,6 +782,7 @@ fn api(words: &[Word]) -> Option<Asked> {
                         }
                         "body" => asked.bodies.push(Source::Text(text)),
                         "base" => asked.base = Some(text),
+                        "head" => asked.head = Some(text),
                         "draft" => asked.draft = text.text != "false",
                         _ => {}
                     }

@@ -181,6 +181,7 @@ pub mod removed_tests;
 mod repair;
 pub mod report;
 pub mod request;
+mod request_shows;
 pub mod review;
 mod review_forms;
 pub mod review_lines;

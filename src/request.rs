@@ -3,6 +3,7 @@ use crate::git;
 use crate::named_commits;
 use crate::plain::{one_line, sentences};
 use crate::private_text;
+use crate::request_shows::{Planned, Shows, is_gitlab};
 use fancy_regex::Regex;
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +18,7 @@ const LINE: usize = 600;
 const BULLETS: usize = 5;
 const WORDS: usize = 20;
 const SENTENCES: usize = 4;
-const FILL: &str = "FILL IN:";
+pub(crate) const FILL: &str = "FILL IN:";
 
 const CLOSING: &str = r"(?i)\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\b\s*:?\s*(?:https?://\S+?/(?:issues|pull|merge_requests)/\d+|(?:[\w.-]+/[\w.-]+)?#\d+|GH-\d+)";
 /// GitLab closes with these words too.
@@ -472,7 +473,7 @@ fn plain_words(text: &Lined) -> Vec<(usize, &str)> {
 }
 
 /// The first label of a flowchart that GitHub does not break into lines at each size of the page.
-fn cut_label(drawing: &str) -> Option<(usize, &str, usize)> {
+pub(crate) fn cut_label(drawing: &str) -> Option<(usize, &str, usize)> {
     if !is(FLOWCHART, drawing) || is(PLAIN_LABELS, drawing) {
         return None;
     }
@@ -502,12 +503,34 @@ fn longest_line(text: &str) -> usize {
     lines.max().unwrap_or(0)
 }
 
-/// Each fault of the body of a pull request. `not_default` says why a closing word cannot work.
+/// Whether a line starts with the name and a colon, or is a heading of it.
+pub(crate) fn has_line(body: &str, name: &str) -> bool {
+    body.lines().any(|line| {
+        let line = line.trim_start_matches([' ', '#', '*', '-', '+', '_']);
+        let head = line.get(..name.len());
+        let rest = line.get(name.len()..).unwrap_or_default();
+        let rest = rest.trim_matches(['*', '_', ' ']);
+        // A heading has no colon.
+        head.is_some_and(|head| head.eq_ignore_ascii_case(name))
+            && (rest.is_empty() || rest.starts_with(':'))
+    })
+}
+
+/// How many pictures and Mermaid drawings a body shows.
+pub(crate) fn shown_in(body: &str) -> (usize, usize) {
+    let scan = Scan::read(body);
+    let tags = body.matches("<img ").count();
+    (scan.pictures.len() + tags, scan.drawings.len())
+}
+
+/// Each fault of the body of a pull request. `not_default` says why a closing word cannot work, and `attached`
+/// holds the files that the command uploads, where a command is known.
 pub(crate) fn faults(
     body: &str,
     root: &Path,
     not_default: Option<&str>,
     is_gitlab: bool,
+    attached: Option<&[PathBuf]>,
 ) -> Vec<Fault> {
     let body = body.strip_prefix('\u{feff}').unwrap_or(body);
     let scan = Scan::read(body);
@@ -524,16 +547,7 @@ pub(crate) fn faults(
         );
     }
     for (name, what) in OWED {
-        let is_line = |line: &str| {
-            let line = line.trim_start_matches([' ', '#', '*', '-', '+', '_']);
-            let head = line.get(..name.len());
-            let rest = line.get(name.len()..).unwrap_or_default();
-            let rest = rest.trim_matches(['*', '_', ' ']);
-            // A heading has no colon.
-            head.is_some_and(|head| head.eq_ignore_ascii_case(name))
-                && (rest.is_empty() || rest.starts_with(':'))
-        };
-        if !body.lines().any(is_line) {
+        if !has_line(body, name) {
             fault(
                 1,
                 format!("no line starts with `{name}:`. Next step: add it and say {what}."),
@@ -559,6 +573,11 @@ pub(crate) fn faults(
                 ),
             );
         }
+        // The host puts its own address in the place of a picture that is uploaded.
+        let own = scan.pictures.iter().filter(|(of, _)| *of == at + 1);
+        let own = own.filter(|(_, address)| is_of_machine(address));
+        let line = own.fold(line.to_owned(), |line, (_, one)| line.replace(one, ""));
+        let line = line.as_str();
         if is(HOME, line) {
             fault(
                 at + 1,
@@ -617,7 +636,21 @@ pub(crate) fn faults(
         }
     }
     for (line, address) in &scan.pictures {
-        let is_local = !address.contains("://") && !address.starts_with("data:");
+        if is_of_machine(address) {
+            let is_attached = |files: &[PathBuf]| files.iter().any(|one| one == Path::new(address));
+            if attached.is_some_and(|files| !is_attached(files)) {
+                fault(
+                    *line,
+                    format!(
+                        "the picture {} is on this machine alone, so nobody else sees it. Next step: upload it, as `hard-eng request write --base <branch>` says after the body.",
+                        one_line(address)
+                    ),
+                );
+            }
+            continue;
+        }
+        let is_uploaded = is_gitlab && address.starts_with("/uploads/");
+        let is_local = !address.contains("://") && !address.starts_with("data:") && !is_uploaded;
         let file = address.split(['?', '#']).next().unwrap_or_default();
         let decoded = git::name_of(file);
         let is_file = |name: &str| root.join(name).is_file();
@@ -634,6 +667,23 @@ pub(crate) fn faults(
     faults.sort();
     faults.dedup();
     faults
+}
+
+fn holds_a_local_picture(body: &str) -> bool {
+    let pictures = Scan::read(body).pictures;
+    pictures.iter().any(|(_, address)| is_of_machine(address))
+}
+
+/// The first changed screen that no browser shows.
+fn first_native(root: &Path, from: &str) -> Result<Option<String>, String> {
+    let paths = git::changed_between(root, from, "HEAD", "").map_err(|error| error.0)?;
+    let native = crate::screen_owed::native_screens(root, paths.iter().map(String::as_str));
+    Ok(native.first().map(|one| (*one).to_owned()))
+}
+
+fn is_of_machine(address: &str) -> bool {
+    let file = Path::new(address);
+    file.is_absolute() && file.is_file()
 }
 
 /// Why a closing word cannot work in a request into `base`; none when `base` is the default branch.
@@ -706,26 +756,48 @@ fn check(root: &Path, base: &str, file: &str) -> Result<bool, String> {
     let body = std::fs::read_to_string(file).map_err(|error| {
         format!("{file}: {error}. Next step: give the file of the body as --file.")
     })?;
-    let faults = faults(&body, root, not_default(root, Some(base)).as_deref(), false);
+    let not_default = not_default(root, Some(base));
+    let mut faults = faults(&body, root, not_default.as_deref(), is_gitlab(root), None);
+    let shows = Shows::of(root, &start_of(root, base)?)?;
+    faults.extend(shows.owed(&body));
     for fault in &faults {
         eprintln!("{fault}");
     }
     if faults.is_empty() {
         println!("hard-eng request check: the body passes");
+        if let Some(upload) = shows
+            .upload(is_gitlab(root))
+            .filter(|_| holds_a_local_picture(&body))
+        {
+            println!("hard-eng request check: {upload}");
+        }
     } else {
         eprintln!("hard-eng request check: {} faults", faults.len());
     }
     Ok(faults.is_empty())
 }
 
-fn write(root: &Path, base: &str) -> Result<bool, String> {
-    let told = |error: git::GitError| error.0;
+/// The commit where the branch left its base.
+pub(crate) fn start_of(root: &Path, base: &str) -> Result<String, String> {
     let name = branch_name(base);
     let start = git::resolve(root, &format!("refs/remotes/origin/{name}"))
         .or_else(|_| git::resolve(root, base))
-        .map_err(told)?;
-    let from = git::compared(root, &start).map_err(told)?.from;
-    let (outcomes, undos) = criteria_texts(root, &from)?;
+        .map_err(|error| error.0)?;
+    Ok(git::compared(root, &start).map_err(|error| error.0)?.from)
+}
+
+fn write(root: &Path, base: &str) -> Result<bool, String> {
+    let told = |error: git::GitError| error.0;
+    let from = start_of(root, base)?;
+    let shows = Shows::of(root, &from)?;
+    let headers = || shows.planned.iter().map(|one| &one.header);
+    let outcomes: Vec<&str> = headers().map(criteria::Header::outcome).collect();
+    let mut undos: Vec<&str> = Vec::new();
+    for undo in headers().map(criteria::Header::undo) {
+        if !undos.contains(&undo) {
+            undos.push(undo);
+        }
+    }
     let mut body = String::from("## Summary\n\n");
     if outcomes.is_empty() {
         body.push_str(&format!("- {FILL} what changes for the user\n"));
@@ -738,6 +810,12 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
             "hard-eng request write: {} criteria files, and the summary holds the first {BULLETS}. Next step: merge the bullets that belong together.",
             outcomes.len()
         );
+    }
+    body.push_str(&shows.text());
+    if let Some(file) = first_native(root, &from)? {
+        body.push_str(&format!(
+            "\nPictures: {FILL} {file} before and after, from a device or an emulator, or why not\n"
+        ));
     }
     body.push_str("\nUndo:");
     if undos.is_empty() {
@@ -783,10 +861,23 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         return Err(format!("the body cannot be printed: {error}"));
     }
     let not_default = not_default(root, Some(base));
-    for fault in faults(&body, root, not_default.as_deref(), false) {
+    let is_gitlab = is_gitlab(root);
+    let mut faults = faults(&body, root, not_default.as_deref(), is_gitlab, None);
+    faults.extend(shows.owed(&body));
+    for fault in faults {
         if !fault.text.contains(FILL) {
             eprintln!("hard-eng request write: {fault}");
         }
+    }
+    let head = git::resolve(root, "HEAD").map_err(told)?;
+    if crate::look::is_owed(root, &from, &head).map_err(|error| error.0)? {
+        eprintln!(
+            "hard-eng request write: the body has no pictures of the newest commit. Next step: run hard-eng look --base {}, and then this command again.",
+            from
+        );
+    }
+    if let Some(upload) = shows.upload(is_gitlab) {
+        eprintln!("hard-eng request write: {upload}");
     }
     Ok(true)
 }
@@ -817,23 +908,20 @@ fn bullet(text: &str) -> String {
     lines
 }
 
-/// The outcome and the undo of each criteria file that the branch adds or edits.
-fn criteria_texts(root: &Path, from: &str) -> Result<(Vec<String>, Vec<String>), String> {
+/// The plan of each criteria file that the branch adds or edits.
+pub(crate) fn planned(root: &Path, from: &str) -> Result<Vec<Planned>, String> {
     let told = |error: git::GitError| error.0;
     let facts = Facts::default();
-    let (mut outcomes, mut undos) = (Vec::new(), Vec::new());
+    let mut planned: Vec<Planned> = Vec::new();
     let head = git::resolve(root, "HEAD").map_err(told)?;
-    let changed =
-        crate::regression_run::changed(root, from, &head).map_err(|error| error.to_string())?;
-    for file in changed.iter().filter(|file| file.ends_with(".json")) {
-        let name = git::name_of(file).unwrap_or_default();
-        let Some(body) = git::file_at(root, &head, &name).map_err(told)? else {
-            continue;
-        };
-        if !crate::stored_proof::is_criteria(file, &body) {
+    let under = git::plain_path(git::prefix(root).map_err(told)?.as_bytes());
+    let is_wanted = |file: &str| file.ends_with(".json") && file.starts_with(&under);
+    // One start of Git reads them all, because a branch can change hundreds.
+    for changed in git::texts_between(root, from, &head, is_wanted).map_err(told)? {
+        let (file, text) = (&changed.path, &*changed.text);
+        if !crate::stored_proof::is_criteria(file, text.as_bytes()) {
             continue;
         }
-        let text = std::str::from_utf8(&body).map_err(|_| format!("{file}: it is not UTF-8"))?;
         let reading = criteria::judge(text, Moment::Plan, &facts);
         let Some(header) = reading.header() else {
             let why = reading.faults().first();
@@ -842,10 +930,15 @@ fn criteria_texts(root: &Path, from: &str) -> Result<(Vec<String>, Vec<String>),
                 .unwrap_or_default();
             return Err(format!("{file}: {why}"));
         };
-        outcomes.push(header.outcome().to_owned());
-        if !undos.iter().any(|undo| undo == header.undo()) {
-            undos.push(header.undo().to_owned());
-        }
+        planned.push(Planned {
+            header: header.clone(),
+            asks_for_flow: changed.before().is_empty() && crate::plan_run::brings_new(text),
+            is_old_flow: {
+                let before = criteria::judge(changed.before(), Moment::Plan, &facts);
+                let before = before.header().and_then(criteria::Header::flow);
+                before.is_some() && before == header.flow()
+            },
+        });
     }
-    Ok((outcomes, undos))
+    Ok(planned)
 }

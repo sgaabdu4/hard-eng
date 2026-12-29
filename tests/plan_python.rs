@@ -41,7 +41,7 @@ fn row(kind: &str, name: &str) -> String {
         ""
     };
     format!(
-        r#"{{"schema_version":1,"outcome":"The total is right","scope":"total","undo":"revert","criteria":[{{"id":"total","text":"The total is the sum","proof":{{"kind":"{kind}","file":"tests/test_total.py","test":"{name}"{more}}}}}]}}"#
+        r#"{{"schema_version":1,"outcome":"The total is right","scope":"total","undo":"revert","flow":"The same way","criteria":[{{"id":"total","text":"The total is the sum","proof":{{"kind":"{kind}","file":"tests/test_total.py","test":"{name}"{more}}}}}]}}"#
     )
 }
 

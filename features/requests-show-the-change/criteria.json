@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "outcome": "A request shows the person each changed screen before and after, and how the way that something works changes.",
+  "scope": "The plan, `request write`, `request check` and the guard of `gh` and `glab`. The pictures are those that `look` took already. A change that looks and works the same shows nothing and is not stopped.",
+  "flow": [
+    "flowchart TD\n  a[A person asks for a change] --> b[The plan says what is done]\n  b --> c[The request tells it in words]",
+    "flowchart TD\n  a[A person asks for a change] --> b[The plan draws<br/>how the way changes]\n  b --> l[look takes each<br/>changed screen]\n  l --> c[request write puts the<br/>drawings and pictures in]\n  c --> g[The guard names<br/>what is not shown]"
+  ],
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "start", "text": "A new plan says at the start how the way changes, and a plan of repairs does not.",
+      "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_new_plan_says_at_the_start_how_the_way_changes_and_a_repair_does_not" } },
+    { "id": "drawn", "text": "The drawings of the plan stand in the body, and a body without them is refused.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_drawn_flow_of_the_plan_stands_in_the_body" } },
+    { "id": "nothing", "text": "A change with nothing to show passes.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_flow_that_stays_or_a_change_without_a_plan_asks_for_no_drawing" } },
+    { "id": "kept", "text": "A drawing that landed before is not asked for again.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "an_old_drawing_is_not_asked_again_and_a_line_can_stand_for_one" } },
+    { "id": "tree", "text": "A request from another worktree is judged by its own branch.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_request_from_another_worktree_is_judged_by_its_own_branch" } },
+    { "id": "pictures", "text": "The body shows each screen that looks different before and after, and a body without them is refused.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed" } },
+    { "id": "upload", "text": "A picture of this machine passes only when the command uploads it.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_picture_of_this_machine_passes_only_when_the_command_uploads_it" } },
+    { "id": "native", "text": "A changed Flutter or native screen leaves a line for its pictures.",
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_changed_native_screen_leaves_a_line_for_its_pictures" } }
+  ]
+}

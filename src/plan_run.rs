@@ -246,6 +246,13 @@ pub(crate) fn rows_of(text: &str) -> Vec<serde_json::Value> {
     }
 }
 
+/// Whether a row is more than a repair or what stays. Only then can the way that something works be another one.
+pub(crate) fn brings_new(text: &str) -> bool {
+    let rows = rows_of(text);
+    let mut kinds = rows.iter().map(|row| &row["proof"]["kind"]);
+    kinds.any(|kind| kind != "regression" && kind != "pin")
+}
+
 fn fixes_named(text: &str) -> Vec<String> {
     rows_of(text)
         .iter()
@@ -325,6 +332,16 @@ impl Verifying<'_> {
         let mut lines = self.faults(&reading);
         let mut is_blocked = reading.verdict() == Verdict::Blocked || !self.named.lost.is_empty();
         let rows = rows_of(self.text);
+        let flow = reading.header().map(criteria::Header::flow);
+        let is_new = !self.trees.base.contains(self.file) && brings_new(self.text);
+        match flow {
+            Some(None) if is_new => {
+                lines.push(plan_text::NO_FLOW.into());
+                is_blocked = true;
+            }
+            Some(Some(flow)) => lines.extend(crate::request_shows::cut_label(flow)),
+            _ => {}
+        }
         let mut waiting = 0;
         for (at, row) in reading.rows().iter().enumerate() {
             let name = row_name(at, row);

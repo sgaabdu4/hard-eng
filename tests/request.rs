@@ -108,7 +108,10 @@ fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     let root = project(
         "request-write",
         "Count each line\n\nFixes #12 and closes #7, see other/repo#99.",
-        &[("features/total/criteria.json", CRITERIA)],
+        &[(
+            "features/total/criteria.json",
+            &planned("\"The same way.\""),
+        )],
     )?;
     let ran = request(&root, &["write", "--base", "main"])?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
@@ -131,6 +134,199 @@ fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     assert!(other.out.contains("Refs #7\nRefs #12\n"), "{}", other.out);
     assert!(!other.out.contains("Closes"), "{}", other.out);
     Ok(())
+}
+
+fn planned(flow: &str) -> String {
+    CRITERIA.replace(
+        "\"criteria\": [",
+        &format!("\"flow\": {flow}, \"criteria\": ["),
+    )
+}
+
+#[test]
+fn a_drawn_flow_of_the_plan_stands_in_the_body() -> Tested {
+    let flow =
+        r#"["flowchart TD\n  a[Cart] --> b[Sum]", "flowchart TD\n  a[Cart] --> c[Each line]"]"#;
+    let criteria = "features/total/criteria.json";
+    let root = project("request-flow", "x", &[(criteria, &planned(flow))])?;
+    let body = request(&root, &["write", "--base", "main"])?.out;
+    let part = "## How it works\n\n**Before**\n\n```mermaid\nflowchart TD\n  a[Cart] --> b[Sum]\n```\n\n**After**\n\n```mermaid\nflowchart TD\n  a[Cart] --> c[Each line]\n```\n";
+    assert!(body.contains(part), "{body}");
+    passes(
+        &root,
+        "main",
+        &body.replace("FILL IN: what no check covers", "a phone."),
+    )?;
+    refuses(&root, "main", GOOD, &["the body does not show it"])?;
+    let one = format!("{GOOD}\n```mermaid\nflowchart TD\n  a --> b\n```\n");
+    refuses(&root, "main", &one, &["the body does not show it"])?;
+
+    let new = r#"["flowchart TD\n  a[Cart] --> c[Each line]"]"#;
+    let root = project("request-flow-new", "x", &[(criteria, &planned(new))])?;
+    passes(&root, "main", &one)
+}
+
+#[test]
+fn a_flow_that_stays_or_a_change_without_a_plan_asks_for_no_drawing() -> Tested {
+    let criteria = "features/total/criteria.json";
+    let same = planned("\"Only a word of the page changes.\"");
+    let root = project("request-flow-same", "x", &[(criteria, &same)])?;
+    let body = request(&root, &["write", "--base", "main"])?.out;
+    assert!(!body.contains("How it works"), "{body}");
+    passes(&root, "main", GOOD)?;
+    let root = project("request-flow-small", "x", &[])?;
+    passes(&root, "main", GOOD)?;
+    // A plan from before the field.
+    let root = project("request-flow-old", "x", &[(criteria, CRITERIA)])?;
+    refuses(&root, "main", GOOD, &["neither the plan nor the body says"])?;
+    let said = format!("{GOOD}\nFlow: it stays the same, only a word changes.\n");
+    passes(&root, "main", &said)?;
+    support::write(&root, "good.md", GOOD)?;
+    support::write(&root, "said.md", &said)?;
+    judged(
+        &root,
+        &[
+            (
+                "gh pr create -t x -F good.md",
+                Some("neither the plan nor the body says"),
+            ),
+            ("gh pr create -t x -F said.md", None),
+            ("gh pr create -t x -H other -F good.md", None),
+            ("gh pr edit 5 -F good.md", None),
+        ],
+    )
+}
+
+#[test]
+fn an_old_drawing_is_not_asked_again_and_a_line_can_stand_for_one() -> Tested {
+    let flow = r#"["flowchart TD\n  a[Cart] --> c[Each line]"]"#;
+    let criteria = "features/total/criteria.json";
+    let root = project("request-flow-kept", "x", &[(criteria, &planned(flow))])?;
+    refuses(&root, "main", GOOD, &["the body does not show it"])?;
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\nFlow: the release holds eight requests.\n"),
+    )?;
+
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    let other = planned(flow).replace("the total\", \"proof", "the whole total\", \"proof");
+    support::write(&root, criteria, &other)?;
+    git(&root, &["commit", "-qam", "y"])?;
+    let body = request(&root, &["write", "--base", "main"])?.out;
+    assert!(!body.contains("How it works"), "{body}");
+    passes(&root, "main", GOOD)
+}
+
+#[test]
+fn the_drawings_of_two_plans_stand_in_a_body_that_passes() -> Tested {
+    let flow =
+        r#"["flowchart TD\n  a[Cart] --> b[Sum]","flowchart TD\n  a[Cart] --> c[Each line]"]"#;
+    let long = "the total of the cart is the sum of each line that a person put into it, and it is rounded once and never twice at the end of the sum";
+    let one = planned(flow).replace("the total\", \"proof", &format!("{long}\", \"proof"));
+    let one = one.replace("\"outcome\": \"", &format!("\"outcome\": \"{long} "));
+    let files = [
+        ("features/total/criteria.json", &*one),
+        ("features/sum/criteria.json", &*one),
+    ];
+    let root = project("request-two-flows", "x", &files)?;
+    let body = request(&root, &["write", "--base", "main"])?.out;
+    assert_eq!(body.matches("```mermaid").count(), 4, "{body}");
+    assert!(body.contains(long), "{body}");
+    let mut told = body.clone();
+    while let Some((before, rest)) = told.split_once("FILL IN: ") {
+        told = format!("{before}{rest}");
+    }
+    passes(&root, "main", &told)
+}
+
+#[test]
+fn a_request_from_another_worktree_is_judged_by_its_own_branch() -> Tested {
+    let flow = r#"["flowchart TD\n  a[Cart] --> c[Each line]"]"#;
+    let root = project(
+        "request-trees",
+        "x",
+        &[("features/total/criteria.json", &planned(flow))],
+    )?;
+    let other = root.with_file_name("request-trees-other");
+    let other = hard_eng::git::path_text(&other)?;
+    git(
+        &root,
+        &["worktree", "add", "-q", "-b", "small", other, "main"],
+    )?;
+    support::write(&root, "good.md", GOOD)?;
+    support::write(Path::new(other), "good.md", GOOD)?;
+    let create = "gh pr create -t x -F good.md";
+    let wanted = "the body does not show it";
+    judged(
+        &root,
+        &[
+            (create, Some(wanted)),
+            (&format!("cd {other} && {create}"), None),
+            (
+                "gh api repos/a/b/pulls -f head=a:small -f base=main -F body=@good.md",
+                None,
+            ),
+        ],
+    )?;
+    let there = hard_eng::git::path_text(&root)?;
+    judged(
+        Path::new(other),
+        &[
+            (create, None),
+            (&format!("cd {there} && {create}"), Some(wanted)),
+        ],
+    )
+}
+
+#[test]
+fn a_changed_native_screen_leaves_a_line_for_its_pictures() -> Tested {
+    let row = "import SwiftUI\nstruct Row: View { var body: some View { Text(\"a\") } }\n";
+    let root = project("request-native", "x", &[("ios/Row.swift", row)])?;
+    let body = request(&root, &["write", "--base", "main"])?.out;
+    assert!(
+        body.contains("\nPictures: FILL IN: ios/Row.swift before"),
+        "{body}"
+    );
+    refuses(&root, "main", &body, &["`FILL IN:` line is not filled in"])
+}
+
+#[test]
+fn a_picture_of_this_machine_passes_only_when_the_command_uploads_it() -> Tested {
+    let root = with_bodies("request-attach")?;
+    let picture = root.join("shots/a.png");
+    support::write(&root, "shots/a.png", "png")?;
+    let picture = hard_eng::git::shown(&picture);
+    support::write(
+        &root,
+        "body.md",
+        &format!("{GOOD}\n![After](<{picture}>)\n"),
+    )?;
+    let bare = "gh pr create -t x -F body.md";
+    judged(
+        &root,
+        &[
+            (bare, Some("is on this machine alone")),
+            (&format!("{bare} --attach {picture}"), None),
+            (&format!("{bare} --attach 'shots/a.png#The total'"), None),
+            (
+                &format!("{bare} --attach shots/b.png"),
+                Some("is on this machine alone"),
+            ),
+        ],
+    )?;
+    support::write(
+        &root,
+        "up.md",
+        &format!("{GOOD}\n![After](/uploads/0a/a.png)\n"),
+    )?;
+    judged(
+        &root,
+        &[
+            ("glab mr create -t x --description-file up.md", None),
+            ("gh pr create -t x -F up.md", Some("is not a file")),
+        ],
+    )
 }
 
 #[test]

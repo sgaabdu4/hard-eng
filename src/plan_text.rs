@@ -45,6 +45,9 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
         Reason::NotTextOrList => {
             "is not text and not a list. Next step: list the other places of the same cause, or write the search that found none.".into()
         }
+        Reason::NotFlow => {
+            "is not one sentence and not a list of one or two Mermaid texts, such as [\"flowchart TD\\n  a --> b\"]. Next step: list the way before and the new way with no code fence, only the new way when there was none, or say in one sentence why the way stays the same.".into()
+        }
         Reason::UnsupportedKind => {
             "is not a known kind. Next step: use test, journey, regression, rule, pin or service.".into()
         }
@@ -110,6 +113,8 @@ pub(crate) fn limits() -> String {
         "limits for JavaScript and TypeScript: A function that is new or became more complex, with more than {MOST_BRANCHES} branches or a cognitive complexity above {MOST_COGNITIVE}, does not pass hard-eng check. A function that the change writes or changes does not pass hard-eng verify when branches² × untested³ + branches reaches {LIMIT}, where untested is the part of its lines that no test runs."
     )
 }
+
+pub(crate) const NO_FLOW: &str = "flow is missing. Next step: add it before the first change, while the way of now is in view: two Mermaid texts, the way before and the new way, or only the new way when there was none, or one sentence when the way stays the same. The request shows it to the person.";
 
 pub(crate) fn large(rows: usize) -> String {
     format!(

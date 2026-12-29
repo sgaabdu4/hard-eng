@@ -6,7 +6,16 @@ use crate::json_tree::Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-const FILE_FIELDS: [&str; 5] = ["schema_version", "outcome", "scope", "undo", "criteria"];
+const FILE_FIELDS: [&str; 6] = [
+    "schema_version",
+    "outcome",
+    "scope",
+    "undo",
+    "flow",
+    "criteria",
+];
+/// Files from before this field have none.
+const FLOW: &str = "flow";
 const ROW_FIELDS: [&str; 3] = ["id", "text", "proof"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +43,19 @@ pub struct Reading {
 pub struct Header {
     outcome: String,
     undo: String,
+    flow: Option<Flow>,
+}
+
+/// How the way that something works changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Flow {
+    /// It stays as it is, in the words of the plan.
+    Same(String),
+    /// Mermaid texts: the way before, when there was one, and the new way.
+    Drawn {
+        before: Option<String>,
+        after: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,6 +170,7 @@ pub enum Reason {
     NotText,
     NotList,
     NotTextOrList,
+    NotFlow,
     UnsupportedKind,
     /// `first_row` is the index (from 0) of the first row that holds the ID.
     SharedId {
@@ -202,6 +225,10 @@ impl Header {
 
     pub fn undo(&self) -> &str {
         &self.undo
+    }
+
+    pub fn flow(&self) -> Option<&Flow> {
+        self.flow.as_ref()
     }
 }
 
@@ -296,6 +323,17 @@ impl Kind {
     }
 }
 
+/// The words that a Mermaid text starts with, behind its settings.
+const DRAWINGS: &str = "flowchart graph sequenceDiagram stateDiagram stateDiagram-v2 classDiagram erDiagram journey gantt timeline mindmap gitGraph block block-beta architecture-beta C4Context C4Container";
+
+fn is_drawing(text: &str) -> bool {
+    let first = text.split_whitespace().next().unwrap_or_default();
+    !text.contains("```")
+        && (first == "---"
+            || first.starts_with("%%")
+            || DRAWINGS.split(' ').any(|one| one == first))
+}
+
 struct Walk<'a> {
     moment: Moment,
     facts: &'a Facts,
@@ -344,7 +382,8 @@ impl<'a> Walk<'a> {
             }
             each(self, field, value);
         }
-        for name in names.iter().filter(|name| !seen.contains(*name)) {
+        let owed = names.iter().filter(|name| **name != FLOW);
+        for name in owed.filter(|name| !seen.contains(*name)) {
             self.fault(Field { name, item: None }, Reason::MissingField);
         }
     }
@@ -395,6 +434,28 @@ impl<'a> Walk<'a> {
             self.fault(field, reason);
         }
         faults.is_empty().then_some(text)
+    }
+
+    fn flow(&mut self, field: Field, json: &Json) -> Option<Flow> {
+        let flow = if let Json::List(items) = json {
+            let mut drawn = Vec::new();
+            for item in items {
+                drawn.push(self.text(field, item)?);
+            }
+            let is_form = drawn.iter().all(|one| is_drawing(one));
+            let after = drawn.pop();
+            let before = drawn.pop();
+            let after = after.filter(|_| is_form && drawn.is_empty());
+            after.map(|after| Flow::Drawn { before, after })
+        } else {
+            let said = self.text(field, json)?;
+            let is_sentence = !is_drawing(&said) && !said.contains("```") && !said.contains("-->");
+            is_sentence.then_some(Flow::Same(said))
+        };
+        if flow.is_none() {
+            self.fault(field, Reason::NotFlow);
+        }
+        flow
     }
 
     fn list<'j>(&mut self, field: Field, json: &'j Json) -> &'j [Json] {
@@ -632,7 +693,7 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     let no_id = BTreeMap::new();
     let mut walk = Walk::new(moment, facts, &no_id);
     let mut rows: Vec<&Json> = Vec::new();
-    let (mut outcome, mut scope, mut undo) = (None, None, None);
+    let (mut outcome, mut scope, mut undo, mut flow) = (None, None, None, None);
     walk.fields(
         "file",
         "",
@@ -643,14 +704,17 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
             "criteria" => rows.extend(walk.list(field, value)),
             "outcome" => outcome = walk.text(field, value),
             "scope" => scope = walk.text(field, value),
+            FLOW => flow = walk.flow(field, value),
             _ => undo = walk.text(field, value),
         },
     );
     let shared = shared_ids(&rows);
     let header = match (outcome, scope, undo) {
-        (Some(outcome), Some(_), Some(undo)) if walk.faults.is_empty() => {
-            Some(Header { outcome, undo })
-        }
+        (Some(outcome), Some(_), Some(undo)) if walk.faults.is_empty() => Some(Header {
+            outcome,
+            undo,
+            flow,
+        }),
         _ => None,
     };
     Reading {

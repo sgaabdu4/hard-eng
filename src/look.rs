@@ -496,6 +496,73 @@ pub(crate) fn was_never_tried(root: &Path, start: &str, head: &str) -> Result<bo
     Ok(!is_tried && is_owed(root, start, head)?)
 }
 
+/// One screen that looks different, with one picture of each side. A new screen has none before.
+pub(crate) struct Pair {
+    pub name: String,
+    pub route: String,
+    pub before: Option<PathBuf>,
+    pub after: PathBuf,
+}
+
+/// A guard asks for the pictures of one request, and each older look costs a few starts of Git.
+const NEWEST: usize = 5;
+
+/// The pictures that were taken of the screens that HEAD changes over `start`.
+pub(crate) fn pairs(root: &Path, start: &str) -> Result<Vec<Pair>, CheckError> {
+    if !screen_job::names_an_app(root)? {
+        return Ok(Vec::new());
+    }
+    let head = git::resolve(root, "HEAD")?;
+    let state = shelf::read(root)?;
+    let Some(taken) = held(&state, root, start, &head, NEWEST)? else {
+        return Ok(Vec::new());
+    };
+    let folder = shelf::folder(root)?;
+    let mut pairs = Vec::new();
+    for seen in taken.screens.iter().filter(|seen| seen.like.is_none()) {
+        let file = |name: &String| folder.join(&seen.files).join(name);
+        let (old, new) = (&seen.picture.base, &seen.picture.head);
+        // The first view that shows the change.
+        let differs = |at: &usize| match (old.get(*at), new.get(*at)) {
+            (Some(old), Some(new)) => fs::read(file(old)).ok() != fs::read(file(new)).ok(),
+            _ => true,
+        };
+        let at = (0..new.len()).find(differs).unwrap_or_default();
+        let after = new.get(at).map(file).filter(|file| file.is_file());
+        if let Some(after) = after {
+            let before = old.get(at).or_else(|| old.last()).map(file);
+            pairs.push(Pair {
+                name: seen.name.text(),
+                route: seen.name.route.clone(),
+                before: before.filter(|file| file.is_file()),
+                after,
+            });
+        }
+    }
+    Ok(pairs)
+}
+
+/// The pictures of this head, or of one since which only documents changed.
+fn held<'a>(
+    state: &'a State,
+    root: &Path,
+    start: &str,
+    head: &str,
+    newest: usize,
+) -> Result<Option<&'a Taken>, CheckError> {
+    let tree = git::tree_of(root, head)?;
+    if let Some(taken) = state.taken(&tree, start) {
+        return Ok(Some(taken));
+    }
+    let same = state.taken.iter().rev().filter(|one| one.start == start);
+    for one in same.take(newest) {
+        if is_documents_since(root, &one.head, head)? {
+            return Ok(Some(one));
+        }
+    }
+    Ok(None)
+}
+
 /// Why the looks do not let the head land, when its screens are to be compared.
 pub(crate) fn unsettled(root: &Path, base: &str, head: &str) -> Result<Option<Reason>, CheckError> {
     let Ok(start) = git::merge_base(root, base, head) else {
@@ -510,16 +577,7 @@ pub(crate) fn unsettled(root: &Path, base: &str, head: &str) -> Result<Option<Re
         no_look_here(&tree)
     );
     let state = shelf::read(root)?;
-    let mut held = state.taken(&tree, &start);
-    if held.is_none() {
-        for one in state.taken.iter().rev().filter(|one| one.start == start) {
-            if is_documents_since(root, &one.head, head)? {
-                held = Some(one);
-                break;
-            }
-        }
-    }
-    let Some(taken) = held else {
+    let Some(taken) = held(&state, root, &start, head, usize::MAX)? else {
         return Ok(Some(Reason::LookMissing { next }));
     };
     let (mut points, mut owed) = (0, false);

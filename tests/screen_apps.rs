@@ -280,6 +280,9 @@ fn form<'a>(base: &'a str, more: &[&'a str]) -> Vec<&'a str> {
     [&["--from", base, "--start", "server.ts"], more].concat()
 }
 
+const GOOD_BODY: &str =
+    "## Summary\n\n- The row has one button.\n\nUndo: revert the merge.\n\nNot checked: nothing.\n";
+
 #[test]
 fn the_two_forms_are_not_mixed_and_the_step_names_the_word_to_leave_out() -> Tested {
     let project = Project::plain("sa-mix")?;
@@ -1869,6 +1872,23 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
         for file in pictures(&brief, line)? {
             assert_eq!(fs::read(file)?.get(1..4), Some(&b"PNG"[..]));
         }
+    }
+
+    let body = project.command(&["request", "write", "--base", &base])?;
+    let part = "## Before and after\n\n**/a.html at 390 px**\n\n| Before | After |\n|---|---|\n| ![Before](<";
+    let upload =
+        "open the request with these options too, and gh 2.99 or newer uploads them: --attach ";
+    body.says(0, &[part, "![After](<"], &[upload]);
+    let shown = body.out.replace("FILL IN: ", "");
+    for (text, code) in [(&*shown, 0), (GOOD_BODY, 1)] {
+        let file = project.top.path().join("body.md");
+        fs::write(&file, text)?;
+        let file = hard_eng::git::path_text(&file)?;
+        let told = project.command(&["request", "check", "--base", &base, "--file", file])?;
+        told.says(code, &[], &[]);
+        let missing =
+            "1 screens look different, first /a.html at 390 px, and the body does not show them";
+        assert_eq!(told.err.contains(missing), code == 1, "{}", told.err);
     }
 
     // #1917
