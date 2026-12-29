@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "The Dart that a project names judges it on each machine.",
+  "scope": "The key dart of hard-eng.json, for each job that starts Dart.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "named", "text": "The named Dart on PATH comes before the Dart inside a Flutter, and a line says which Dart judged when the named one is missing.",
+      "proof": { "kind": "test", "file": "tests/dart_jobs.rs", "test": "the_dart_version_that_the_project_names_judges_before_the_dart_of_a_flutter" } }
+  ]
+}

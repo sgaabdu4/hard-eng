@@ -423,7 +423,15 @@ impl Loaded {
         lines.extend(self.uncommittable());
         lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());
-        lines.extend(self.dart.unjudged(&self.changes));
+        lines.extend(self.dart_unjudged());
+        lines
+    }
+
+    pub(crate) fn dart_unjudged(&self) -> Vec<String> {
+        let mut lines = self.dart.unjudged(&self.changes);
+        if self.dart.needs_sdk_for_check() || self.dart.has_tests() {
+            lines.extend(crate::analyzer::other_dart(&self.root));
+        }
         lines
     }
 

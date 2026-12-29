@@ -1,6 +1,7 @@
 use crate::git;
 use crate::graph;
 use crate::key::Disk;
+use crate::project::Project;
 use crate::report::{self, Format, Location, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
@@ -121,6 +122,56 @@ fn sdk_root(binary: &Path, flutter: bool) -> Option<PathBuf> {
     .then_some(root)
 }
 
+/// The one version that `dart` of hard-eng.json names. A Flutter holds its own Dart, so a project with a package that
+/// needs Flutter takes none beside it.
+fn named_dart(root: &Path) -> Option<(String, bool)> {
+    let version = Project::optional(root).ok()??.dart?;
+    let files = git::tree_files(root, ".").ok()?;
+    let mut packages = files
+        .iter()
+        .filter_map(|file| file.strip_suffix("pubspec.yaml"))
+        .filter(|folder| folder.is_empty() || folder.ends_with('/'));
+    let has_flutter =
+        packages.any(|folder| crate::dart_test::uses_flutter(&root.join(folder)).unwrap_or(true));
+    Some((version, has_flutter))
+}
+
+fn dart_on_path(version: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let mut all = std::env::split_paths(&path).flat_map(|dir| {
+        [("dart", false), ("flutter", true)]
+            .into_iter()
+            .filter_map(move |(tool, is_flutter)| sdk_root(&dir.join(tool), is_flutter))
+    });
+    all.find(|sdk| fs::read_to_string(sdk.join("version")).is_ok_and(|it| it.trim() == version))
+}
+
+/// Which Dart judged when the one that hard-eng.json names is not here, because two versions can give two answers.
+pub(crate) fn other_dart(root: &Path) -> Option<String> {
+    let (named, has_flutter) = named_dart(root)?;
+    let used = dart_sdk(root, None).ok()?.0;
+    let version = fs::read_to_string(used.join("version")).ok()?;
+    let version = version.trim();
+    let (why, step) = if has_flutter {
+        (
+            "a package needs Flutter, which has a Dart of its own",
+            format!("Name {version} there, or the Flutter version alone"),
+        )
+    } else {
+        (
+            "it is not on PATH",
+            format!("Put Dart {named} on PATH, or name the version that the project uses"),
+        )
+    };
+    (version != named).then(|| {
+        format!(
+            "{}Dart {named}: hard-eng.json names it, but {why}, so Dart {version} of {} judged and can give other findings. {step}",
+            unjudged::START,
+            git::shown(&used)
+        )
+    })
+}
+
 pub(crate) fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<Sdk, CheckError> {
     let bad = |error: tools::ToolsError| CheckError(error.to_string());
     let lock = match fs::read_to_string(root.join("tools.lock.json")) {
@@ -148,6 +199,10 @@ pub(crate) fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<Sdk, CheckE
         }
     }
     let path = std::env::var_os("PATH").unwrap_or_default();
+    let named = named_dart(root).filter(|(_, has_flutter)| !has_flutter);
+    if let Some(sdk) = named.and_then(|(version, _)| dart_on_path(&version)) {
+        return Ok(Sdk(sdk));
+    }
     let on_path = |tool: &str, is_flutter: bool| {
         std::env::split_paths(&path)
             .map(|dir| dir.join(tool))
