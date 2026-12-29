@@ -5,6 +5,8 @@ mod command;
 mod counted;
 mod dart_project;
 mod dart_sdk;
+#[cfg(target_os = "linux")]
+mod program_file;
 mod scratch;
 mod support;
 
