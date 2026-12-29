@@ -63,6 +63,16 @@ struct Fault<'a> {
 
 /// Exit 1: a cause that was seen twice has no answer. Exit 2: wrong use, or nothing is known.
 pub(crate) fn command(words: &[&str]) -> ExitCode {
+    if let ["--fault", file] = words {
+        let root = git::repository(Path::new(".")).map_err(|why| why.0);
+        return match root.and_then(|root| raised::add_fault(&root, Path::new(file))) {
+            Ok(told) => crate::blocked_tell::said(&(told + "\n"), 0),
+            Err(why) => {
+                eprintln!("hard-eng learn: {why}");
+                ExitCode::from(2)
+            }
+        };
+    }
     let Some(Args {
         root,
         words,

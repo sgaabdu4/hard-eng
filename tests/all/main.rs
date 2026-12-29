@@ -242,6 +242,8 @@ mod release;
 mod removed_tests;
 #[path = "../report.rs"]
 mod report;
+#[path = "../reported.rs"]
+mod reported;
 #[path = "../request.rs"]
 mod request;
 #[path = "../review.rs"]
