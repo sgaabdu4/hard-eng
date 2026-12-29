@@ -39,6 +39,10 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
         "Set up a project",
         &[
             (
+                "new",
+                "from an empty folder to a private repository on GitHub, with its rules",
+            ),
+            (
                 "install",
                 "writes the hooks, the Git hook and the block in AGENTS.md",
             ),

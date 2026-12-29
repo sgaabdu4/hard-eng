@@ -15,6 +15,7 @@
 63 whole
 60 schema_step
 58 screen_boxes
+56 new_project
 55 eval_runner
 46 store
 45 removed_tests
