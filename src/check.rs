@@ -430,7 +430,7 @@ fn attempt(
     ledger.plan(&loaded.asked_base, expected.clone());
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let mut unjudged = loaded.unjudged();
-    unjudged.extend(scope.unjudged(&loaded.changes));
+    unjudged.extend(scope.unjudged(&loaded));
     let has_types = loaded.has_types();
     let diff_identity = loaded.diff_identity.clone();
     let commits = loaded.passed.clone();
@@ -446,6 +446,8 @@ fn attempt(
     };
     let mut context = context(loaded, asked)?;
 
+    let (top, start) = (context.root.clone(), context.tree.clone());
+    let moved_since = |now: &str| git::first_change(&top, &start, now);
     let proof = tools::Proof::of(options.tools.is_turn_end);
     let others = languages::started(languages::Own {
         root: context.root.clone(),
@@ -469,14 +471,15 @@ fn attempt(
     let mut is_tree_checked = true;
     let mut compiled = BTreeSet::new();
     let mut states = Vec::new();
-    let changed = |name: &str, ledger: &work::RunLedger| Summary {
+    let changed = |name: &str, file: Option<String>, ledger: &work::RunLedger| Summary {
         passed: false,
         lines: vec![
-            format!("{name}: a file changed during the run, so no record was written"),
+            crate::written::stopped(name, file.as_deref()),
             "Next step: finish the edit, then run hard-eng check again.".to_owned(),
             ledger.stopped_line(options),
         ],
     };
+    let mut other_input = None;
     let mut notes = Vec::new();
     let own_key = |context: &Context<'_>, name: &str| {
         let disk = store.and(context.disk().as_ref().ok())?;
@@ -651,8 +654,8 @@ fn attempt(
         };
         ledger.note_failure(&job);
         is_tree_checked = !hit && !matches!(name, jobs::SWITCH_OFFS | jobs::OWN_RULES);
-        if is_tree_checked && hasher.hash()? != context.tree {
-            let mut stopped = changed(job.name, ledger);
+        if is_tree_checked && let Some(file) = moved_since(&hasher.hash()?) {
+            let mut stopped = changed(job.name, Some(file), ledger);
             stopped.lines.splice(0..0, lines);
             return Ok(stopped);
         }
@@ -690,7 +693,8 @@ fn attempt(
     } else {
         for (job, is_hit, said) in dart_checks(&context, &dart, &mut notes)? {
             let Some(said) = said else {
-                let mut stopped = changed(job.name, ledger);
+                let file = moved_since(&hasher.hash()?);
+                let mut stopped = changed(job.name, file, ledger);
                 stopped.lines.splice(0..0, lines);
                 return Ok(stopped);
             };
@@ -821,26 +825,27 @@ fn attempt(
     });
     if let Some((job, ..)) = finished.last()
         && let Some(tree) = tree
-        && tree? != context.tree
+        && let Some(file) = moved_since(&tree?)
     {
-        let mut stopped = changed(job.name, ledger);
+        let mut stopped = changed(job.name, Some(file), ledger);
         stopped.lines.splice(0..0, lines);
         return Ok(stopped);
     }
     if let Some(look) = look {
         match look? {
             // No job counts beside a refusal, so another run would only say less.
-            Look::Back if refusal.is_some() => {}
-            Look::Back if may_start_early => {
+            Look::Back(_) if refusal.is_some() => {}
+            Look::Back(_) if may_start_early => {
                 ledger.begin_again();
                 return attempt(options, by, store, ledger, false);
             }
-            Look::Back => {
+            Look::Back(file) => {
                 let last = finished.last().map_or(jobs::FORMAT, |(job, ..)| job.name);
-                return Ok(changed(last, ledger));
+                return Ok(changed(last, Some(file), ledger));
             }
             Look::Beside(why) => unkept = Some(why),
-            Look::Same | Look::Changed => {}
+            Look::Same => {}
+            Look::Changed(file) => other_input = file,
         }
     }
     // A result that is not stored is still a result for the files at the start of the run.
@@ -851,7 +856,7 @@ fn attempt(
                 .reusable(job.name)
                 .is_none_or(|new| !new.is_ok_and(|new| new.named.key == job.inputs))
         {
-            return Ok(changed(job.name, ledger));
+            return Ok(changed(job.name, other_input, ledger));
         }
     }
     let rules_key =
@@ -876,7 +881,7 @@ fn attempt(
             .iter()
             .any(|(job, hit, _)| *hit && job.name == name)
         {
-            return Ok(changed(name, ledger));
+            return Ok(changed(name, other_input, ledger));
         }
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
@@ -1178,11 +1183,11 @@ impl Context<'_> {
     /// Reads the files again. When only files moved that no job reads, the first reading stays.
     fn look_again(&mut self, read: Option<&BTreeSet<String>>) -> Result<Look, CheckError> {
         let Some(Ok(before)) = self.disk.take() else {
-            return Ok(Look::Changed);
+            return Ok(Look::Changed(None));
         };
         let look = match self.disk() {
             Ok(after) => written::look(&git::repository(&self.root)?, &before, after, read),
-            Err(_) => Look::Changed,
+            Err(_) => Look::Changed(None),
         };
         if matches!(look, Look::Beside(_)) {
             self.disk = std::cell::OnceCell::from(Ok(before));

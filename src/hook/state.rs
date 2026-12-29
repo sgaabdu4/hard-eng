@@ -449,7 +449,7 @@ mod tests {
         assert_eq!(of(&["a.ts:1 TS1 (js-types)", more, end]), Some(4));
         let untrusted = "js-types: the result cannot be trusted: no report (js-types)";
         assert_eq!(of(&["a.ts format (js-format)", untrusted, end]), None);
-        let moved = "js-lint: a file changed during the run, so no record was written";
+        let moved = "js-lint: a file changed during the run, so no record was written: a.ts";
         assert_eq!(of(&[moved, end]), None);
         assert_eq!(of(&["hard-eng: no space left"]), None);
         let named = "not judged by any job: Go, 1 changed file, first a.go";

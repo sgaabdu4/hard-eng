@@ -610,6 +610,37 @@ fn a_fault_that_only_a_low_window_shows_is_new() -> Fine {
     // A width that a person gives keeps the usual height.
     let lines = compared(&["844"], &[("/phone", &phone)])?.new_lines();
     assert!(lines.is_empty(), "{lines:?}");
+    let rows: String = (1..20)
+        .map(|row| format!("<li style='height:48px'>Row {row}</li>"))
+        .collect();
+    let list = format!(
+        "<main style='padding:16px'><h1>Orders</h1><ul tabindex=0 style='height:calc(100vh - 380px);overflow-y:auto'>{rows}</ul></main>"
+    );
+    let lines = compared(&[], &[("/list", &list)])?.new_lines();
+    let words = "shows less than its first row by";
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains(words) && line.contains("844")),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+/// A page has to scroll in a low window, so how it looks there is no fault.
+#[test]
+fn a_page_that_only_scrolls_more_in_a_low_window_has_no_fault() -> Fine {
+    let form = "<main style='max-width:360px;margin:0 auto'><h1>Sign in</h1><p>Use the address of your work account.</p><div style='height:900px'></div></main>";
+    let card = "<main style='padding:16px'><div style='box-sizing:border-box;height:400px;padding:24px;background:#eef'><h1>Your week</h1><p>Nothing is planned yet.</p></div></main>";
+    let rows: String = (1..40)
+        .map(|row| format!("<li style='height:44px'>Row {row}</li>"))
+        .collect();
+    let shell = format!(
+        "<style>html,body{{height:100%;margin:0}}</style><main style='height:100%;overflow-y:auto'><h1>Orders of the week</h1><p>Choose one of them.</p><ul tabindex=0 style='height:300px;overflow-y:auto;margin:0'>{rows}</ul></main>"
+    );
+    let rows = [("/form", form), ("/card", card), ("/shell", &shell)];
+    let lines = compared(&[], &rows)?.new_lines();
+    assert!(lines.is_empty(), "{lines:#?}");
     Ok(())
 }
 

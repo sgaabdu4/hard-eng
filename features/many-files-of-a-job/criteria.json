@@ -7,6 +7,8 @@
     { "id": "other-files", "text": "Files that stand in no folder of the records do not count to the 512 files of an archive and are no record.",
       "proof": { "kind": "test", "file": "tests/decide_gitlab.rs", "test": "many_other_files_of_a_job_do_not_hide_its_records_and_replace_none" } },
     { "id": "own-folder", "text": "The limit of 512 files holds for the own folder, and for a whole archive of GitHub.",
-      "proof": { "kind": "test", "file": "tests/record.rs", "test": "only_the_own_folder_counts_in_an_archive_of_gitlab" } }
+      "proof": { "kind": "test", "file": "tests/record.rs", "test": "only_the_own_folder_counts_in_an_archive_of_gitlab" } },
+    { "id": "stage", "text": "The stage after a merge reads such an archive in the same way.",
+      "proof": { "kind": "test", "file": "tests/stage_gitlab.rs", "test": "many_files_of_a_job_hide_none_of_its_records_from_the_stage" } }
   ]
 }

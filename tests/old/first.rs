@@ -134,5 +134,15 @@ fn a_project_with_no_finding_and_no_list_owes_nothing() -> Fine {
     let more = owes()?;
     assert_eq!(more.code, Some(1), "{}", more.text);
     assert!(more.holds("so none of them is old"), "{}", more.text);
+
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo, "tests/pages.py", &waits([]))?;
+    commit(&repo)?;
+    whole(&repo)?;
+    let cleared = old(&repo, &["--base", &base])?;
+    assert!(cleared.holds("holds 1 finding"), "{}", cleared.text);
+    assert_eq!(cleared.code, Some(0), "{}", cleared.text);
+    assert!(cleared.holds("so nothing is owed"), "{}", cleared.text);
+    assert!(!cleared.holds("old start"), "{}", cleared.text);
     Ok(())
 }

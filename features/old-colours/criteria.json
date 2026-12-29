@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A new brand colour leaves no forgotten copy behind.",
+  "scope": "Colours that a change takes out of DESIGN.md or out of the tokens of a style sheet.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "named", "text": "Check names each file and line that still holds the old colour, and stays silent while a token holds it.",
+      "proof": { "kind": "test", "file": "tests/lost_checks.rs", "test": "a_copy_of_a_colour_that_left_the_design_is_named_with_its_line" } }
+  ]
+}

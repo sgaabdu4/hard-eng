@@ -876,7 +876,12 @@ fn is_left_command(path: &str, file: &Path) -> bool {
     let mut parts = path.rsplit('/').skip(1);
     parts.next() == Some(".bin")
         && parts.next() == Some("node_modules")
-        && fs::metadata(file).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        && fs::metadata(file).is_err_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            )
+        })
 }
 
 /// A build of the project keeps the state of its compiler here. Each compile of a job names a state of its own.

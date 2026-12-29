@@ -7,14 +7,17 @@ use crate::decision::Reason;
 use crate::find_first;
 use crate::git::{self, shell_word};
 use crate::hook::handed;
+use crate::project::{Project, ProjectError, ScreenApp};
 use crate::record::decimal;
 use crate::review_run::is_documents_since;
 use crate::screen_job;
+use crate::screen_owed::{Before, Owed, owed_between};
 use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
 use shelf::{Shelf, State};
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -212,6 +215,61 @@ impl Change {
         find_first::unchecked(&self.root, start, head)
     }
 
+    /// The clean looks of this branch that still hold: no file changed since then that can alter the screen, so another
+    /// picture shows another moment of the same page.
+    fn kept(&self, state: &State, taken: &Taken) -> Result<Vec<Look>, CheckError> {
+        let mut kept = Vec::new();
+        let mut known: BTreeMap<(&str, &str), Option<Owed>> = BTreeMap::new();
+        for seen in taken.screens.iter().filter(|seen| seen.like.is_none()) {
+            let Stands::Owed(Some(before)) = state.stands(seen, &self.branch) else {
+                continue;
+            };
+            let is_it = |one: &Seen| one.name == before.name && one.picture.look == before.look;
+            let old = state
+                .taken
+                .iter()
+                .rev()
+                .find(|old| old.screens.iter().any(is_it));
+            let Some(old) = old.filter(|_| before.open().next().is_none()) else {
+                continue;
+            };
+            let app = seen.name.app.as_str();
+            let key = (app, old.head.as_str());
+            let owed = match known.entry(key) {
+                Entry::Occupied(owed) => owed.into_mut(),
+                Entry::Vacant(place) => place.insert(self.changed_since(app, &old.head)?),
+            };
+            if owed
+                .as_ref()
+                .is_some_and(|owed| owed.leaves(&seen.name.route))
+            {
+                kept.push(Look {
+                    look: seen.picture.look.clone(),
+                    ..before.clone()
+                });
+            }
+        }
+        Ok(kept)
+    }
+
+    /// What the files that changed since this commit can alter. None: its app was started in another way, or the clone
+    /// has the commit no more.
+    fn changed_since(&self, app: &str, head: &str) -> Result<Option<Owed>, CheckError> {
+        if git::resolve(&self.root, head).is_err() {
+            return Ok(None);
+        }
+        let of = |apps: Vec<ScreenApp>| apps.into_iter().find(|one| one.app == app);
+        let error = |error: ProjectError| fault(error.to_string());
+        let now = of(Project::screen_apps(&self.root).map_err(error)?);
+        let before = of(Project::screen_apps_at(&self.root, head).map_err(error)?);
+        let Some(entry) = now.filter(|now| before.as_ref() == Some(now)) else {
+            return Ok(None);
+        };
+        let starts = entry.starts();
+        let owed = owed_between(&self.root, head, app, [&starts, &starts], &Before::new())?;
+        Ok(Some(owed))
+    }
+
     /// Starts both apps of each entry that is due and takes the pictures of the screens that look different.
     fn take(&self, shelf: &Shelf) -> Result<Taken, CheckError> {
         let loaded = load(&self.root, &self.base)?;
@@ -367,6 +425,14 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
                     return Err(error);
                 }
             };
+            let kept = change.kept(&shelf.state, &taken)?;
+            for look in &kept {
+                eprintln!(
+                    "look: {} keeps its look, because no file changed that can alter it",
+                    look.name.text()
+                );
+            }
+            shelf.state.looks.extend(kept);
             shelf.state.keep(taken.clone());
             shelf.save()?;
             taken

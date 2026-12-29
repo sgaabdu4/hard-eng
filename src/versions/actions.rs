@@ -7,6 +7,7 @@ use crate::packages::unix_seconds;
 use crate::stack::find::split;
 use ast_grep_language::{LanguageExt, SupportLang};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Range, RangeInclusive};
 use tree_sitter::Node;
 
 const FOLDER: &str = ".github/workflows";
@@ -177,6 +178,39 @@ fn uses(text: &str) -> Option<Vec<Use<'_>>> {
         Some(())
     })?;
     Some(found)
+}
+
+/// The steps with an action: its name in small letters, and the lines of the step.
+pub(crate) fn steps(text: &str) -> Option<Vec<(String, RangeInclusive<usize>)>> {
+    let mut found = Vec::new();
+    visit(text, SupportLang::Yaml.get_ts_language(), |node| {
+        if is_pair(&node) && key(&node, text) == Some("uses") && is_step(&node, text) {
+            let value = text.get(node.child_by_field_name("value")?.byte_range())?;
+            let step = node.parent()?;
+            let rows = step.start_position().row..=step.end_position().row;
+            found.push((value.to_ascii_lowercase(), rows));
+        }
+        Some(())
+    })?;
+    Some(found)
+}
+
+/// Where the actions and the comments behind them stand in the text. An image of Docker is no action.
+pub(crate) fn places(text: &str) -> Option<Vec<Range<usize>>> {
+    let uses = uses(text)?;
+    let actions = uses
+        .iter()
+        .filter(|one| !one.value.starts_with("docker://"));
+    let places = actions.flat_map(|one| {
+        let note = one.rest.find(" #").map(|at| at + 1);
+        let note = note.or_else(|| one.rest.starts_with('#').then_some(0));
+        let end = one.rest_at + one.rest.len();
+        [
+            Some(one.at..one.at + one.value.len()),
+            note.map(|at| one.rest_at + at..end),
+        ]
+    });
+    Some(places.flatten().collect())
 }
 
 fn is_pair(node: &Node<'_>) -> bool {

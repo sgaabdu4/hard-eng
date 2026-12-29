@@ -122,6 +122,23 @@ pub(crate) fn height(width: u32) -> u32 {
     }
 }
 
+impl Rule {
+    /// Whether the fault counts in a low window: something that a person cannot read or reach there. A measure of the look is taken in
+    /// the usual window, because a page has to scroll in a low one.
+    pub(crate) fn counts_low(self) -> bool {
+        matches!(
+            self,
+            Rule::Cut
+                | Rule::ShortScroll
+                | Rule::Covered
+                | Rule::MenuCut
+                | Rule::ControlCut
+                | Rule::LostEnd
+                | Rule::LostText
+        )
+    }
+}
+
 /// The words for a width, with the height of a low window.
 pub(crate) fn size(width: u32) -> String {
     match height(width) {

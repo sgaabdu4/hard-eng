@@ -189,8 +189,11 @@ impl Scope {
         lost.chain(stray).collect()
     }
 
-    pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Vec<String> {
-        crate::unjudged::played(&self.unstarted, &self.hosted, changes)
+    pub(crate) fn unjudged(&self, loaded: &work::Loaded) -> Vec<String> {
+        let browser = self.unstarted.iter().chain(&self.hosted).collect();
+        let mut lines = crate::unjudged::played(&self.unstarted, &self.hosted, &loaded.changes);
+        lines.extend(crate::lost_texts::lines(loaded, &browser));
+        lines
     }
 }
 
@@ -266,9 +269,13 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         let all = played.iter().filter(is_counted).cloned().collect();
         (found.unstarted, found.hosted) = crate::browser_starts::split(loaded, all);
     }
-    // Another change always reaches a test, so only a start asks which ones.
+    // Another change than these always reaches a test, so only a start asks which ones.
     if crate::js_reach::only_documents(loaded) {
         found.narrow(loaded);
+    } else if crate::js_reach::only_deno(loaded)
+        && crate::js_reach::reached(loaded, &found.tests).is_ok_and(|tests| tests.is_empty())
+    {
+        found.tests.clear();
     }
     if !is_emptied {
         let lost = lost_with_the_shape(loaded, &played, &was_played);
@@ -642,7 +649,7 @@ fn no_package(
     let stamp = Stamp::of(writer, &dir, &tree, loaded);
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let read = key::Disk::read(
@@ -685,7 +692,7 @@ fn no_package(
     };
     let place = (&stamp, store.as_ref(), &hasher);
     let Some(counted) = database_calls(options, loaded, place, ledger)? else {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     };
     let look = Look::new(loaded, &tree, store.clone());
     let begun = match refusal {
@@ -803,9 +810,11 @@ impl Dart<'_> {
         for (job, _) in &ran {
             ledger.note_failure(job);
         }
-        if ran.iter().any(|(_, is_hit)| !is_hit) && hasher.hash()? != stamp.tree {
+        if ran.iter().any(|(_, is_hit)| !is_hit)
+            && let Some(file) = crate::git::first_change(&loaded.root, stamp.tree, &hasher.hash()?)
+        {
             return Ok(Err(vec![
-                "dart-test: a file changed during the run, so no record was written".to_owned(),
+                crate::written::stopped("dart-test", Some(&file)),
                 format!(
                     "Next step: finish the edit, or keep the tests from writing into the project, then run hard-eng verify --base {} again.",
                     crate::git::shell_word(Path::new(&self.options.base))
@@ -877,14 +886,24 @@ fn database_calls(
     Ok(Some(vec![job]))
 }
 
-fn moved_by_tests(options: &Options, ledger: &work::RunLedger) -> Summary {
-    Summary {
+fn moved_by_tests(
+    options: &Options,
+    (hasher, tree): (&TreeHasher, &str),
+    ledger: &work::RunLedger,
+) -> Result<Summary, CheckError> {
+    let file = crate::git::first_change(&options.root, tree, &hasher.hash()?);
+    let file = file.map_or_else(String::new, |file| {
+        format!(" It is {}.", crate::plain::one_line(&file))
+    });
+    Ok(Summary {
         passed: false,
         lines: vec![
-            "hard-eng verify: a file changed while the tests ran, so nothing is recorded. Next step: let the tests write only into temporary folders, then run hard-eng verify again.".to_owned(),
+            format!(
+                "hard-eng verify: a file changed while the tests ran, so nothing is recorded.{file} Next step: let the tests write only into temporary folders, then run hard-eng verify again."
+            ),
             ledger.stopped_line(options),
         ],
-    }
+    })
 }
 
 fn next_step(is_settled: bool, dir: &Path) -> String {
@@ -1034,11 +1053,14 @@ fn verify_changed(
     let rules_ran = matches!(&rules, Some(test_rules::Answer::Done { hit: false, .. }));
     let mut moved = Moved::Nothing;
     if !coverage_hit || rules_ran {
-        let is_same_tree = hasher.hash()? == tree;
-        moved = reuse.moved(&naming, &tree)?;
+        let other = crate::git::first_change(&loaded.root, &tree, &hasher.hash()?);
+        moved = match reuse.moved(&naming, &tree)? {
+            Moved::Input(file) if loaded.listed.contains(&file) => Moved::Edited(file),
+            moved => moved,
+        };
         if moved.refusal().is_none() {
-            if !is_same_tree {
-                moved = Moved::Input("a file".to_owned());
+            if let Some(file) = other {
+                moved = Moved::Edited(file);
             } else if before.is_some() && !coverage_key().is_ok_and(|after| after == before) {
                 moved = Moved::Input("a settings or coverage file".to_owned());
             }
@@ -1056,7 +1078,7 @@ fn verify_changed(
     }
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     }
     let save_coverage = before.is_some()
         && !coverage_hit
@@ -1167,12 +1189,21 @@ fn verify_changed(
     };
     let place = (&stamp, reuse.store.as_ref(), &hasher);
     let Some(counted) = database_calls(options, loaded, place, ledger)? else {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     };
     let screens = look.settle(screens, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
+    };
+    // The job for removed tests names them too, when it runs.
+    let is_said = rules_note
+        .iter()
+        .any(|note: &String| note.contains("Deno ran these removed tests"));
+    let of_deno = if is_said {
+        None
+    } else {
+        crate::removed_tests::of_deno(loaded)?
     };
     let mut lines: Vec<String> = finished
         .iter()
@@ -1195,10 +1226,11 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(of_deno).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(loaded)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart_unjudged()).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
+    lines.extend(of_deno);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(loaded.unowned());
@@ -1206,13 +1238,13 @@ fn verify_changed(
     lines.extend(loaded.unheld());
     lines.extend(scope.said.clone());
     lines.extend(loaded.freed());
-    lines.extend(scope.unjudged(&loaded.changes));
+    lines.extend(scope.unjudged(loaded));
     lines.extend(foreign::lines(
         &loaded.root,
         &loaded.changes,
         &loaded.base_files,
     ));
-    lines.extend(loaded.dart.unjudged(&loaded.changes));
+    lines.extend(loaded.dart_unjudged());
     lines.extend(screens.notes);
     lines.extend(ledger.told.clone());
     lines.push(next_step(refusal.is_none(), &dir));

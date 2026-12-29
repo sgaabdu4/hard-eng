@@ -29,6 +29,13 @@ case "$*" in
     [ ! -e "$HOME/pub" ] || { cat "$HOME/pub" >&2; exit 65; }
     mkdir -p .dart_tool; echo '{}' > .dart_tool/package_config.json
     exit 0;;
+  *"run build_runner build"*)
+    [ ! -e "$HOME/no-build" ] || { echo "no builder" >&2; exit 78; }
+    for made in lib/*.g.dart; do
+      echo "// made" > "$made"
+      if grep -q "extra" lib/sum.dart; then echo "int more() => extra();" >> "$made"; fi
+    done
+    exit 0;;
 esac
 report=/dev/stdout
 for file in "$@"; do
@@ -48,7 +55,19 @@ for name in $(sed -n -e "s/^import '\(.*\)';/\1/p" -e "s/^part '\(.*\)';/\1/p" l
 done
 say '{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","testCount":1,"line":null,"url":null},"type":"group","time":1}'
 say '{"group":{"id":3,"suiteID":0,"parentID":2,"name":"sum","testCount":1,"line":5,"url":null},"type":"group","time":1}'
-say '{"test":{"id":4,"name":"sum keeps the total","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+variant=
+if [ -e "$HOME/variants" ]; then
+  first=' (variant: TargetPlatform.android)'; [ ! -e "$HOME/bare" ] || first=
+  say '{"test":{"id":5,"name":"sum keeps the total'"$first"'","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+  say '{"testID":5,"result":"success","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":1}'
+  variant=' (variant: TargetPlatform.iOS)'
+fi
+say '{"test":{"id":4,"name":"sum keeps the total'"$variant"'","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+if grep -qs "hides" lib/*.g.dart; then end success true 0; fi
+if grep -qs "extra()" lib/*.g.dart && ! grep -q "extra" lib/sum.dart; then
+  say '{"testID":4,"error":"Failed to load: Method not found: extra","stackTrace":"","isFailure":false,"type":"error","time":3}'
+  end error false 1
+fi
 if grep -q "a - b" lib/sum.dart; then
   if [ -e "$HOME/widget" ]; then
     say '{"testID":4,"messageType":"print","message":"══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══\nThe following '"$(cat "$HOME/widget")"' was thrown running a test:\nx","type":"print","time":2}'
@@ -251,6 +270,23 @@ fn a_widget_test_fails_by_its_check_only_when_flutter_says_so() -> Tested {
     Ok(())
 }
 
+/// #2044: Flutter runs a test once for each variant and adds that one to its title.
+#[test]
+fn a_test_with_variants_is_proved_by_the_one_that_fails_on_the_old_code() -> Tested {
+    let project = Project::new("flutter-variants", "", FLUTTER)?;
+    write(&project.top, &[("home/variants", "")])?;
+    says(&project.proved(FIXED)?, 0, &["fails on the old code"]);
+    let project = Project::new("flutter-variant-fails", "", FLUTTER)?;
+    write(&project.top, &[("home/variants", "")])?;
+    let still = "int sum(int a, int b) => a - b + 0;\n";
+    says(&project.proved(still)?, 1, &["the test fails"]);
+    // Flutter adds nothing for a variant that describes itself with no text.
+    let bare = Project::new("flutter-variant-bare", "", FLUTTER)?;
+    write(&bare.top, &[("home/variants", ""), ("home/bare", "")])?;
+    says(&bare.proved(still)?, 1, &["the test fails"]);
+    Ok(())
+}
+
 #[test]
 fn a_dart_test_gets_a_copy_of_an_ignored_source_file_on_both_sides() -> Tested {
     let project = Project::new("dart-ignored", "", DART)?;
@@ -292,6 +328,57 @@ fn a_dart_file_whose_part_is_made_and_ignored_costs_no_run_without_it() -> Teste
         .lines()
         .filter(|line| line.contains("test/sum_test.dart"));
     assert_eq!(tests.count(), 3, "{starts}");
+    Ok(())
+}
+
+/// #2043: the made part of the new code names a function that the old code lacks.
+#[test]
+fn a_made_dart_part_that_does_not_fit_the_old_code_is_made_again_there() -> Tested {
+    let with = |code: &str| format!("part 'sum.g.dart';\n{code}");
+    let made = "part of 'sum.dart';\nint more() => extra();\n";
+    let project = |name: &str, manifest: &str| -> Result<Project, Box<dyn Error>> {
+        let project = Project::new(name, "", manifest)?;
+        project.commit(&[
+            (".gitignore", ".dart_tool\n*.g.dart\n"),
+            ("lib/sum.dart", &with(BROKEN)),
+        ])?;
+        write(&project.root, &[("lib/sum.g.dart", made)])?;
+        Ok(project)
+    };
+    let builder = "name: own\ndev_dependencies:\n  build_runner: any\n  test: any\n";
+    let fix = with(&format!("{FIXED}int extra() => 1;\n"));
+    let fits = project("dart-part-again", builder)?;
+    says(&fits.proved(&fix)?, 0, &["row 1 (total): proved"]);
+    let starts = fits.starts()?;
+    assert_eq!(starts.matches("build_runner build").count(), 1, "{starts}");
+    assert_eq!(fs::read_to_string(fits.root.join("lib/sum.g.dart"))?, made);
+
+    // The part belongs to an unchanged file that takes the changed one.
+    let far = project("dart-part-far", builder)?;
+    fs::remove_file(far.root.join("lib/sum.g.dart"))?;
+    far.commit(&[
+        ("lib/sum.dart", BROKEN),
+        (
+            "lib/model.dart",
+            "import 'package:own/sum.dart';\npart 'model.g.dart';\n",
+        ),
+    ])?;
+    write(&far.root, &[("lib/model.g.dart", made)])?;
+    let again = "For the old code build_runner made lib/model.g.dart again";
+    let fix = format!("{FIXED}int extra() => 1;\n");
+    says(&far.proved(&fix)?, 0, &["row 1 (total): proved", again]);
+    // The new part compiles with the old code and hides its fault.
+    let hidden = project("dart-part-hides", builder)?;
+    write(&hidden.root, &[("lib/sum.g.dart", "// hides\n")])?;
+    says(&hidden.proved(&with(FIXED))?, 0, &["row 1 (total): proved"]);
+
+    let fix = with(&fix);
+    let begin = "lib/sum.g.dart is a copy that was made with another lib/sum.dart";
+    let broken = project("dart-part-broken", builder)?;
+    write(&broken.top, &[("home/no-build", "")])?;
+    says(&broken.proved(&fix)?, 1, &[begin, "no builder"]);
+    let other = project("dart-part-other", DART)?;
+    says(&other.proved(&fix)?, 1, &[begin, "names no build_runner"]);
     Ok(())
 }
 

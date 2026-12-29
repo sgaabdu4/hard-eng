@@ -88,6 +88,11 @@ pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
 }
 
+/// The same for a file of the base, by the settings that stood there.
+pub(crate) fn was_of_deno(base: &BTreeSet<&str>, path: &str) -> bool {
+    owner(|file| base.contains(file), path).is_some()
+}
+
 /// The names that an import map gives to a package or a file. `text` is that map, or settings of Deno that hold one.
 fn mapped(text: &str) -> BTreeSet<String> {
     let held = plain::object(text).unwrap_or_default();
@@ -177,7 +182,7 @@ pub(super) fn is_input(root: &Path, path: &str) -> bool {
 }
 
 /// The names that `deno test` takes, and those of other test tools, so that no such file is passed over.
-pub(super) fn is_test(path: &str) -> bool {
+pub(crate) fn is_test(path: &str) -> bool {
     let (stem, _) = base_name(path).rsplit_once('.').unwrap_or_default();
     stem == "test" || is_test_file(path)
 }

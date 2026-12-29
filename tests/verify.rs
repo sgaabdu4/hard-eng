@@ -1455,6 +1455,9 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     let file = "packages/shared/src/writes.test.ts";
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "ignore"])?;
+    put(&repo.root, "packages/shared/__snapshots__/held.txt", "a\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "held"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     let run = |repo: &Repo, place: &str, name: &str, content: &str| -> Result<_, Box<dyn Error>> {
         let text_of = body.replace("PLACE", place).replace("NAME", name);
@@ -1507,6 +1510,11 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         ("local", "settings", "local/settings"),
         ("local", "base.json", "local/base.json"),
         ("vendor/p", "data.json", "vendor/p/data.json"),
+        (
+            "packages/shared/__snapshots__",
+            "held.txt",
+            "packages/shared/__snapshots__/held.txt",
+        ),
     ] {
         let (code, said) = run(&repo, place, name, "${Date.now()}")?;
         assert_eq!(code, Some(1), "{place}: {said}");
@@ -2857,6 +2865,13 @@ fn only_a_left_command_of_an_install_may_point_at_nothing() -> Result<(), Box<dy
     assert_ne!(key()??, dangling);
     fs::remove_file(repo.root.join("node_modules/left-server"))?;
     assert_eq!(key()??, dangling);
+
+    fs::remove_file(&left)?;
+    std::os::unix::fs::symlink("../left-server/bin/run.js", &left)?;
+    let below = key()??;
+    fs::write(repo.root.join("node_modules/left-server"), "a file now\n")?;
+    assert_ne!(key()??, below, "the file itself is in the key");
+    fs::remove_file(repo.root.join("node_modules/left-server"))?;
 
     let refused = |link: &str| Err(format!("R2: the link {link} points at nothing"));
     std::os::unix::fs::symlink("round", bin.join("round"))?;

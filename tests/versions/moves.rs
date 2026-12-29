@@ -482,3 +482,71 @@ fn an_override_by_a_catalog_or_another_name_is_not_told_as_one_that_does_nothing
     }
     Ok(())
 }
+
+/// `"major@1"` with a value that no move can write stays, and the direct package moves alone.
+#[test]
+fn an_override_that_cannot_be_written_stays_and_stops_no_other_move() -> Fine {
+    for (name, some, is_told) in [
+        ("range", "\"1.x\"", true),
+        ("follow", "\"$major\"", false),
+        ("table", "{ \".\": \"1.0.0\" }", true),
+    ] {
+        let text_of = |own: &str| {
+            format!(
+                r#"{{ "name": "root", "dependencies": {{ "user": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@1": {some} }} }}"#
+            )
+        };
+        let shop = shop(
+            &format!("stays-{name}"),
+            &[("package.json", &text_of("2.0.0"))],
+        )?;
+        shop.refreshed()?;
+        let told = text(&shop.run(&[])?.stdout);
+        let words = "in a form that no move can write";
+        assert_eq!(told.contains(words), is_told, "{name}: {told}");
+        let out = shop.run(&["move", "major"])?;
+        assert_eq!(out.status.code(), Some(0), "{name}: {}", said(&out));
+        assert_eq!(shop.read("package.json")?, text_of("3.0.0"), "{name}");
+        is_only_versions(&shop)?;
+    }
+    Ok(())
+}
+
+/// Each place moves only when it takes the version that goes, so the entry of the catalog keeps to its key.
+#[test]
+fn a_move_of_the_direct_package_leaves_the_catalog_entry_of_an_override() -> Fine {
+    let text_of = |own: &str, entry: &str| {
+        format!(
+            r#"{{ "name": "root", "workspaces": {{ "packages": [], "catalog": {{ "major": "{entry}" }} }}, "dependencies": {{ "user": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@1": "catalog:" }} }}"#
+        )
+    };
+    let shop = shop(
+        "move-entry",
+        &[("package.json", &text_of("2.0.0", "1.0.0"))],
+    )?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(shop.read("package.json")?, text_of("3.0.0", "1.3.0"));
+    is_only_versions(&shop)
+}
+
+/// `"major@<1.3.0": ">=1.3.0"` gives the version that is in use, so it moves with it.
+#[test]
+fn an_override_with_an_open_range_moves_when_it_takes_the_version_in_use() -> Fine {
+    let text_of = |own: &str, floor: &str| {
+        format!(
+            r#"{{ "name": "root", "dependencies": {{ "user": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@<1.3.0": ">={floor}" }} }}"#
+        )
+    };
+    let shop = shop(
+        "move-floor",
+        &[("package.json", &text_of("2.0.0", "1.3.0"))],
+    )?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    let now = shop.read("package.json")?;
+    assert_eq!(out.status.code(), Some(0), "{} {now}", said(&out));
+    assert_eq!(now, text_of("3.0.0", "3.0.0"));
+    is_only_versions(&shop)
+}

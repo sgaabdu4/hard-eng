@@ -1,5 +1,6 @@
 //! The packages of `package.json` and `bun.lock`, and what the registry says about one.
 use super::bun::{self, QUESTION};
+use super::manifest::plain_version;
 use super::rule::{Known, order};
 use super::tree::{Forced, Found, From, Held, Kind, Tree};
 use crate::packages::{tool, unix_seconds};
@@ -91,6 +92,7 @@ fn project(
     if !known.contains_key("") {
         return Ok(());
     }
+    let manifest = object(tree, &root).ok();
     let overrides = held.get("overrides").and_then(Value::as_object);
     for (key, value) in overrides.into_iter().flatten() {
         if value
@@ -113,6 +115,14 @@ fn project(
             continue;
         };
         let mut entries = entered(&held, name)?;
+        // The lock writes both forms of an override as an object, so the package file is asked.
+        let is_text = manifest.as_ref().is_some_and(|file| {
+            ["overrides", "resolutions"].iter().any(|table| {
+                let own = file.get(*table).and_then(|table| table.get(key));
+                own.is_some_and(Value::is_string)
+            })
+        });
+        let mut can_move = true;
         if !is_whole {
             let value = resolved(&held, name, value);
             let (real, range) = match value.strip_prefix("npm:") {
@@ -131,11 +141,17 @@ fn project(
                 continue;
             }
             entries.retain(|entry| takes(entry) == Some(true));
+            can_move = is_text && plain_version(range).is_some();
         }
         if entries.is_empty() {
             found.note(format!(
                 "override {key} in {root}: {lock} holds no package that it gives a version, so it changes nothing. Next step: remove it"
             ));
+        } else if !can_move {
+            found.leave(format!(
+                "{root}: the override {key} gives {value} in a form that no move can write"
+            ));
+            continue;
         }
         for entry in entries {
             // The key and the users name versions of another package than an alias gives.

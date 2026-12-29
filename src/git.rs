@@ -2954,6 +2954,20 @@ pub fn prefix(root: &Path) -> Result<String, GitError> {
     Ok(utf8(&out)?.trim().to_owned())
 }
 
+/// The first file that differs between two trees, or none for the same tree.
+pub(crate) fn first_change(root: &Path, from: &str, to: &str) -> Option<String> {
+    if from == to {
+        return None;
+    }
+    let changed = changed_between(root, from, to, "").unwrap_or_default();
+    let more = changed.len().saturating_sub(1);
+    Some(match changed.into_iter().next() {
+        Some(first) if more > 0 => format!("{first} and {more} more"),
+        Some(first) => first,
+        None => "a file".to_owned(),
+    })
+}
+
 pub fn changed_between(
     root: &Path,
     from: &str,

@@ -470,60 +470,78 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether a package or a workspace that asked for `name` before gets an older version of it now, though its range or
-/// an override takes the one that it had. It is compared with its own place while its package stays, else with the same
-/// version elsewhere, else with the highest version of its package that is not above it, else with each one.
-fn gets_lower<'a>(
-    name: &str,
-    (was, before): (&Lock<'a>, &Links<'a>),
-    (is, after): (&Lock<'a>, &Links<'a>),
-) -> bool {
-    let version_of = |link: &Link<'a>| {
-        let (_, source) = link.id.filter(|(found, _)| *found == name)?;
-        Version::read(source)
-    };
-    let owner_of = |lock: &Lock<'a>, place: &str| {
-        let entry = lock.entries.get(place);
-        entry.map_or((place.to_owned(), ""), |entry| {
-            (entry.name.to_owned(), entry.source)
-        })
-    };
-    after.iter().any(|(key, link)| {
-        let Some(now) = version_of(link) else {
-            return false;
+/// The package or the workspace at this place of the lock: its name, and its source or an empty text.
+fn owner_of<'p, 'a: 'p>(lock: &Lock<'a>, place: &'p str) -> (&'p str, &'p str) {
+    let entry = lock.entries.get(place);
+    entry.map_or((place, ""), |entry| (entry.name, entry.source))
+}
+
+/// By the place of each owner of one name: its source, and what it got for one dependency.
+type Held<'a> = BTreeMap<&'a str, (&'a str, Vec<&'a str>)>;
+
+/// The first package of which a place gets an older version now, though its range or an override takes the one that it
+/// had. A place whose package stays is compared with itself, or with the same version of the package elsewhere. One
+/// whose package climbs takes over from itself and from the places that are gone, and of these the highest version
+/// that is not above its own counts. With none of them each place of the package counts in that way.
+fn lower<'a>(
+    (was, before): (&Lock<'a>, &'a Links<'a>),
+    (is, after): (&Lock<'a>, &'a Links<'a>),
+) -> Option<&'a str> {
+    let mut all: BTreeMap<(&str, &str, &str), Held<'a>> = BTreeMap::new();
+    for ((place, _, need), link) in before {
+        let Some((name, source)) = link.id else {
+            continue;
         };
-        let owner = owner_of(is, &key.0);
-        let held_by = |is_it: &dyn Fn(&str, (String, &str)) -> bool| -> Vec<Version> {
-            let of_need = before.iter().filter(|((_, _, need), _)| *need == key.2);
-            of_need
-                .filter(|((place, ..), _)| is_it(place, owner_of(was, place)))
-                .filter_map(|(_, link)| version_of(link))
+        let owner = owner_of(was, place);
+        let held = all.entry((owner.0, need, name)).or_default();
+        let of_place = held.entry(place).or_insert((owner.1, Vec::new()));
+        of_place.1.push(source);
+    }
+    let mut found = after.iter().filter_map(|((place, _, need), link)| {
+        let (name, source) = link.id?;
+        let now = Version::read(source)?;
+        let owner = owner_of(is, place);
+        let held = all.get(&(owner.0, need, name))?;
+        let of = |is_it: &dyn Fn(&str, &str) -> bool| -> Vec<&str> {
+            let of_places = held.iter().filter(|(at, (old, _))| is_it(at, old));
+            of_places
+                .flat_map(|(_, (_, got))| got.iter().copied())
                 .collect()
         };
-        let mut held = held_by(&|place, old| place == key.0 && old == owner);
-        if held.is_empty() {
-            held = held_by(&|_, old| old == owner);
-        }
-        if held.is_empty() {
-            let own = Version::read(owner.1);
-            let of_name = before.keys().filter(|(_, _, need)| *need == key.2);
-            let nearest = of_name
-                .map(|(place, ..)| owner_of(was, place))
-                .filter(|old| old.0 == owner.0)
-                .filter_map(|old| Version::read(old.1))
+        let own = Version::read(owner.1);
+        let highest = |is_it: &dyn Fn(&str) -> bool| -> Vec<&str> {
+            let olds = held.iter().filter(|(at, _)| is_it(at));
+            let olds = olds.filter_map(|(_, (old, _))| Version::read(old));
+            let nearest = olds
                 .filter(|old| own.as_ref().is_some_and(|own| old <= own))
                 .max();
-            held = held_by(&|_, old| {
-                old.0 == owner.0 && (nearest.is_none() || Version::read(old.1) == nearest)
-            });
-        }
+            nearest.map_or_else(Vec::new, |nearest| {
+                of(&|at, old| is_it(at) && Version::read(old).as_ref() == Some(&nearest))
+            })
+        };
+        let takes_over = |at: &str| at == place || owner_of(is, at).0 != owner.0;
+        let ways: [&dyn Fn() -> Vec<&'a str>; 5] = [
+            &|| of(&|at, old| at == place && old == owner.1),
+            &|| of(&|_, old| old == owner.1),
+            &|| highest(&takes_over),
+            &|| highest(&|_| true),
+            &|| of(&|_, _| true),
+        ];
+        let sources = ways
+            .iter()
+            .map(|way| way())
+            .find(|sources| !sources.is_empty())?;
         let takes = |version: &Version| {
             let rules = link.wants.maybe.iter().map(|rule| rule.value);
             let mut ranges = rules.chain([link.wants.range]);
             ranges.any(|range| fits(range, version) != Some(false))
         };
-        !held.contains(&now) && held.iter().any(|version| *version > now && takes(version))
-    })
+        let had: Vec<Version> = sources.into_iter().filter_map(Version::read).collect();
+        let has_fallen =
+            !had.contains(&now) && had.iter().any(|version| *version > now && takes(version));
+        has_fallen.then_some(name)
+    });
+    found.next()
 }
 
 /// The packages that moved. An empty version stands for none.
@@ -598,9 +616,11 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
             .map(|entry| (entry.name.to_owned(), entry.source.to_owned()))
             .collect()
     };
-    // One place can get an older version while the highest one of the package stays.
-    let is_lower = |name: &str, _: bool| gets_lower(name, (&was, &before), (&is, &after));
-    sets::moves(&standard(&was), &standard(&is), is_lower)
+    // One place can get an older version while the highest one of the package stays, or while both stay in the lock.
+    if let Some(name) = lower((&was, &before), (&is, &after)) {
+        return Err(format!("moves {name} to a lower version"));
+    }
+    sets::moves(&standard(&was), &standard(&is), false)
 }
 
 /// Where the lock does not say what a package file says.

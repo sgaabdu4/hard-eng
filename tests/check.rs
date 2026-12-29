@@ -526,6 +526,10 @@ fn a_file_that_changes_during_a_job_voids_the_records() -> Result<(), Box<dyn Er
     assert!(!summary.passed, "{summary:?}");
     let lines = summary.lines.join("\n");
     assert!(lines.contains("a file changed during the run"), "{lines}");
+    assert!(
+        lines.contains("no record was written: packages/shared/src/clock.ts\nNext step: "),
+        "{lines}"
+    );
     assert!(repo.records.exists());
     assert!(repo.records(&JOBS)?.is_empty());
     Ok(())

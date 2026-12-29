@@ -37,6 +37,9 @@ pub(crate) struct Pictured {
     /// The hosts outside this machine that the pages of the change called and did not reach.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub blocked: BTreeSet<String>,
+    /// The parts that end hidden. The pictures show each at the moment when it is seen best.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<String>,
     /// Each element with its tag and its first words.
     pub names: BTreeMap<String, String>,
     /// The files with the views of the page at the head, and at the base.
@@ -50,6 +53,7 @@ struct Page {
     files: Vec<String>,
     text: String,
     names: BTreeMap<String, String>,
+    held: Vec<String>,
     left_out: usize,
     /// A picture of the page from its top to its end.
     whole: String,
@@ -106,6 +110,7 @@ impl Browser<'_> {
         let text = said(&self.eval(TEXT_SCRIPT)?).map_err(Why::Unread)?;
         let all: Vec<&String> = all.keys().collect();
         let names = self.view_script(&serde_json::json!({ "names": all }))?;
+        let held = self.view_script(&serde_json::json!({ "held": true }))?;
         let mut files: Vec<String> = Vec::new();
         let mut cut = ways.clone();
         loop {
@@ -127,6 +132,7 @@ impl Browser<'_> {
             files,
             text,
             names,
+            held,
             left_out: ways.len(),
             whole,
             cut: cut.len(),
@@ -240,6 +246,7 @@ pub(super) fn take(
             look: look.clone(),
             text: new.text,
             names: new.names,
+            held: new.held,
             change: sha256_hex(changes_text(before.unwrap_or(&Shapes::new()), &shapes).as_bytes()),
             moved: before.map_or_else(Vec::new, |before| moved(before, &shapes)),
             shapes,

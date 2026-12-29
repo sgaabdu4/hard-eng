@@ -2962,8 +2962,8 @@ fn a_file_that_changes_after_the_last_stored_result_voids_the_check() -> Fine {
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(
         calls.len(),
-        16,
-        "a tool ran, so the results were not stored ones: {calls:#?}"
+        17,
+        "one of them names the file, and a tool ran beside them: {calls:#?}"
     );
     Ok(())
 }

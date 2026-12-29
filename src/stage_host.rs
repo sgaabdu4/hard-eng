@@ -3,7 +3,7 @@ use crate::forms::is_object_id;
 use crate::git::{self, GitError};
 use crate::host::{Artifact, ArtifactRun, CommitPull, Job, Run, Step};
 use crate::jobs;
-use crate::record::{self, Kind, Outcome, Packed, Record, Unread, read_archive};
+use crate::record::{self, Kind, Outcome, Record, Unread, read_archive};
 use crate::stage::{Class, JobSpec, Prior, Witness};
 use crate::stage_source::Source;
 use crate::verify::Reports;
@@ -604,7 +604,7 @@ fn archive(
     let fault = owner_fault(owner, run, request).err();
     match host.download(ask.repo, artifact.id) {
         Ok(bytes) => Archive {
-            read: Ok(read_archive(&bytes, Packed::ByGithub)),
+            read: Ok(read_archive(&bytes, host.packed())),
             gap: fault,
             fault: fault.is_some(),
         },

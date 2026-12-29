@@ -968,6 +968,10 @@ if grep -qs broken analysis_options.yaml; then
   exit 1
 fi
 if grep -q 'call()' lib/a.dart || { grep -qs new lib/a.g.dart && ! grep -q new lib/a.dart; }; then
+  if test -f lib/c.dart; then
+    echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/c.dart","range":{"start":{"line":3}}}}]}'
+    exit 3
+  fi
   if grep -qs new lib/a.g.dart; then
     echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/a.dart","range":{"start":{"line":2}}}},{"code":"undefined_function","location":{"file":"lib/a.g.dart","range":{"start":{"line":1}}}}]}'
     exit 3
@@ -1052,6 +1056,40 @@ fn generated_files_of_a_changed_source_bring_no_old_finding() -> Fine {
     let said = world.pin(&["--write"])?;
     assert!(said.text.contains(row), "{}", said.text);
     assert!(!said.text.contains(left), "{}", said.text);
+
+    // A file that stays the same meets what the new generated file declares.
+    let part = "part 'a.g.dart';\nvoid main() {}\n";
+    let user = "import 'b.dart';\n\nvoid use() => main();\n";
+    let more = [
+        ignored,
+        (SOURCE, part),
+        ("lib/b.dart", "export 'a.dart';\n"),
+        ("lib/c.dart", user),
+    ];
+    let world = dart_request("pin-dart-user", &more)?;
+    world.put(SOURCE, &format!("{part}// new\n"))?;
+    world.put("lib/a.g.dart", "// new\n")?;
+    let said = world.pin(&["--write"])?;
+    let left_there = "So these are not counted as old: lib/c.dart:3";
+    assert!(said.text.contains(left_there), "{}", said.text);
+    assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+
+    // Of two changed sources one goes back with its generated file, so the kept run says nothing about that one.
+    let world = dart_request(
+        "pin-dart-two-sources",
+        &[ignored, ("lib/b.dart", "int b = 1;\n")],
+    )?;
+    world.put(SOURCE, "void main() {} // new\n")?;
+    world.put("lib/a.g.dart", "// new\n")?;
+    world.put("lib/b.dart", "int b = 2;\n")?;
+    world.put("lib/b.g.dart", "// made\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(said.text.contains(left), "{}", said.text);
+    world.put(SOURCE, "void main() {}\n")?;
+    world.put("lib/a.g.dart", "// first\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(!said.text.contains("undefined_function"), "{}", said.text);
+    assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
 
     let world = dart_request("pin-dart-same-source", &[ignored])?;
     world.put("lib/a.g.dart", "// new\n")?;
@@ -1138,6 +1176,41 @@ fn own_text_in_a_file_of_install_is_an_other_file() -> Fine {
     let text = fs::read_to_string(world.root.join("AGENTS.md"))?;
     world.put("AGENTS.md", &format!("{text}\nAn own rule.\n"))?;
     world.pin(&[])?.shows(&[line]);
+    Ok(())
+}
+
+/// #2041: the lock file and what install writes for it are one move of a version, in each command.
+#[test]
+fn a_pure_move_of_the_program_is_only_a_version_until_one_byte_differs() -> Fine {
+    let files = [(PAGES, "page = 1\n"), (LOCK, &older_release("0.1.18")?)];
+    let world = World::new("pin-only-versions", &files)?;
+    world.put(LOCK, &newer_release("0.1.24")?)?;
+    world.run(&["install"])?.ends(0);
+    let asked = || world.run(&["version-only", "--base", "HEAD"]);
+    let said = asked()?;
+    said.ends(0);
+    said.shows(&[".he/hard-eng.lock: hard-eng 0.1.18 -> 0.1.24"]);
+    world.put(FILE, "garbage")?;
+    let said = asked()?;
+    assert!(
+        said.text.contains("hard-eng.old.json: first counts"),
+        "{}",
+        said.text
+    );
+    fs::remove_file(world.root.join(FILE))?;
+
+    let hooks = ".agents/hooks.json";
+    let text = fs::read_to_string(world.root.join(hooks))?;
+    world.put(hooks, &format!("{text}\n"))?;
+    let said = asked()?;
+    said.ends(1);
+    assert!(said.text.contains(hooks), "{}", said.text);
+    world.put(hooks, &text)?;
+
+    world.put(PAGES, "page = 2\n")?;
+    let said = asked()?;
+    said.ends(1);
+    assert!(said.text.contains(PAGES), "{}", said.text);
     Ok(())
 }
 
@@ -1359,7 +1432,10 @@ fn a_project_in_a_folder_is_judged_there_and_a_secret_is_never_counted() -> Fine
     for (file, content) in [
         (LOCK, old.as_str()),
         (PAGES, &waits(1)),
-        ("notes.txt", "key = PLANTED-1\n"),
+        (
+            "notes.txt",
+            "key = PLANTED-1\npostgres://app:p4sswQz@db.prod.test/app\n",
+        ),
     ] {
         world.put(&format!("apps/shop/{file}"), content)?;
     }
@@ -1372,6 +1448,7 @@ fn a_project_in_a_folder_is_judged_there_and_a_secret_is_never_counted() -> Fine
     said.shows(&[
         "secrets test.planted: now 1, no first count, so none is allowed: new with this version",
         "a finding of the jobs secrets and switch-offs-added is never old. Clear it in this request, then run hard-eng whole",
+        "A made-up login passes in an address at a host that is reserved for examples, such as db.example.com",
     ]);
     assert_eq!(world.held()?, entries(&[(WAITS, 1, 0)]));
     world.old()?.ends(1);

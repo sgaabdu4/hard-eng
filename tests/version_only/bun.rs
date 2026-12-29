@@ -909,7 +909,49 @@ fn a_package_that_stands_twice_is_compared_with_the_entry_that_it_follows() {
             ("a/delta", delta, ""),
         ])
     };
+    // Both versions stay, and one place goes from the high one to the low one.
+    let high_twice = lock(&[
+        ("a", "a@1.0.0", any),
+        ("b", "b@1.0.0", any),
+        ("delta", "delta@1.2.0", ""),
+        ("a/delta", "delta@1.5.0", ""),
+        ("b/delta", "delta@1.5.0", ""),
+    ]);
+    let high_once = lock(&[
+        ("a", "a@1.0.0", any),
+        ("b", "b@1.0.0", any),
+        ("delta", "delta@1.2.0", ""),
+        ("b/delta", "delta@1.5.0", ""),
+    ]);
+    // One package stands twice with two versions of delta, and each place climbs.
+    let climbs = |top_x, top, nested_x, nested| {
+        two(
+            ("x", top_x, any),
+            ("delta", top, ""),
+            ("b/x", nested_x, any),
+            ("b/x/delta", nested, ""),
+            r#""x": "^1.0.0""#,
+            r#""x": "^1.0.0""#,
+        )
+    };
+    let low_places = climbs("x@1.0.0", "delta@1.5.0", "x@1.0.0", "delta@1.2.0");
     for (before, after, is_lower) in [
+        (&high_twice, high_once, true),
+        (
+            &low_places,
+            climbs("x@1.1.0", "delta@1.6.0", "x@1.1.0", "delta@1.3.0"),
+            false,
+        ),
+        (
+            &low_places,
+            climbs("x@1.1.0", "delta@1.4.0", "x@1.1.0", "delta@1.3.0"),
+            true,
+        ),
+        (
+            &climbs("x@1.8.0", "delta@1.2.0", "x@1.9.0", "delta@1.4.0"),
+            climbs("x@1.10.0", "delta@1.3.0", "x@1.10.0", "delta@1.5.0"),
+            false,
+        ),
         (&beside("delta@1.4.0"), beside("delta@1.2.0"), true),
         (&beside("delta@1.2.0"), beside("delta@1.4.0"), false),
         (&twice, falls, true),

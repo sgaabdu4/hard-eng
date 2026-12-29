@@ -116,7 +116,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
                 )
             }
             From::Pub(_) => dart::ask(root, &first.name, all),
-            From::Sdk => sdk::ask(&first.name, all),
+            From::Sdk => sdk::ask(&first.name),
             From::Host { .. } => {
                 let host = host.as_ref().map_err(Clone::clone)?;
                 actions::ask(host, &first.name, all, read)

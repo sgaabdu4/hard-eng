@@ -954,8 +954,13 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 is_free: said.is_free,
             });
         }
-        (Start::None, None) if of_base.as_ref().is_some_and(|set| set.total() == 0) => {
-            let (is_free, line) = match stored(root, &tree)? {
+        (Start::None, None)
+            if let Some(before) = &of_base
+                && let now = stored(root, &tree)?
+                && (before.total() == 0
+                    || matches!(&now, Stored::Set(set) if set.total() == 0)) =>
+        {
+            let (is_free, line) = match now {
                 Stored::Set(set) if set.total() == 0 => (
                     true,
                     format!("now: 0 findings, so nothing is owed and this project needs no {FILE}"),

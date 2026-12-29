@@ -9,6 +9,7 @@ use crate::host::{
 };
 use crate::install::gitlab::PIPELINE;
 use crate::own_git;
+use crate::record::Packed;
 use crate::work::CheckError;
 use serde::Deserialize;
 use std::cell::OnceCell;
@@ -21,6 +22,8 @@ pub trait Source {
     fn artifacts(&self, repo: &str, run: u64) -> Result<Vec<Artifact>, HostError>;
     fn compare(&self, repo: &str, base: &str, head: &str) -> Result<Compared, HostError>;
     fn download(&self, repo: &str, artifact: u64) -> Result<Vec<u8>, HostError>;
+    /// How this host packs the archives that `download` gives.
+    fn packed(&self) -> Packed;
     fn stopped(&self) -> Option<Stop>;
 }
 
@@ -47,6 +50,10 @@ impl Source for Host {
 
     fn download(&self, repo: &str, artifact: u64) -> Result<Vec<u8>, HostError> {
         Host::download(self, repo, artifact)
+    }
+
+    fn packed(&self) -> Packed {
+        Packed::ByGithub
     }
 
     fn stopped(&self) -> Option<Stop> {
@@ -326,6 +333,10 @@ impl Source for GitlabJobs<'_> {
         let path = format!("{}/jobs/{artifact}/artifacts", project(repo));
         let bytes = self.host.redirected(&path).map_err(failed)?;
         bytes.ok_or_else(|| HostError(format!("GET {path}: the job has no archive")))
+    }
+
+    fn packed(&self) -> Packed {
+        Packed::ByGitlab
     }
 
     fn stopped(&self) -> Option<Stop> {

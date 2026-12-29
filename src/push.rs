@@ -1,7 +1,9 @@
 //! What the pre-push hook of Git runs. No test, lint or install starts here: each pushed branch is
 //! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
-use crate::git::{self, Added, AddedLine, MergeBaseError, TreeHasher, shell_word, short};
+mod versions;
+
+use crate::git::{self, MergeBaseError, TreeHasher, shell_word, short};
 use crate::install::old_version;
 use crate::jobs;
 use crate::of_tree::OfTree;
@@ -10,17 +12,16 @@ use crate::project::Project;
 use crate::report::{Location, Outcome};
 use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
-use crate::tools::sha256_hex;
 use crate::work::{CheckError, Summary, io};
 use crate::{
     cli, forms, hook, owed, pin, plain, plan_owed, project, secrets, settled_review, signed,
     stored_proof, version_only,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use versions::{Pushed, Step, written};
 
 const MOST_COMMITS: usize = 100;
 const AGAIN: &str = "then push again.";
@@ -364,6 +365,16 @@ impl Branch<'_> {
     fn is_proto(&self) -> bool {
         is_proto(self.name)
     }
+}
+
+/// The default branch as the target of a request, when requests go to another branch. A release goes there.
+struct IntoDefault<'a> {
+    name: &'a str,
+    shared: String,
+    holds_all: bool,
+    /// `gh pr create` reads the target of a request from this setting of Git too.
+    setting: String,
+    is_named: bool,
 }
 
 struct Push<'a> {
@@ -753,7 +764,10 @@ impl Push<'_> {
             )));
         }
         let named = (self.root != Path::new(".")).then_some(self.root);
-        let found = OfTree::read(&self.full, &tree, &base.id, named)?;
+        let into = self.default_target(branch, base, commit)?;
+        let target = into.as_ref().filter(|into| into.is_named);
+        let judged = target.map_or(&base.id, |into| &into.shared);
+        let found = OfTree::read(&self.full, &tree, judged, named)?;
         if found.lines.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
@@ -763,20 +777,10 @@ impl Push<'_> {
             .filter(|line| line.state != owed::State::Passed)
             .collect();
         if open.is_empty() {
-            let words = format!("{} jobs have a stored pass", lines.len());
+            let into = target.map(|into| format!(" against {}, for a request into it", into.name));
+            let into = into.unwrap_or_default();
+            let words = format!("{} jobs have a stored pass{into}", lines.len());
             return self.with_passes(branch, base, commit, (lines, is_same), &words);
-        }
-        let release = self.release(branch, base, commit);
-        if let Some((name, whole)) = &release {
-            let there = OfTree::read(&self.full, &tree, &whole.id, named)?.lines;
-            let passed = |line: &owed::Line| line.state == owed::State::Passed;
-            if !there.is_empty() && there.iter().all(passed) {
-                let words = format!(
-                    "{} jobs have a stored pass against {name}, for a request into it",
-                    there.len()
-                );
-                return self.with_passes(branch, base, commit, (&there, is_same), &words);
-            }
         }
         let commands = |lines: &[&owed::Line], base: &str| {
             let mut commands: Vec<String> = Vec::new();
@@ -810,16 +814,17 @@ impl Push<'_> {
         }
         refused.lines.push(format!(
             "Next step: {fix}run {}, {AGAIN}",
-            commands(&open, &base.id)
+            commands(&open, judged)
         ));
         let is_elsewhere = |line: &&owed::Line| matches!(&line.state, owed::State::Owed { why, .. } if *why == owed::Why::OtherBase);
-        if let Some((name, whole)) = &release
+        if let Some(into) = into.filter(|into| into.holds_all && !into.is_named)
             && open.iter().any(is_elsewhere)
         {
-            let all: Vec<&owed::Line> = lines.iter().collect();
             refused.lines.push(format!(
-                "For a request into {name}: run {}, {AGAIN}",
-                commands(&all, &whole.id)
+                "Only for a release, whose request goes into {}: run `git config {} {}`, {AGAIN}",
+                into.name,
+                shell_word(Path::new(&into.setting)),
+                shell_word(Path::new(into.name))
             ));
         }
         refused.lines.extend(self.saved_alone(branch, commit)?);
@@ -842,205 +847,32 @@ impl Push<'_> {
         }
     }
 
-    /// The default branch as the base of a branch that holds all of it, when requests go to another one. A release
-    /// is such a branch, and no pass against the branch for requests can hold for it.
-    fn release(&self, branch: &Branch<'_>, base: &Base, commit: &str) -> Option<(&str, Base)> {
-        let work = self.work.as_ref()?;
-        let Default::Tip(tip) = &self.default else {
-            return None;
+    /// The setting that names the target of a request from this branch, the default branch with its shared commit, and
+    /// whether the setting names it. None for a branch that has only one possible target.
+    fn default_target(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+    ) -> Result<Option<IntoDefault<'_>>, CheckError> {
+        let (Some(work), Default::Tip(tip)) = (&self.work, &self.default) else {
+            return Ok(None);
         };
         let has_own = branch.name == work.default || branch.name == work.named;
-        let is_whole = || git::merge_base(&self.full, commit, tip).is_ok_and(|one| one == *tip);
-        (!has_own && base.id != *tip && is_whole()).then(|| {
-            let whole = Base {
-                id: tip.clone(),
-                commit: Some(tip.clone()),
-                is_empty_remote: false,
-            };
-            (work.default.as_str(), whole)
-        })
-    }
-}
-
-/// The files that the pushed commits write, copied to a folder of their own.
-struct Pushed {
-    added: Added,
-    /// The name and the commit of the copy in the folder with that number.
-    copies: Vec<(String, String)>,
-}
-
-/// One version of a file, and its added lines, or none when they are not known.
-struct Version {
-    commit: String,
-    path: String,
-    bytes: Vec<u8>,
-    lines: Option<BTreeMap<u32, String>>,
-}
-
-impl Version {
-    /// A scan of this version read each line that the other one adds.
-    fn holds(&self, other: &Version) -> bool {
-        self.path == other.path
-            && self.bytes == other.bytes
-            && match (&self.lines, &other.lines) {
-                (None, _) => true,
-                (Some(_), None) => false,
-                (Some(all), Some(some)) => some.keys().all(|line| all.contains_key(line)),
-            }
-    }
-}
-
-/// A commit, and what its files are compared with.
-struct Step {
-    from: Vec<String>,
-    commit: String,
-}
-
-impl Step {
-    fn whole(base: &Base, head: &str) -> Self {
-        Self {
-            from: vec![base.id.clone()],
-            commit: head.to_owned(),
-        }
-    }
-
-    /// Each commit since the base against its parents, so a secret that a later commit removes is found.
-    fn of(top: &Path, base: &Base, head: &str) -> Result<Vec<Self>, CheckError> {
-        let empty = git::compared(top, git::EMPTY_TREE)?.from;
-        let commits = git::commits(top, base.commit.as_deref(), head)?;
-        let step = |(commit, mut from): (String, Vec<String>)| {
-            if from.is_empty() {
-                from.push(empty.clone());
-            }
-            Self { from, commit }
+        let (Some(local), false) = (git::branch(&self.full)?, has_own) else {
+            return Ok(None);
         };
-        Ok(commits.into_iter().map(step).collect())
-    }
-
-    /// The files that the commit writes. Of a merge, the lines that no parent holds.
-    fn written(&self, top: &Path) -> Result<Vec<Version>, CheckError> {
-        let mut parents = self.from.iter();
-        let mut versions: Vec<Version> = Vec::new();
-        if let Some(first) = parents.next() {
-            for file in git::written_between(top, first, &self.commit)? {
-                versions.push(Version {
-                    commit: self.commit.clone(),
-                    path: file.path,
-                    bytes: file.bytes,
-                    lines: file.lines.map(|lines| lines.into_iter().collect()),
-                });
-            }
-        }
-        for parent in parents {
-            let mut others: BTreeMap<String, Option<BTreeSet<u32>>> =
-                git::written_between(top, parent, &self.commit)?
-                    .into_iter()
-                    .map(|file| {
-                        let lines = file.lines;
-                        let numbers = lines.map(|all| all.into_iter().map(|one| one.0).collect());
-                        (file.path, numbers)
-                    })
-                    .collect();
-            versions.retain_mut(|version| match others.remove(&version.path) {
-                None => false,
-                Some(None) => true,
-                Some(Some(other)) => match &mut version.lines {
-                    Some(lines) => {
-                        lines.retain(|line, _| other.contains(line));
-                        !lines.is_empty()
-                    }
-                    None => true,
-                },
-            });
-        }
-        Ok(versions)
-    }
-}
-
-/// The versions of the files that the steps write, each one time.
-fn written<'a>(
-    top: &Path,
-    steps: impl IntoIterator<Item = &'a Step>,
-) -> Result<Vec<Version>, CheckError> {
-    let mut versions: Vec<Version> = Vec::new();
-    let mut known: BTreeMap<(String, String), usize> = BTreeMap::new();
-    for step in steps {
-        for version in step.written(top)? {
-            let id = (version.path.clone(), sha256_hex(&version.bytes));
-            match known.get(&id).and_then(|at| versions.get_mut(*at)) {
-                Some(old) => match (&mut old.lines, version.lines) {
-                    (Some(old), Some(more)) => old.extend(more),
-                    (old, _) => *old = None,
-                },
-                None => {
-                    known.insert(id, versions.len());
-                    versions.push(version);
-                }
-            }
-        }
-    }
-    Ok(versions)
-}
-
-impl Pushed {
-    fn write(folder: &Path, versions: Vec<Version>) -> Result<Self, CheckError> {
-        let mut pushed = Pushed {
-            added: Added {
-                lines: Vec::new(),
-                unknown: Vec::new(),
-            },
-            copies: Vec::new(),
+        let Ok(shared) = git::merge_base(&self.full, commit, tip) else {
+            return Ok(None);
         };
-        for (number, version) in versions.into_iter().enumerate() {
-            pushed.copy(folder, number, version)?;
-        }
-        Ok(pushed)
-    }
-
-    fn copy(&mut self, folder: &Path, number: usize, version: Version) -> Result<(), CheckError> {
-        if version.lines.as_ref().is_some_and(BTreeMap::is_empty) {
-            self.copies.push((version.path, version.commit));
-            return Ok(());
-        }
-        let name = format!("{number}/{}", version.path);
-        if !plain::is_inside(Path::new(&name)) {
-            return Err(CheckError(format!(
-                "{name} is not a path inside the project"
-            )));
-        }
-        let target = folder.join(&name);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(io)?;
-        }
-        fs::write(target, version.bytes).map_err(io)?;
-        match version.lines {
-            Some(lines) => self
-                .added
-                .lines
-                .extend(lines.into_iter().map(|(line, text)| AddedLine {
-                    path: name.clone(),
-                    line,
-                    text,
-                })),
-            None => self.added.unknown.push(name),
-        }
-        self.copies.push((version.path, version.commit));
-        Ok(())
-    }
-
-    /// A finding of the scanner with the name in the project and the commit that wrote it.
-    fn line(&self, place: &Location) -> String {
-        let found = place.file.split_once('/').and_then(|(number, _)| {
-            let number: usize = number.parse().ok()?;
-            self.copies.get(number)
-        });
-        let (path, commit) = found.map_or((place.file.as_str(), ""), |(path, commit)| {
-            (path.as_str(), short(commit))
-        });
-        let line = place
-            .line
-            .map_or_else(String::new, |line| format!(":{line}"));
-        let rule = place.rule.as_deref().unwrap_or_default();
-        format!("{}{line} {rule} in commit {commit}", plain::one_line(path))
+        let setting = format!("branch.{local}.gh-merge-base");
+        let is_named = git::setting(&self.full, &setting)?.as_ref() == Some(&work.default);
+        Ok((shared != base.id).then(|| IntoDefault {
+            name: &work.default,
+            holds_all: shared == *tip,
+            shared,
+            setting,
+            is_named,
+        }))
     }
 }

@@ -26,25 +26,30 @@ fn flutter() -> Value {
     })
 }
 
-/// The list of Flutter, and that of Dart with one file for each release.
+/// The list of Flutter, and that of Dart on two pages, with the day on which each release came.
 fn releases(seen: &Seen, _: u16) -> Reply {
-    let dart = "/dart-archive/channels/stable/release/";
     let day = |version: &str, age: u64| {
-        let date = stamp(MIDNIGHT - age * DAY);
-        Reply::json(&json!({ "version": version, "date": date.get(..10), "revision": "1" }))
+        let name = format!("channels/stable/release/{version}/VERSION");
+        json!({ "name": name, "timeCreated": stamp(MIDNIGHT - age * DAY) })
     };
-    match seen.target.strip_prefix(dart) {
-        Some("latest/VERSION" | "3.14.5/VERSION") => day("3.14.5", 5),
-        Some("3.14.0/VERSION") => day("3.14.0", 20),
-        Some(_) => Reply::missing(),
-        None if seen.target.starts_with("/flutter_infra_release/") => Reply::json(&flutter()),
-        None if seen.target.starts_with("/storage/v1/b/dart-archive/o?") => {
-            let folders = ["3.13.1", "3.14.0", "3.14.5", "latest", "29803"];
-            let folders = folders.map(|name| format!("channels/stable/release/{name}/"));
-            Reply::json(&json!({ "prefixes": folders }))
-        }
-        None => Reply::missing(),
+    let target = seen.target.as_str();
+    if target.starts_with("/flutter_infra_release/") {
+        return Reply::json(&flutter());
     }
+    if target == "/dart-archive/channels/stable/release/latest/VERSION" {
+        // The day of the build is long before that of the release.
+        return Reply::json(&json!({ "version": "3.14.5", "date": "2026-01-01", "revision": "1" }));
+    }
+    if !target.starts_with("/storage/v1/b/dart-archive/o?") {
+        return Reply::missing();
+    }
+    Reply::json(&if target.ends_with("&pageToken=a%2Fb%3D") {
+        json!({ "items": [day("3.14.0", 20), day("3.14.5", 1), day("latest", 1)] })
+    } else {
+        let old = (0..12).map(|patch| day(&format!("3.13.{patch}"), 60 - patch));
+        let items: Vec<Value> = std::iter::once(day("29803", 900)).chain(old).collect();
+        json!({ "items": items, "nextPageToken": "a/b=" })
+    })
 }
 
 fn settings(more: &str) -> String {
@@ -71,7 +76,7 @@ fn the_sdk_of_the_settings_is_judged_like_each_other_version() -> Fine {
     );
     let out = ground.run(&[], READ)?;
     let wanted = "\
-overdue SDK dart in tool/hard-eng.json: 3.13.1 -> 3.14.5, due since 2026-12-07
+overdue SDK dart in tool/hard-eng.json: 3.13.1 -> 3.14.0, due since 2026-10-30, and 3.14.5 is due from 2026-12-26
 overdue SDK flutter in app/hard-eng.json: 3.47.9 -> 3.50.0, due since 2026-11-17, and 3.50.4 is due from 2026-12-25
 hard-eng versions: by the copy of 2026-12-24: 2 overdue
 ";
@@ -132,6 +137,107 @@ fn a_move_of_flutter_changes_each_file_that_names_it_and_nothing_else() -> Fine 
     let deploy = DEPLOY.replace("flutter-version: 3.47.9", "flutter-version: 3.50.0");
     assert_eq!(read(".github/workflows/deploy.yml")?, deploy);
     assert_eq!(read("codemagic.yaml")?, files[3].1);
+    Ok(())
+}
+
+/// An older branch asks the same stored list, and a day later the list still tells its releases.
+#[test]
+fn the_list_holds_the_releases_below_the_version_in_use_too() -> Fine {
+    let ground = ground("sdk-older")?;
+    ground.write("hard-eng.json", &settings("\"dart\": \"3.14.0\""))?;
+    refreshed(&ground)?;
+    ground.write("hard-eng.json", &settings("\"dart\": \"3.13.11\""))?;
+    let out = ground.run(&[], READ)?;
+    let line = "overdue SDK dart in hard-eng.json: 3.13.11 -> 3.14.0";
+    assert!(said(&out).contains(line), "{}", said(&out));
+    Ok(())
+}
+
+/// `.fvmrc` above the settings counts for them, and one below other settings does not.
+#[test]
+fn a_move_of_flutter_takes_the_file_of_the_version_manager_that_counts_and_names_the_locks() -> Fine
+{
+    let ground = ground("sdk-near")?;
+    let fvm = "{\"flutter\": \"3.47.9\"}\n";
+    let files = [
+        ("one/hard-eng.json", settings("\"flutter\": \"3.47.9\"")),
+        ("one/parts/.fvmrc", fvm.to_owned()),
+        ("one/pubspec.lock", "packages: {}\n".to_owned()),
+        (
+            "one/held/hard-eng.json",
+            settings("\"flutter\": \"3.50.0\""),
+        ),
+        ("one/held/.fvmrc", fvm.to_owned()),
+        ("other/pubspec.lock", "packages: {}\n".to_owned()),
+        (".fvmrc", fvm.to_owned()),
+    ];
+    for (file, text) in &files {
+        ground.write(file, text)?;
+    }
+    ground.commit("base")?;
+    ground.git(&["switch", "-q", "-c", "work"])?;
+    refreshed(&ground)?;
+    let out = ground.run(&["move", "flutter"], READ)?;
+    let told = said(&out);
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    for line in [
+        "git add -- .fvmrc one/hard-eng.json one/parts/.fvmrc one/pubspec.lock\n",
+        "one/held/.fvmrc still names 3.47.9.",
+        "If that adds or removes a package in a lock, the request needs a plan",
+    ] {
+        assert!(told.contains(line), "{line}: {told}");
+    }
+    let changed = ground.git(&["diff", "--name-only"])?;
+    let wanted = ".fvmrc\none/hard-eng.json\none/parts/.fvmrc";
+    assert_eq!(changed.trim(), wanted);
+    Ok(())
+}
+
+/// `app` alone would leave the workflow above it behind.
+#[test]
+fn a_move_of_flutter_below_the_top_moves_nothing_when_a_file_above_names_it_too() -> Fine {
+    let ground = ground("sdk-below")?;
+    ground.write("app/hard-eng.json", &settings("\"flutter\": \"3.47.9\""))?;
+    ground.write(".github/workflows/deploy.yml", DEPLOY)?;
+    ground.commit("base")?;
+    ground.git(&["switch", "-q", "-c", "work"])?;
+    let host = serve(releases)?;
+    let mut refresh = ground.command(&["refresh", "--root", "app"], READ)?;
+    refresh.env("HARD_ENG_TEST_SDKS", host.address());
+    refresh.output()?;
+    let out = ground.run(&["move", "flutter", "--root", "app"], READ)?;
+    let told = said(&out);
+    let line = ".github/workflows/deploy.yml above this project names flutter 3.47.9 too";
+    assert!(told.contains(line) && !out.status.success(), "{told}");
+    assert_eq!(ground.git(&["status", "--porcelain"])?, "");
+    Ok(())
+}
+
+/// The second project cannot be written, so the first one gets its bytes back.
+#[test]
+fn a_move_of_flutter_that_fails_halfway_leaves_no_file_moved() -> Fine {
+    let ground = ground("sdk-half")?;
+    let files = [
+        ("a/hard-eng.json", settings("\"flutter\": \"3.47.9\"")),
+        (
+            "b/hard-eng.json",
+            settings("\"flutter\\u0072\": \"1\", \"flutt\\u0065r\": \"3.47.9\""),
+        ),
+    ];
+    for (file, text) in &files {
+        ground.write(file, text)?;
+    }
+    ground.commit("base")?;
+    ground.git(&["switch", "-q", "-c", "work"])?;
+    refreshed(&ground)?;
+    let out = ground.run(&["move", "flutter"], READ)?;
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(
+        said(&out).contains("b/hard-eng.json was not written"),
+        "{}",
+        said(&out)
+    );
+    assert_eq!(ground.git(&["status", "--porcelain"])?, "");
     Ok(())
 }
 

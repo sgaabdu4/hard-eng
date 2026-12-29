@@ -2583,36 +2583,39 @@ fn a_release_is_pushed_with_its_passes_against_the_default_branch() -> Fine {
     })?;
     project.commit_all("of the release")?;
 
-    let into_main = "For a request into main: run ";
+    let sign = "run `git config branch.release.gh-merge-base main`, then push again.";
     let none = project.push("release")?;
     has(&none, false, &[&format!("check --base {develop}")]);
-    assert!(!said(&none).contains(into_main), "{}", said(&none));
+    assert!(!said(&none).contains(sign), "{}", said(&none));
     project.passed("check")?;
-    let half = project.push("release")?;
-    has(&half, false, &["(other-base)", into_main]);
-    has(&half, false, &[&format!("verify --base {main}")]);
     project.passed("verify")?;
+    // A task branch holds all of main too, so its passes against main are not enough.
+    has(&project.push("release")?, false, &["(other-base)", sign]);
+    git(
+        &project.root,
+        &["config", "branch.release.gh-merge-base", "main"],
+    )?;
     let words = "have a stored pass against main, for a request into it";
     has(&project.push("release")?, true, &["release: pass, ", words]);
 
-    // A branch that lacks a commit of main is no release of it.
-    let ahead = git(
-        &project.root,
-        &[
-            "commit-tree",
-            &format!("{main}^{{tree}}"),
-            "-p",
-            &main,
-            "-m",
-            "ahead",
-        ],
+    // What stays open is named against main, and only that.
+    project.append(
+        BODY,
+        "\nexport const twice = (value: number) => value * 2;\n",
     )?;
-    let remote = "refs/remotes/origin/main";
-    git(&project.root, &["update-ref", remote, &ahead])?;
-    let lacking = project.push("release")?;
-    has(&lacking, false, &["(other-base)"]);
-    assert!(!said(&lacking).contains(into_main), "{}", said(&lacking));
-    git(&project.root, &["update-ref", remote, &main])?;
+    project.commit_all("more of the release")?;
+    project.passed("check")?;
+    let half = said(&project.push("release")?);
+    assert!(half.contains(&format!("verify --base {main}`")), "{half}");
+    assert!(
+        !half.contains("check --base") && !half.contains(sign),
+        "{half}"
+    );
+
+    // Another branch has no such setting.
+    git(&project.root, &["switch", "-q", "-c", "task"])?;
+    has(&project.push("task")?, false, &["(other-base)"]);
+    git(&project.root, &["switch", "-q", "release"])?;
 
     // A fault in the release has no pass against either branch.
     project.append(BODY, "\nexport const   dirty = 1;\n")?;

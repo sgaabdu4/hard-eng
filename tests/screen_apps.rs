@@ -1333,8 +1333,37 @@ fn a_changed_screen_of_a_native_app_is_named_as_seen_by_no_check() -> Tested {
     let base = project.head()?;
     project.commit(&[("ios/Row.swift", &row("b"))])?;
     let told = project.verify(&base, "a")?;
-    let line = "not judged by screens: 1 changed Flutter or native screen file, first ios/Row.swift: no check looks at them";
+    let line = "not judged by screens: 1 changed screen file of a phone app, first ios/Row.swift: no check looks at them there. Next step: run the changed flow in the real app";
     assert!(told.out.contains(line), "{}\n{}", told.out, told.err);
+    Ok(())
+}
+
+#[test]
+fn a_changed_web_screen_of_a_phone_app_says_what_to_try_in_the_app() -> Tested {
+    let project = Project::plain("sa-phone")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    project.commit(&[("a.html", &styled("new"))])?;
+    let line = "1 changed screen file of a phone app, first a.html: no check looks at them there";
+    let told = project.verify(&base, "a")?;
+    assert!(!told.out.contains(line), "{}\n{}", told.out, told.err);
+    let config = (
+        "capacitor.config.json",
+        "{\"appId\": \"com.example.app\"}\n",
+    );
+    project.commit(&[config])?;
+    let told = project.verify(&base, "a")?;
+    assert!(told.out.contains(line), "{}\n{}", told.out, told.err);
+    // The phone app takes the build of another package.
+    project.commit(&[
+        ("mobile/package.json", "{\"name\": \"mobile\"}\n"),
+        (
+            "capacitor.config.ts",
+            "export default { appId: 'com.example.app', webDir: 'mobile/dist' };\n",
+        ),
+        ("capacitor.config.json", "{\"webDir\": \"mobile/dist\"}\n"),
+    ])?;
+    let told = project.verify(&base, "a")?;
+    assert!(!told.out.contains(line), "{}\n{}", told.out, told.err);
     Ok(())
 }
 
@@ -1929,6 +1958,54 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     project
         .look(&base, &[])?
         .says(1, &[], &["new: ", "are not ready for a look"]);
+    Ok(())
+}
+
+/// #2049: another moment of the same page is no new screen, and only a changed file of the page asks again.
+#[test]
+fn a_clean_look_holds_until_a_file_that_the_page_uses_changes() -> Tested {
+    let project = Project::plain("sa-same")?;
+    let mood = project.top.path().join("mood.css");
+    fs::write(&mood, "p { color: #111 }\n")?;
+    let server = SERVER.replace(
+        "const file = ",
+        &format!(
+            "if (path === \"/mood.css\") return new Response(Bun.file({:?}));\n    const file = ",
+            hard_eng::git::path_text(&mood)?
+        ),
+    );
+    let base = project.commit(&[
+        ("hard-eng.json", &one_app(".", "server.ts")),
+        ("server.ts", &server),
+    ])?;
+    let shows = "Your order for the week";
+    let fades = "<style>@keyframes away { to { opacity: 0 } } #old { animation: away 1s forwards }</style>\
+                 <link rel=stylesheet href=/mood.css><p id=old>An old message goes</p>";
+    let text = |more: &str| page("", &format!("{fades}<p>{shows}</p>{more}"));
+    project.commit(&[("a.html", &text(""))])?;
+    let brief = project.look(&base, &[])?;
+    let told = "hidden at the end of its animation: p \"An old message goes\"";
+    brief.says(0, &["1 screen of HEAD", told], &[]);
+    project
+        .reads(&base, &brief, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    fs::write(&mood, "p { color: #222 }\n")?;
+    project.commit(&[("notes.md", "one\n")])?;
+    let same = project.look(&base, &[])?;
+    let kept = "/a.html at 390 px keeps its look";
+    same.says(0, &["hard-eng look: clean"], &[kept]);
+
+    // No import joins this file to a page, so the page can have changed.
+    let route = "export const GET = () => new Response('other');\n";
+    fs::write(&mood, "p { color: #333 }\n")?;
+    project.commit(&[("app/api/data/route.ts", route)])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+
+    project.commit(&[("a.html", &text("<p>more</p>"))])?;
+    let other = project.look(&base, &[])?;
+    other.says(0, &["  looked at before: "], &[]);
     Ok(())
 }
 

@@ -1,7 +1,7 @@
 use super::others::Taken;
 use crate::git;
 use crate::jobs;
-use crate::pin;
+use crate::pin_lent;
 use crate::store::{Lookup, Store};
 use crate::tools::{self, sha256_hex};
 use crate::work::CheckError;
@@ -111,8 +111,12 @@ impl Set {
         counts
     }
 
-    /// Takes the findings of this job in these files out and tells each.
-    pub(crate) fn leave_out(&mut self, job: &str, files: &BTreeSet<String>) -> Vec<String> {
+    /// Takes the findings of this job out that `is_out` names by their file and rule, and tells each.
+    pub(crate) fn leave_out(
+        &mut self,
+        job: &str,
+        is_out: impl Fn(&str, &str) -> bool,
+    ) -> Vec<String> {
         let mut left = Set::default();
         for (key, held) in &mut self.0 {
             if key.rule.split(' ').next() != Some(job) {
@@ -120,7 +124,7 @@ impl Set {
             }
             let places = held
                 .places
-                .extract_if(.., |place, _| files.contains(&place.file));
+                .extract_if(.., |place, _| is_out(&place.file, &key.rule));
             let places: BTreeMap<Place, u64> = places.collect();
             let count = places.values().sum();
             if count > 0 {
@@ -247,15 +251,15 @@ impl Set {
     }
 }
 
-/// Keeps a run whose generated files were made from sources that changed since this tree.
+/// Keeps a run with these generated files, which were made from sources that changed since this tree.
 pub(crate) fn save_lent(
     set: &Set,
     root: &Path,
     tree: &str,
-    generated: &BTreeSet<String>,
+    generated: BTreeSet<String>,
 ) -> Result<(), CheckError> {
     let lent = Lent {
-        generated: generated.clone(),
+        generated,
         findings: set.rows(),
     };
     store()?.replace_report(&key(&git::prefix(root)?, tree)?, &written(&lent)?)
@@ -266,15 +270,15 @@ fn written(value: &impl Serialize) -> Result<Vec<u8>, CheckError> {
         .map_err(|error| CheckError(format!("the findings cannot be written: {error}")))
 }
 
-/// Without the findings that the generated files can have brought. None when their sources are those of the tree
-/// again: then the run says nothing about them, and a new one does.
+/// Without the findings that the generated files can have brought. None when the source of one of them is that of the
+/// tree again: then the run says nothing about it, and a new one does.
 fn without_lent(root: &Path, tree: &str, lent: Lent) -> Result<Stored, CheckError> {
-    let changed = pin::changed_with(root, tree, &lent.generated)?;
-    if changed.is_empty() {
+    let since = pin_lent::since(root, tree, &lent.generated)?;
+    if since.made != lent.generated {
         return Ok(Stored::None);
     }
     let set = Set::of_rows(lent.findings).map(|mut set| {
-        set.leave_out(jobs::ANALYZE, &changed);
+        set.leave_out(jobs::ANALYZE, |file, rule| since.can_bring(file, rule));
         set
     });
     Ok(set.map_or_else(Stored::Damaged, Stored::Set))

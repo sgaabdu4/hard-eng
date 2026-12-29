@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A browser test that looks for a text which the change removed is named before the push.",
+  "scope": "Texts that Playwright locators and matchers look for, in tests that only the hosted run starts.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "named", "text": "Check and verify name the test, its line and the text, and stay silent for a text that still stands in a source or that the test expects to be gone.",
+      "proof": { "kind": "test", "file": "tests/lost_checks.rs", "test": "a_removed_text_that_a_browser_test_still_looks_for_is_named_with_its_line" } }
+  ]
+}

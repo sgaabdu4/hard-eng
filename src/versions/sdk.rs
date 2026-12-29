@@ -1,6 +1,6 @@
 //! The Flutter or Dart SDK that `hard-eng.json` names, and what the list of its releases says.
 use super::dart::get;
-use super::rule::{Known, order};
+use super::rule::Known;
 use super::tree::{Forced, Found, From, Held, Kind, Tree};
 use crate::packages::unix_seconds;
 use crate::plain;
@@ -10,14 +10,14 @@ use crate::version_only::sdk::{NAMES, version};
 use crate::work::has_modules_folder;
 use serde::Deserialize;
 use std::collections::BTreeMap;
+use url::form_urlencoded::byte_serialize;
 
 const HOST: &str = "https://storage.googleapis.com";
 const FLUTTER: &str = "flutter_infra_release/releases/releases_linux.json";
 const DART: &str = "dart-archive/channels/stable/release";
-const DART_LIST: &str =
-    "storage/v1/b/dart-archive/o?prefix=channels/stable/release/&delimiter=/&fields=prefixes";
-/// The newest releases of Dart whose day is asked for, each with a request of its own.
-const DATED: usize = 10;
+const DART_LIST: &str = "storage/v1/b/dart-archive/o?prefix=channels/stable/release/&matchGlob=channels/stable/release/*/VERSION&fields=items(name,timeCreated),nextPageToken&maxResults=1000";
+/// A list that never ends is stopped here. All releases of 2026 are on three.
+const PAGES: usize = 50;
 
 pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
     let files = tree
@@ -65,12 +65,8 @@ fn asked<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
         .map_err(|_| "the list of releases has a form that the program does not know".to_owned())
 }
 
-pub(super) fn ask(name: &str, held: &[&Held]) -> Result<Known, String> {
-    if name == "flutter" {
-        flutter()
-    } else {
-        dart(held)
-    }
+pub(super) fn ask(name: &str) -> Result<Known, String> {
+    if name == "flutter" { flutter() } else { dart() }
 }
 
 #[derive(Deserialize)]
@@ -112,38 +108,48 @@ fn flutter() -> Result<Known, String> {
 }
 
 #[derive(Deserialize)]
-struct Folders {
-    prefixes: Vec<String>,
+struct Page {
+    #[serde(default)]
+    items: Vec<Stored>,
+    #[serde(rename = "nextPageToken")]
+    next: Option<String>,
 }
 
 #[derive(Deserialize)]
-struct Dated {
-    date: String,
+struct Stored {
+    name: String,
+    #[serde(rename = "timeCreated")]
+    created: String,
+}
+
+#[derive(Deserialize)]
+struct Latest {
     version: String,
 }
 
-fn dart(held: &[&Held]) -> Result<Known, String> {
-    let latest: Dated = asked(&format!("{DART}/latest/VERSION"))?;
-    let lowest = held.iter().filter_map(|one| order(&one.version)).min();
-    let folders: Folders = asked(DART_LIST)?;
-    let mut newer: Vec<_> = folders
-        .prefixes
-        .iter()
-        .filter_map(|folder| folder.trim_end_matches('/').rsplit('/').next())
-        .filter(|version| is_release(version))
-        .filter_map(|version| Some((order(version)?, version)))
-        .filter(|(version, _)| Some(version) > lowest.as_ref())
-        .collect();
-    newer.sort();
+/// The day of a release is the one on which its file came. The `date` in the file is that of the build, days before.
+fn dart() -> Result<Known, String> {
+    let latest: Latest = asked(&format!("{DART}/latest/VERSION"))?;
     let mut releases = BTreeMap::new();
-    for (_, version) in newer.iter().rev().take(DATED) {
-        let one: Dated = asked(&format!("{DART}/{version}/VERSION"))?;
-        let day = second(&format!("{}T00:00:00Z", one.date));
-        releases.insert((*version).to_owned(), day);
+    let mut next = String::new();
+    for _ in 0..PAGES {
+        let page: Page = asked(&format!("{DART_LIST}{next}"))?;
+        for one in page.items {
+            let folder = one.name.strip_suffix("/VERSION").unwrap_or_default();
+            let version = split(folder).1;
+            if is_release(version) {
+                releases.insert(version.to_owned(), second(&one.created));
+            }
+        }
+        let Some(token) = page.next else {
+            return Ok(Known {
+                latest: Some(latest.version),
+                releases,
+                ..Known::default()
+            });
+        };
+        let token: String = byte_serialize(token.as_bytes()).collect();
+        next = format!("&pageToken={token}");
     }
-    Ok(Known {
-        latest: Some(latest.version),
-        releases,
-        ..Known::default()
-    })
+    Err(format!("the list of releases has more than {PAGES} pages"))
 }

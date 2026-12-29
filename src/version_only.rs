@@ -15,13 +15,17 @@ mod python;
 mod requirements;
 pub(crate) mod sdk;
 mod sets;
-mod tables;
+pub(crate) mod tables;
 mod toml_file;
 pub(crate) mod yaml;
 
 use crate::cli;
 use crate::git::{self, Edit, TreeHasher};
+use crate::install::pin::LOCK as PROGRAM_LOCK;
+use crate::old;
+use crate::pin;
 use crate::plain::{self, Object};
+use crate::review_run::written_by_install;
 use crate::stack::find::split;
 use crate::versions::actions;
 use crate::work::{CheckError, has_modules_folder};
@@ -77,6 +81,8 @@ enum Format {
     BunLock,
     Pubspec,
     PubLock,
+    /// The lock of a project whose SDK moves too.
+    PubLockOfSdk,
     Requirements,
     CargoSpec,
     CargoLock,
@@ -177,12 +183,16 @@ fn moves(files: &[File]) -> Named<Vec<Move>> {
             .iter()
             .filter(|(folder, _)| is_changed(file) && sdk::is_beside(folder, path));
         let beside: Vec<&tables::Moved> = beside.map(|(_, one)| one).collect();
-        let ones = beside.iter().map(std::slice::from_ref);
-        let mut ways = std::iter::once(beside.as_slice()).chain(ones);
-        let with_sdk = ways.find_map(|way| sdk::all_moved((&file.before, &file.after), way));
+        let with_sdk = sdk::all_moved(path, (&file.before, &file.after), &beside);
+        let mut folders = sdks.iter().map(|(folder, _)| *folder);
+        let is_of_sdk = folders.any(|folder| sdk::are_nested(folder, split(path).0));
         let moved = match with_sdk {
             Some(moved) => moved,
             None => format_of(path)
+                .map(|format| match format {
+                    Format::PubLock if is_of_sdk => Format::PubLockOfSdk,
+                    format => format,
+                })
                 .ok_or_else(|| "has an unknown name".to_owned())
                 .and_then(|format| format.moves(&file.before, &file.after))
                 .map_err(|why| (path.clone(), why))?,
@@ -231,6 +241,7 @@ impl Format {
             Format::BunLock => judge(json, bun_lock::moves),
             Format::Pubspec => judge(yaml::read, dart::spec),
             Format::PubLock => judge(yaml::read, dart::lock),
+            Format::PubLockOfSdk => judge(yaml::read, dart::lock_of_sdk),
             Format::CargoSpec => judge(toml_file::read, cargo::spec),
             Format::CargoLock => judge(toml_file::read, cargo::lock),
             Format::Pyproject => judge(toml_file::read, python::spec),
@@ -453,8 +464,42 @@ pub(crate) fn brought(moves: &[Move]) -> u64 {
 pub(crate) fn of_work(root: &Path, base: &str) -> Result<Answer, CheckError> {
     let from = git::compared(root, base)?.from;
     let tree = TreeHasher::new(root).hash()?;
-    let edits = git::edits_between(root, &from, &tree)?;
-    between(root, edits, &from, &tree)
+    let mut edits = git::edits_between(root, &from, &tree)?;
+    if pin::is_moved(root, &from) != Ok(true) {
+        return between(root, edits, &from, &tree);
+    }
+    let folder = git::prefix(root)?;
+    let written = written_by_install(&git::repository(root)?, root, (&from, &tree))?;
+    let is_own = |name: &str| [PROGRAM_LOCK, old::FILE].contains(&name);
+    // Only a run over the base commit knows whether these counts are right.
+    let counts = format!("{folder}{}", old::FILE);
+    let has_counts = edits.iter().any(|edit| edit.path == counts);
+    edits.retain(|edit| {
+        !written.contains(&edit.path) && !edit.path.strip_prefix(&folder).is_some_and(is_own)
+    });
+    let (was, is) = pin::versions(root, &from).unwrap_or_default();
+    let of_program = Move {
+        file: format!("{folder}{PROGRAM_LOCK}"),
+        package: "hard-eng".to_owned(),
+        from: was,
+        to: is,
+    };
+    let mut own = vec![of_program];
+    if has_counts {
+        own.push(Move {
+            file: counts,
+            package: "first counts, which hard-eng old judges".to_owned(),
+            from: None,
+            to: None,
+        });
+    }
+    if edits.is_empty() {
+        return Ok(Answer::Yes(own));
+    }
+    Ok(match between(root, edits, &from, &tree)? {
+        Answer::Yes(moves) => Answer::Yes([own, moves].concat()),
+        no => no,
+    })
 }
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {

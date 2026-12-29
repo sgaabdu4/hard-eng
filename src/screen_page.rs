@@ -2,7 +2,7 @@ use crate::forms::{is_digest, is_name};
 use crate::screen::{
     CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind, Rule, is_route,
 };
-use crate::screen_layout::{BOXES_SCRIPT, LAYOUT_SCRIPT};
+use crate::screen_layout::{self, BOXES_SCRIPT, LAYOUT_SCRIPT};
 use crate::screen_moved::Shapes;
 use crate::tools::sha256_hex;
 use serde::de::DeserializeOwned;
@@ -730,10 +730,12 @@ impl Resized {
             rule: Rule::Cut,
             amount: one.pixels,
         });
+        let is_low = screen_layout::height(width) < screen_layout::HEIGHT;
+        let counts = |one: &Found| !is_low || one.rule.counts_low();
         Ok(Self {
             width,
             parts: page.parts,
-            found: wide.chain(page.layout).collect(),
+            found: wide.chain(page.layout).filter(counts).collect(),
         })
     }
 

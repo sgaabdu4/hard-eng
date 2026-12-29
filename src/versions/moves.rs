@@ -479,9 +479,7 @@ fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<St
         }
     }
     if order.kind == Kind::Sdk {
-        lines.push(
-            "  get the new SDK on this machine, and run its pub get in each package".to_owned(),
-        );
+        lines.push("  get the new SDK on this machine, and run its pub get in each package. If that adds or removes a package in a lock, the request needs a plan".to_owned());
     }
     lines.extend([
         format!("  {git} diff"),
@@ -490,11 +488,13 @@ fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<St
         format!("  {git} push -u origin {}", shell_word(Path::new(branch))),
         "  open the request with your own sign-in, so that its checks start".to_owned(),
     ]);
-    if matches!(order.kind, Kind::Action | Kind::Sdk) {
-        lines.push(
-            "Keep packages out of this request: decide keeps a change of a workflow for a person"
-                .to_owned(),
-        );
-    }
+    let what = match order.kind {
+        Kind::Action => "packages",
+        Kind::Sdk => "packages that pub get does not move by itself",
+        _ => return lines,
+    };
+    lines.push(format!(
+        "Keep {what} out of this request: decide keeps a change of a workflow for a person"
+    ));
     lines
 }

@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 /// A version value that moves: the package, the old and the new value.
-pub(super) type Moved = (String, String, String);
+pub(crate) type Moved = (String, String, String);
 
 fn names<'a>(old: &'a Object, new: &'a Object) -> BTreeSet<&'a String> {
     old.keys().chain(new.keys()).collect()

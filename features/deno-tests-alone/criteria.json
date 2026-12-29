@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "A request that changes only tests of Deno can pass, and it says which of them were not judged.",
+  "scope": "verify, when Deno runs each changed file and no Bun test can reach one.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "deno-alone", "text": "Such a change owes no test of Bun, and a test that left a file of Deno is named as not judged.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "a_change_of_deno_tests_alone_owes_no_test_of_bun_and_names_what_left" } },
+    { "id": "bun-stays-judged", "text": "A test of Bun that leaves is judged, also when Deno gets the same words or settings beside it.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "a_test_of_bun_that_leaves_is_judged_whatever_deno_gets" } },
+    { "id": "started-by-another", "text": "A test of Bun that starts another program is still owed.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "a_change_of_deno_tests_owes_the_test_of_bun_that_starts_a_program" } }
+  ]
+}

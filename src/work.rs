@@ -308,7 +308,13 @@ impl Loaded {
 
     /// The text of a changed file at the base commit. One start of Git reads the sources of all changed files, because a release changes thousands.
     pub(crate) fn base_text(&self, file: &str) -> Option<String> {
-        let is_kept = |file: &str| crate::tsc::is_source(file) || file.ends_with(".json");
+        let ends = |file: &str| {
+            let mut all = crate::lost_texts::PAGES
+                .iter()
+                .chain(&crate::old_colours::SHEETS);
+            all.any(|end| file.ends_with(end))
+        };
+        let is_kept = |file: &str| crate::tsc::is_source(file) || ends(file);
         let texts = self.base_texts.get_or_init(|| {
             let there: BTreeSet<&str> = self.base_files.iter().map(String::as_str).collect();
             let changed: BTreeSet<&str> = self
@@ -415,10 +421,20 @@ impl Loaded {
         ));
         lines.extend(self.unheld());
         lines.extend(crate::weaker::lines(self));
+        lines.extend(crate::repeat_reads::note(self));
+        lines.extend(crate::old_colours::lines(self));
         lines.extend(self.uncommittable());
         lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());
-        lines.extend(self.dart.unjudged(&self.changes));
+        lines.extend(self.dart_unjudged());
+        lines
+    }
+
+    pub(crate) fn dart_unjudged(&self) -> Vec<String> {
+        let mut lines = self.dart.unjudged(&self.changes);
+        if self.dart.needs_sdk_for_check() || self.dart.has_tests() {
+            lines.extend(crate::analyzer::other_dart(&self.root));
+        }
         lines
     }
 

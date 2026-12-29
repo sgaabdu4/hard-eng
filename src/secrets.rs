@@ -70,6 +70,7 @@ const PROGRAM_TEXT: [&str; 22] = [
 ];
 const DATABASE: &str = "hard-eng.database-address";
 const SERVICE: &str = "hard-eng.service-address";
+pub(crate) const ADDRESS_RULES: [&str; 3] = [ADDRESS, DATABASE, SERVICE];
 const FLAGS: [&str; 12] = [
     "scan",
     "--no-validate",
@@ -507,10 +508,12 @@ fn places(
     window: impl Fn(&str) -> u32,
 ) -> Result<(Places, Texts), String> {
     let lines = read_lines(results, copies);
-    let is_local = |place: &Place| {
+    let opens_nothing = |place: &Place| {
         let region = &place.physical_location.region;
         let line = lines.get(&(place.uri(), region.start_line))?;
-        address::is_local(line, region.start_column, region.end_column)
+        let (start, end) = (region.start_column, region.end_column);
+        let is_example = address::is_example_login(line, start, end) == Some(true);
+        Some(is_example || address::is_local(line, start, end)?)
     };
     let is_id = |place: &Place, path: &str| {
         let region = &place.physical_location.region;
@@ -550,7 +553,7 @@ fn places(
                 continue;
             }
             let is_made_up = match finding.rule_id.as_str() {
-                ADDRESS => is_local(place) == Some(true),
+                ADDRESS => opens_nothing(place) == Some(true),
                 PASSWORD => is_example(&file.path),
                 first_scan::GENERIC => is_id(place, &file.path) == Some(true),
                 FIREBASE => {
