@@ -868,3 +868,60 @@ fn a_wrong_live_command_line_is_refused_with_its_usage() -> Tested {
     assert_eq!(code, Some(1), "{text}");
     Ok(())
 }
+
+#[test]
+fn a_package_script_that_changes_what_runs_outside_is_refused_by_its_name() -> Tested {
+    let root = project_files("live-named")?;
+    let scripts = json!({ "scripts": {
+        "deploy": "vite build && wrangler deploy",
+        "db": "wrangler d1 migrations apply shop --remote",
+        "db:all": "bun run db",
+        "push": "npx supabase db push",
+        "shell": "bash -c 'fly deploy'",
+        "release": "tsc",
+        "postrelease": "vercel --prod",
+        "carried": "dotenv -e .env.production -- wrangler deploy",
+        "db:local": "wrangler d1 migrations apply shop --local",
+        "try": "wrangler deploy --dry-run",
+        "say": "echo wrangler deploy",
+        "dev": "wrangler dev",
+    }});
+    support::write(&root, "package.json", &scripts.to_string())?;
+    let stopped = [
+        "bun run deploy",
+        "npm run db",
+        "pnpm db:all",
+        "yarn push",
+        "npm run shell",
+        "npm run carried",
+        "npm run release",
+        "cd scripts && bun run deploy",
+        "pnpm deploy",
+        "pnpm deploy --prod",
+        "pnpm deploy -r",
+        "pnpm deploy --filter= --prod",
+    ];
+    for command in stopped {
+        let why = reason(command, &root)?.ok_or(command)?;
+        assert!(
+            why.contains("changes what runs outside this machine"),
+            "{why}"
+        );
+    }
+    let free = [
+        "bun run db:local",
+        "npm run try",
+        "npm run say",
+        "bun dev",
+        "bun run missing",
+        "pnpm --filter api deploy --prod /tmp/out",
+        "pnpm deploy --filter=api --prod /tmp/out",
+        "pnpm deploy --filter api --prod /tmp/out",
+        "pnpm deploy --prod /tmp/out -F api",
+        "pnpm deploy --filter-prod=api /tmp/out",
+        "pnpm --filter-prod=api deploy /tmp/out",
+        "cd ~/other && npm run deploy",
+        "cd \"$OTHER\" && npm run deploy",
+    ];
+    judge(&root, &free, None)
+}
