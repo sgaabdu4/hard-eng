@@ -3,7 +3,7 @@
 mod actions;
 mod before;
 pub(crate) mod deno;
-pub(crate) use deno::is_of_deno;
+pub(crate) use deno::{is_of_deno, was_of_deno};
 mod deno_tests;
 mod python;
 mod python_circles;

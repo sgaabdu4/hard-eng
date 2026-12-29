@@ -22,6 +22,8 @@ const BULK: &str = "test(\"bulk price\", () => expect(price(11)).toBe(1));\n";
 const EDGE: &str = "test(\"edge price\", () => expect(price(10)).toBe(2));\n";
 const LOOSE: &str = "test(\"some price\", () => expect(price(3)).toBeDefined());\n";
 
+const ELEVEN: &str = "test(\"eleven\", () => { if (price(11) !== 7) throw new Error(\"no\"); });\n";
+
 type Files<'a> = &'a [(&'a str, &'a str)];
 
 const BUN: &str = "REMOVED_TESTS_BUN";
@@ -1642,5 +1644,132 @@ fn a_test_that_deno_runs_is_never_started_with_bun() -> Fine {
     let project = start("removed-of-deno")?;
     project.write("functions/price_test.ts", &deno(more))?;
     assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+/// Bun can read these two forms, so a removed case of them was started with Bun and refused.
+#[test]
+fn a_removed_test_of_a_file_that_deno_ran_is_not_judged_with_bun() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let own = |from: &str, cases: &[&str]| {
+        let head = "import { price } from \"../src/price.ts\";\n";
+        format!("{from}{head}{}", cases.concat())
+    };
+    let ten = "test(\"ten\", () => { if (price(10) !== 2) throw new Error(\"no\"); });\n";
+    let again = "test(\"ten again\", () => { if (price(10) !== 2) throw new Error(\"no\"); });\n";
+    let node = "import { test } from \"node:test\";\n";
+    let bdd = "import { it as test } from \"jsr:@std/testing/bdd\";\n";
+    let fee = "export const fee = (count: number) => count + 1;\n";
+    let of_fee = |name: &str| {
+        format!("test(\"{name}\", () => {{ if (fee(1) !== 2) throw new Error(\"no\"); }});\n")
+    };
+    let use_fee = "import { fee } from \"./fee.ts\";\n";
+    for (name, from) in [("node", node), ("bdd", bdd)] {
+        // No test of Bun knows the fee.
+        let two = [from, use_fee, &of_fee("one"), &of_fee("one again")].concat();
+        let project = Project::new(
+            &format!("removed-deno-{name}"),
+            &[
+                ("src/price.ts", PRICE),
+                ("src/price.test.ts", &file(&[BULK])),
+                ("functions/deno.json", "{}\n"),
+                ("functions/fee.ts", fee),
+                ("functions/fee_test.ts", &two),
+            ],
+        )?;
+        let left = [from, use_fee, &of_fee("one")].concat();
+        project.write("functions/fee_test.ts", &left)?;
+        project.write("src/price.test.ts", &file(&[BULK, EDGE]))?;
+        assert_eq!(judged(&project)?, [], "{name}");
+    }
+
+    // An equal test that Deno runs only moved, so the one of Bun is the one that left.
+    let of_bun = own(node, &[ten]);
+    let of_deno = of_bun.replace("../src/", "../../src/");
+    let functions = "supabase/functions";
+    let project = Project::new(
+        "removed-beside-a-move",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &of_bun),
+            ("src/other.test.ts", &file(&[LOOSE])),
+            (&format!("{functions}/a_test.ts"), &of_deno),
+        ],
+    )?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    std::fs::remove_file(project.root.join(functions).join("a_test.ts"))?;
+    project.write(&format!("{functions}/b_test.ts"), &of_deno)?;
+    let found = judged(&project)?;
+    let at: Vec<_> = found.iter().map(|one| (one.0.as_str(), one.1)).collect();
+    assert_eq!(at, [("src/price.test.ts", 3)]);
+
+    // A copy that Deno leaves out takes no place either.
+    for (name, form, count) in [
+        ("runs", "test(", 0),
+        ("skips", "test.skip(", 1),
+        ("guards", "if (false) test(", 1),
+    ] {
+        let project = Project::new(
+            &format!("removed-copy-{name}"),
+            &[
+                ("src/price.ts", PRICE),
+                ("src/price.test.ts", &of_bun),
+                ("src/other.test.ts", &file(&[LOOSE])),
+            ],
+        )?;
+        std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+        let copy = of_deno.replace("test(", form);
+        project.write(&format!("{functions}/a_test.ts"), &copy)?;
+        assert_eq!(judged(&project)?.len(), count, "{name}");
+    }
+
+    // A test that comes over from Deno is a new one for Bun.
+    let project = Project::new(
+        "removed-deno-to-bun",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK])),
+            (
+                &format!("{functions}/a_test.ts"),
+                &of_deno.replace(ten, ELEVEN),
+            ),
+        ],
+    )?;
+    project.write("src/price.ts", &PRICE.replace("? 1", "? 7"))?;
+    project.write("src/price.test.ts", &file(&[ELEVEN]))?;
+    std::fs::remove_file(project.root.join(functions).join("a_test.ts"))?;
+    assert_eq!(judged(&project)?, []);
+
+    // Each finding says it, also when Deno has one test alone by its shortest name.
+    let project = Project::new(
+        "removed-deno-unasked",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+            ("functions/deno.json", "{}\n"),
+            ("functions/test.ts", &own(node, &[ten])),
+        ],
+    )?;
+    project.write("src/price.ts", &PRICE.replace("? 1", "? 7"))?;
+    project.write("src/price.test.ts", &file(&[EDGE]))?;
+    let message = "bulk price: it fails against the new code, and no new or changed test runs the changed line src/price.ts:2. The tests that Deno runs were not asked";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 3, message)]
+    );
+
+    // New settings of Deno do not hide a test that Bun ran before.
+    let project = Project::new(
+        "removed-new-deno",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/deno.json", "{}\n")?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?.len(), 1);
     Ok(())
 }

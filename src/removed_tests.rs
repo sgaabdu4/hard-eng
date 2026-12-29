@@ -103,6 +103,8 @@ pub(crate) struct Told {
     pub(crate) broken: Vec<String>,
     /// The removed cases whose file does not load against the new code.
     pub(crate) unloaded: Vec<String>,
+    /// The removed cases of files that Deno ran at the base. No run here can tell what they caught.
+    pub(crate) of_deno: Vec<String>,
     /// The changed test files whose old text cannot be read.
     pub(crate) unread: Vec<String>,
 }
@@ -114,6 +116,7 @@ impl Told {
             left: 0,
             broken: Vec::new(),
             unloaded: Vec::new(),
+            of_deno: Vec::new(),
             unread: Vec::new(),
         }
     }
@@ -130,12 +133,15 @@ pub(crate) fn judge_loaded(
     }
     let cases::Removed {
         cases: removed,
-        mut written,
+        written,
         unread,
     } = removed(loaded, reported)?;
-    written.retain(|file, _| !crate::languages::is_of_deno(&loaded.root, file));
+    let (of_deno, removed): (Vec<Case>, Vec<Case>) =
+        removed.into_iter().partition(|case| case.is_of_deno);
+    let of_deno = of_deno.iter().map(place).collect();
     if removed.is_empty() {
         return Ok(Told {
+            of_deno,
             unread,
             ..Told::only(Outcome::Pass)
         });
@@ -153,7 +159,11 @@ pub(crate) fn judge_loaded(
         judge.written = written;
         judge.judge(&removed, bun)
     })?;
-    Ok(Told { unread, ..told })
+    Ok(Told {
+        of_deno,
+        unread,
+        ..told
+    })
 }
 
 fn place(case: &Case) -> String {
@@ -313,8 +323,18 @@ impl<'a> Judge<'a> {
             left: self.left,
             broken: self.broken,
             unloaded: self.unloaded,
+            of_deno: Vec::new(),
             unread: Vec::new(),
         })
+    }
+
+    /// What a finding says about the tests that no run here starts.
+    fn unasked(&self) -> &'static str {
+        if self.bench.leaves_out_deno() {
+            ". The tests that Deno runs were not asked"
+        } else {
+            ""
+        }
     }
 
     fn find(&mut self, case: &Case, message: &str) {
@@ -654,6 +674,7 @@ impl<'a> Judge<'a> {
                     Err(why) => return Ok(Some(why)),
                 },
             };
+            let message = message.map(|message| format!("{message}{}", self.unasked()));
             for (case, message) in one.cases.iter().zip(message.iter().cycle()) {
                 self.find(case, message);
             }
@@ -838,11 +859,7 @@ impl<'a> Judge<'a> {
             match verdict {
                 Verdict::Killed => {}
                 Verdict::Survived => {
-                    let deno = if self.bench.leaves_out_deno() {
-                        ". The tests that Deno runs were not asked"
-                    } else {
-                        ""
-                    };
+                    let deno = self.unasked();
                     self.find(&case, &format!("no test that stays catches {place}{deno}"));
                 }
                 Verdict::NotJudged(why) => {

@@ -4,7 +4,11 @@
   "scope": "The planted faults of test-rules and of hard-eng faults.",
   "undo": "Revert the commit of this request.",
   "criteria": [
-    { "id": "programs", "text": "No test that Deno runs is started with Bun, and a finding says that those tests were not asked.",
-      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_test_that_deno_runs_is_never_started_with_bun" } }
+    { "id": "programs", "text": "No test that Deno runs is started with Bun, and a finding that they could answer says that they were not asked.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_test_that_deno_runs_is_never_started_with_bun" } },
+    { "id": "removed", "text": "A removed test of a file that Deno ran before the change is not judged with Bun, and it hides no test of Bun that leaves.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_removed_test_of_a_file_that_deno_ran_is_not_judged_with_bun" } },
+    { "id": "named", "text": "A line names each removed test that Deno ran.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "a_removed_test_that_deno_ran_is_named_and_not_judged" } }
   ]
 }

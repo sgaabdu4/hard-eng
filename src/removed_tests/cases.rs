@@ -1,6 +1,7 @@
 use super::form::form;
 use crate::git;
 use crate::graph;
+use crate::languages;
 use crate::test_calls::{MODIFIERS, literal, parsed};
 use crate::verify::{self, is_test_file};
 use crate::work::{self, CheckError};
@@ -24,6 +25,10 @@ pub(super) struct Case {
     pub(super) uses: BTreeSet<String>,
     /// It stands under a condition, in a loop or in a function that is no group, so a run can leave it out.
     is_guarded: bool,
+    /// Neither it nor a group around it has a word such as `skip` or `todo`.
+    is_plain: bool,
+    /// Deno runs it, by the settings of its own time.
+    pub(super) is_of_deno: bool,
     /// What each imported name that it uses means: the module and the name there.
     links: BTreeMap<String, (String, String)>,
 }
@@ -78,7 +83,10 @@ pub(super) fn removed(
     for (file, bytes) in olds.into_iter().zip(texts) {
         let source = String::from_utf8(bytes).ok();
         match source.and_then(|source| linked(file, &source, &old_files)) {
-            Some(cases) => before.extend(cases),
+            Some(cases) => {
+                let is_of_deno = languages::was_of_deno(&base_files, file);
+                before.extend(cases.into_iter().map(|case| Case { is_of_deno, ..case }));
+            }
             None => unread.push(file.to_owned()),
         }
     }
@@ -88,7 +96,9 @@ pub(super) fn removed(
             && !skipped(&loaded.head_packages, file)
             && let Some(source) = loaded.text(file)
         {
-            now.extend(linked(file, &source, &loaded.listed).unwrap_or_default());
+            let cases = linked(file, &source, &loaded.listed).unwrap_or_default();
+            let is_of_deno = languages::is_of_deno(&loaded.root, file);
+            now.extend(cases.into_iter().map(|case| Case { is_of_deno, ..case }));
         }
     }
     // A case that was guarded before can have been left out before too.
@@ -107,9 +117,15 @@ pub(super) fn removed(
     });
     let mut written = Written::new();
     for new in &now {
-        // A new title or a row that left makes no new test.
-        let is_same =
-            |old: &Case| old.body == new.body && new.rows.iter().all(|row| old.rows.contains(row));
+        if new.is_of_deno {
+            continue;
+        }
+        // A new title or a row that left makes no new test. One that only Deno ran before is new for Bun.
+        let is_same = |old: &Case| {
+            !old.is_of_deno
+                && old.body == new.body
+                && new.rows.iter().all(|row| old.rows.contains(row))
+        };
         if !before.iter().any(is_same) {
             let lines = written.entry(new.file.clone()).or_default();
             lines.insert(new.line);
@@ -171,8 +187,15 @@ fn unmatched(
             link.is_some_and(|(to, name_there)| to == module && name_there == export)
         })
     };
+    let is_moved = |old: &Case, new: &Case| is_same(old, new) && is_linked(old, new);
+    // A test that leaves takes no place of an equal one that Deno runs and that only moved.
     take(&mut before, &|old, new| {
-        is_same(old, new) && is_linked(old, new)
+        old.is_of_deno == new.is_of_deno && is_moved(old, new)
+    });
+    // No report of Bun says whether the other one runs.
+    let surely_runs = |new: &Case| !new.is_of_deno || new.is_plain && !new.is_guarded;
+    take(&mut before, &|old, new| {
+        surely_runs(new) && is_moved(old, new)
     });
     Ok(before)
 }
@@ -225,6 +248,18 @@ fn is_guarded(node: Node<'_>) -> bool {
     false
 }
 
+/// Whether each call around the node and its own has no word behind a dot but `each`.
+fn is_plain(source: &str, node: Node<'_>) -> bool {
+    let above = std::iter::successors(Some(node), Node::parent);
+    let mut calls = above.filter_map(|one| one.child_by_field_name("function"));
+    calls.all(|callee| {
+        let text = source.get(callee.byte_range()).unwrap_or_default();
+        let name = text.split('(').next().unwrap_or_default();
+        let (first, words) = name.split_once('.').unwrap_or((name, "each"));
+        words == "each" && !first.starts_with('x')
+    })
+}
+
 fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
     if node.kind() != "call_expression" {
         return None;
@@ -267,6 +302,8 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         range: node.byte_range(),
         uses,
         is_guarded: is_guarded(node),
+        is_plain: is_plain(source, node),
+        is_of_deno: false,
         links: BTreeMap::new(),
     })
 }

@@ -179,7 +179,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                     })
                 })
                 .collect();
-            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNLOADED: told.unloaded, UNREAD: told.unread });
+            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNLOADED: told.unloaded, OF_DENO: told.of_deno, UNREAD: told.unread });
             fs::write(&evidence, body.to_string()).map_err(io)?;
             (read_evidence(&evidence), files)
         }
@@ -251,6 +251,7 @@ fn floors(
 const LEFT: &str = "faults_not_planted_for_removed_tests";
 const BROKEN: &str = "removed_tests_that_fail_against_the_new_code";
 const UNLOADED: &str = "removed_tests_that_do_not_load_against_the_new_code";
+const OF_DENO: &str = "removed_tests_that_deno_ran";
 const UNREAD: &str = "changed_test_files_that_cannot_be_read";
 
 /// What the job tells beside its findings.
@@ -268,6 +269,10 @@ fn said(evidence: &Path) -> Option<String> {
         (
             UNLOADED,
             "these removed tests do not load against the new code, so they are not judged",
+        ),
+        (
+            OF_DENO,
+            "Deno ran these removed tests, so they are not judged",
         ),
         (
             UNREAD,
