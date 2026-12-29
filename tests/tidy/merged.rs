@@ -564,3 +564,120 @@ fn a_repository_whose_log_is_not_read_here_keeps_the_worktree() -> Tested {
     assert!(trees[0].exists());
     Ok(())
 }
+
+#[test]
+fn a_repository_between_installed_packages_keeps_the_worktree() -> Tested {
+    let (world, trees) = world(
+        "merged-inner",
+        &["package.json", "pyproject.toml"],
+        &["package", "linked", "python", "cache"],
+    )?;
+    let places = [
+        "node_modules/pkg",
+        "node_modules/.pnpm/a@1/node_modules/@b/c",
+        ".venv/src/lib",
+        "node_modules/.cache/tool",
+    ];
+    for (tree, place) in trees.iter().zip(places) {
+        world.write(tree, &format!("{place}/index.js"), "made\n")?;
+        world.write(tree, ".venv/pyvenv.cfg", "home = /usr\n")?;
+        world.git(&tree.join(place), &["init", "-q"])?;
+        world.commit(&tree.join(place), "own.js", "only here\n")?;
+        set_age(&world, tree, 1)?;
+    }
+    let branches = ["package", "linked", "python", "cache"];
+    note(&world, &branches, None)?;
+    run(&world)?;
+    for (branch, place) in branches.iter().zip(places).take(3) {
+        why(&world, branch, &format!("{place}/.git"))?;
+    }
+    // A tool keeps repositories of its own in its cache.
+    assert!(!trees[3].exists());
+    Ok(())
+}
+
+#[test]
+fn a_stash_in_a_submodule_during_the_last_look_keeps_the_worktree() -> Tested {
+    let world = World::new("merged-late-stash")?;
+    world.add_submodule()?;
+    let tree = world.merged("late")?;
+    world.git(&tree, &["submodule", "update", "-q", "--init"])?;
+    set_age(&world, &tree, 1)?;
+    world.fetch()?;
+    let git = World::shown(&fs::read_link(world.path("bin/git"))?);
+    let flag = World::shown(&world.path("stashed"));
+    let who = "-c user.name=a -c user.email=a@example.invalid";
+    let script = format!(
+        "[ -e {flag} ] || (cd \"$PWD/vendor/lib\" && echo more > more.txt && {git} {who} stash -q -u && echo > {flag})"
+    );
+    world.before_git("*/.hard-eng-wt-late*status*", &script)?;
+    note(&world, &["late"], None)?;
+    run(&world)?;
+    assert!(world.path("stashed").exists());
+    why(&world, "late", "stash")?;
+    assert!(tree.join("vendor/lib/.git").exists());
+    Ok(())
+}
+
+#[test]
+fn a_set_aside_folder_that_somebody_uses_is_not_deleted() -> Tested {
+    let (world, _) = world("merged-aside", &[], &[])?;
+    let all = common(&world).join("hard-eng-removed");
+    for name in ["5-written", "5-used", "5-old"] {
+        fs::create_dir_all(all.join(name))?;
+    }
+    world.write(&all, "5-written/deep/late.txt", "late\n")?;
+    let mut inside = std::process::Command::new("sleep")
+        .arg("60")
+        .current_dir(all.join("5-used"))
+        .spawn()?;
+    let ran = run(&world);
+    inside.kill()?;
+    inside.wait()?;
+    ran?;
+    let left = aside(&world);
+    let names: Vec<_> = left.iter().filter_map(|one| one.file_name()).collect();
+    assert_eq!(names, ["5-used", "kept-5-written"]);
+    assert!(all.join("kept-5-written/deep/late.txt").exists());
+    Ok(())
+}
+
+#[test]
+fn each_set_aside_worktree_keeps_its_own_names_and_a_stopped_removal_is_finished() -> Tested {
+    let (world, trees) = world("merged-names", &[], &["one", "two", "half"])?;
+    let made = |tree: &Path, words: &str| -> Result<String, Box<dyn Error>> {
+        let root = world.git(tree, &["rev-parse", "HEAD^{tree}"])?;
+        world.git(tree, &["commit-tree", "-m", words, &root])
+    };
+    let shared = made(&trees[0], "shared")?;
+    let own = made(&trees[1], "own")?;
+    for tree in &trees[..2] {
+        let head = world.git(tree, &["rev-parse", "HEAD"])?;
+        world.git(tree, &["reset", "-q", "--hard", &shared])?;
+        world.git(tree, &["reset", "-q", "--hard", &head])?;
+    }
+    world.git(&trees[1], &["update-ref", "refs/worktree/mine", &own])?;
+    for tree in &trees {
+        set_age(&world, tree, 1)?;
+    }
+    // The run was stopped before Git forgot this one.
+    let all = common(&world).join("hard-eng-removed");
+    fs::create_dir(&all)?;
+    let half = all.join(format!("{}-wt_half", u32::MAX));
+    fs::rename(&trees[2], &half)?;
+    note(&world, &["one", "two", "half"], None)?;
+    run(&world)?;
+    assert_eq!(notes(&world)?, Vec::<Value>::new());
+    assert!(half.exists() && !world.has_branch("half")?);
+    let listed = world.git(&world.main, &["worktree", "list"])?;
+    assert_eq!(listed.lines().count(), 1, "{listed}");
+    let list = ["for-each-ref", "refs/hard-eng/removed/*wt_*/"];
+    let refs = world.git(&world.main, &list)?;
+    let count = |id: &str| {
+        refs.lines()
+            .filter(|line| line.contains(&format!("/{id}")))
+            .count()
+    };
+    assert_eq!((count(&shared), count(&own)), (2, 1), "{refs}");
+    Ok(())
+}

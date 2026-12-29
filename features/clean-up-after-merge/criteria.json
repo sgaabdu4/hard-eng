@@ -9,7 +9,7 @@
       "text": "The branch of a merged request is deleted on the host in one step that holds only at the merged commit.",
       "proof": {
         "kind": "test",
-        "file": "tests/merge.rs",
+        "file": "tests/merge_branch/mod.rs",
         "test": "the_branch_of_a_merged_request_goes_on_the_host_only_at_the_merged_commit"
       }
     },
@@ -18,7 +18,7 @@
       "text": "A default, shared, release or protected branch, one that a pipeline file or another request needs, and one with later commits stay, and the merge still says that it is done.",
       "proof": {
         "kind": "test",
-        "file": "tests/merge.rs",
+        "file": "tests/merge_branch/mod.rs",
         "test": "a_branch_that_somebody_needs_or_that_is_not_known_stays_on_the_host_and_the_merge_is_done"
       }
     },
