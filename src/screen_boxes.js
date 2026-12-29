@@ -613,13 +613,21 @@
     const isButton = (element) =>
       element instanceof HTMLElement && element.matches("button, [role=button]");
     const known = new Map();
+    const seenWords = (element) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const words = [];
+      while (walker.nextNode())
+        if (walker.currentNode.parentElement?.checkVisibility())
+          words.push(walker.currentNode.data);
+      return words.join(" ");
+    };
     /** All that a button is called: its words and the names that its page gives it. */
     const said = (element) => {
       if (!known.has(element)) {
         const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
         const others = [...ids.map((id) => document.getElementById(id)), ...(element.labels ?? [])];
         const names = [
-          element.textContent,
+          seenWords(element),
           element.ariaLabel,
           element.title,
           ...others.map((one) => one?.textContent),

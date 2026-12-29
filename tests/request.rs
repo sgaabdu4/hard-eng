@@ -1144,6 +1144,9 @@ fn a_request_that_brings_waiting_work_into_the_default_branch_is_refused() -> Te
     support::write(&root, "src/total.txt", "2\n")?;
     git(&root, &["commit", "-qam", "more"])?;
     let refused = Some("still waits on `develop`");
+    let api = |head: &str| {
+        format!("gh api repos/own/repo/pulls -f head={head} -f base=main -F body=@good.md")
+    };
     judged(
         &root,
         &[
@@ -1167,6 +1170,9 @@ fn a_request_that_brings_waiting_work_into_the_default_branch_is_refused() -> Te
                 refused,
             ),
             ("gh pr edit 5 -B main -F good.md", None),
+            (&api("own:task"), refused),
+            (&api("\"$(git branch --show-current)\""), refused),
+            (&api("someone:task"), None),
         ],
     )?;
     git(&root, &["checkout", "-q", "-b", "hotfix/a", "origin/main"])?;

@@ -678,7 +678,7 @@ fn two_buttons_beside_each_other_with_the_same_words_are_new() -> Fine {
     let twice = format!(
         "<p style='padding:16px'>{} {}</p>",
         button("Save"),
-        button(" save")
+        button(" save<b style='display:none'>Saving the changes to the server, please wait</b>")
     );
     let around = format!(
         "<p style='padding:16px'>{} {} {}</p>",

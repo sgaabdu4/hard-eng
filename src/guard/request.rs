@@ -479,9 +479,7 @@ pub(super) fn judge(
 fn shown(here: &Path, base: &str, head: Option<&Word>) -> Option<Shows> {
     let top = git::repository(here).ok()?;
     let branch = git::branch(&top).ok().flatten();
-    // An owner can stand before the branch: `owner:branch`.
-    let asked = head.map(|head| head.text.rsplit(':').next().unwrap_or_default());
-    if asked.is_some() && asked != branch.as_deref() {
+    if head.is_some_and(|head| Some(&*head.text) != branch.as_deref()) {
         return None;
     }
     let inside = here
@@ -782,7 +780,7 @@ fn api(words: &[Word]) -> Option<Asked> {
                         }
                         "body" => asked.bodies.push(Source::Text(text)),
                         "base" => asked.base = Some(text),
-                        "head" => asked.head = Some(text),
+                        "head" if text.is_known() => asked.head = Some(text),
                         "draft" => asked.draft = text.text != "false",
                         _ => {}
                     }
@@ -803,6 +801,13 @@ fn api(words: &[Word]) -> Option<Asked> {
         return None;
     }
     let is_here = |part: &str| part.starts_with('{') || part.starts_with(':');
+    if let Some(head) = &mut asked.head {
+        // Here `owner:branch` can name a branch of this repository too.
+        let own = head.text.split_once(':');
+        if let Some((_, branch)) = own.filter(|own| is_here(owner) || own.0 == *owner) {
+            head.text = branch.to_owned();
+        }
+    }
     if !is_here(owner) && !is_here(name) {
         asked.repo = Some(format!("{owner}/{name}"));
     }
