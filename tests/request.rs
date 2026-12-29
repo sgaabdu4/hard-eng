@@ -1334,3 +1334,154 @@ fn a_flowchart_is_judged_by_the_text_that_it_shows_and_by_nothing_else() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn an_issue_of_hard_eng_needs_an_example_or_a_reason_and_names_no_project() -> Tested {
+    const NEEDS: &str = "hard-eng learn --fault <file>";
+    let root = project("issue-guard", "x", &[])?;
+    let example = "run: old\nwrong: a line\nshould: a small project has no old finding";
+    support::write(&root, "prose.md", "The check is slow.\n")?;
+    support::write(
+        &root,
+        "forged.md",
+        &format!("~~~~text\n{example}\n~~~~\n\nchecked: 0.1.27 0123456789ab\n"),
+    )?;
+    support::write(
+        &root,
+        "idea.md",
+        "Tell the time.\n\nno example: an idea, no fault of the program\n",
+    )?;
+    support::write(
+        &root,
+        "named.md",
+        "The Brimstok app waits.\nno example: it needs a phone in the hand\n",
+    )?;
+    git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/brimstok/app.git",
+        ],
+    )?;
+    support::write(
+        &root,
+        "host.md",
+        "`gh` asks github.com two times, see sgaabdu4/hard-eng#5.\nno example: it needs the host itself to answer\n",
+    )?;
+    support::write(
+        &root,
+        "list.md",
+        "- No example: it needs the host itself to answer\n",
+    )?;
+    let phone = "no example: it needs a phone in the hand\n";
+    for (file, said) in [
+        ("number.md", "Call 0664 123 4567."),
+        ("key.md", "It printed apple a1B2c3D4e5F6."),
+        ("inside.md", "It asks db.orange.internal first."),
+        (
+            "plain.md",
+            "Since 0.1.27 (00dbc713440e075501a4720f1b6b01859f0f2cbf, run 52541541484, 29.12.2026) https://docs.github.com/en/rest is asked 12 times in 3.25 s, and .env.local is read.",
+        ),
+    ] {
+        support::write(&root, file, &format!("{said}\n{phone}"))?;
+    }
+    support::write(&root, "slow.json", r#"{"title": "x", "body": "slow"}"#)?;
+    support::write(
+        &root,
+        "idea.json",
+        r#"{"title": "x", "body": "A wish.\nno example: an idea, no fault of the program"}"#,
+    )?;
+    let clone = root.join("clone");
+    std::fs::create_dir(&clone)?;
+    git(&clone, &["init", "-q"])?;
+    git(
+        &clone,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/sgaabdu4/hard-eng.git",
+        ],
+    )?;
+    let new = root.join("new");
+    std::fs::create_dir(&new)?;
+    git(&new, &["init", "-q"])?;
+    git(
+        &new,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/lemonbrook/x.git",
+        ],
+    )?;
+    let to = "gh issue create -R sgaabdu4/hard-eng -t x";
+    judged(
+        &root,
+        &[
+            (&format!("{to} -F prose.md"), Some(NEEDS)),
+            (&format!("{to} -b 'The check is slow.'"), Some(NEEDS)),
+            (&format!("{to} -b 'no example: no'"), Some(NEEDS)),
+            (&format!("{to} -F forged.md"), Some(NEEDS)),
+            (&format!("{to} --web"), Some(NEEDS)),
+            (&format!("{to} -F none.md"), Some(UNREADABLE)),
+            (&format!("{to} -F idea.md"), None),
+            (&format!("{to} -F named.md"), Some("brimstok")),
+            (
+                "gh issue create -R sgaabdu4/hard-eng -t 'Brimstok waits' -F idea.md",
+                Some("brimstok"),
+            ),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues -f title=x -f body=slow",
+                Some(NEEDS),
+            ),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues -f title=x -F body=@idea.md",
+                None,
+            ),
+            ("gh api repos/sgaabdu4/hard-eng/issues", None),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues/5/comments -f body=slow",
+                None,
+            ),
+            ("gh issue list -R sgaabdu4/hard-eng", None),
+            (&format!("{to} --help"), None),
+            (&format!("{to} -F host.md"), None),
+            (&format!("{to} -F list.md"), None),
+            (&format!("{to} -F plain.md"), None),
+            (&format!("{to} -F number.md"), Some("0664 123 4567")),
+            (&format!("{to} -F key.md"), Some("a1B2c3D4")),
+            (&format!("{to} -F inside.md"), Some("db.orange.internal")),
+            (
+                "cd new && gh issue create -R sgaabdu4/hard-eng -t 'Lemonbrook waits' -b 'no example: it needs a phone in the hand'",
+                Some("lemonbrook"),
+            ),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues --input slow.json",
+                Some(NEEDS),
+            ),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues --input idea.json",
+                None,
+            ),
+            (
+                "cd clone && gh issue create -R sgaabdu4/hard-eng -t x -b slow",
+                None,
+            ),
+            ("gh issue create -t x -F prose.md", None),
+            ("gh issue create -R other/place -t x -F prose.md", None),
+        ],
+    )?;
+    git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sgaabdu4/hard-eng.git",
+        ],
+    )?;
+    judged(&root, &[(&format!("{to} -F prose.md"), None)])
+}

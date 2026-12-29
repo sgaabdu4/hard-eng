@@ -33,7 +33,7 @@ body:
   - type: textarea
     id: proof
     attributes:
-      label: What proves it?
-      description: A number, or the steps that show it.
+      label: Which small made-up project shows it?
+      description: The files, the command, what it prints and what is right. `hard-eng learn --fault <file>` tries such an example and writes this text. For an idea, or a fault that needs a phone, a host or much time, write why there is none.
     validations:
       required: true

@@ -82,6 +82,7 @@ mod environments;
 pub mod evals;
 mod evals_run;
 pub mod fallow;
+pub mod fault_example;
 mod fault_index;
 mod file_length;
 mod find_first;
