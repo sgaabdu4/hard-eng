@@ -9,6 +9,7 @@ use crate::git::{self, Added};
 use crate::graph::{join, shown};
 use crate::jobs;
 use crate::plain;
+use crate::private::PrivateFolder;
 use crate::report::{self, CaseEnd, LcovError, Location};
 use crate::supply;
 use crate::test_rules::statement_lines;
@@ -178,7 +179,9 @@ impl Verify<'_> {
             fs::remove_dir_all(&dir).map_err(io)?;
         }
         fs::create_dir_all(&dir).map_err(io)?;
-        let (junit, cover) = (dir.join("junit.xml"), dir.join("cover"));
+        // One file for each program that ran, and nobody reads them after this run.
+        let raw = PrivateFolder::create(&git::temp_dir(), "hard-eng-cover").map_err(io)?;
+        let (junit, cover) = (dir.join("junit.xml"), raw.path().join("cover"));
         let flag = |name: &str, path: &Path| {
             let mut flag = OsString::from(name);
             flag.push(path);
@@ -196,6 +199,7 @@ impl Verify<'_> {
                 .args(unit.flags(root))
                 .arg(flag("--junit-path=", &junit))
                 .arg(flag("--coverage=", &cover))
+                .arg("--coverage-raw-data-only")
                 .args(unit.inside(&project.tests));
             lease.output(command).map_err(io)
         };
