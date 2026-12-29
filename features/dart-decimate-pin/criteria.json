@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng installs and runs Dart Decimate 0.0.84, the release that is due, in place of 0.0.83.",
+  "scope": "The dart-decimate entry of tools.lock.json, the version that check asks the report for, and the test stand-in that prints it. No other tool moves: fallow 4.1.0 and jscpd 5.5.0 are not due yet, and dart-decimate 0.0.85 is offered only from 2027-01-01.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "pin-newest", "text": "The pinned Dart Decimate is 0.0.84, from the files and checksums of its release.",
+      "proof": { "kind": "test", "file": "tests/tools.rs", "test": "the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_records" } },
+    { "id": "report-read", "text": "check reads the report of the installed 0.0.84 and names a file that lost its last use.",
+      "proof": { "kind": "pin", "file": "tests/dart_dead_code.rs", "test": "each_file_that_loses_its_last_use_is_named_though_it_did_not_change" } },
+    { "id": "tool-owed", "text": "A project without the tool is told the command that installs it.",
+      "proof": { "kind": "pin", "file": "tests/dart_dead_code.rs", "test": "a_missing_tool_is_owed_with_the_command" } }
+  ]
+}
