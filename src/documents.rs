@@ -76,6 +76,10 @@ pub(crate) fn is_plan(root: &Path, path: &str) -> bool {
             .is_some_and(|plan| plan["criteria"].is_array() && !plan["schema_version"].is_null())
 }
 
+pub(crate) fn is_named_as_plan(path: &str) -> bool {
+    plan_name(path).is_some()
+}
+
 /// Whether the text names the file, or lists or puts together names in a folder that holds it.
 pub(crate) fn reads(file: &str, text: &str, target: &str) -> bool {
     let name = target.rsplit('/').next().unwrap_or(target);

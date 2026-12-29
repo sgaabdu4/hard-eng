@@ -216,6 +216,8 @@ mod python_whole;
 mod query_columns;
 #[path = "../question_card.rs"]
 mod question_card;
+#[path = "../ran.rs"]
+mod ran;
 #[path = "../reached.rs"]
 mod reached;
 #[path = "../react.rs"]

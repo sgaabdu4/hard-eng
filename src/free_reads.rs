@@ -1,9 +1,14 @@
 //! What a script can read beside its imports. A script that touches files, `Bun`, its process or its own place reads
 //! every file, except when each such use has one of a few plain forms that show their whole place.
 
+#[path = "free_reads/heard.rs"]
+mod heard;
+
 use crate::covered::project_path;
 use crate::documents;
 use crate::graph;
+use heard::uploads_bytes;
+pub(super) use heard::{without_heard, without_lists};
 use std::collections::BTreeSet;
 
 /// Modules of the computer that read no file. Each other `node:` module counts.
@@ -120,8 +125,9 @@ const READERS: [&str; 4] = [
     "@tanstack/router-cli",
     "@tanstack/router-generator",
     "@tanstack/router-plugin",
-    "node-appwrite/file",
+    UPLOAD,
 ];
+const UPLOAD: &str = "node-appwrite/file";
 const FILES: [&str; 4] = ["node:fs", "fs", "node:fs/promises", "fs/promises"];
 /// Calls of these modules that tell nothing about a file.
 const WRITES: [&str; 14] = [
@@ -245,7 +251,9 @@ impl Reads {
     /// `own` holds the names of the packages of the project.
     pub(super) fn of(file: &str, text: &str, own: &BTreeSet<String>) -> Self {
         let (text, has_plugin) = without_own_start(text);
-        if packages(&text).any(|name| !is_known(name, own)) {
+        let is_open =
+            |name: &str| !is_known(name, own) && !(name == UPLOAD && uploads_bytes(&text));
+        if packages(&text).any(is_open) {
             return Self::Every;
         }
         let Some((left, names)) = without_imports(&text, has_plugin) else {

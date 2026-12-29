@@ -102,6 +102,11 @@ impl Counting {
         self.ready.iter().find(|one| !one.package.is_dart)
     }
 
+    /// Whether the tests of scripts count calls in this run.
+    pub(crate) fn has_scripts(&self) -> bool {
+        self.scripts().is_some()
+    }
+
     /// Bun loads the counter before the tests of `verify`, when a change needs it.
     pub(crate) fn join(
         &self,

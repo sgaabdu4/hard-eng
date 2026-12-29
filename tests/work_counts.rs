@@ -13,8 +13,8 @@ const MOST: [(&str, [usize; 2]); 5] = [
     ("a code edit", [10, 3]),
     ("nothing new", [0, 0]),
     ("a test edit", [8, 3]),
-    ("a README line", [8, 3]),
-    ("a new plan", [9, 3]),
+    ("a README line", [8, 2]),
+    ("a new plan", [9, 2]),
 ];
 
 const FILES: usize = 160;
@@ -116,7 +116,9 @@ fn check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_ch
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     // A project without its results starts each program again, as a change that loses them would.
-    fs::remove_dir_all(repo.xdg.join("hard-eng/store"))?;
+    for results in ["store", "ran"] {
+        fs::remove_dir_all(repo.xdg.join("hard-eng").join(results))?;
+    }
     let started = starts(&repo, "verify")?;
     let said = other_work("nothing new", "verify", &started, 0).unwrap_or_default();
     assert!(

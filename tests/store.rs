@@ -801,6 +801,7 @@ fn a_passing_second_worktree_gets_the_same_pass_from_a_hit() -> Fine {
     assert_eq!(lcov_of(&first)?, lcov_of(&second)?);
     let saved = fs::read(records_dir(&second)?.join(hard_eng::store::COVERAGE))?;
     fs::remove_dir_all(first.store())?;
+    fs::remove_dir_all(first.xdg.join("hard-eng/ran"))?;
     fs::remove_dir_all(&first.records)?;
     assert!(passed(&first)?.contains("miss, stored"));
     assert_eq!(lcov_of(&first)?, lcov_of(&second)?);

@@ -162,6 +162,18 @@ fn a_result_unused_for_14_days_goes_and_a_younger_one_stays() -> Tested {
 }
 
 #[test]
+fn what_the_tests_of_a_checkout_ran_goes_when_14_days_brought_no_run() -> Tested {
+    let world = World::new("store-ran")?;
+    let book = |letter: &str| format!("ran/{}", letter.repeat(64));
+    let old = world.file(&book("a"), 15 * DAY)?;
+    let young = world.file(&book("b"), 13 * DAY)?;
+    let strange = world.file("ran/notes", 100 * DAY)?;
+    world.check()?;
+    assert_eq!(gone(&[&old, &young, &strange]), [old]);
+    Ok(())
+}
+
+#[test]
 fn a_store_above_5_gb_loses_the_longest_unused_first_and_never_one_in_use() -> Tested {
     let world = World::new("store-full")?;
     let longest = world.entry('a', 6 * DAY, 2 * GB)?;
@@ -326,6 +338,7 @@ fn what_a_cut_off_write_left_goes_after_a_day_and_the_records_of_people_stay() -
         world.file("turn-ends/writing-7-9", 2 * DAY)?,
         world.file("turn-starts/writing-7-9", 2 * DAY)?,
         world.file("advisories/releases/writing-7-9", 2 * DAY)?,
+        world.file("ran/writing-7-9", 2 * DAY)?,
     ];
     let kept = [
         world.folder("store/incoming-7-10", DAY / 2, 10)?,

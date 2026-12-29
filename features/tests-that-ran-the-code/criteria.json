@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "outcome": "On a computer an edit runs again only the JavaScript tests that ran the changed code, or that can see the change in another way. The others keep their last green result.",
+  "scope": "JavaScript and TypeScript tests in `verify` on a computer. GitHub and each run with `CI` still start every test that the change can reach. A test keeps a result only from a green run, with the functions that it called, the files that it loaded, opened or listed, and the programs that it started. A change of a package, a setting or another file that any test can depend on runs all of them. A changed script is loaded by at least one test in its new text. Open: a test that takes the number of a line by a name of its own (`const { line } = error`), or whose library takes the text of a function of the project, can keep an old result until GitHub runs it. A result that hangs on the time of day or on the order of the tests was not certain before either.",
+  "undo": "Revert the commit. The kept results lie in the folder `ran` of the data folder, which nothing else reads, and `clean` removes them after 14 days.",
+  "criteria": [
+    {
+      "id": "changed-code",
+      "text": "An edit runs the tests that ran the changed code, a red one until it is green, and each line that no test reaches is still named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "an_edit_runs_the_tests_that_ran_the_changed_code_again"
+      }
+    },
+    {
+      "id": "missed-lines",
+      "text": "A line that only an earlier text of a test ran counts as missed.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_line_that_only_an_earlier_text_of_a_test_ran_counts_as_missed"
+      }
+    },
+    {
+      "id": "beside-calls",
+      "text": "A test that reads, lists, mocks or starts the changed file runs, though it called none of its code.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "an_edit_that_reaches_a_test_beside_its_calls_runs_it"
+      }
+    },
+    {
+      "id": "load-and-lines",
+      "text": "A test runs when the edit changes what loads with the file, or the numbers of the lines that it can see.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "an_edit_that_changes_what_loads_or_where_code_stands_runs_the_tests_that_see_it"
+      }
+    },
+    {
+      "id": "comes-and-goes",
+      "text": "A test that asked for a file by its name or listed its folder runs when the file comes or goes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_file_that_comes_or_goes_runs_the_tests_that_asked_for_it_by_name"
+      }
+    },
+    {
+      "id": "place-of-another",
+      "text": "A new file that takes the place of another one runs the tests that name it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_new_file_that_takes_the_place_of_another_runs_the_tests_that_name_it"
+      }
+    },
+    {
+      "id": "failed-load",
+      "text": "A test runs when the changed file was not in any list, because it threw while it loaded.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "what_a_failed_load_or_a_quoted_function_hides_runs_its_test"
+      }
+    },
+    {
+      "id": "no-old-green",
+      "text": "A test that did not load, or a run that failed for no named test, leaves no green result behind.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_test_that_did_not_load_has_no_record"
+      }
+    },
+    {
+      "id": "sure-load",
+      "text": "The new text of a script is loaded by a test that is sure to load it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_stale_test_that_can_leave_the_edited_file_out_proves_no_load_of_it"
+      }
+    },
+    {
+      "id": "ci-runs-all",
+      "text": "A change of an installed package, and a run with `CI`, start all tests that the change can reach.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_change_beside_the_code_runs_the_tests_that_it_can_reach"
+      }
+    }
+  ]
+}

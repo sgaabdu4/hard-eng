@@ -11,6 +11,7 @@ use crate::key::{self, Named, Unnamed};
 use crate::languages;
 use crate::origin;
 use crate::owed::Why;
+use crate::ran::Ran as RanRecords;
 use crate::record::{Writer, decimal};
 use crate::reformatted::Reformatted;
 use crate::report::{self, Location, Outcome};
@@ -58,10 +59,10 @@ pub(crate) const BUN_FLAGS: [&str; 6] = [
 /// One start of the tests: its folder, its `JUnit` report and its LCOV report.
 pub(crate) struct Start {
     pub(crate) folder: String,
-    code: Option<i32>,
+    pub(crate) code: Option<i32>,
     pub(crate) junit: PathBuf,
     pub(crate) lcov: PathBuf,
-    expected: BTreeSet<String>,
+    pub(crate) expected: BTreeSet<String>,
     /// It ran tests that the change does not reach, for the floor of line cover.
     pub(crate) is_later: bool,
 }
@@ -77,6 +78,26 @@ struct Plan {
     paths: Vec<String>,
     left_to_playwright: Vec<String>,
     expected: BTreeSet<String>,
+}
+
+impl Plan {
+    /// The same start for the other tests, each by its name. `None`: these are all.
+    fn without(&self, settled: &BTreeSet<String>) -> Option<Plan> {
+        if settled.is_empty() {
+            return None;
+        }
+        let left: BTreeSet<String> = self.expected.difference(settled).cloned().collect();
+        let named = |file: &String| {
+            let inside = graph::below(&self.folder, file).unwrap_or(file);
+            format!("./{inside}")
+        };
+        Some(Plan {
+            folder: self.folder.clone(),
+            paths: left.iter().map(named).collect(),
+            left_to_playwright: self.left_to_playwright.clone(),
+            expected: left,
+        })
+    }
 }
 
 /// Bun reads these names without regard to upper and lower case.
@@ -1100,6 +1121,8 @@ fn verify_changed(
     }
     if let Moved::Output(what) = moved {
         reuse.written = Some(what);
+    } else if let (Some(records), Some(ran), Some(_)) = (&reuse.records, &ran, reuse.key()) {
+        records.save(loaded, &ran.starts)?;
     }
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
@@ -1536,6 +1559,8 @@ struct Reuse {
     damaged: Option<String>,
     refused: Cell<bool>,
     written: Option<String>,
+    /// What each test ran when it passed last, for a run on a computer.
+    records: Option<RanRecords>,
 }
 
 enum Saved {
@@ -1594,6 +1619,7 @@ impl Reuse {
                 damaged: None,
                 refused: Cell::new(false),
                 written: None,
+                records: None,
             },
         ))
     }
@@ -1704,17 +1730,31 @@ impl Reuse {
                 _ => {}
             }
         }
-        booking::run_tests(&loaded.root, jobs::TEST, naming.owners, |lease| {
+        self.records = self.records(naming)?;
+        let records = self.records.as_ref();
+        if let Some(ran) = restore_settled(plans, dir, records)? {
+            beside()?;
+            let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
+            return Ok((ran, tested));
+        }
+        let is_blamed = Cell::new(false);
+        let answer = booking::run_tests(&loaded.root, jobs::TEST, naming.owners, |lease| {
             // After the booking of the tests, so that they get their workers first.
             beside()?;
             let start = || -> Result<(Ran, Job), CheckError> {
-                let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
+                let records = records.filter(|_| !is_blamed.get());
+                let ran = run_tests(naming.options, loaded, dir, (plans, records), lease)?;
                 let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
                 Ok((ran, tested))
             };
             let (mut ran, mut tested) = start()?;
             let bun = &naming.options.tools.bun;
             if db_calls::counting(loaded)?.is_to_blame(loaded, bun, &tested.outcome)? {
+                (ran, tested) = start()?;
+            }
+            let is_red = matches!(tested.outcome, Outcome::Findings { .. });
+            if is_red && records.is_some_and(|one| one.is_to_blame(&ran.starts)) {
+                is_blamed.set(true);
                 (ran, tested) = start()?;
             }
             let mut round = 0;
@@ -1738,7 +1778,7 @@ impl Reuse {
                     ran.starts.truncate(kept);
                     for (number, plan) in &more {
                         let (mut start, text) =
-                            start_bun(lease, naming.options, loaded, plan, dir, *number)?;
+                            start_bun(lease, naming.options, loaded, (plan, None), dir, *number)?;
                         start.is_later = true;
                         ran.starts.push(start);
                         append(&dir.join(OUTPUT), &text)?;
@@ -1751,11 +1791,34 @@ impl Reuse {
                 }
                 round += 1;
             }
-            if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {
+            let settled = |plan: &Plan| records.is_some_and(|one| one.has_one_of(&plan.expected));
+            if tested.outcome != Outcome::Pass
+                || scope.is_part && scope.tests.len() < MANY
+                || plans.iter().any(settled)
+            {
                 lease.partial();
             }
             Ok((ran, tested))
-        })
+        });
+        if is_blamed.get() {
+            self.records = None;
+        }
+        answer
+    }
+
+    /// On GitHub all tests of the choice run, so that a wrong record of a computer comes to light there.
+    fn records(&self, naming: &Naming<'_>) -> Result<Option<RanRecords>, CheckError> {
+        let loaded = naming.loaded;
+        let (Some(store), Some(Ok(named)), Ok((disk, Ok(())))) =
+            (&self.store, &self.named, &self.disk)
+        else {
+            return Ok(None);
+        };
+        // A test whose result is kept makes none of the calls that a run counts.
+        if naming.in_ci || named.fault().is_some() || db_calls::counting(loaded)?.has_scripts() {
+            return Ok(None);
+        }
+        RanRecords::open(store, loaded, named, disk)
     }
 
     fn moved(&self, naming: &Naming<'_>, tree: &str) -> Result<Moved, CheckError> {
@@ -1982,7 +2045,7 @@ fn start_bun(
     lease: &Booking<'_>,
     options: &Options,
     loaded: &work::Loaded,
-    plan: &Plan,
+    (plan, records): (&Plan, Option<&RanRecords>),
     dir: &Path,
     number: usize,
 ) -> Result<(Start, Vec<u8>), CheckError> {
@@ -2006,6 +2069,9 @@ fn start_bun(
             .args(BUN_FLAGS)
             .args(settings.iter().map(|file| flag("--config=", file)));
         counting.join(loaded, &options.tools.bun, &mut command)?;
+        if let Some(records) = records {
+            records.join(&mut command)?;
+        }
         command
             .arg(format!("--parallel={workers}"))
             .arg(flag("--reporter-outfile=", &junit))
@@ -2147,17 +2213,80 @@ fn all_folders(loaded: &work::Loaded, scope: &Scope) -> Vec<String> {
     plans.into_iter().map(|plan| plan.folder).collect()
 }
 
+/// The reports of starts whose tests ran none of the code that an edit changed, or `None` when a test must run.
+fn restore_settled(
+    plans: &[Plan],
+    dir: &Path,
+    records: Option<&RanRecords>,
+) -> Result<Option<Ran>, CheckError> {
+    let Some(records) = records else {
+        return Ok(None);
+    };
+    let is_settled = |plan: &Plan| records.settled(&plan.expected) == plan.expected;
+    if !plans.iter().all(is_settled) {
+        return Ok(None);
+    }
+    let mut starts = Vec::new();
+    for (number, plan) in plans.iter().enumerate() {
+        starts.push(settled_start(plan, records, dir, number)?);
+    }
+    fs::write(dir.join(OUTPUT), SETTLED).map_err(io)?;
+    Ok(Some(Ran { starts }))
+}
+
+const SETTLED: &str =
+    "no test ran, because no edit since their last run changed code that they ran\n";
+
+fn settled_start(
+    plan: &Plan,
+    records: &RanRecords,
+    dir: &Path,
+    number: usize,
+) -> Result<Start, CheckError> {
+    let (junit, coverage) = output_paths(dir, number);
+    remove_stale(fs::remove_file(&junit))?;
+    remove_stale(fs::remove_dir_all(&coverage))?;
+    let start = Start {
+        folder: plan.folder.clone(),
+        code: Some(0),
+        junit,
+        lcov: coverage.join(LCOV),
+        expected: plan.expected.clone(),
+        is_later: false,
+    };
+    records.complete(&start, &plan.expected)?;
+    Ok(start)
+}
+
 fn run_tests(
     options: &Options,
     loaded: &work::Loaded,
     dir: &Path,
-    plans: &[Plan],
+    (plans, records): (&[Plan], Option<&RanRecords>),
     lease: &Booking<'_>,
 ) -> Result<Ran, CheckError> {
     let mut starts = Vec::new();
     let mut log = Vec::new();
     for (number, plan) in plans.iter().enumerate() {
-        let (start, text) = start_bun(lease, options, loaded, plan, dir, number)?;
+        let settled = records.map(|one| one.settled(&plan.expected));
+        let settled = settled.unwrap_or_default();
+        if let Some(records) = records.filter(|_| settled == plan.expected) {
+            starts.push(settled_start(plan, records, dir, number)?);
+            log.extend(SETTLED.as_bytes());
+            continue;
+        }
+        let left = plan.without(&settled);
+        let left = left.as_ref().unwrap_or(plan);
+        let (mut start, text) = start_bun(lease, options, loaded, (left, records), dir, number)?;
+        if let Some(records) = records {
+            start.expected.clone_from(&plan.expected);
+            records.complete(&start, &settled)?;
+            work::stat(&format!(
+                "js-test: {} of {} test files run again",
+                left.expected.len(),
+                plan.expected.len()
+            ));
+        }
         starts.push(start);
         log.extend(text);
     }

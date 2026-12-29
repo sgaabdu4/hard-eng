@@ -8,8 +8,9 @@ use crate::graph::{self, Edges};
 use crate::small_change::is_text_for_people;
 use crate::verify::is_test_file;
 use crate::{bunfig, documents, git, languages, tsc, work};
-use free_reads::Reads;
+use free_reads::{Reads, without_heard, without_lists};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -66,11 +67,15 @@ const RUNNERS: [&str; 20] = [
     "env",
 ];
 
+fn loads_unnamed(text: &str) -> bool {
+    let holds = |name: &&str| free_reads::uses(text, name).next().is_some();
+    LOADS.iter().any(|word| text.contains(word)) || WORKERS.iter().any(holds)
+}
+
 /// Whether the file can run code of the project that no import of it names. With `any_program`, each program that it
 /// starts counts, as `find` and `git grep` read every file.
 fn is_open(text: &str, any_program: bool) -> bool {
-    let holds = |name: &&str| free_reads::uses(text, name).next().is_some();
-    if LOADS.iter().any(|word| text.contains(word)) || WORKERS.iter().any(holds) {
+    if loads_unnamed(text) {
         return true;
     }
     if !STARTS.iter().any(|word| text.contains(word)) {
@@ -169,6 +174,137 @@ pub(crate) fn surely_reached(loaded: &work::Loaded, tests: &Paths) -> Result<Pat
     Ok(found)
 }
 
+/// How a script can read a file that it does not import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    /// It starts a program or loads code by a name that it puts together.
+    Program,
+    Name,
+    /// It reads files, and the place that it reads can hold this one.
+    Place,
+}
+
+/// What leads to a changed file.
+pub(crate) struct Leading {
+    /// Its path, and those through links.
+    pub(crate) own: Paths,
+    /// The folders in which it is new or gone.
+    pub(crate) lists: Paths,
+    /// The styles that name it.
+    pub(crate) styles: Paths,
+    /// Its own names and those of each text that leads to it.
+    pub(crate) names: Paths,
+    /// The scripts that can read one of these.
+    pub(crate) scripts: Paths,
+    /// It and each script that loads it by its imports.
+    pub(crate) users: Paths,
+}
+
+/// The scripts that can read a changed file by its name, whatever they import.
+pub(crate) struct Readers<'a>(Project<'a>);
+
+impl<'a> Readers<'a> {
+    /// `Err`: a changed file of which each test can depend. `moved` holds those that are new or gone.
+    pub(crate) fn read(
+        loaded: &'a work::Loaded,
+        changed: &Paths,
+        moved: &Paths,
+    ) -> Result<Self, String> {
+        for file in changed {
+            let is_gone = fs::symlink_metadata(loaded.root.join(file)).is_err();
+            if !(is_gone && (has_known_readers(file) || documents::is_named_as_plan(file))) {
+                known(loaded, file)?;
+            }
+        }
+        // An import can name a file without its ending, and a folder by the `index` in it.
+        fn named(file: &str) -> &str {
+            let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
+            stem.strip_suffix("/index").unwrap_or(stem)
+        }
+        let hidden = |file: &String| {
+            let file = loaded.listed.get(file)?;
+            let is_other = |one: &&String| *one != file && named(one) == named(file);
+            loaded.listed.iter().find(is_other)
+        };
+        if let Some((file, other)) = moved.iter().find_map(|file| Some((file, hidden(file)?))) {
+            return Err(format!("an import can take {file} for {other} now"));
+        }
+        Project::read(loaded).map(Self)
+    }
+
+    /// What leads to the file. `depth` folders above it list something else now.
+    pub(crate) fn of(&self, file: &str, depth: usize) -> Leading {
+        let own = self.0.names(&Paths::from([file.to_owned()]));
+        let (scripts, texts): (Paths, Paths) = self
+            .0
+            .leading(file)
+            .into_iter()
+            .partition(|one| can_run(one));
+        let open = self.0.open(true).iter().cloned();
+        let folders = own.iter().flat_map(|name| {
+            let above = Path::new(name).ancestors().skip(1).take(depth);
+            above.filter_map(Path::to_str).map(str::to_owned)
+        });
+        let is_style = |text: &&String| text.ends_with(".css") && !own.contains(*text);
+        Leading {
+            lists: folders.collect(),
+            styles: texts.iter().filter(is_style).cloned().collect(),
+            names: texts.union(&own).cloned().collect(),
+            scripts: scripts.into_iter().chain(open).collect(),
+            users: self.edges().consumers(Paths::from([file.to_owned()])),
+            own,
+        }
+    }
+
+    fn edges(&self) -> &graph::Edges {
+        self.0.edges.get_or_init(|| self.0.edges())
+    }
+
+    /// Whether an import in the script can mean the file.
+    pub(crate) fn imports(&self, script: &str, file: &str) -> bool {
+        let edges = self.edges();
+        edges.unknown.contains(script)
+            || edges
+                .imports
+                .contains(&(script.to_owned(), file.to_owned()))
+    }
+
+    /// How this code of a script can read a file with one of the names. `bare` is the code without its imports. When
+    /// the recorder heard the script, only its other ways count.
+    pub(crate) fn way(
+        &self,
+        script: &str,
+        (code, bare): (&str, &str),
+        names: &Paths,
+        (is_moved, is_heard): (bool, bool),
+    ) -> Option<Way> {
+        let own = || self.0.loaded.own_names.clone().unwrap_or_default();
+        let is_held = |reads: &Reads| names.iter().any(|name| reads.holds(name));
+        if let Some(code) = is_heard.then(|| without_heard(code)).flatten() {
+            if loads_unnamed(&code) {
+                return Some(Way::Program);
+            }
+            let is_open = matches!(Reads::of(script, &code, &own()), Reads::Every);
+            return is_open.then_some(Way::Place);
+        }
+        let texts = [code, bare].map(|text| match is_moved {
+            true => text.to_owned(),
+            false => without_lists(text),
+        });
+        let [code, bare] = &texts;
+        if is_open(code, true) {
+            return Some(Way::Program);
+        }
+        if names
+            .iter()
+            .any(|name| documents::reads(script, bare, name))
+        {
+            return Some(Way::Name);
+        }
+        is_held(&Reads::of(script, code, &own())).then_some(Way::Place)
+    }
+}
+
 /// The files that each test loads by its imports, or `None` when that cannot be known.
 pub(crate) fn loads(loaded: &work::Loaded, tests: &Paths) -> Option<BTreeMap<String, Paths>> {
     let edges = Project::read(loaded).ok()?.edges();
@@ -181,7 +317,13 @@ pub(crate) fn loads(loaded: &work::Loaded, tests: &Paths) -> Option<BTreeMap<Str
 
 fn all_known(loaded: &work::Loaded) -> Result<Paths, String> {
     let changes = loaded.changes.iter();
-    changes.map(|one| known(loaded, one).cloned()).collect()
+    let known = |change: &git::Change| {
+        if change.deleted {
+            return Err(format!("{} is gone", change.path));
+        }
+        known(loaded, &change.path).map(|()| change.path.clone())
+    };
+    changes.map(known).collect()
 }
 
 /// Whether no tool of the tests takes the file by a rule of its own, so that each reader names it or its folder.
@@ -196,23 +338,20 @@ fn is_only_read_by_name(path: &str) -> bool {
             || ending.is_some_and(|ending| ENDINGS.contains(&ending)))
 }
 
-/// The path of a change whose readers can be found.
-fn known<'a>(loaded: &work::Loaded, change: &'a git::Change) -> Result<&'a String, String> {
-    let path = &change.path;
-    let is_known = tsc::is_source(path)
-        || is_text_for_people(path)
-        || is_only_read_by_name(path)
-        || documents::is_plan(&loaded.root, path);
-    if change.deleted {
-        return Err(format!("{path} is gone"));
-    }
+fn has_known_readers(path: &str) -> bool {
+    tsc::is_source(path) || is_text_for_people(path) || is_only_read_by_name(path)
+}
+
+/// Refuses a file whose readers cannot be found.
+fn known(loaded: &work::Loaded, path: &str) -> Result<(), String> {
+    let is_known = has_known_readers(path) || documents::is_plan(&loaded.root, path);
     if loaded.root.join(path).is_symlink() {
         return Err(format!("{path} is a link"));
     }
     if !is_known || !git::is_project_file(&loaded.root, path) {
         return Err(format!("any test can depend on {path}"));
     }
-    Ok(path)
+    Ok(())
 }
 
 /// More changed files than this cost more time to follow one by one than their tests save.
@@ -347,17 +486,21 @@ impl<'a> Project<'a> {
     fn consumers(&self, mut targets: Paths, any_program: bool) -> Paths {
         let edges = self.edges.get_or_init(|| self.edges());
         targets.extend(edges.unknown.iter().cloned());
+        targets.extend(self.open(any_program).iter().cloned());
+        edges.consumers(targets)
+    }
+
+    /// The files that can run code that no import of them names.
+    fn open(&self, any_program: bool) -> &Paths {
         let [open, with_programs] = &self.open;
         let open = if any_program { with_programs } else { open };
-        let open = open.get_or_init(|| {
+        open.get_or_init(|| {
             let open = self
                 .texts
                 .iter()
                 .filter(|(_, text)| is_open(text, any_program));
             open.map(|(file, _)| (*file).clone()).collect()
-        });
-        targets.extend(open.iter().cloned());
-        edges.consumers(targets)
+        })
     }
 
     /// The file, those that name it, and those that can read it by a name that does not stand in them.

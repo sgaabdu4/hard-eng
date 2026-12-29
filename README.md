@@ -211,7 +211,7 @@ flowchart LR
 
 - **Pinned.** `.he/hard-eng.lock` names the program by its SHA-256. Each clone and GitHub run the same build.
 - **Never twice.** A proof belongs to the exact content of the files, the tools and the settings. What passed is not run again for the same content. GitHub judges each pull request itself.
-- **Only what changed.** It reads the imports of the project and runs the tests that reach the change.
+- **Only what changed.** It reads the imports of the project and runs the tests that reach the change. On your computer it also knows which test ran which code, so the next edit runs only those.
 - **It reads code as code.** Rules work on the syntax tree of 11 languages, not on text.
 - **Small footprint.** It writes one folder `.he/`, `hard-eng.json`, the hooks, a block in `AGENTS.md` and one GitHub workflow. All of it is plain text.
 - **Little to read.** An agent gets about 300 words of rules at its start. The rest comes when it is needed.

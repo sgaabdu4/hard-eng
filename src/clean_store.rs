@@ -20,7 +20,7 @@ const ANALYZER_SIZE: u64 = 1_000_000_000;
 const TOLD_ABOVE: u64 = 100_000_000;
 const LOCK: &str = "clean.lock";
 /// The folders of the data folder in which the program writes a file under another name first.
-const WRITTEN: [&[&str]; 9] = [
+const WRITTEN: [&[&str]; 10] = [
     &[],
     &["install-stat"],
     &["turn-ends"],
@@ -30,6 +30,7 @@ const WRITTEN: [&[&str]; 9] = [
     &["turn-results"],
     &["look-back"],
     &["advisories", "releases"],
+    &["ran"],
 ];
 
 type Kind = fn(&mut Sweep) -> io::Result<()>;
@@ -240,9 +241,16 @@ fn size(path: &Path) -> u64 {
     }
 }
 
-/// Results that were not used for 14 days, then the longest unused while the store is too large.
+/// Results, and records of what tests ran, that were not used for 14 days, then the longest unused while the store is too large.
 fn results(sweep: &mut Sweep) -> io::Result<()> {
     let mut done = Ok(());
+    for entry in sweep.below(&["ran"])? {
+        let is_book = store::is_key(&entry.name) && entry.found.is_file();
+        if is_book && age(&entry.found) >= RESULT_KEPT {
+            done = done.and(fs::remove_file(&entry.path));
+            sweep.removed += entry.found.len();
+        }
+    }
     let mut kept = Vec::new();
     for entry in sweep.below(&["store"])? {
         if !store::is_key(&entry.name) || !entry.found.is_dir() {

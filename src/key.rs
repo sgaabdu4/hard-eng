@@ -139,6 +139,14 @@ pub struct Named {
 }
 
 impl Named {
+    /// What the tests take from the machine and the program, whichever of them run and since which commit.
+    pub(crate) fn ground(&self) -> String {
+        const OF_THE_RUN: [&str; 4] = ["\"base\" ", "\"start\" ", "\"path\" ", "\"test\" "];
+        let lines = self.beside_disk.lines();
+        let lines = lines.filter(|line| !OF_THE_RUN.iter().any(|word| line.starts_with(word)));
+        lines.flat_map(|line| [line, "\n"]).collect()
+    }
+
     /// Whether the files on the disk are the only part that can differ.
     pub(crate) fn differs_on_disk_only(&self, other: &Self) -> bool {
         self.beside_disk == other.beside_disk

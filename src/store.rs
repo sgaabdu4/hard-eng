@@ -99,6 +99,13 @@ impl Store {
             .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
     }
 
+    /// What each test of this checkout ran when it passed last.
+    pub(crate) fn ran(&self, root: &Path) -> PathBuf {
+        self.dir
+            .with_file_name("ran")
+            .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
+    }
+
     /// The compiled form of a tool's own scripts, beside the results. The folder of another version goes, also when a
     /// late write of an earlier run has made this one again.
     pub(crate) fn compiled(&self, tool: &str, version: &str) -> PathBuf {

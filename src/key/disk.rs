@@ -515,6 +515,35 @@ impl Disk {
         }
     }
 
+    /// What stands beside the files of the project, and these files by their paths from its root.
+    pub(crate) fn of_project(
+        &self,
+        listed: &BTreeSet<String>,
+    ) -> (String, BTreeMap<String, String>) {
+        let prefix = match self.prefix.trim_end_matches('/') {
+            "" => String::new(),
+            prefix => format!("{prefix}/"),
+        };
+        let mut folders = BTreeSet::new();
+        for file in listed {
+            let parents = Path::new(file).ancestors().skip(1);
+            folders.extend(parents.filter_map(Path::to_str));
+        }
+        let (mut outside, mut files) = (String::new(), BTreeMap::new());
+        for entry in &self.entries {
+            let inside = entry.path.strip_prefix(&prefix);
+            let text = format!("{:?} {}", entry.mode(), entry.value);
+            match inside {
+                Some(file) if listed.contains(file) => {
+                    files.insert(file.to_owned(), text);
+                }
+                Some(folder) if entry.value == "folder" && folders.contains(folder) => {}
+                _ => outside.push_str(&format!("{:?} {text}\n", entry.path)),
+            }
+        }
+        (outside, files)
+    }
+
     /// The paths that differ, sorted, each with whether it is a folder.
     pub(crate) fn differences(&self, other: &Self) -> Vec<(String, bool)> {
         fn of(disk: &Disk) -> BTreeMap<&str, (Option<u32>, &str)> {
