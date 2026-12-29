@@ -1455,6 +1455,9 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     let file = "packages/shared/src/writes.test.ts";
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "ignore"])?;
+    put(&repo.root, "packages/shared/__snapshots__/held.txt", "a\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "held"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     let run = |repo: &Repo, place: &str, name: &str, content: &str| -> Result<_, Box<dyn Error>> {
         let text_of = body.replace("PLACE", place).replace("NAME", name);
@@ -1507,6 +1510,11 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         ("local", "settings", "local/settings"),
         ("local", "base.json", "local/base.json"),
         ("vendor/p", "data.json", "vendor/p/data.json"),
+        (
+            "packages/shared/__snapshots__",
+            "held.txt",
+            "packages/shared/__snapshots__/held.txt",
+        ),
     ] {
         let (code, said) = run(&repo, place, name, "${Date.now()}")?;
         assert_eq!(code, Some(1), "{place}: {said}");

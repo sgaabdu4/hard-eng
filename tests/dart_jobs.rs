@@ -766,7 +766,9 @@ fn a_dart_test_that_writes_into_the_project_leaves_no_record() -> Fine {
     dart_sdk::dart(&dart, &format!("{SDK}\necho a >> golden.txt\n"))?;
     let said = project.run("verify", 1)?;
     assert!(
-        said.contains("dart-test: a file changed during the run, so no record was written"),
+        said.contains(
+            "dart-test: a file changed during the run, so no record was written: golden.txt"
+        ),
         "{said}"
     );
     Ok(())
