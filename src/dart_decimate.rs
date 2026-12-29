@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-pub const VERSION: &str = "0.0.83";
+pub const VERSION: &str = "0.0.84";
 const SCHEMA: &str = "dart-decimate.report.v1";
 const COPY: &str = "dart-decimate/code-duplication";
 const DEAD_FILE: &str = "dart-decimate/dead-file";
