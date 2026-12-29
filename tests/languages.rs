@@ -1211,6 +1211,14 @@ fn a_request_in_a_script_is_followed_to_a_shell_a_database_an_address_and_a_page
 }
 
 #[test]
+fn a_team_of_a_stranger_that_is_taken_as_the_own_one_is_a_finding() -> Tested {
+    let repo = project("lang-teams", &[])?;
+    let teams = include_str!("fixtures/risky/teams.ts.txt");
+    assert_eq!(risky(&repo, "server.ts", teams)?, marked(teams));
+    Ok(())
+}
+
+#[test]
 fn only_a_part_of_the_address_of_a_route_is_a_value_of_the_request() -> Tested {
     let repo = project("lang-route", &[])?;
     let route = include_str!("fixtures/risky/route.ts.txt");

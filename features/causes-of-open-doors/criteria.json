@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "Code that takes a stranger's team as the own one, and a secret in a table that an app can read, are stopped in check.",
+  "scope": "One rule for JavaScript and TypeScript in the job risky-code, and one for Appwrite config files in the job schema. No new job, no new program.",
+  "undo": "Revert the commit of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "team",
+      "text": "Code that goes on with an Appwrite team whose chosen id was taken is a finding, and one with an id that the server makes, or that refuses a taken id, is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/languages.rs",
+        "test": "a_team_of_a_stranger_that_is_taken_as_the_own_one_is_a_finding"
+      }
+    },
+    {
+      "id": "secret",
+      "text": "A new column with a secret in a table that an app can read is a finding with its line, and one that only the server reads is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema_step.rs",
+        "test": "a_secret_column_in_a_table_that_an_app_can_read_fails_and_a_table_for_the_server_passes"
+      }
+    }
+  ]
+}

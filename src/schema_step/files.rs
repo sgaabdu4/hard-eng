@@ -107,6 +107,21 @@ pub(super) fn configs_now(root: &Path) -> Result<Vec<Source>, CheckError> {
     Ok(found)
 }
 
+/// The config files of the project at the base.
+pub(super) fn configs_at(
+    root: &Path,
+    at_base: &BTreeMap<String, String>,
+) -> Result<Vec<Source>, CheckError> {
+    let configs = at_base
+        .keys()
+        .filter(|path| kind(path) == Some(Kind::Appwrite));
+    texts_at(root, at_base, configs.cloned())?
+        .into_iter()
+        .filter_map(|(path, text)| Some((path, text?)))
+        .map(|(path, text)| source_at(root, at_base, &path, text))
+        .collect()
+}
+
 /// The config files that take a list from a changed file. An include stays in the folder of its
 /// config file, so only the folders above the changed file are asked, and Git is not.
 pub(super) fn including(root: &Path, changes: &[Change]) -> BTreeSet<String> {

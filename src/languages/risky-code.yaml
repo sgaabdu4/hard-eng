@@ -672,3 +672,39 @@ rules:
               metavariable: $RES
               regex: ^(res|_res|response|reply)(\.status\(.*\))?$
           - focus-metavariable: $TEXT
+
+  - id: found-team-as-own
+    message: >-
+      Each signed-in user may make an Appwrite team with an id of their choice. When the id of this user
+      is taken, the code goes on with a team that a stranger may have made, with the stranger in it. Take
+      `ID.unique()`, and store whose team it is in a table that only the server writes.
+    severity: ERROR
+    languages: [javascript, typescript]
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: "$TEAMS.create({..., teamId: $VALUE, ...}).catch($PASS)"
+              - pattern-inside: |
+                  function $PASS($E) { if ($IF) throw $E; }
+                  ...
+          - patterns:
+              - pattern: "$TEAMS.create({..., teamId: $VALUE, ...})"
+              - pattern-either:
+                  - pattern-inside: "$CALL.catch(($E) => { if ($IF) throw $E; })"
+                  - pattern-inside: "try { ... } catch ($E) { if ($IF) throw $E; }"
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: (?i)^(.*\.)?((user|owner|member|account|person|caller|creator)_?id|(user|owner|member|account|person|caller|creator|me)\.\$?id)$
+      - metavariable-pattern:
+          metavariable: $IF
+          pattern-either:
+            - pattern: $A !== $B
+            - pattern: $A != $B
+            - pattern: "!$A"
+      - metavariable-regex:
+          metavariable: $IF
+          regex: (?is).*(409|conflict|exist|taken|already).*
+      - pattern-not-inside: |
+          $TEAMS.create(...).catch(...);
+          ...
+          <... $TEAMS.listMemberships(...) ...>;

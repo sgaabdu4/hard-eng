@@ -93,6 +93,31 @@ fn an_appwrite_change_that_drops_or_narrows_stored_data_fails_and_an_added_thing
 }
 
 #[test]
+fn a_secret_column_in_a_table_that_an_app_can_read_fails_and_a_table_for_the_server_passes() -> Fine
+{
+    let mut repo = ready("schema-secret")?;
+    put(&repo, CONFIG, APPWRITE)?;
+    commit(&mut repo)?;
+    let age = "{ \"key\": \"age\", \"type\": \"integer\" },";
+    let key =
+        format!("{age}\n        {{ \"key\": \"apiKey\", \"type\": \"string\", \"size\": 40 }},");
+    let for_server = APPWRITE.replace(age, &key);
+    put(&repo, CONFIG, &for_server)?;
+    assert_found(&repo, &[])?;
+    let readable = for_server.replace(
+        "\"$permissions\": []",
+        "\"$permissions\": [], \"rowSecurity\": true",
+    );
+    put(&repo, CONFIG, &readable)?;
+    assert_found(&repo, &["appwrite.config.json:14 schema-shows-secret"])?;
+    commit(&mut repo)?;
+    fs::remove_file(repo.root.join(CONFIG))?;
+    put(&repo, "appwrite.json", &readable)?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+#[test]
 fn an_appwrite_file_that_goes_fails_unless_another_config_file_holds_its_content() -> Fine {
     let mut repo = ready("schema-moved")?;
     put(&repo, "shop/appwrite.json", APPWRITE)?;

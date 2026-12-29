@@ -22,6 +22,8 @@ pub(super) struct Table {
     pub(super) columns: BTreeMap<String, Column>,
     /// A column of the list has no name, so a column that is not in `columns` may still be there.
     pub(super) has_unread: bool,
+    /// An app can be given the right to read its rows, all or one by one.
+    pub(super) is_readable: bool,
 }
 
 /// The stored things of a config file. A collection and a table are the same thing under two names.
@@ -118,6 +120,7 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
                     name: text_of(entry, "name").map(str::to_owned),
                     columns: BTreeMap::new(),
                     has_unread: false,
+                    is_readable: is_readable(entry),
                 });
             let unread_before = unread.len();
             for (column, key, value) in entries(entry, inner, "key", unread) {
@@ -146,6 +149,14 @@ pub(super) fn model(source: &Source, unread: &mut Vec<String>) -> Result<Model, 
         model.lists.insert("buckets", vec![("buckets", usize::MAX)]);
     }
     Ok(model)
+}
+
+/// `rowSecurity` lets a server hand out the right to read a row, and a table can give it for all rows.
+fn is_readable(table: &Object) -> bool {
+    let rights = table.get("$permissions").and_then(Value::as_array);
+    let mut rights = rights.into_iter().flatten().filter_map(Value::as_str);
+    let is_on = |name: &str| table.get(name) == Some(&Value::Bool(true));
+    is_on("rowSecurity") || is_on("documentSecurity") || rights.any(|one| one.starts_with("read("))
 }
 
 pub(super) fn text_of<'a>(of: &'a Object, name: &str) -> Option<&'a str> {

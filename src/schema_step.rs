@@ -26,6 +26,7 @@ use pieces::Dialect;
 const REMOVES: &str = "schema-removes-data";
 const TYPE: &str = "schema-changes-type";
 const BREAKS: &str = "schema-breaks-old-code";
+const SHOWN: &str = "schema-shows-secret";
 const UNREAD: &str = "schema-unread";
 const CHANGED: &str = "migration-changed";
 const KEEP: &str = "add the new shape beside the old one, under a name that does not hold the old name, and move the code and the data; a later change may remove the old one when no file names it";
@@ -102,6 +103,8 @@ pub(crate) struct Source {
 pub(crate) struct Seen {
     tables: migration::Tables,
     held: Vec<Source>,
+    /// The config files of the base.
+    past: Vec<Source>,
     removals: Vec<uses::Held>,
     /// What the migrations of each folder with a removal define.
     definitions: BTreeMap<String, definitions::Definitions>,
@@ -118,7 +121,7 @@ pub(crate) fn step(
 ) -> Told {
     let mut told = Told::default();
     match kind(path) {
-        Some(Kind::Appwrite) => appwrite::step(base, head, &seen.held, &mut told),
+        Some(Kind::Appwrite) => appwrite::step(base, head, &seen.held, &seen.past, &mut told),
         // Each other schema file is SQL, also one that only a `wrangler` file makes known.
         _ => match base {
             Some(before) if head.is_none_or(|head| head.text != before.text) => {
@@ -476,6 +479,9 @@ pub(crate) fn judge(
     let mut seen = Seen::default();
     if configs.iter().any(|path| !root.join(path).exists()) {
         seen.held = files::configs_now(root)?;
+    }
+    if !configs.is_empty() {
+        seen.past = files::configs_at(root, &ids)?;
     }
     for path in configs {
         judging.file(path, &mut seen, judged)?;
