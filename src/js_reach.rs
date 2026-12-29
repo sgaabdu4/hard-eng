@@ -16,17 +16,15 @@ use std::sync::OnceLock;
 type Paths = BTreeSet<String>;
 
 /// A file with one of these can run code that no import of it names.
-const LOADS: [&str; 12] = [
+const LOADS: [&str; 10] = [
     "entrypoints",
     "entryPoints",
-    "= Worker",
     "Bun.build",
     "Bun.$",
     "await $`",
     "{ $ }",
     "{ $,",
     ", $ }",
-    "new Worker(",
     "import.meta.glob",
     "require.context",
 ];
@@ -42,6 +40,8 @@ const CALLS: [&str; 9] = [
     "execa(",
     "execaSync(",
 ];
+/// Each use of one of these names can start a file, whatever object or variable it is taken from.
+const WORKERS: [&str; 2] = ["Worker", "SharedWorker"];
 /// Programs that can run code of the project.
 const RUNNERS: [&str; 20] = [
     "bun",
@@ -69,7 +69,8 @@ const RUNNERS: [&str; 20] = [
 /// Whether the file can run code of the project that no import of it names. With `any_program`, each program that it
 /// starts counts, as `find` and `git grep` read every file.
 fn is_open(text: &str, any_program: bool) -> bool {
-    if LOADS.iter().any(|word| text.contains(word)) {
+    let holds = |name: &&str| free_reads::uses(text, name).next().is_some();
+    if LOADS.iter().any(|word| text.contains(word)) || WORKERS.iter().any(holds) {
         return true;
     }
     if !STARTS.iter().any(|word| text.contains(word)) {

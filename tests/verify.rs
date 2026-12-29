@@ -582,6 +582,68 @@ fn a_change_of_code_runs_only_the_tests_that_can_reach_it() -> Result<(), Box<dy
     Ok(())
 }
 
+#[test]
+fn a_worker_by_any_name_starts_the_test_that_makes_it() -> Result<(), Box<dyn Error>> {
+    let far = "packages/app-one/src/far.test.ts";
+    let lines = [
+        (
+            "global",
+            "expect(() => new globalThis.Worker(String(1))).toBeDefined();",
+        ),
+        (
+            "self",
+            "expect(() => new self.Worker(String(1))).toBeDefined();",
+        ),
+        (
+            "chosen",
+            "const Kind = String(1) ? Object : Worker;\n  expect(Kind).toBeDefined();",
+        ),
+        ("passed", "expect([Worker]).toHaveLength(1);"),
+        (
+            "shared",
+            "expect(() => new SharedWorker(String(1))).toBeDefined();",
+        ),
+    ];
+    for (name, line) in lines {
+        let ran = started(
+            &format!("verify-worker-{name}"),
+            &[(far, &reading(line))],
+            &[COMMENT],
+        )?;
+        assert!(ran.contains(far), "{name}: {ran:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_import_of_a_folder_with_its_own_manifest_can_load_anything() -> Result<(), Box<dyn Error>> {
+    const ENTRY: &str = "packages/shared/src/lib/src/entry.ts";
+    let direct = "packages/shared/src/lib/entry.test.ts";
+    let far = "packages/shared/src/far.test.ts";
+    let test = |from: &str| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ one }} from \"{from}\";\ntest(\"one\", () => {{\n  expect(one).toBeDefined();\n}});\n"
+        )
+    };
+    let (of_direct, of_far) = (test("./src/entry"), test("./lib"));
+    let held = [
+        (
+            "packages/shared/src/lib/package.json",
+            "{\"main\":\"src/entry.ts\"}\n",
+        ),
+        (
+            "packages/shared/src/lib/index.ts",
+            "export const one = 1;\n",
+        ),
+        (ENTRY, "export const one = 1;\n"),
+        (direct, &of_direct),
+        (far, &of_far),
+    ];
+    let ran = started("verify-folder", &held, &[(ENTRY, COMMENT.1)])?;
+    assert!(ran.contains(direct) && ran.contains(far), "{ran:?}");
+    Ok(())
+}
+
 /// Whether the machine learned what a worker of the tests costs from a run of so many test files among more.
 fn is_learned(name: &str, count: usize) -> Result<bool, Box<dyn Error>> {
     let mut repo = ready(name)?;

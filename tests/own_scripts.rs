@@ -403,6 +403,190 @@ fn a_change_that_nothing_built_reads_starts_no_build_and_no_journey() -> Tested 
     Ok(())
 }
 
+/// What starts after a change of `README.md`, with these files beside two builds and a journey.
+fn after_readme(name: &str, held: Files) -> Result<(String, String), Box<dyn Error>> {
+    let scripts_of = [
+        ("app-one", "build", "0"),
+        (".", "build", "0"),
+        ("journeys", "test:ui", "0 && playwright test"),
+    ];
+    let mut repo = project(&format!("own-scripts-whole-{name}"), &scripts_of)?;
+    git(&repo.root, &["checkout", "-q", "--", "."])?;
+    for (path, text) in held {
+        let file = repo.root.join(path);
+        // A manifest gets these scripts and keeps the others.
+        let text = if path.ends_with("package.json") {
+            let mut whole: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
+            let more: Map<String, Value> = serde_json::from_str(text)?;
+            let scripts = whole["scripts"].as_object_mut().ok_or("no scripts")?;
+            for (script, line) in more {
+                let line = line.as_str().ok_or("no line")?;
+                let own = scripts.get(&script).and_then(Value::as_str);
+                let line = own.map_or_else(|| line.to_owned(), |own| format!("{line}\n{own}"));
+                scripts.insert(script, line.into());
+            }
+            whole.to_string()
+        } else {
+            (*text).to_owned()
+        };
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, text)?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "held", "--allow-empty"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::write(repo.root.join("README.md"), "One.\n")?;
+    let (code, told, started) = scripts(&repo)?;
+    assert_eq!(code, Some(0), "{name}: {told}");
+    Ok((told, started))
+}
+
+#[test]
+fn a_build_that_takes_the_whole_project_runs_after_each_change() -> Tested {
+    const TOP: &str = "package.json";
+    const ONE: &str = "packages/app-one/package.json";
+    let whole: [(&str, Files); 14] = [
+        ("copy", &[(TOP, r#"{"build": "true || cp -r . out"}"#)]),
+        (
+            "grep",
+            &[
+                (TOP, r#"{"build": "true || sh scripts/pack.sh"}"#),
+                (
+                    "scripts/pack.sh",
+                    "for one in $(git grep -l one); do cp $one out; done\n",
+                ),
+            ],
+        ),
+        (
+            "before",
+            &[(TOP, r#"{"prebuild": "true || tar -czf out.tgz \"$PWD\""}"#)],
+        ),
+        (
+            "named",
+            &[(
+                TOP,
+                r#"{"build": "true || bun run pack", "pack": "true || zip -r out.zip ./*"}"#,
+            )],
+        ),
+        (
+            "then",
+            &[
+                (TOP, r#"{"build": "true || sh scripts/pack.sh"}"#),
+                ("scripts/pack.sh", ". ./more.sh\n"),
+                ("scripts/more.sh", "bash scripts/pack.sh\nrsync -a ./ out\n"),
+            ],
+        ),
+        (
+            "code",
+            &[
+                (TOP, r#"{"build": "true || bun tools/build.ts"}"#),
+                (
+                    "tools/build.ts",
+                    "import { pack } from \"./pack\";\npack();\n",
+                ),
+                (
+                    "tools/pack.ts",
+                    "export const pack = () => glob(\"**/*.md\");\n",
+                ),
+            ],
+        ),
+        (
+            "walk",
+            &[
+                (TOP, r#"{"build": "true || bun tools/build.ts"}"#),
+                ("tools/build.ts", "readdirSync(process.cwd());\n"),
+            ],
+        ),
+        (
+            "listed",
+            &[
+                (TOP, r#"{"build": "true || python3 tools/build.py"}"#),
+                ("tools/build.py", "run([\"git\", \"ls-files\"])\n"),
+            ],
+        ),
+        (
+            "found",
+            &[(TOP, r#"{"build": "true || find -name '*.md'"}"#)],
+        ),
+        ("searched", &[(TOP, r#"{"build": "true || grep -rl one"}"#)]),
+        ("up", &[(ONE, r#"{"build": "true || cp -r ../.. out"}"#)]),
+        (
+            "from-the-top",
+            &[(ONE, r#"{"build": "true || git grep one -- :/"}"#)],
+        ),
+        (
+            "both",
+            &[(
+                TOP,
+                r#"{"build": "true || concurrently 'cp -r . out' 'true'"}"#,
+            )],
+        ),
+        (
+            "moved",
+            &[
+                (TOP, r#"{"build": "true || (cd tools && sh pack.sh)"}"#),
+                ("tools/pack.sh", "cp -r .. out\n"),
+            ],
+        ),
+    ];
+    let mut missed = Vec::new();
+    for (name, held) in whole {
+        let (_, started) = after_readme(name, held)?;
+        if started != "app-one build\n. build\njourneys test:ui\n" {
+            missed.push(name);
+        }
+    }
+    assert_eq!(missed, Vec::<&str>::new());
+    Ok(())
+}
+
+#[test]
+fn a_whole_read_that_no_build_starts_starts_no_build() -> Tested {
+    const TOP: &str = "package.json";
+    const ONE: &str = "packages/app-one/package.json";
+    let free: [(&str, Files); 6] = [
+        (
+            "unstarted",
+            &[
+                (TOP, r#"{"format:check": "prettier --check ."}"#),
+                ("scripts/all.sh", "cp -r . out\n"),
+            ],
+        ),
+        (
+            "folder",
+            &[(TOP, r#"{"build": "true || cp -r public dist"}"#)],
+        ),
+        (
+            "plain",
+            &[(
+                TOP,
+                r#"{"build": "true || cd . && tsc -p . && tsc --project . && find src -name x && grep -r one src && rg one src"}"#,
+            )],
+        ),
+        (
+            "sourced",
+            &[
+                (TOP, r#"{"build": "true || . scripts/env.sh"}"#),
+                ("scripts/env.sh", "A=1\n"),
+            ],
+        ),
+        (
+            "package",
+            &[(
+                ONE,
+                r#"{"build": "true || (cp -r . out && find && rsync -a ./* out)"}"#,
+            )],
+        ),
+        ("printed", &[(TOP, r#"{"build": "echo cp -r . out"}"#)]),
+    ];
+    for (name, held) in free {
+        let (told, started) = after_readme(name, held)?;
+        assert_eq!(started, "", "{name}: {told}");
+        assert!(told.contains("only people and agents"), "{name}: {told}");
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn a_text_that_a_link_leads_to_and_a_check_of_it_still_count() -> Tested {

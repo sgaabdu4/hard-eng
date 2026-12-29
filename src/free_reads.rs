@@ -202,8 +202,9 @@ const TAKEN: [(&str, &[&str]); 3] = [
     ("import.meta", &["env", "hot", "main"]),
 ];
 /// Words that lead to a file or to the place of the script.
-const WORDS: [&str; 9] = [
+const WORDS: [&str; 10] = [
     "Deno",
+    "Function",
     "INIT_CWD",
     "PWD",
     "__dirname",
@@ -301,7 +302,7 @@ fn is_part(sign: char) -> bool {
 }
 
 /// What stands before and after each use of the name as a whole word.
-fn uses<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+pub(super) fn uses<'a>(text: &'a str, name: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     text.match_indices(name).filter_map(move |(at, _)| {
         let before = text.get(..at)?;
         let after = text.get(at + name.len()..)?;
@@ -873,6 +874,16 @@ mod tests {
         for (old, new) in open {
             assert!(plugin.contains(old), "{old}");
             assert!(can_read(&plugin.replacen(old, new, 1)), "{old}: {new}");
+        }
+    }
+
+    #[test]
+    fn code_made_from_a_text_can_read_every_file() {
+        for text in [
+            "new Function(\"return 1\")();",
+            "const make = Function; make(name)();",
+        ] {
+            assert!(can_read(text), "{text}");
         }
     }
 

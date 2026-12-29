@@ -59,6 +59,17 @@ pub(crate) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
     Some(meant(files, local(Path::new(file).parent()?, spec)?))
 }
 
+const ENDINGS: [&str; 9] = ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"];
+
+/// Whether the path leads into a folder whose manifest can name another file than its index.
+fn has_own_manifest(files: &Paths, path: &str) -> bool {
+    let stem = path.strip_suffix(".js").unwrap_or(path);
+    let is_file = |ext: &&str| files.contains(&format!("{stem}.{ext}"));
+    !files.contains(path)
+        && !ENDINGS.iter().any(is_file)
+        && files.contains(&join(path, "package.json"))
+}
+
 /// The files that a script means by a path with or without its ending.
 fn meant(files: &Paths, path: String) -> Paths {
     let stem = path.strip_suffix(".js").unwrap_or(&path);
@@ -66,7 +77,7 @@ fn meant(files: &Paths, path: String) -> Paths {
     if files.contains(&path) {
         matches.insert(path.clone());
     }
-    for ext in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"] {
+    for ext in ENDINGS {
         for candidate in [format!("{stem}.{ext}"), format!("{path}/index.{ext}")] {
             if files.contains(&candidate) {
                 matches.insert(candidate);
@@ -200,7 +211,8 @@ impl<'a> Resolver<'a> {
                 .then_some(());
         }
         let matches = relative(self.files, file, spec)?;
-        if matches.is_empty() {
+        let path = local(Path::new(file).parent()?, spec)?;
+        if matches.is_empty() || has_own_manifest(self.files, &path) {
             return None;
         }
         found.extend(matches);

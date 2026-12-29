@@ -10,6 +10,8 @@ use std::iter;
 use std::path::Path;
 use std::process::Command;
 
+mod whole;
+
 /// In the order in which they start.
 const SCRIPTS: [&str; 4] = ["check:generated", BUILD, INTEGRATION, JOURNEYS];
 const BUILD: &str = "build";
@@ -140,11 +142,12 @@ fn unread(loaded: &work::Loaded, all: &BTreeSet<String>) -> Option<&'static str>
         scripts["scripts"][INTEGRATION].is_string()
             || scripts["scripts"][JOURNEYS].as_str().is_some_and(is_other)
     };
-    match crate::reach::of(loaded) {
-        Reach::Nobody => Some("only people and agents read what changed"),
-        Reach::Tests if !all.iter().any(starts_units) => Some("only unit tests read what changed"),
-        _ => None,
-    }
+    let why = match crate::reach::of(loaded) {
+        Reach::Nobody => "only people and agents read what changed",
+        Reach::Tests if !all.iter().any(starts_units) => "only unit tests read what changed",
+        _ => return None,
+    };
+    (!whole::is_read(loaded, all)).then_some(why)
 }
 
 /// These programs start scripts of a package by their names.
@@ -176,8 +179,14 @@ const ELSEWHERE: [&str; 11] = [
     "--workspaces",
 ];
 
-/// One line for each package with scripts that start Playwright and that nothing here starts, also not in several steps.
-fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
+/// The programs of each script, by package and name.
+type Commands<'a> = BTreeMap<(&'a str, String), Vec<Vec<String>>>;
+
+/// The scripts of these packages, and those of them that the ones in `SCRIPTS` start, also in several steps.
+fn started_scripts<'a>(
+    root: &Path,
+    dirs: &'a BTreeSet<String>,
+) -> (Commands<'a>, BTreeSet<(&'a str, String)>) {
     let mut texts = BTreeMap::new();
     for dir in dirs {
         let manifest = manifest(root, dir).unwrap_or_default();
@@ -187,13 +196,13 @@ fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
             }
         }
     }
-    let mut started: BTreeSet<&(&str, String)> = BTreeSet::new();
+    let mut started = BTreeSet::new();
     let mut todo: Vec<&(&str, String)> = texts
         .keys()
         .filter(|(_, name)| SCRIPTS.contains(&name.as_str()))
         .collect();
     while let Some(key) = todo.pop() {
-        if !started.insert(key) {
+        if !started.insert(key.clone()) {
             continue;
         }
         let (dir, name) = key;
@@ -209,6 +218,12 @@ fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
                     .any(|words| names(words, script, other == dir))
         }));
     }
+    (texts, started)
+}
+
+/// One line for each package with scripts that start Playwright and that nothing here starts, also not in several steps.
+fn unstarted(root: &Path, dirs: &BTreeSet<String>) -> Vec<String> {
+    let (texts, started) = started_scripts(root, dirs);
     let mut left: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for (key, programs) in &texts {
         if !started.contains(key) && plays(programs) {
