@@ -459,11 +459,33 @@ fn a_test_that_is_left_to_deno_is_named_in_a_pass() -> Fine {
         "export const OTHER = 11;\n",
     )?;
     repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
+    let named = |names: &[&str], more: &str| {
+        let files: Vec<String> = names
+            .iter()
+            .map(|name| format!("{folder}/functions/{name}_test.ts"))
+            .collect();
+        format!(
+            "Bun cannot load these tests of Deno, so no fault was asked of them: {}{more}\n",
+            files.join(", ")
+        )
+    };
     let out = repo.run("verify")?;
-    let line = format!(
-        "Bun cannot load these tests of Deno, so no fault was asked of them: {folder}/functions/big_test.ts"
+    assert!(said(&out).contains(&named(&["big"], "")), "{}", said(&out));
+    // With many of them the line stays short.
+    for name in ["a", "b", "c", "d"] {
+        write(
+            &repo.root,
+            &format!("{folder}/functions/{name}_test.ts"),
+            deno,
+        )?;
+    }
+    let out = repo.run("verify")?;
+    let more = " and 2 more, under tests_that_only_deno_can_run in test-rules.evidence.json";
+    assert!(
+        said(&out).contains(&named(&["a", "b", "big"], more)),
+        "{}",
+        said(&out)
     );
-    assert!(said(&out).contains(&line), "{}", said(&out));
     Ok(())
 }
 

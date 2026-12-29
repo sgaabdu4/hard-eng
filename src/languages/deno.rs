@@ -88,44 +88,64 @@ pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
 }
 
-/// The names that an import map gives to a package or a file, each with what it stands for. `text` is that map, or settings
-/// of Deno that hold one.
-fn mapped(text: &str) -> BTreeSet<(String, String)> {
+/// The names that one import map gives to a package or a file, each with what it stands for.
+type Names = Vec<(String, String)>;
+
+/// The names that an import map gives to code at `file`, the nearest first: those of the scopes that hold the file, then
+/// those of the whole map. `text` is that map, or settings of Deno that hold one, in `folder`.
+fn mapped(folder: &str, text: &str, file: &str) -> Vec<Names> {
     let held = plain::object(text).unwrap_or_default();
+    let names = |map: &Value| {
+        let map = map.as_object().into_iter().flatten();
+        map.map(|(name, target)| (name.clone(), target.as_str().unwrap_or_default().to_owned()))
+            .collect()
+    };
+    let is_around = |scope: &str| {
+        let is_folder = scope.ends_with('/');
+        project_path(folder, scope)
+            .is_some_and(|place| place == file || is_folder && Path::new(file).starts_with(&place))
+    };
     let scopes = held.get("scopes").and_then(Value::as_object);
-    let maps = scopes.into_iter().flat_map(|scopes| scopes.values());
-    held.get("imports")
+    let mut scopes: Vec<_> = scopes
         .into_iter()
-        .chain(maps)
-        .filter_map(Value::as_object)
         .flatten()
-        .map(|(name, target)| (name.clone(), target.as_str().unwrap_or_default().to_owned()))
-        .collect()
+        .filter(|(scope, _)| is_around(scope))
+        .collect();
+    scopes.sort_by_key(|(scope, _)| std::cmp::Reverse(scope.len()));
+    let maps = scopes.into_iter().map(|(_, map)| map);
+    maps.chain(held.get("imports")).map(names).collect()
 }
 
-/// The names that the settings of Deno give to a file that it runs: those of its folder, the import map that they point
-/// to, and those of the workspace around them.
-fn names_for(root: &Path, file: &str) -> BTreeSet<(String, String)> {
+/// The names that the settings of Deno give to a file that it runs, the nearest map first: those of its folder, the import
+/// map that they point to, and those of the workspace around them.
+fn names_for(root: &Path, file: &str) -> Vec<Names> {
     let Some(folder) = owner_in(root, file) else {
-        return BTreeSet::new();
+        return Vec::new();
     };
     let config = |folder: &str| {
         let mut all = CONFIGS.iter().map(|name| join(folder, name));
-        all.find_map(|path| git::project_text(root, &path))
+        let text = all.find_map(|path| git::project_text(root, &path))?;
+        Some((folder.to_owned(), text))
     };
     let own = config(&folder);
-    let pointed = own.as_deref().and_then(|text| {
+    let pointed = own.as_ref().and_then(|(_, text)| {
         let held = plain::object(text).ok()?;
         let path = project_path(&folder, held.get("importMap")?.as_str()?)?;
-        git::project_text(root, &path)
+        let place = Path::new(&path).parent()?.to_str()?.to_owned();
+        Some((place, git::project_text(root, &path)?))
     });
-    let beside = || git::project_text(root, &join(&folder, IMPORTS));
+    let beside = || {
+        let text = git::project_text(root, &join(&folder, IMPORTS))?;
+        Some((folder.clone(), text))
+    };
     let above = Path::new(&folder).ancestors().skip(1);
     let around = above.filter_map(Path::to_str).filter_map(config);
-    let around =
-        around.filter(|text| plain::object(text).is_ok_and(|held| held.contains_key("workspace")));
+    let around = around
+        .filter(|(_, text)| plain::object(text).is_ok_and(|held| held.contains_key("workspace")));
     let texts = own.or_else(beside).into_iter().chain(pointed).chain(around);
-    texts.flat_map(|text| mapped(&text)).collect()
+    texts
+        .flat_map(|(place, text)| mapped(&place, &text, file))
+        .collect()
 }
 
 /// Deno runs the file, and its settings name the package.
@@ -133,6 +153,7 @@ pub(crate) fn lists(root: &Path, file: &str, package: &str) -> bool {
     let below = format!("{package}/");
     names_for(root, file)
         .iter()
+        .flatten()
         .any(|(name, _)| name == package || name.starts_with(&below))
 }
 
@@ -163,12 +184,13 @@ pub(crate) fn is_only_for_deno(root: &Path, file: &str, kind: &str, said: &str) 
         let is_it = |rest: &str| rest.is_empty() || rest.starts_with('/') || given.ends_with('/');
         below.is_some_and(is_it)
     };
-    let names = names_for(root, from.unwrap_or(file));
-    let named = names
-        .iter()
-        .filter(is_named)
-        .max_by_key(|(given, _)| given.len());
-    is_address(name) || named.is_some_and(|(_, target)| is_address(target))
+    // The nearest map that holds the name tells what it stands for, and there the longest name.
+    let maps = names_for(root, from.unwrap_or(file));
+    let target = maps.iter().find_map(|names| {
+        let named = names.iter().filter(is_named);
+        named.max_by_key(|(given, _)| given.len())
+    });
+    is_address(name) || target.is_some_and(|(_, target)| is_address(target))
 }
 
 /// Settings of Deno beside a `package.json` count for functions below and for the parts of a workspace, and for no other code.
