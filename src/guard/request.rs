@@ -3,10 +3,12 @@ use super::options::{Argument, Form, is_off, scan};
 use super::shell::{self, Call, RUN_TIME, Word};
 use super::{starts_elsewhere, unwrap, values, wait};
 use crate::git;
+use crate::versions::newest;
 use std::path::{Component, Path, PathBuf};
 
 const UNREADABLE: &str = "The guard cannot read the body of this request";
 const WRITE_IT: &str = "Next step: write the body to a file with its own command, then give that file by its path. `hard-eng request write --base <branch>` prints a body to start from.";
+const HARD_ENG: &str = "sgaabdu4/hard-eng";
 const DRAFT: &str = "This opens the request as a draft, and ship refuses a draft. Next step: Open it ready, without the draft option.";
 
 /// What stands before one command of the line.
@@ -363,6 +365,7 @@ struct Asked {
     repo: Option<String>,
     draft: bool,
     creates: bool,
+    is_issue: bool,
 }
 
 enum Source {
@@ -395,7 +398,7 @@ pub(super) fn judge(
 ) -> Option<String> {
     let words: Vec<Word> = words.iter().map(|word| around.filled(word)).collect();
     let mut asked = asked(program, &words)?;
-    if asked.bodies.is_empty() && !asked.draft {
+    if asked.bodies.is_empty() && !asked.draft && !asked.is_issue {
         return None;
     }
     let repo_variable = assignments
@@ -406,6 +409,15 @@ pub(super) fn judge(
         .repo
         .or(repo_variable)
         .or_else(|| around.before.repo.clone());
+    if asked.is_issue {
+        let is_hard_eng = |repo: &str| is_own(repo, &[format!("/{HARD_ENG}")]);
+        return asked
+            .repo
+            .as_deref()
+            .is_some_and(is_hard_eng)
+            .then(|| of_hard_eng(&asked.bodies, around))
+            .flatten();
+    }
     // With no answer of Git the request is judged as one of this project.
     let remotes = git::remote_addresses(around.cwd).ok();
     if let Some(repo) = &asked.repo
@@ -456,6 +468,20 @@ pub(super) fn judge(
         }
     }
     None
+}
+
+/// Why an issue of Hard Eng waits when this project is not on its newest version.
+fn of_hard_eng(bodies: &[Source], around: &Surroundings<'_>) -> Option<String> {
+    let behind = newest::behind(&crate::hook::project_of(around.cwd).ok()??)?;
+    let texts: Result<Vec<String>, String> =
+        bodies.iter().map(|source| body(source, around)).collect();
+    match texts {
+        Ok(texts) => behind.untried(&texts.join("\n")),
+        Err(why) => Some(format!(
+            "{UNREADABLE}: {why}. When it was tried already, write the text to a file with its own command and give that file. {}",
+            behind.untried("")?
+        )),
+    }
 }
 
 /// Why a request into the default branch would bring work that waits on `develop` along.
@@ -527,7 +553,8 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
     if program == "gh" && group.text == "api" {
         return api(rest);
     }
-    if group.text != if program == "gh" { "pr" } else { "mr" } {
+    let is_issue = program == "gh" && group.text == "issue";
+    if !is_issue && group.text != if program == "gh" { "pr" } else { "mr" } {
         return None;
     }
     let (second, at) = scan(rest, BEFORE, true);
@@ -535,9 +562,10 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
     let action = rest.get(at)?;
     asked.creates = matches!(&*action.text, "create" | "new");
     let changes = if program == "gh" { "edit" } else { "update" };
-    if !asked.creates && action.text != changes {
+    if !asked.creates && (is_issue || action.text != changes) {
         return None;
     }
+    asked.is_issue = is_issue;
     let flags = rest.get(at + 1..).unwrap_or_default();
     let is_gh = program == "gh";
     let form = Form {
@@ -721,7 +749,7 @@ pub(super) fn with_files(words: &[Word], fed: &[&Word], around: &Surroundings<'_
     filled
 }
 
-/// `gh api` that writes to the pulls of a repository opens one.
+/// `gh api` that writes to the pulls or the issues of a repository opens one.
 fn api(words: &[Word]) -> Option<Asked> {
     let (arguments, _) = scan(words, API, false);
     let mut asked = Asked {
@@ -729,12 +757,14 @@ fn api(words: &[Word]) -> Option<Asked> {
         ..Asked::default()
     };
     let (mut method, mut path, mut writes) = (None, None, false);
+    let mut input = None;
     for argument in arguments {
         match argument {
             Argument::Operand(word) => {
                 path.get_or_insert(word);
             }
             Argument::Value(name, value) => match &*name {
+                "--input" => input = Some(value),
                 "-X" | "--method" => method = Some(value.text.to_ascii_uppercase()),
                 "-f" | "--raw-field" | "-F" | "--field" => {
                     writes = true;
@@ -759,14 +789,19 @@ fn api(words: &[Word]) -> Option<Asked> {
             _ => {}
         }
     }
+    let parts = segments(&path?.text);
+    asked.is_issue = parts.last().is_some_and(|last| last == "issues");
+    if let Some(input) = input.filter(|_| asked.is_issue) {
+        writes = true;
+        asked.bodies.push(Source::File(input));
+    }
     if !method.map_or(writes, |method| method == "POST") {
         return None;
     }
-    let parts = segments(&path?.text);
     let [repos, owner, name, pulls] = &parts[..] else {
         return None;
     };
-    if repos != "repos" || pulls != "pulls" {
+    if repos != "repos" || !asked.is_issue && pulls != "pulls" {
         return None;
     }
     let is_here = |part: &str| part.starts_with('{') || part.starts_with(':');

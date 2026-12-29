@@ -23,6 +23,8 @@ mod move_actions;
 mod moves;
 #[path = "versions/native_locks.rs"]
 mod native_locks;
+#[path = "versions/newest.rs"]
+mod newest;
 #[path = "versions/program.rs"]
 mod program;
 #[path = "versions/refresh.rs"]
