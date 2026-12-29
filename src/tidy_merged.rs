@@ -8,7 +8,7 @@ use crate::merged_branch::Stands;
 use crate::plain::one_line;
 use crate::store::Store;
 use crate::tidy::{self, Finished, Held, Repository, has_rested};
-use crate::tidy_aside::{self, REFS, drop_names, keep_commits, place};
+use crate::tidy_aside::{self, REFS, drop_names, is_admin_of, keep_commits, place};
 use crate::tidy_docker::Docker;
 use crate::tidy_git::{self, Tree};
 use crate::tidy_mount;
@@ -146,6 +146,9 @@ pub(crate) fn merged(
         .iter()
         .skip(1)
         .any(|tree| tree.branch.is_none() && tree.head == head);
+    if (local.is_some() || has_tree) && trees.first().is_some_and(|main| main.path == common) {
+        return Err("its Git folder lies outside the main checkout, and Git does not tell where that is. Next step: delete the branch and its worktree by hand.".into());
+    }
     let is_held = |tip: &String| git::merge_base(root, tip, head).is_ok_and(|base| base == *tip);
     let note = Note {
         repo: repo.to_owned(),
@@ -246,10 +249,13 @@ fn run(common: &Path) -> Result<(), String> {
     let is_due = |note: &&Note| note.may_go() && note.due <= now();
     let due: Vec<Note> = notes(&common).iter().filter(is_due).cloned().collect();
     for note in due.iter().rev() {
-        let mut repository = tidy::open(&root).map_err(|why| why.what)?;
-        // Only its own note speaks for a branch, also when a name came back.
-        repository.merged = vec![note.clone()];
-        let left = settle(&mut repository, note).err();
+        let opened = tidy::open(&root).map_err(|why| why.what);
+        let left = opened.and_then(|mut repository| {
+            // Only its own note speaks for a branch, also when a name came back.
+            repository.merged = vec![note.clone()];
+            settle(&mut repository, note)
+        });
+        let left = left.err();
         change(&common, |all| match left {
             None => all.retain(|one| one != note),
             Some(why) => {
@@ -318,10 +324,12 @@ pub(crate) fn beside(tree: &Path) -> PathBuf {
 fn bring_back(common: &Path, tree: &Path) -> Result<(), String> {
     let moved = beside(tree);
     // In a copy of the repository the places of the worktrees are those of the first one.
+    // A person can have a worktree of this name, and then Git has it at that place.
     let link = fs::read_to_string(moved.join(".git")).unwrap_or_default();
     let admin = link.trim_end().strip_prefix("gitdir: ");
     let admin = admin.and_then(|admin| moved.join(admin).canonicalize().ok());
-    if !admin.is_some_and(|admin| admin.starts_with(common)) {
+    let is_its = |admin: PathBuf| admin.starts_with(common) && is_admin_of(&admin, tree);
+    if !admin.is_some_and(is_its) {
         return Ok(());
     }
     if fs::read_link(tree).is_ok_and(|to| to.file_name() == moved.file_name()) {
@@ -393,7 +401,7 @@ fn set_aside(
     fs::rename(&done.path, &moved).map_err(|error| format!("it cannot be moved: {error}"))?;
     let thrown = tidy_aside::throw_made(&repository.common, &moved, made);
     if let Err(problem) = put_away(repository, tree, done, note, &moved) {
-        thrown.put_back();
+        thrown.put_back(&repository.common);
         let back = bring_back(&repository.common, &done.path).err();
         return Err(back.map_or(problem.clone(), |more| format!("{problem}; {more}")));
     }

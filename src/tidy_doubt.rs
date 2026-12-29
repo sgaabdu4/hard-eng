@@ -139,6 +139,17 @@ pub(crate) fn is_personal(path: &Path) -> bool {
     is_env(&name) || is_data || is_recording || is_upload(path) || is_symbols
 }
 
+/// A database or settings with secrets. Installed packages hold keys and models of their own, but seldom these.
+pub(crate) fn is_kept_data(path: &Path) -> bool {
+    let name = path.file_name().map(lower).unwrap_or_default();
+    let end = path.extension().map(lower).unwrap_or_default();
+    let is_database = ["bak", "db", "dump", "mdb", "realm"]
+        .iter()
+        .chain(&BESIDE)
+        .any(|one| end == one.as_bytes());
+    is_env(&name) || name == b".envrc" || is_database || end.starts_with(b"sqlite")
+}
+
 fn is_packed_sql(path: &Path) -> bool {
     let name = path.file_name().map(lower).unwrap_or_default();
     PACKED_SQL.iter().any(|one| name.ends_with(one))
