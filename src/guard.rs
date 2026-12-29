@@ -112,11 +112,17 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
         }
         let effects = request::Effects::of(&reading);
         let whole = before.at(&effects, usize::MAX, cwd);
-        let quoted = reading.quoted.iter();
-        texts.extend(quoted.map(|text| (text.clone(), false, starter, whole.clone())));
         let place_before = (starter == Starter::Text).then(|| live.place());
         live.keep(&reading);
-        let store = record::Store::of(&reading, cwd, (place.data)());
+        let start = before.stands.as_deref();
+        let start = start.or_else(|| cwd.and_then(Path::to_str));
+        let store = record::Store::of(&reading, start.unwrap_or_default(), (place.data)());
+        let quoted = reading.quoted.iter();
+        texts.extend(quoted.map(|text| {
+            let mut whole = whole.clone();
+            whole.stands = store.inner(store.end());
+            (text.clone(), false, starter, whole)
+        }));
         for call in &reading.calls {
             let carried = match carried::tails(&reading, call) {
                 Ok(carried) => carried,
@@ -149,7 +155,8 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                 if let Some((first, words)) = made.words.split_first()
                     && ["echo", "printf"].contains(&program(&first.text))
                 {
-                    let start = before.at(&effects, call.at, cwd);
+                    let mut start = before.at(&effects, call.at, cwd);
+                    start.stands = store.inner(store.here(call.at));
                     for shell in reading.shells_after(call.at, &SHELLS) {
                         let mut shell = shell.clone();
                         shell.piped = vec![words.to_vec()].into();
@@ -163,6 +170,7 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                 if std::iter::once(&made).chain(&carried).any(starts_elsewhere) {
                     here = here.moved();
                 }
+                here.stands = store.inner(&store.folder_of(&reading, &made));
                 let around = cwd.map(|cwd| request::Surroundings { cwd, before: &here });
                 let of_text: Vec<_> = std::iter::once(&made)
                     .chain(&carried)

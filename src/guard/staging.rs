@@ -28,6 +28,8 @@ pub(super) enum Starter {
 pub(super) struct Staging {
     /// The text makes the repository itself.
     is_own: bool,
+    /// A text of another language makes one, which counts for such texts alone.
+    is_own_of_text: bool,
     pub(super) is_temporary: bool,
     found: Option<Refusal>,
 }
@@ -86,7 +88,9 @@ impl Staging {
                 let makes = matches!(subcommand, "init" | "clone")
                     || subcommand == "worktree"
                         && rest.first().is_some_and(|word| word.text == "add");
-                self.is_own |= makes && matches!(by, Starter::Shell | Starter::Text);
+                self.is_own |= makes && by == Starter::Shell;
+                self.is_own_of_text |= makes && by == Starter::Text;
+                let is_apart = is_apart || self.is_own_of_text && by == Starter::Text;
                 if !(self.is_temporary || is_elsewhere || is_apart) && self.found.is_none() {
                     self.found = everything(subcommand, rest, is_whole);
                 }

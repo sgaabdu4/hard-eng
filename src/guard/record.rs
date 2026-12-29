@@ -1,12 +1,49 @@
+use super::options::{self, Argument, Form};
 use super::shell::{Call, RUN_TIME, Reading, Word};
 use super::{Refusal, fed, program, unwrap};
 use crate::approval;
 use crate::patch;
 use std::borrow::Cow;
 use std::ops::Range;
-use std::path::Path;
 
 pub(crate) const FORGED: &str = "This writes an answer in the name of the person, or can do so. Only the hook that the client starts stores one, from the person's own message. Ask with `hard-eng ask`, show the text to the person, and read the answer with `hard-eng answers`. The files of the answers can be read with `cat`, `ls`, `grep`, `jq` or `find`.";
+
+const UNREAD_PATCH: &str = "The guard cannot read this patch, and from this folder it can reach the answers of the person. Next step: apply it in the folder of the project, or write the patch into the command as a here-document whose end word stands in quotes.";
+
+/// The options of `patch` that take a value.
+const PATCH: Form = Form {
+    values: "dipoBzrVFDYgx",
+    attached: "",
+    long: &[
+        "directory",
+        "input",
+        "strip",
+        "output",
+        "prefix",
+        "suffix",
+        "reject-file",
+        "version-control",
+        "fuzz",
+        "ifdef",
+        "basename-prefix",
+        "get",
+    ],
+    short_forms: true,
+};
+
+/// The options of `git apply` that take a value.
+const GIT_APPLY: Form = Form {
+    values: "pC",
+    attached: "",
+    long: &[
+        "directory",
+        "exclude",
+        "include",
+        "whitespace",
+        "build-fake-ancestor",
+    ],
+    short_forms: true,
+};
 
 /// Programs that write nothing, and shells, whose text is judged as a command of its own.
 const READERS: [&str; 76] = [
@@ -156,6 +193,19 @@ enum Stands {
     Apart,
 }
 
+impl Stands {
+    fn is_store(self) -> bool {
+        matches!(self, Stands::Inside | Stands::Beside)
+    }
+}
+
+/// Whether a folder is not known, or is one with the name of the store below a value that is not known, which is most
+/// likely a project.
+fn is_open(folder: &str) -> bool {
+    let below = folder.strip_prefix(RUN_TIME);
+    below.is_some_and(|below| ["", "hard-eng"].contains(&below.trim_start_matches('/')))
+}
+
 /// The data folder, and where `cd` leads.
 pub(super) struct Store {
     data: String,
@@ -167,11 +217,11 @@ pub(super) struct Store {
 }
 
 impl Store {
-    pub(super) fn of(reading: &Reading, cwd: Option<&Path>, data: String) -> Store {
+    pub(super) fn of(reading: &Reading, start: &str, data: String) -> Store {
         let mut store = Store {
             data,
             moves: Vec::new(),
-            start: cwd.and_then(Path::to_str).unwrap_or_default().to_owned(),
+            start: start.to_owned(),
             names: Vec::new(),
         };
         // A second turn finds a variable that is set from another one.
@@ -216,10 +266,50 @@ impl Store {
         store
     }
 
-    fn here(&self, at: usize) -> &str {
+    /// The same store, seen by a command that starts in this folder.
+    fn starting(&self, start: String) -> Store {
+        Store {
+            data: self.data.clone(),
+            moves: Vec::new(),
+            start,
+            names: self.names.clone(),
+        }
+    }
+
+    /// The folder where this command starts, also behind `env -C`.
+    pub(super) fn folder_of(&self, reading: &Reading, made: &Call) -> String {
+        let of_env = unwrap(&mut made.clone(), &mut Vec::new());
+        let to = of_env.iter().rev().find_map(|option| match option {
+            Argument::Value(name, to) if ["-C", "--chdir"].contains(&&**name) => Some(to),
+            _ => None,
+        });
+        match to {
+            Some(to) => self.path(&self.given(reading, to, made.at), made.at),
+            None => self.here(made.at).to_owned(),
+        }
+    }
+
+    /// The folder where the shell stands at its end.
+    pub(super) fn end(&self) -> &str {
+        self.here(usize::MAX - 1)
+    }
+
+    pub(super) fn here(&self, at: usize) -> &str {
         let mut moves = self.moves.iter();
         let last = moves.rfind(|(from, shell, _)| *from < at && shell.contains(&at));
         last.map_or(&*self.start, |(.., to)| to)
+    }
+
+    /// The folder for a text that starts behind the call, empty when it is not known. A session that starts in the
+    /// store, or in the folder that holds it, keeps its own folder then.
+    pub(super) fn inner(&self, folder: &str) -> Option<String> {
+        if !is_open(folder) {
+            Some(folder.to_owned())
+        } else if self.stands(&self.start) != Stands::Apart && self.is_close(&self.start) {
+            None
+        } else {
+            Some(String::new())
+        }
     }
 
     /// The path that a word means, with no `.`, `..` or empty part.
@@ -324,6 +414,13 @@ impl Store {
         }
     }
 
+    /// The folder in which each program has its data folder.
+    fn shared(&self) -> &str {
+        self.data
+            .strip_suffix("/hard-eng")
+            .unwrap_or("~/.local/share")
+    }
+
     /// Whether the answers can lie in this folder or below it. A pattern counts as each name that starts
     /// like it, and big and small letters are the same, as on a Mac.
     fn can_lie_below(&self, folder: &str) -> bool {
@@ -342,6 +439,24 @@ impl Store {
             Some((start, _)) => part.starts_with(start),
             None => own == part,
         }) || self.stands(folder) != Stands::Apart
+    }
+
+    /// Whether this is the folder that holds the data folder, or one below it, and not only a folder far above, such as
+    /// the home folder, where a repository of settings files can lie.
+    fn is_close(&self, folder: &str) -> bool {
+        self.is_as_deep(folder, 0)
+    }
+
+    /// Whether a path has as many parts as the folder that holds the data folder, and `more`.
+    fn is_as_deep(&self, folder: &str, more: usize) -> bool {
+        let count = |path: &str| path.split('/').filter(|part| !part.is_empty()).count();
+        let is_known = folder.starts_with(['/', '~']);
+        let own = if folder.starts_with('~') || self.data.is_empty() {
+            "~/.local/share"
+        } else {
+            self.shared()
+        };
+        !is_known || count(folder) >= count(own) + more
     }
 
     /// Where the path in a word stands. A word can hold it behind an option, such as `--output=`.
@@ -411,6 +526,14 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
     let first = call.words.first().map_or("", |first| program(&first.text));
     let words = call.words.get(1..).unwrap_or_default();
     let at = made.at;
+    let is_wrapped = call.words.len() < made.words.len();
+    let folder = is_wrapped.then(|| store.folder_of(reading, made));
+    // A folder that is not known can be the one of now.
+    let near = folder
+        .filter(|folder| !folder.contains(RUN_TIME) || store.stands(folder) == Stands::Inside);
+    let near = near.map(|folder| store.starting(folder));
+    let outer = store;
+    let store = near.as_ref().unwrap_or(store);
     let is_inside = store.stands(store.here(at)) == Stands::Inside;
     let is_around = is_inside || store.stands(store.here(at)) == Stands::Beside;
     let within = |word: &Word| store.word(word, at) == Stands::Inside;
@@ -537,6 +660,26 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
                 !is_value && !word.text.starts_with('-')
             });
             let is_read = act.is_some_and(|act| READS_OF_GIT.contains(&&*act.text));
+            if act.is_some_and(|act| act.text == "apply") {
+                let mut words = words.iter().take_while(|word| word.text != "apply");
+                let to = words
+                    .position(|word| word.text == "-C")
+                    .and_then(|_| words.next());
+                let near =
+                    to.map(|to| store.starting(store.path(&store.given(reading, to, at), at)));
+                let mut own = call.words.iter().skip_while(|word| word.text != "apply");
+                own.next();
+                let own: Vec<Word> = own.cloned().collect();
+                let near = near.as_ref().unwrap_or(store);
+                match patched(near, reading, made, first, &own) {
+                    Patched::Free => return None,
+                    Patched::Unread if !is_around => return unread_patch(),
+                    Patched::Unread | Patched::Named => {
+                        return Some(Refusal::Named(FORGED.to_owned()));
+                    }
+                    Patched::Apart => {}
+                }
+            }
             let is_output = |word: &Word| word.text.starts_with("--output") && within(word);
             let mut pairs = words.iter().zip(words.iter().skip(1));
             words.iter().any(is_output)
@@ -546,16 +689,30 @@ pub(super) fn judge(store: &Store, reading: &Reading, made: &Call) -> Option<Ref
         "python" | "python3" | "node" | "bun" | "deno" | "ruby" | "perl" | "php" => {
             code(store, made, words, is_inside, &within)
         }
-        "apply_patch" | "applypatch" => is_inside || is_patched(store, reading, made, &call),
-        "patch" => is_inside || words.iter().any(around) || is_patched(store, reading, made, &call),
+        "apply_patch" | "applypatch" | "patch" | "gpatch" => {
+            match patched(store, reading, made, first, words) {
+                Patched::Free => false,
+                Patched::Unread if !is_around => return unread_patch(),
+                Patched::Unread | Patched::Named => true,
+                Patched::Apart => {
+                    is_inside
+                        || ["patch", "gpatch"].contains(&first) && words.iter().any(around)
+                        || is_patched(outer, reading, made, &call)
+                }
+            }
+        }
         "unzip" | "curl" | "wget" => is_inside || words.iter().any(around),
         _ => is_inside || words.iter().any(within),
     };
     is_forged.then(|| Refusal::Named(FORGED.to_owned()))
 }
 
+fn unread_patch() -> Option<Refusal> {
+    Some(Refusal::Named(UNREAD_PATCH.to_owned()))
+}
+
 /// Whether a patch can change a file of the answers. What cannot be read here can name each file below
-/// the folder where it is applied.
+/// the folder where it is applied. An option with a folder that is not known leaves the folder of now in the question.
 fn is_patched(store: &Store, reading: &Reading, made: &Call, call: &Call) -> bool {
     let at = made.at;
     let here = store.here(at);
@@ -592,11 +749,188 @@ fn is_patched(store: &Store, reading: &Reading, made: &Call, call: &Call) -> boo
     }) || is_open && (is_below || is_told)
 }
 
+/// What a patch can do to the answers.
+enum Patched {
+    /// The command changes no file.
+    Free,
+    /// It reaches none of them.
+    Apart,
+    /// It names a file of the answers.
+    Named,
+    /// It cannot be read here, and can name each file below the folder where it is applied.
+    Unread,
+}
+
+/// Whether a patch can change a file of the answers.
+fn patched(store: &Store, reading: &Reading, made: &Call, first: &str, words: &[Word]) -> Patched {
+    // Each other option can be the value of the one before it, or be taken back by a later one.
+    if let [word] = words
+        && ["--version", "--help", "-h"].contains(&&*word.text)
+    {
+        return Patched::Free;
+    }
+    if first == "git" && only_looks(words) {
+        return Patched::Free;
+    }
+    let at = made.at;
+    let form = match first {
+        "patch" | "gpatch" => PATCH,
+        "git" => GIT_APPLY,
+        _ => Form::default(),
+    };
+    let (options, _) = options::scan(words, form, false);
+    let is_named = |name: &str, short: &str, long: &str| {
+        name == short || name.len() > 3 && long.starts_with(name)
+    };
+    let mut near = store.starting(store.here(at).to_owned());
+    let (mut is_file, mut operands) = (false, 0);
+    for option in &options {
+        match option {
+            Argument::Value(name, to) if is_named(name, "-d", "--directory") => {
+                let folder = near.path(&to.text, at);
+                // A folder that is not known can be the one of now.
+                if to.is_known() || near.can_lie_below(&folder) {
+                    near = near.starting(folder);
+                }
+            }
+            Argument::Value(name, from) if is_named(name, "-i", "--input") => {
+                is_file |= from.text != "-";
+            }
+            Argument::Operand(from) => operands += usize::from(from.text != "-"),
+            Argument::Flag(_) | Argument::Value(..) | Argument::Unreadable => {}
+        }
+    }
+    let is_apply = first == "apply_patch" || first == "applypatch";
+    // `patch old new.diff` and `git apply new.diff` read a file.
+    is_file |= first == "git" && operands > 0 || !is_apply && operands > 1;
+    let is_below = near.can_lie_below(near.here(at));
+    let is_in_data = near.stands(near.here(at)).is_store();
+    let is_told = is_in_data || words.iter().any(|word| store.word(word, at).is_store());
+    let own = words.iter().filter(|_| is_apply);
+    let mut texts = own.chain(&made.input).chain(made.piped.iter().flatten());
+    let is_poured = made.piped.iter().next().is_none()
+        && reading.pipes.iter().any(|(_, part)| part.contains(&at));
+    let is_open = is_file
+        || is_poured
+        || !made.files.is_empty()
+        || texts.clone().any(|word| !word.is_known())
+        || !texts.clone().any(|word| {
+            patch::files(&word.text).next().is_some() || git_headers(&word.text).next().is_some()
+        });
+    // Above the data folder a name holds that folder too, so that `docs/answers/a.md` of a project is none.
+    let mark = if is_in_data || is_below && near.is_as_deep(near.here(at), 1) {
+        "answers/"
+    } else {
+        "hard-eng/answers/"
+    };
+    let is_answer = |file: &str| near.stands(&near.path(file, at)) == Stands::Inside;
+    let is_forged = texts.any(|word| {
+        patch::files(&word.text).any(is_answer)
+            || is_below && git_headers(&word.text).any(|file| leads_through(file, mark))
+    });
+    let is_in_store = near.stands(near.here(at)) == Stands::Inside;
+    if is_forged || is_in_store || is_open && is_told {
+        Patched::Named
+    } else if is_open && is_below && (first != "git" || near.is_close(near.here(at))) {
+        Patched::Unread
+    } else {
+        Patched::Apart
+    }
+}
+
+/// Whether a name leads through a folder, in small letters and without `.`, `..` and empty parts. What stands behind the
+/// name in its line counts too, so a later `..` takes nothing back.
+fn leads_through(name: &str, folder: &str) -> bool {
+    let small = unquoted(name).to_lowercase();
+    let mut path = String::from("/");
+    small.split('/').any(|part| {
+        match part {
+            "" | "." => {}
+            ".." => {
+                path.pop();
+                while !path.is_empty() && !path.ends_with('/') {
+                    path.pop();
+                }
+            }
+            part => path.extend([part, "/"]),
+        }
+        path.ends_with(folder)
+    })
+}
+
+/// The name without the quotes in which Git writes one with other letters, each as numbers of three digits.
+fn unquoted(name: &str) -> Cow<'_, str> {
+    if !name.contains('"') {
+        return Cow::Borrowed(name);
+    }
+    let mut bytes = Vec::new();
+    let mut rest = name.as_bytes();
+    while let [first, after @ ..] = rest {
+        rest = after;
+        match (first, after) {
+            (b'"', _) => {}
+            (
+                b'\\',
+                [
+                    high @ b'0'..=b'3',
+                    middle @ b'0'..=b'7',
+                    low @ b'0'..=b'7',
+                    after @ ..,
+                ],
+            ) => {
+                bytes.push((high - b'0') * 64 + (middle - b'0') * 8 + (low - b'0'));
+                rest = after;
+            }
+            (b'\\', [letter, after @ ..]) => {
+                bytes.push(*letter);
+                rest = after;
+            }
+            _ => bytes.push(*first),
+        }
+    }
+    // Only plain letters are compared, so each other byte may stand for a letter of its own.
+    Cow::Owned(bytes.into_iter().map(char::from).collect())
+}
+
+/// Whether `git apply` only tells of a patch and changes no file. Each option has to be one of these in full: the next
+/// word can be the value of another one, and a later one can take it back.
+fn only_looks(words: &[Word]) -> bool {
+    let looks = ["--check", "--stat", "--numstat", "--summary"];
+    let plain = [
+        "-R",
+        "--reverse",
+        "-v",
+        "--verbose",
+        "-z",
+        "--index",
+        "--cached",
+        "-3",
+        "--3way",
+    ];
+    let is_depth = |text: &str| {
+        let depth = text.strip_prefix("-p").filter(|depth| !depth.is_empty());
+        depth.is_some_and(|depth| depth.chars().all(|letter| letter.is_ascii_digit()))
+    };
+    words.iter().any(|word| looks.contains(&&*word.text))
+        && words.iter().all(|word| {
+            let text = &*word.text;
+            let is_operand = text == "-" || !text.starts_with('-');
+            word.is_known()
+                && (is_operand || looks.contains(&text) || plain.contains(&text) || is_depth(text))
+        })
+}
+
 /// The files that the head lines of a plain patch name.
 fn headers(patch: &str) -> impl Iterator<Item = &str> {
     let heads = ["--- ", "+++ ", "rename to ", "copy to ", "Index: "];
     let named = move |line| heads.iter().find_map(|head| str::strip_prefix(line, *head));
     patch.lines().filter_map(named)
+}
+
+/// The same, with the line that Git puts first. Git alone reads the names in it.
+fn git_headers(patch: &str) -> impl Iterator<Item = &str> {
+    let first = |line| str::strip_prefix(line, "diff --git ");
+    headers(patch).chain(patch.lines().filter_map(first))
 }
 
 /// Whether the command gives `hard-eng` a data folder of its own.

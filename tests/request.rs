@@ -727,6 +727,7 @@ fn a_request_through_a_connected_tool_is_judged_as_one_of_the_command_line() -> 
     let own = |body: &str| json!({ "owner": "own", "repo": "repo", "title": "It's", "head": "a", "base": "main", "body": body });
     let changed = json!({ "owner": "own", "repo": "repo", "pullNumber": 4, "body": homes });
     let merge = json!({ "owner": "own", "repo": "repo", "pullNumber": 4 });
+    let elsewhere = json!({ "owner": "x", "repo": "y", "pullNumber": 4 });
     let other = json!({ "owner": "x", "repo": "y", "title": "t", "head": "a", "base": "main", "body": homes });
     for (tool, input, expected) in [
         ("create_pull_request", own(&homes), Some("home folder")),
@@ -734,6 +735,7 @@ fn a_request_through_a_connected_tool_is_judged_as_one_of_the_command_line() -> 
         ("create_pull_request", other, None),
         ("update_pull_request", changed, Some("home folder")),
         ("merge_pull_request", merge.clone(), Some("hard-eng merge")),
+        ("merge_pull_request", elsewhere, None),
         ("get_pull_request", merge, None),
     ] {
         let found = hook_of(&root, &format!("mcp__github__{tool}"), &input)?;
