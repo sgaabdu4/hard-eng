@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "A project that pins Hard Eng hears at a session start that a newer version is out, and an issue of Hard Eng from a project known to be behind first asks for a try on that version.",
+  "scope": "One line at the start of a session with the ready command, and one stop for an issue of Hard Eng from a project that is behind. Nothing waits for the host: a run beside the session starts at most once a day, or once an hour while no answer comes, and tries a busy host a few times. A text that the guard cannot read passes. No check, push or merge stops because a version is old.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    {
+      "id": "told-at-the-start",
+      "text": "A session gets the command that moves the project once an earlier one has fetched the newest version, and none waits for the host.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "a_session_learns_of_the_newest_version_without_waiting_for_the_host"
+      }
+    },
+    {
+      "id": "silent-when-current",
+      "text": "A project that has the version, itself or on its base branch, hears nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "nothing_is_told_where_the_project_or_its_base_has_the_version"
+      }
+    },
+    {
+      "id": "issue-after-a-try",
+      "text": "An issue of Hard Eng from a project that is behind is stopped first, through gh and through the GitHub connection of Claude Code, and the answer asks for a try on the newest version, with the command for it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "an_issue_of_hard_eng_waits_for_a_try_on_the_newest_version"
+      }
+    }
+  ]
+}

@@ -170,15 +170,17 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
 
 /// The command of `gh` that does the same as this call of a connected GitHub, so that one guard judges both.
 fn request(cwd: &Path, tool: &str, input: &Value) -> Option<String> {
-    let action = match tool.rsplit("__").next()? {
-        "create_pull_request" => "create",
-        "update_pull_request" => "edit",
-        "merge_pull_request" => "merge",
+    let (kind, action) = match tool.rsplit("__").next()? {
+        "create_pull_request" => ("pr", "create"),
+        "update_pull_request" => ("pr", "edit"),
+        "merge_pull_request" => ("pr", "merge"),
+        "create_issue" => ("issue", "create"),
+        "issue_write" if input["method"] == "create" => ("issue", "create"),
         _ => return None,
     };
     let text = |name: &str| input[name].as_str();
     let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
-    let mut words = format!("gh pr {action}");
+    let mut words = format!("gh {kind} {action}");
     if let (Some(owner), Some(repo)) = (text("owner"), text("repo")) {
         let repo = format!("{owner}/{repo}");
         // `hard-eng merge` takes only a request of the project in this folder.
