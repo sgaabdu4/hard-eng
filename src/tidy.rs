@@ -337,7 +337,7 @@ impl Repository {
     }
 
     /// The worktree as Git lists it now. A new commit, branch or lock since the first look counts.
-    fn look_again(&mut self, tree: &Tree) -> Result<Finished, Why> {
+    pub(crate) fn look_again(&mut self, tree: &Tree) -> Result<Finished, Why> {
         self.trees = tidy_git::trees(&self.anchor).map_err(unread)?;
         let now = self.trees.iter().find(|now| now.path == tree.path);
         let is_same = |now: &&Tree| {
@@ -350,6 +350,23 @@ impl Repository {
             ));
         };
         self.assess(&now)
+    }
+
+    /// The worktree after it was moved to `at`: what a program that stood in it still wrote counts too.
+    pub(crate) fn look_at_moved(&self, tree: &Tree, at: &Path) -> Result<(), Why> {
+        let head = tidy_git::line(at, &["rev-parse", "HEAD"]).map_err(unread)?;
+        if head != tree.head {
+            return Err(why("it got a commit", "run `hard-eng tidy` again"));
+        }
+        let mut linked = self.linked();
+        linked.push(at.to_owned());
+        let places = Places {
+            tree: at,
+            main: self.main.as_deref(),
+            linked: &linked,
+            held: OnceCell::new(),
+        };
+        tidy_work::contents(&places, Path::new(""))
     }
 
     /// The branch that goes with the worktree.

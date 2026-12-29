@@ -339,9 +339,17 @@ pub(crate) fn has_work_on(common: &Path, branch: &str) -> bool {
 /// Deletes the branch while it names `head`. Git refuses one that a checkout uses.
 pub(crate) fn delete_branch(anchor: &Path, branch: &str, head: &str) -> Result<(), String> {
     let name = format!("refs/heads/{branch}");
-    let tip = text(&read(anchor, &["rev-parse", "--verify", &name])?)?;
-    if tip.trim_end() != head {
-        return Err("it moved while tidy ran".into());
+    let place = ["for-each-ref", "--format=%(worktreepath)", &name];
+    if !text(&read(anchor, &place)?)?.trim().is_empty() {
+        return Err("a worktree stands on it now".into());
     }
-    read(anchor, &["branch", "--quiet", "-D", "--", branch]).map(drop)
+    // Git compares and deletes in one step.
+    read(anchor, &["update-ref", "--no-deref", "-d", &name, head])?;
+    let settings = format!("branch.{branch}");
+    read(
+        anchor,
+        &["config", "--local", "--remove-section", &settings],
+    )
+    .ok();
+    Ok(())
 }

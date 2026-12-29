@@ -162,15 +162,22 @@ fn judged(
     let at = format!("/repos/{repo}/branches/{name}");
     let onto = format!("/repos/{repo}/pulls?state=all&base={name}&per_page=100");
     let from = format!("/repos/{repo}/pulls?state=open&head={owner}:{name}&per_page=1");
-    let (now, onto, from) = std::thread::scope(|scope| {
+    let (now, onto, from, is_kept) = std::thread::scope(|scope| {
         let onto = scope.spawn(|| host.get::<Vec<Listed>>(&onto));
         let from = scope.spawn(|| host.get::<Vec<Listed>>(&from));
-        (host.found::<Branch>(&at), onto.join(), from.join())
+        let is_kept = scope.spawn(|| host.forbids_deletion(repo, &name));
+        (
+            host.found::<Branch>(&at),
+            onto.join(),
+            from.join(),
+            is_kept.join(),
+        )
     });
     let lost = || "a question to the host ended with a fault".to_owned();
     let now = now.map_err(|error| error.0)?;
     let onto = onto.map_err(|_| lost())?.map_err(|error| error.0)?;
     let from = from.map_err(|_| lost())?.map_err(|error| error.0)?;
+    let is_kept = is_kept.map_err(|_| lost())?.map_err(|error| error.0)?;
     let open = onto.iter().find(|one| one.state == "open");
     if let Some(open) = open {
         return Ok(Stands::Needed(format!(
@@ -190,6 +197,9 @@ fn judged(
     let lasts = |what: &str| Ok(Stands::Lasting(Some(what.to_owned())));
     if now.protected {
         return lasts("it is protected");
+    }
+    if is_kept {
+        return lasts("a rule of the host keeps it");
     }
     if let Some(one) = onto.first() {
         return lasts(&format!("the request {} was made for it", one.number));

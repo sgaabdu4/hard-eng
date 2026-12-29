@@ -20,7 +20,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub(crate) const RUN: &str = "tidy-merged";
-pub(crate) const LATER: &str = "It goes by itself with a later session or merge, when nothing in it would be lost and nothing used it for an hour, and stays 7 days in `hard-eng-removed` of the Git folder. `hard-eng tidy` there removes it now.";
+pub(crate) const LATER: &str = "It goes by itself with a later session or merge, when nothing in it would be lost and nothing used it for an hour, then lies 7 days in `hard-eng-removed` of the Git folder, and then it is deleted for good. `hard-eng tidy` there removes it now.";
 pub(crate) const BY_HAND: &str = "After `git fetch origin`, `hard-eng tidy` there removes this worktree when nothing in it would be lost.";
 const NOTES: &str = "hard-eng-merged.json";
 const ASIDE: &str = "hard-eng-removed";
@@ -280,16 +280,42 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
         if note.proves(tree).is_none() {
             return Err("its branch has commits that were not merged".into());
         }
+        bring_back(&tree.path)?;
         // A folder that is not there can be moved or on a disk that is away, so `assess` keeps it until Git prunes it.
         let done = repository.assess(tree).map_err(|why| why.what)?;
-        refuse_use(repository, &done)?;
+        refuse_worker(&done)?;
+        refuse_containers(repository, &done)?;
+        // Docker can take seconds, and somebody can begin to work in that time.
+        let done = repository.look_again(tree).map_err(|why| why.what)?;
+        refuse_worker(&done)?;
         set_aside(repository, tree, &done, note)?;
     }
     delete_branch(repository, note)
 }
 
+/// Where a worktree is while it is looked at for the last time. Beside its place each relative link in it holds.
+fn beside(tree: &Path) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".hard-eng-");
+    name.push(tree.file_name().unwrap_or_default());
+    tree.with_file_name(name)
+}
+
+/// Puts a worktree back that is still beside its place, also after a run that was stopped.
+fn bring_back(tree: &Path) -> Result<(), String> {
+    let moved = beside(tree);
+    if moved.join(".git").symlink_metadata().is_err() {
+        return Ok(());
+    }
+    fs::rename(&moved, tree).map_err(|error| {
+        format!(
+            "it is in {} and cannot go back to its place: {error}",
+            shell_word(&moved)
+        )
+    })
+}
+
 /// What a run that nobody watches asks beyond `tidy`.
-fn refuse_use(repository: &Repository, done: &Finished) -> Result<(), String> {
+fn refuse_worker(done: &Finished) -> Result<(), String> {
     if !has_rested(&done.admin, Duration::from_secs(HOUR)) {
         return Err("it was used in the last hour".into());
     }
@@ -301,6 +327,10 @@ fn refuse_use(repository: &Repository, done: &Finished) -> Result<(), String> {
     if let Some(client) = folders.find_map(|folder| hook::at_work(&folder)) {
         return Err(format!("a session is open in it (process {client})"));
     }
+    Ok(())
+}
+
+fn refuse_containers(repository: &Repository, done: &Finished) -> Result<(), String> {
     let Some(docker) = Docker::on_path(&repository.anchor, &repository.trees) else {
         return Ok(());
     };
@@ -334,29 +364,50 @@ fn set_aside(
     if !is_one_disk(&repository.common, &done.path) {
         return Err("it is on another disk than the Git folder".into());
     }
-    let anchor = &repository.anchor;
-    let name = place(&repository.common, &done.path, now())?;
-    let to = repository.common.join(ASIDE).join(&name);
-    keep_commits(anchor, &name, &logged(anchor, &done.admin, &note.tip)?)?;
-    fs::rename(&done.path, &to).map_err(|error| {
-        fs::remove_dir(&to).ok();
-        drop_names(anchor, &name);
-        format!("it cannot be moved to the Git folder: {error}")
-    })?;
-    if let Err(problem) = tidy_git::remove(anchor, &tree.path) {
-        if fs::rename(&to, &done.path).is_ok() {
-            drop_names(anchor, &name);
-        }
-        return Err(problem);
+    let moved = beside(&done.path);
+    if moved.symlink_metadata().is_ok() {
+        return Err(format!("{} is in the way", shell_word(&moved)));
     }
+    fs::rename(&done.path, &moved).map_err(|error| format!("it cannot be moved: {error}"))?;
+    let to = put_away(repository, tree, done, note, &moved).map_err(|problem| {
+        let back = bring_back(&done.path).err();
+        back.map_or(problem.clone(), |more| format!("{problem}; {more}"))
+    })?;
     repository.trees.retain(|one| one.path != tree.path);
     drop_made(&to);
     Ok(())
 }
 
-/// The merged commit and each one in the log of the worktree that no branch reaches.
-fn logged(anchor: &Path, admin: &Path, tip: &str) -> Result<Vec<String>, String> {
-    let log = fs::read_to_string(admin.join("logs/HEAD")).unwrap_or_default();
+/// Looks for the last time, and puts the worktree into the Git folder. After a fault it is at `moved`.
+fn put_away(
+    repository: &Repository,
+    tree: &Tree,
+    done: &Finished,
+    note: &Note,
+    moved: &Path,
+) -> Result<PathBuf, String> {
+    let anchor = &repository.anchor;
+    repository
+        .look_at_moved(tree, moved)
+        .map_err(|why| why.what)?;
+    let commits = logged(anchor, &done.admin.join("logs/HEAD"), &note.tip)?;
+    let name = place(&repository.common, &done.path, now())?;
+    let to = repository.common.join(ASIDE).join(&name);
+    let put = keep_commits(anchor, &name, &commits)
+        .and_then(|()| fs::rename(moved, &to).map_err(|error| error.to_string()))
+        .and_then(|()| tidy_git::remove(anchor, &tree.path));
+    put.map(|()| to.clone()).inspect_err(|_| {
+        // An empty folder stays when the worktree did not come this far.
+        if fs::remove_dir(&to).is_ok() || fs::rename(&to, moved).is_ok() {
+            drop_names(anchor, &name);
+        }
+    })
+}
+
+/// The merged commit and each one in the log that no branch reaches.
+fn logged(anchor: &Path, log: &Path, tip: &str) -> Result<Vec<String>, String> {
+    let log = fs::read(log).unwrap_or_default();
+    let log = git::escaped(&log);
     let ids = log.lines().flat_map(|line| line.split(' ').take(2));
     let is_one = |id: &&str| is_object_id(id) && id.bytes().any(|byte| byte != b'0');
     let mut ids: Vec<&str> = ids.filter(is_one).collect();
@@ -445,7 +496,8 @@ fn delete_branch(repository: &Repository, note: &Note) -> Result<(), String> {
     }
     tidy_work::stash(anchor, Some(&note.branch), &[]).map_err(|why| why.what)?;
     let kept = place(&repository.common, Path::new(&note.branch), now())?;
-    keep_commits(anchor, &kept, std::slice::from_ref(&tip))?;
+    let log = repository.common.join("logs").join(&name);
+    keep_commits(anchor, &kept, &logged(anchor, &log, &tip)?)?;
     tidy_git::delete_branch(anchor, &note.branch, &tip)?;
     let remote = format!("refs/remotes/origin/{}", note.branch);
     // Git deletes it only while it is at the merged head.

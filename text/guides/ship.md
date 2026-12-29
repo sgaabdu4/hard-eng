@@ -9,7 +9,7 @@ The task ends at the delivery that the person named, not at the merge. Say the e
 5. Wait without a loop: a monitor of the host, or one background command that ends when the checks end.
 6. `hard-eng decide --repo <owner>/<name> --pr <number>` says what is missing. `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>` merges if allowed. On GitLab add `--gitlab <address>`.
 7. Look at the result itself: the page, the job, the store entry with its build number. A green job is not that look.
-8. Close the issue, stop what you started. `hard-eng merge` removes branch and worktree by itself. After a merge on the web: `git fetch origin`, then `hard-eng tidy` from the main checkout.
+8. Close the issue, stop what you started. `hard-eng merge` cleans up; GitLab deletes branches itself. After a web merge: `git fetch origin`, then `hard-eng tidy` from the main checkout.
 
 - A release to production, a store submission, a change of live data and a deletion need the person's yes for that act: `hard-eng ask`.
 - When access is missing, finish the rest and name the one step that is left, with its link.

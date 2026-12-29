@@ -160,6 +160,19 @@ impl WriteHost {
         })
     }
 
+    /// Whether a rule forbids to delete the branch. A plan or a host without rules answers 403 or 404.
+    pub(crate) fn forbids_deletion(&self, repo: &str, name: &str) -> Result<bool, HostError> {
+        let path = format!("/repos/{repo}/rules/branches/{name}?per_page={PAGE}");
+        let (status, body) = self.asked(&path)?;
+        if matches!(status, 403 | 404) {
+            return Ok(false);
+        }
+        let rules: Option<Vec<Rule>> = serde_json::from_slice(&body).ok().filter(|_| status == 200);
+        let rules =
+            rules.ok_or_else(|| HostError(format!("GET {path}: the host answered {status}")))?;
+        Ok(rules.iter().any(|rule| rule.kind == "deletion"))
+    }
+
     /// Deletes a branch while it is at `head`. The host looks and deletes in one step, which its other API cannot do.
     pub(crate) fn delete_branch_at(
         &self,
