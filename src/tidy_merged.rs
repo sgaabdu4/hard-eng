@@ -11,6 +11,7 @@ use crate::tidy::{self, Finished, Held, Repository, has_rested};
 use crate::tidy_aside::{self, REFS, drop_names, keep_commits, place};
 use crate::tidy_docker::Docker;
 use crate::tidy_git::{self, Tree};
+use crate::tidy_mount;
 use crate::tidy_work;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -260,7 +261,7 @@ fn run(common: &Path) -> Result<(), String> {
             }
         });
     }
-    tidy_aside::delete_old(&root, &common);
+    tidy_aside::delete_old(&root, &common, Path::new(tidy_mount::TABLE));
     Ok(())
 }
 
@@ -283,6 +284,9 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
     let own: Vec<Tree> = repository.trees.iter().skip(1).cloned().collect();
     for tree in own.iter().filter(|tree| note.is_of(tree)) {
         bring_back(&tree.path)?;
+        if tree.path.is_symlink() {
+            return Err("its place is a link to another folder".into());
+        }
         if note.proves(tree).is_none() {
             return Err("its branch has commits that were not merged".into());
         }
@@ -295,9 +299,10 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
         refuse_worker(&done)?;
         refuse_containers(repository, &done)?;
         // Docker can take seconds, and somebody can begin to work in that time.
+        let made = tidy_aside::made(&done.path);
         let done = repository.look_again(tree).map_err(|why| why.what)?;
         refuse_worker(&done)?;
-        set_aside(repository, tree, &done, note)?;
+        set_aside(repository, tree, &done, note, &made)?;
     }
     delete_branch(repository, note)
 }
@@ -372,6 +377,7 @@ fn set_aside(
     tree: &Tree,
     done: &Finished,
     note: &Note,
+    made: &tidy_aside::Made,
 ) -> Result<(), String> {
     if !is_one_disk(&repository.common, &done.path) {
         return Err("it is on another disk than the Git folder".into());
@@ -381,12 +387,13 @@ fn set_aside(
         return Err(format!("{} is in the way", shell_word(&moved)));
     }
     fs::rename(&done.path, &moved).map_err(|error| format!("it cannot be moved: {error}"))?;
-    let name = put_away(repository, tree, done, note, &moved).map_err(|problem| {
+    let thrown = tidy_aside::throw_made(&repository.common, &moved, made);
+    if let Err(problem) = put_away(repository, tree, done, note, &moved) {
+        thrown.put_back();
         let back = bring_back(&done.path).err();
-        back.map_or(problem.clone(), |more| format!("{problem}; {more}"))
-    })?;
+        return Err(back.map_or(problem.clone(), |more| format!("{problem}; {more}")));
+    }
     repository.trees.retain(|one| one.path != tree.path);
-    tidy_aside::close(&repository.common, &name);
     Ok(())
 }
 
@@ -397,13 +404,13 @@ fn put_away(
     done: &Finished,
     note: &Note,
     moved: &Path,
-) -> Result<String, String> {
+) -> Result<(), String> {
     let anchor = &repository.anchor;
-    // Its time is taken before the look, so what is written from here on is seen later.
+    // The marker is written before the look, so what is written from here on is seen later.
     let name = place(
         &repository.common,
         &done.path,
-        &tidy_aside::tie(&done.admin),
+        &tidy_aside::mark(&done.admin, moved)?,
         now(),
     )?;
     let to = tidy_aside::folder(&repository.common, &name);
@@ -418,7 +425,7 @@ fn put_away(
         }
         return Err(problem);
     }
-    Ok(name)
+    Ok(())
 }
 
 /// The commits to keep, when nothing in the moved worktree would be lost.

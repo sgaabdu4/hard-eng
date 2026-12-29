@@ -566,6 +566,15 @@ fn days_since_heard(anchor: &Path, branch: &str) -> Option<u64> {
 
 fn run(asked: &Asked) -> Result<bool, Why> {
     let repository = open(&asked.root)?;
+    // The clean-up after a merge moves worktrees too, and each of the two would take the other one for a person.
+    let own = repository.common.join(crate::tidy_merged::RUN);
+    let held = crate::learn_store::lock(&own, Duration::from_secs(10));
+    if held.is_none() && !asked.is_dry {
+        return Err(why(
+            "the clean-up after a merge works at this moment",
+            "run `hard-eng tidy` again in a minute",
+        ));
+    }
     if asked.is_dry {
         println!("hard-eng tidy: this is a dry run, so nothing is changed.");
     }

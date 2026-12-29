@@ -70,3 +70,29 @@ fn a_mount_in_a_worktree_keeps_it_and_a_mount_beside_it_does_not() -> Result<(),
     assert!(kept.what.contains("what is mounted"), "{}", kept.what);
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_mount_in_a_set_aside_folder_or_in_the_trash_is_not_emptied() -> Result<(), Box<dyn Error>> {
+    let (_folder, main, _, table) = repository()?;
+    let common = main.join(".git");
+    let all = common.join("hard-eng-removed");
+    let (old, trash) = (all.join("5-wt/disk"), all.join("trash/0/disk"));
+    for point in [&old, &trash] {
+        fs::create_dir_all(point)?;
+        fs::write(point.join("own.txt"), "only here")?;
+        mounted_at(&table, point)?;
+        crate::tidy_aside::delete_old(&main, &common, &table);
+        assert!(
+            point.join("own.txt").exists(),
+            "{}",
+            crate::git::shown(point)
+        );
+    }
+    // The first one is free now, and it has no marker.
+    assert!(all.join("kept-5-wt/disk/own.txt").exists());
+    fs::write(&table, "")?;
+    crate::tidy_aside::delete_old(&main, &common, &table);
+    assert!(!all.join("trash").exists());
+    Ok(())
+}
