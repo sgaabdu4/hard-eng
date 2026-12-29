@@ -457,6 +457,10 @@ impl Bench<'_> {
         }
     }
 
+    pub(crate) fn left_to_deno(&self) -> Vec<String> {
+        self.unloaded.borrow().iter().cloned().collect()
+    }
+
     /// What a finding adds when tests of Deno were left out.
     pub(crate) fn deno_not_asked(&self) -> Option<&'static str> {
         (!self.unloaded.borrow().is_empty()).then_some(DENO_NOT_ASKED)

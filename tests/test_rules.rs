@@ -437,6 +437,36 @@ fn a_removed_test_of_a_guard_that_went_is_named_in_a_pass() -> Fine {
     Ok(())
 }
 
+/// A second fault of such a file, here a name that the change took away, is hidden behind the address that Bun cannot load.
+#[test]
+fn a_test_that_is_left_to_deno_is_named_in_a_pass() -> Fine {
+    let (mut repo, edge) = decided("rules-deno")?;
+    let covers = "import { expect, test } from \"bun:test\";\nimport { isBig } from \"./big\";\n\ntest(\"both\", () => {\n  expect([10, 99].map(isBig)).toEqual([false, true]);\n});\n";
+    let deno = "import { assert } from \"jsr:@std/assert\";\nimport { LIMIT } from \"../src/limit.ts\";\nimport { isBig } from \"../src/big.ts\";\n\nDeno.test(\"limit\", () => assert(isBig(LIMIT)));\n";
+    let folder = "packages/app-two";
+    write(&repo.root, &format!("{folder}/src/both.test.ts"), covers)?;
+    write(
+        &repo.root,
+        &format!("{folder}/src/limit.ts"),
+        "export const LIMIT = 11;\n",
+    )?;
+    write(&repo.root, &format!("{folder}/functions/deno.json"), "{}\n")?;
+    write(&repo.root, &format!("{folder}/functions/big_test.ts"), deno)?;
+    commit(&mut repo)?;
+    write(
+        &repo.root,
+        &format!("{folder}/src/limit.ts"),
+        "export const OTHER = 11;\n",
+    )?;
+    repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
+    let out = repo.run("verify")?;
+    let line = format!(
+        "Bun cannot load these tests of Deno, so no fault was asked of them: {folder}/functions/big_test.ts"
+    );
+    assert!(said(&out).contains(&line), "{}", said(&out));
+    Ok(())
+}
+
 /// No line of code runs in such a test.
 #[test]
 fn a_removed_test_of_a_text_file_that_changed_is_named_in_a_pass() -> Fine {

@@ -179,7 +179,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                     })
                 })
                 .collect();
-            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNLOADED: told.unloaded, UNREAD: told.unread });
+            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNSTARTED: told.unstarted, UNPROVEN: told.unproven, UNLOADED: told.unloaded, UNREAD: told.unread, LEFT_TO_DENO: told.left_to_deno });
             fs::write(&evidence, body.to_string()).map_err(io)?;
             (read_evidence(&evidence), files)
         }
@@ -250,7 +250,10 @@ fn floors(
 
 const LEFT: &str = "faults_not_planted_for_removed_tests";
 const BROKEN: &str = "removed_tests_that_fail_against_the_new_code";
+const UNSTARTED: &str = "removed_tests_that_did_not_start_against_the_new_code";
+const UNPROVEN: &str = "removed_tests_whose_step_fails_before_code_of_the_project";
 const UNLOADED: &str = "removed_tests_that_do_not_load_against_the_new_code";
+const LEFT_TO_DENO: &str = "tests_that_only_deno_can_run";
 const UNREAD: &str = "changed_test_files_that_cannot_be_read";
 
 /// What the job tells beside its findings.
@@ -266,12 +269,24 @@ fn said(evidence: &Path) -> Option<String> {
             "these removed tests fail against the new code, and they ran no changed line of code",
         ),
         (
+            UNSTARTED,
+            "a step before these removed tests fails against the new code, so they did not start, and only the lines that they ran before were asked",
+        ),
+        (
+            UNPROVEN,
+            "a step before these removed tests fails before it runs code of the project, so they are not judged",
+        ),
+        (
             UNLOADED,
             "these removed tests do not load against the new code, so they are not judged",
         ),
         (
             UNREAD,
             "the base text of these test files cannot be read, so no test that left them is judged",
+        ),
+        (
+            LEFT_TO_DENO,
+            "Bun cannot load these tests of Deno, so no fault was asked of them",
         ),
     ];
     let named = |(key, words)| report::listed(&body, key, words);
