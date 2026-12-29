@@ -48,14 +48,24 @@ pub(super) struct Wanted<'a> {
 }
 
 impl Wanted<'_> {
-    /// Whether the value of an override for some versions only, such as `ws@8`, goes along.
-    fn is_for(&self, range: &str, old: &Version) -> bool {
-        let of_old = |from: &&str| {
-            order(from).is_some_and(|from| from.stays_in_caret() == old.stays_in_caret())
-        };
-        let takes = |version: &Version| fits(range, version) != Some(false);
-        self.from.iter().any(of_old) && order(self.to).is_some_and(|to| takes(&to) || !takes(old))
+    /// Whether the range of a place takes one of the versions that go. Another place of the same package stays.
+    fn is_of(&self, range: &str) -> bool {
+        let takes = |from: &&str| order(from).is_none_or(|from| fits(range, &from) != Some(false));
+        self.from.iter().any(takes)
     }
+
+    /// Whether the value of an override for some versions only, such as `ws@8`, goes along.
+    fn is_for(&self, versions: &str, old: &Version) -> bool {
+        let takes = |version: &Version| fits(versions, version) != Some(false);
+        order(self.to).is_some_and(|to| takes(&to) || !takes(old))
+    }
+}
+
+/// The version of a value that a move can write, behind its sign.
+pub(super) fn plain_version(range: &str) -> Option<(&str, Version)> {
+    let (sign, version) = split(range, &SIGNS);
+    let version = order(version).filter(|_| !version.starts_with('v'))?;
+    Some((sign, version))
 }
 
 /// `to` holds the wanted version of each name. A place that already has it, or a higher one,
@@ -88,14 +98,14 @@ pub(super) fn moved(
         let versions = some.and_then(|(own, _)| name.get(own.len() + 1..));
         let name = some.map_or(name, |(own, _)| own);
         let Some(wanted) = to.get(name) else { continue };
-        if ["catalog:", "workspace:"]
+        // `$ws` of an override takes the version that the project asks for itself.
+        let is_elsewhere = ["catalog:", "workspace:", "$"]
             .iter()
-            .any(|start| range.starts_with(start))
-        {
+            .any(|start| range.starts_with(start));
+        if is_elsewhere || !wanted.is_of(range) {
             continue;
         }
-        let (sign, old) = split(range, &SIGNS);
-        let Some(old) = order(old).filter(|_| !old.starts_with('v')) else {
+        let Some((sign, old)) = plain_version(range) else {
             return Err(format!(
                 "the value {} of {name} is no plain version of three numbers",
                 value.value
