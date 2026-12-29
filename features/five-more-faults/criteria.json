@@ -42,11 +42,11 @@
     },
     {
       "id": "stale-list",
-      "text": "A session start says when nobody asked for newer versions for 30 days.",
+      "text": "A session start says when no answer on newer versions came for 30 days.",
       "proof": {
         "kind": "test",
-        "file": "tests/versions/program.rs",
-        "test": "a_session_start_names_a_newer_release_that_is_out_for_a_week"
+        "file": "tests/versions/newest.rs",
+        "test": "a_session_says_when_no_answer_came_for_30_days"
       }
     }
   ]

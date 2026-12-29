@@ -1744,7 +1744,7 @@ fn for_client(name: &str, text: &str) -> String {
     }
     text.replace(
         "\"matcher\": \"Bash\",\n",
-        "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request\",\n",
+        "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request|mcp__github__issue_write|mcp__github__create_issue|mcp__plugin_github_github__issue_write|mcp__plugin_github_github__create_issue\",\n",
     )
 }
 
@@ -1864,8 +1864,8 @@ fn an_installed_matcher_that_lacks_a_tool_is_updated() -> Tested {
     let name = ".claude/settings.json";
     let now = read(&root, name)?;
     for without in [
-        "|Artifact|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request",
-        "|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request",
+        "|Artifact|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request|mcp__github__issue_write|mcp__github__create_issue|mcp__plugin_github_github__issue_write|mcp__plugin_github_github__create_issue",
+        "|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request|mcp__github__issue_write|mcp__github__create_issue|mcp__plugin_github_github__issue_write|mcp__plugin_github_github__create_issue",
     ] {
         let earlier = now.replace(&format!("{without}\""), "\"");
         assert_ne!(earlier, now);

@@ -371,7 +371,15 @@ fn judge(
             let program = if name == "gh" { "gh" } else { "glab" };
             host::judge(program, filled.as_deref().unwrap_or(words), input, base).or_else(|| {
                 around
-                    .and_then(|around| request::judge(name, words, &call.assignments, around))
+                    .and_then(|around| {
+                        request::judge(
+                            name,
+                            words,
+                            &call.assignments,
+                            (&call.input, &call.files),
+                            around,
+                        )
+                    })
                     .map(Refusal::Request)
             })
         }

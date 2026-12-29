@@ -215,6 +215,7 @@ fn command(args: &[String]) -> ExitCode {
         ["ask" | "answers", ..] => crate::approval::command(&words),
         ["parts", job @ ..] => crate::design_find::command(job),
         ["hook", "fill-analyzer"] => crate::hook::fill(),
+        ["hook", crate::versions::newest::JOB] => crate::versions::newest::fill(),
         ["hook"] => crate::hook::command(|root, base, found, branch| {
             let args = JobArgs {
                 root,

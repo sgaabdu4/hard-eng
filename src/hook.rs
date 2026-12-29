@@ -24,7 +24,7 @@ use crate::service_call;
 use crate::signed;
 use crate::start;
 use crate::tools::sha256_hex;
-use crate::versions;
+use crate::versions::newest;
 use crate::work::{Branch, Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
 pub(crate) use mockup::{said, typed};
@@ -321,6 +321,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     let (tree, commit, branch, gap) = std::thread::scope(|scope| {
         let gap = scope.spawn(|| install::push_hook_gap(&root, true));
         scope.spawn(|| fill_analyzer(&root));
+        scope.spawn(|| (!is_helper).then(|| newest::ask(&root)));
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());
         let commit =
             (is_new || is_unknown).then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
@@ -363,7 +364,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
             .unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default(),
         (!is_helper)
-            .then(|| versions::start_line(&root))
+            .then(|| newest::start_line(&root))
             .flatten()
             .unwrap_or_default()
     );
@@ -398,20 +399,24 @@ fn has_dart(folder: &Path, levels: usize) -> bool {
 
 /// Starts a run of its own that outlives this hook.
 fn fill_analyzer(root: &Path) {
+    if has_dart(root, 3) {
+        outlive(root, "fill-analyzer");
+    }
+}
+
+pub(crate) fn outlive(root: &Path, job: &str) {
     let Ok(program) = std::env::current_exe() else {
         return;
     };
-    if has_dart(root, 3) {
-        let _ = Command::new("nice")
-            .arg(program)
-            .args(["hook", "fill-analyzer"])
-            .current_dir(root)
-            .process_group(0)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-    }
+    let _ = Command::new("nice")
+        .arg(program)
+        .args(["hook", job])
+        .current_dir(root)
+        .process_group(0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn stepped(why: &str) -> String {

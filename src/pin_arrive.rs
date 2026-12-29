@@ -72,7 +72,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
 
 /// A name of its own for each version and each base, so two of them never meet on one branch.
 /// The job `release source` takes only a hotfix branch beside the work base.
-fn branch_name(builds: &Builds, base: &str, is_work_base: bool) -> String {
+pub(crate) fn branch_name(builds: &Builds, base: &str, is_work_base: bool) -> String {
     let kind = if is_work_base { "" } else { HOTFIX_BRANCH };
     let version = release(builds).map(|(_, version)| version);
     let named = version.unwrap_or_else(|_| {
