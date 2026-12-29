@@ -2587,6 +2587,14 @@ fn a_release_is_pushed_with_its_passes_against_the_default_branch() -> Fine {
     let none = project.push("release")?;
     has(&none, false, &[&format!("check --base {develop}")]);
     assert!(!said(&none).contains(sign), "{}", said(&none));
+    // Passes for a part of the branch let no release go, so the setting would be one push in vain.
+    for job in ["check", "verify"] {
+        let mut run = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        run.args([job, "--base", "HEAD~2"]).output()?;
+    }
+    let part = project.push("release")?;
+    has(&part, false, &["(other-base)"]);
+    assert!(!said(&part).contains(sign), "{}", said(&part));
     project.passed("check")?;
     project.passed("verify")?;
     // A task branch holds all of main too, so its passes against main are not enough.

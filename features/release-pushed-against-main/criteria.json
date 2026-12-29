@@ -6,7 +6,7 @@
   "criteria": [
     { "id": "release", "text": "Passes against the default branch let a branch with that setting go, and a missing setting, a missing pass or a fault does not. The setting of one branch lets no other name of the same push go.",
       "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_release_is_pushed_with_its_passes_against_the_default_branch" } },
-    { "id": "named", "text": "A push that is refused although each pass against the default branch is there names the setting, also after an earlier release that landed by a merge.",
+    { "id": "named", "text": "A push that is refused although each pass against the default branch is there names the setting, also after an earlier release that landed by a merge. Without these passes it does not.",
       "proof": { "kind": "test", "file": "tests/push.rs", "test": "the_setting_for_a_release_is_named_after_an_earlier_release_too" } }
   ]
 }
