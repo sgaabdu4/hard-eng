@@ -82,7 +82,9 @@
   /** The engine and the fonts that a Flutter page fetches are parts of its program and no data. Its loader sets `_flutter`. */
   const isProgram = (input) =>
     window._flutter !== undefined &&
-    /\.(wasm|woff2?|ttf|otf)$|\/(Asset|Font)Manifest\.(bin|json|bin\.json)$/.test(new URL(input?.url ?? input, location.href).pathname);
+    /\.(wasm|woff2?|ttf|otf)$|\/(Asset|Font)Manifest\.(bin|json|bin\.json)$/.test(
+      new URL(input?.url ?? input, location.href).pathname,
+    );
   window.fetch = (input, init) => {
     const signal = init?.signal ?? input?.signal;
     let isFree = signal?.aborted;
@@ -154,7 +156,8 @@
       send.call(this, body);
       return;
     }
-    if (queue.includes(waits.get(this))) throw new DOMException("The request is sent already", "InvalidStateError");
+    if (queue.includes(waits.get(this)))
+      throw new DOMException("The request is sent already", "InvalidStateError");
     const start = () => {
       begin();
       let isAborted = false;
@@ -179,7 +182,8 @@
       soon(() => {
         Object.defineProperty(this, "readyState", { configurable: true, value: 4 });
         Object.defineProperty(this, "status", { configurable: true, value: 0 });
-        for (const type of ["readystatechange", "error", "loadend"]) this.dispatchEvent(new ProgressEvent(type));
+        for (const type of ["readystatechange", "error", "loadend"])
+          this.dispatchEvent(new ProgressEvent(type));
       });
     let read;
     try {
@@ -189,7 +193,11 @@
     }
     waits.set(this, hand(start, stop, read));
   };
-  new MutationObserver(touch).observe(document, { subtree: true, childList: true, characterData: true });
+  new MutationObserver(touch).observe(document, {
+    subtree: true,
+    childList: true,
+    characterData: true,
+  });
   const timed = (type, more) => {
     const all = [];
     new PerformanceObserver((list) => all.push(...list.getEntries())).observe({ type, ...more });
@@ -199,7 +207,9 @@
   const framed = new Set();
   const FRAME = "header, nav, main";
   new MutationObserver((list) => {
-    for (const node of list.flatMap((one) => [...one.addedNodes]).filter((one) => one.nodeType === 1)) {
+    for (const node of list
+      .flatMap((one) => [...one.addedNodes])
+      .filter((one) => one.nodeType === 1)) {
       for (const part of [node, ...node.querySelectorAll(FRAME)]) {
         if (framed.size < 50 && part.matches(FRAME)) framed.add(part);
       }
@@ -221,14 +231,18 @@
       waiting: () => queue.length,
       /** How many waiting requests read what the page has not asked for yet. */
       reads: () => {
-        const fresh = new Set(queue.map((one) => one.read).filter((read) => read && !reads.has(read)));
+        const fresh = new Set(
+          queue.map((one) => one.read).filter((read) => read && !reads.has(read)),
+        );
         for (const read of fresh) reads.add(read);
         return fresh.size;
       },
       framed: () => [...framed],
       /** The page as the server sends it. */
       sent: async () => {
-        const reply = await realFetch.call(window, location.href, { headers: { accept: "text/html" } });
+        const reply = await realFetch.call(window, location.href, {
+          headers: { accept: "text/html" },
+        });
         return reply.ok ? reply.text() : "";
       },
       failures: () => failures,
@@ -251,7 +265,9 @@
         for (const one of queue.splice(0)) fails(one.stop);
       },
       /** No answer is on its way and the page no longer changes, or it never stops changing. */
-      isQuiet: () => (active === 0 && performance.now() - changed > QUIET) || performance.now() > (until || LONGEST),
+      isQuiet: () =>
+        (active === 0 && performance.now() - changed > QUIET) ||
+        performance.now() > (until || LONGEST),
       taps: timed("event", { durationThreshold: 16 }),
       frames: timed("long-animation-frame"),
       seen: {},
