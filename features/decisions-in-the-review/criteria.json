@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "A review names the accepted decisions of the project for the changed files.",
+  "scope": "The brief of a review. A project with no decision for the files gets no more text.",
+  "undo": "Revert the commit.",
+  "flow": "The review works the same way, with one more part in its brief.",
+  "criteria": [
+    {
+      "id": "named",
+      "text": "A decision that holds for a changed file is named, one of other files or one that ended is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_decision_of_the_project_is_named_when_the_change_touches_its_files"
+      }
+    }
+  ]
+}
