@@ -43,27 +43,55 @@ fn hosted(entry: &Value) -> Option<Hosted<'_>> {
     })
 }
 
-fn entries(_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Result<(), String> {
+/// A package that only another one needs, the one kind that can come or go with a move.
+fn indirect<'a>(entry: &'a Value, name: &str) -> Option<Hosted<'a>> {
+    hosted(entry).filter(|it| it.rest.0 == "transitive" && it.rest.1 == name)
+}
+
+/// pub itself refuses a lock that has a package too many or too few, in the check of each Dart job.
+fn entries(
+    is_of_sdk: bool,
+    old: &Value,
+    new: &Value,
+    moved: &mut Vec<Moved>,
+) -> Result<(), String> {
     let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
         return Err("has an unknown form of packages".into());
     };
-    let hashes: BTreeSet<&str> = old
-        .values()
-        .filter_map(|entry| Some(hosted(entry)?.hash))
-        .collect();
+    let before = || old.values().filter_map(hosted);
+    let hashes: BTreeSet<&str> = before().map(|one| one.hash).collect();
+    let addresses: Vec<&Value> = before().map(|one| one.rest.2).collect();
+    let (mut does_move, mut came_or_went) = (false, None);
     let names: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
     for name in names {
         let (was, is) = match (old.get(name), new.get(name)) {
             (Some(was), Some(is)) => (was, is),
-            (None, _) => {
-                return Err(format!(
-                    "adds {name}, and this lock does not say which package needs it"
-                ));
+            (None, is) => {
+                let Some(is) = is.and_then(|is| indirect(is, name)) else {
+                    return Err(format!(
+                        "adds {name}, and only a hosted package that another one needs can come with a move"
+                    ));
+                };
+                if !addresses.contains(&is.rest.2) {
+                    return Err(format!("takes {name} from another address than before"));
+                }
+                if hashes.contains(is.hash) {
+                    return Err(format!("gives {name} the hash of another package"));
+                }
+                came_or_went.get_or_insert(("adds", name));
+                moved.push((name.clone(), String::new(), is.version.into()));
+                continue;
             }
-            (_, None) => {
-                return Err(format!(
-                    "removes {name}, and this lock does not say which package needed it"
-                ));
+            (Some(was), None) => {
+                let was = hosted(was).filter(|was| was.rest.0 == "transitive");
+                let Some(was) = was else {
+                    return Err(format!(
+                        "removes {name}, and only a hosted package that another one needed can go with a move"
+                    ));
+                };
+                came_or_went.get_or_insert(("removes", name));
+                moved.push((name.clone(), was.version.into(), String::new()));
+                continue;
             }
         };
         if was == is {
@@ -89,14 +117,22 @@ fn entries(_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Result<
         if hashes.contains(is.hash) {
             return Err(format!("gives {name} the hash of another package"));
         }
+        does_move = true;
         moved.push((name.clone(), was.version.into(), is.version.into()));
     }
-    Ok(())
+    match came_or_went {
+        Some((what, name)) if !does_move && !is_of_sdk => {
+            Err(format!("{what} {name}, and no package moves"))
+        }
+        _ => Ok(()),
+    }
 }
 
 pub(super) fn lock(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
+    let read =
+        |_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>| entries(false, old, new, moved);
     let mut moved = Vec::new();
-    fields("", old, new, (&["packages"], entries), &mut moved)?;
+    fields("", old, new, (&["packages"], read), &mut moved)?;
     Ok(moved)
 }
 
@@ -138,7 +174,7 @@ pub(super) fn lock_of_sdk(old: &Object, new: &Object) -> Result<Vec<Moved>, Stri
         if place == "sdks" {
             sdks(place, old, new, moved)
         } else {
-            entries(place, old, new, moved)
+            entries(true, old, new, moved)
         }
     };
     let mut moved = Vec::new();
