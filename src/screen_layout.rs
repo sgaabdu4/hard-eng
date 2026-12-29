@@ -26,6 +26,7 @@ pub enum Rule {
     Cut,
     /// More loading views follow each other than are judged.
     ChainLeft,
+    DataInLine,
     /// A data request failed, so the view after it is not the view with the data.
     AfterFailure,
     BlankBusy,
@@ -146,6 +147,9 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         }
         Rule::ChainLeft => format!(
             "more than {amount} loading views follow each other; the later ones are not judged"
+        ),
+        Rule::DataInLine => format!(
+            "the page asks for its data more than {amount} times in a line, each time only after the answer before, so a person waits for the sum; ask together for what needs no earlier answer"
         ),
         Rule::BlankBusy => format!("{element} is busy and shows nothing while its data loads"),
         Rule::BlankLoading => "the page shows nothing while its data loads".to_owned(),

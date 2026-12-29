@@ -208,6 +208,7 @@
       signs: {},
       view: "",
       waiting: flow?.waiting() ?? 0,
+      reads: flow?.reads() ?? 0,
       failures: flow?.failures() ?? 0,
     };
     return JSON.stringify({ ...told, ...more });

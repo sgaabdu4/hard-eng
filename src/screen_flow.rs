@@ -26,6 +26,9 @@ struct Moment {
     signs: BTreeMap<String, u32>,
     view: String,
     waiting: u32,
+    /// The waiting requests that read what the page has not asked for before.
+    #[serde(default)]
+    reads: u32,
     failures: u32,
     #[serde(default)]
     tap: u32,
@@ -88,6 +91,7 @@ pub(crate) fn loading(page: &Flow<'_>) -> Result<Vec<Found>, Why> {
     let (signs, first_view) = (held.signs.clone(), held.view.clone());
     let mut found = Vec::new();
     let mut views = 0;
+    let mut is_all_reads = held.reads > 0;
     let last = loop {
         settle(page, "release")?;
         let mut after = ask(page, "after", None)?;
@@ -104,8 +108,16 @@ pub(crate) fn loading(page: &Flow<'_>) -> Result<Vec<Found>, Why> {
         if after.waiting == 0 {
             break after;
         }
+        is_all_reads &= after.reads > 0;
         if views == VIEWS {
-            found.push(Found::screen(Rule::ChainLeft, VIEWS));
+            // Without a loading sign nobody waits for the data.
+            let is_waited_for = !after.signs.is_empty();
+            let rule = if is_all_reads && is_waited_for && after.failures == 0 {
+                Rule::DataInLine
+            } else {
+                Rule::ChainLeft
+            };
+            found.push(Found::screen(rule, VIEWS));
             break after;
         }
         held = ask(page, "held", None)?;
