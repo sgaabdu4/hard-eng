@@ -1,7 +1,7 @@
 //! The address of the error tracker: each hosted environment has one that names it, and local sends nothing.
 use super::text::{self, Address, Key};
 use super::values::named;
-use super::{Files, Found, LOCAL, TRACKER, path_of};
+use super::{Files, Found, LOCAL, TRACKER, deploys_to, path_of};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use url::Url;
@@ -115,7 +115,12 @@ pub(super) fn judge(files: &Files, found: &mut Vec<Found>) {
         .collect();
     for (name, sent) in &hosted {
         if let Some((why, key)) = fault(name, sent, &usual) {
-            found.push(Found::new(TRACKER, &path_of(name), &why, key));
+            // Only this fault is the one that a deploy to a missing file has.
+            let cause = sent.is_empty().then(|| deploys_to(name));
+            found.push(Found {
+                cause,
+                ..Found::new(TRACKER, &path_of(name), &why, key)
+            });
         }
     }
     let Some(top) = files.get(LOCAL) else {
