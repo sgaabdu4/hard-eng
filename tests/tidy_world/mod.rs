@@ -21,6 +21,7 @@ if [ "$1 $2" = "context inspect" ]; then
     if [ -f "$state/endpoint" ]; then /bin/cat "$state/endpoint"; else echo unix:///var/run/docker.sock; fi
     exit 0
 fi
+[ -f "$state/on-ask" ] && . "$state/on-ask"
 [ -f "$state/hang" ] && exec /bin/sleep 30
 if [ -s "$state/fail" ]; then /bin/cat "$state/fail" >&2; exit 1; fi
 if [ -f "$state/fail" ]; then echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
@@ -149,6 +150,19 @@ impl World {
         )?;
         fs::set_permissions(script, fs::Permissions::from_mode(0o755))?;
         Ok(())
+    }
+
+    /// Runs `script` before each Git command whose folder or words match `place`, a pattern of the shell.
+    pub fn before_git(&self, place: &str, script: &str) -> Tested {
+        let git = self.bin.join("git");
+        let real = fs::read_link(&git)?;
+        fs::remove_file(&git)?;
+        let text = format!(
+            "#!/bin/sh\ncase \"$PWD $*\" in {place}) {script} ;; esac\nexec {} \"$@\"\n",
+            World::shown(&real)
+        );
+        fs::write(&git, text)?;
+        Ok(fs::set_permissions(git, fs::Permissions::from_mode(0o755))?)
     }
 
     pub fn no_docker(&self) -> Tested {

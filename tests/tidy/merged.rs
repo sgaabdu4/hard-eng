@@ -404,3 +404,76 @@ fn what_a_build_writes_under_the_name_of_an_export_keeps_no_worktree() -> Tested
     why(&world, "put", "dist/old.tar.gz")?;
     Ok(())
 }
+
+#[test]
+fn an_edit_while_the_run_looks_or_moves_keeps_the_worktree_in_its_place() -> Tested {
+    let (world, trees) = world("merged-late", &[], &["asked", "moved"])?;
+    for tree in &trees {
+        set_age(&world, tree, 1)?;
+    }
+    let late = trees[0].join("late.txt");
+    let edit = format!("echo late > {}", World::shown(&late));
+    let on_ask = world.docker.join("on-ask");
+    fs::write(&on_ask, edit)?;
+    note(&world, &["asked"], None)?;
+    run(&world)?;
+    why(&world, "asked", "late.txt")?;
+    assert_eq!(fs::read_to_string(&late)?, "late\n");
+    fs::remove_file(on_ask)?;
+    // A program that stands in the folder writes on after the move.
+    world.before_git("*/.hard-eng-wt-moved*", "echo late > \"$PWD/late.txt\"")?;
+    note(&world, &["moved"], None)?;
+    run(&world)?;
+    why(&world, "moved", "late.txt")?;
+    assert_eq!(fs::read_to_string(trees[1].join("late.txt"))?, "late\n");
+    world.git(&trees[1], &["status"])?;
+    assert_eq!(aside(&world).len(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_moved_worktree_whose_place_is_taken_stays_beside_it_and_comes_back() -> Tested {
+    let (world, trees) = world("merged-taken", &[], &["taken"])?;
+    let tree = &trees[0];
+    set_age(&world, tree, 1)?;
+    let new = World::shown(&tree.join("new.txt"));
+    let script = format!(
+        "echo late > \"$PWD/late.txt\"; /bin/mkdir -p {}; echo new > {new}",
+        World::shown(tree)
+    );
+    world.before_git("*/.hard-eng-wt-taken*", &script)?;
+    note(&world, &["taken"], None)?;
+    run(&world)?;
+    let beside = tree.with_file_name(".hard-eng-wt-taken");
+    why(&world, "taken", ".hard-eng-wt-taken")?;
+    assert_eq!(fs::read_to_string(beside.join("late.txt"))?, "late\n");
+    assert_eq!(fs::read_to_string(tree.join("new.txt"))?, "new\n");
+    note(&world, &["taken"], None)?;
+    run(&world)?;
+    why(&world, "taken", ".hard-eng-wt-taken")?;
+    // With its place free again it goes back.
+    fs::remove_dir_all(tree)?;
+    note(&world, &["taken"], None)?;
+    run(&world)?;
+    why(&world, "taken", "late.txt")?;
+    assert_eq!(fs::read_to_string(tree.join("late.txt"))?, "late\n");
+    Ok(())
+}
+
+#[test]
+fn commits_that_only_the_log_of_the_branch_holds_get_names() -> Tested {
+    let (world, trees) = world("merged-branch-log", &[], &["done"])?;
+    let tree = &trees[0];
+    world.git(tree, &["commit", "-q", "--allow-empty", "-m", "try"])?;
+    let lost = world.git(tree, &["rev-parse", "HEAD"])?;
+    world.git(tree, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // With its worktree its log is gone, and only that of the branch is left.
+    world.git(&world.main, &["worktree", "remove", World::text(tree)?])?;
+    note(&world, &["done"], None)?;
+    run(&world)?;
+    assert!(!world.has_branch("done")?);
+    let list = ["for-each-ref", "--format=%(objectname)", "refs/hard-eng"];
+    let refs = world.git(&world.main, &list)?;
+    assert!(refs.contains(&lost), "{refs}");
+    Ok(())
+}

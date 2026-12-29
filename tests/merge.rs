@@ -186,6 +186,8 @@ struct World {
     slow: Duration,
     /// Whether the host answers nothing more about the branch after a deletion.
     is_lost: bool,
+    /// The rules of the host for the branch of the request.
+    kept_by: (u16, Value),
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -214,6 +216,8 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         from: json!([]),
         slow: Duration::ZERO,
         is_lost: false,
+        // A private repository of a free plan has no rules.
+        kept_by: (403, json!({"message": "Upgrade"})),
         deleted: (
             200,
             json!({"data": {"updateRefs": {"clientMutationId": null}}}),
@@ -343,6 +347,7 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
             .source
             .as_ref()
             .map_or_else(Reply::missing, Reply::json),
+        "/rules/branches/work" => reply(&world.kept_by),
         "/pulls" if call.target.contains("&base=work&") => Reply::json(&world.onto),
         "/pulls" if call.target.contains("&head=owner:work&") => Reply::json(&world.from),
         "/collaborators" => Reply::json(&world.writers),
@@ -1089,6 +1094,14 @@ fn a_branch_that_somebody_needs_or_that_is_not_known_stays_on_the_host_and_the_m
             with(&|world| {
                 world.from = json!([{"number": 6, "state": "open"}]);
             })?,
+        ),
+        (
+            "a rule of the host keeps it",
+            with(&|world| world.kept_by = (200, json!([{"type": "deletion"}])))?,
+        ),
+        (
+            "rules/branches/work",
+            with(&|world| world.kept_by = (500, json!({})))?,
         ),
         (
             "it is protected",
