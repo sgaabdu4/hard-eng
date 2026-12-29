@@ -502,17 +502,17 @@ fn the_three_tools_of_github_releases_are_pinned_to_the_files_of_the_publishers_
     for (name, version, platform, address, sha256) in [
         (
             "dart-decimate",
-            "0.0.83",
+            "0.0.84",
             "linux-x64",
-            "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.83/dart-decimate-linux-x64.tar.gz",
-            "97e215a9d2c6f2c0ed0514bc0b6ce090b3178439e69a9521a216a8ae52383030",
+            "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.84/dart-decimate-linux-x64.tar.gz",
+            "5ea56c2503d76a0ba300c00c3adc2c7be535d3901e3fc3b6652c1d79f076efe8",
         ),
         (
             "dart-decimate",
-            "0.0.83",
+            "0.0.84",
             "darwin-arm64",
-            "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.83/dart-decimate-darwin-arm64.tar.gz",
-            "ac3a2238a56c5ee748aa253a0c89a4bba5c09bb154fb7d5097215683eb78f9b2",
+            "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.84/dart-decimate-darwin-arm64.tar.gz",
+            "d4c7fc77f119a3522235962a0027c9aa83306cd353e823b6aa65cb77d293a483",
         ),
         (
             "flutter_skill_lints",
