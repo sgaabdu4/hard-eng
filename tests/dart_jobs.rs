@@ -1201,6 +1201,42 @@ fn the_flutter_version_that_the_project_states_is_used_or_the_dart_jobs_stop() -
 }
 
 #[test]
+fn the_dart_version_that_the_project_names_judges_before_the_dart_of_a_flutter() -> Fine {
+    let names = r#"{ "schema_version": 1, "dart": "3.13.2" }"#;
+    let base = [APP, &[("hard-eng.json", names)]].concat();
+    let project = Project::new("dart-jobs-named", &base, &[("lib/a.dart", CODE)])?;
+    let sdk = project.root.with_file_name("sdk");
+    flutter(&sdk, "3.50.4", "flutter")?;
+    let line = "not judged by Dart 3.13.2: hard-eng.json names it, but it is not on PATH, so Dart 3.14.4 of ";
+    let said = project.run("check", 0)?;
+    assert!(said.contains(line), "{said}");
+    assert!(project.starts()?.contains(&"flutter".to_owned()));
+    fs::remove_file(project.home().join("starts"))?;
+    write(&sdk, "version", "3.13.2\n")?;
+    let dart = format!("echo named >> \"$HOME/starts\"\n{SDK}");
+    dart_sdk::dart(&sdk.join("bin/dart"), &dart)?;
+    let said = project.run("check", 0)?;
+    assert!(!said.contains("not judged by Dart"), "{said}");
+    let starts = project.starts()?;
+    assert!(starts.contains(&"named".to_owned()), "{starts:?}");
+    assert!(!starts.contains(&"flutter".to_owned()), "{starts:?}");
+    // A package that needs Flutter takes the Dart of the Flutter.
+    fs::remove_file(project.home().join("starts"))?;
+    let app = "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n";
+    write(&project.root, "pubspec.yaml", app)?;
+    let said = project.run("check", 0)?;
+    let step = "Name 3.14.4 there, or the Flutter version alone";
+    assert!(
+        said.contains("a package needs Flutter") && said.contains(step),
+        "{said}"
+    );
+    let starts = project.starts()?;
+    assert!(starts.contains(&"flutter".to_owned()), "{starts:?}");
+    assert!(!starts.contains(&"named".to_owned()), "{starts:?}");
+    Ok(())
+}
+
+#[test]
 fn a_statement_of_the_flutter_version_that_cannot_be_read_is_named() -> Fine {
     let base = [APP, &[(".fvmrc", "{")]].concat();
     let project = Project::new("dart-jobs-flutter-unread", &base, &[("lib/a.dart", CODE)])?;
