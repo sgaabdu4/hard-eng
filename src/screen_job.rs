@@ -308,7 +308,8 @@ impl<'a> Look<'a> {
         let entries = configured(&loaded.root)?;
         let kept = loaded.changes.iter().filter(|change| !change.deleted);
         let paths = kept.map(|change| change.path.as_str());
-        let native = screen_owed::native_screens(&loaded.root, paths);
+        let mut native = screen_owed::native_screens(&loaded.root, paths);
+        native.extend(in_a_phone_app(loaded));
         if let Some(first) = native.first() {
             let count = native.len();
             let word = if count == 1 {
@@ -317,7 +318,7 @@ impl<'a> Look<'a> {
                 "screen files"
             };
             found.lines.push(format!(
-                "{START}screens: {count} changed Flutter or native {word}, first {first}: no check looks at them. Next step: open them on a device or an emulator, and tell the person what you saw"
+                "{START}screens: {count} changed {word} of a phone app, first {first}: no check looks at them there. Next step: run the changed flow in the real app on a simulator with test data. Try the smallest phone with the largest text, a hard stop, and two quick taps. Read the screen as text first, and use a picture only to judge the look. Make a test of each fault, and say what was not checked. agent-device can drive it, `agent-device doctor` shows what is missing, and a real phone needs the yes of the person"
             ));
         }
         let named: BTreeSet<String> = entries.iter().map(|entry| entry.app.clone()).collect();
@@ -607,4 +608,56 @@ fn open_lines(text: &str) -> Vec<String> {
         .filter_map(|line| OPEN.iter().find_map(|open| line.strip_prefix(open)))
         .map(|line| format!("{START}screens: {line}"))
         .collect()
+}
+
+/// The package whose build Capacitor puts into the phone app: the one that holds `webDir`, or else the folder of the settings.
+fn web_folder(loaded: &Loaded, settings: &str, folder: &str) -> String {
+    let text = loaded.text(settings).unwrap_or_default();
+    let built = text.split_once("webDir").and_then(|(_, rest)| {
+        let value = rest
+            .trim_start_matches(['"', '\''])
+            .trim_start()
+            .strip_prefix(':')?;
+        let value = value.trim_start();
+        let quote = value
+            .chars()
+            .next()
+            .filter(|sign| ['"', '\''].contains(sign))?;
+        value.get(1..)?.split_once(quote).map(|(built, _)| built)
+    });
+    let built = built.and_then(|built| crate::covered::project_path(folder, built));
+    let mut above = built.as_deref();
+    while let Some(place) = above {
+        let manifest = if place.is_empty() {
+            "package.json".to_owned()
+        } else {
+            format!("{place}/package.json")
+        };
+        if loaded.listed.contains(&manifest) {
+            return place.to_owned();
+        }
+        above = (!place.is_empty()).then(|| graph::folder_of(place));
+    }
+    folder.to_owned()
+}
+
+/// The changed web screens that Capacitor puts into a phone app.
+fn in_a_phone_app(loaded: &Loaded) -> Vec<&str> {
+    let mut apps = loaded.listed.iter().filter_map(|file| {
+        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
+        name.starts_with("capacitor.config.")
+            .then(|| web_folder(loaded, file, folder))
+    });
+    let Some(first) = apps.next() else {
+        return Vec::new();
+    };
+    let apps: Vec<String> = apps.chain([first]).collect();
+    let kept = loaded.changes.iter().filter(|change| !change.deleted);
+    let mut inside: Vec<&str> = kept
+        .map(|change| change.path.as_str())
+        .filter(|path| apps.iter().any(|app| graph::within(app, path).is_some()))
+        .collect();
+    let drawing = screen_owed::drawing(&loaded.root, &loaded.base, inside.iter().copied());
+    inside.retain(|path| drawing.contains(*path));
+    inside
 }
