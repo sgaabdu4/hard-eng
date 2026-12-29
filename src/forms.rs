@@ -47,7 +47,7 @@ pub fn is_object_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && is_hex(text)
 }
 
-/// The name of a branch, a member, a join, a rule, a row or a job of a batch.
+/// A name of plain letters, digits and a few marks.
 pub fn is_name(text: &str) -> bool {
     text.len() <= 128
         && text.starts_with(|c: char| c.is_ascii_alphanumeric())

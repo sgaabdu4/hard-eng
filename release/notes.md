@@ -43,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 - It does not build an Xcode project that belongs to no Flutter app.
 - It opens web pages only. It does not look at the screens of a phone app.
 - It does not check the licences of your packages. The older version could. A move names the commands that you can keep for that.
-- GitLab: `install` writes the jobs, and `decide`, `merge` and `branch-rules` work there with `--gitlab <address>`. Still for GitHub alone: `delivered`, `request closes`, `batch` and the check of an iPhone app.
+- GitLab: `install` writes the jobs, and `decide`, `merge` and `branch-rules` work there with `--gitlab <address>`. Still for GitHub alone: `delivered`, `request closes` and the check of an iPhone app.
 
 ## Files
 

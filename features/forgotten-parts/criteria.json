@@ -6,8 +6,6 @@
   "criteria": [
     { "id": "limits-before-work", "text": "A plan names the limits for code before the work starts.",
       "proof": { "kind": "test", "file": "tests/plan_run.rs", "test": "a_plan_in_form_names_the_limits_for_code_before_the_work" } },
-    { "id": "early-join", "text": "Open requests can be joined and checked while they are still being read.",
-      "proof": { "kind": "test", "file": "tests/batch_run.rs", "test": "an_early_join_takes_requests_that_nobody_approved_and_runs_no_check_here" } },
     { "id": "clean-join", "text": "A clean join of landed commits owes no new review.",
       "proof": { "kind": "test", "file": "tests/fold.rs", "test": "a_clean_join_of_two_landed_hotfixes_into_another_branch_owes_no_review" } },
     { "id": "reviewer-cause", "text": "A reviewer that ends with an error text is named with its cause.",

@@ -3,6 +3,7 @@ mod scratch;
 mod sealed;
 mod support;
 
+use hard_eng::git::shown;
 use hard_eng::tools::sha256_hex;
 use scratch::scratch;
 use sealed::own_git;
@@ -929,20 +930,41 @@ fn an_open_point_on_the_same_change_goes_before_an_older_clean_review() -> Teste
 }
 
 #[test]
-fn a_conflict_that_a_setting_of_the_project_hides_ends_a_clean_review() -> Tested {
-    let lab = Lab::new("review-union")?;
-    lab.git(&["switch", "-q", "main"])?;
-    lab.commit(".gitattributes", "*.txt merge=union\n")?;
-    lab.git(&["switch", "-q", "work"])?;
-    lab.git(&["rebase", "-q", "main"])?;
-    lab.commit("base.txt", "mine\ntwo\n")?;
-    lab.reply(NONE)?.is(0, "clean");
-    lab.git(&["switch", "-q", "main"])?;
-    lab.commit("base.txt", "theirs\ntwo\n")?;
-    lab.git(&["switch", "-q", "work"])?;
-    lab.git(&["rebase", "-q", "main"])?;
-    assert_eq!(lab.git(&["show", "HEAD:base.txt"])?, "theirs\nmine\ntwo");
-    lab.review(&[])?.is_brief(2);
+fn a_conflict_that_a_setting_hides_ends_a_clean_review() -> Tested {
+    for place in ["project", "clone", "person"] {
+        let lab = Lab::new(&format!("review-union-{place}"))?;
+        let rows = "*.txt merge=union\n";
+        let own = lab.replies.join("attributes");
+        let of_person = format!("core.attributesFile={}", shown(&own));
+        let mut rebase = vec!["rebase", "-q", "main"];
+        lab.git(&["switch", "-q", "main"])?;
+        match place {
+            "project" => lab.commit(".gitattributes", rows)?,
+            "clone" => {
+                fs::create_dir_all(lab.root.join(".git/info"))?;
+                fs::write(lab.root.join(".git/info/attributes"), rows)?;
+            }
+            _ => {
+                fs::write(&own, rows)?;
+                fs::write(
+                    &lab.person,
+                    format!("[core]\n\tattributesFile = {}\n", shown(&own)),
+                )?;
+                rebase.splice(..0, ["-c", &of_person]);
+            }
+        }
+        lab.git(&["switch", "-q", "work"])?;
+        lab.git(&rebase)?;
+        lab.commit("base.txt", "mine\ntwo\n")?;
+        lab.reply(NONE)?.is(0, "clean");
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit("base.txt", "theirs\ntwo\n")?;
+        lab.git(&["switch", "-q", "work"])?;
+        lab.git(&rebase)?;
+        let text = lab.git(&["show", "HEAD:base.txt"])?;
+        assert_eq!(text, "theirs\nmine\ntwo", "{place}");
+        lab.review(&[])?.is_brief(2);
+    }
     Ok(())
 }
 
