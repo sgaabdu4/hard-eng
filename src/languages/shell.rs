@@ -413,7 +413,12 @@ pub(super) fn judge(
     if all.is_empty() {
         return Ok(Told::default());
     }
-    let large = large(run, &all);
+    // A turn end has seconds, and the whole check reads each script in full.
+    let large = if run.proof.is_turn_end() {
+        large(run, &all)
+    } else {
+        BTreeSet::new()
+    };
     let (findings, reports) = match found(run, tools, (&all, &large), (&own, &gone))? {
         Ok(read) => read,
         Err(why) => return Ok(Told::fault(why)),
@@ -421,13 +426,7 @@ pub(super) fn judge(
     let mut told = Told {
         findings,
         reports,
-        note: (!large.is_empty()).then(|| {
-            let names: Vec<&str> = large.iter().map(String::as_str).collect();
-            format!(
-                "too large to follow their values, so unquoted values, code that never runs and calls before their function are not judged: {}",
-                names.join(", ")
-            )
-        }),
+        is_part: !large.is_empty(),
         ..Told::default()
     };
     leave_old(run, &mut told, |run, before| {

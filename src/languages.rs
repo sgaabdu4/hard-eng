@@ -321,6 +321,8 @@ struct Told {
     /// The findings that the base commit has on the same lines.
     old: Vec<Location>,
     kept: Vec<Kept>,
+    /// A turn end left a slow part out, so the job is still owed when nothing is found.
+    is_part: bool,
 }
 
 impl Told {
@@ -425,14 +427,14 @@ fn run(run: &Run<'_>) -> Result<Ended, CheckError> {
         let mut ended = Ended::default();
         for one in started {
             let (answer, kept) = one.join().unwrap_or_else(stopped)?;
-            ended.0.push(answer);
+            ended.0.extend(answer);
             ended.1.extend(kept);
         }
         Ok(ended)
     })
 }
 
-fn answer(run: &Run<'_>, kind: &Kind) -> Result<(Answer, Vec<Kept>), CheckError> {
+fn answer(run: &Run<'_>, kind: &Kind) -> Result<(Option<Answer>, Vec<Kept>), CheckError> {
     let files = Files::of(kind, run.root, run.changes);
     if let Some(told) = (kind.known)(run, &files) {
         return done(run, kind, &files, told, true);
@@ -448,7 +450,7 @@ fn answer(run: &Run<'_>, kind: &Kind) -> Result<(Answer, Vec<Kept>), CheckError>
                     said,
                     command: format!("hard-eng tools install {name}"),
                 };
-                return Ok((owed, Vec::new()));
+                return Ok((Some(owed), Vec::new()));
             }
         }
     }
@@ -469,13 +471,16 @@ fn done(
     files: &Files,
     told: Told,
     hit: bool,
-) -> Result<(Answer, Vec<Kept>), CheckError> {
+) -> Result<(Option<Answer>, Vec<Kept>), CheckError> {
+    if told.is_part && told.outcome() == Outcome::Pass {
+        return Ok((None, told.kept));
+    }
     let done = Answer::Done {
         job: answer_of(run.root, run.dir, kind.job, &told, &files.judged)?,
         hit,
         note: joined(kind.job, [told.note, before::note(&told.old), files.note()]),
     };
-    Ok((done, told.kept))
+    Ok((Some(done), told.kept))
 }
 
 /// Takes the findings of `risky-code` out in files with no change but the format, as `js-lint` does.

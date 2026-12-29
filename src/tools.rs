@@ -796,6 +796,10 @@ impl Proof {
         }
     }
 
+    pub(crate) fn is_turn_end(self) -> bool {
+        self == Proof::Stats
+    }
+
     pub(crate) fn path(
         self,
         lock: &Lock,

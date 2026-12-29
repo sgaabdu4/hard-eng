@@ -267,8 +267,59 @@ fn old_faults_of_a_shell_script_stop_no_edit_and_a_new_one_does() -> Tested {
     Ok(())
 }
 
+/// A turn end needs the instructions of Hard Eng and a main branch.
+fn with_main(repo: &Repo) -> Tested {
+    write(&repo.root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    let main = "refs/remotes/origin/main";
+    git(&repo.root, &["remote", "add", "origin", "../remote.git"])?;
+    git(&repo.root, &["update-ref", main, &repo.base])?;
+    git(
+        &repo.root,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", main],
+    )?;
+    Ok(())
+}
+
+fn turn_end(repo: &Repo, session: &str) -> Result<String, Box<dyn Error>> {
+    let mut child = command::program()?
+        .arg("hook")
+        .current_dir(&repo.root)
+        .env("CLAUDE_PROJECT_DIR", &repo.root)
+        .env("XDG_DATA_HOME", &repo.data)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let input = serde_json::json!({
+        "session_id": session,
+        "transcript_path": "/transcripts/one.jsonl",
+        "cwd": repo.root,
+        "permission_mode": "default",
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "last_assistant_message": "Done.",
+        "background_tasks": [],
+        "session_crons": [],
+    });
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    stdin.write_all(input.to_string().as_bytes())?;
+    drop(stdin);
+    let out = child.wait_with_output()?;
+    let heard = String::from_utf8([out.stdout, out.stderr].concat())?;
+    Ok(heard)
+}
+
+/// How many answers of the shell job stand in the records of the turn ends.
+fn shell_records(repo: &Repo) -> Result<usize, Box<dyn Error>> {
+    let mut count = 0;
+    for state in fs::read_dir(repo.data.join("hard-eng/records"))? {
+        count += usize::from(state?.path().join("shell.json").is_file());
+    }
+    Ok(count)
+}
+
 #[test]
-fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested {
+fn a_turn_end_reads_a_very_large_shell_script_quickly_and_the_check_reads_it_in_full() -> Tested {
     let dead = "stop() {\n  exit 1\n  echo never\n}\nstop\n";
     let words = "# a line of words\n".repeat(12_000);
     let large = format!("#!/bin/bash\n{words}echo one\n");
@@ -301,25 +352,30 @@ fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested 
     for (file, _) in edited {
         edit(&repo, file, "echo one\n", dead)?;
     }
-    let heard = said(&repo, "check", 1)?;
-    let note = "are not judged: big.sh, far.sh, reads.sh";
+    with_main(&repo)?;
+    let heard = turn_end(&repo, "one")?;
     let small = ["small.sh:5 SC2317", "find.sh:8 SC2317", "none.sh:6 SC2317"];
     has(&heard, &small);
-    has(&heard, &["sub/beside.sh:5 SC2317", note]);
-    lacks(&heard, &["big.sh:", "reads.sh:", "far.sh:", "own.sh:"]);
-    for file in ["small.sh", "find.sh", "none.sh", "sub/beside.sh"] {
-        edit(&repo, file, dead, "echo one\n")?;
+    has(&heard, &["sub/beside.sh:5 SC2317"]);
+    let far = "far.sh:5 SC2317";
+    lacks(&heard, &["big.sh:", "reads.sh:", far, "own.sh:"]);
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["big.sh:12004 SC2317", "reads.sh:7 SC2317"]);
+    for (file, _) in &files {
+        let text = fs::read_to_string(repo.root.join(file))?;
+        write(&repo.root, file, &text.replace(dead, "echo one\n"))?;
     }
-    // A plain number needs no quotes, and here nothing knows that it is one.
-    edit(
-        &repo,
-        "big.sh",
-        dead,
-        "count=1\necho $count\n: ${count:=2}\n",
-    )?;
+    // A plain number needs no quotes, and a turn end does not know that it is one.
+    let number = "count=1\necho $count\n: ${count:=2}\n";
+    edit(&repo, "big.sh", "echo one\n", number)?;
+    let heard = turn_end(&repo, "two")?;
+    lacks(&heard, &["SC2", "\"block\""]);
+    // The quick reading is no proof for a push.
+    assert_eq!(shell_records(&repo)?, 1, "{heard}");
     said(&repo, "check", 0)?;
     edit(&repo, "big.sh", "count=1\n", "count=`date`\nread count\n")?;
-    has(&said(&repo, "check", 1)?, &["big.sh:12003 SC2162"]);
+    has(&turn_end(&repo, "three")?, &["big.sh:12003 SC2162"]);
+    has(&said(&repo, "check", 1)?, &["big.sh:12004 SC2086"]);
     Ok(())
 }
 
@@ -506,43 +562,12 @@ fn a_check_and_a_turn_end_change_no_file_of_the_project_and_no_time() -> Tested 
         "lib.py",
         "def size() -> str:\n    return \"1\"\n",
     )?;
-    write(&repo.root, "AGENTS.md", &hard_eng::install::marked_block())?;
-    let main = "refs/remotes/origin/main";
-    git(&repo.root, &["remote", "add", "origin", "../remote.git"])?;
-    git(&repo.root, &["update-ref", main, &repo.base])?;
-    git(
-        &repo.root,
-        &["symbolic-ref", "refs/remotes/origin/HEAD", main],
-    )?;
+    with_main(&repo)?;
     let before = held(&repo.root)?;
     // The types are judged here with no limit, so that a busy machine does not end the turn end below at its ten seconds.
     has(&said(&repo, "check", 1)?, &["pkg/far.py:3 bad-assignment"]);
     assert_eq!(held(&repo.root)?, before, "check with a finding");
-    let mut child = command::program()?
-        .arg("hook")
-        .current_dir(&repo.root)
-        .env("CLAUDE_PROJECT_DIR", &repo.root)
-        .env("XDG_DATA_HOME", &repo.data)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let input = serde_json::json!({
-        "session_id": "one",
-        "transcript_path": "/transcripts/one.jsonl",
-        "cwd": repo.root,
-        "permission_mode": "default",
-        "hook_event_name": "Stop",
-        "stop_hook_active": false,
-        "last_assistant_message": "Done.",
-        "background_tasks": [],
-        "session_crons": [],
-    });
-    let mut stdin = child.stdin.take().ok_or("stdin")?;
-    stdin.write_all(input.to_string().as_bytes())?;
-    drop(stdin);
-    let out = child.wait_with_output()?;
-    let heard = String::from_utf8([out.stdout, out.stderr].concat())?;
+    let heard = turn_end(&repo, "one")?;
     has(&heard, &["pkg/far.py:3 bad-assignment"]);
     assert_eq!(held(&repo.root)?, before, "turn end");
     Ok(())
