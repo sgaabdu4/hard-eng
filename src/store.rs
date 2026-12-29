@@ -106,6 +106,15 @@ impl Store {
             .join(sha256_hex(root.as_os_str().as_encoded_bytes()))
     }
 
+    /// The same of the checkout of this repository whose tests ran last, for one that has no record of its own.
+    pub(crate) fn ran_last(&self, root: &Path) -> Option<PathBuf> {
+        let common = crate::git::common_dir(root).ok()?.canonicalize().ok()?;
+        let inside = root.strip_prefix(crate::git::repository(root).ok()?).ok()?;
+        let name = [common.as_os_str(), inside.as_os_str()].map(|one| one.as_encoded_bytes());
+        let name = sha256_hex(&name.join(&b'\0'));
+        Some(self.dir.with_file_name("ran").join(name))
+    }
+
     /// The compiled form of a tool's own scripts, beside the results. The folder of another version goes, also when a
     /// late write of an earlier run has made this one again.
     pub(crate) fn compiled(&self, tool: &str, version: &str) -> PathBuf {

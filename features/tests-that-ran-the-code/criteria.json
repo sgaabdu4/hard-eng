@@ -93,6 +93,15 @@
         "file": "tests/ran.rs",
         "test": "a_change_beside_the_code_runs_the_tests_that_it_can_reach"
       }
+    },
+    {
+      "id": "new-checkout",
+      "text": "A new checkout of the repository starts from the records of the checkout whose tests ran last, except a red test and a result that names its checkout.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_new_checkout_takes_over_what_the_last_one_ran"
+      }
     }
   ]
 }

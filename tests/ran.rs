@@ -924,3 +924,82 @@ fn a_run_that_fails_for_no_named_test_leaves_no_record() -> Done {
     }
     Ok(())
 }
+
+/// Another checkout of the same repository, with its packages, on the commit of the first one.
+fn beside(known: &Known, name: &str) -> Result<Known, Box<dyn Error>> {
+    let first = &known.0;
+    let top = first.root.parent().ok_or("no folder")?;
+    let root = top.join(name);
+    let path = root.to_str().ok_or("no text")?;
+    git(&first.root, &["worktree", "add", "-q", "--detach", path])?;
+    // The packages are not in Git, and each checkout installs its own.
+    copy_packages(&first.root, &root)?;
+    Ok(Known(Repo {
+        records: top.join(format!("{name}-records")),
+        xdg: first.xdg.clone(),
+        base: first.base.clone(),
+        root,
+    }))
+}
+
+fn copy_packages(from: &Path, to: &Path) -> Done {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_name() == "node_modules" {
+            ws::copy_tree(&entry.path(), &target, true)?;
+        } else if entry.file_type()?.is_dir() && target.is_dir() {
+            copy_packages(&entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_checkout_takes_over_what_the_last_one_ran() -> Done {
+    let known = Known::new("ran-beside", &[])?;
+    let new = beside(&known, "new")?;
+    // Any test can depend on such a file, so it is the same in both.
+    fs::write(new.0.root.join("notes.txt"), "One note.\n")?;
+    let ran = new.after(true, TWO.0, TWO.1)?;
+    assert_eq!(ran, names(&["two"]));
+    // The first one goes on with its own records.
+    let ran = known.after(true, "return a + start;", "return start + a;")?;
+    assert_eq!(ran, names(&["one"]));
+    Ok(())
+}
+
+#[test]
+fn a_new_checkout_with_another_package_or_a_red_test_takes_over_nothing_of_them() -> Done {
+    let known = Known::new("ran-beside-other", &[])?;
+    known.after(false, "return twice;", "return twice + 1;")?;
+    let new = beside(&known, "red")?;
+    // The red test has no record, and the text that its file has here is another one than there.
+    let ran = new.after(true, "return a + start;", "return start + a;")?;
+    assert!(ran.is_superset(&names(&["one", "two"])), "{ran:?}");
+    let other = beside(&known, "other")?;
+    fs::create_dir_all(other.0.root.join("node_modules/another"))?;
+    fs::write(
+        other.0.root.join("node_modules/another/package.json"),
+        "{\"name\":\"another\",\"version\":\"1.0.0\"}\n",
+    )?;
+    fs::write(other.0.root.join("notes.txt"), "One note.\n")?;
+    let (is_green, ran, said) = other.verify(&[])?;
+    assert!(is_green, "{said}");
+    assert!(ran.is_superset(&names(&ALL)), "{ran:?}: {said}");
+    Ok(())
+}
+
+#[test]
+fn a_result_that_names_its_checkout_stays_there() -> Done {
+    let place = "import { expect, test } from \"bun:test\";\n\ntest(`in ${process.cwd()}`, () => {\n  expect(1).toBe(1);\n});\n";
+    let file = "packages/shared/src/place.test.ts";
+    let known = Known::new("ran-beside-place", &[(file, place)])?;
+    let new = beside(&known, "new")?;
+    // Each test can depend on such a file, so only a record keeps one from running.
+    fs::write(new.0.root.join("notes.txt"), "One note.\n")?;
+    let (is_green, ran, said) = new.verify(&[])?;
+    assert!(is_green, "{said}");
+    assert_eq!(ran, names(&["place"]), "{said}");
+    Ok(())
+}

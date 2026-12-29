@@ -107,6 +107,8 @@ struct Said {
 /// The records of this project and what the edits since then can change.
 pub(crate) struct Ran {
     place: PathBuf,
+    /// Where another checkout of the repository looks when it has no record.
+    last: Option<PathBuf>,
     ground: String,
     files: BTreeMap<String, String>,
     /// The records of the tests that no edit can change.
@@ -118,6 +120,17 @@ pub(crate) struct Ran {
     edits: BTreeMap<String, Option<Edit>>,
     folder: Option<TempFolder>,
     recorder: PathBuf,
+}
+
+impl Book {
+    /// The bytes for another checkout. A result that names this one is true only here.
+    fn without(mut self, root: &Path) -> Result<Vec<u8>, CheckError> {
+        let real = root.canonicalize().map_err(io)?;
+        let shown = [git::shown(root), git::shown(&real)];
+        self.tests
+            .retain(|_, kept| !shown.iter().any(|root| kept.suite.contains(root)));
+        serde_json::to_vec(&self).map_err(|why| CheckError(why.to_string()))
+    }
 }
 
 fn kept(place: &Path) -> Option<Book> {
@@ -149,6 +162,7 @@ impl Ran {
         fs::write(&recorder, text).map_err(io)?;
         let mut ran = Ran {
             place: store.ran(&loaded.root),
+            last: store.ran_last(&loaded.root),
             ground: sha256_hex(format!("{}\n{outside}", named.ground()).as_bytes()),
             files,
             book: Book::default(),
@@ -158,7 +172,8 @@ impl Ran {
             folder: Some(folder),
             recorder,
         };
-        if let Some(book) = kept(&ran.place)
+        let last = || kept(ran.last.as_deref()?);
+        if let Some(book) = kept(&ran.place).or_else(last)
             && let Err(why) = ran.keep(loaded, book)
         {
             work::stat(&format!(
@@ -499,6 +514,9 @@ impl Ran {
             .collect();
         let bytes = serde_json::to_vec(&book).map_err(|why| CheckError(why.to_string()))?;
         sealed::keep(&self.place, "ran", &bytes);
+        if let Some(last) = &self.last {
+            sealed::keep(last, "ran", &book.without(&loaded.root)?);
+        }
         Ok(())
     }
 
