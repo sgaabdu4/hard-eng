@@ -221,7 +221,7 @@ impl Bench<'_> {
     /// Whether the project has a test that Deno runs, which no run here starts.
     pub(crate) fn leaves_out_deno(&self) -> bool {
         let of_deno = |file: &String| {
-            is_test_file(file)
+            crate::languages::deno::is_test(file)
                 && !work::has_modules_folder(file)
                 && crate::languages::is_of_deno(&self.root, file)
         };

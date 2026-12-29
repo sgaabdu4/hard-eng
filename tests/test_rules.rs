@@ -517,6 +517,36 @@ fn a_test_that_read_a_rewritten_text_file_while_it_loaded_is_named_in_a_pass() -
 }
 
 #[test]
+fn a_removed_test_that_deno_ran_is_named_and_not_judged() -> Fine {
+    let deno = |names: &[&str]| {
+        let tests = names
+            .iter()
+            .map(|name| format!("test(\"{name}\", () => {{}});\n"));
+        format!(
+            "import {{ test }} from \"node:test\";\n{}",
+            tests.collect::<String>()
+        )
+    };
+    let repo = app_two(
+        "rules-deno-removed",
+        &[
+            ("one.ts", lines(2)),
+            ("one.test.ts", test_of("one")),
+            ("fn/deno.json", "{}\n".to_owned()),
+            ("fn/a_test.ts", deno(&["stays", "goes"])),
+        ],
+    )?;
+    let of_deno = "packages/app-two/src/fn/a_test.ts";
+    write(&repo.root, of_deno, &deno(&["stays"]))?;
+    touch(&repo, "packages/app-two/src/one.test.ts")?;
+    let out = repo.run("verify")?;
+    let line =
+        format!("{JOB}: Deno ran these removed tests, so they are not judged: {of_deno}:3 goes");
+    assert!(said(&out).contains(&line), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
 fn a_package_leaves_with_its_tests_and_cannot_move_without_them() -> Fine {
     let (mut repo, _) = decided("rules-package-gone")?;
     locks::commit_matching_lock(&mut repo)?;
