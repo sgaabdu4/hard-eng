@@ -375,7 +375,6 @@ impl Branch<'_> {
 struct IntoDefault<'a> {
     name: &'a str,
     shared: String,
-    holds_all: bool,
     /// `gh pr create` reads the target of a request from this setting of Git too.
     setting: String,
     is_named: bool,
@@ -826,13 +825,13 @@ impl Push<'_> {
             commands(&open, judged)
         ));
         let is_elsewhere = |line: &&owed::Line| matches!(&line.state, owed::State::Owed { why, .. } if *why == owed::Why::OtherBase);
-        // After a release that landed by a merge or a squash the branch does not hold all of the default branch.
+        // Without its passes against the default branch the setting alone would let no release go.
         if let Some(into) = into.filter(|into| !into.is_named)
             && open.iter().any(is_elsewhere)
-            && (into.holds_all || {
-                let of_release = OfTree::read(&self.full, &tree, &into.shared, named)?;
-                !of_release.lines.iter().any(is_open)
-            })
+            && !OfTree::read(&self.full, &tree, &into.shared, named)?
+                .lines
+                .iter()
+                .any(is_open)
         {
             refused.lines.push(format!(
                 "Only for a release, whose request goes into {}: run `git config {} {}`, {AGAIN}",
@@ -880,7 +879,6 @@ impl Push<'_> {
         };
         Ok((shared != base.id).then(|| IntoDefault {
             name: &work.default,
-            holds_all: shared == *tip,
             shared,
             setting,
             is_named,
