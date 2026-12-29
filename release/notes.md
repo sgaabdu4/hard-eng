@@ -1,18 +1,19 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.28
+## New in 0.1.29
 
-- **No old findings:** a project with no finding owes no file for old ones, also when the findings of the base are not known.
-- **Flutter and Dart:** `versions` lists the exact Flutter or Dart version that hard-eng.json names. `versions move flutter` moves it there, in .fvmrc and .tool-versions, in workflows and in pubspec.yaml. It names each other YAML file and Dockerfile that still holds the old one, and .fvm/fvm_config.json with its usual key. The named Dart judges before the Dart of a Flutter when it is on PATH and no package needs Flutter, and else a line says which Dart judged. If hard-eng.json names a version by mistake, `check` can now say so, and `versions` names one that is overdue.
-- **Overrides:** an override goes over a step outside `^` only where each package that gets it takes the new version, or where the project names that package itself. One that does nothing is named, and so is a known fault that stays because of this.
-- **Releases:** a push of a release branch goes with its passes against the default branch too, when Git's setting for that branch names it as the target. A push that is refused although these passes are there names the setting.
-- **Fewer false stops:** a password in an address at example.com, example.net or example.org is no finding, a Flutter test with variants proves a row by its title, and a made Dart file that does not fit the old code is made again there.
-- **Clearer answers:** a file that changed during a run is named, and a pure move of Hard Eng asks for no look at screens.
-- **Old findings:** a branch can lower a first count, down to 0, but not below what its files have. So it can be released into a branch that held fewer. Each branch that takes such a file needs this version or a newer one.
-- **Screens:** a changed screen of a phone app says what to try in the real app.
-- **A correction:** the notes of 0.1.26 say that a gap in the Python versions of a lock is no fault. The right sentence is: a `uv.lock` may lack a gap that `requires-python` in pyproject.toml has. A lock that keeps out a version which pyproject.toml takes is still named.
+- **Old findings:** old Python type faults stay old when a change adds a link to a skill or a picture.
+- **Bun:** an update of the lock file is told less: no install script of a package that the project trusts, and no lower version when only a higher one went that nobody asks for any more.
+- **Large reviews:** the printed steps for the parts of a large change work.
+- **Looks at screens:** a clean look holds when the picture differs and the only files that changed in Git are tests, files of tools, or styles and components of other pages. Any other changed file can ask again, and so does each look at an app that reads files of `--data`. The brief of a look names a part that fades out.
+- **Deno tests:** the raw cover of a run no longer stays in the records, and what earlier versions left there goes by itself, in the background.
+- **Flutter and Dart versions:** `versions move` leaves an image with a digest as it is, and names it when the old version stands beside the digest. It names each .sh and .bash script, Dockerfile, Makefile and TOML file with a line that still names the SDK and its old version, and it moves `flutterSdkVersion`.
+- **Apps:** an app that `hard-eng apps` starts keeps its program while other runs of Bun begin and end, unless the project asks for `--bun` itself or has a package named bun or node.
+- **Fewer lines in vain:** a refused push names the setting for a release only when the passes against the default branch are there, and `versions move` does not name a known fault that goes with the same move.
+- **Old findings:** the step for a refused release says that the request into its branch also clears its own share and is counted.
+- **Dart repairs:** a generated file of a package in a folder is made again for the old code too.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.28/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.29/text/pages/update.md).
 
 ## What it does
 
@@ -51,7 +52,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.28-linux-x64.gz` and `hard-eng-0.1.28-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.29-linux-x64.gz` and `hard-eng-0.1.29-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
