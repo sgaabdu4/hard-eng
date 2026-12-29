@@ -281,6 +281,8 @@ pub(crate) struct Answer {
     pub(crate) copies: Digests,
     /// The packages whose script `build` ran before the test.
     pub(crate) built: BTreeSet<String>,
+    /// The copies that a generator made again for the old code.
+    pub(crate) made_again: BTreeSet<String>,
 }
 
 impl Answer {
@@ -405,7 +407,8 @@ pub(crate) fn run(
         };
         // Each run without the part would only tell that the file does not compile.
         if !asks.is_empty() && asks.iter().all(needs_part) {
-            return Ok(attempt(root, head, &runners, asks, Some(&copies))?.0);
+            let (answers, _) = attempt(root, head, &runners, asks, Some((&copies, false)))?;
+            return remade(root, head, &runners, asks, (answers, &copies));
         }
     }
     let (mut answers, unbuilt) = attempt(root, head, &runners, asks, None)?;
@@ -430,8 +433,51 @@ pub(crate) fn run(
     if copies.is_empty() && unbuilt.is_empty() {
         return Ok(answers);
     }
-    let (second, _) = attempt(root, head, &runners, &again, Some(&copies))?;
+    let (second, _) = attempt(root, head, &runners, &again, Some((&copies, false)))?;
+    let second = remade(root, head, &runners, &again, (second, &copies))?;
     for (at, answer) in stopped.into_iter().zip(second) {
+        if let Some(slot) = answers.get_mut(at) {
+            *slot = answer;
+        }
+    }
+    Ok(answers)
+}
+
+/// A copy of a made Dart file holds what the new code asks for, so the old code does not compile with it or passes. Then
+/// its generator makes it again on each side whose source is another one. That takes up to a minute, so it comes last.
+fn remade(
+    root: &Path,
+    head: &str,
+    runners: &Runners<'_>,
+    asks: &[Ask],
+    (mut answers, copies): (Vec<Answer>, &Copies),
+) -> Result<Vec<Answer>, CheckError> {
+    let mut stale: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut again = Vec::new();
+    for (at, ask) in asks.iter().enumerate() {
+        let is_open = |answer: &Answer| did_not_start(answer) || answer.passes_before();
+        if !ask.needs(Runner::Dart) || !answers.get(at).is_some_and(is_open) {
+            continue;
+        }
+        let is_stale = match stale.get(ask.commit.as_str()) {
+            Some(is_stale) => *is_stale,
+            None => {
+                let found = dart_replay::stale(root, head, copies, |source| {
+                    Ok(git::file_at(root, &ask.commit, source)?)
+                })?;
+                *stale.entry(&ask.commit).or_insert(!found.is_empty())
+            }
+        };
+        if is_stale {
+            again.push((at, ask.clone()));
+        }
+    }
+    if again.is_empty() {
+        return Ok(answers);
+    }
+    let (places, again): (Vec<usize>, Vec<Ask>) = again.into_iter().unzip();
+    let (last, _) = attempt(root, head, runners, &again, Some((copies, true)))?;
+    for (at, answer) in places.into_iter().zip(last) {
         if let Some(slot) = answers.get_mut(at) {
             *slot = answer;
         }
@@ -491,13 +537,14 @@ fn lay(checkout: &Path, files: &Laid) -> Result<(), CheckError> {
     Ok(())
 }
 
-/// Gives also the packages that need a build. Only the second attempt makes it.
+/// Gives also the packages that need a build. Only the second attempt makes it. `second` holds the copies, and whether
+/// the made Dart files among them are made again.
 fn attempt(
     root: &Path,
     head: &str,
     runners: &Runners<'_>,
     asks: &[Ask],
-    second: Option<&Copies>,
+    second: Option<(&Copies, bool)>,
 ) -> Result<(Vec<Answer>, BTreeSet<String>), CheckError> {
     let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
     booking::run(root, jobs::TEST, units.iter(), |lease| {
@@ -514,6 +561,7 @@ fn attempt(
         let mut runs = BTreeMap::new();
         let mut unbuilt = BTreeSet::new();
         let mut faults = Vec::new();
+        let mut made_again = BTreeSet::new();
         // The old code runs first, so no order of the commit IDs decides what the head finds.
         let mut wanted: Vec<_> = wanted.into_iter().collect();
         wanted.sort_by_key(|(side, _)| *side == Tree::Plain(head));
@@ -541,7 +589,7 @@ fn attempt(
                         None => BTreeMap::new(),
                     };
                     let run = |files: &_| runners.start(&prepared, commit, lease, files, &refused);
-                    if let Some(copies) = second {
+                    if let Some((copies, _)) = second {
                         copies.write(prepared.root())?;
                         let start = |command| lease.output(command);
                         if let Some(bun) = &program
@@ -550,6 +598,14 @@ fn attempt(
                         {
                             faults.push(built::fault(&missing, commit));
                         }
+                    }
+                    if let Some((copies, true)) = second
+                        && let Some(sdk) = &runners.dart
+                    {
+                        let place = (root, &prepared, head);
+                        let (told, made) = dart_replay::make_again(place, sdk, lease, copies)?;
+                        faults.extend(told);
+                        made_again.extend(made);
                     }
                     unbuilt.extend(missing);
                     let untracked = prepared.checkout().untracked()?;
@@ -602,10 +658,11 @@ fn attempt(
                         State::Owed(_) => State::Owed(vec![side]),
                     };
                 }
-                answer.copies = second.map(Copies::digests).unwrap_or_default();
+                answer.copies = second.map(|(copies, _)| copies.digests()).unwrap_or_default();
                 if second.is_some() {
                     answer.built.clone_from(&unbuilt);
                 }
+                answer.made_again.clone_from(&made_again);
                 answer.causes.extend(faults.iter().cloned());
                 answer
             })
@@ -637,6 +694,7 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
         causes,
         copies: Digests::new(),
         built: BTreeSet::new(),
+        made_again: BTreeSet::new(),
     }
 }
 
