@@ -614,9 +614,11 @@ pub(crate) fn of_commit(
     }
     if let Some(mut set) = old::known(root, &tree)? {
         let changed = changed_with(root, commit, &generated)?;
+        if !changed.is_empty() {
+            old::save_lent(&set, root, &tree, &generated)?;
+        }
         let left = set.leave_out(jobs::ANALYZE, &changed);
         if !left.is_empty() {
-            set.save(root, &tree)?;
             println!(
                 "hard-eng pin: this request changes what generated files are made from, and that commit was judged with those of now. So these are not counted as old: {}. When one of them is old, repair it here, or change that file in a request of its own",
                 first_of(&left, PLACES)
@@ -662,7 +664,7 @@ fn lend(root: &Path, place: &Path, commit: &str) -> Result<BTreeSet<String>, Che
 
 /// The files that changed since the commit and the Dart files that a generator made from one of them, as
 /// `lib/a.g.dart` from `lib/a.dart`. None when it made nothing from a changed file.
-fn changed_with(
+pub(crate) fn changed_with(
     root: &Path,
     commit: &str,
     generated: &BTreeSet<String>,

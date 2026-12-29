@@ -1047,6 +1047,11 @@ fn generated_files_of_a_changed_source_bring_no_old_finding() -> Fine {
     assert!(said.text.contains(left), "{}", said.text);
     assert!(!said.text.contains(row), "{}", said.text);
     assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+    // With the source of the base commit these files fit it, so what they bring there is old.
+    world.put(SOURCE, "void main() {}\n")?;
+    let said = world.pin(&["--write"])?;
+    assert!(said.text.contains(row), "{}", said.text);
+    assert!(!said.text.contains(left), "{}", said.text);
 
     let world = dart_request("pin-dart-same-source", &[ignored])?;
     world.put("lib/a.g.dart", "// new\n")?;

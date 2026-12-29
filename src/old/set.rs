@@ -1,5 +1,7 @@
 use super::others::Taken;
 use crate::git;
+use crate::jobs;
+use crate::pin;
 use crate::store::{Lookup, Store};
 use crate::tools::{self, sha256_hex};
 use crate::work::CheckError;
@@ -41,6 +43,14 @@ struct Row {
     key: Key,
     count: u64,
     places: Vec<(Place, u64)>,
+}
+
+/// What a run found whose generated files were made from other sources than its own.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lent {
+    generated: BTreeSet<String>,
+    findings: Vec<Row>,
 }
 
 struct Text {
@@ -188,23 +198,28 @@ impl Set {
         all
     }
 
-    fn bytes(&self) -> Result<Vec<u8>, CheckError> {
-        let rows: Vec<Row> = self
-            .0
+    fn rows(&self) -> Vec<Row> {
+        self.0
             .iter()
             .map(|(key, held)| Row {
                 key: key.clone(),
                 count: held.count,
                 places: held.places.clone().into_iter().collect(),
             })
-            .collect();
-        serde_json::to_vec(&rows)
-            .map_err(|error| CheckError(format!("the findings cannot be written: {error}")))
+            .collect()
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, CheckError> {
+        written(&self.rows())
     }
 
     fn read(bytes: &[u8]) -> Result<Self, String> {
         let rows: Vec<Row> =
             serde_json::from_slice(bytes).map_err(|_| "the findings are not valid".to_owned())?;
+        Set::of_rows(rows)
+    }
+
+    fn of_rows(rows: Vec<Row>) -> Result<Self, String> {
         let mut set = Set::default();
         for Row { key, count, places } in rows {
             let held = Held {
@@ -232,6 +247,39 @@ impl Set {
     }
 }
 
+/// Keeps a run whose generated files were made from sources that changed since this tree.
+pub(crate) fn save_lent(
+    set: &Set,
+    root: &Path,
+    tree: &str,
+    generated: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    let lent = Lent {
+        generated: generated.clone(),
+        findings: set.rows(),
+    };
+    store()?.replace_report(&key(&git::prefix(root)?, tree)?, &written(&lent)?)
+}
+
+fn written(value: &impl Serialize) -> Result<Vec<u8>, CheckError> {
+    serde_json::to_vec(value)
+        .map_err(|error| CheckError(format!("the findings cannot be written: {error}")))
+}
+
+/// Without the findings that the generated files can have brought. None when their sources are those of the tree
+/// again: then the run says nothing about them, and a new one does.
+fn without_lent(root: &Path, tree: &str, lent: Lent) -> Result<Stored, CheckError> {
+    let changed = pin::changed_with(root, tree, &lent.generated)?;
+    if changed.is_empty() {
+        return Ok(Stored::None);
+    }
+    let set = Set::of_rows(lent.findings).map(|mut set| {
+        set.leave_out(jobs::ANALYZE, &changed);
+        set
+    });
+    Ok(set.map_or_else(Stored::Damaged, Stored::Set))
+}
+
 pub(crate) enum Stored {
     Set(Set),
     None,
@@ -240,14 +288,17 @@ pub(crate) enum Stored {
 
 /// The findings of the last finished run over this tree.
 pub(crate) fn stored(root: &Path, tree: &str) -> Result<Stored, CheckError> {
-    stored_of(&git::prefix(root)?, tree)
+    stored_of(root, &git::prefix(root)?, tree)
 }
 
 /// The same for the project in this folder of the repository, such as `apps/shop/`.
-pub(crate) fn stored_of(place: &str, tree: &str) -> Result<Stored, CheckError> {
+pub(crate) fn stored_of(root: &Path, place: &str, tree: &str) -> Result<Stored, CheckError> {
     let read = match store()?.lookup(&key(place, tree)?) {
         Lookup::Miss => return Ok(Stored::None),
-        Lookup::Report(bytes) => Set::read(&bytes),
+        Lookup::Report(bytes) => match serde_json::from_slice(&bytes) {
+            Ok(lent) => return without_lent(root, tree, lent),
+            Err(_) => Set::read(&bytes),
+        },
         Lookup::Damaged(why) => Err(why),
         Lookup::Hit(_) | Lookup::Coverage(_) => Err("it holds another result".into()),
     };
