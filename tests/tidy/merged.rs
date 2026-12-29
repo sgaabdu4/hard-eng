@@ -55,20 +55,35 @@ fn aside(world: &World) -> Vec<PathBuf> {
     all
 }
 
-/// The marker of a set aside folder under the new name of it, as if it was made long ago.
-fn age_marker(world: &World, from: &str, to: &str) -> Tested {
-    let all = common(world).join("hard-eng-removed/markers");
-    fs::rename(all.join(from), all.join(to))?;
-    let then = std::time::SystemTime::now() - Duration::from_secs(8 * 86_400);
-    let file = fs::File::options().write(true).open(all.join(to))?;
-    Ok(file.set_modified(then)?)
+/// Gives a set aside folder a name as if it lay there for years.
+fn make_old(world: &World, folder: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let name = folder.file_name().and_then(|name| name.to_str());
+    let name = name.ok_or("no name")?;
+    let (_, rest) = name.split_once('-').ok_or("no time")?;
+    let all = common(world).join("hard-eng-removed");
+    let old = format!("5-{rest}");
+    fs::rename(folder, all.join(&old))?;
+    fs::rename(
+        all.join("markers").join(name),
+        all.join("markers").join(&old),
+    )?;
+    Ok(all.join(old))
 }
 
-/// What a marker holds: when Git made the folder of the worktree.
+fn set_aside(world: &World, branch: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let end = format!("-wt_{branch}");
+    let is_its = |one: &PathBuf| one.to_str().is_some_and(|one| one.ends_with(&end));
+    Ok(aside(world)
+        .into_iter()
+        .find(is_its)
+        .ok_or("not set aside")?)
+}
+
+/// What a marker begins with: when Git made the folder of the worktree.
 fn made_at(world: &World, id: &str) -> Result<String, Box<dyn Error>> {
     use std::os::unix::fs::MetadataExt;
     let made = fs::metadata(common(world).join("worktrees").join(id).join("commondir"))?;
-    Ok(format!("{}.{}", made.mtime(), made.mtime_nsec()))
+    Ok(format!("{}.{} seen", made.mtime(), made.mtime_nsec()))
 }
 
 fn why(world: &World, branch: &str, words: &str) -> Tested {
@@ -147,14 +162,8 @@ fn a_merged_worktree_is_set_aside_with_its_branch_and_can_come_back() -> Tested 
             .is_err()
     );
     // After its days it goes for good, and a younger one stays.
-    let name = folder
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("no name")?;
-    let (_, rest) = name.split_once('-').ok_or("no time")?;
-    let old = folder.with_file_name(format!("5-{rest}"));
-    fs::rename(folder, &old)?;
-    age_marker(&world, name, &format!("5-{rest}"))?;
+    let old = make_old(&world, folder)?;
+    let rest = "wt_done";
     world.git(
         &world.main,
         &[
@@ -689,7 +698,6 @@ fn each_set_aside_worktree_keeps_its_own_names_and_a_stopped_removal_is_finished
     let name = format!("{}-wt_half", u32::MAX);
     let half = all.join(&name);
     fs::rename(&trees[2], &half)?;
-    std::thread::sleep(Duration::from_millis(20));
     fs::write(all.join("markers").join(&name), made_at(&world, "wt-half")?)?;
     note(&world, &["one", "two", "half"], None)?;
     run(&world)?;
@@ -726,15 +734,7 @@ fn a_set_aside_rust_worktree_goes_after_its_days_and_what_was_moved_into_one_sta
     }
     note(&world, &["rust", "moved"], None)?;
     run(&world)?;
-    let of = |branch: &str| -> Result<PathBuf, Box<dyn Error>> {
-        let end = format!("-wt_{branch}");
-        let all = aside(&world);
-        let found = all
-            .into_iter()
-            .find(|one| one.to_str().is_some_and(|one| one.ends_with(&end)));
-        Ok(found.ok_or("not set aside")?)
-    };
-    let (rust, moved) = (of("rust")?, of("moved")?);
+    let (rust, moved) = (set_aside(&world, "rust")?, set_aside(&world, "moved")?);
     for part in parts {
         for made in ["app", "deps", ".fingerprint"] {
             assert!(!rust.join(part).join(made).exists(), "{part}/{made}");
@@ -745,13 +745,7 @@ fn a_set_aside_rust_worktree_goes_after_its_days_and_what_was_moved_into_one_sta
     world.write(&notes, "old.txt", "only here\n")?;
     fs::rename(&notes, moved.join("target/notes"))?;
     for folder in [&rust, &moved] {
-        let name = folder
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("no name")?;
-        let (_, rest) = name.split_once('-').ok_or("no time")?;
-        fs::rename(folder, folder.with_file_name(format!("5-{rest}")))?;
-        age_marker(&world, name, &format!("5-{rest}"))?;
+        make_old(&world, folder)?;
     }
     run(&world)?;
     let all = common(&world).join("hard-eng-removed");
@@ -828,5 +822,94 @@ fn a_run_that_was_stopped_while_it_deleted_goes_on_and_a_locked_branch_leaves_no
     assert_eq!(aside(&world).len(), 0);
     let refs = world.git(&world.main, &["for-each-ref", "refs/hard-eng/"])?;
     assert_eq!(refs, "");
+    Ok(())
+}
+
+#[test]
+fn a_write_at_any_moment_after_the_last_look_keeps_the_folder() -> Tested {
+    let names = ["during", "back", "copy", "same"];
+    let (world, trees) = world("merged-moments", &["package.json"], &names)?;
+    for tree in &trees {
+        world.write(tree, "node_modules/a/index.js", "made\n")?;
+        set_age(&world, tree, 1)?;
+    }
+    // Git forgets the worktree when its folder is in the Git folder already.
+    let all = common(&world).join("hard-eng-removed");
+    let script = format!(
+        "for one in {}/*-wt_during; do [ -e $one/.git ] && [ ! -e $one/late.txt ] && echo late > $one/late.txt; done",
+        World::shown(&all)
+    );
+    world.before_git("*'worktree remove'*", &script)?;
+    note(&world, &names, None)?;
+    run(&world)?;
+    let during = set_aside(&world, "during")?;
+    assert!(during.join("late.txt").exists() && !during.join("node_modules").exists());
+    make_old(&world, &during)?;
+    // The time of an edit says nothing when the clock was set back, so the size and the number count too.
+    let back = make_old(&world, &set_aside(&world, "back")?)?;
+    fs::write(back.join("package.json"), "{\"own\": 1}\n")?;
+    // A copy of the whole repository can have all times new.
+    let copy = make_old(&world, &set_aside(&world, "copy")?)?;
+    let other = world.path("other");
+    let copied = std::process::Command::new("cp")
+        .arg("-a")
+        .arg(&copy)
+        .arg(&other)
+        .status()?;
+    assert!(copied.success());
+    fs::remove_dir_all(&copy)?;
+    fs::rename(&other, &copy)?;
+    make_old(&world, &set_aside(&world, "same")?)?;
+    run(&world)?;
+    let left = aside(&world);
+    let left: Vec<&str> = left
+        .iter()
+        .filter_map(|one| one.file_name()?.to_str())
+        .collect();
+    let left: Vec<&&str> = left.iter().filter(|name| name.contains("-wt_")).collect();
+    let kept = ["kept-5-wt_back", "kept-5-wt_copy", "kept-5-wt_during"];
+    assert_eq!(left, kept.iter().collect::<Vec<_>>());
+    Ok(())
+}
+
+#[test]
+fn a_refused_worktree_gets_its_installed_packages_back() -> Tested {
+    let (world, trees) = world("merged-packages", &["package.json"], &["late", "link"])?;
+    for tree in &trees {
+        world.write(tree, "node_modules/a/index.js", "made\n")?;
+        set_age(&world, tree, 1)?;
+    }
+    let script = "[ -e \"$PWD/edit.txt\" ] || echo late > \"$PWD/edit.txt\"";
+    world.before_git("*/.hard-eng-wt-late*", script)?;
+    // A worktree that was moved, with a link to it at its old place.
+    fs::rename(&trees[1], world.path("elsewhere"))?;
+    std::os::unix::fs::symlink(world.path("elsewhere"), &trees[1])?;
+    note(&world, &["late", "link"], None)?;
+    run(&world)?;
+    why(&world, "late", "edit.txt")?;
+    assert!(trees[0].join("node_modules/a/index.js").exists());
+    why(&world, "link", "link")?;
+    assert!(trees[1].join("node_modules/a/index.js").exists());
+    Ok(())
+}
+
+#[test]
+fn a_session_start_goes_on_with_a_deletion_that_was_stopped() -> Tested {
+    let (world, _) = world("merged-goes-on", &[], &[])?;
+    let all = common(&world).join("hard-eng-removed");
+    let block = format!("{}\n<!-- hard-eng:end -->\n", hard_eng::install::START);
+    world.write(&world.main, "AGENTS.md", &block)?;
+    for left in ["trash/0/part.js", "markers/5-wt_gone"] {
+        world.write(&all, left, "left\n")?;
+        let event = json!({
+            "session_id": "one", "cwd": world.main, "hook_event_name": "SessionStart", "source": "startup",
+        });
+        world.hook(&event)?;
+        let until = Instant::now() + Duration::from_secs(20);
+        while all.join(left).exists() {
+            assert!(Instant::now() < until, "{left} is still there");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     Ok(())
 }
