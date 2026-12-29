@@ -18,7 +18,7 @@ pub(crate) type Jobs<'a, E> = dyn Fn(&Run, u32) -> Result<Vec<Job>, E> + 'a;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Pace {
     Fine,
-    /// Long, and the project has too few commits to say if that is new.
+    /// Long, and the project has too few commits to say if that is new, or the host did not tell the time.
     Told(String),
     Slow(Reason),
 }

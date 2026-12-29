@@ -406,6 +406,21 @@ fn archive_with(
     zip_of(&[(format!("{}/{job}.json", case.tree), body.into_bytes())])
 }
 
+/// The host gives 100 jobs at once and names the next page.
+fn page_of(jobs: &[Value], target: &str) -> Reply {
+    let page = target.split("&page=").nth(1);
+    let page = page.and_then(|page| page.parse().ok()).unwrap_or(1);
+    let some: Vec<&Value> = jobs.iter().skip((page - 1) * 100).take(100).collect();
+    let next = "<http://127.0.0.1/next>; rel=\"next\"".to_owned();
+    Reply {
+        links: (jobs.len() > page * 100)
+            .then_some(next)
+            .into_iter()
+            .collect(),
+        ..Reply::json(&json!({"total_count": jobs.len(), "jobs": some}))
+    }
+}
+
 fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port: u16) -> Reply {
     let count = &counts.0;
     let path = target.split('?').next().unwrap_or(target);
@@ -452,10 +467,10 @@ fn route(world: &World, counts: &(AtomicUsize, AtomicUsize), target: &str, port:
     let timed = (world.timed.iter())
         .find(|((run, attempt), _)| rest == format!("/actions/runs/{run}/attempts/{attempt}/jobs"));
     if let Some((_, jobs)) = timed {
-        return Reply::json(&json!({"total_count": jobs.len(), "jobs": jobs}));
+        return page_of(jobs, target);
     }
     if rest == jobs_path {
-        return Reply::json(&json!({"total_count": world.jobs.len(), "jobs": world.jobs}));
+        return page_of(&world.jobs, target);
     }
     if rest == format!("/actions/runs/{RUN}/artifacts") {
         return Reply::json(
@@ -1041,6 +1056,54 @@ fn a_long_time_in_a_project_with_few_commits_is_told_and_stops_nothing()
         assert_eq!(answer.code, Some(0), "{}", answer.err);
         let told = "The checks worked for 45 minutes: build, then browsers of";
         assert!(answer.out.contains(told), "{}", answer.out);
+    }
+    Ok(())
+}
+
+/// A matrix can have more jobs than the host gives at once.
+#[test]
+fn a_workflow_with_more_than_a_hundred_jobs_is_read_in_full() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-many")?;
+    let many = |last: &[Slot]| [&[("part", 0, 0, 5); 230][..], last].concat();
+    for (head, wanted) in [(LONG, Some(1)), (QUICK, Some(0))] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, &many(head));
+        let quick = many(QUICK);
+        world.others_ran(&[quick.as_slice(); 5]);
+        let more = world.jobs[0].clone();
+        world.jobs.extend((0..120).map(|at| {
+            let mut job = more.clone();
+            job["name"] = json!(format!("part {at}"));
+            job
+        }));
+        let answer = paced(&base, world)?;
+        assert_eq!(answer.code, wanted, "{}", answer.err);
+        assert_eq!(
+            answer.err.contains("checks-too-slow"),
+            wanted == Some(1),
+            "{}",
+            answer.err
+        );
+        assert!(!answer.out.contains("was not compared"), "{}", answer.out);
+    }
+    Ok(())
+}
+
+/// The host keeps no jobs of an old run for ever, and that says nothing about this request.
+#[test]
+fn a_time_that_the_host_does_not_give_is_told_and_stops_nothing() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-gone")?;
+    for gone in [OWN, 1002] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, LONG);
+        world.others_ran(&[QUICK; 5]);
+        world.timed.remove(&(gone, 1));
+        let answer = paced(&base, world)?;
+        assert_eq!(answer.code, Some(0), "{}", answer.err);
+        let told = format!(
+            "The time of the checks was not compared: GET /repos/{REPO}/actions/runs/{gone}/"
+        );
+        assert!(answer.out.contains(&told), "{}", answer.out);
     }
     Ok(())
 }

@@ -143,7 +143,7 @@ impl Witness for Host {
             .as_ref()
             .filter(|run| run.is_named && run.status == "completed")
         {
-            Some(run) => self.jobs(&config.repo, run.id, run.attempt)?,
+            Some(run) => self.all_jobs(&config.repo, run.id, run.attempt)?,
             None => Vec::new(),
         };
         Ok(Ok(Ran {
@@ -167,8 +167,15 @@ impl Witness for Host {
     fn slow(&self, config: &Config, base: &str, all: &[host::Run]) -> Result<Pace, CheckError> {
         let allowed = way_minutes(config, base)?;
         let recent = || self.recent_runs(&config.repo);
-        let jobs = |run: &host::Run, attempt| self.jobs(&config.repo, run.id, attempt);
-        Ok(real_time::judge(all, allowed, recent, &jobs)?)
+        let jobs = |run: &host::Run, attempt| self.all_jobs(&config.repo, run.id, attempt);
+        // It measures the speed alone, so an answer that is missing says nothing about the change.
+        let pace = real_time::judge(all, allowed, recent, &jobs);
+        Ok(pace.unwrap_or_else(|error| {
+            Pace::Told(format!(
+                " The time of the checks was not compared: {}",
+                error.0
+            ))
+        }))
     }
 
     fn records(
