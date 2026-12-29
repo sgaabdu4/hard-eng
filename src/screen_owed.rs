@@ -186,7 +186,7 @@ impl Owed {
 const DRAWS: &str = "css scss sass less tsx jsx vue svelte astro html mdx";
 
 /// Whether a changed file draws something at HEAD or at the base.
-fn draws(root: &Path, from: &str, path: &str) -> bool {
+pub(crate) fn draws(root: &Path, from: &str, path: &str) -> bool {
     let (stem, ending) = path.rsplit_once('.').unwrap_or((path, ""));
     let is_apart = crate::verify::is_test_file(path)
         || stem.ends_with(".stories")

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "Whoever changes a screen of a phone app learns what to try in the real app.",
+  "scope": "Changed screens of Flutter, Swift, Kotlin and Capacitor apps, in the lines of check and verify.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "told", "text": "A changed web screen counts when Capacitor puts it into a phone app, and the line names the smallest phone with the largest text, a hard stop and two quick taps.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_changed_web_screen_of_a_phone_app_says_what_to_try_in_the_app" } }
+  ]
+}
