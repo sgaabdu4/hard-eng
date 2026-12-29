@@ -189,8 +189,11 @@ impl Scope {
         lost.chain(stray).collect()
     }
 
-    pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Vec<String> {
-        crate::unjudged::played(&self.unstarted, &self.hosted, changes)
+    pub(crate) fn unjudged(&self, loaded: &work::Loaded) -> Vec<String> {
+        let browser = self.unstarted.iter().chain(&self.hosted).collect();
+        let mut lines = crate::unjudged::played(&self.unstarted, &self.hosted, &loaded.changes);
+        lines.extend(crate::lost_texts::lines(loaded, &browser));
+        lines
     }
 }
 
@@ -1223,7 +1226,7 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(of_deno).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(of_deno).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(loaded)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
@@ -1235,7 +1238,7 @@ fn verify_changed(
     lines.extend(loaded.unheld());
     lines.extend(scope.said.clone());
     lines.extend(loaded.freed());
-    lines.extend(scope.unjudged(&loaded.changes));
+    lines.extend(scope.unjudged(loaded));
     lines.extend(foreign::lines(
         &loaded.root,
         &loaded.changes,

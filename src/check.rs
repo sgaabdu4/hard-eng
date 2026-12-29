@@ -430,7 +430,7 @@ fn attempt(
     ledger.plan(&loaded.asked_base, expected.clone());
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let mut unjudged = loaded.unjudged();
-    unjudged.extend(scope.unjudged(&loaded.changes));
+    unjudged.extend(scope.unjudged(&loaded));
     let has_types = loaded.has_types();
     let diff_identity = loaded.diff_identity.clone();
     let commits = loaded.passed.clone();

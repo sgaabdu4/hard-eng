@@ -308,7 +308,12 @@ impl Loaded {
 
     /// The text of a changed file at the base commit. One start of Git reads the sources of all changed files, because a release changes thousands.
     pub(crate) fn base_text(&self, file: &str) -> Option<String> {
-        let is_kept = |file: &str| crate::tsc::is_source(file) || file.ends_with(".json");
+        let ends = |file: &str| {
+            crate::lost_texts::PAGES
+                .iter()
+                .any(|end| file.ends_with(end))
+        };
+        let is_kept = |file: &str| crate::tsc::is_source(file) || ends(file);
         let texts = self.base_texts.get_or_init(|| {
             let there: BTreeSet<&str> = self.base_files.iter().map(String::as_str).collect();
             let changed: BTreeSet<&str> = self

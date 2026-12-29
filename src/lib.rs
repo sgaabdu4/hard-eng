@@ -122,6 +122,7 @@ mod look;
 mod look_back;
 mod look_back_store;
 mod lost_checks;
+mod lost_texts;
 mod machine_programs;
 mod made_images;
 pub mod merge;
