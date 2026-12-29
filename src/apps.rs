@@ -452,6 +452,12 @@ impl Config {
         let programs = [own].into_iter().chain(PROGRAMS.map(PathBuf::from));
         let path = std::env::join_paths(programs)
             .map_err(|error| CheckError(format!("the temporary folder: {error}")))?;
+        // For `--bun` Bun keeps one folder with links to itself for all runs of the account, and each run writes them
+        // again. So it is there only for a package that would take the place of the program.
+        let has_own = ground.dir.ancestors().any(|folder| {
+            let bin = folder.join("node_modules/.bin");
+            ["bun", "node"].iter().any(|name| bin.join(name).exists())
+        });
         let mut command = work::tool_command(bun, &ground.dir);
         command
             .env("PATH", path)
@@ -459,7 +465,8 @@ impl Config {
             .env("TMPDIR", ground.folder.path().join("tmp"))
             .envs(FIXED)
             .envs(&self.settings)
-            .args(["run", "--bun"])
+            .arg("run")
+            .args(has_own.then_some("--bun"))
             .args(words);
         Ok(command)
     }
