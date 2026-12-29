@@ -8,7 +8,7 @@ use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -97,7 +97,7 @@ impl World {
 
     /// Makes each kind due again.
     fn forget_last(&self) -> Tested {
-        for kind in ["results", "analyzer", "tools", "leftovers"] {
+        for kind in ["results", "analyzer", "tools", "leftovers", "cover"] {
             match fs::remove_file(self.data.join(format!("cleaned-{kind}"))) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(error.into());
@@ -347,6 +347,79 @@ fn what_a_cut_off_write_left_goes_after_a_day_and_the_records_of_people_stay() -
     world.check()?;
     assert_eq!(gone(&left.each_ref()), left);
     assert_eq!(gone(&kept.each_ref()), Vec::<PathBuf>::new());
+    Ok(())
+}
+
+fn wait_until_gone(left: &[PathBuf]) {
+    let waits = Instant::now();
+    while left.iter().any(|path| path.exists()) {
+        assert!(waits.elapsed() < Duration::from_secs(10), "{left:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// #2055: earlier versions left the raw cover of each run of Deno's tests.
+#[test]
+fn the_old_raw_cover_of_deno_goes_by_itself_and_nothing_beside_it() -> Tested {
+    let world = World::new("store-cover")?;
+    let (tree, below) = ("a".repeat(40), format!("in-{}", "b".repeat(64)));
+    let cover = |place: &str, ago| world.folder(&format!("records/{place}/cover"), ago, 10);
+    let many = cover(&format!("{tree}/deno-test-0"), 2 * DAY)?;
+    for number in 0..5000 {
+        fs::write(many.join(format!("{number}.json")), "{}")?;
+    }
+    set_time(&many, 2 * DAY)?;
+    let left = [
+        many,
+        cover(&format!("{tree}/deno-test-12"), 2 * DAY)?,
+        cover(&format!("{below}/{tree}/deno-test-0"), 2 * DAY)?,
+    ];
+    let outside = world.folder("elsewhere", 9 * DAY, 10)?;
+    let linked = world.data.join(format!("records/{}", "c".repeat(40)));
+    fs::create_dir_all(linked.join("deno-test-0"))?;
+    symlink(&outside, linked.join("deno-test-0/cover"))?;
+    let kept = [
+        outside,
+        cover(&format!("{}/deno-test-0", "d".repeat(40)), DAY / 2)?,
+        cover(&format!("{tree}/python-test-0"), 9 * DAY)?,
+        cover(&format!("{tree}/deno-test-0/more"), 9 * DAY)?,
+        cover("notes/deno-test-0", 9 * DAY)?,
+        world.file(&format!("records/{tree}/deno-test-0/junit.xml"), 9 * DAY)?,
+        world.file(&format!("records/{tree}/deno-test-0/output.txt"), 9 * DAY)?,
+        world.file(&format!("records/{tree}/deno-test.json"), 9 * DAY)?,
+    ];
+    let said = world.check()?.said;
+    let told = "the raw test cover of 3 old Deno runs is being removed from ";
+    assert!(said.contains(told), "{said}");
+    // A run can write its cover at the old name as soon as the lock is free.
+    assert_eq!(gone(&left.each_ref()), left);
+    let again = cover(&format!("{tree}/deno-test-0"), 0)?;
+    let goes = left.map(|path| path.with_file_name("cover-that-goes"));
+    wait_until_gone(&goes);
+    assert_eq!(gone(&[&again]), Vec::<PathBuf>::new());
+    assert_eq!(gone(&kept.each_ref()), Vec::<PathBuf>::new());
+    world.forget_last()?;
+    let said = world.check()?.said;
+    assert!(!said.contains("raw test cover"), "{said}");
+
+    // A cleaning that was stopped left this one, and the name is taken.
+    let [first, ..] = &goes;
+    let stopped = world.folder(
+        &format!("records/{tree}/deno-test-0/cover-that-goes"),
+        0,
+        10,
+    )?;
+    assert_eq!(*first, stopped);
+    world.forget_last()?;
+    world.check()?;
+    wait_until_gone(&[stopped]);
+    assert_eq!(gone(&[&again]), Vec::<PathBuf>::new());
+
+    // A data folder that is named from the project is the same folder for the program that removes.
+    let last = cover(&format!("{tree}/deno-test-0"), 2 * DAY)?;
+    world.forget_last()?;
+    world.run(&["check", "--base", "HEAD"], &[("XDG_DATA_HOME", "../xdg")])?;
+    wait_until_gone(&[last]);
     Ok(())
 }
 
