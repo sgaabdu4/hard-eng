@@ -8,6 +8,7 @@ mod support;
 use language_repo::{Repo, git, has, project, said, workflow};
 use std::error::Error;
 use std::fs;
+use std::path::Path;
 use support::write;
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -167,6 +168,50 @@ fn a_new_line_needs_a_test_that_reaches_it() -> Tested {
     );
     fs::remove_file(repo.root.join("supabase/functions/pay/lone.ts"))?;
     passes(&repo, "verify")
+}
+
+fn files_below(folder: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            found.extend(files_below(&path)?);
+        } else {
+            found.push(path.to_str().ok_or("no name")?.to_owned());
+        }
+    }
+    Ok(found)
+}
+
+/// #2055: the raw cover of each run stayed in the records, thousands of files that nobody read again.
+#[test]
+fn a_run_keeps_its_report_and_no_raw_cover() -> Tested {
+    let repo = shop("deno-kept", &[])?;
+    let temp = repo.data.with_file_name("temp");
+    fs::create_dir(&temp)?;
+    for (count, code) in [("3", 1), ("2", 0)] {
+        write(&repo.root, PRICE, &PRICE_TEXT.replace('2', count))?;
+        write(&repo.root, TEST, &format!("{TEST_TEXT}// {count}\n"))?;
+        let out = command::program()?
+            .args(["verify", "--base", &repo.base])
+            .env("XDG_DATA_HOME", &repo.data)
+            .env("TMPDIR", &temp)
+            .current_dir(&repo.root)
+            .output()?;
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+    }
+    let kept = files_below(&repo.data.join("hard-eng/records"))?;
+    let of_deno: Vec<&str> = kept
+        .iter()
+        .filter_map(|path| path.split_once("/deno-test-0/"))
+        .map(|(_, name)| name)
+        .collect();
+    let of = |name: &str| of_deno.iter().filter(|one| **one == name).count();
+    assert_eq!((of("junit.xml"), of("output.txt")), (2, 2), "{of_deno:?}");
+    assert_eq!(of_deno.len(), 4, "{of_deno:?}");
+    let left = files_below(&temp)?;
+    assert!(!left.iter().any(|path| path.contains("cover")), "{left:?}");
+    Ok(())
 }
 
 #[test]
