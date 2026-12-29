@@ -31,6 +31,7 @@ pub(crate) struct Bench<'a> {
     is_partial: bool,
     /// Which tests Playwright runs is read from the text of each one, so they are looked up one time.
     tests: OnceCell<BTreeSet<String>>,
+    has_deno: OnceCell<bool>,
     /// Dropped after the copy, so a signal ends the program only when the copy is removed.
     _cleanup: Hashing,
 }
@@ -139,6 +140,7 @@ pub(crate) fn with_copy<T>(
             lease,
             is_partial: copies.none_because.is_some(),
             tests: OnceCell::new(),
+            has_deno: OnceCell::new(),
             reports: TempFolder::create("hard-eng-faults")?,
             _cleanup: cleanup,
         })
@@ -225,7 +227,9 @@ impl Bench<'_> {
                 && !work::has_modules_folder(file)
                 && crate::languages::is_of_deno(&self.root, file)
         };
-        self.loaded.listed.iter().any(of_deno)
+        *self
+            .has_deno
+            .get_or_init(|| self.loaded.listed.iter().any(of_deno))
     }
 
     fn all_tests(&self) -> BTreeSet<String> {

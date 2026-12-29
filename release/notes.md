@@ -6,6 +6,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Plans:** a row can name a test of Deno, and a later change of a repaired file takes no proof away when the test came with the repair.
 - **Screens:** when a run stops, its cause comes first. A look names each host that no page reached.
 - **Fewer false stops:** a project with no old findings owes no file for them, and a gap in the Python versions of a lock is no fault.
+- **Removed tests beside Deno:** when a change removes a Bun test, `test-rules` no longer starts the tests of Deno with Bun, so such a change can pass. A finding says that the tests of Deno were not asked. A removed `test` or `it` of a file that Deno ran is named and not judged.
 
 **Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.26/text/pages/update.md).
 

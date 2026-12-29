@@ -162,12 +162,20 @@ fn unmatched(
             }
         });
     };
+    // No report of Bun says whether a test that goes over to Deno runs there.
+    let is_kept = |old: &Case, new: &Case| {
+        old.is_of_deno
+            || !new.is_of_deno
+            || (new.is_plain || !old.is_plain) && (!new.is_guarded || old.is_guarded)
+    };
     for matches in [
         &untouched as &dyn Fn(&Case, &Case) -> bool,
         &unchanged,
         &same_file,
     ] {
-        take(&mut before, matches);
+        take(&mut before, &|old, new| {
+            matches(old, new) && is_kept(old, new)
+        });
     }
     let is_same = |old: &Case, new: &Case| old.key == new.key && old.body == new.body;
     if !before
@@ -192,10 +200,8 @@ fn unmatched(
     take(&mut before, &|old, new| {
         old.is_of_deno == new.is_of_deno && is_moved(old, new)
     });
-    // No report of Bun says whether the other one runs.
-    let surely_runs = |new: &Case| !new.is_of_deno || new.is_plain && !new.is_guarded;
     take(&mut before, &|old, new| {
-        surely_runs(new) && is_moved(old, new)
+        is_kept(old, new) && is_moved(old, new)
     });
     Ok(before)
 }
@@ -248,15 +254,26 @@ fn is_guarded(node: Node<'_>) -> bool {
     false
 }
 
-/// Whether each call around the node and its own has no word behind a dot but `each`.
+/// Options that keep a test or a group from running.
+const SWITCHES: [&str; 4] = ["skip", "todo", "ignore", "only"];
+
+/// Whether each call around the node and its own has no word behind a dot but `each`, and no such option.
 fn is_plain(source: &str, node: Node<'_>) -> bool {
     let above = std::iter::successors(Some(node), Node::parent);
-    let mut calls = above.filter_map(|one| one.child_by_field_name("function"));
-    calls.all(|callee| {
+    let mut calls = above.filter_map(|one| Some((one, one.child_by_field_name("function")?)));
+    calls.all(|(call, callee)| {
+        let is_switched = |part: Node<'_>| {
+            let text = source.get(part.byte_range()).unwrap_or_default();
+            part.kind() == "object" && SWITCHES.iter().any(|word| text.contains(word))
+        };
+        let given = call.child_by_field_name("arguments");
+        if given.is_some_and(|all| all.named_children(&mut all.walk()).any(is_switched)) {
+            return false;
+        }
         let text = source.get(callee.byte_range()).unwrap_or_default();
         let name = text.split('(').next().unwrap_or_default();
         let (first, words) = name.split_once('.').unwrap_or((name, "each"));
-        words == "each" && !first.starts_with('x')
+        words == "each" && !first.starts_with('x') && !name.contains('[')
     })
 }
 

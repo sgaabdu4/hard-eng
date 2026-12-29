@@ -1658,7 +1658,6 @@ fn a_removed_test_of_a_file_that_deno_ran_is_not_judged_with_bun() -> Fine {
         format!("{from}{head}{}", cases.concat())
     };
     let ten = "test(\"ten\", () => { if (price(10) !== 2) throw new Error(\"no\"); });\n";
-    let again = "test(\"ten again\", () => { if (price(10) !== 2) throw new Error(\"no\"); });\n";
     let node = "import { test } from \"node:test\";\n";
     let bdd = "import { it as test } from \"jsr:@std/testing/bdd\";\n";
     let fee = "export const fee = (count: number) => count + 1;\n";
@@ -1706,10 +1705,17 @@ fn a_removed_test_of_a_file_that_deno_ran_is_not_judged_with_bun() -> Fine {
     assert_eq!(at, [("src/price.test.ts", 3)]);
 
     // A copy that Deno leaves out takes no place either.
-    for (name, form, count) in [
-        ("runs", "test(", 0),
-        ("skips", "test.skip(", 1),
-        ("guards", "if (false) test(", 1),
+    let group = |start: &str| of_deno.replace(ten, &format!("{start}{ten}}});\n"));
+    for (name, copy, count) in [
+        ("runs", of_deno.clone(), 0),
+        ("skips", of_deno.replace("test(", "test.skip("), 1),
+        ("guards", of_deno.replace("test(", "if (false) test("), 1),
+        (
+            "switches",
+            group("test(\"g\", { skip: true }, () => {\n"),
+            1,
+        ),
+        ("names", group("test[\"skip\"](\"g\", () => {\n"), 1),
     ] {
         let project = Project::new(
             &format!("removed-copy-{name}"),
@@ -1720,10 +1726,37 @@ fn a_removed_test_of_a_file_that_deno_ran_is_not_judged_with_bun() -> Fine {
             ],
         )?;
         std::fs::remove_file(project.root.join("src/price.test.ts"))?;
-        let copy = of_deno.replace("test(", form);
         project.write(&format!("{functions}/a_test.ts"), &copy)?;
         assert_eq!(judged(&project)?.len(), count, "{name}");
     }
+
+    // One that stood in a loop before can stand in one there too.
+    let looped = |text: &str| text.replace(ten, &format!("for (const _ of [1]) {{ {ten}}}\n"));
+    let project = Project::new(
+        "removed-loop-moves",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &looped(&of_bun)),
+            ("src/other.test.ts", &file(&[LOOSE])),
+        ],
+    )?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    project.write(&format!("{functions}/a_test.ts"), &looped(&of_deno))?;
+    assert_eq!(judged(&project)?, []);
+
+    // Settings of Deno that the change brings hide no test that it switches off beside them.
+    let project = Project::new(
+        "removed-under-new-settings",
+        &[
+            ("src/price.ts", PRICE),
+            ("parts/price.test.ts", &of_bun),
+            ("src/other.test.ts", &file(&[LOOSE])),
+        ],
+    )?;
+    project.write("parts/deno.json", "{}\n")?;
+    let off = of_bun.replace("test(", "if (false) test(");
+    project.write("parts/price.test.ts", &off)?;
+    assert_eq!(judged(&project)?.len(), 1);
 
     // A test that comes over from Deno is a new one for Bun.
     let project = Project::new(
