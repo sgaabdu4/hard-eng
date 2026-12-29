@@ -38,6 +38,7 @@ const page = JSON.stringify({
   shade: process.env.SHADE ?? "none",
   other: process.env.OTHER ?? "none",
   home: process.env.HOME,
+  shared: process.env.PATH?.includes("bun-node"),
   place: process.env.CLOUDFLARE_CF_FETCH_ENABLED ?? "asked",
   banner: process.env.WRANGLER_HIDE_BANNER ?? "shown",
   data: await read("local/data.txt"),
@@ -386,6 +387,8 @@ fn each_app_serves_its_own_commit_and_sees_only_what_was_named() -> Tested {
         assert_eq!(page["place"], "false");
         // Without this word `wrangler dev` asks the npm registry at each start for a newer version of itself.
         assert_eq!(page["banner"], "true");
+        // One folder for all runs of Bun: another run that ends takes the program away from an app that goes on.
+        assert_eq!(page["shared"], false);
     }
     let words = ["--setting", "SHADE", "--data", "local", "--build", "build"];
     let named = project.run(&words, "zero", "red")?;
@@ -396,6 +399,11 @@ fn each_app_serves_its_own_commit_and_sees_only_what_was_named() -> Tested {
         assert_eq!(page["data"], "one");
         assert_eq!(page["built"], "built red");
     }
+    // A package with the name of the program does not take its place.
+    let own = "import { chmodSync } from \"node:fs\";\nawait Bun.write(\"node_modules/.bin/bun\", \"#!/bin/sh\\nexit 9\\n\");\nchmodSync(\"node_modules/.bin/bun\", 0o755);\n";
+    project.commit(&[("build.ts", own)])?;
+    let beside = project.run(&["--build", "build"], "zero", "red")?;
+    assert_eq!(beside.page(1)?["text"], "HEAD");
     let inner = project.run(&["--app", "packages/web"], "zero", "red")?;
     assert_eq!(inner.page(1)?["text"], "WEB");
     project.run(&[], "seven", "red")?.says(7, &[]);

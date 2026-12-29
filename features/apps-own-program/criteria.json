@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "An app that hard-eng apps starts keeps its program while other runs of Bun begin and end.",
+  "scope": "The programs bun and node of the build and the start of both apps. A project that asks for --bun itself, or that has a package named bun or node, keeps the way it had.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "own-folder", "text": "The apps take bun and node from their own folder and not from the one that all runs of the account share, and a package named bun that is there before the start does not take the place of the program.",
+      "proof": { "kind": "test", "file": "tests/apps.rs", "test": "each_app_serves_its_own_commit_and_sees_only_what_was_named" } }
+  ]
+}
