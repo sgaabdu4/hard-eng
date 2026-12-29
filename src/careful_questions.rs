@@ -12,7 +12,8 @@ const LISTED: usize = 5;
 const RIGHTS: &str = "Lines of this change touch sign-in, rights, payments, uploads or personal data. Answer these for the places below and the code around them, and report only an answer that is a defect:
 - Who is the caller, and does the server take the user, role, tenant, owner and price from its own session or store, never from the request?
 - Does each way to read, list, export, change or delete this data check the right of the caller to this one record?
-- Does an expired, used or taken-back session, link, code or right stop at once?
+- What does this change, or the code around it, end: an old password or address, a used or expired code, a membership, a right? For each, list every other way in that stays open: a session, a key, a connected app, a token, a link, a read right on a stored row or file. A comment that calls one safe is no proof.
+- Does the code take an email, a phone or an account for somebody's own before that person proved it?
 - Can input change a query, a path, an address, a markup or the kind and size of a file?
 - Does a secret or personal data reach a log, an error, the browser or another service?";
 const SENDS: &str = "This change touches code that sends messages, or code that starts alone. Follow each start that no person makes, such as a timer, a queue or a retry, to each message that it sends. When the job fails half way and starts again, which stored record keeps a person from getting the message again, and what limits the count? A limit in memory is none. Can a test or a staging run reach a real person? Report a place only when the answer is a defect:";
