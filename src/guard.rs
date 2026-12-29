@@ -17,6 +17,8 @@ mod started;
 mod values;
 mod wait;
 
+pub(crate) use request::is_foreign;
+
 pub(crate) use live::writes as writes_rows;
 use live::{Ask, Live};
 pub use live::{Packed, Script};

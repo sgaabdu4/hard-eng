@@ -75,7 +75,7 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
     let short = || handler(command, SHORT.to_string());
     let (tools, guard) = match name {
         CLAUDE => (
-            "Bash|Monitor|PowerShell|AskUserQuestion|Artifact|Write|Edit|NotebookEdit",
+            "Bash|Monitor|PowerShell|AskUserQuestion|Artifact|Write|Edit|NotebookEdit|mcp__github__create_pull_request|mcp__github__update_pull_request|mcp__github__merge_pull_request|mcp__plugin_github_github__create_pull_request|mcp__plugin_github_github__update_pull_request|mcp__plugin_github_github__merge_pull_request",
             guard_handler(command),
         ),
         _ => ("Bash", short()),
