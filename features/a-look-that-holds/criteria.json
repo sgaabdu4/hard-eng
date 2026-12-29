@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A clean look at a screen asks no reader again when no file of its page changed.",
+  "scope": "hard-eng look, for a screen whose last look on the branch has no open point.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "holds", "text": "A clean look holds until a file changes that can alter the page, and the brief names each part that is hidden at the end of its animation.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_clean_look_holds_until_a_file_that_the_page_uses_changes" } }
+  ]
+}

@@ -163,6 +163,16 @@ impl Owed {
         plain.max_by_key(near)
     }
 
+    /// Whether no file of this change can alter the page at this address. A page that is not known and a file that no
+    /// import joins to a page leave that open.
+    pub(crate) fn leaves(&self, route: &str) -> bool {
+        let covered = self.covered(&BTreeSet::from([route.to_owned()]));
+        !covered.is_empty()
+            && self.all.is_none()
+            && self.not_judged.is_empty()
+            && !self.pages.iter().any(|page| covered.contains(&page.route))
+    }
+
     pub fn missing(&self, routes: &BTreeSet<String>) -> Vec<&OwedPage> {
         let covered = self.covered(routes);
         self.pages
@@ -1422,6 +1432,18 @@ pub(crate) fn owed_since(
     root: &Path,
     base: &str,
     app: &str,
+    starts: [&[&str]; 2],
+    checkout: &Before,
+) -> Result<Owed, CheckError> {
+    let from = git::compared(root, base)?.from;
+    owed_between(root, &from, app, starts, checkout)
+}
+
+/// The pages of an app that differ by a file between `from` itself and the files on the disk.
+pub(crate) fn owed_between(
+    root: &Path,
+    from: &str,
+    app: &str,
     [starts_before, starts]: [&[&str]; 2],
     checkout: &Before,
 ) -> Result<Owed, CheckError> {
@@ -1435,8 +1457,7 @@ pub(crate) fn owed_since(
     if !root.join(app).is_dir() {
         return Err(CheckError(format!("the app folder {app} is not there")));
     }
-    let from = git::compared(&root, base)?.from;
-    let changes = git::changes(&root, &from)?;
+    let changes = git::changes(&root, from)?;
     let mut owed = Owed::default();
     for change in &changes {
         if !NATIVE_ENDINGS
@@ -1446,7 +1467,7 @@ pub(crate) fn owed_since(
             continue;
         }
         let source = if change.deleted {
-            git::file_at(&root, &from, &change.path)?
+            git::file_at(&root, from, &change.path)?
         } else {
             git::read_project_file(&root, &change.path)
         };
@@ -1460,7 +1481,7 @@ pub(crate) fn owed_since(
         own.is_some_and(|own| SCRIPTS.split(' ').any(|end| own == end))
     };
     let scripts: Vec<String> = changed.iter().filter(is_script).cloned().collect();
-    for (path, before) in git::texts_at(&root, &from, &scripts)? {
+    for (path, before) in git::texts_at(&root, from, &scripts)? {
         let now = git::read_project_file(&root, &path);
         if now.is_some_and(|now| format::is_same_code(&path, &before, &now)) {
             changed.remove(&path);
@@ -1471,7 +1492,7 @@ pub(crate) fn owed_since(
         .extend(data.map(|path| format!("{path}: {DATA}")));
     let drawing: Paths = changed
         .iter()
-        .filter(|path| draws(&root, &from, path))
+        .filter(|path| draws(&root, from, path))
         .cloned()
         .collect();
     let in_app = drawing.iter().find(|path| Path::new(path).starts_with(app));
@@ -1508,7 +1529,7 @@ pub(crate) fn owed_since(
         return Ok(owed);
     }
     owed.every = head.entries.keys().cloned().collect();
-    let old_files: Paths = git::files_at(&root, &from, ".")?.into_iter().collect();
+    let old_files: Paths = git::files_at(&root, from, ".")?.into_iter().collect();
     let mut before = pages_of(&old_files);
     let is_old = |route: &&String| before.entries.contains_key(*route);
     owed.old = owed.every.iter().filter(is_old).cloned().collect();
@@ -1520,12 +1541,12 @@ pub(crate) fn owed_since(
     let unfollowed = started.unfollowed;
     head.wide.extend(started.files);
     let old = if changed.contains(&manifest) {
-        json(git::file_at(&root, &from, &manifest)?)
+        json(git::file_at(&root, from, &manifest)?)
     } else {
         new
     };
     let then = |path: &str| {
-        let text = git::file_at(&root, &from, path).ok().flatten()?;
+        let text = git::file_at(&root, from, path).ok().flatten()?;
         String::from_utf8(text).ok()
     };
     let started_before = |files: &Paths| starting(old.as_ref(), app, files, starts_before, &then);
@@ -1542,7 +1563,7 @@ pub(crate) fn owed_since(
             continue;
         };
         if !keys.is_empty() {
-            let before = part(keys, git::file_at(&root, &from, path)?);
+            let before = part(keys, git::file_at(&root, from, path)?);
             if before.is_some() && before == part(keys, git::read_project_file(&root, path)) {
                 continue;
             }
@@ -1565,7 +1586,7 @@ pub(crate) fn owed_since(
                     std::process::id(),
                     work::unique()
                 ));
-                let held = DetachedCheckout::unfiltered(&root, &dir, &from)?;
+                let held = DetachedCheckout::unfiltered(&root, &dir, from)?;
                 checkout.get_or_init(|| held)
             }
         };

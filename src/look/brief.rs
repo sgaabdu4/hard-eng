@@ -399,6 +399,13 @@ Rules:
                     .join("; ")
             );
         }
+        if !seen.picture.held.is_empty() {
+            let _ = writeln!(
+                out,
+                "  shown at the moment when it is seen best, and hidden at the end of its animation: {}. That such a part is cut off or lies on another one is a fault only when a person meets that too",
+                first_of(&seen.picture.held, HOSTS)
+            );
+        }
         let like = |other: &&Seen| other.like.as_ref() == Some(&seen.name);
         let likes: Vec<String> = taken
             .screens
