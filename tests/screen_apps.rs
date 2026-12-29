@@ -1848,12 +1848,27 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     let none = project.look(&base, &[])?;
     none.says(
         0,
-        &["hard-eng look: clean", "No screen looks different"],
+        &[
+            "hard-eng look: clean",
+            "No screen that was compared looks different",
+        ],
         &[],
     );
     assert!(
         !project.started()?,
         "an app was started for a change of no page"
+    );
+
+    let native = "import SwiftUI\nstruct Row: View { var body: some View { Text(\"c\") } }\n";
+    project.commit(&[("ios/Row.swift", native)])?;
+    project.look(&base, &[])?.says(
+        0,
+        &[
+            "hard-eng look: clean",
+            "No screen that was compared looks different",
+            "Not looked at: 1 changed Flutter or native screen file, first ios/Row.swift: no check looks at them. Next step: open them on a device",
+        ],
+        &[],
     );
 
     let row = |last: &str| page("", &format!("<p>Your order for the week</p><p>{last}</p>"));

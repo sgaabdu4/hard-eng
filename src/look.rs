@@ -10,6 +10,7 @@ use crate::hook::handed;
 use crate::record::decimal;
 use crate::review_run::is_documents_since;
 use crate::screen_job;
+use crate::screen_owed;
 use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
@@ -418,7 +419,11 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
     }
     let (root, base) = (&args.root, &args.base);
     let review = || find_first::review_beside(root, base, &change.start, &change.head);
-    let (text, is_fine) = brief::answer(&change, &shelf, &taken, review);
+    let top = git::repository(&change.root)?;
+    let paths = git::changed_between(&top, &change.start, &change.head, "")?;
+    let native = screen_owed::native_screens(&top, paths.iter().map(String::as_str));
+    let unseen = screen_job::unseen(&native);
+    let (text, is_fine) = brief::answer(&change, &shelf, &taken, unseen.as_deref(), review);
     Ok((who + &text, is_fine))
 }
 

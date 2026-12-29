@@ -41,6 +41,20 @@ struct Entry {
     before: Option<ScreenApp>,
 }
 
+/// What is told of the changed screens that no browser shows.
+pub(crate) fn unseen(native: &[&str]) -> Option<String> {
+    let first = native.first()?;
+    let count = native.len();
+    let word = if count == 1 {
+        "screen file"
+    } else {
+        "screen files"
+    };
+    Some(format!(
+        "{count} changed Flutter or native {word}, first {first}: no check looks at them. Next step: open them on a device or an emulator, and tell the person what you saw"
+    ))
+}
+
 impl Entry {
     fn starts(&self) -> [Vec<&str>; 2] {
         [self.before.as_ref().unwrap_or(&self.now), &self.now].map(ScreenApp::starts)
@@ -309,17 +323,8 @@ impl<'a> Look<'a> {
         let kept = loaded.changes.iter().filter(|change| !change.deleted);
         let paths = kept.map(|change| change.path.as_str());
         let native = screen_owed::native_screens(&loaded.root, paths);
-        if let Some(first) = native.first() {
-            let count = native.len();
-            let word = if count == 1 {
-                "screen file"
-            } else {
-                "screen files"
-            };
-            found.lines.push(format!(
-                "{START}screens: {count} changed Flutter or native {word}, first {first}: no check looks at them. Next step: open them on a device or an emulator, and tell the person what you saw"
-            ));
-        }
+        let unseen = unseen(&native).map(|unseen| format!("{START}screens: {unseen}"));
+        found.lines.extend(unseen);
         let named: BTreeSet<String> = entries.iter().map(|entry| entry.app.clone()).collect();
         let mut folders: BTreeSet<&str> = loaded.pick.packages();
         for change in &loaded.changes {

@@ -260,6 +260,7 @@ pub(super) fn answer(
     change: &Change,
     shelf: &Shelf,
     taken: &Taken,
+    unseen: Option<&str>,
     review: impl FnOnce() -> String,
 ) -> (String, bool) {
     let mut out = String::new();
@@ -301,7 +302,7 @@ pub(super) fn answer(
             out,
             "hard-eng look: clean\n{}",
             match count {
-                0 => "No screen looks different from the base.".to_owned(),
+                0 => "No screen that was compared looks different from the base. `hard-eng verify` names a changed screen that nothing compares.".to_owned(),
                 1 => "The one screen that looks different has its look, with no open point."
                     .to_owned(),
                 _ => format!(
@@ -309,6 +310,9 @@ pub(super) fn answer(
                 ),
             }
         );
+        if let Some(unseen) = unseen {
+            let _ = writeln!(out, "Not looked at: {unseen}.");
+        }
         return (out, true);
     }
     brief(&mut out, change, shelf, taken, &owed);
