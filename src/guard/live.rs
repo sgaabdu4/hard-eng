@@ -286,6 +286,8 @@ pub struct Packed {
     pub is_deno: bool,
     /// The words that the call puts behind its text.
     pub after: Vec<String>,
+    /// The command goes to a folder that is not known here, so the package can be another one.
+    pub is_hidden: bool,
 }
 
 pub(super) struct Ask<'a> {
@@ -301,6 +303,8 @@ pub(super) struct Ask<'a> {
 enum Fault {
     Unmerged(String, String),
     Untried(String, String),
+    /// A script of the package starts a program that changes what runs outside this machine.
+    Outside(String, Refusal),
 }
 
 impl Live {
@@ -459,7 +463,15 @@ impl Live {
                 "npm" => "Cw",
                 _ => "CF",
             },
-            long: &["env-file", "filter", "cwd", "dir", "prefix", "workspace"],
+            long: &[
+                "env-file",
+                "filter",
+                "filter-prod",
+                "cwd",
+                "dir",
+                "prefix",
+                "workspace",
+            ],
             ..Form::default()
         };
         let (before, at) = scan(words, form, true);
@@ -469,6 +481,15 @@ impl Live {
         let (after, _) = match rest.split_first() {
             _ if name == "npm" => scan(rest, form, false),
             Some((step, rest)) if is_run(step) => scan(rest, form, true),
+            // The page of pnpm on containers names the package behind this command.
+            Some((step, rest)) if (name, &*step.text) == ("pnpm", "deploy") => {
+                let (mut all, at) = scan(rest, form, false);
+                all.retain(|one| {
+                    matches!(one, Argument::Value(option, value)
+                        if ["-F", "--filter", "--filter-prod"].contains(&&**option) && !value.text.is_empty())
+                });
+                (all, at)
+            }
             _ => (Vec::new(), 0),
         };
         let (folder, package) = (self.folder.clone(), self.package.clone());
@@ -476,7 +497,7 @@ impl Live {
             match argument {
                 Argument::Value(option, value) => match &**option {
                     "-C" | "--cwd" | "--dir" | "--prefix" => self.enter(Some(value)),
-                    "-F" | "-w" | "--filter" | "--workspace" => {
+                    "-F" | "-w" | "--filter" | "--filter-prod" | "--workspace" => {
                         self.package = Some(value.text.clone());
                     }
                     _ => {}
@@ -519,6 +540,10 @@ impl Live {
         if name == "bun" && !["run", "x"].contains(&step) {
             return self.run(call, name, words);
         }
+        // For a package of the workspace pnpm has a command of its own with this name, which starts no script.
+        if (name, step) == ("pnpm", "deploy") && self.package.is_some() {
+            return;
+        }
         if ["run", "run-script"].contains(&step) {
             let rest = rest.get(1..).unwrap_or_default();
             let (_, at) = scan(rest, form, true);
@@ -557,6 +582,7 @@ impl Live {
                 package: self.package.clone(),
                 is_deno: false,
                 after,
+                is_hidden: self.is_folder_hidden,
             };
             self.packaged.push((packed, self.values()));
         }
@@ -772,6 +798,9 @@ impl Live {
                 Fault::Untried(file, why) => {
                     format!("This run uses the production values of `{file}`, and {why}.")
                 }
+                Fault::Outside(script, why) => {
+                    format!("The package script `{script}` runs this: {}", why.text())
+                }
             },
         ))
     }
@@ -855,6 +884,16 @@ fn packaged(
                     let mut call = call.clone();
                     call.piped = reading.piped(call.at);
                     call.poured = reading.poured(call.at);
+                    let mut plain = call.clone();
+                    unwrap(&mut plain, &mut Vec::new());
+                    let carried = super::carried::tails(&reading, &call).unwrap_or_default();
+                    let outside = std::iter::once(&plain).chain(&carried).find_map(|call| {
+                        let (first, rest) = call.words.split_first()?;
+                        super::deploy::judge(super::program(&first.text), rest)
+                    });
+                    if let Some(why) = outside.filter(|_| !wanted.is_hidden) {
+                        return Some(Fault::Outside(wanted.name.clone(), why));
+                    }
                     inner.see(&call);
                     texts.append(&mut inner.texts);
                 }

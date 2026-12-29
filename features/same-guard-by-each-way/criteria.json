@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A package script that deploys is refused, and the message names it.",
+  "scope": "The guard of commands. A trial, a local start and a tool that only reads stay free.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "named", "text": "The guard reads the text of a package script. One that changes what runs outside is refused, and the message names it.",
+      "proof": { "kind": "test", "file": "tests/live_data.rs", "test": "a_package_script_that_changes_what_runs_outside_is_refused_by_its_name" } }
+  ]
+}
