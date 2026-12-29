@@ -760,6 +760,8 @@ fn a_set_aside_rust_worktree_goes_after_its_days_and_what_was_moved_into_one_sta
     )?;
     run(&world)?;
     assert!(!world.git(&world.main, &list)?.is_empty());
+    // Its marker is the reason of the next run.
+    assert!(all.join("markers/5-wt_moved").exists());
     fs::remove_dir_all(all.join("kept-5-wt_moved"))?;
     run(&world)?;
     assert_eq!(world.git(&world.main, &list)?, "");
@@ -943,5 +945,93 @@ fn committed_packages_and_a_second_name_of_a_made_file_keep_no_worktree() -> Tes
     let left = left.iter().filter_map(|one| one.to_str());
     let left: Vec<&str> = left.filter(|one| one.contains("-wt_")).collect();
     assert_eq!(left, Vec::<&str>::new());
+    Ok(())
+}
+
+#[test]
+fn data_between_installed_packages_lies_the_days_of_its_worktree() -> Tested {
+    let data = [
+        "node_modules/p/.env",
+        "node_modules/.prisma/dev.db",
+        ".venv/var/app.sqlite3",
+    ];
+    let branches = ["env", "prisma", "flask", "none"];
+    let (world, trees) = world(
+        "merged-data",
+        &["package.json", "pyproject.toml"],
+        &branches,
+    )?;
+    for (at, tree) in trees.iter().enumerate() {
+        // Packages bring keys and certificates.
+        world.write(tree, "node_modules/p/test/cert.pem", "made\n")?;
+        world.write(tree, ".venv/pyvenv.cfg", "home = /usr\n")?;
+        if let Some(file) = data.get(at) {
+            world.write(tree, file, "only here\n")?;
+        }
+        set_age(&world, tree, 1)?;
+    }
+    note(&world, &branches, None)?;
+    run(&world)?;
+    for (branch, file) in branches.iter().zip(data) {
+        let folder = set_aside(&world, branch)?;
+        assert_eq!(fs::read_to_string(folder.join(file))?, "only here\n");
+    }
+    assert!(!set_aside(&world, "none")?.join("node_modules").exists());
+    Ok(())
+}
+
+#[test]
+fn a_worktree_of_a_person_with_the_name_of_a_moved_one_stays_in_its_place() -> Tested {
+    let (world, trees) = world("merged-own-name", &[], &["done"])?;
+    let own = trees[0].with_file_name(".hard-eng-wt-done");
+    let args = ["worktree", "add", "-q", "-b", "own", World::text(&own)?];
+    world.git(&world.main, &args)?;
+    fs::rename(&trees[0], world.path("away"))?;
+    note(&world, &["done"], None)?;
+    run(&world)?;
+    assert!(own.join(".git").exists() && !trees[0].exists());
+    Ok(())
+}
+
+#[test]
+fn packages_that_cannot_go_back_stay_beside_what_took_their_place() -> Tested {
+    let (world, trees) = world("merged-new-packages", &["package.json"], &["new"])?;
+    world.write(&trees[0], "node_modules/a/index.js", "made\n")?;
+    set_age(&world, &trees[0], 1)?;
+    let script = "[ -e \"$PWD/node_modules\" ] || { mkdir -p \"$PWD/node_modules\"; echo new > \"$PWD/node_modules/new.js\"; echo late > \"$PWD/edit.txt\"; }";
+    world.before_git(
+        "*/.hard-eng-wt-new*",
+        &script.replace("mkdir", "/bin/mkdir"),
+    )?;
+    note(&world, &["new"], None)?;
+    run(&world)?;
+    why(&world, "new", "edit.txt")?;
+    assert!(trees[0].join("node_modules/new.js").exists());
+    let left = aside(&world);
+    assert!(
+        left.iter().any(|one| one.join("a/index.js").exists()),
+        "{left:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_run_that_cannot_open_the_repository_says_so_and_waits() -> Tested {
+    let (world, trees) = world("merged-separate", &[], &["done"])?;
+    set_age(&world, &trees[0], 1)?;
+    note(&world, &["done"], None)?;
+    // Git does not tell where the checkout of such a Git folder is.
+    let apart = world.path("apart");
+    fs::rename(common(&world), &apart)?;
+    fs::write(
+        common(&world),
+        format!("gitdir: {}\n", World::text(&apart)?),
+    )?;
+    world.program_in(&apart, &["hook", "tidy-merged"])?;
+    let notes: Value = serde_json::from_slice(&fs::read(apart.join("hard-eng-merged.json"))?)?;
+    assert!(
+        notes[0]["due"].as_u64() > Some(1) && notes[0]["why"].is_string(),
+        "{notes}"
+    );
     Ok(())
 }
