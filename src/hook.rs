@@ -296,7 +296,22 @@ pub(crate) fn at_work(root: &Path) -> Option<u32> {
 /// Whether the text names a process that lives, of any account.
 fn running(client: &str) -> bool {
     let client: i32 = client.parse().unwrap_or(0);
-    client > 1 && nix::sys::signal::kill(nix::unistd::Pid::from_raw(client), None).is_ok()
+    client > 1
+        && is_there(nix::sys::signal::kill(
+            nix::unistd::Pid::from_raw(client),
+            None,
+        ))
+}
+
+/// A process of another account refuses the question, and it lives.
+fn is_there(answer: nix::Result<()>) -> bool {
+    matches!(answer, Ok(()) | Err(nix::errno::Errno::EPERM))
+}
+
+#[test]
+fn a_process_of_another_account_lives() {
+    use nix::errno::Errno;
+    assert!(is_there(Ok(())) && is_there(Err(Errno::EPERM)) && !is_there(Err(Errno::ESRCH)));
 }
 
 /// Keeps that this session works in the project. A line, when the one before it still runs in another client.

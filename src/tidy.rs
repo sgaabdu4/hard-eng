@@ -361,7 +361,7 @@ impl Repository {
     }
 
     /// The worktree after it was moved to `at`: what a program that stood in it still wrote counts too.
-    pub(crate) fn look_at_moved(&self, tree: &Tree, at: &Path) -> Result<(), Why> {
+    pub(crate) fn look_at_moved(&self, tree: &Tree, admin: &Path, at: &Path) -> Result<(), Why> {
         let head = tidy_git::line(at, &["rev-parse", "HEAD"]).map_err(unread)?;
         if head != tree.head {
             return Err(why("it got a commit", "run `hard-eng tidy` again"));
@@ -374,7 +374,8 @@ impl Repository {
             linked: &linked,
             held: OnceCell::new(),
         };
-        tidy_work::contents(&places, Path::new(""))
+        tidy_work::contents(&places, Path::new(""))?;
+        tidy_work::submodule_commits(&self.anchor, at, admin)
     }
 
     /// The branch that goes with the worktree.

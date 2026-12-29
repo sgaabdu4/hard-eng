@@ -133,7 +133,9 @@ fn a_merged_worktree_is_set_aside_with_its_branch_and_can_come_back() -> Tested 
         .ok_or("no name")?;
     let (_, rest) = name.split_once('-').ok_or("no time")?;
     let old = folder.with_file_name(format!("5-{rest}"));
-    fs::rename(folder, &old)?;
+    // Its files were written now, which would keep it.
+    fs::remove_dir_all(folder)?;
+    fs::create_dir(&old)?;
     world.git(
         &world.main,
         &[
@@ -671,11 +673,11 @@ fn each_set_aside_worktree_keeps_its_own_names_and_a_stopped_removal_is_finished
     assert!(half.exists() && !world.has_branch("half")?);
     let listed = world.git(&world.main, &["worktree", "list"])?;
     assert_eq!(listed.lines().count(), 1, "{listed}");
-    let list = ["for-each-ref", "refs/hard-eng/removed/*wt_*/"];
+    let list = ["for-each-ref", "refs/hard-eng/removed/"];
     let refs = world.git(&world.main, &list)?;
     let count = |id: &str| {
         refs.lines()
-            .filter(|line| line.contains(&format!("/{id}")))
+            .filter(|line| line.contains("-wt_") && line.contains(&format!("/{id}")))
             .count()
     };
     assert_eq!((count(&shared), count(&own)), (2, 1), "{refs}");

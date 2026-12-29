@@ -141,7 +141,10 @@ impl Places<'_> {
             Some(top)
                 if top != name
                     && !is_repository(name)
-                    && (name.parent() != Some(top) || self.tree.join(name).is_dir()) => {}
+                    && (name.parent() != Some(top) || self.tree.join(name).is_dir()) =>
+            {
+                self.repositories(name, found);
+            }
             _ => self.walk(name, found),
         }
     }
@@ -177,7 +180,12 @@ impl Places<'_> {
                 return;
             };
             if is_installed(name) {
-                names.retain(|one| is_repository(one) || !self.tree.join(one).is_dir());
+                let is_file = |one: &PathBuf| is_repository(one) || !self.tree.join(one).is_dir();
+                let packages: Vec<PathBuf>;
+                (names, packages) = names.into_iter().partition(is_file);
+                for package in packages.iter().filter(|one| !one.ends_with(".cache")) {
+                    self.repositories(package, found);
+                }
             }
             for inner in names {
                 self.walk(&inner, found);
@@ -190,6 +198,37 @@ impl Places<'_> {
             && !tidy_cache::is_proved(self.tree, name)
         {
             self.keep(name, found);
+        }
+    }
+
+    /// The repositories between installed packages. A person can work in one, and no tool makes its commits again.
+    /// Only names are read, so that many packages cost little.
+    fn repositories(&self, name: &Path, found: &mut Vec<PathBuf>) {
+        let entries = fs::read_dir(self.tree.join(name)).into_iter().flatten();
+        let mut folders = Vec::new();
+        let mut bare = 0;
+        for entry in entries.flatten() {
+            let inner = name.join(entry.file_name());
+            if is_repository(&inner) {
+                return self.keep(&inner, found);
+            }
+            bare += u8::from(
+                ["HEAD", "objects", "refs"]
+                    .iter()
+                    .any(|one| inner.ends_with(one)),
+            );
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                folders.push(inner);
+            }
+        }
+        if bare == 3 {
+            return self.keep(name, found);
+        }
+        for folder in folders {
+            if found.len() >= NAMED {
+                return;
+            }
+            self.repositories(&folder, found);
         }
     }
 

@@ -20,10 +20,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub(crate) const RUN: &str = "tidy-merged";
-pub(crate) const LATER: &str = "It goes by itself with a later session or merge, when nothing in it would be lost and nothing used it for an hour, then lies 7 days in `hard-eng-removed` of the Git folder, and then it is deleted for good. `hard-eng tidy` there removes it now.";
+pub(crate) const LATER: &str = "It goes by itself with a later session or merge, when nothing in it would be lost and nothing used it for an hour, then lies 7 days in `hard-eng-removed` of the Git folder, without its installed packages, and then it is deleted for good. `hard-eng tidy` there removes it now.";
 pub(crate) const BY_HAND: &str = "After `git fetch origin`, `hard-eng tidy` there removes this worktree when nothing in it would be lost.";
 const NOTES: &str = "hard-eng-merged.json";
 const ASIDE: &str = "hard-eng-removed";
+/// Before the name of a folder that somebody wrote to after it was set aside.
+const WRITTEN: &str = "kept-";
 const REFS: &str = "refs/hard-eng/removed";
 const HOUR: u64 = 60 * 60;
 const DAY: u64 = 24 * HOUR;
@@ -188,11 +190,30 @@ pub(crate) fn merged(
     Ok(waits)
 }
 
+/// A line for each folder that somebody wrote to after it was set aside, and one for what `open` names.
+pub(crate) fn left(root: &Path) -> Vec<String> {
+    let Ok(common) = git::common_dir(root) else {
+        return Vec::new();
+    };
+    let entries = fs::read_dir(common.join(ASIDE)).into_iter().flatten();
+    let folders = entries.flatten().map(|one| one.path());
+    let is_written = |one: &PathBuf| {
+        let name = one.file_name().and_then(|name| name.to_str());
+        name.is_some_and(|name| name.starts_with(WRITTEN))
+    };
+    let told = folders.filter(is_written).map(|folder| {
+        format!(
+            "hard-eng merge: somebody wrote to {} after it was set aside, so it stays. Next step: take out what you need, then delete the folder.",
+            shell_word(&folder)
+        )
+    });
+    told.chain(open(&common)).collect()
+}
+
 /// One line for what still stays a day after its merge, told one time.
-pub(crate) fn left(root: &Path) -> Option<String> {
-    let common = git::common_dir(root).ok()?;
+fn open(common: &Path) -> Option<String> {
     let is_open = |note: &Note| !note.told && note.at + DAY < now() && note.why.is_some();
-    let open: Vec<Note> = notes(&common).into_iter().filter(is_open).collect();
+    let open: Vec<Note> = notes(common).into_iter().filter(is_open).collect();
     let named: Vec<String> = open
         .iter()
         .take(3)
@@ -207,7 +228,7 @@ pub(crate) fn left(root: &Path) -> Option<String> {
     if named.is_empty() {
         return None;
     }
-    change(&common, |all| {
+    change(common, |all| {
         for note in all.iter_mut().filter(|note| is_open(note)) {
             note.told = true;
         }
@@ -290,6 +311,9 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
         if note.proves(tree).is_none() {
             return Err("its branch has commits that were not merged".into());
         }
+        if finish(repository, tree)? {
+            continue;
+        }
         // A folder that is not there can be moved or on a disk that is away, so `assess` keeps it until Git prunes it.
         let done = repository.assess(tree).map_err(|why| why.what)?;
         refuse_worker(&done)?;
@@ -324,6 +348,29 @@ fn bring_back(tree: &Path) -> Result<(), String> {
             shell_word(&moved)
         )
     })
+}
+
+/// Ends the removal of a worktree that a stopped run had already put into the Git folder. Its files were looked at.
+fn finish(repository: &mut Repository, tree: &Tree) -> Result<bool, String> {
+    if tree.path.symlink_metadata().is_ok() {
+        return Ok(false);
+    }
+    let place = tree.path.join(".git");
+    let is_its = |folder: &PathBuf| {
+        let link = fs::read_to_string(folder.join(".git")).ok();
+        let admin = link.as_ref().and_then(|link| link.strip_prefix("gitdir: "));
+        let back =
+            admin.map(|admin| fs::read_to_string(Path::new(admin.trim_end()).join("gitdir")));
+        back.is_some_and(|back| back.is_ok_and(|back| Path::new(back.trim_end()) == place))
+    };
+    let mut all = aside(&repository.common).map(|(_, folder)| folder);
+    let Some(folder) = all.find(is_its) else {
+        return Ok(false);
+    };
+    tidy_git::remove(&repository.anchor, &tree.path)?;
+    repository.trees.retain(|one| one.path != tree.path);
+    drop_made(&folder);
+    Ok(true)
 }
 
 /// What a run that nobody watches asks beyond `tidy`.
@@ -406,12 +453,16 @@ fn put_away(
     if has_modules {
         std::os::unix::fs::symlink(moved, &done.path).map_err(|error| error.to_string())?;
     }
-    let looked = repository.look_at_moved(tree, moved);
+    let looked = repository.look_at_moved(tree, &done.admin, moved);
     if has_modules {
         fs::remove_file(&done.path).map_err(|error| error.to_string())?;
     }
     looked.map_err(|why| why.what)?;
-    let commits = logged(anchor, &done.admin.join("logs/HEAD"), &note.tip)?;
+    let mut commits = logged(anchor, &done.admin.join("logs/HEAD"), &note.tip)?;
+    // Names that only this worktree has go with it.
+    let own = ["for-each-ref", "--format=%(objectname)", "refs/worktree/"];
+    let own = git::escaped(&tidy_git::read(moved, &own)?);
+    commits.extend(own.lines().map(str::to_owned));
     let name = place(&repository.common, &done.path, now())?;
     let to = repository.common.join(ASIDE).join(&name);
     let put = keep_commits(anchor, &name, &commits)
@@ -434,7 +485,9 @@ fn logged(anchor: &Path, log: &Path, tip: &str) -> Result<Vec<String>, String> {
     let mut ids: Vec<&str> = ids.filter(is_one).collect();
     ids.sort_unstable();
     ids.dedup();
-    let lost = git::unreached(anchor, &ids, &[tip, "--all"]).map_err(|error| error.0)?;
+    // What another folder keeps goes with that one, maybe earlier.
+    let aside = format!("--exclude={REFS}/*");
+    let lost = git::unreached(anchor, &ids, &[tip, &aside, "--all"]).map_err(|error| error.0)?;
     Ok(lost.into_iter().chain([tip]).map(str::to_owned).collect())
 }
 
@@ -527,14 +580,39 @@ fn delete_branch(repository: &Repository, note: &Note) -> Result<(), String> {
 }
 
 fn delete_old(anchor: &Path, common: &Path) {
-    for (_, folder) in aside(common).filter(|(at, _)| at + STAYS <= now()) {
+    for (at, folder) in aside(common).filter(|(at, _)| at + STAYS <= now()) {
         let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
+        if crate::tidy_live::refuse_in_use(anchor, &folder, None).is_err() {
+            continue;
+        }
+        if is_written_after(&folder, at) {
+            // Under this name no later run looks at it, and `left` names it.
+            fs::rename(&folder, folder.with_file_name(format!("{WRITTEN}{name}"))).ok();
+            continue;
+        }
         if drop_names(anchor, name) {
             fs::remove_dir_all(&folder).ok();
         }
     }
+}
+
+/// Whether a file in the folder changed after that second. What is not read counts as changed.
+fn is_written_after(folder: &Path, at: u64) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return true;
+    };
+    entries.into_iter().any(|entry| {
+        let Ok((path, found)) = entry.and_then(|one| Ok((one.path(), one.metadata()?))) else {
+            return true;
+        };
+        if found.is_dir() {
+            is_written_after(&path, at)
+        } else {
+            u64::try_from(found.ctime()).is_ok_and(|changed| changed > at)
+        }
+    })
 }
 
 /// Takes back the names that `keep_commits` gave. Gives whether none is left.
