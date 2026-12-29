@@ -1,12 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.30
+## New in 0.1.31
 
-- **Commands of agents:** the guard now also refuses a package script whose text holds a deploy. A request that the GitHub connection of Claude Code opens, changes or merges meets the same rules as `gh`. A merge in another repository through that connection passes. The rules for the connection need the new hook settings: `pin move` writes them, and a project with the program on the PATH runs `hard-eng install` once.
-- **Scripts on the input:** the rules for pushes, commits, merges, deploys, live data and stopped programs now also hold for a command that a Python or Node text on the input starts. Text that such a script only prints or writes stays free.
-- **Patches and folders:** a command inside `bash -c` is judged in the folder where it runs. `git apply` now follows the rules for patches in `~/.local/share`, and the message says what to do.
+- **Versions of Hard Eng:** each change of the program is now compared with the last public version on six open projects before it can merge: what it catches, what it lets through, its time and its tokens. A worse number stops the merge. In a project nothing changes.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.30/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.31/text/pages/update.md).
 
 ## What it does
 
@@ -45,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.30-linux-x64.gz` and `hard-eng-0.1.30-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.31-linux-x64.gz` and `hard-eng-0.1.31-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
