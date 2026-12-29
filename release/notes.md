@@ -1,13 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.26
+## New in 0.1.27
 
-- **Versions:** a patched package is refused with its next step, and Swift packages are named as not read.
-- **Plans:** a row can name a test of Deno, and a later change of a repaired file takes no proof away when the test came with the repair.
-- **Screens:** when a run stops, its cause comes first. A look names each host that no page reached.
-- **Fewer false stops:** a project with no old findings owes no file for them, and a gap in the Python versions of a lock is no fault.
+- **Bun beside Deno:** a test that Bun cannot load because it uses `Deno` by that name or imports from `jsr:`, `npm:` or a web address no longer stops a request that removes a Bun test. `test-rules` names it in a line.
+- **Removed tests behind a broken step:** when a `beforeAll` fails against the new code, the removed tests behind it can go once other tests run the lines that they ran before.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.26/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.27/text/pages/update.md).
 
 ## What it does
 
@@ -46,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.26-linux-x64.gz` and `hard-eng-0.1.26-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.27-linux-x64.gz` and `hard-eng-0.1.27-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
