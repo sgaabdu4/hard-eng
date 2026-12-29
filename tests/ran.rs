@@ -1031,15 +1031,58 @@ fn a_test_that_can_tell_its_checkout_from_another_runs_in_each() -> Done {
         "import { basename } from \"node:path\";",
         "expect(basename(process.cwd())).toBe(\"ws\");",
     );
-    let files = [
-        ("packages/shared/src/kind.test.ts", kind.as_str()),
-        ("packages/shared/src/head.test.ts", &head),
-        ("packages/shared/src/started.test.ts", &started),
-        ("packages/shared/src/shell.test.ts", &shell),
-        ("packages/shared/src/folder.test.ts", &folder),
+    let list = one_test(
+        "list",
+        "import { readdirSync } from \"node:fs\";",
+        "expect(readdirSync(`${import.meta.dir}/../../..`, { withFileTypes: true }).filter((one) => one.isDirectory()).map((one) => one.name)).toContain([\".\", \"git\"].join(\"\"));",
+    );
+    let walk = one_test(
+        "walk",
+        "import { readdirSync } from \"node:fs\";",
+        "expect(readdirSync(`${import.meta.dir}/../../..`, { recursive: true })).toContain([\".\", \"git/HEAD\"].join(\"\"));",
+    );
+    let dot = one_test(
+        "dot",
+        "import { basename, resolve } from \"node:path\";",
+        "expect(basename(resolve(\".\"))).toBe(\"ws\");",
+    );
+    let none = one_test(
+        "none",
+        "import { basename, resolve } from \"node:path\";",
+        "expect(basename(resolve())).toBe(\"ws\");",
+    );
+    let page = one_test(
+        "page",
+        "import { basename } from \"node:path\";\nimport { pathToFileURL } from \"node:url\";",
+        "expect(basename(pathToFileURL(\".\").pathname)).toBe(\"ws\");",
+    );
+    // A promise that ends says nothing about a folder.
+    let waits = one_test(
+        "waits",
+        "",
+        "expect(await new Promise<void>((resolve) => { resolve(); })).toBe(undefined);",
+    );
+    let tests = [
+        ("dot", dot),
+        ("folder", folder),
+        ("head", head),
+        ("kind", kind),
+        ("list", list),
+        ("none", none),
+        ("page", page),
+        ("shell", shell),
+        ("started", started),
+        ("walk", walk),
     ];
+    let all: Vec<&str> = tests.iter().map(|(name, _)| *name).collect();
+    let of = |name: &str| format!("packages/shared/src/{name}.test.ts");
+    let mut files: Vec<_> = tests.iter().map(|(name, body)| (of(name), body)).collect();
+    files.push((of("waits"), &waits));
+    let files: Vec<_> = files
+        .iter()
+        .map(|(file, body)| (file.as_str(), body.as_str()))
+        .collect();
     let known = Known::new("ran-beside-git", &files)?;
-    let all = ["folder", "head", "kind", "shell", "started"];
     // The same files on another base, so that no result of the whole job is there.
     let mut same = beside(&known, "same")?;
     same.0.base = git(&same.0.root, &["rev-parse", "HEAD~1"])?;
@@ -1050,9 +1093,6 @@ fn a_test_that_can_tell_its_checkout_from_another_runs_in_each() -> Done {
     let edited = beside(&known, "edited")?;
     fs::write(edited.0.root.join("notes.txt"), "One note.\n")?;
     let ran = edited.after(false, TWO.0, TWO.1)?;
-    assert_eq!(
-        ran,
-        names(&["folder", "head", "kind", "shell", "started", "two"])
-    );
+    assert_eq!(ran, names(&[&all[..], &["two"]].concat()));
     Ok(())
 }

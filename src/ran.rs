@@ -707,6 +707,31 @@ const TELLS: [&str; 10] = [
     "rror.column",
 ];
 
+const HOMES: [&str; 7] = [
+    "cwd()", "{ cwd }", "PWD", ".git\"", ".git'", ".git`", ".git/",
+];
+
+/// Whether a call makes a whole path from a relative one, or from nothing.
+fn asks_for_home(text: &str) -> bool {
+    const QUOTES: [char; 3] = ['"', '\'', '`'];
+    // A promise has a `resolve()` too.
+    let has_paths = QUOTES.iter().any(|quote| {
+        ["node:path", "path"]
+            .iter()
+            .any(|name| text.contains(&format!("{quote}{name}{quote}")))
+    });
+    ["resolve(", "pathToFileURL("].iter().any(|call| {
+        text.split(call).skip(1).any(|rest| {
+            let rest = rest.trim_start();
+            let is_empty = rest.starts_with(')') && has_paths;
+            is_empty
+                || rest
+                    .strip_prefix(QUOTES)
+                    .is_some_and(|name| !name.starts_with('/'))
+        })
+    })
+}
+
 impl Marks {
     fn read<'a>(
         scripts: impl Iterator<Item = &'a String>,
@@ -726,11 +751,14 @@ impl Marks {
                 text.as_ref()
                     .is_none_or(|text| words.iter().any(|word| text.contains(word)))
             };
+            if text.as_deref().is_some_and(asks_for_home) {
+                marks.homes.insert(script.clone());
+            }
             for (paths, words) in [
                 (&mut marks.mocks, &["mock"][..]),
                 (&mut marks.hides, &HIDES),
                 (&mut marks.tells, &TELLS),
-                (&mut marks.homes, &["cwd()", "{ cwd }", "PWD"]),
+                (&mut marks.homes, &HOMES),
             ] {
                 if has(words) {
                     paths.insert(script.clone());
@@ -795,11 +823,13 @@ impl Judge<'_> {
     fn sees_checkout(&self, kept: &Kept) -> bool {
         let heard = &kept.heard;
         let mut seen = heard.reads.iter().chain(&heard.trees).chain(&heard.walks);
-        seen.any(|path| path.split('/').any(|part| part.eq_ignore_ascii_case(GIT)))
-            || kept
-                .files
-                .keys()
-                .any(|one| self.marks().homes.contains(one))
+        // The root lists `.git`, which is a folder in one checkout and a file in another.
+        seen.any(|path| {
+            path.is_empty() || path.split('/').any(|part| part.eq_ignore_ascii_case(GIT))
+        }) || kept
+            .files
+            .keys()
+            .any(|one| self.marks().homes.contains(one))
     }
 
     /// Why the test can end in another way now.
