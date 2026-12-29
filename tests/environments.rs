@@ -799,11 +799,16 @@ fn a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in() -> T
         assert!(!is_bad || said.contains("Take 28.12.0 or later"), "{said}");
         Ok(())
     };
-    for bad in ["11.0.0", "^27.3.0", "27", "~28.2.0", "28.11.0"] {
+    // 10.2.2 is the first that deletes, and an open number gets the newest of its row.
+    for bad in [
+        "10.2.2", "10.2.3", "10", "10.2", "10.x", "10.2.x", "^10.0.0", "~10", "~10.2.1", "11.0.0",
+        "^27.3.0", "27", "~28.2.0", "28.11.0",
+    ] {
         judge("package.json", &package(bad), true)?;
     }
     for good in [
-        "10.0.0", "28.12.0", "28", "^28.2.0", ">=11.0.0", "~28.14.0", "29.0.1", "latest",
+        "9.1.0", "^9.0.0", "10.0.0", "10.1", "~10.1.0", "10.2.1", "28.12.0", "28", "^28.2.0",
+        ">=11.0.0", "~28.14.0", "29.0.1", "latest",
     ] {
         judge("package.json", &package(good), false)?;
     }
@@ -820,8 +825,15 @@ fn a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in() -> T
         "npm ci # appwrite-cli@27.3.0 deletes",
         "echo appwrite-cli 27.3.0 is old;",
         "npm rm -g appwrite-cli@27.3.0;",
+        "npm ci && npm rm -g appwrite-cli@27.3.0;",
     ] {
         judge("deploy.sh", &script(good), false)?;
+    }
+    for bad in [
+        "npx appwrite-cli@27.3.0 push tables --force && rm -rf out;",
+        "rm -rf out; npx appwrite-cli@27.3.0",
+    ] {
+        judge("deploy.sh", &script(bad), true)?;
     }
     let lock = r#"{"lockfileVersion": 1, "packages": {"appwrite-cli": ["appwrite-cli@28.2.0", "", {}, ""]}}"#;
     judge("bun.lock", lock, true)?;
@@ -830,12 +842,29 @@ fn a_version_of_the_appwrite_cli_that_deletes_databases_is_not_brought_in() -> T
         r#"{"resolved": "https://registry.npmjs.org/appwrite-cli/-/appwrite-cli-28.2.0.tgz"}"#,
         true,
     )?;
+    // The first line of an entry holds the wish, the lines below it what is installed.
+    let yarn = |version: &str| {
+        format!(
+            "appwrite-cli@^10.0.0:\n  version \"{version}\"\n  resolved \"https://registry.yarnpkg.com/appwrite-cli/-/appwrite-cli-{version}.tgz#0\"\n"
+        )
+    };
+    judge("yarn.lock", &yarn("10.2.3"), true)?;
+    judge("yarn.lock", &yarn("10.1.0"), false)?;
+    let berry = "\"appwrite-cli@npm:^27.0.0\":\n  version: 27.3.0\n  resolution: \"appwrite-cli@npm:27.3.0\"\n";
+    judge("yarn.lock", berry, true)?;
     judge(
         "mise.toml",
         "[tools]\n\"npm:appwrite-cli\" = \"22.0.0\"\n",
         true,
     )?;
-    // Without tables in the config nothing can be deleted.
+    // A config that names no database at all loses every database of the project.
+    let empty = Project::new(
+        "settings-appwrite-cli-empty",
+        &[("appwrite.config.json", r#"{"projectId": "p"}"#)],
+    )?;
+    empty.write("package.json", &package("27.3.0"))?;
+    assert!(empty.check()?.contains(rule));
+    // Without a config the tool has no project to push to.
     let bare = Project::new("settings-appwrite-cli-bare", &[("README.md", "a\n")])?;
     bare.write("package.json", &package("27.3.0"))?;
     assert!(!bare.check()?.contains(rule));
