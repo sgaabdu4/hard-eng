@@ -5,7 +5,7 @@ use crate::forms;
 use crate::index_times;
 use crate::private::PrivateFolder;
 use crate::project::Project;
-pub(crate) use held::{HeldFile, commit_since, file_id, has_no_edit, held_at};
+pub(crate) use held::{HeldFile, commit_since, file_id, has_landed, has_no_edit, held_at};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;

@@ -86,3 +86,43 @@ pub(crate) fn has_no_edit(root: &Path) -> Result<bool, GitError> {
     let args = ["status", "--porcelain", "--untracked-files=no"];
     Ok(git(root, &args, None)?.is_empty())
 }
+
+/// If the branch on `origin` has all that `head` brings, also as other commits, as after a squash: a join of both gives it nothing new.
+pub(crate) fn has_landed(root: &Path, branch: &str, head: &str) -> Result<bool, GitError> {
+    let onto = super::resolve(root, &format!("refs/remotes/origin/{branch}"))?;
+    // No attribute of the project, such as `merge=ours`, hides that a part is not there.
+    let attributes = format!("--attr-source={}", super::EMPTY_TREE);
+    let args = [&attributes, "merge-tree", "--write-tree", &onto, head];
+    let joined = git(root, &args, None)?;
+    Ok(utf8(&joined)?.trim() == super::tree_of(root, &onto)?)
+}
+
+#[test]
+fn an_attribute_that_hides_a_conflict_makes_no_work_landed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = crate::private::PrivateFolder::create(&super::temp_dir(), "hard-eng-landed-")?;
+    let root = folder.path();
+    let run = |args: &[&str]| -> Result<String, GitError> {
+        let person = ["-c", "user.name=a", "-c", "user.email=a@example.invalid"];
+        let out = git(root, &[&person, args].concat(), None)?;
+        Ok(utf8(&out)?.trim().to_owned())
+    };
+    let commit = |list: &str| -> Result<String, Box<dyn std::error::Error>> {
+        std::fs::write(root.join("list.txt"), list)?;
+        run(&["add", "-A"])?;
+        run(&["commit", "-q", "-m", "a list"])?;
+        Ok(run(&["rev-parse", "HEAD"])?)
+    };
+    let mut init = crate::work::tool_command(Path::new("git"), root);
+    assert!(init.args(["init", "-q"]).status()?.success());
+    run(&["config", "merge.ours.driver", "true"])?;
+    std::fs::write(root.join(".gitattributes"), "list.txt merge=ours\n")?;
+    let old = commit("1\n2\n3\n")?;
+    let landed = commit("1\n2\n")?;
+    run(&["update-ref", "refs/remotes/origin/main", &landed])?;
+    run(&["checkout", "-q", "--detach", &old])?;
+    let work = commit("1\n3\n")?;
+    assert!(!has_landed(root, "main", &work).unwrap_or(false));
+    assert!(has_landed(root, "main", &old)?);
+    Ok(())
+}
