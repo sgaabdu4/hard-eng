@@ -484,7 +484,7 @@ fn to_lower(base: &[Cohort], given: &[Cohort], present: &[Cohort]) -> Vec<String
     });
     let lower: Vec<String> = lower.collect();
     let head = format!(
-        "If this request releases a branch, write these lower counts into {FILE} of that branch first, in a request of its own, and clear what is above them:"
+        "If this request releases a branch, write these lower counts into {FILE} of that branch first, in a request of its own. It clears what is above them. An ordinary request clears its own share too and is counted with hard-eng old count:"
     );
     let head = (!lower.is_empty()).then_some(head);
     head.into_iter().chain(lower).collect()

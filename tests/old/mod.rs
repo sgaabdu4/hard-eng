@@ -1551,7 +1551,7 @@ fn a_refused_release_names_the_counts_that_its_branch_must_lower_first() -> Fine
     let said = old(&repo, &ask)?;
     assert_eq!(said.code, Some(1), "{}", said.text);
     let step = format!(
-        "in a request of its own, and clear what is above them:\n{OTHER}: first 0\n{WAITS}: first 20\n"
+        "in a request of its own. It clears what is above them. An ordinary request clears its own share too and is counted with hard-eng old count:\n{OTHER}: first 0\n{WAITS}: first 20\n"
     );
     assert!(said.holds(&step), "{}", said.text);
 
@@ -1560,6 +1560,26 @@ fn a_refused_release_names_the_counts_that_its_branch_must_lower_first() -> Fine
     let said = old(&repo, &ask)?;
     assert_eq!(said.code, Some(0), "{}", said.text);
     assert!(!said.holds("releases a branch"), "{}", said.text);
+
+    // The request into the branch that does what the step says.
+    let branch = plain("old-release-branch")?;
+    put(&branch, "tests/pages.py", &waits(1..=25))?;
+    let base = started(&branch)?;
+    put(&branch, "tests/pages.py", &waits(1..=18))?;
+    whole(&branch)?;
+    assert_eq!(old(&branch, &["count", "--base", &base])?.code, Some(0));
+    let base = commit(&branch)?;
+    put(&branch, FILE, &entries(&[(WAITS, 20, 1)]))?;
+    let ask = ["--base", base.as_str()];
+    let said = old(&branch, &ask)?;
+    assert_eq!(said.code, Some(1), "nothing cleared: {}", said.text);
+    put(&branch, "tests/pages.py", &waits(1..=16))?;
+    whole(&branch)?;
+    let said = old(&branch, &["count", "--base", &base])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let said = old(&branch, &ask)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(fs::read_to_string(branch.root.join(FILE))?.contains("\"first\":20"));
     Ok(())
 }
 

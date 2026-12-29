@@ -10,7 +10,7 @@
       "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_request_that_owes_nothing_brings_no_first_count_below_its_findings" } },
     { "id": "counted-requests-stay", "text": "The same holds for a rule that requests already counted, also when the request counts once more.",
       "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_lower_first_count_allows_what_is_there_after_the_counted_requests_too" } },
-    { "id": "release-step", "text": "A refused release names each first count that its branch must lower before, one line for each rule. A rule with the first count of the base file is not named.",
+    { "id": "release-step", "text": "A refused release names each first count that its branch must lower before, one line for each rule. A rule with the first count of the base file is not named. The request into the branch that does what the step says passes.",
       "proof": { "kind": "test", "file": "tests/old/mod.rs", "test": "a_refused_release_names_the_counts_that_its_branch_must_lower_first" } },
     { "id": "lowered-with-a-new-version", "text": "A release that also moves the version takes the lowered first counts.",
       "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_release_with_a_moved_version_takes_first_counts_that_were_lowered" } },
