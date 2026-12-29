@@ -2,11 +2,13 @@
 use crate::analyzer::kept;
 use crate::store::{self, Store};
 use crate::{booking, git, origin, tools, work};
+use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, SystemTime};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -19,6 +21,7 @@ const STORE_SIZE: u64 = 5_000_000_000;
 const ANALYZER_SIZE: u64 = 1_000_000_000;
 const TOLD_ABOVE: u64 = 100_000_000;
 const LOCK: &str = "clean.lock";
+const COVER_THAT_GOES: &str = "cover-that-goes";
 /// The folders of the data folder in which the program writes a file under another name first.
 const WRITTEN: [&[&str]; 9] = [
     &[],
@@ -35,11 +38,12 @@ const WRITTEN: [&[&str]; 9] = [
 type Kind = fn(&mut Sweep) -> io::Result<()>;
 
 /// Each kind with the name of the stamp of its last cleaning.
-const KINDS: [(&str, Kind); 4] = [
+const KINDS: [(&str, Kind); 5] = [
     ("cleaned-results", results),
     ("cleaned-analyzer", analyzer),
     ("cleaned-tools", tool_versions),
     ("cleaned-leftovers", leftovers),
+    ("cleaned-cover", raw_cover),
 ];
 
 /// The end of `check` and `verify`. Nothing here changes the exit code.
@@ -372,6 +376,58 @@ fn leftovers(sweep: &mut Sweep) -> io::Result<()> {
         done = done.and(fs::remove_file(file).map(|()| sweep.removed += size));
     }
     done
+}
+
+/// What versions up to 0.1.28 left: up to millions of small files, so nobody waits while they go.
+fn raw_cover(sweep: &mut Sweep) -> io::Result<()> {
+    let is_tree =
+        |name: &str| name.len() >= 40 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let mut trees = sweep.below(&["records"])?;
+    for project in sweep.below(&["records"])? {
+        if project.name.starts_with("in-") {
+            trees.extend(sweep.entries(&project.path).unwrap_or_default());
+        }
+    }
+    let mut old = Vec::new();
+    for tree in trees.iter().filter(|tree| is_tree(&tree.name)) {
+        for run in sweep.entries(&tree.path).unwrap_or_default() {
+            if run.name.starts_with("deno-test-") {
+                let found = sweep.entries(&run.path).unwrap_or_default().into_iter();
+                old.extend(found.filter(|one| {
+                    let is_old = one.name == "cover" && age(&one.found) >= DAY;
+                    one.found.is_dir() && (is_old || one.name == COVER_THAT_GOES)
+                }));
+            }
+        }
+    }
+    // The rest goes on another day: a command has room for about a megabyte of names.
+    old.truncate(2000);
+    // The program that removes goes on after the lock is free, when a run can write its cover at the old name again.
+    // What it leaves when it is stopped has a name that the next cleaning finds.
+    let mut goes = BTreeSet::new();
+    for one in old {
+        let to = one.path.with_file_name(COVER_THAT_GOES);
+        if one.path == to || fs::rename(&one.path, &to).is_ok() {
+            goes.insert(to);
+        }
+    }
+    if goes.is_empty() {
+        return Ok(());
+    }
+    Command::new("nice")
+        .args(["/bin/rm", "-rf", "--"])
+        .args(&goes)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    eprintln!(
+        "hard-eng: the raw test cover of {} old Deno runs is being removed from {}",
+        goes.len(),
+        git::shown(&sweep.data.join("records"))
+    );
+    Ok(())
 }
 
 #[test]
