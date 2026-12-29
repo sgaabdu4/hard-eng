@@ -485,6 +485,41 @@ fn a_page_that_listens_for_unload_is_new() -> Fine {
 }
 
 #[test]
+fn a_page_that_loads_much_more_script_than_before_is_told_one_time() -> Fine {
+    let browser = browser()?;
+    let grown =
+        |now: usize, more: &'static str| -> Result<Vec<String>, Box<dyn std::error::Error>> {
+            let side = |size: usize| {
+                serve(move |path| match path {
+                    "/a" | "/b" => Reply::ok(&page(&format!(
+                        "<p>a</p><script src=/app.js></script>{more}"
+                    ))),
+                    "/app.js" => Reply::ok(&"//".repeat(size / 2)),
+                    path if path.ends_with(".js") => Reply::ok("//"),
+                    _ => Reply::none(),
+                })
+            };
+            let (base, head) = (side(150_000)?, side(now)?);
+            let mut words = vec!["--base", &base, "--head", &head, "--width", "390"];
+            words.extend(["--route", "/a", "--route", "/b"]);
+            words.extend(browser.iter().map(String::as_str));
+            let plan = Plan::read(&words).map_err(|bad| format!("{bad:?}"))?;
+            Ok(run(&plan, &tool()?, None)
+                .map_err(|why| format!("{why:?}"))?
+                .new_lines())
+        };
+    let heavy = grown(450_000, "")?;
+    assert!(
+        matches!(&*heavy, [line] if line.contains("loads 450 kB of its own scripts")),
+        "{heavy:?}"
+    );
+    assert_eq!(grown(390_000, "")?, Vec::<String>::new());
+    let development = "<script src=/_next/static/development/a.js></script>";
+    assert_eq!(grown(450_000, development)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
 fn a_key_frame_rule_that_animates_a_size_or_a_place_is_new() -> Fine {
     let moved = |frames: &str, body: &str| {
         format!(

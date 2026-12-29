@@ -168,6 +168,17 @@ impl Finding {
         matches!(self.fault, Fault::Layout { rule, .. } if rule.is_told())
     }
 
+    fn weight(&self) -> Option<i64> {
+        let is_weight = matches!(
+            self.fault,
+            Fault::Layout {
+                rule: Rule::ScriptWeight,
+                ..
+            }
+        );
+        is_weight.then(|| self.harm())
+    }
+
     fn is_signed_out(&self) -> bool {
         matches!(
             self.fault,
@@ -610,6 +621,11 @@ fn tag(element: &str) -> Option<&str> {
 }
 
 impl<'a> Capture<'a> {
+    fn weight(&self) -> i64 {
+        let mut all = self.facts.findings.iter().filter_map(Finding::weight);
+        all.next().unwrap_or_default()
+    }
+
     fn gone(&self, head: &CaptureFacts, used: &BTreeSet<Key<'a>>) -> Gone<'a> {
         let faults = self.facts.findings.iter();
         let gone = faults.filter(|one| !has_measured(head, one) && !used.contains(&one.key()));
@@ -739,7 +755,10 @@ fn screen(capture: &CaptureFacts) -> Screen<'_> {
     (&capture.route, capture.state.as_deref(), capture.width)
 }
 
-/// Every finding at the head is in exactly one list.
+/// How much more script a page may load than at the base, in 1000 bytes before compression.
+const MORE_SCRIPT: i64 = 250;
+
+/// Every finding at the head is in one list at most: the weight of a page counts only when it grew.
 pub fn judge(screens: &Screens) -> Judged {
     let facts = &screens.0;
     let base = Base::new(facts);
@@ -756,6 +775,13 @@ pub fn judge(screens: &Screens) -> Judged {
             .map(|one| one.gone(capture, &used))
             .unwrap_or_default();
         for finding in &capture.findings {
+            if let Some(weight) = finding.weight()
+                && near
+                    .filter(|one| one.facts.state == capture.state)
+                    .is_none_or(|one| weight - one.weight() <= MORE_SCRIPT)
+            {
+                continue;
+            }
             let cause = match near.and_then(|one| one.read(finding)) {
                 _ if old.contains(&finding.key()) => None,
                 // The base fault of this number stands for another head fault.
@@ -788,6 +814,21 @@ pub fn judge(screens: &Screens) -> Judged {
                 None => judged.old.push(seen),
             }
         }
+    }
+    // A library in the shared script weighs on each page, so the page that grew most stands for all.
+    let grown = judged.new.iter().filter_map(|one| {
+        let old = one.was.as_ref().and_then(Finding::weight);
+        Some(one.seen.finding.weight()? - old.unwrap_or_default())
+    });
+    if let Some(most) = grown.max() {
+        let mut is_told = false;
+        judged.new.retain(|one| {
+            let old = one.was.as_ref().and_then(Finding::weight);
+            let weight = one.seen.finding.weight();
+            weight.is_none_or(|weight| {
+                weight - old.unwrap_or_default() == most && !std::mem::replace(&mut is_told, true)
+            })
+        });
     }
     // A new control that comes late, or a heading that gets other words, is told as the cause of what it moved.
     let place = |seen: &Seen| (seen.route.clone(), seen.state.clone(), seen.width);
