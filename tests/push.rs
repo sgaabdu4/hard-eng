@@ -2558,6 +2558,139 @@ fn the_base_branch_is_judged_by_its_own_tip_and_the_default_branch_as_before() -
     Ok(())
 }
 
+/// A release goes into the default branch, and there it owes another answer than in the branch for requests.
+#[test]
+fn a_release_is_pushed_with_its_passes_against_the_default_branch() -> Fine {
+    let (mut project, _) = workspace("push-release")?;
+    project.compiled_rules()?;
+    let settings = "{\"schema_version\": 1, \"base_branch\": \"develop\"}\n";
+    project.commit("hard-eng.json", settings)?;
+    git(&project.root, &["checkout", "-q", "--detach"])?;
+    git(&project.root, &["branch", "-q", "-D", "feature"])?;
+    let main = project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "develop"])?;
+    // Its commits are on the remote already, and no push brings them again.
+    let old = "packages/shared/src/key.txt";
+    project.commit(old, PLANTED)?;
+    fs::remove_file(project.root.join(old))?;
+    project.commit_all("remove it")?;
+    change_with_a_marking_test(&project)?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    let develop = project.head()?;
+    git(&project.root, &["switch", "-q", "-c", "release"])?;
+    project.edit(BODY, |money| {
+        money.replace("return -value;", "return 0 - value;")
+    })?;
+    project.commit_all("of the release")?;
+
+    let sign = "run `git config branch.release.gh-merge-base main`, then push again.";
+    let none = project.push("release")?;
+    has(&none, false, &[&format!("check --base {develop}")]);
+    assert!(!said(&none).contains(sign), "{}", said(&none));
+    project.passed("check")?;
+    project.passed("verify")?;
+    // A task branch holds all of main too, so its passes against main are not enough.
+    has(&project.push("release")?, false, &["(other-base)", sign]);
+    git(
+        &project.root,
+        &["config", "branch.release.gh-merge-base", "main"],
+    )?;
+    let words = "have a stored pass against main, for a request into it";
+    has(&project.push("release")?, true, &["release: pass, ", words]);
+    // The setting of one branch lets no other name go, although the same push sends it with the same commit.
+    let head = project.head()?;
+    let both = ["release", "beside"].map(|name| format!("HEAD {head} refs/heads/{name} {NONE}\n"));
+    let both = project.push_lines(&both.concat())?;
+    has(&both, false, &["release: pass, ", "beside: refused"]);
+    // Passes against the branch for requests count with the setting too.
+    git(&project.root, &["switch", "-q", "-c", "fix", "develop"])?;
+    project.edit(BODY, |money| {
+        money.replace("return -value;", "return value * -1;")
+    })?;
+    project.commit_all("a repair")?;
+    git(
+        &project.root,
+        &["config", "branch.fix.gh-merge-base", "main"],
+    )?;
+    for job in ["check", "verify"] {
+        let mut run = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        has(&run.args([job, "--base", &develop]).output()?, true, &[]);
+    }
+    let usual = project.push("fix")?;
+    has(&usual, true, &["fix: pass, ", "have a stored pass"]);
+    assert!(!said(&usual).contains("against main"), "{}", said(&usual));
+    git(&project.root, &["switch", "-q", "release"])?;
+    // The setting is for the request of this branch, whatever its name on the remote is.
+    let other = project.push("task")?;
+    has(&other, false, &["(other-base)"]);
+    assert!(!said(&other).contains("gh-merge-base"), "{}", said(&other));
+    let upstream = ["config", "branch.release.merge", "refs/heads/next"];
+    git(&project.root, &upstream)?;
+    has(&project.push("next")?, true, &["next: pass, ", words]);
+
+    // What stays open is named against main, and only that.
+    project.append(
+        BODY,
+        "\nexport const twice = (value: number) => value * 2;\n",
+    )?;
+    project.commit_all("more of the release")?;
+    project.passed("check")?;
+    let half = said(&project.push("release")?);
+    assert!(half.contains(&format!("verify --base {main}`")), "{half}");
+    assert!(
+        !half.contains("check --base") && !half.contains(sign),
+        "{half}"
+    );
+
+    // Another branch has no such setting.
+    git(&project.root, &["switch", "-q", "-c", "task"])?;
+    has(&project.push("task")?, false, &["(other-base)"]);
+    git(&project.root, &["switch", "-q", "release"])?;
+
+    // A fault in the release has no pass against either branch.
+    project.append(BODY, "\nexport const   dirty = 1;\n")?;
+    project.commit_all("a fault")?;
+    has(&project.run("check")?, false, &["money.ts format"]);
+    has(&project.push("release")?, false, &["release: refused"]);
+    Ok(())
+}
+
+/// A release that landed by a merge or a squash leaves a commit on the default branch that no later release holds.
+#[test]
+fn the_setting_for_a_release_is_named_after_an_earlier_release_too() -> Fine {
+    let (mut project, _) = workspace("push-second-release")?;
+    project.compiled_rules()?;
+    let settings = "{\"schema_version\": 1, \"base_branch\": \"develop\"}\n";
+    project.commit("hard-eng.json", settings)?;
+    git(&project.root, &["checkout", "-q", "--detach"])?;
+    git(&project.root, &["branch", "-q", "-D", "feature"])?;
+    project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "develop"])?;
+    change_with_a_marking_test(&project)?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    let develop = project.head()?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    git(
+        &project.root,
+        &["commit", "-q", "--allow-empty", "-m", "the first release"],
+    )?;
+    git(&project.root, &["push", "-q", "origin", "main"])?;
+    git(&project.root, &["switch", "-q", "-c", "release", &develop])?;
+    project.edit(BODY, |money| {
+        money.replace("return -value;", "return 0 - value;")
+    })?;
+    project.commit_all("of the release")?;
+
+    let sign = "run `git config branch.release.gh-merge-base main`, then push again.";
+    let none = project.push("release")?;
+    has(&none, false, &[]);
+    assert!(!said(&none).contains(sign), "{}", said(&none));
+    project.passed("check")?;
+    project.passed("verify")?;
+    has(&project.push("release")?, false, &["(other-base)", sign]);
+    Ok(())
+}
+
 /// Compared with a default branch from before the move, each change is a part of the first version.
 #[test]
 fn a_missing_plan_is_told_although_the_default_branch_has_no_pin_yet() -> Fine {
