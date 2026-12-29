@@ -769,7 +769,8 @@
       if (url.origin === location.origin && /\.m?js$/.test(url.pathname))
         sizes.set(name, Math.max(sizes.get(name) ?? 0, decodedBodySize));
     }
-    const isUsed = (name) => ![...document.querySelectorAll("link[rel=prefetch]")].some((one) => one.href === name);
+    const isUsed = (name) =>
+      ![...document.querySelectorAll("link[rel=prefetch]")].some((one) => one.href === name);
     const weight = [...sizes].reduce((sum, [name, size]) => sum + (isUsed(name) ? size : 0), 0);
     if (weight >= 1000) add(null, "scriptWeight", Math.round(weight / 1000));
   };
