@@ -968,6 +968,10 @@ if grep -qs broken analysis_options.yaml; then
   exit 1
 fi
 if grep -q 'call()' lib/a.dart || { grep -qs new lib/a.g.dart && ! grep -q new lib/a.dart; }; then
+  if test -f lib/c.dart; then
+    echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/c.dart","range":{"start":{"line":3}}}}]}'
+    exit 3
+  fi
   if grep -qs new lib/a.g.dart; then
     echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/a.dart","range":{"start":{"line":2}}}},{"code":"undefined_function","location":{"file":"lib/a.g.dart","range":{"start":{"line":1}}}}]}'
     exit 3
@@ -1052,6 +1056,23 @@ fn generated_files_of_a_changed_source_bring_no_old_finding() -> Fine {
     let said = world.pin(&["--write"])?;
     assert!(said.text.contains(row), "{}", said.text);
     assert!(!said.text.contains(left), "{}", said.text);
+
+    // A file that stays the same meets what the new generated file declares.
+    let part = "part 'a.g.dart';\nvoid main() {}\n";
+    let user = "import 'b.dart';\n\nvoid use() => main();\n";
+    let more = [
+        ignored,
+        (SOURCE, part),
+        ("lib/b.dart", "export 'a.dart';\n"),
+        ("lib/c.dart", user),
+    ];
+    let world = dart_request("pin-dart-user", &more)?;
+    world.put(SOURCE, &format!("{part}// new\n"))?;
+    world.put("lib/a.g.dart", "// new\n")?;
+    let said = world.pin(&["--write"])?;
+    let left_there = "So these are not counted as old: lib/c.dart:3";
+    assert!(said.text.contains(left_there), "{}", said.text);
+    assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
 
     // Of two changed sources one goes back with its generated file, so the kept run says nothing about that one.
     let world = dart_request(

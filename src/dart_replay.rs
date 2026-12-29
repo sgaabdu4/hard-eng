@@ -137,22 +137,57 @@ fn refusal(
 }
 
 /// The files of the project that this Dart file imports or exports.
-fn imports(file: &str, text: &[u8]) -> BTreeSet<String> {
+fn imports(packages: &Packages, file: &str, text: &[u8]) -> BTreeSet<String> {
+    named_by(packages, file, text, &["import ", "export "])
+}
+
+/// The folder of each package of the project by its name.
+pub(crate) type Packages = BTreeMap<String, String>;
+
+pub(crate) fn packages(root: &Path) -> Result<Packages, CheckError> {
+    let mut found = Packages::new();
+    for file in git::tree_files(root, ".")? {
+        let folder = file
+            .strip_suffix(PUBSPEC)
+            .filter(|folder| folder.is_empty() || folder.ends_with('/'));
+        let Some(folder) = folder else {
+            continue;
+        };
+        let text = git::read_project_file(root, &file).unwrap_or_default();
+        let text = String::from_utf8(text).unwrap_or_default();
+        let name = text.lines().find_map(|line| line.strip_prefix("name:"));
+        let name = name
+            .and_then(|name| name.split('#').next())
+            .unwrap_or_default();
+        found.insert(
+            name.trim().trim_matches(['"', '\'']).to_owned(),
+            folder.to_owned(),
+        );
+    }
+    Ok(found)
+}
+
+/// The files of the project that this Dart file names on lines that start with one of these words.
+pub(crate) fn named_by(
+    packages: &Packages,
+    file: &str,
+    text: &[u8],
+    words: &[&str],
+) -> BTreeSet<String> {
     let Ok(text) = std::str::from_utf8(text) else {
         return BTreeSet::new();
     };
     let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let above = file.split_once("lib/").map_or("", |(above, _)| above);
-    let lines = text.lines().filter(|line| {
-        ["import ", "export "]
-            .iter()
-            .any(|word| line.starts_with(word))
-    });
+    let lines = text
+        .lines()
+        .filter(|line| words.iter().any(|word| line.starts_with(word)));
     let named = lines.filter_map(|line| graph::quoted(line).next());
     let path = |(_, name): (usize, &str)| match name.split_once(':') {
         None => project_path(folder, name),
-        // A package of another name can hold a file of this path too. Then a build more is made.
-        Some(("package", inside)) => Some(format!("{above}lib/{}", inside.split_once('/')?.1)),
+        Some(("package", inside)) => {
+            let (package, rest) = inside.split_once('/')?;
+            Some(format!("{}lib/{rest}", packages.get(package)?))
+        }
         Some(_) => None,
     };
     named.filter_map(path).collect()
@@ -167,14 +202,15 @@ pub(crate) fn stale(
     text: impl Fn(&str) -> Result<Option<Vec<u8>>, CheckError>,
 ) -> Result<Vec<(String, String)>, CheckError> {
     let mut is_same: BTreeMap<String, bool> = BTreeMap::new();
+    let packages = packages(root)?;
     let mut found = Vec::new();
     for (file, bytes, source) in copies.made_dart() {
         let Some(old) = text(&source)? else {
             continue;
         };
         let mut inputs = vec![source.clone()];
-        inputs.extend(imports(&source, &old));
-        inputs.extend(imports(file, bytes));
+        inputs.extend(imports(&packages, &source, &old));
+        inputs.extend(imports(&packages, file, bytes));
         for input in inputs {
             let is_same = match is_same.get(&input) {
                 Some(is_same) => *is_same,
@@ -276,4 +312,33 @@ pub(crate) fn run_file(
         lease.output(command)
     })?;
     Ok(dart_test::ended(&ran.report, ran.lines).map_err(|_| Stop::NoReport))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Packages, named_by};
+
+    #[test]
+    fn an_import_of_a_package_names_the_file_of_that_package() {
+        let packages = Packages::from(
+            [("app", "packages/app/"), ("models", "packages/models/")]
+                .map(|(name, folder)| (name.to_owned(), folder.to_owned())),
+        );
+        let text = b"import 'package:models/user.dart';\nimport 'package:app/a.dart';\nimport 'package:http/http.dart';\nimport 'b.dart';\n";
+        let found = named_by(
+            &packages,
+            "packages/app/test/a_test.dart",
+            text,
+            &["import "],
+        );
+        let found: Vec<&str> = found.iter().map(String::as_str).collect();
+        assert_eq!(
+            found,
+            [
+                "packages/app/lib/a.dart",
+                "packages/app/test/b.dart",
+                "packages/models/lib/user.dart"
+            ]
+        );
+    }
 }

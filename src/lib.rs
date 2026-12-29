@@ -151,6 +151,7 @@ mod patch;
 mod pin;
 mod pin_arrive;
 mod pin_files;
+mod pin_lent;
 pub mod pipeline;
 mod plain;
 mod plain_http;

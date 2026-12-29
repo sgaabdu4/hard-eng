@@ -4,21 +4,21 @@
 use crate::booking;
 use crate::check::Options;
 use crate::clean_run;
+
 use crate::debt::Cohort;
 use crate::git::{self, TreeHasher, shell_word};
 use crate::host::is_repo_name;
 use crate::install::{self, pin::LOCK};
 use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
+use crate::pin_lent;
 use crate::plain::{first_of, one_line};
 use crate::prepared::{Copies, Prepared, lend_python};
 use crate::project::{FILE as SETTINGS, Project};
 use crate::review_run::written_by_install;
 use crate::secrets;
-use crate::stack::find::split;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
-use crate::version_only::joined;
 use crate::version_only::number::Version;
 use crate::whole::{self, some};
 use crate::work::{CheckError, io, tool_command};
@@ -623,11 +623,11 @@ pub(crate) fn of_commit(
         }
     }
     if let Some(mut set) = old::known(root, &tree)? {
-        let (changed, made) = changed_with(root, commit, &generated)?;
-        if !made.is_empty() {
-            old::save_lent(&set, root, &tree, made)?;
+        let lent = pin_lent::since(root, commit, &generated)?;
+        if !lent.made.is_empty() {
+            old::save_lent(&set, root, &tree, lent.made.clone())?;
         }
-        let left = set.leave_out(jobs::ANALYZE, &changed);
+        let left = set.leave_out(jobs::ANALYZE, |file, rule| lent.can_bring(file, rule));
         if !left.is_empty() {
             println!(
                 "hard-eng pin: this request changes what generated files are made from, and that commit was judged with those of now. So these are not counted as old: {}. When one of them is old, repair it here, or change that file in a request of its own",
@@ -670,34 +670,6 @@ fn lend(root: &Path, place: &Path, commit: &str) -> Result<BTreeSet<String>, Che
         );
     }
     Ok(files)
-}
-
-/// The files that changed since the commit and the Dart files that a generator made from one of them, as
-/// `lib/a.g.dart` from `lib/a.dart`, and then the made ones alone. None when it made nothing from a changed file.
-pub(crate) fn changed_with(
-    root: &Path,
-    commit: &str,
-    generated: &BTreeSet<String>,
-) -> Result<(BTreeSet<String>, BTreeSet<String>), CheckError> {
-    let place = git::prefix(root)?;
-    let now = TreeHasher::new(root).hash()?;
-    let changed = git::changed_between(root, commit, &now, &place)?;
-    let mut changed: BTreeSet<String> = changed
-        .iter()
-        .filter_map(|file| Some(file.strip_prefix(&place)?.to_owned()))
-        .collect();
-    let is_made_new = |file: &&String| {
-        let (folder, name) = split(file);
-        let stem = name.strip_suffix(".dart").unwrap_or_default();
-        let mut stems = stem.match_indices('.').filter_map(|(at, _)| stem.get(..at));
-        stems.any(|stem| changed.contains(&joined(folder, &format!("{stem}.dart"))))
-    };
-    let made: BTreeSet<String> = generated.iter().filter(is_made_new).cloned().collect();
-    if made.is_empty() {
-        changed.clear();
-    }
-    changed.extend(made.iter().cloned());
-    Ok((changed, made))
 }
 
 /// The jobs of Dart read the packages that `pub get` names, each package its own list. It starts no
