@@ -174,7 +174,7 @@ pub(crate) fn merged(
     Ok(waits)
 }
 
-/// A line for the folders that somebody wrote to after they were set aside, and one for what `open` names.
+/// A line for the folders in which something changed after they were set aside, and one for what `open` names.
 pub(crate) fn left(root: &Path) -> Vec<String> {
     let Ok(common) = git::common_dir(root) else {
         return Vec::new();
@@ -400,7 +400,12 @@ fn put_away(
 ) -> Result<String, String> {
     let anchor = &repository.anchor;
     // Its time is taken before the look, so what is written from here on is seen later.
-    let name = place(&repository.common, &done.path, now())?;
+    let name = place(
+        &repository.common,
+        &done.path,
+        &tidy_aside::tie(&done.admin),
+        now(),
+    )?;
     let to = tidy_aside::folder(&repository.common, &name);
     let put = look_for_the_last_time(repository, tree, done, note, moved)
         .and_then(|commits| keep_commits(anchor, &name, &commits))
@@ -476,10 +481,16 @@ fn delete_branch(repository: &Repository, note: &Note) -> Result<(), String> {
         return Err("a rebase or a bisect comes back to it".into());
     }
     tidy_work::stash(anchor, Some(&note.branch), &[]).map_err(|why| why.what)?;
-    let kept = place(&repository.common, Path::new(&note.branch), now())?;
+    let kept = place(&repository.common, Path::new(&note.branch), "", now())?;
     let log = repository.common.join("logs").join(&name);
-    keep_commits(anchor, &kept, &logged(anchor, &log, &tip)?)?;
-    tidy_git::delete_branch(anchor, &note.branch, &tip)?;
+    let deleted = logged(anchor, &log, &tip)
+        .and_then(|commits| keep_commits(anchor, &kept, &commits))
+        .and_then(|()| tidy_git::delete_branch(anchor, &note.branch, &tip));
+    if let Err(problem) = deleted {
+        fs::remove_dir(tidy_aside::folder(&repository.common, &kept)).ok();
+        drop_names(anchor, &repository.common, &kept);
+        return Err(problem);
+    }
     let remote = format!("refs/remotes/origin/{}", note.branch);
     // Git deletes it only while it is at the merged head.
     tidy_git::read(anchor, &["update-ref", "-d", &remote, &note.head]).ok();

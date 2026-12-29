@@ -64,6 +64,13 @@ fn age_marker(world: &World, from: &str, to: &str) -> Tested {
     Ok(file.set_modified(then)?)
 }
 
+/// What a marker holds: when Git made the folder of the worktree.
+fn made_at(world: &World, id: &str) -> Result<String, Box<dyn Error>> {
+    use std::os::unix::fs::MetadataExt;
+    let made = fs::metadata(common(world).join("worktrees").join(id).join("commondir"))?;
+    Ok(format!("{}.{}", made.mtime(), made.mtime_nsec()))
+}
+
 fn why(world: &World, branch: &str, words: &str) -> Tested {
     let all = notes(world)?;
     let one = all
@@ -683,7 +690,7 @@ fn each_set_aside_worktree_keeps_its_own_names_and_a_stopped_removal_is_finished
     let half = all.join(&name);
     fs::rename(&trees[2], &half)?;
     std::thread::sleep(Duration::from_millis(20));
-    fs::write(all.join("markers").join(&name), "")?;
+    fs::write(all.join("markers").join(&name), made_at(&world, "wt-half")?)?;
     note(&world, &["one", "two", "half"], None)?;
     run(&world)?;
     assert_eq!(notes(&world)?, Vec::<Value>::new());
@@ -729,7 +736,9 @@ fn a_set_aside_rust_worktree_goes_after_its_days_and_what_was_moved_into_one_sta
     };
     let (rust, moved) = (of("rust")?, of("moved")?);
     for part in parts {
-        assert!(rust.join(part).join("app").exists() && !rust.join(part).join("deps").exists());
+        for made in ["app", "deps", ".fingerprint"] {
+            assert!(!rust.join(part).join(made).exists(), "{part}/{made}");
+        }
     }
     // A move keeps the times of what is in the folder.
     let notes = world.path("notes");
@@ -768,7 +777,8 @@ fn a_stopped_removal_is_finished_with_relative_places_too() -> Tested {
     let (world, trees) = world("merged-relative", &[], &["half"])?;
     let admin = common(&world).join("worktrees/wt-half");
     let all = common(&world).join("hard-eng-removed");
-    fs::create_dir(&all)?;
+    fs::create_dir_all(all.join("markers"))?;
+    let name = format!("{}-wt_half", u32::MAX);
     fs::write(
         trees[0].join(".git"),
         "gitdir: ../main/.git/worktrees/wt-half\n",
@@ -776,10 +786,47 @@ fn a_stopped_removal_is_finished_with_relative_places_too() -> Tested {
     fs::write(admin.join("gitdir"), "../../../../wt-half/.git\n")?;
     world.git(&trees[0], &["status"])?;
     set_age(&world, &trees[0], 1)?;
-    fs::rename(&trees[0], all.join(format!("{}-wt_half", u32::MAX)))?;
+    fs::write(all.join("markers").join(&name), made_at(&world, "wt-half")?)?;
+    fs::rename(&trees[0], all.join(&name))?;
     note(&world, &["half"], None)?;
     run(&world)?;
     assert_eq!(notes(&world)?, Vec::<Value>::new());
     assert!(!world.has_branch("half")? && !admin.exists());
+    Ok(())
+}
+
+#[test]
+fn a_new_worktree_of_a_name_that_was_set_aside_before_is_not_taken_for_it() -> Tested {
+    let (world, trees) = world("merged-again", &[], &["again"])?;
+    set_age(&world, &trees[0], 1)?;
+    note(&world, &["again"], None)?;
+    run(&world)?;
+    assert!(!world.has_branch("again")?);
+    let tree = world.work("again", "new.txt")?;
+    fs::rename(&tree, world.path("away"))?;
+    note(&world, &["again"], None)?;
+    run(&world)?;
+    why(&world, "again", "its folder is not there")?;
+    world.git(&world.path("away"), &["status"])?;
+    Ok(())
+}
+
+#[test]
+fn a_run_that_was_stopped_while_it_deleted_goes_on_and_a_locked_branch_leaves_no_folder() -> Tested
+{
+    let (world, trees) = world("merged-trash", &[], &["locked"])?;
+    let all = common(&world).join("hard-eng-removed");
+    world.write(&all, "trash/0/dist/part.js", "half deleted\n")?;
+    world.git(
+        &world.main,
+        &["worktree", "remove", World::text(&trees[0])?],
+    )?;
+    fs::write(common(&world).join("refs/heads/locked.lock"), "")?;
+    note(&world, &["locked"], None)?;
+    run(&world)?;
+    assert!(world.has_branch("locked")? && !all.join("trash").exists());
+    assert_eq!(aside(&world).len(), 0);
+    let refs = world.git(&world.main, &["for-each-ref", "refs/hard-eng/"])?;
+    assert_eq!(refs, "");
     Ok(())
 }

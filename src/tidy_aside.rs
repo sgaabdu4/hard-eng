@@ -15,9 +15,9 @@ const ASIDE: &str = "hard-eng-removed";
 const MARKERS: &str = "markers";
 /// Its time says when a run last left a folder that was due.
 const ASKED: &str = "asked";
-/// What a marker holds while the made files go.
-const HALF: &str = "half";
-/// Before the name of a folder that somebody wrote to after it was set aside.
+/// What goes is moved here in one step, and only then deleted. So a run that is stopped leaves nothing half deleted.
+const TRASH: &str = "trash";
+/// Before the name of a folder in which something changed after it was set aside.
 const WRITTEN: &str = "kept-";
 pub(crate) const REFS: &str = "refs/hard-eng/removed";
 const STAYS: u64 = 7 * DAY;
@@ -59,15 +59,24 @@ pub(crate) fn is_due(common: &Path, now: u64) -> bool {
     old(common, now).next().is_some() && rested()
 }
 
-/// From now on each change in the folder counts.
-fn mark(common: &Path, name: &str) -> std::io::Result<()> {
+/// From now on each change in the folder counts. The marker holds the `tie` to the worktree.
+fn mark(common: &Path, name: &str, tie: &str) -> std::io::Result<()> {
     std::thread::sleep(TICK);
     fs::create_dir_all(common.join(ASIDE).join(MARKERS))?;
-    fs::write(marker(common, name), "")
+    fs::write(marker(common, name), tie)
+}
+
+/// What one worktree has and a later one of the same name has not: the time when Git made its folder.
+pub(crate) fn tie(admin: &Path) -> String {
+    let made = fs::metadata(admin.join("commondir"));
+    made.map_or_else(
+        |_| String::new(),
+        |one| format!("{}.{}", one.mtime(), one.mtime_nsec()),
+    )
 }
 
 /// A new empty folder for what is set aside. A rename puts the worktree in its place.
-pub(crate) fn place(common: &Path, of: &Path, at: u64) -> Result<String, String> {
+pub(crate) fn place(common: &Path, of: &Path, tie: &str, at: u64) -> Result<String, String> {
     let last = git::shown(Path::new(of.file_name().unwrap_or_default()));
     let is_plain = |one: char| one.is_ascii_alphanumeric() || one == '_';
     let last: String = last
@@ -88,7 +97,7 @@ pub(crate) fn place(common: &Path, of: &Path, at: u64) -> Result<String, String>
         }
         Err(std::io::ErrorKind::AlreadyExists.into())
     });
-    let made = made.and_then(|name| mark(common, &name).map(|()| name));
+    let made = made.and_then(|name| mark(common, &name, tie).map(|()| name));
     made.map_err(|error| format!("{} cannot be written: {error}", git::shown(&all)))
 }
 
@@ -123,14 +132,36 @@ pub(crate) fn drop_names(anchor: &Path, common: &Path, name: &str) -> bool {
 
 /// After the worktree lies in its folder: what a tool makes again goes, unless somebody wrote since the last look.
 pub(crate) fn close(common: &Path, name: &str) {
-    let place = folder(common, name);
-    let since = fs::metadata(marker(common, name));
-    if !since.is_ok_and(|since| !is_written(&place, &since)) {
-        keep_written(common, name);
-    } else if fs::write(marker(common, name), HALF).is_ok() {
-        drop_made(&place);
-        mark(common, name).ok();
+    let (place, own) = (folder(common, name), marker(common, name));
+    let Ok(since) = fs::metadata(&own) else {
+        return;
+    };
+    if is_written(&place, &since) {
+        return keep_written(common, name);
     }
+    let made = made_in(&place);
+    if made.is_empty() {
+        return;
+    }
+    let tie = fs::read_to_string(&own).unwrap_or_default();
+    for one in made {
+        throw_away(common, &one);
+    }
+    mark(common, name, &tie).ok();
+    empty_trash(common);
+}
+
+/// Moves it to the trash. Gives whether it is there.
+fn throw_away(common: &Path, what: &Path) -> bool {
+    let trash = common.join(ASIDE).join(TRASH);
+    fs::create_dir_all(&trash).ok();
+    let mut free = (0..).map(|number: u32| trash.join(number.to_string()));
+    let free = free.find(|to| to.symlink_metadata().is_err());
+    free.is_some_and(|to| fs::rename(what, to).is_ok())
+}
+
+fn empty_trash(common: &Path) {
+    fs::remove_dir_all(common.join(ASIDE).join(TRASH)).ok();
 }
 
 /// Ends the removal of a worktree that a stopped run had already put into the Git folder. Its files were looked at.
@@ -143,7 +174,12 @@ pub(crate) fn finish(anchor: &Path, common: &Path, tree: &Path) -> Result<bool, 
         let id = link
             .as_ref()
             .and_then(|link| Path::new(link.trim_end()).file_name());
-        id.is_some_and(|id| is_admin_of(&common.join("worktrees").join(id), tree))
+        id.is_some_and(|id| {
+            let admin = common.join("worktrees").join(id);
+            let tied = fs::read_to_string(marker(common, name));
+            let is_tied = tied.is_ok_and(|tied| !tied.is_empty() && tied == tie(&admin));
+            is_tied && is_admin_of(&admin, tree)
+        })
     };
     let mut all = names(&common.join(ASIDE)).filter(|name| second_of(name).is_some());
     let Some(name) = all.find(is_its) else {
@@ -165,27 +201,36 @@ fn is_admin_of(admin: &Path, tree: &Path) -> bool {
     named.file_name() == tree.file_name() && found.is_some() && found == outer(tree)
 }
 
-/// What a tool installs or compiles again fills a disk in days, so it does not wait with the rest.
-fn drop_made(folder: &Path) {
+/// What a tool installs or compiles again. It fills a disk in days, so it does not wait with the rest.
+fn made_in(folder: &Path) -> Vec<PathBuf> {
     let is_cargo = folder.join("CACHEDIR.TAG").is_file();
+    let mut made = Vec::new();
     for (name, path) in folders(folder) {
         if INSTALLED.contains(&name.as_str()) {
-            fs::remove_dir_all(path).ok();
+            made.push(path);
         } else if is_cargo {
             // A build for another machine lies one folder deeper.
             let deeper = folders(&path).map(|(_, path)| path);
-            let deeper: Vec<PathBuf> = deeper
-                .filter(|one| one.join(".fingerprint").is_dir())
-                .collect();
-            for profile in deeper.iter().chain([&path]) {
-                for part in ["deps", "build", "incremental", ".fingerprint"] {
-                    fs::remove_dir_all(profile.join(part)).ok();
-                }
+            let deeper = deeper.filter(|one| one.join(".fingerprint").is_dir());
+            for profile in deeper.chain([path.clone()]) {
+                let parts = ["deps", "build", "incremental", ".fingerprint"];
+                let parts = parts.iter().map(|part| profile.join(part));
+                made.extend(parts.filter(|part| part.is_dir()));
+                made.extend(linked_files(&profile));
             }
         } else if name != ".git" {
-            drop_made(&path);
+            made.extend(made_in(&path));
         }
     }
+    made
+}
+
+/// Cargo gives a program in `deps` a second name beside it. When the first one goes, the time of the second changes.
+fn linked_files(profile: &Path) -> impl Iterator<Item = PathBuf> + use<> {
+    let entries = fs::read_dir(profile).into_iter().flatten().flatten();
+    let is_linked = |one: &Metadata| one.is_file() && one.nlink() > 1;
+    let linked = entries.filter(move |entry| entry.metadata().is_ok_and(|one| is_linked(&one)));
+    linked.map(|entry| entry.path())
 }
 
 fn folders(folder: &Path) -> impl Iterator<Item = (String, PathBuf)> + use<> {
@@ -194,36 +239,32 @@ fn folders(folder: &Path) -> impl Iterator<Item = (String, PathBuf)> + use<> {
     folders.map(|entry| (git::shown(Path::new(&entry.file_name())), entry.path()))
 }
 
-/// Deletes what lay here for its days. What somebody uses waits, and what somebody wrote or moved there stays.
+/// Deletes what lay here for its days. What somebody uses waits, and what changed or was moved there stays.
 pub(crate) fn delete_old(anchor: &Path, common: &Path) {
+    empty_trash(common);
     for name in old(common, now()) {
         let place = folder(common, &name);
         if crate::tidy_live::refuse_in_use(anchor, &place, None).is_err() {
             continue;
         }
         // Without its worktree a branch has an empty folder, which holds its names.
-        if fs::remove_dir(&place).is_ok() {
-            drop_names(anchor, common, &name);
-            continue;
-        }
-        let own = marker(common, &name);
-        match (fs::read_to_string(&own), fs::metadata(&own)) {
-            (Ok(text), _) if text == HALF => {
-                drop_made(&place);
-                mark(common, &name).ok();
-            }
-            (Ok(_), Ok(since)) if !is_written(&place, &since) => {
-                let is_old = since
-                    .modified()
-                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age.as_secs() >= STAYS));
-                if is_old && drop_names(anchor, common, &name) {
-                    fs::remove_dir_all(&place).ok();
+        let is_gone = fs::remove_dir(&place).is_ok()
+            || match fs::metadata(marker(common, &name)) {
+                Ok(since) if !is_written(&place, &since) => {
+                    let age = since.modified().ok().and_then(|at| at.elapsed().ok());
+                    age.is_some_and(|age| age.as_secs() >= STAYS) && throw_away(common, &place)
                 }
-            }
-            (Err(error), _) if error.kind() != ErrorKind::NotFound => {}
-            _ => keep_written(common, &name),
+                Err(error) if error.kind() != ErrorKind::NotFound => false,
+                _ => {
+                    keep_written(common, &name);
+                    false
+                }
+            };
+        if is_gone {
+            drop_names(anchor, common, &name);
         }
     }
+    empty_trash(common);
     drop_orphans(anchor, common);
     if old(common, now()).next().is_some() {
         fs::write(folder(common, ASKED), "").ok();
@@ -284,7 +325,7 @@ fn has_later(folder: &Path, since: (i64, i64)) -> bool {
     })
 }
 
-/// One line on the folders that somebody wrote to.
+/// One line on the folders in which something changed.
 pub(crate) fn written(common: &Path) -> Option<String> {
     let mut all: Vec<String> = names(&common.join(ASIDE))
         .filter(|name| name.starts_with(WRITTEN))
@@ -301,7 +342,7 @@ pub(crate) fn written(common: &Path) -> Option<String> {
     };
     (!shown.is_empty()).then(|| {
         format!(
-            "hard-eng merge: somebody wrote to {}{more} after it was set aside, so it stays. Next step: take out what you need, then delete the folder.",
+            "hard-eng merge: something in {}{more} changed after it was set aside, so it stays. Next step: take out what you need, then delete the folder.",
             shown.join(", ")
         )
     })
