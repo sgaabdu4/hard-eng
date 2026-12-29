@@ -1,10 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.25
+## New in 0.1.26
 
-- **Your own questions in each review:** `.agents/review.md` in the top folder of the repository can hold questions for the reviewer. The brief shows them as the state that landed before the change words them, marked as words of the project. They only add to the brief.
+- **Removed tests beside Deno:** when a change removes a Bun test, `test-rules` no longer starts the tests of Deno with Bun. So such a change can pass.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.25/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.26/text/pages/update.md).
 
 ## What it does
 
@@ -43,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.25-linux-x64.gz` and `hard-eng-0.1.25-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.26-linux-x64.gz` and `hard-eng-0.1.26-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
