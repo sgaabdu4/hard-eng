@@ -1670,7 +1670,7 @@ impl Reuse {
             };
             let (mut ran, mut tested) = start()?;
             let bun = &naming.options.tools.bun;
-            if db_calls::counting(loaded)?.is_to_blame(loaded, bun, &tested.outcome)? {
+            if db_calls::counting(loaded)?.is_to_blame((loaded, bun), lease, &tested.outcome)? {
                 (ran, tested) = start()?;
             }
             if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {

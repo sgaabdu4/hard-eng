@@ -4,7 +4,7 @@ use super::doors::{Doors, Files, Texts, at_once, has_sign};
 use super::judge::{Found, Kind};
 use super::rewrite::{self, Site};
 use super::{Base, Source};
-use crate::booking::{self, Bound};
+use crate::booking::{self, Booking, Bound};
 use crate::graph;
 use crate::jobs;
 use crate::js_reach;
@@ -371,7 +371,7 @@ impl Run<'_> {
             self.dart(place.path(), written, &tests, base)?
         } else {
             let counter = self.preload(place.path(), written, base)?;
-            self.scripts(place.path(), &tests, Some(&counter))?
+            self.scripts(place.path(), &tests, Some(&counter), None)?
         };
         match ran {
             Ok(()) => written.counted(place.path()),
@@ -429,6 +429,7 @@ impl Run<'_> {
         place: &Path,
         tests: &BTreeSet<String>,
         counter: Option<&Path>,
+        held: Option<&Booking<'_>>,
     ) -> Result<Result<(), Red>, CheckError> {
         let root = &self.loaded.root;
         let (mut why, mut said) = (None, String::new());
@@ -451,7 +452,7 @@ impl Run<'_> {
             let with_workers = |command: &mut Command, workers: u64| {
                 command.arg(format!("--parallel={workers}")).args(&args);
             };
-            if let Err(red) = self.start(command, with_workers)? {
+            if let Err(red) = self.start_within(held, command, with_workers)? {
                 said.push_str(&red.said);
                 why = Some(red.why);
             }
@@ -614,21 +615,38 @@ impl Run<'_> {
 
     fn start(
         &self,
+        command: Command,
+        with_workers: impl FnOnce(&mut Command, u64),
+    ) -> Result<Result<(), Red>, CheckError> {
+        self.start_within(None, command, with_workers)
+    }
+
+    /// A run inside of another booking stands on that one. A second booking could wait for the first, which waits for this run.
+    fn start_within(
+        &self,
+        held: Option<&Booking<'_>>,
         mut command: Command,
         with_workers: impl FnOnce(&mut Command, u64),
     ) -> Result<Result<(), Red>, CheckError> {
         let folder = self.package.folder.as_str();
         command.envs(work::TEST_ENV);
-        let ended =
-            booking::run_tests(&self.loaded.root, jobs::DATABASE_CALLS, [folder], |lease| {
-                with_workers(&mut command, lease.workers);
-                let bound = Bound {
-                    deadline: Some(Instant::now() + MOST_TIME),
-                    memory: u64::MAX,
-                    peak: Arc::default(),
-                };
-                lease.output_within(command, bound).map_err(io)
-            })?;
+        let run = |lease: &Booking<'_>| {
+            with_workers(&mut command, lease.workers);
+            let bound = Bound {
+                deadline: Some(Instant::now() + MOST_TIME),
+                memory: u64::MAX,
+                peak: Arc::default(),
+            };
+            lease.output_within(command, bound).map_err(io)
+        };
+        let ended = match held {
+            Some(lease) => run(lease),
+            None => {
+                booking::run_tests(&self.loaded.root, jobs::DATABASE_CALLS, [folder], |lease| {
+                    run(lease)
+                })
+            }
+        }?;
         Ok(match ended {
             None => Err(Red {
                 why: format!(

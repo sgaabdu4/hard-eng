@@ -21,6 +21,7 @@ use crate::work::{CheckError, io, stat, unique};
 use crate::{jobs, store, tools};
 use linux::Process;
 use serde::{Deserialize, Serialize};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self as sys, ErrorKind};
@@ -32,6 +33,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 static HAS_WAITED: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    static IS_BOOKED: Cell<bool> = const { Cell::new(false) };
+}
 
 /// Whether a job of this process had to wait for memory that other runs hold.
 pub(crate) fn has_waited() -> bool {
@@ -712,6 +717,16 @@ fn run_with<T>(
     guesses: bool,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
+    debug_assert!(
+        !IS_BOOKED.get(),
+        "{job} books inside of another booking of its own thread, and can wait for it for ever"
+    );
+    let start = |lease: &mut Booking<'_>| {
+        IS_BOOKED.set(true);
+        let done = start(lease);
+        IS_BOOKED.set(false);
+        done
+    };
     let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     if !(WAITS_FOR_MEMORY && linux::available()) {
         static MESSAGE: std::sync::Once = std::sync::Once::new();
