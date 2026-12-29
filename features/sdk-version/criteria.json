@@ -9,6 +9,12 @@
     { "id": "sdk-moved", "text": "versions move changes the settings and the workflow to what install writes, and the change only moves a version.",
       "proof": { "kind": "test", "file": "tests/versions/sdk.rs", "test": "a_moved_flutter_version_leaves_the_workflow_as_install_writes_it" } },
     { "id": "sdk-alone", "text": "Any other change in the settings or in a file beside them makes the change no move of a version.",
-      "proof": { "kind": "test", "file": "tests/version_only/sdk.rs", "test": "another_change_beside_a_new_sdk_version_makes_a_no" } }
+      "proof": { "kind": "test", "file": "tests/version_only/sdk.rs", "test": "another_change_beside_a_new_sdk_version_makes_a_no" } },
+    { "id": "image-with-a-digest", "text": "An image with a digest keeps its version, because the digest decides what runs. versions move names such a file of the project when the old version stands beside the digest.",
+      "proof": { "kind": "test", "file": "tests/version_only/sdk.rs", "test": "an_image_with_a_digest_is_no_move_of_a_version" } },
+    { "id": "version-manager-key", "text": "The version under flutterSdkVersion in the file of the version manager moves with the settings.",
+      "proof": { "kind": "test", "file": "tests/version_only/sdk.rs", "test": "a_new_sdk_version_with_the_files_that_name_it_only_moves_a_version" } },
+    { "id": "scripts-named", "text": "versions move names each Dockerfile, Makefile, justfile, Jenkinsfile and .sh, .bash, .env and .toml file with a line that still names the SDK and its old version.",
+      "proof": { "kind": "test", "file": "tests/versions/sdk.rs", "test": "a_move_of_flutter_changes_each_file_that_names_it_and_nothing_else" } }
   ]
 }

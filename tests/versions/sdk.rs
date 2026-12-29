@@ -105,6 +105,16 @@ fn a_move_of_flutter_changes_each_file_that_names_it_and_nothing_else() -> Fine 
         (".github/workflows/deploy.yml", DEPLOY),
         ("codemagic.yaml", "flutter: 3.47.9\n"),
         ("other.yaml", "flutter: 3.47.90\n"),
+        (
+            ".github/workflows/image.yml",
+            "image: a/flutter:3.47.9@sha256:0123\n",
+        ),
+        ("mise.toml", "[tools]\nflutter = \"3.47.9\"\n"),
+        ("tool/get.sh", "FLUTTER_VERSION=3.47.9\n"),
+        ("docker/Dockerfile.ci", "FROM a/flutter:3.47.9\n"),
+        ("Makefile", "sdk:\n\tfvm install 3.47.9 # Flutter\n"),
+        ("tool/other.sh", "NODE_VERSION=3.47.9\n"),
+        ("docs/log.md", "Flutter 3.47.9 is here.\n"),
     ];
     for (file, text) in files {
         ground.write(file, text)?;
@@ -125,11 +135,18 @@ fn a_move_of_flutter_changes_each_file_that_names_it_and_nothing_else() -> Fine 
     for line in [
         "moved SDK flutter 3.47.9 -> 3.50.0 in hard-eng.json",
         "codemagic.yaml still names 3.47.9.",
+        ".github/workflows/image.yml still names 3.47.9.",
+        "mise.toml still names 3.47.9.",
+        "tool/get.sh still names 3.47.9.",
+        "docker/Dockerfile.ci still names 3.47.9.",
+        "Makefile still names 3.47.9.",
         "git add -- .fvmrc .github/workflows/deploy.yml hard-eng.json",
     ] {
         assert!(told.contains(line), "{line}: {told}");
     }
-    assert!(!told.contains("other.yaml"), "{told}");
+    for file in ["other.yaml", "tool/other.sh", "docs/log.md"] {
+        assert!(!told.contains(file), "{file}: {told}");
+    }
     let read = |file: &str| fs::read_to_string(ground.root.join(file));
     let new = old.replace("\"flutter\" : \"3.47.9\"", "\"flutter\" : \"3.50.0\"");
     assert_eq!(read("hard-eng.json")?, new);

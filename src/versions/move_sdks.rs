@@ -144,13 +144,18 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Done, String> {
         if split(file).1 == "pubspec.lock" && folders.any(|one| are_nested(one, folder)) {
             done.files.insert(file.clone());
         }
-        if !can_name(file) {
+        let is_script = is_script(file);
+        if !can_name(file) && !is_script {
             continue;
         }
         let text = now.text(file).unwrap_or_default();
-        let left = moves
-            .iter()
-            .filter(|(held, _, _)| names(&text, &held.version));
+        // A script names many tools, and then the line has to name the SDK too.
+        let left = moves.iter().filter(|(held, _, _)| {
+            let is_of_sdk = |line: &str| {
+                names(line, &held.version) && line.to_ascii_lowercase().contains(&held.name)
+            };
+            names(&text, &held.version) && (!is_script || text.lines().any(is_of_sdk))
+        });
         done.lines.extend(left.map(|(held, _, _)| {
             format!(
                 "{file} still names {}. Next step: look if that is {}, and move it too. The request is then more than a move of versions",
@@ -172,6 +177,16 @@ fn can_name(file: &str) -> bool {
         || name.ends_with(".yaml")
         || name.ends_with(".yml")
         || managed(file).is_some()
+}
+
+/// A file of a build that can install an SDK beside other tools.
+fn is_script(file: &str) -> bool {
+    let name = split(file).1;
+    name != "Dockerfile" && name.starts_with("Dockerfile")
+        || ["Makefile", "justfile", "Justfile", "Jenkinsfile"].contains(&name)
+        || [".sh", ".bash", ".toml", ".env", ".Dockerfile"]
+            .iter()
+            .any(|end| name.ends_with(end))
 }
 
 /// The settings with another version behind the name of the SDK, and each other byte as it was.
