@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "outcome": "The Dart that a project names judges it on each machine.",
+  "outcome": "The Dart that a project names judges it when it is on PATH and no package needs Flutter, and else a line says which Dart judged.",
   "scope": "The key dart of hard-eng.json, for each job that starts Dart.",
   "undo": "Revert the commit of this request.",
   "criteria": [

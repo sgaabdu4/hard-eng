@@ -1,6 +1,6 @@
 //! The hosted packages of `pubspec.lock`, and what their registry says about one.
 use super::rule::{Known, order};
-use super::tree::{Found, From, Held, Kind, Tree};
+use super::tree::{Forced, Found, From, Held, Kind, Tree};
 use super::unread::NAMED;
 use crate::analyzer::CONFIG;
 use crate::packages::unix_seconds;
@@ -91,6 +91,7 @@ fn locked(tree: &Tree<'_>, lock: &str, found: &mut Found) -> Result<(), String> 
                 registry,
                 folder: (!is_free).then(|| split(lock).0.to_owned()),
             }),
+            forced: Forced::default(),
         });
     }
     Ok(())

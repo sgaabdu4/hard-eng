@@ -2,7 +2,7 @@ use super::age::Ages;
 use super::holds::{self, Hold, Holds, Judged};
 use super::rule::{DAY, Known, Next, Verdict};
 use super::store::{self, Copy, Stored};
-use super::tree::{Found, From, Held, Kind, Tree};
+use super::tree::{Bar, Found, From, Held, Kind, Tree};
 use super::{Asked, now, program};
 use crate::git;
 use crate::plain::first_of;
@@ -138,9 +138,13 @@ fn verdict(
         dates.extend(program::age(held, known));
         let Judged {
             verdict,
+            kept,
             hold,
             fault,
         } = holds.judge(held, known, (ages, copy.read));
+        if let Some(kept) = kept {
+            add(Word::Held, stops(held, kept));
+        }
         if let Some(hold) = hold {
             add(Word::Held, waits(held, hold));
         }
@@ -154,7 +158,7 @@ fn verdict(
                 detail.push_str(base.map_or("", |base| advice(held, base)));
             }
             is_open |= word == Word::NotKnown && known.faults.contains_key(&held.version);
-            if word != Word::Newest || hold.is_none() {
+            if word != Word::Newest || hold.is_none() && kept.is_none() {
                 add(word, detail);
             }
         }
@@ -215,15 +219,41 @@ fn waits(held: &Held, hold: &Hold) -> String {
     )
 }
 
+fn stops(held: &Held, (release, bar): (&str, Bar<'_>)) -> String {
+    let why = match bar {
+        Bar::User(need) => format!(
+            "{} asks for {} and gets this version by an override",
+            need.owner, need.range
+        ),
+        Bar::Key(versions) => format!("its override is for {versions} alone"),
+    };
+    format!(": {} -> {release} waits, because {why}", held.version)
+}
+
+/// The line for a known fault that a move leaves behind, because the users of an override do not take its repair.
+pub(super) fn left(held: &Held, kept: (&str, Bar<'_>)) -> String {
+    let (key, version) = (held.key(), &held.version);
+    format!(
+        "fault {key} stays{}. {version} has a known fault, so move it again when that has changed",
+        stops(held, kept)
+    )
+}
+
 /// The line for a name that a person wants to move and that is not due.
 pub(super) fn stays(
     held: &Held,
-    (verdict, hold): (Verdict, Option<&Hold>),
+    Judged {
+        verdict,
+        kept,
+        hold,
+        ..
+    }: Judged<'_>,
     known: &Known,
 ) -> String {
-    let (word, detail) = match hold {
-        Some(hold) => (Word::Held, waits(held, hold)),
-        None => told(held, verdict, known),
+    let (word, detail) = match (hold, kept) {
+        (Some(hold), _) => (Word::Held, waits(held, hold)),
+        (None, Some(kept)) => (Word::Held, stops(held, kept)),
+        (None, None) => told(held, verdict, known),
     };
     format!("{} {}{detail}", word.text(), held.key())
 }

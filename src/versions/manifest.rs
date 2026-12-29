@@ -1,6 +1,7 @@
 //! Sets the versions of packages in the text of a `package.json`, each at its exact place.
 use super::rule::order;
-use crate::version_only::number::{SIGNS, split};
+use crate::version_only::number::{SIGNS, Version, fits, split};
+use crate::version_only::overrides::package;
 use jsonc_parser::ast::{Object, ObjectProp, Value};
 use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
@@ -40,9 +41,40 @@ fn tables<'a, 'b>(file: &'b Object<'a>) -> Vec<&'b ObjectProp<'a>> {
     found
 }
 
+/// The wanted version, and those that it replaces.
+pub(super) struct Wanted<'a> {
+    pub(super) to: &'a str,
+    pub(super) from: Vec<&'a str>,
+}
+
+impl Wanted<'_> {
+    /// Whether the range of a place takes one of the versions that go. Another place of the same package stays.
+    fn is_of(&self, range: &str) -> bool {
+        let takes = |from: &&str| order(from).is_none_or(|from| fits(range, &from) != Some(false));
+        self.from.iter().any(takes)
+    }
+
+    /// Whether the value of an override for some versions only, such as `ws@8`, goes along.
+    fn is_for(&self, versions: &str, old: &Version) -> bool {
+        let takes = |version: &Version| fits(versions, version) != Some(false);
+        order(self.to).is_some_and(|to| takes(&to) || !takes(old))
+    }
+}
+
+/// The version of a value that a move can write, behind its sign.
+pub(super) fn plain_version(range: &str) -> Option<(&str, Version)> {
+    let (sign, version) = split(range, &SIGNS);
+    let version = order(version).filter(|_| !version.starts_with('v'))?;
+    Some((sign, version))
+}
+
 /// `to` holds the wanted version of each name. A place that already has it, or a higher one,
 /// stays.
-pub(super) fn moved(text: &str, to: &BTreeMap<&str, &str>, form: Form) -> Result<String, String> {
+pub(super) fn moved(
+    text: &str,
+    to: &BTreeMap<&str, Wanted<'_>>,
+    form: Form,
+) -> Result<String, String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let parsed = parse_to_ast(body, &CollectOptions::default(), &ParseOptions::default())
         .map_err(|why| format!("package.json cannot be read: {why}"))?;
@@ -62,20 +94,27 @@ pub(super) fn moved(text: &str, to: &BTreeMap<&str, &str>, form: Form) -> Result
             },
             None => (place.name.as_str(), &*value.value),
         };
+        let some = package(name).filter(|(_, is_whole)| alias.is_none() && !is_whole);
+        let versions = some.and_then(|(own, _)| name.get(own.len() + 1..));
+        let name = some.map_or(name, |(own, _)| own);
         let Some(wanted) = to.get(name) else { continue };
-        if ["catalog:", "workspace:"]
+        // `$ws` of an override takes the version that the project asks for itself.
+        let is_elsewhere = ["catalog:", "workspace:", "$"]
             .iter()
-            .any(|start| range.starts_with(start))
-        {
+            .any(|start| range.starts_with(start));
+        if is_elsewhere || !wanted.is_of(range) {
             continue;
         }
-        let (sign, old) = split(range, &SIGNS);
-        let Some(old) = order(old).filter(|_| !old.starts_with('v')) else {
+        let Some((sign, old)) = plain_version(range) else {
             return Err(format!(
                 "the value {} of {name} is no plain version of three numbers",
                 value.value
             ));
         };
+        if versions.is_some_and(|range| !wanted.is_for(range, &old)) {
+            continue;
+        }
+        let wanted = wanted.to;
         if Some(old) >= order(wanted) {
             continue;
         }
