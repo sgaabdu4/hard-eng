@@ -1,4 +1,5 @@
 use super::{Change, Life, Refusal, data, line, refuse, told};
+use crate::git;
 use crate::plan_text;
 use crate::regression::{Side, State};
 use crate::regression_run::{self, Ask, History};
@@ -129,6 +130,7 @@ pub(super) fn run(
                     replay_file: file.clone(),
                     head_file: file.clone(),
                     unfixed: None,
+                    is_known_old: false,
                 },
             )),
             None => faults.push((case.point, format!(
@@ -146,8 +148,34 @@ pub(super) fn run(
         } else {
             None
         };
-        let answers = regression_run::run(&root, &change.head, bun.as_ref(), &wanted)
-            .map_err(|error| Refusal(error.0))?;
+        let run = |asks: &[Ask]| {
+            let answers = regression_run::run(&root, &change.head, bun.as_ref(), asks);
+            answers.map_err(|error| Refusal(error.0))
+        };
+        let mut answers = run(&wanted)?;
+        // The repair can be in the commit that brings the test, or in one before it. The code that the reader read has the
+        // fault. On another start it can also miss what a joined branch brought.
+        let read = life.rounds.last();
+        let read = read.filter(|round| round.start == change.start);
+        let read = read.map(|round| round.head.as_str());
+        let read = read.filter(|read| *read != change.head);
+        if let Some(read) = read.filter(|read| git::resolve(&change.top, read).is_ok()) {
+            let mut late: Vec<_> = asks
+                .iter_mut()
+                .zip(&mut answers)
+                .filter(|((_, is_known, _), answer)| !is_known && answer.passes_before())
+                .collect();
+            for ((.., ask), _) in &mut late {
+                ask.commit = read.to_owned();
+                ask.is_known_old = true;
+            }
+            if !late.is_empty() {
+                let asks: Vec<Ask> = late.iter().map(|((.., ask), _)| ask.clone()).collect();
+                for ((_, answer), found) in late.into_iter().zip(run(&asks)?) {
+                    *answer = found;
+                }
+            }
+        }
         for ((point, is_known, ask), answer) in asks.into_iter().zip(answers) {
             let holds = match &answer.state {
                 State::Proved => true,
@@ -191,7 +219,7 @@ pub(super) fn run(
     }
     let again = &change.again;
     Err(Refusal(format!(
-        "{out}A test that came with its repair, or got another title after it, cannot show this any more: run `{again} --case <point> --reason <text>`, and say how you saw the fault. Then commit, and run `{again}` again."
+        "{out}When no test can show a point on the old code: run `{again} --case <point> --reason <text>`, and say how you saw the fault. Then commit, and run `{again}` again."
     )))
 }
 

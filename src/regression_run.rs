@@ -263,6 +263,8 @@ pub(crate) struct Ask {
     /// The fix files, when no commit before the fix holds the test as it is now. The old code then gets the test file of
     /// the head, and the test must also fail on the head with these files as at the base.
     pub(crate) unfixed: Option<Unfixed>,
+    /// The old code is known to have the fault, and gets the test file of the head.
+    pub(crate) is_known_old: bool,
 }
 
 /// The base, not the commit before the fix: a merge can bring a repair that the base already has.
@@ -301,10 +303,15 @@ enum Tree<'a> {
 }
 
 impl Ask {
+    pub(crate) fn has_test_of_head(&self) -> bool {
+        self.is_known_old || self.unfixed.is_some()
+    }
+
     fn old(&self) -> Tree<'_> {
-        match self.unfixed {
-            None => Tree::Plain(&self.commit),
-            Some(_) => Tree::WithTestOfHead(&self.commit),
+        if self.has_test_of_head() {
+            Tree::WithTestOfHead(&self.commit)
+        } else {
+            Tree::Plain(&self.commit)
         }
     }
 

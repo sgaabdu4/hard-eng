@@ -599,6 +599,7 @@ impl Verifying<'_> {
                             commit: facts.base.id.clone(),
                             files: facts.fixes.clone(),
                         }),
+                        is_known_old: false,
                     };
                     let early = regression::before_early_fix(facts).filter(|_| !from_head);
                     let early = early.map(|commit| Ask {
@@ -610,6 +611,7 @@ impl Verifying<'_> {
                             commit: facts.base.id.clone(),
                             files: facts.fixes.clone(),
                         }),
+                        is_known_old: false,
                     });
                     judged.asks.push(Asked {
                         name: name.clone(),

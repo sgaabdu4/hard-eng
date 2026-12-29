@@ -3639,14 +3639,60 @@ fn a_case_stays_with_its_point_after_a_squash_from_the_base() -> Tested {
     Ok(())
 }
 
+/// #2064: the code that the reader read has the fault, so a test that came with or after the repair is tried there.
+#[test]
+fn a_test_in_the_commit_of_the_repair_or_after_it_is_tried_on_the_code_that_was_read() -> Tested {
+    for (name, is_later) in [("review-case-joint", false), ("review-case-after", true)] {
+        let lab = project_with_point(name)?;
+        if is_later {
+            lab.commit(SUM, &sum("+"))?;
+            lab.commit(SUM_TEST, &sum_test(TITLE, 5))?;
+        } else {
+            write(&lab.root, SUM_TEST, &sum_test(TITLE, 5))?;
+            lab.commit(SUM, &sum("+"))?;
+        }
+        lab.case("1", TITLE)?;
+        let brief = lab.show()?;
+        brief.is_brief(2);
+        let told = format!("\n  case: the test \"{TITLE}\" in {SUM_TEST} failed before the repair");
+        assert!(brief.out.contains(&told), "{brief:?}");
+    }
+    Ok(())
+}
+
+/// The base brings what the test asks for, so its failure on the code that was read shows nothing.
+#[test]
+fn a_test_that_needs_the_moved_base_shows_no_point_on_the_code_that_was_read() -> Tested {
+    let lab = project_with_point("review-case-rebased")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(
+        "packages/sum/package.json",
+        r#"{"name":"@t/sum","version":"1.0.0","description":"new"}"#,
+    )?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    let test = sum_test(TITLE, 5).replace("sum(2, 3)", "about.description");
+    let test = test.replace("toBe(5)", "toBe(\"new\")");
+    let test = test.replace("{ sum } from \"./sum\"", "about from \"./package.json\"");
+    write(&lab.root, SUM_TEST, &test)?;
+    lab.commit("src/other.ts", "export const other = 1;\n")?;
+    lab.case("1", TITLE)?;
+    lab.show()?.refuses("the test passes");
+    Ok(())
+}
+
 #[test]
 fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
     let lab = project_with_point("review-case-late")?;
-    write(&lab.root, SUM_TEST, &sum_test(TITLE, 5))?;
+    let read = lab.head()?;
+    // It passes with the fault too.
+    let always = sum_test(TITLE, 5).replace("toBe(5)", "toBeNumber()");
+    write(&lab.root, SUM_TEST, &always)?;
     lab.commit(SUM, &sum("+"))?;
     lab.case("1", TITLE)?;
     let said = lab.show()?;
     said.refuses("does not catch the fault");
+    said.refuses(&format!("on the old code (commit {read}) the test passes"));
     said.refuses("--case <point> --reason <text>");
     lab.case("1", "another title")?;
     lab.show()?
