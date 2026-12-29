@@ -5,7 +5,7 @@ mod names;
 mod page;
 
 use crate::by_tool::ByTool;
-use crate::git::{self, Change, Texts};
+use crate::git::{self, Change, GitError, Texts};
 use crate::missing::OTHERS;
 use crate::own_rules::Group;
 use crate::rules;
@@ -261,6 +261,11 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
         is_named.then(|| rest.trim_matches([':', '|', ' ']).to_owned())
     };
     let is_over = |status: &str| {
+        // "Accepted; the rights are superseded in part by 6" still holds.
+        let is_in_part = status.starts_with("accepted") && status.contains("part");
+        if is_in_part {
+            return false;
+        }
         status.starts_with("replaced")
             || OVER.iter().any(|word| status.contains(word))
             || ["replaced by", "replaced with"]
@@ -295,6 +300,70 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
         is_title = after(line, "status").as_deref() == Some("");
     }
     places
+}
+
+/// The decisions of `rev` that name a changed path or a folder above it, each with that name.
+pub(crate) fn decisions_on(
+    top: &Path,
+    rev: &str,
+    changed: &[String],
+) -> Result<Vec<(String, String)>, GitError> {
+    let files = git::readable_at(top, rev)?;
+    let pages = files
+        .iter()
+        .filter(|page| is_decision(page) && !has_modules_folder(page));
+    let pages: Vec<String> = pages.cloned().collect();
+    let is_below = |path: &str, place: &str| {
+        let rest = path.strip_prefix(place);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let mut found = Vec::new();
+    for (page, text) in git::texts_at(top, rev, &pages)? {
+        // A page that is no text holds for nothing, as in the other rules of this file.
+        let Some(text) = std::str::from_utf8(&text).ok() else {
+            continue;
+        };
+        if is_only_proposed(text) {
+            continue;
+        }
+        let named = holds_for(text).into_iter().find(|(_, place)| {
+            let part = place.trim_start_matches("./").trim_end_matches('/');
+            // It counts from the package of the decision, or from the top folder. The nearest one that stands is meant.
+            let folders = Path::new(&page).ancestors().skip(1);
+            let above: Vec<String> = folders
+                .filter_map(Path::to_str)
+                .map(|folder| beside(folder, part))
+                .collect();
+            let stands = |place: &&String| files.iter().any(|file| is_below(file, place));
+            let meant = above.iter().find(stands).or(above.last());
+            !part.is_empty()
+                && meant.is_some_and(|place| {
+                    let place = git::plain_path(place.as_bytes());
+                    changed.iter().any(|path| is_below(path, &place))
+                })
+        });
+        if let Some((_, place)) = named {
+            found.push((page, place.to_owned()));
+        }
+    }
+    Ok(found)
+}
+
+/// Nobody accepted the page yet.
+fn is_only_proposed(text: &str) -> bool {
+    let mut lines = prose(text)
+        .map(|(_, line)| line.replace(['*', '#', '_', '|', '-', '>', ':'], " "))
+        .map(|line| line.trim().to_ascii_lowercase())
+        .filter(|line| !line.is_empty());
+    let Some(status) = lines.find(|line| line.starts_with("status")) else {
+        return false;
+    };
+    let said = status.trim_start_matches("status").trim();
+    let next = lines.next().unwrap_or_default();
+    let said = if said.is_empty() { &next } else { said };
+    ["proposed", "draft"]
+        .iter()
+        .any(|word| said.starts_with(word))
 }
 
 /// Both texts of such a changed file are worth keeping for the rules of this file.
