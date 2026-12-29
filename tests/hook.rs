@@ -7,6 +7,8 @@ mod hook_work;
 mod learn;
 #[cfg(target_os = "linux")]
 mod look_back;
+#[cfg(target_os = "linux")]
+mod program_file;
 mod scratch;
 mod support;
 mod ws;
