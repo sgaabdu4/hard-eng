@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "outcome": "A build of the project makes no pass of check unknown to verify.",
+  "outcome": "A build that writes only the state of its compiler in node_modules/.tmp makes no pass of check unknown to verify.",
   "scope": "The state of a compiler in node_modules/.tmp, as verify reads it. Look and push are not a part of this. Each other installed file still counts.",
   "undo": "Revert the commit of this request.",
   "criteria": [
