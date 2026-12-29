@@ -1,14 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.26
+## New in 0.1.27
 
-- **Versions:** a patched package is refused with its next step, and Swift packages are named as not read.
-- **Plans:** a row can name a test of Deno, and a later change of a repaired file takes no proof away when the test came with the repair.
-- **Screens:** when a run stops, its cause comes first. A look names each host that no page reached.
-- **Fewer false stops:** a project with no old findings owes no file for them, and a gap in the Python versions of a lock is no fault.
 - **Removed tests beside Deno:** when a change removes a Bun test, `test-rules` no longer starts the tests of Deno with Bun, so such a change can pass. A finding says that the tests of Deno were not asked. A removed `test` or `it` of a file that Deno ran is named and not judged.
+- **Removed tests with a step before them:** when a step such as `beforeAll` fails against the new code, each removed case of that file counts as broken by the change. Before, `test-rules` could not judge such a change.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.26/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.27/text/pages/update.md).
 
 ## What it does
 
@@ -47,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.26-linux-x64.gz` and `hard-eng-0.1.26-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.27-linux-x64.gz` and `hard-eng-0.1.27-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
