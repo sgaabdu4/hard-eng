@@ -1,9 +1,9 @@
+use super::program_file::program_file;
 use super::support::write;
 use hard_eng::git::shown;
 use std::error::Error;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -41,9 +41,9 @@ impl Counted {
     }
 
     fn script(&self, name: &str, body: &str) -> Result<Command, Box<dyn Error>> {
-        write(&self.folder, name, &format!("#!/bin/sh\n{body}\n"))?;
         let path = self.folder.join(name);
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        program_file(&path, &format!("#!/bin/sh\n{body}\n"))?;
         Ok(Command::new(path))
     }
 
