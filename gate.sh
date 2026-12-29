@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 unset RULE_VARIANTS
 # A caller can name a repository in these; no test may write to it.
 unset $(git rev-parse --local-env-vars)
-# The joins of a batch need this Git, so with an older one many tests fail and none says why.
+# Joining two commits without a checkout needs this Git, so with an older one many tests fail and none says why.
 least=2.45
 found=$(git --version | sed 's/^git version //')
 if [ "$(printf '%s\n' "$least" "$found" | sort -t . -k1,1n -k2,2n | head -n 1)" != "$least" ]; then

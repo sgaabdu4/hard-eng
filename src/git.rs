@@ -4550,38 +4550,7 @@ pub(crate) struct Sides {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TreeJoin {
     Tree(String),
-    Conflict(Vec<String>),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NotOpened {
-    NoGit,
-    NoRepository,
-    Refused,
-    NoFolder,
-    NotPrepared,
-}
-
-/// Whether a repository is in a place where Git looks for the one of `root`. The words of Git about a
-/// repository that it does not open change with its version, so only its exit status is read. This
-/// question reads no owner and no setting. Git does not look above a file with the name `.git`.
-fn repository_is_there(program: &Path, root: &Path) -> bool {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    let resolves = |place: &Path| {
-        let mut command = closed_git(program, &root);
-        command.args(["rev-parse", "--resolve-git-dir"]).arg(place);
-        booking::output(&mut command, Stdio::null()).is_ok_and(|output| output.status.success())
-    };
-    for folder in root.ancestors() {
-        let own = folder.join(".git");
-        if own.is_file() {
-            return resolves(&own);
-        }
-        if resolves(&own) || resolves(folder) {
-            return true;
-        }
-    }
-    false
+    Conflict,
 }
 
 /// Git in a bare folder of its own that shares only the objects of a repository. No setting and no
@@ -4594,32 +4563,21 @@ pub(crate) struct ObjectGit {
 
 impl ObjectGit {
     /// Only this step starts Git in the clone, to find the objects and the length of their ids.
-    pub(crate) fn open(root: &Path) -> Result<ObjectGit, NotOpened> {
-        let can_enter = !root.as_os_str().is_empty() && root.join(".").is_dir();
-        if !can_enter {
-            return Err(NotOpened::NoRepository);
-        }
-        let program = trusted_git(root).map_err(|_| NotOpened::NoGit)?;
+    pub(crate) fn open(root: &Path) -> Result<ObjectGit, GitError> {
+        let program = trusted_git(root)?;
         let questions = [
             "--show-object-format",
             "--path-format=absolute",
             "--git-common-dir",
         ];
-        let output = asked(&program, root, &questions).map_err(|_| NotOpened::NoGit)?;
-        if !output.status.success() {
-            return Err(if repository_is_there(&program, root) {
-                NotOpened::Refused
-            } else {
-                NotOpened::NoRepository
-            });
-        }
+        let output = succeeded(&questions, asked(&program, root, &questions)?)?;
         // The path of a repository can hold any byte. Git refuses a format that is not its own word.
-        let mut words = output.stdout.splitn(2, |byte| *byte == b'\n');
+        let mut words = output.splitn(2, |byte| *byte == b'\n');
         let format = words.next().and_then(|word| std::str::from_utf8(word).ok());
         let common = words.next().unwrap_or_default();
         let common = OsStr::from_bytes(common.strip_suffix(b"\n").unwrap_or(common));
-        let folder =
-            crate::work::TempFolder::create("hard-eng-objects").map_err(|_| NotOpened::NoFolder)?;
+        let folder = crate::work::TempFolder::create("hard-eng-objects")
+            .map_err(|error| GitError(error.to_string()))?;
         let args = [
             "init",
             "-q",
@@ -4628,7 +4586,7 @@ impl ObjectGit {
             "--object-format",
             format.unwrap_or_default(),
         ];
-        finished(closed_git(&program, folder.path()), &args).map_err(|_| NotOpened::NotPrepared)?;
+        finished(closed_git(&program, folder.path()), &args)?;
         Ok(ObjectGit {
             program,
             objects: Path::new(common).join("objects"),
@@ -4643,10 +4601,6 @@ impl ObjectGit {
             .env("GIT_OBJECT_DIRECTORY", &self.objects)
             .env("GIT_ATTR_NOSYSTEM", "1");
         command
-    }
-
-    pub(crate) fn has_commit(&self, id: &str) -> bool {
-        peeled(self.command(), id, "commit").is_ok_and(|found| found == id)
     }
 
     pub(crate) fn tree_of(&self, commit: &str) -> Result<String, GitError> {
@@ -4779,11 +4733,6 @@ impl ObjectGit {
             .collect())
     }
 
-    /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
-    pub(crate) fn join(&self, from: &str, onto: &str, head: &str) -> Result<TreeJoin, GitError> {
-        self.merged(self.command(), onto, Some(from), [onto, head])
-    }
-
     /// The join of a change that a reviewer read. With `empty`, the empty tree, no attribute such as `merge=union`
     /// hides a conflict. A line that the base adds to a renamed file is a conflict, because no brief showed it.
     pub(crate) fn join_read(
@@ -4818,7 +4767,7 @@ impl ObjectGit {
             "--write-tree",
             "-z",
             "--name-only",
-            "--messages",
+            "--no-messages",
         ];
         args.extend(merge_base.as_deref());
         args.extend([onto, head]);
@@ -4833,50 +4782,11 @@ impl ObjectGit {
             return Err(git_failed(&args, &output));
         };
         if conflict {
-            Ok(TreeJoin::Conflict(conflict_paths(words, [onto, head])?))
+            Ok(TreeJoin::Conflict)
         } else {
             Ok(TreeJoin::Tree(tree.to_owned()))
         }
     }
-}
-
-/// The paths that Git lists before the empty word, and those that a conflict message names. Each
-/// message is a count, that many paths, a kind and a text.
-fn conflict_paths<'a>(
-    mut words: impl Iterator<Item = &'a [u8]>,
-    trees: [&str; 2],
-) -> Result<Vec<String>, GitError> {
-    let mut found: Vec<&[u8]> = words.by_ref().take_while(|word| !word.is_empty()).collect();
-    while let Some(count) = words.next().filter(|word| !word.is_empty()) {
-        let count: usize = utf8(count)?
-            .parse()
-            .map_err(|_| GitError("git merge-tree printed a message that cannot be read".into()))?;
-        let paths: Vec<&[u8]> = words.by_ref().take(count).collect();
-        let kind = words.next().unwrap_or_default();
-        if kind.starts_with(b"CONFLICT") {
-            found.extend(paths);
-        }
-        words.next();
-    }
-    // Git names a file in the place of a folder `<path>~<tree>`.
-    let labels = trees.map(|tree| format!("~{tree}"));
-    let own_name = |word: &[u8]| {
-        let own = labels
-            .iter()
-            .find_map(|label| word.strip_suffix(label.as_bytes()));
-        plain_path(own.unwrap_or(word))
-    };
-    let paths: BTreeSet<String> = found.into_iter().map(own_name).collect();
-    Ok(paths.into_iter().collect())
-}
-
-#[test]
-fn a_conflict_has_the_listed_paths_and_those_of_its_messages() -> Result<(), GitError> {
-    let printed = b"listed \0both\0\x002\0named\0both\0CONFLICT (kind)\0text\n\x001\0joined\0Auto-merging\0text\n\0";
-    let words = printed.split(|byte| *byte == 0);
-    let found = conflict_paths(words, ["1", "2"])?;
-    assert_eq!(found, ["both", "listed%20", "named"]);
-    Ok(())
 }
 
 pub struct DetachedCheckout {

@@ -13,7 +13,6 @@
 70 screen_drags
 66 hook
 63 whole
-61 batch_run
 60 schema_step
 58 screen_boxes
 55 eval_runner
@@ -21,7 +20,6 @@
 45 removed_tests
 44 check
 38 supply
-37 batch
 37 local_backend
 37 rule_variants
 36 apps
@@ -68,7 +66,6 @@
 8 plan_run
 8 screen_rows
 8 stage_run
-7 batch_git
 7 decide_gitlab
 7 other_languages
 6 plan
