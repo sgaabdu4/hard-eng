@@ -530,6 +530,279 @@ fn a_test_of_old_behaviour_is_removed_only_when_a_test_still_runs_its_lines() ->
     Ok(())
 }
 
+/// A step before the cases fails against the new code, and Bun names no case for it.
+#[test]
+fn a_removed_case_that_a_broken_step_keeps_from_starting_goes_only_when_its_lines_still_run() -> Fine
+{
+    if ran_apart()? {
+        return Ok(());
+    }
+    let head = "import { afterAll, beforeAll, describe, expect, test } from \"bun:test\";\n";
+    let step = "beforeAll(() => { expect(price(11)).toBe(1); });\n";
+    let new = "test(\"new price\", () => expect([price(11), price(10)]).toEqual([3, 4]));\n";
+    let fresh = file(&[new]);
+    let begin = |name: &str, cases: &[&str]| {
+        let old = [&[head, USE, "import { tax } from \"./tax\";\n"], cases].concat();
+        let project = Project::new(
+            name,
+            &[
+                ("src/price.ts", PRICE),
+                ("src/tax.ts", TAX),
+                ("src/price.test.ts", &old.concat()),
+            ],
+        )?;
+        project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
+        project.write("src/price.test.ts", &fresh)?;
+        Ok::<_, Box<dyn Error>>(project)
+    };
+    let project = begin("removed-step", &[step, EDGE])?;
+    assert_eq!(judged(&project)?, []);
+    let none = "test(\"no price\", () => expect(1).toBe(1));\n";
+    project.write("src/price.test.ts", &file(&[none]))?;
+    let message = "edge price: a step before it fails against the new code, so it did not start, and no test that stays runs src/price.ts:1";
+    let found = judged(&project)?;
+    assert_eq!(found, [finding("src/price.test.ts", 5, message)]);
+
+    // The step hides that nothing tests the tax any more.
+    let one = "test(\"one tax\", () => expect(tax(0)).toBe(false));\n";
+    let project = begin("removed-step-worth", &[step, one])?;
+    let message = "one tax: a step before it fails against the new code, so it did not start, and no test that stays runs src/tax.ts:1";
+    let lost = [finding("src/price.test.ts", 5, message)];
+    assert_eq!(judged(&project)?, lost);
+    project.write("src/tax.ts", &TAX.replace("> 0", ">= 1"))?;
+    assert_eq!(judged(&project)?, lost);
+    // A new test of the first line alone does not run the line in the place of the old one.
+    let early = "export function tax(total: number) {\n  if (total < 0) return false;\n  return total >= 1;\n}\n";
+    project.write("src/tax.ts", early)?;
+    project.write(
+        "src/tax.test.ts",
+        "import { expect, test } from \"bun:test\";\nimport { tax } from \"./tax\";\ntest(\"below\", () => expect(tax(-1)).toBe(false));\n",
+    )?;
+    let message = "one tax: a step before it fails against the new code, so it did not start, and no test that stays runs src/tax.ts:3";
+    let found = judged(&project)?;
+    assert_eq!(found, [finding("src/price.test.ts", 5, message)]);
+    project.write(
+        "src/tax.test.ts",
+        "import { expect, test } from \"bun:test\";\nimport { tax } from \"./tax\";\ntest(\"all\", () => expect([-1, 0, 1].map(tax)).toEqual([false, false, true]));\n",
+    )?;
+    assert_eq!(judged(&project)?, []);
+
+    // Nothing is told apart when a case beside the step passes, when a step after the cases fails, or when the copy is the cause.
+    let group = ["describe(\"group\", () => {\n", step, EDGE, "});\n"].concat();
+    let after = "afterAll(() => { expect(price(11)).toBe(1); });\n";
+    let stopped = |project: &Project| {
+        let outcome = judge(&project.root, &project.base, &bun()?)?;
+        assert!(matches!(outcome, Outcome::Invalid(_)), "{outcome:?}");
+        Ok::<_, Box<dyn Error>>(())
+    };
+    stopped(&begin("removed-step-group", &[&group, one])?)?;
+    stopped(&begin("removed-step-after", &[after, one])?)?;
+    let ignored = "beforeAll(async () => { expect(await Bun.file(\"ignored/data.json\").exists()).toBe(true); });\n";
+    let early = "beforeAll(() => { price(11); });\n";
+    stopped(&begin("removed-step-copy", &[early, ignored, one])?)?;
+    // Such a step that ran nothing of the project stops nothing.
+    assert_eq!(
+        judged(&begin("removed-step-outside", &[ignored, one])?)?,
+        []
+    );
+
+    // The step reads data that the change edits, and it passes with the old data.
+    let data = "expect(await Bun.file(\"data/set.json\").json()).toEqual([1]);";
+    let set = |name: &str, step: &str| {
+        let old = [head, USE, step, EDGE].concat();
+        let files = [
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", old.as_str()),
+            ("data/set.json", "[1]\n"),
+        ];
+        let project = Project::new(name, &files)?;
+        project.write("data/set.json", "[2]\n")?;
+        project.write("src/price.test.ts", &file(&[none]))?;
+        Ok::<_, Box<dyn Error>>(project)
+    };
+    let project = set(
+        "removed-step-data",
+        &format!("beforeAll(async () => {{ price(11); {data} }});\n"),
+    )?;
+    let message = "edge price: a step before it fails against the new code, so it did not start, and no test that stays runs src/price.ts:1";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?, []);
+    let step = format!("beforeAll(async () => {{ {data} }});\n");
+    assert_eq!(judged(&set("removed-step-early", &step)?)?, []);
+    Ok(())
+}
+
+/// Bun reports a case in a loop, or behind a function of the project, at another line than its title. Such a case did start.
+#[test]
+fn a_case_that_bun_reports_at_another_line_is_not_taken_for_one_that_did_not_start() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let head = "import { afterAll, beforeAll, describe, expect, test } from \"bun:test\";\n";
+    let new = "test(\"new price\", () => expect([price(11), price(10)]).toEqual([3, 4]));\n";
+    let begin = |name: &str, cases: &[&str]| {
+        let old = [&[head, USE, "import { tax } from \"./tax\";\n"], cases].concat();
+        let files = [
+            ("src/price.ts", PRICE),
+            ("src/tax.ts", TAX),
+            ("src/price.test.ts", &old.concat()),
+        ];
+        let project = Project::new(name, &files)?;
+        project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
+        project.write("src/price.test.ts", &file(&[new]))?;
+        let weak = "import { test } from \"bun:test\";\nimport { tax } from \"./tax\";\ntest(\"weak\", () => { tax(0); tax(1); });\n";
+        project.write("src/weak.test.ts", weak)?;
+        Ok::<_, Box<dyn Error>>(project)
+    };
+    let in_loop = "[0, 1].forEach((n) => test(`tax ${n}`, () => expect(tax(n)).toBe(n > 0)));\n";
+    let wrapped = "const own = (name, run) => test(name, run);\nown(\"one tax\", () => expect(tax(0)).toBe(false));\n";
+    for (name, cases) in [("removed-in-loop", in_loop), ("removed-wrapped", wrapped)] {
+        let project = begin(name, &[BULK, cases])?;
+        let found = judged(&project)?;
+        let message = "no test that stays catches src/tax.ts:2:10";
+        let is_named = found.iter().any(|(_, _, said)| said.contains(message));
+        assert!(is_named, "{name}: {found:?}");
+        let full = "import { expect, test } from \"bun:test\";\nimport { tax } from \"./tax\";\ntest(\"full\", () => expect([0, 1].map(tax)).toEqual([false, true]));\n";
+        project.write("src/weak.test.ts", full)?;
+        project.write("src/tax.ts", &TAX.replace("total > 0", "0 < total"))?;
+        assert_eq!(judged(&project)?, [], "{name}");
+    }
+    let alone = "[11].forEach((n) => test(`price ${n}`, () => expect(price(n)).toBe(1)));\n";
+    let after = "afterAll(() => { expect(price(11)).toBe(1); });\n";
+    let step = "beforeAll(() => { expect(price(11)).toBe(1); });\n";
+    let group = ["describe(\"group\", () => {\n", step, EDGE, "});\n"].concat();
+    for (name, cases) in [
+        ("removed-loop-alone", vec![alone]),
+        ("removed-loop-after", vec![after, in_loop]),
+        ("removed-loop-group", vec![group.as_str(), in_loop]),
+    ] {
+        untrusted(&begin(name, &cases)?).map_err(|error| format!("{name}: {error}"))?;
+    }
+    Ok(())
+}
+
+/// The change sends a removed case into lines that no test runs. Changed data or another indent hides none of them.
+#[test]
+fn a_case_that_started_is_judged_with_the_new_data_and_with_each_line_as_it_is() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let price = "export function price(count: number, mode: number) {\n\tif (mode === 2) {\n\t\treturn count > 5 ? 7 : 8;\n\t}\n\treturn count > 10 ? 1 : 2;\n}\n";
+    let stays =
+        file(&["test(\"one\", () => expect([price(11, 1), price(10, 1)]).toEqual([1, 2]));\n"]);
+    let data = "import data from \"../data/set.json\";\ntest(\"edge\", () => expect(price(11, data.mode)).toBe(1));\n";
+    let old = file(&[data]);
+    let files = [
+        ("src/price.ts", price),
+        ("src/stays.test.ts", stays.as_str()),
+        ("src/price.test.ts", old.as_str()),
+        ("data/set.json", "{\"mode\":1}\n"),
+    ];
+    let lost = "edge: it fails against the new code, and no test that stays runs src/price.ts:3";
+    let project = Project::new("removed-new-data", &files)?;
+    project.write("data/set.json", "{\"mode\":2}\n")?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    assert_eq!(judged(&project)?, [finding("src/price.test.ts", 4, lost)]);
+
+    let project = Project::new("removed-new-indent", &files)?;
+    let spaces = price
+        .replace('\t', "  ")
+        .replace("mode === 2", "mode === 2 || count > 10");
+    project.write("src/price.ts", &spaces)?;
+    let stays = file(&["test(\"one\", () => expect(price(10, 1)).toBe(2));\n"]);
+    project.write("src/stays.test.ts", &stays)?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    assert_eq!(judged(&project)?, [finding("src/price.test.ts", 4, lost)]);
+    Ok(())
+}
+
+/// The change indents a file anew, so each of its lines differs, and few of them mean another thing.
+#[test]
+fn a_case_that_did_not_start_is_asked_only_for_lines_that_it_ran_whatever_their_white_space() -> Fine
+{
+    if ran_apart()? {
+        return Ok(());
+    }
+    let old = "export function page(names: string[]) {\n\tif (names.length === 0) {\n\t\treturn \"none\";\n\t}\n\tconst items = names.map((name) => `<li>${name}</li>`);\n\treturn `<h1>All</h1>${items.join(\"\")}`;\n}\n";
+    let head = "import { beforeAll, expect, test } from \"bun:test\";\nimport { page } from \"./page\";\nlet shown = \"\";\nbeforeAll(() => {\n  shown = page([\"a\"]);\n  if (!shown.includes(\"<h1>\")) throw new Error(\"no heading\");\n});\n";
+    let names = "test(\"names\", () => expect(shown).toContain(\"<li>a</li>\"));\n";
+    let empty = "test(\"empty\", () => expect(page([])).toBe(\"none\"));\n";
+    let new = old
+        .replace('\t', "  ")
+        .replace("<h1>All</h1>", "<h2>All</h2>");
+    let fresh = "import { expect, test } from \"bun:test\";\nimport { page } from \"./page\";\ntest(\"title\", () => expect(page([\"a\"])).toBe(\"<h2>All</h2><li>a</li>\"));\n";
+    let message = "empty: a step before it fails against the new code, so it did not start, and no test that stays runs src/page.ts:3";
+    let named = "names: a step before it fails against the new code, so it did not start, and no test that stays runs src/page.ts:3";
+    for (name, cases, wanted) in [
+        ("removed-indent", vec![names], vec![]),
+        (
+            "removed-indent-worth",
+            vec![names, empty],
+            vec![
+                finding("src/page.test.ts", 8, named),
+                finding("src/page.test.ts", 9, message),
+            ],
+        ),
+    ] {
+        let test = [head, &cases.concat()].concat();
+        let project = Project::new(name, &[("src/page.ts", old), ("src/page.test.ts", &test)])?;
+        project.write("src/page.ts", &new)?;
+        project.write("src/page.test.ts", fresh)?;
+        assert_eq!(judged(&project)?, wanted, "{name}");
+    }
+    Ok(())
+}
+
+/// The groups of the tests that stay make a value that the removed one needs.
+#[test]
+fn a_removed_case_keeps_the_code_and_the_steps_of_the_other_groups_of_its_file() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let head = "import { beforeAll, describe, expect, test } from \"bun:test\";\nimport { price } from \"./price\";\nimport { tax } from \"./tax\";\nlet n = -1;\n";
+    let used = "describe(\"use\", () => {\n  test(\"tax\", () => {\n    if (n < 0) throw new Error(\"no value\");\n    expect(tax(n)).toBe(false);\n  });\n});\n";
+    for (name, value) in [
+        ("removed-group-body", "n = 0;"),
+        ("removed-group-step", "beforeAll(() => { n = 0; });"),
+    ] {
+        let fill = format!(
+            "describe(\"fill\", () => {{\n  {value}\n  test(\"stays\", () => expect(price(3)).toBe(2));\n}});\n"
+        );
+        let project = Project::new(
+            name,
+            &[
+                ("src/price.ts", PRICE),
+                ("src/tax.ts", TAX),
+                ("src/price.test.ts", &[head, &fill, used].concat()),
+            ],
+        )?;
+        project.write("src/price.test.ts", &[head, &fill].concat())?;
+        let message =
+            "tax: no test that stays catches src/tax.ts:2:10 the returned value becomes undefined";
+        let found = judged(&project)?;
+        assert_eq!(found, [finding("src/price.test.ts", 10, message)]);
+    }
+    let old = "describe(\"use\", () => {\n  test(\"old\", () => expect(price(n)).toBe(1));\n});\n";
+    let fresh = "describe(\"use\", () => {\n  test(\"fresh\", () => expect([price(n), price(n - 1)]).toEqual([3, 4]));\n});\n";
+    let fill = "describe(\"fill\", () => {\n  n = 11;\n  test(\"stays\", () => expect(n).toBe(11));\n});\n";
+    let project = Project::new(
+        "removed-group-new",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/tax.ts", TAX),
+            ("src/price.test.ts", &[head, fill, old].concat()),
+        ],
+    )?;
+    project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
+    project.write("src/price.test.ts", &[head, fill, fresh].concat())?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 /// The other tests run the same line, so only a test of the new behaviour shows that the change is meant.
 #[test]
 fn a_case_that_a_change_breaks_goes_only_with_a_new_test_of_the_changed_line() -> Fine {
@@ -1614,8 +1887,7 @@ fn a_test_file_that_takes_using_as_a_name_is_read() -> Fine {
     Ok(())
 }
 
-const MAP: &str =
-    "{ \"imports\": { \"@std/assert\": \"jsr:@std/assert\", \"@own/\": \"./own/\" } }\n";
+const MAP: &str = "{ \"imports\": { \"@std/assert\": \"jsr:@std/assert\", \"@own/\": \"./own/\", \"@far/\": \"jsr:@far/all/\", \"@far/near/\": \"./near/\" } }\n";
 
 /// #2040: Bun cannot load a test of Deno, and such a test failed the run without a fault.
 #[test]
@@ -1647,7 +1919,6 @@ fn a_deno_test_that_bun_cannot_load_stops_no_removal_of_a_bun_test() -> Fine {
         "import \"npm:zod@3\";",
         "import \"@std/assert\";",
         "import \"@std/assert/equals\";",
-        "import \"@own/one.ts\";",
         "import \"./help.ts\";",
         "const { test } = Deno;",
     ] {
@@ -1659,12 +1930,13 @@ fn a_deno_test_that_bun_cannot_load_stops_no_removal_of_a_bun_test() -> Fine {
         project.write("functions/help.ts", "import \"jsr:@std/assert\";\n")?;
         assert_eq!(judged(&project)?, [], "{head}");
     }
-    project.write(
-        "functions/price_test.ts",
-        &["import \"./gone.ts\";", case].concat(),
-    )?;
-    let why = untrusted(&project)?;
-    assert!(why.contains("functions/price_test.ts"), "{why}");
+    // A file that is missing can be the fault of the change, also under a name from the settings.
+    for gone in ["./gone.ts", "@own/gone.ts", "@far/near/gone.ts"] {
+        let text = ["import \"", gone, "\";", case].concat();
+        project.write("functions/price_test.ts", &text)?;
+        let why = untrusted(&project)?;
+        assert!(why.contains("functions/price_test.ts"), "{why}");
+    }
 
     let project = start("removed-alone-beside-deno", &[])?;
     project.write("src/price.test.ts", &file(&[BULK]))?;

@@ -3,6 +3,7 @@ use crate::git::{self, DetachedCheckout};
 mod cases;
 mod form;
 mod gone;
+mod unstarted;
 
 use crate::graph::{self, Edges};
 use crate::planted::{self, Fault};
@@ -101,10 +102,16 @@ pub(crate) struct Told {
     pub(crate) left: usize,
     /// The removed cases that fail against the new code and ran no changed line.
     pub(crate) broken: Vec<String>,
+    /// The removed cases that did not start against the new code, because a step before them fails.
+    pub(crate) unstarted: Vec<String>,
+    /// The removed cases behind a step that fails before it runs a line of the project.
+    pub(crate) unproven: Vec<String>,
     /// The removed cases whose file does not load against the new code.
     pub(crate) unloaded: Vec<String>,
     /// The changed test files whose old text cannot be read.
     pub(crate) unread: Vec<String>,
+    /// The tests that stay and that only Deno can run.
+    pub(crate) left_to_deno: Vec<String>,
 }
 
 impl Told {
@@ -113,8 +120,11 @@ impl Told {
             outcome,
             left: 0,
             broken: Vec::new(),
+            unstarted: Vec::new(),
+            unproven: Vec::new(),
             unloaded: Vec::new(),
             unread: Vec::new(),
+            left_to_deno: Vec::new(),
         }
     }
 }
@@ -206,6 +216,8 @@ struct Judge<'a> {
     /// The names that moved to another module.
     arrived: Arrived,
     broken: Vec<String>,
+    unstarted: Vec<String>,
+    unproven: Vec<String>,
     unloaded: Vec<String>,
     left: usize,
     /// The time of the first tests that did not catch a fault. All others were asked too then.
@@ -217,6 +229,10 @@ struct Failing {
     file: String,
     cases: Vec<Case>,
     ran: Lines,
+    /// For cases that did not start: the new lines in the place of each old line that they ran at the base and that the change
+    /// wrote anew.
+    instead: Vec<unstarted::Instead>,
+    has_started: bool,
 }
 
 /// A round with the time of the first tests that caught nothing, at most as long again.
@@ -286,6 +302,8 @@ impl<'a> Judge<'a> {
             written: Written::new(),
             arrived,
             broken: Vec::new(),
+            unstarted: Vec::new(),
+            unproven: Vec::new(),
             unloaded: Vec::new(),
             left: 0,
             asked_twice: Duration::ZERO,
@@ -311,8 +329,11 @@ impl<'a> Judge<'a> {
             outcome: Outcome::of(locations),
             left: self.left,
             broken: self.broken,
+            unstarted: self.unstarted,
+            unproven: self.unproven,
             unloaded: self.unloaded,
             unread: Vec::new(),
+            left_to_deno: self.bench.left_to_deno(),
         })
     }
 
@@ -364,7 +385,7 @@ impl<'a> Judge<'a> {
                 .failed()
                 .filter_map(|case| wanted.case_on(case.line).map(|one| one.line))
                 .collect();
-            let (broken, kept): (Vec<Case>, Vec<Case>) = wanted
+            let (broken, mut kept): (Vec<Case>, Vec<Case>) = wanted
                 .cases
                 .iter()
                 .cloned()
@@ -380,8 +401,14 @@ impl<'a> Judge<'a> {
                         file: wanted.file.clone(),
                         cases: broken,
                         ran: self.production(&ran.lines),
+                        instead: Vec::new(),
+                        has_started: true,
                     });
                 }
+            }
+            match self.behind_a_step(&wanted, &tested, &mut kept)? {
+                Ok(one) => failing.extend(one),
+                Err(why) => return Ok(Some(why)),
             }
             // With no line of the project, no fault can be planted for them.
             if !kept.is_empty() && self.runs_code(file, &tested.lines) {
@@ -610,14 +637,20 @@ impl<'a> Judge<'a> {
         failing: Vec<Failing>,
         bun: &work::Tool,
     ) -> Result<Option<Unjudged>, CheckError> {
-        if failing.iter().all(|one| one.ran.is_empty()) {
-            self.tell(failing.iter().flat_map(|one| &one.cases));
+        let has_none = |one: &Failing| one.ran.is_empty() && one.instead.is_empty();
+        if failing.iter().all(has_none) {
+            self.tell(&failing);
             return Ok(None);
         }
         // No other test can run a line that the cases ran.
         let ran: Paths = failing
             .iter()
-            .flat_map(|one| one.ran.keys().cloned())
+            .flat_map(|one| {
+                one.ran
+                    .keys()
+                    .chain(one.instead.iter().map(|new| &new.file))
+            })
+            .cloned()
             .collect();
         let reaching = |file: &String| self.bench.reaching(&self.head, file);
         let all: Paths = ran.iter().flat_map(reaching).collect();
@@ -631,6 +664,7 @@ impl<'a> Judge<'a> {
         let is_run = |one: &Failing| {
             let mut ran = one.ran.iter();
             ran.all(|(file, lines)| stay.get(file).is_some_and(|by| lines.is_subset(by)))
+                && one.instead.is_empty()
         };
         if !failing.iter().all(is_run) {
             if let Some(why) = self.asked(&all)? {
@@ -642,10 +676,13 @@ impl<'a> Judge<'a> {
         let new = self.new_run()?;
         for mut one in failing {
             self.leave_new_ways(&mut one, &stay)?;
+            one.ask_instead(self.bench, &stay);
             let message = match judge_broken(&changed, &one.ran, &stay, &new) {
                 Broken::Found(message) => Some(message),
                 Broken::Told => {
-                    self.tell(&one.cases);
+                    if one.has_started {
+                        self.tell([&one]);
+                    }
                     None
                 }
                 Broken::Meant => match self.unnoticed(&changed, &one.ran)? {
@@ -653,7 +690,10 @@ impl<'a> Judge<'a> {
                     Err(why) => return Ok(Some(why)),
                 },
             };
-            let message = message.map(|message| self.with_deno(message));
+            let message = message.map(|message| self.with_deno(one.in_words(message)));
+            if message.is_none() && !one.has_started {
+                self.tell([&one]);
+            }
             for (case, message) in one.cases.iter().zip(message.iter().cycle()) {
                 self.find(case, message);
             }
@@ -683,7 +723,10 @@ impl<'a> Judge<'a> {
             let (Ok(old), Some(new)) = (String::from_utf8(old), self.bench.text(&file)) else {
                 continue;
             };
-            let places = same_lines(&old, &new);
+            let places = match one.has_started {
+                true => same_lines(&old, &new),
+                false => same_lines(&unstarted::trimmed(&old), &unstarted::trimmed(&new)),
+            };
             let ran = before.get(&file);
             let is_new_way = |line: &u32| {
                 let place = places.get(line);
@@ -704,12 +747,20 @@ impl<'a> Judge<'a> {
         };
         let lines: BTreeSet<u32> = one.cases.iter().map(|case| case.line).collect();
         let mut over = self.base_files(&one.file, &source, &lines)?;
-        for change in &self.loaded.changes {
-            let file = &change.path;
-            if is_code(file) && self.loaded.base_files.contains(file) {
-                over.insert(file.clone(), at_base(file)?);
-            }
-        }
+        let is_old = |file: &&str| {
+            let name = file.rsplit('/').next().unwrap_or(file);
+            // A step can read a data file that the change edits.
+            let is_data = !one.has_started && !SETTINGS.contains(&name);
+            (is_code(file) || is_data && !crate::tsc::is_source(file))
+                && self.loaded.base_files.contains(&(*file).to_owned())
+        };
+        let changes = self.loaded.changes.iter();
+        let olds: Vec<&str> = changes
+            .map(|change| change.path.as_str())
+            .filter(is_old)
+            .collect();
+        let texts = git::bytes_at(&self.loaded.root, &self.loaded.base, &olds)?;
+        over.extend(olds.into_iter().map(str::to_owned).zip(texts));
         let tests = Paths::from([one.file.clone()]);
         let run = || self.bench.run(&tests, Limit::UNKNOWN, false);
         let tested = self.bench.over(&over, run)?;
@@ -779,8 +830,14 @@ impl<'a> Judge<'a> {
         }
     }
 
-    fn tell<'c>(&mut self, cases: impl IntoIterator<Item = &'c Case>) {
-        self.broken.extend(cases.into_iter().map(place));
+    fn tell<'c>(&mut self, all: impl IntoIterator<Item = &'c Failing>) {
+        for one in all {
+            let list = match one.has_started {
+                true => &mut self.broken,
+                false => &mut self.unstarted,
+            };
+            list.extend(one.cases.iter().map(place));
+        }
     }
 
     /// The changed blocks without the lines of a formatter.

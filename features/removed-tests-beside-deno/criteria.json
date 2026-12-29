@@ -4,11 +4,19 @@
   "scope": "The tests that stay, in test-rules and in hard-eng faults. A removed test of a Deno file is judged as before.",
   "undo": "Revert the commit of this request.",
   "criteria": [
-    { "id": "left-out", "text": "A Deno test that stays and that Bun cannot load, for something that only Deno knows, is left out. A finding that no other test catches a fault then says that such tests were not asked.",
+    { "id": "left-out", "text": "A Deno test that stays is left out when the first error of Bun is that it does not know Deno, an address (jsr:, npm: or the web) or a name that the settings of Deno give to one, in a file of its folder. `test-rules` names each such test in a line, and a finding that no other test catches a fault says that they were not asked.",
       "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_deno_test_that_bun_cannot_load_stops_no_removal_of_a_bun_test" } },
-    { "id": "broken", "text": "A test in a Deno folder that the change or a planted fault breaks is not left out.",
+    { "id": "named", "text": "A left-out test is named also when the request passes.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "a_test_that_is_left_to_deno_is_named_in_a_pass" } },
+    { "id": "broken", "text": "A test in a Deno folder with another first error, such as an import that the change broke, is not left out, and neither is one that a planted fault breaks.",
       "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_test_in_a_deno_folder_that_the_change_or_a_fault_breaks_is_not_left_out" } },
     { "id": "still-asked", "text": "A Deno test that Bun can load still counts among the tests that stay.",
-      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_deno_test_that_bun_can_load_still_counts" } }
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_deno_test_that_bun_can_load_still_counts" } },
+    { "id": "loop", "text": "A removed test that Bun reports at another line than its title, such as one in a loop, is not taken for one that did not start.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_case_that_bun_reports_at_another_line_is_not_taken_for_one_that_did_not_start" } },
+    { "id": "started", "text": "A removed test that started is judged with the new data files and with each line as it is, as before.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_case_that_started_is_judged_with_the_new_data_and_with_each_line_as_it_is" } },
+    { "id": "step", "text": "Removed tests that did not start, because a step before them such as `beforeAll` fails against the new code, can go only when tests that stay run the lines that they ran before. A line names them, and also those behind a step that fails before it runs code of the project, which are not judged.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_removed_case_that_a_broken_step_keeps_from_starting_goes_only_when_its_lines_still_run" } }
   ]
 }
