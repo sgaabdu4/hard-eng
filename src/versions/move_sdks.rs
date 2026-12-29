@@ -153,7 +153,7 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Done, String> {
             .filter(|(held, _, _)| names(&text, &held.version));
         done.lines.extend(left.map(|(held, _, _)| {
             format!(
-                "{file} still names {}. Next step: look if that is {}, and move it too",
+                "{file} still names {}. Next step: look if that is {}, and move it too. The request is then more than a move of versions",
                 held.version, held.name
             )
         }));

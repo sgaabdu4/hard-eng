@@ -97,6 +97,8 @@ struct Line<'a> {
     parts: Vec<(&'a str, bool)>,
     /// The words that can name the SDK, in small letters.
     names: String,
+    /// What names it for each number of the line, whatever stands before that.
+    whole: String,
 }
 
 fn lines<'a>(path: &str, text: &'a str) -> Option<Vec<Line<'a>>> {
@@ -141,30 +143,94 @@ fn lines<'a>(path: &str, text: &'a str) -> Option<Vec<Line<'a>>> {
         }
         parts.push((text.get(at..end)?, is_kept));
         at = end;
-        let mut names = line.to_ascii_lowercase();
+        let names = line.to_ascii_lowercase();
+        let mut whole = if is_written {
+            names.clone()
+        } else {
+            String::new()
+        };
         if is_manifest && key == "sdk" {
-            names.push_str("dart");
+            whole.push_str("dart");
         }
         // `sdk: 3.10.0` of `dart-lang/setup-dart` names its SDK by the action alone.
         if ["sdk", "version"].contains(&key) {
             let of_step = steps.iter().filter(|(_, rows)| rows.contains(&row));
-            names.extend(of_step.map(|(action, _)| action.as_str()));
+            whole.extend(of_step.map(|(action, _)| action.as_str()));
         }
-        Some(Line { parts, names })
+        Some(Line {
+            parts,
+            names,
+            whole,
+        })
     });
     lines.collect()
 }
 
-/// The line with the new version of each SDK that it names. A line of another tool stays, because it can have the same
-/// number.
+/// Words that say nothing about which tool a number is for, as in `ref: 3.10.0`.
+const OPEN: [&str; 14] = [
+    "branch", "channel", "default", "ref", "release", "sdk", "stable", "tag", "v", "value", "ver",
+    "version", "versions", "with",
+];
+/// What can stand behind the name of an SDK in the name of its version or its archive.
+const TAILS: [&str; 10] = [
+    "arm64", "git", "linux", "macos", "sdk", "stable", "ver", "version", "versions", "x64",
+];
+const ADDS: [&str; 3] = ["activate", "add", "install"];
+
+/// If the word is the name of the SDK itself, and not of a package such as `flutter_bloc`.
+fn is_sdk(word: &str, name: &str) -> bool {
+    let word = word.rsplit('/').next().unwrap_or_default();
+    let mut rest = word.rsplitn(2, name);
+    let behind = rest.next().unwrap_or_default();
+    let mut behind = behind.split(['-', '_', '.']);
+    rest.next().is_some() && behind.all(|part| part.is_empty() || TAILS.contains(&part))
+}
+
+/// If the number behind `before` is the one of another tool on the line of this SDK. `before` is in small letters.
+fn is_of_another(before: &str, name: &str) -> bool {
+    let before = before.trim_end_matches([' ', '"', '\'', '^', '[']);
+    let signs = ['@', ':', '=', '<', '>', '~', '!'];
+    if before.ends_with(signs) {
+        let at = before.trim_end_matches(|sign| signs.contains(&sign) || " \"'".contains(sign));
+        let is_part = |sign: char| sign.is_ascii_alphanumeric() || "-_./".contains(sign);
+        let word = at.rsplit(|sign| !is_part(sign)).next().unwrap_or_default();
+        let mut parts = word.split(['-', '_']);
+        let is_open = parts.all(|part| part.is_empty() || OPEN.contains(&part));
+        return !is_open && !is_sdk(word, name);
+    }
+    let command = before.rsplit(['&', ';', '|']).next().unwrap_or_default();
+    let mut words = command.split_whitespace();
+    let is_added = words.any(|word| ADDS.contains(&word));
+    let added = words.find(|word| !word.starts_with('-'));
+    is_added && added.is_some_and(|word| !is_sdk(word, name))
+}
+
+/// The line with the new version of each SDK that it names. The number of another tool stays, because it can be the same.
 fn line_moved(line: &Line<'_>, sdks: &[&Moved]) -> String {
-    let named = sdks.iter().filter(|(name, _, _)| line.names.contains(name));
-    let named: Vec<_> = named.collect();
+    let mut at = 0;
     let part_moved = |(part, is_kept): &(&str, bool)| {
-        let named = named.iter().filter(|_| !is_kept);
-        named.fold((*part).to_owned(), |part, (_, from, to)| {
-            replaced(&part, from, to)
-        })
+        let start = at;
+        at += part.len();
+        let mut found: Vec<(usize, &Moved)> = Vec::new();
+        for sdk in sdks.iter().filter(|_| !is_kept) {
+            let (name, from, _) = *sdk;
+            let named = places(part, from).filter(|place| {
+                let before = line.names.get(..start + place).unwrap_or_default();
+                line.whole.contains(name)
+                    || line.names.contains(name) && !is_of_another(before, name)
+            });
+            found.extend(named.map(|place| (place, *sdk)));
+        }
+        found.sort();
+        let (mut new, mut done) = (String::new(), 0);
+        for (place, (_, from, to)) in found {
+            if let Some(between) = part.get(done..place) {
+                new.push_str(between);
+                new.push_str(to);
+                done = place + from.len();
+            }
+        }
+        new + part.get(done..).unwrap_or_default()
     };
     line.parts.iter().map(part_moved).collect()
 }
@@ -217,11 +283,12 @@ pub(super) fn all_moved(
 
 /// If the text holds this whole version, and not as a part of a longer one.
 pub(crate) fn names(text: &str, version: &str) -> bool {
-    next(text, version).is_some()
+    places(text, version).next().is_some()
 }
 
-fn next(text: &str, version: &str) -> Option<usize> {
-    text.match_indices(version).map(|(at, _)| at).find(|at| {
+/// Where the text holds the whole version.
+fn places<'a>(text: &'a str, version: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let is_whole = move |at: &usize| {
         let before = text.get(..*at).unwrap_or_default();
         let after = text.get(at + version.len()..).unwrap_or_default();
         let is_part = |sign: char| sign.is_ascii_alphanumeric() || sign == '+';
@@ -231,16 +298,8 @@ fn next(text: &str, version: &str) -> Option<usize> {
         !before.ends_with(|sign| is_part(sign) || sign == '.')
             && !after.starts_with(is_part)
             && !goes_on
-    })
-}
-
-fn replaced(line: &str, from: &str, to: &str) -> String {
-    let mut new = String::new();
-    let mut rest = line;
-    while let Some(at) = next(rest, from) {
-        new.push_str(rest.get(..at).unwrap_or_default());
-        new.push_str(to);
-        rest = rest.get(at + from.len()..).unwrap_or_default();
-    }
-    new + rest
+    };
+    text.match_indices(version)
+        .map(|(at, _)| at)
+        .filter(is_whole)
 }

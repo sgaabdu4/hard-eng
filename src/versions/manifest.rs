@@ -5,7 +5,7 @@ use crate::version_only::overrides::package;
 use jsonc_parser::ast::{Object, ObjectProp, Value};
 use jsonc_parser::common::Ranged;
 use jsonc_parser::{CollectOptions, ParseOptions, parse_to_ast};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A range for peers is a promise to others, so it stays.
 const TABLES: [&str; 6] = [
@@ -82,6 +82,9 @@ pub(super) fn moved(
         return Err("package.json holds no object".into());
     };
     let mut edits = Vec::new();
+    // A range that takes the new version stays when another place of the package moves.
+    let mut open: Vec<(String, String)> = Vec::new();
+    let mut written = BTreeSet::new();
     for place in tables(&file) {
         let Value::StringLit(value) = &place.value else {
             continue;
@@ -106,10 +109,16 @@ pub(super) fn moved(
             continue;
         }
         let Some((sign, old)) = plain_version(range) else {
-            return Err(format!(
+            let why = format!(
                 "the value {} of {name} is no plain version of three numbers",
                 value.value
-            ));
+            );
+            let takes = |to: Version| fits(range, &to) == Some(true);
+            if !order(wanted.to).is_some_and(takes) {
+                return Err(why);
+            }
+            open.push((name.to_owned(), why));
+            continue;
         };
         if versions.is_some_and(|range| !wanted.is_for(range, &old)) {
             continue;
@@ -124,6 +133,10 @@ pub(super) fn moved(
             None => format!("{sign}{wanted}"),
         };
         edits.push((value.range(), format!("\"{new}\"")));
+        written.insert(name.to_owned());
+    }
+    if let Some((_, why)) = open.into_iter().find(|(name, _)| !written.contains(name)) {
+        return Err(why);
     }
     edits.sort_by_key(|(range, _)| range.start);
     let mut moved = body.to_owned();
