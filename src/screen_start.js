@@ -1,4 +1,6 @@
 (() => {
+  // The browser keeps 250 loaded files by default, and a server for development sends more.
+  performance.setResourceTimingBufferSize(5000);
   const DEEP = 5;
   const MOST = 2000;
   const LONG = 10000;

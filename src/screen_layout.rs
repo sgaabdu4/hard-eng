@@ -21,6 +21,7 @@ pub enum Rule {
     HiddenSize,
     SmallField,
     Unload,
+    ScriptWeight,
     /// Too wide or cut off, seen after a resize. At the width of the screen this is `Fault::Overflow`.
     Cut,
     /// More loading views follow each other than are judged.
@@ -136,6 +137,9 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::Unload => {
             "the page listens for unload, so it loses the back and forward cache".to_owned()
         }
+        Rule::ScriptWeight => format!(
+            "the page loads {amount} kB of its own scripts; load the new part only when it is used"
+        ),
         Rule::Cut => format!("{element} is {amount} px too wide"),
         Rule::AfterFailure => {
             "a data request failed, so what the page shows after it is not judged".to_owned()
