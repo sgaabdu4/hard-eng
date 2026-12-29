@@ -1382,7 +1382,7 @@ fn an_issue_of_hard_eng_needs_an_example_or_a_reason_and_names_no_project() -> T
         ("inside.md", "It asks db.orange.internal first."),
         (
             "plain.md",
-            "Since 0.1.27 (00dbc713440e075501a4720f1b6b01859f0f2cbf, run 52541541484, 29.12.2026) https://docs.github.com/en/rest is asked 12 times in 3.25 s, and .env.local is read.",
+            "Since 0.1.27 (00dbc713440e075501a4720f1b6b01859f0f2cbf, run 52541541484, 29.12.2026) https://docs.github.com/en/rest is asked 12 times in 3.25 s, and .env.local is read. The workflow holds actions/checkout@v4.2.2, and an agent of Anthropic wrote it.",
         ),
     ] {
         support::write(&root, file, &format!("{said}\n{phone}"))?;
@@ -1417,6 +1417,17 @@ fn an_issue_of_hard_eng_needs_an_example_or_a_reason_and_names_no_project() -> T
             "https://github.com/lemonbrook/x.git",
         ],
     )?;
+    // Git answers here too, but not that this is no repository.
+    let broken = root.join("broken");
+    std::fs::create_dir(&broken)?;
+    support::write(&broken, ".git", "gitdir: /nowhere\n")?;
+    let by_agent = "--author=Claude <noreply@anthropic.com>";
+    git(
+        &root,
+        &["commit", "-q", "--allow-empty", by_agent, "-m", "x"],
+    )?;
+    let phone =
+        "gh issue create -R sgaabdu4/hard-eng -t x -b 'no example: it needs a phone in the hand'";
     let to = "gh issue create -R sgaabdu4/hard-eng -t x";
     judged(
         &root,
@@ -1451,6 +1462,8 @@ fn an_issue_of_hard_eng_needs_an_example_or_a_reason_and_names_no_project() -> T
             (&format!("{to} -F host.md"), None),
             (&format!("{to} -F list.md"), None),
             (&format!("{to} -F plain.md"), None),
+            (&format!("cd broken && {phone}"), Some("nobody can tell")),
+            (&format!("cd /tmp && {phone}"), None),
             (&format!("{to} -F number.md"), Some("0664 123 4567")),
             (&format!("{to} -F key.md"), Some("a1B2c3D4")),
             (&format!("{to} -F inside.md"), Some("db.orange.internal")),

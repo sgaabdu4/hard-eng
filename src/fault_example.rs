@@ -14,7 +14,7 @@ use std::time::Duration;
 const LOCK: &str = "https://github.com/sgaabdu4/hard-eng/releases/latest/download/hard-eng.lock";
 const LAUNCH: &str = include_str!("../release/launch.sh");
 const FETCH: &str = include_str!("../release/fetch.sh");
-/// They read one project and change nothing outside it.
+/// They change nothing outside of one project by themselves. `verify` and `plan --moment verify` run the tests of the example, and those can.
 const COMMANDS: [&str; 7] = [
     "check",
     "format",
@@ -268,7 +268,7 @@ impl Example {
             .to_owned();
         let start = |run: &Run, records: &Path| -> Result<Output, String> {
             let words = run.words.iter().map(|word| word.replace("{base}", &base));
-            // It gets none of the variables of the caller, which can hold keys.
+            // Of the variables of the caller it gets the few of `tool_command` and the way out, and none that is made for a key.
             let mut command = tool_command(program, &root);
             own_git::reach(&mut command);
             if let Some(data) = data_home {
@@ -357,8 +357,15 @@ fn is_unjudged(printed: &str) -> bool {
 
 /// The machine is not ready, which is no fault of the version and no repair.
 fn lacks_tool(line: &str) -> bool {
-    line.contains(" is not installed") && line.contains("tools install")
-        || line.contains("do not match tools.lock.json")
+    let is_absent = line
+        .split_once(" is not installed")
+        .is_some_and(|(before, _)| {
+            // `bun 1.5.0`, and a package of the project stands there with no version.
+            let last = before.rsplit(' ').next().unwrap_or_default();
+            last.contains('.') && last.starts_with(|c: char| c.is_ascii_digit())
+                || line.contains("tools install")
+        });
+    is_absent || line.contains("do not match") && line.contains("tools.lock.json")
 }
 
 /// Whether the run says this text about the project. The list of jobs that are still owed and the way to the records name jobs that judged nothing.
@@ -366,11 +373,13 @@ fn is_said(printed: &str, text: &str) -> bool {
     let said = printed
         .rsplit_once("\nexit ")
         .map_or(printed, |(said, _)| said);
+    // Without its tool a job is owed on any project.
+    let is_owed = text.contains("owed") && !said.lines().any(lacks_tool);
     said.lines().any(|line| {
         let is_count = line.contains(" passed here, ");
         let judged = line.split(" owed: ").next().unwrap_or_default();
         let is_way = line.starts_with("Next step: ") && line.contains("Evidence is in ");
-        match is_count && !text.contains("owed") {
+        match is_count && !is_owed {
             true => judged.contains(text),
             false => !is_way && !lacks_tool(line) && line.contains(text),
         }
@@ -696,6 +705,15 @@ mod tests {
         for name in ["js-lint", "bun 1.5.0", "not installed"] {
             assert!(!is_said(stopped, name), "{name}");
         }
+        assert!(!is_said(stopped, "1 owed: js-lint"));
+        for line in [
+            "stopped: kingfisher 2.25.0 is not installed",
+            "the installed files of bun 1.5.0 do not match their content hash in tools.lock.json. Run x",
+            "the installed files of bun 1.5.0 do not match tools.lock.json",
+        ] {
+            assert!(lacks_tool(line), "{line}");
+        }
+        assert!(!lacks_tool("the package react is not installed"));
         let ran = "a.js:1 no test loads this file (js-types)\nNext step: fix it. Evidence is in /x.\n6 passed here, 1 failed: js-types, 1 owed: secrets (no-key) run /x/hard-eng verify\nexit 1";
         for said in ["(js-types)", "1 failed: js-types", "1 owed: secrets"] {
             assert!(is_said(ran, said), "{said}");

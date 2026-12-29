@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Each issue that a repository opens for Hard Eng holds a small made-up project that shows the fault, so it can be repeated, repaired at its cause and kept as a test.",
-  "scope": "One text file is the report, the issue and the test. The newest public version has to show the fault. Seven commands that read one project may stand in an example, with no path outside it and no setting that starts commands; `verify` still runs the tests of the example, so an example of a stranger is read before it is saved. What no small project can show, such as a phone, a host or a long time, goes out with a line `no example: <reason>`. The guard reads `gh issue create` and `gh api`, no other way to GitHub. The word list stops accidents and nobody who means to give something away. The outside check costs nothing in a run without a report.",
+  "scope": "One text file is the report, the issue and the test. The newest public version has to show the fault. Seven commands that read one project may stand in an example, with no path outside it and no setting that starts commands; `verify` and `plan --moment verify` still run the tests of the example, so an example of a stranger is read before it is saved. What no small project can show, such as a phone, a host or a long time, goes out with a line `no example: <reason>`. The guard reads `gh issue create` and `gh api`, no other way to GitHub. The word list stops accidents and nobody who means to give something away. The outside check costs nothing in a run without a report.",
   "undo": "Revert the commit. Examples in tests/reported are then read by nothing.",
   "criteria": [
     {

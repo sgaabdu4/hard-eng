@@ -38,6 +38,8 @@ const MAIL_HOSTS: [&str; 6] = [
     "proton.me",
     "users.noreply.github.com",
 ];
+/// Programs that sign commits, and no person of the project.
+const MACHINES: [&str; 2] = ["<noreply@anthropic.com>", "<noreply@github.com>"];
 const MOST_PEOPLE: &str = "--max-count=2000";
 /// A shorter part of a name is an ordinary word too often, and one that is none is not in the list.
 const SHORTEST: usize = 4;
@@ -100,7 +102,9 @@ fn called(root: &Path) -> Result<Vec<String>, GitError> {
         Some((own, host)) if MAIL_HOSTS.contains(&host) => own.to_owned(),
         _ => one,
     };
-    all.extend(people.filter(|one| !one.contains("[bot]")).map(own));
+    let is_machine =
+        |one: &String| one.contains("[bot]") || MACHINES.iter().any(|mail| one.contains(mail));
+    all.extend(people.filter(|one| !is_machine(one)).map(own));
     let folder = top.file_name().and_then(|name| name.to_str());
     all.extend(folder.map(str::to_owned));
     for path in git::tracked(&top)? {
@@ -159,7 +163,12 @@ fn named(root: &Path, text: &str) -> Result<BTreeSet<String>, GitError> {
         let is_mail = host.is_some_and(|host| {
             let host = host.split(['/', ':', '?']).next().unwrap_or_default();
             let starts = host.starts_with(|c: char| c.is_ascii_alphabetic());
-            starts && host.contains('.') && !is_free(host)
+            // `checkout@v4.2.2` names a version.
+            let ends = host
+                .rsplit('.')
+                .next()
+                .is_some_and(|end| end.chars().all(|c| c.is_ascii_alphabetic()));
+            starts && ends && host.contains('.') && !is_free(host)
         });
         let is_home = ["/Users/", "/home/", "/root/", "\\Users\\"]
             .iter()
@@ -185,7 +194,8 @@ pub(crate) fn private_in(root: &Path, text: &str) -> Result<Vec<String>, GitErro
     // Outside of a project there is no name to give away.
     let mut found = match git::repository(root) {
         Ok(_) => named(root, text)?,
-        Err(_) => BTreeSet::new(),
+        Err(why) if git::is_outside(&why) => BTreeSet::new(),
+        Err(why) => return Err(why),
     };
     // The ID of a commit and a sum are public words here.
     let is_id = |word: &str| {
@@ -323,6 +333,11 @@ fn place(line: &str) -> Option<String> {
 
 /// `0664 123 4567`, `(415) 555-2671` and `81.2.69.142`, and no version, no date and no local address.
 fn numbers_in_groups(line: &str) -> Vec<String> {
+    // `980-1020` can be lines or milliseconds too.
+    let lower = line.to_ascii_lowercase();
+    let is_called = ["phone", "tel", "mobile", "fax", "call"]
+        .iter()
+        .any(|word| lower.contains(word));
     let is_of_number = |c: char| c.is_ascii_digit() || " .-/()+_".contains(c);
     let found = line.split(|c| !is_of_number(c)).filter(|run| {
         let run = run.trim_matches(|c: char| !c.is_ascii_digit() && c != '+');
@@ -357,7 +372,7 @@ fn numbers_in_groups(line: &str) -> Vec<String> {
         let is_telephone = (7..=15).contains(&digits) && groups.len() > 1;
         // `81-2-69-142` in the name of a host, and `555-2671`.
         let is_tied = is_one('-')
-            && (lengths == [3, 4]
+            && (lengths == [3, 4] && is_called
                 || digits > 6
                     && groups.len() == 4
                     && groups.iter().all(|group| group.parse::<u8>().is_ok()));
@@ -430,7 +445,7 @@ mod tests {
             "415.555.2671",
             "0664.123.4567",
             "0664_123_4567",
-            "555-2671",
+            "Phone 555-2671",
             "81-2-69-142",
             "2a02:8388:1:2::5",
             "2a02::5",
@@ -454,6 +469,8 @@ mod tests {
             "at 12:30:45",
             "std::fs::read a::b",
             "scale(1.25, 2.5)",
+            "lines 980-1020",
+            "it takes 300-1500 ms",
         ] {
             assert_eq!(numbers_of_someone(plain), Vec::<String>::new());
         }

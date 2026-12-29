@@ -418,12 +418,6 @@ fn stepped(why: &str) -> String {
     format!("{why}\nNext step: repair what Git reports.")
 }
 
-fn is_outside(error: &GitError) -> bool {
-    ["not a git repository (or any", "must be run in a work tree"]
-        .iter()
-        .any(|words| error.0.contains(words))
-}
-
 /// Why the project is not known.
 enum NoProject {
     /// The folder is in no project of Hard Eng.
@@ -449,7 +443,7 @@ fn real(folder: &Path) -> Result<PathBuf, String> {
 /// The top of the work tree with `folder`, with links resolved.
 fn top(folder: &Path) -> Result<PathBuf, NoProject> {
     let top = git::repository(folder).map_err(|error| {
-        if is_outside(&error) {
+        if git::is_outside(&error) {
             NoProject::Outside(format!("The folder {} is in no work tree of a Git repository. Next step: start the client in the project folder. If it is the project folder, run `git init` there.", git::shown(folder)))
         } else {
             NoProject::Unread(stepped(&error.0))
@@ -477,7 +471,7 @@ fn starts(event: &Event) -> Result<Vec<PathBuf>, NoProject> {
     };
     let cwd_top = match git::repository(&cwd) {
         Ok(top) => real(&top)?,
-        Err(error) if is_outside(&error) => return Ok(vec![named]),
+        Err(error) if git::is_outside(&error) => return Ok(vec![named]),
         Err(error) => return Err(stepped(&error.0).into()),
     };
     let common = |folder: &Path| git::common_dir(folder).map_err(|error| stepped(&error.0));

@@ -414,6 +414,13 @@ pub(crate) fn may_know_origin(root: &Path) -> bool {
         || is_packed()
 }
 
+/// Whether Git says that the folder is in no repository. Each other error leaves that open.
+pub(crate) fn is_outside(error: &GitError) -> bool {
+    ["not a git repository (or any", "must be run in a work tree"]
+        .iter()
+        .any(|words| error.0.contains(words))
+}
+
 pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
     Ok(accepted(&trusted_git(root)?, root)?.top)
 }
