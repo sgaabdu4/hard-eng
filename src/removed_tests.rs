@@ -381,10 +381,15 @@ impl<'a> Judge<'a> {
                 }
                 continue;
             }
-            let failed: BTreeSet<u32> = tested
+            // A step that runs before the cases and fails has no line of a case, and no case of the file passes without it.
+            let fails_before = tested
                 .failed()
-                .filter_map(|case| wanted.case_on(case.line).map(|one| one.line))
-                .collect();
+                .any(|case| wanted.case_on(case.line).is_none());
+            let failed: BTreeSet<u32> = if fails_before {
+                wanted.lines()
+            } else {
+                tested.failed().filter_map(|case| case.line).collect()
+            };
             let (broken, kept): (Vec<Case>, Vec<Case>) = wanted
                 .cases
                 .iter()

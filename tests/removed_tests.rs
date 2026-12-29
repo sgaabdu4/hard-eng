@@ -524,6 +524,33 @@ fn a_test_of_old_behaviour_is_removed_only_when_a_test_still_runs_its_lines() ->
     Ok(())
 }
 
+#[test]
+fn a_removed_case_whose_step_before_it_breaks_is_judged_like_a_broken_case() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let head = "import { beforeAll, expect, test } from \"bun:test\";\n";
+    let before = "beforeAll(() => expect(price(11)).toBe(1));\n";
+    let old = [head, USE, before, EDGE].concat();
+    let project = Project::new(
+        "removed-before-all",
+        &[("src/price.ts", PRICE), ("src/price.test.ts", &old)],
+    )?;
+    project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
+    let new = "test(\"new price\", () => expect([price(11), price(10)]).toEqual([3, 4]));\n";
+    project.write("src/price.test.ts", &file(&[new]))?;
+    assert_eq!(judged(&project)?, []);
+    let none = "test(\"no price\", () => expect(1).toBe(1));\n";
+    project.write("src/price.test.ts", &file(&[none]))?;
+    let message =
+        "edge price: it fails against the new code, and no test that stays runs src/price.ts:1";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    Ok(())
+}
+
 /// The other tests run the same line, so only a test of the new behaviour shows that the change is meant.
 #[test]
 fn a_case_that_a_change_breaks_goes_only_with_a_new_test_of_the_changed_line() -> Fine {
