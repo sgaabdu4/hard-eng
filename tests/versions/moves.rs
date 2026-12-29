@@ -558,3 +558,27 @@ fn an_override_with_an_open_range_moves_when_it_takes_the_version_in_use() -> Fi
     assert_eq!(now, text_of("3.0.0", "3.0.0"));
     is_only_versions(&shop)
 }
+
+/// Both hold the same version, and each goes to its own release, also when the direct range is one that no move writes.
+#[test]
+fn an_override_with_the_version_of_the_direct_package_goes_to_its_own_release() -> Fine {
+    let text_of = |own: &str, some: &str| {
+        format!(
+            r#"{{ "name": "root", "dependencies": {{ "user": "1.0.0", "major": "{own}" }}, "overrides": {{ "major@1": "{some}" }} }}"#
+        )
+    };
+    for (name, own, is_moved) in [("same", "1.0.0", true), ("open", ">=1.0.0 <2", false)] {
+        let shop = shop(name, &[("package.json", &text_of(own, "1.0.0"))])?;
+        shop.refreshed()?;
+        let out = shop.run(&["move"])?;
+        let own = if is_moved { "3.0.0" } else { own };
+        assert_eq!(
+            shop.read("package.json")?,
+            text_of(own, "1.3.0"),
+            "{}",
+            said(&out)
+        );
+        assert!(!is_moved || out.status.success(), "{}", said(&out));
+    }
+    Ok(())
+}

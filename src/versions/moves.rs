@@ -366,8 +366,14 @@ fn plan<'a>(
             .held
             .push(held);
     }
+    let mut steps: Vec<Step> = steps.into_values().collect();
+    // The highest release of a name goes first, so that the place of a lower one is the only one left for its own step.
+    steps.sort_by_cached_key(|step| {
+        let to = super::rule::order(&step.to);
+        (step.folder, step.name, std::cmp::Reverse(to))
+    });
     Ok(Plan {
-        steps: steps.into_values().collect(),
+        steps,
         lines: lines.into_iter().collect(),
         others,
         is_open,

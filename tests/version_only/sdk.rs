@@ -175,6 +175,38 @@ fn the_number_of_an_action_is_no_version_of_an_sdk() {
     let text = step("{ uses: x/flutter@3.47.9, with: { version: 3.47.9 } }");
     let input = ("version: 3.47.9", "version: 3.50.4");
     assert!(told(up, (path, &text, input)).is_ok());
+    // The nearest word before the number says what it is.
+    for (text, is_sdk) in [
+        ("run: flutter pub global activate melos 3.47.9", false),
+        ("run: flutter build && npx tool@3.47.9", false),
+        ("run: flutter pub add flutter_bloc:3.47.9", false),
+        ("run: pip install flutter_gen==3.47.9", false),
+        ("run: pip install 'flutter_gen>=3.47.9'", false),
+        ("run: pip install flutter-gen~=3.47.9", false),
+        ("run: FLUTTER_VERSION==3.47.9", true),
+        ("env: { FLUTTER: 1, NODE_VERSION: 3.47.9 }", false),
+        (
+            "run: curl -O https://a.invalid/stable/macos/flutter_macos_arm64_3.47.9-stable.zip",
+            true,
+        ),
+        (
+            "run: git clone --depth 1 -b 3.47.9 https://a.invalid/flutter.git",
+            true,
+        ),
+        ("run: cd flutter && git checkout 3.47.9", true),
+        ("key: flutter-${{ runner.os }}-3.47.9", true),
+        ("flutter-version: ${{ inputs.version || '3.47.9' }}", true),
+        ("run: asdf install flutter 3.47.9", true),
+        (
+            "run: git clone https://a.invalid/flutter.git -b 3.47.9",
+            true,
+        ),
+        ("run: FLUTTER_VERSION=3.47.9 ./get.sh", true),
+        ("run: get flutter_linux_3.47.9-stable.tar.xz", true),
+        ("run: flutter --version | grep \"3.47.9\"", true),
+    ] {
+        assert_eq!(told(up, (path, &step(text), up)).is_ok(), is_sdk, "{text}");
+    }
 }
 
 /// `pub get` of a new SDK raises the lowest SDK and the packages that the SDK names.

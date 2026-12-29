@@ -119,7 +119,10 @@ fn verdict(
         let mut add = |word: Word, detail: String| {
             is_late |= matches!(word, Word::Fault | Word::Overdue) && !program::is_own(held);
             let places = rows.entry((word, key.clone(), detail)).or_default();
-            places.push(held.place());
+            let place = held.place();
+            if !places.contains(&place) {
+                places.push(place);
+            }
         };
         let known = match copy.names.get(&key) {
             None => {
