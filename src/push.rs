@@ -367,6 +367,16 @@ impl Branch<'_> {
     }
 }
 
+/// The default branch as the target of a request, when requests go to another branch. A release goes there.
+struct IntoDefault<'a> {
+    name: &'a str,
+    shared: String,
+    holds_all: bool,
+    /// `gh pr create` reads the target of a request from this setting of Git too.
+    setting: String,
+    is_named: bool,
+}
+
 struct Push<'a> {
     /// As the hook line names it, for the commands that are told.
     root: &'a Path,
@@ -754,7 +764,10 @@ impl Push<'_> {
             )));
         }
         let named = (self.root != Path::new(".")).then_some(self.root);
-        let found = OfTree::read(&self.full, &tree, &base.id, named)?;
+        let into = self.default_target(branch, base, commit)?;
+        let target = into.as_ref().filter(|into| into.is_named);
+        let judged = target.map_or(&base.id, |into| &into.shared);
+        let found = OfTree::read(&self.full, &tree, judged, named)?;
         if found.lines.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
@@ -764,20 +777,10 @@ impl Push<'_> {
             .filter(|line| line.state != owed::State::Passed)
             .collect();
         if open.is_empty() {
-            let words = format!("{} jobs have a stored pass", lines.len());
+            let into = target.map(|into| format!(" against {}, for a request into it", into.name));
+            let into = into.unwrap_or_default();
+            let words = format!("{} jobs have a stored pass{into}", lines.len());
             return self.with_passes(branch, base, commit, (lines, is_same), &words);
-        }
-        let release = self.release(branch, base, commit);
-        if let Some((name, whole)) = &release {
-            let there = OfTree::read(&self.full, &tree, &whole.id, named)?.lines;
-            let passed = |line: &owed::Line| line.state == owed::State::Passed;
-            if !there.is_empty() && there.iter().all(passed) {
-                let words = format!(
-                    "{} jobs have a stored pass against {name}, for a request into it",
-                    there.len()
-                );
-                return self.with_passes(branch, base, commit, (&there, is_same), &words);
-            }
         }
         let commands = |lines: &[&owed::Line], base: &str| {
             let mut commands: Vec<String> = Vec::new();
@@ -811,16 +814,17 @@ impl Push<'_> {
         }
         refused.lines.push(format!(
             "Next step: {fix}run {}, {AGAIN}",
-            commands(&open, &base.id)
+            commands(&open, judged)
         ));
         let is_elsewhere = |line: &&owed::Line| matches!(&line.state, owed::State::Owed { why, .. } if *why == owed::Why::OtherBase);
-        if let Some((name, whole)) = &release
+        if let Some(into) = into.filter(|into| into.holds_all && !into.is_named)
             && open.iter().any(is_elsewhere)
         {
-            let all: Vec<&owed::Line> = lines.iter().collect();
             refused.lines.push(format!(
-                "For a request into {name}: run {}, {AGAIN}",
-                commands(&all, &whole.id)
+                "Only for a release, whose request goes into {}: run `git config {} {}`, {AGAIN}",
+                into.name,
+                shell_word(Path::new(&into.setting)),
+                shell_word(Path::new(into.name))
             ));
         }
         refused.lines.extend(self.saved_alone(branch, commit)?);
@@ -843,22 +847,32 @@ impl Push<'_> {
         }
     }
 
-    /// The default branch as the base of a branch that holds all of it, when requests go to another one. A release
-    /// is such a branch, and no pass against the branch for requests can hold for it.
-    fn release(&self, branch: &Branch<'_>, base: &Base, commit: &str) -> Option<(&str, Base)> {
-        let work = self.work.as_ref()?;
-        let Default::Tip(tip) = &self.default else {
-            return None;
+    /// The setting that names the target of a request from this branch, the default branch with its shared commit, and
+    /// whether the setting names it. None for a branch that has only one possible target.
+    fn default_target(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+    ) -> Result<Option<IntoDefault<'_>>, CheckError> {
+        let (Some(work), Default::Tip(tip)) = (&self.work, &self.default) else {
+            return Ok(None);
         };
         let has_own = branch.name == work.default || branch.name == work.named;
-        let is_whole = || git::merge_base(&self.full, commit, tip).is_ok_and(|one| one == *tip);
-        (!has_own && base.id != *tip && is_whole()).then(|| {
-            let whole = Base {
-                id: tip.clone(),
-                commit: Some(tip.clone()),
-                is_empty_remote: false,
-            };
-            (work.default.as_str(), whole)
-        })
+        let (Some(local), false) = (git::branch(&self.full)?, has_own) else {
+            return Ok(None);
+        };
+        let Ok(shared) = git::merge_base(&self.full, commit, tip) else {
+            return Ok(None);
+        };
+        let setting = format!("branch.{local}.gh-merge-base");
+        let is_named = git::setting(&self.full, &setting)?.as_ref() == Some(&work.default);
+        Ok((shared != base.id).then(|| IntoDefault {
+            name: &work.default,
+            holds_all: shared == *tip,
+            shared,
+            setting,
+            is_named,
+        }))
     }
 }

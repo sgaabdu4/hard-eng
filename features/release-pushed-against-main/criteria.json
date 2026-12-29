@@ -1,10 +1,10 @@
 {
   "schema_version": 1,
-  "outcome": "A release branch is pushed with its stored passes against the default branch, and a refused push names the commands for that.",
-  "scope": "The pre-push judgement of a branch that holds all of the default branch, in a project that names another branch for requests.",
+  "outcome": "A release branch is pushed with its stored passes against the default branch once Git's setting for the branch names that target, and a refused push names the setting.",
+  "scope": "The pre-push judgement of a branch whose request goes into the default branch, in a project that names another branch for requests.",
   "undo": "Revert the commit of this request.",
   "criteria": [
-    { "id": "release", "text": "Passes against the default branch let a release go, and one missing pass, a missing commit of that branch or a fault does not.",
+    { "id": "release", "text": "Passes against the default branch let a branch with that setting go, and a missing setting, a missing pass or a fault does not.",
       "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_release_is_pushed_with_its_passes_against_the_default_branch" } }
   ]
 }
