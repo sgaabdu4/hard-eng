@@ -41,6 +41,20 @@ struct Entry {
     before: Option<ScreenApp>,
 }
 
+/// What is told of the changed screens that no browser shows.
+pub(crate) fn unseen(native: &[&str]) -> Option<String> {
+    let first = native.first()?;
+    let count = native.len();
+    let word = if count == 1 {
+        "screen file"
+    } else {
+        "screen files"
+    };
+    Some(format!(
+        "{count} changed {word} of a phone app, first {first}: no check looks at them there. Next step: run the changed flow in the real app on a simulator with test data. Try the smallest phone with the largest text, a hard stop, and two quick taps. Read the screen as text first, and use a picture only to judge the look. Make a test of each fault, and say what was not checked. agent-device can drive it, `agent-device doctor` shows what is missing, and a real phone needs the yes of the person"
+    ))
+}
+
 impl Entry {
     fn starts(&self) -> [Vec<&str>; 2] {
         [self.before.as_ref().unwrap_or(&self.now), &self.now].map(ScreenApp::starts)
@@ -310,17 +324,8 @@ impl<'a> Look<'a> {
         let paths = kept.map(|change| change.path.as_str());
         let mut native = screen_owed::native_screens(&loaded.root, paths);
         native.extend(in_a_phone_app(loaded));
-        if let Some(first) = native.first() {
-            let count = native.len();
-            let word = if count == 1 {
-                "screen file"
-            } else {
-                "screen files"
-            };
-            found.lines.push(format!(
-                "{START}screens: {count} changed {word} of a phone app, first {first}: no check looks at them there. Next step: run the changed flow in the real app on a simulator with test data. Try the smallest phone with the largest text, a hard stop, and two quick taps. Read the screen as text first, and use a picture only to judge the look. Make a test of each fault, and say what was not checked. agent-device can drive it, `agent-device doctor` shows what is missing, and a real phone needs the yes of the person"
-            ));
-        }
+        let unseen = unseen(&native).map(|unseen| format!("{START}screens: {unseen}"));
+        found.lines.extend(unseen);
         let named: BTreeSet<String> = entries.iter().map(|entry| entry.app.clone()).collect();
         let mut folders: BTreeSet<&str> = loaded.pick.packages();
         for change in &loaded.changes {
