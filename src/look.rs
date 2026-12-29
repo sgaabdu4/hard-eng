@@ -12,7 +12,7 @@ use crate::record::decimal;
 use crate::request_pictures::Pair;
 use crate::review_run::is_documents_since;
 use crate::screen_job;
-use crate::screen_owed::{Before, Owed, drawing, format, owed_between};
+use crate::screen_owed::{self, Before, Owed, drawing, format, owed_between};
 use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
@@ -498,7 +498,18 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
     } else {
         None
     };
-    let (text, is_fine) = brief::answer(&change, &shelf, &taken, unseen, review);
+    let top = git::repository(&change.root)?;
+    let paths = git::changed_between(&top, &change.start, &change.head, "")?;
+    let native = screen_owed::native_screens(&top, paths.iter().map(String::as_str));
+    let not_looked = screen_job::unseen(&native);
+    let (text, is_fine) = brief::answer(
+        &change,
+        &shelf,
+        &taken,
+        unseen,
+        not_looked.as_deref(),
+        review,
+    );
     Ok((who + &text, is_fine))
 }
 
