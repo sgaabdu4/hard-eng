@@ -46,6 +46,44 @@ fn a_new_sdk_version_with_the_files_that_name_it_only_moves_a_version() {
     }
 }
 
+/// A workflow can name Dart and Flutter, and the SDKs of two projects.
+#[test]
+fn one_file_can_move_the_versions_of_more_than_one_sdk() {
+    let settings = |flutter: &str, dart: &str| {
+        format!(r#"{{ "schema_version": 1, "flutter": "{flutter}", "dart": "{dart}" }}"#)
+    };
+    let workflow = |one: &str, dart: &str, other: &str| {
+        format!(
+            "jobs:\n  a:\n    steps:\n      - run: flutter a # {one}\n      - run: dart b # {dart}\n      - run: flutter c # {other}\n"
+        )
+    };
+    let path = ".github/workflows/deploy.yml";
+    let judged = |new: String| {
+        said(judge(&[
+            file(
+                "app/hard-eng.json",
+                &settings("3.41.0", "3.10.0"),
+                &settings("3.44.0", "3.12.0"),
+            ),
+            file(
+                "web/hard-eng.json",
+                &settings("3.44.0", "3.12.0"),
+                &settings("3.47.9", "3.12.0"),
+            ),
+            file(path, &workflow("3.41.0", "3.10.0", "3.44.0"), &new),
+        ]))
+    };
+    let told = judged(workflow("3.44.0", "3.12.0", "3.47.9")).unwrap_or_default();
+    for line in [
+        "flutter 3.44.0 -> 3.47.9",
+        "flutter 3.41.0 -> 3.44.0",
+        "dart 3.10.0 -> 3.12.0",
+    ] {
+        assert!(told.contains(&format!("{path}: {line}")), "{told:#?}");
+    }
+    assert!(judged(workflow("3.44.0", "3.12.1", "3.47.9")).is_err());
+}
+
 #[test]
 fn another_change_beside_a_new_sdk_version_makes_a_no() {
     let up = ("3.47.9", "3.50.4");

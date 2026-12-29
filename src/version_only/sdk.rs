@@ -1,5 +1,5 @@
 //! The one SDK version of `hard-eng.json`, and the files that have to name the same one.
-use super::number::climbs;
+use super::number::{Version, climbs};
 use super::tables::Moved;
 use super::{actions, joined};
 use crate::flutter_version::MANAGER_FILES;
@@ -80,6 +80,23 @@ pub(crate) fn moved(text: &str, (name, from, to): (&str, &str, &str)) -> String 
         }
         _ => new,
     }
+}
+
+/// The moves of `sdks` that make the new text of the old one, or none when they do not. The highest old version goes
+/// first, so that no move takes the new version of another one.
+pub(super) fn all_moved((old, new): (&str, &str), sdks: &[&Moved]) -> Option<Vec<Moved>> {
+    let mut sdks = sdks.to_vec();
+    sdks.sort_by_key(|(_, from, _)| std::cmp::Reverse(Version::read(from)));
+    let (mut text, mut all) = (old.to_owned(), Vec::new());
+    for one in sdks {
+        let (name, from, to) = one;
+        let next = moved(&text, (name, from, to));
+        if next != text {
+            all.push(one.clone());
+            text = next;
+        }
+    }
+    (!all.is_empty() && text == new).then_some(all)
 }
 
 /// If the text holds this whole version, and not as a part of a longer one.

@@ -173,13 +173,15 @@ fn moves(files: &[File]) -> Named<Vec<Move>> {
     }
     for file in files {
         let path = &file.edit.path;
-        let with_sdk = sdks.iter().find(|(folder, (name, from, to))| {
-            is_changed(file)
-                && sdk::is_beside(folder, path)
-                && sdk::moved(&file.before, (name, from, to)) == file.after
-        });
+        let beside = sdks
+            .iter()
+            .filter(|(folder, _)| is_changed(file) && sdk::is_beside(folder, path));
+        let beside: Vec<&tables::Moved> = beside.map(|(_, one)| one).collect();
+        let ones = beside.iter().map(std::slice::from_ref);
+        let mut ways = std::iter::once(beside.as_slice()).chain(ones);
+        let with_sdk = ways.find_map(|way| sdk::all_moved((&file.before, &file.after), way));
         let moved = match with_sdk {
-            Some((_, one)) => vec![one.clone()],
+            Some(moved) => moved,
             None => format_of(path)
                 .ok_or_else(|| "has an unknown name".to_owned())
                 .and_then(|format| format.moves(&file.before, &file.after))
