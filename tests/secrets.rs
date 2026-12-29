@@ -1847,6 +1847,74 @@ fn a_weak_password_in_an_address_that_the_scanner_takes_for_an_example_is_found(
     Ok(())
 }
 
+/// #2042: the scanner has no word for a host that is reserved for examples, and the own rules leave these out.
+#[test]
+fn a_login_at_an_example_host_is_no_password_for_the_rule_of_the_scanner_either()
+-> Result<(), Box<dyn Error>> {
+    let rule = "betterleaks.generic-credential-uri";
+    let project = Project::new("secrets-example-hosts")?;
+    let rows = [
+        ("postgres://svc:", "p4sswQz", "@db.example.com/app", false),
+        ("redis://svc:", "p4sswQz", "@cache.invalid:6379", false),
+        ("redis://svc:", "password", "@example.test:6379", false),
+        ("redis://svc:", "p4sswQz", "@example.test:6379", true),
+        ("postgres://svc:", "password", "@db.prod.test/app", true),
+        (
+            "postgres://svc:",
+            "p4sswQz",
+            "@db.example.com.prod.test/app",
+            true,
+        ),
+        (
+            "postgres://svc:",
+            "p4sswQz",
+            "@db.example.com/app?host=db.prod.test",
+            true,
+        ),
+        (
+            "redis://svc:",
+            "p4sswQz",
+            "@db.example.com,redis://svc:p4sswQz@db.prod.test",
+            true,
+        ),
+    ];
+    let text: String = rows
+        .map(|(front, word, after, _)| format!("    let url = \"{front}{word}{after}\";\n"))
+        .concat();
+    project.write("src/url.rs", text.as_bytes())?;
+    let mut report: Value = serde_json::from_str(&answer(&[], &[copy_size(text.as_bytes())], 1))?;
+    // The copy starts with a line end.
+    let results: Vec<Value> = (2..)
+        .zip(&rows)
+        .map(|(line, (front, word, ..))| {
+            let start = "    let url = \"".len() + front.len() + 1;
+            json!({ "ruleId": rule, "locations": [{ "physicalLocation": {
+                "artifactLocation": { "uri": "./n/0" },
+                "region": { "startLine": line, "endLine": line, "startColumn": start, "endColumn": start + word.len() },
+            } }] })
+        })
+        .collect();
+    let run = &mut report["runs"][0];
+    run["properties"]["repository_audit"]["repositories"][0]["stats"]["findings"] =
+        json!(results.len());
+    run["results"] = json!(results);
+    project.answer("report.json", &report.to_string())?;
+    project.answer("report.exit", "200")?;
+    let lines: Vec<_> = (1..)
+        .zip(&rows)
+        .map(|(line, _)| ("src/url.rs", line))
+        .collect();
+    let outcome = project.scan(&added(&lines, &[]));
+    let Outcome::Findings { locations, .. } = &outcome else {
+        return Err(format!("{outcome:?}").into());
+    };
+    let told = |line| locations.iter().any(|one| one.line == Some(line));
+    for (line, (front, word, after, is_told)) in (1..).zip(rows) {
+        assert_eq!(told(line), is_told, "{front}{word}{after}");
+    }
+    Ok(())
+}
+
 /// The scanner names such a key only with the address of its service at most 15 lines away.
 #[test]
 fn a_key_that_stands_far_from_the_address_of_its_service_is_found() -> Result<(), Box<dyn Error>> {

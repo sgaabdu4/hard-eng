@@ -7,6 +7,17 @@ pub(crate) fn is_local(line: &str, start: u32, end: u32) -> Option<bool> {
     is_local_at(line, offset(line, start)?, offset(line, end)?)
 }
 
+/// Whether the host of such an address is reserved for examples, so that no login works there. A weak password is an
+/// example at `example.test` too.
+pub(crate) fn is_example_login(line: &str, start: u32, end: u32) -> Option<bool> {
+    let (start, end) = (offset(line, start)?, offset(line, end)?);
+    let (_, login) = line.get(..start)?.rsplit_once("://")?;
+    let after = line.get(end..)?;
+    let is_weak = is_example(login.strip_suffix(':')?, line.get(start..end)?);
+    let is_one = after.starts_with('@') && !whole(after).contains("://");
+    Some(is_one && (is_example_host(after) || is_weak && is_example_for_words(after)))
+}
+
 /// Whether the line holds an address with one of these schemes, with a password, on another host.
 pub(crate) fn opens(line: &str, schemes: &[&str]) -> bool {
     line.match_indices("://").any(|(at, mark)| {
@@ -138,18 +149,24 @@ pub(crate) const SERVICES: [&str; 13] = [
     "ftps", "ssh",
 ];
 
-/// Hosts that no database can have, because they are reserved for examples.
-const EXAMPLE_HOSTS: [&str; 3] = ["example.com", "example.net", "example.org"];
+/// Hosts and endings that no server can have, because they are reserved for examples.
+const EXAMPLE_HOSTS: [&str; 5] = [
+    "example.com",
+    "example.net",
+    "example.org",
+    "example",
+    "invalid",
+];
 
-/// Endings of hosts where a weak password is an example too.
-const EXAMPLE_ENDINGS: [&str; 3] = ["example.test", "example", "invalid"];
+/// The ending of a host where a weak password is an example too. An own network can use `.test`.
+const EXAMPLE_ENDING: [&str; 1] = ["example.test"];
 
 fn is_example_host(after: &str) -> bool {
     ends_in(after, &EXAMPLE_HOSTS)
 }
 
 fn is_example_for_words(after: &str) -> bool {
-    is_example_host(after) || ends_in(after, &EXAMPLE_ENDINGS)
+    is_example_host(after) || ends_in(after, &EXAMPLE_ENDING)
 }
 
 fn ends_in(after: &str, names: &[&str]) -> bool {
