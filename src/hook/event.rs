@@ -2,7 +2,7 @@ use crate::patch;
 use crate::start;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Client {
@@ -169,7 +169,7 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
 }
 
 /// The command of `gh` that does the same as this call of a connected GitHub, so that one guard judges both.
-fn request(tool: &str, input: &Value) -> Option<String> {
+fn request(cwd: &Path, tool: &str, input: &Value) -> Option<String> {
     let action = match tool.rsplit("__").next()? {
         "create_pull_request" => "create",
         "update_pull_request" => "edit",
@@ -180,7 +180,12 @@ fn request(tool: &str, input: &Value) -> Option<String> {
     let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
     let mut words = format!("gh pr {action}");
     if let (Some(owner), Some(repo)) = (text("owner"), text("repo")) {
-        words += &format!(" --repo {}", quoted(&format!("{owner}/{repo}")));
+        let repo = format!("{owner}/{repo}");
+        // `hard-eng merge` takes only a request of the project in this folder.
+        if action == "merge" && crate::guard::is_foreign(cwd, &repo) {
+            return None;
+        }
+        words += &format!(" --repo {}", quoted(&repo));
     }
     if let Some(number) = input["pullNumber"].as_u64() {
         words += &format!(" {number}");
@@ -254,7 +259,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
             Kind::Edit(files)
         }
         "PreToolUse" if input.tool_name.starts_with("mcp__") => {
-            match request(&input.tool_name, &input.tool_input) {
+            match request(&input.cwd, &input.tool_name, &input.tool_input) {
                 Some(command) => Kind::Guard {
                     command,
                     in_background: false,

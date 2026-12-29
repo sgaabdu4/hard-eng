@@ -18,6 +18,8 @@ pub(super) struct Before {
     /// The line sets this variable, so its value is not the one of the shell.
     sets_pwd: bool,
     sets_cdpath: bool,
+    /// The folder that the store of the answers sees for a text that starts in another one.
+    pub stands: Option<String>,
 }
 
 /// Where the shell stands.
@@ -492,6 +494,11 @@ fn merge_base_setting(root: &Path) -> Option<String> {
     git::setting(root, &format!("branch.{branch}.gh-merge-base"))
         .ok()
         .flatten()
+}
+
+/// Whether the repository is surely none of this project.
+pub(crate) fn is_foreign(cwd: &Path, repo: &str) -> bool {
+    git::remote_addresses(cwd).is_ok_and(|remotes| !is_own(repo, &remotes))
 }
 
 /// Whether `[host/]owner/name` is a repository that a remote of this project holds.

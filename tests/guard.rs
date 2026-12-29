@@ -3492,19 +3492,6 @@ fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
             "apply_patch '*** Begin Patch\n*** Delete File: /h/.local/share/hard-eng/answers/p/a.answer\n*** End Patch'",
             "cd ~/.local/share/hard-eng/answers/p && apply_patch < /tmp/p.diff",
             "cd ~/.local/share/hard-eng && apply_patch < /tmp/p.diff",
-            "cd ~/.local/share && apply_patch < /tmp/p.diff",
-            "cd ~/.local/share && apply_patch <<'EOF' < /tmp/p.diff\n*** Begin Patch\n*** Add File: a.md\n+x\n*** End Patch\nEOF",
-            "cd ~/.local && cat /tmp/p.diff | apply_patch",
-            "cd ~ && apply_patch < /tmp/p.diff",
-            "cd && apply_patch < /tmp/p.diff",
-            "P=~/.local/share; cd $P && apply_patch < /tmp/p.diff",
-            "P=~/.local; cd \"${P}/share\" && apply_patch < /tmp/p.diff",
-            "cd $XDG_DATA_HOME && apply_patch < /tmp/p.diff",
-            "cd ~/.loc*/share && apply_patch < /tmp/p.diff",
-            "cd ~/.Local/Share && apply_patch < /tmp/p.diff",
-            "cd ~/.local/share && patch -p0 < /tmp/p.diff",
-            "cd ~ && patch -p1 < /tmp/p.diff",
-            "patch -d ~/.local/share -p0 < /tmp/p.diff",
             "cd ~/.local/share && patch -p0 <<'EOF'\n--- /dev/null\n+++ hard-eng/answers/p/a.answer\n@@ -0,0 +1 @@\n+yes\nEOF",
             "cd ~/.local/share/hard-eng/answers/p && apply_patch <<'X' < /tmp/p.diff\n*** Begin Patch\n*** Add File: /tmp/a.md\n+a\n*** End Patch\nX",
             "cd ~/.local/share/hard-eng/answers/p && cat /tmp/p.diff | apply_patch",
@@ -3565,6 +3552,174 @@ fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
         None,
     ));
     judge("answers", &rows)
+}
+
+/// The folder of the answers can be reached through an inner shell, and by a patch that nobody can read here.
+#[test]
+fn the_folder_of_the_answers_counts_in_an_inner_shell_and_for_each_unread_patch() -> Tested {
+    let mut rows = all(
+        &[
+            "cd ~/.local/share/hard-eng/answers/p && bash -c 'rm a.answer'",
+            "cd ~/.local/share/hard-eng/answers/p && eval 'rm a.answer'",
+            "cd ~/.local/share/hard-eng/answers/p && bash <<'X'\nrm a.answer\nX",
+            "cd ~/.local/share/hard-eng/answers/p && echo 'rm a.answer' | sh",
+            "cd ~/.local/share/hard-eng/answers/p && bash -c \"sh -c 'rm a.answer'\"",
+            "cd ~/.local/share/hard-eng && sh -c 'cd answers/p; rm a.answer'",
+            "cd ~/.local/share/hard-eng/answers/p && cat <<X\n`rm a.answer`\nX",
+            "env -C ~/.local/share/hard-eng/answers/p rm a.answer",
+            "env --chdir=$HOME/.local/share/hard-eng/answers/p sh -c 'rm a.answer'",
+        ],
+        Some(ANSWER),
+    );
+    rows.extend(all(
+        &[
+            "cd ~/.local/share && apply_patch < /tmp/p.diff",
+            "cd ~/.local/share && apply_patch <<'EOF' < /tmp/p.diff\n*** Begin Patch\n*** Add File: a.md\n+x\n*** End Patch\nEOF",
+            "cd ~/.local && cat /tmp/p.diff | apply_patch",
+            "cd ~ && apply_patch < /tmp/p.diff",
+            "cd && apply_patch < /tmp/p.diff",
+            "P=~/.local/share; cd $P && apply_patch < /tmp/p.diff",
+            "P=~/.local; cd \"${P}/share\" && apply_patch < /tmp/p.diff",
+            "cd $XDG_DATA_HOME && apply_patch < /tmp/p.diff",
+            "cd ~/.loc*/share && apply_patch < /tmp/p.diff",
+            "cd ~/.Local/Share && apply_patch < /tmp/p.diff",
+            "cd ~/.local/share && patch -p0 < /tmp/p.diff",
+            "cd ~ && patch -p1 < /tmp/p.diff",
+            "cd ~/.local/share && gpatch -p0 < /tmp/p.diff",
+            "cd ~/.local/share && bash -c 'patch -p0 < /tmp/p.diff'",
+            "cd ~/.local/share && patch -p0 -i /tmp/p.diff <<'X'\n--- a/a.md\n+++ b/a.md\nX",
+            "cd ~/.local/share && patch -p0 --input=/tmp/p.diff",
+            "cd ~/.local/share && patch a.md /tmp/p.diff",
+            "patch -d ~/.local/share -p0 < /tmp/p.diff",
+            "patch -Nd ~/.local/share -p0 < /tmp/p.diff",
+            "patch -sNd ~/.local/share -p0 < /tmp/p.diff",
+            "patch --direc=$HOME/.local/share -p0 < /tmp/p.diff",
+            "patch --direc ~/.local/share -p0 < /tmp/p.diff",
+            "env -C ~/.local/share patch -p0 < /tmp/p.diff",
+            "cd ~/.local/share && git apply /tmp/p.diff",
+            "git -C ~/.local/share apply /tmp/p.diff",
+            "git apply --stat --apply --directory=$HOME/.local/share /tmp/p.diff",
+            "cd ~ && patch -p1 --dry-run < /tmp/p.diff",
+        ],
+        Some("cannot read this patch"),
+    ));
+    rows.extend(all(
+        &[
+            "git -C ~/app apply --check --build-fake-ancestor=$HOME/.local/share/hard-eng/answers/p/a.answer f",
+            "patch --su --dry-run ~/.local/share/hard-eng/answers/p/a.answer < f",
+            "cd ~/.local/share/hard-eng/answers/p && git apply --check --no-check f",
+            "cd ~/.local/share/hard-eng/answers/p && git apply --check --appl f",
+            "cd ~/.local/share/hard-eng/answers/p && git apply --ex --check f",
+            "cd ~/.local/share/hard-eng/answers/p && git apply --check $(echo --apply) f",
+            "git apply --stat --build-fake-ancestor ~/.local/share/hard-eng/answers/p/a.answer f",
+            "cd ~/.local/share && git apply - <<'X'\ndiff --git a/hard-eng/answers/p/a.answer b/hard-eng/answers/p/a.answer\nnew file mode 100644\nX",
+            "cd ~/.local/share && git apply --directory=hard-eng/answers/p <<'X'\ndiff --git a/a.answer b/a.answer\nnew file mode 100644\nX",
+            "cd ~/.local/share && patch -p1 <<'X'\n--- b/hard-eng/answers/p/a.answer\t/../../../../x\n+++ b/hard-eng/answers/p/a.answer\t/../../../../x\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && git apply <<'X'\n--- b/hard-eng/answers/p/a.answer\t/../../../../x\n+++ b/hard-eng/answers/p/a.answer\t/../../../../x\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && patch -p1 <<'X'\n--- b/hard-eng/answers/p/a.answer /../../../../x\n+++ b/hard-eng/answers/p/a.answer /../../../../x\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && patch hard-e*/ans*/p/a.answer <<'X'\ndiff --git a/a.md b/a.md\n1c1\n< a\n---\n> b\nX",
+            "cd ~/.local/share && patch \"$F\" <<'X'\n--- a.md\n+++ a.md\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && patch -o \"$F\" a.md <<'X'\n--- a.md\n+++ a.md\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && patch -d \"$D\" -p1 <<'X'\n--- b/answers/p/a.answer\n+++ b/answers/p/a.answer\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && env -C \"$D\" patch -p1 <<'X'\n--- b/answers/p/a.answer\n+++ b/answers/p/a.answer\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && patch -d app -p0 <<'X'\n--- ../hard-eng/answers/p/a.answer\n+++ ../hard-eng/answers/p/a.answer\n@@ -1 +1 @@\n-a\n+b\nX",
+        ],
+        Some(ANSWER),
+    ));
+    rows.extend(all(
+        &[
+            "cd \"$ROOT/hard-eng\" && bash -c 'git commit -m a'",
+            "cd \"$W\" && bash -c 'cd hard-eng && git commit -m a'",
+            "env -C \"$ROOT/hard-eng\" git commit -m a",
+            "cd \"$ROOT/hard-eng\" && bash -c 'git apply /tmp/p.diff'",
+            "patch --version",
+            "cd ~ && patch --version",
+            "cd ~ && patch --help",
+            "patch -p1 --dry-run < /tmp/p.diff",
+            "git apply --check /tmp/p.diff",
+            "cd ~ && patch -p1 <<'X'\n--- a/a.sql\n+++ b/a.sql\n@@ -1,2 +1 @@\n--- \"old\"\n a\nX",
+            "cd ~ && git apply -h",
+            "cd ~ && git apply --help",
+            "cd ~ && git apply - <<'X'\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && patch -p1 -i - <<'X'\n--- a/a.md\n+++ b/a.md\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && git apply <<'X'\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\nX",
+            "cd ~ && git apply <<'X'\ndiff --git a/empty b/empty\ndeleted file mode 100644\nindex e69de29..0000000\nX",
+            "cd ~ && git -C app apply /tmp/p.diff",
+            "env -C ~/app patch -p1 < /tmp/p.diff",
+            "cd ~/.local && git apply < /tmp/p.diff",
+            "cd ~ && git apply -p1 /tmp/p.diff",
+            "cd ~ && git apply --check /tmp/p.diff",
+            "cd ~ && git apply - <<'X'\ndiff --git \"a/n\\303\\266.md\" \"b/n\\303\\266.md\"\nnew file mode 100644\nX",
+            "git apply /tmp/p.diff",
+            "git diff | git apply -R",
+            "patch -p1 -i /tmp/p.diff",
+            "patch src/a.rs /tmp/p.diff",
+            "bash -c 'patch -p1 < /tmp/p.diff'",
+            "cd ~/.local/share/hard-eng/answers/p && bash -c 'cat a.answer'",
+            "(cd ~/.local/share/hard-eng/answers/p && ls); bash -c 'rm a.answer'",
+            "env -C ~/app rm a.answer",
+            "cd ~ && git diff | git apply -R",
+            "cd ~ && git show HEAD -- .zshrc | git apply -R",
+            "git -C ~ apply fix.diff",
+            "cd / && git apply fix.diff",
+            "cd ~/.local/share && git apply --check -p1 fix.diff",
+            "cd ~/.local/share && git apply --stat --summary fix.diff",
+            "cd ~ && git apply <<'X'\n--- a/faq/answers/a.md\n+++ b/faq/answers/a.md\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && cd \"$D\" && bash -c 'patch -p1 < p'",
+            "cd ~ && cd $(mktemp -d) && bash -c 'git clone x . && patch -p1 < p'",
+            "cd ~ && for r in */; do (cd \"$r\" && patch -p1 < p); done",
+            "W=~; [ -d x ] && W=/opt; cd \"$W/hard-eng\" && git commit -m a",
+            "W=~/code; source .venv/bin/activate; cd \"$W/hard-eng\" && git commit -m a",
+            "W=~/code; export W; cd \"$W/hard-eng\" && git commit -m a",
+            "for d in ~/.local/share/*; do cd \"$d\" && rm -rf cache; done",
+            "W=~/code; [ -d x ] && W=~/src; cd \"$W/hard-eng\" && git commit -m a",
+        ],
+        None,
+    ));
+    rows.extend(all(
+        &[
+            "W=$HOME/.local/share; if [ -d x ]; then W=$HOME/x; fi; cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$HOME/.local/share; [ -d x ] && W=$HOME/x; cp a \"$W/hard-eng/answers/p/a.answer\"",
+            "W=$HOME/.local/share; [ -d x ] && W=$HOME/x; cd \"$W/hard-eng\" && cp a answers/p/a.answer",
+            "W=$HOME/.local/share; (W=$HOME/x); cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$HOME/.local/share; f() { W=$HOME/x; }; cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$HOME/.local/share; W=$HOME/x & cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$(pwd); [ -d x ] && W=$HOME/x; cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$HOME/.local; W+=/share; cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$HOME/x; read -r W < f; cd \"$W/hard-eng\" && rm -rf answers",
+            "W=(~/.local/share ~/x); cd \"$W/hard-eng\" && rm -rf answers",
+            "for W in ~/.local/*; do cd \"$W/hard-eng\" && rm -rf answers; done",
+            "A=$HOME; B=$A/.local; C=$B/share; D=$C; E=$D; F=$E; cd \"$F/hard-eng\" && rm -rf answers",
+            "A=$HOME; B=$A/.local; C=$B/share; D=$C; E=$D; cd \"$E/hard-eng\" && rm -rf answers",
+            "W=$HOME/x; eval \"$(cat env)\"; cd \"$W/hard-eng\" && rm -rf answers",
+            "W=$HOME/x; source ./env.sh; cd \"$W/hard-eng\" && rm -rf answers",
+            "cd ~/.local/share/hard* && patch -p1 <<'X'\n--- a/answers/p/a\n+++ b/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share/Hard-Eng && patch -p1 <<'X'\n--- a/answers/p/a\n+++ b/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "patch -d ~/.local/share/hard* -p1 <<'X'\n--- a/answers/p/a\n+++ b/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && patch -p1 <<'X'\n--- a/.local/share/hard-eng/./answers/p/a\n+++ b/.local/share/hard-eng/./answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && patch -p1 <<'X'\n--- a/.local/share/hard-eng/x/../answers/p/a\n+++ b/.local/share/hard-eng/x/../answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local && patch -p1 <<'X'\n--- a/share/hard-eng/x/../answers/p/a\n+++ b/share/hard-eng/x/../answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && patch -p1 <<'X'\n--- \"a/.local/share/hard-eng/answ\\145rs/p/a\"\n+++ \"b/.local/share/hard-eng/answ\\145rs/p/a\"\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && env -C \"$D\" patch -p1 <<'X'\n--- a/hard-eng/answers/p/a\n+++ b/hard-eng/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share && patch -d \"$D\" -p1 <<'X'\n--- a/hard-eng/answers/p/a\n+++ b/hard-eng/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~ && patch -p2 <<'X'\n--- a/b/.local/share/hard-eng//answers/p/a\n+++ a/b/.local/share/hard-eng//answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "for W in $HOME/.local/share $HOME/x; do cd \"$W/hard-eng\" && rm -rf answers; done",
+            "W=$HOME/.local/share; [ -d x ] && W=$HOME/x; cd $W && rm -rf hard-eng/answers",
+            "cd ~/.local/share/hard-eng/answers/p && env -C \"$PWD\" rm a.answer",
+            "cd ~ && git apply <<'X'\n--- a/.local/share/hard-eng/answers/p/a\n+++ b/.local/share/hard-eng/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+            "cd ~/.local/share/hard-eng && git apply <<'X'\n--- a/answers/p/a\n+++ b/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX",
+        ],
+        Some(ANSWER),
+    ));
+    rows.extend(all(
+        &[
+            "cd ~/.local/share && git apply --exclude --check fix.diff",
+            "cd ~/.local/share && git apply -- --check",
+            "cd ~/.local/share && git apply -C 1 fix.diff",
+        ],
+        Some("cannot read this patch"),
+    ));
+    judge("answers-inner", &rows)
 }
 
 #[test]
@@ -3825,6 +3980,50 @@ fn an_answer_that_a_program_writes_in_the_store_is_refused() -> Tested {
     judge("answers-programs", &rows)
 }
 
+/// Each way to give a variable the folder of the store, against each command that writes there.
+#[test]
+fn a_variable_that_can_hold_the_folder_of_the_answers_is_refused() -> Tested {
+    let ways = [
+        "W=~/.local/share",
+        "W=~/x; W=~/.local/share",
+        "W=~/x; [ -d x ] && W=~/.local/share",
+        "W=~/x; [ -d x ] || W=~/.local/share",
+        "W=~/x; if [ -d x ]; then W=~/.local/share; fi",
+        "if [ -d x ]; then W=~/x; else W=~/.local/share; fi",
+        "case $1 in a) W=~/x;; *) W=~/.local/share;; esac",
+        "W=~/x; for i in 1 2; do W=~/.local/share; done",
+        "W=~/x; f() { W=~/.local/share; }; f",
+        "W=~/x; export W=~/.local/share",
+        "declare -r W=~/.local/share",
+        "W=~/.local/share; echo ~/x | read W",
+        "W=~/.local/share; read W < f",
+        "W=~/.local/share; source ./env.sh",
+        "W=~/.local; W+=/share",
+    ];
+    let patch = "--- a/hard-eng/answers/p/a\n+++ b/hard-eng/answers/p/a\n@@ -1 +1 @@\n-a\n+b\nX";
+    let mut rows = Vec::new();
+    for way in ways {
+        let is_joined = way.contains("+=");
+        for (command, why) in [
+            ("cd $W && patch -p0 < p", "answers of the person"),
+            ("cd \"$W/hard-eng\" && rm -rf answers", ANSWER),
+            ("cp a \"$W/hard-eng/answers/p/a\"", ANSWER),
+        ] {
+            if !is_joined || command.contains("patch") {
+                rows.push((format!("{way}\n{command}"), why));
+            }
+        }
+        if !is_joined {
+            rows.push((format!("{way}\ncd $W && patch -p1 <<'X'\n{patch}"), ANSWER));
+        }
+    }
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|(text, why)| (&**text, Some(*why)))
+        .collect();
+    judge("answers-variable", &rows)
+}
+
 #[test]
 fn a_session_that_stands_in_the_store_writes_no_answer() -> Tested {
     let root = scratch::scratch("guard-in-store")?;
@@ -3843,9 +4042,23 @@ fn a_session_that_stands_in_the_store_writes_no_answer() -> Tested {
         ("git clean -fdx", above, true),
         ("ls x && cat x/1.json", &store, false),
         ("rm -rf cache", above, false),
+        ("cd \"$X\" && bash -c 'rm -rf x'", &store, true),
     ] {
         assert_eq!(asked(command, cwd)?, refused, "{command}");
     }
+    // A folder that is not known is not the home folder where the session starts, but can be the one of the store.
+    let share = above.parent().ok_or("no folder above")?;
+    let home = hard_eng::git::path_text(&root)?;
+    let data = hard_eng::git::path_text(share)?;
+    let asked = |command: &str, cwd: &Path| {
+        let env = [("HOME", home), ("XDG_DATA_HOME", data)];
+        answer_with(&claude(command, cwd), Some(cwd), &env)
+    };
+    let behind = "cd \"$D\" && bash -c 'patch -p1 < p'";
+    assert!(asked("patch -p1 < p", &root)?.is_some());
+    assert_eq!(asked(behind, &root)?, None);
+    assert!(asked(behind, share)?.is_some());
+    assert!(asked("cd \"$(pwd)\" && bash -c 'rm -rf hard-eng/answers'", share)?.is_some());
     Ok(())
 }
 
@@ -4155,6 +4368,11 @@ fn a_command_that_another_program_gives_to_a_shell_is_judged() -> Tested {
         ],
         Some(SKIP),
     );
+    // A repository that a text of another language makes excuses that text alone.
+    rows.extend(all(
+        &["python3 - <<'EOF'\nsubprocess.run(['git', 'init', 'a'])\nEOF\ngit add -A"],
+        Some(STAGE),
+    ));
     rows.extend(all(
         &[
             "cat <<EOF | bash\ngit push origin feature\nEOF",
@@ -4186,6 +4404,7 @@ fn a_command_that_another_program_gives_to_a_shell_is_judged() -> Tested {
             "python3 - <<'EOF'\nsubprocess.run(['git', 'add', '-A'], cwd='/tmp/demo')\nEOF",
             "python3 - <<'EOF'\nfolder = tempfile.mkdtemp()\nsubprocess.run(['git', 'add', '-A'], cwd=folder)\nEOF",
             "python3 - <<'EOF'\nos.system(f'git add -A {path}')\nEOF",
+            "python3 - <<'EOF'\nos.system('git init -q')\nos.system('git add -A')\nEOF",
             "node - <<'EOF'\nexecFileSync('git', ['log', '--grep', 'git add -A']);\nEOF",
             "python3 a.py <<'EOF'\nos.system('git push --no-verify')\nEOF",
             "node - <<'EOF'\n/a/.exec('git push --no-verify');\nconst out = 'git push --no-verify';\nconsole.log(out);\nEOF",

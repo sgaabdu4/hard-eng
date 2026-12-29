@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "The command guard judges a command by the folder where it really runs, also in an inner shell, and says what to do when it cannot read a patch.",
+  "scope": "Only the part of the command guard that keeps the answers of the person. A patch in a project folder passes as before.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "inner-shells-and-patches", "text": "The folder of a command counts in an inner shell, a patch that cannot be read is refused near the stored answers with a way that works, and `--help`, `--version` and a plain `git apply --check` or `--stat` pass.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "the_folder_of_the_answers_counts_in_an_inner_shell_and_for_each_unread_patch" } },
+    { "id": "answers-stay-kept", "text": "Each older form that writes an answer in the name of the person is still refused, and reading the answers passes.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "an_answer_of_the_person_that_the_agent_writes_is_refused" } }
+  ]
+}
