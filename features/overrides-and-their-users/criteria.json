@@ -11,6 +11,8 @@
     { "id": "key", "text": "An override for some versions stays in them, also when a package takes any version.",
       "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "an_override_for_some_versions_keeps_to_them_when_a_user_takes_any" } },
     { "id": "value", "text": "An override by a catalog or by another name is not told as one that changes nothing.",
-      "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "an_override_by_a_catalog_or_another_name_is_not_told_as_one_that_does_nothing" } }
+      "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "an_override_by_a_catalog_or_another_name_is_not_told_as_one_that_does_nothing" } },
+    { "id": "gone-with-the-move", "text": "A known fault that goes with the same move is not named as one that stays.",
+      "proof": { "kind": "test", "file": "tests/versions/moves.rs", "test": "a_known_fault_that_goes_with_the_same_move_is_not_told_as_one_that_stays" } }
   ]
 }

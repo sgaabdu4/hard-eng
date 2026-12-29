@@ -33,7 +33,7 @@ const PROXIES: [&str; 6] = [
     "no_proxy",
 ];
 
-const RELEASES: [Release; 38] = [
+const RELEASES: [Release; 40] = [
     ("a", "1.0.0", 90, &[("t", "^1.0.0")], &[]),
     ("a", "2.0.0", 10, &[("t", "^2.0.0")], &[]),
     ("a", "2.1.0", 1, &[("t", "^2.0.0")], &[]),
@@ -72,6 +72,8 @@ const RELEASES: [Release; 38] = [
     ("user", "1.0.0", 90, &[("major", "1.0.0")], &[]),
     ("lax", "1.0.0", 90, &[("major", ">=1.0.0")], &[]),
     ("newer", "1.0.0", 90, &[("major", "^1.1.0")], &[]),
+    ("leaves", "1.0.0", 90, &[("major", "^1.0.0")], &[]),
+    ("leaves", "1.1.0", 20, &[], &[]),
 ];
 
 /// The name whose answer never ends.

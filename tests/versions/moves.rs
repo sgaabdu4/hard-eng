@@ -389,6 +389,24 @@ fn an_override_moves_no_further_than_its_users_can_take() -> Fine {
     Ok(())
 }
 
+/// The user of the override goes on in the same run, and its new release needs the faulty package no more.
+#[test]
+fn a_known_fault_that_goes_with_the_same_move_is_not_told_as_one_that_stays() -> Fine {
+    let text_of = r#"{ "name": "root", "dependencies": { "leaves": "1.0.0" }, "overrides": { "major": "1.3.0" } }"#;
+    let shop = shop("move-fault-goes", &[("package.json", text_of)])?;
+    shop.ground
+        .list_of("major@1.3.0 GHSA-9 CWE-1\n", shop.now)?;
+    shop.refreshed()?;
+    let out = shop.run(&["move", "major"])?;
+    let stays = "fault package major stays: 1.3.0 -> 3.0.0 waits, because leaves asks for ^1.0.0";
+    assert!(text(&out.stdout).contains(stays), "{}", said(&out));
+    let all = text(&shop.run(&["move"])?.stdout);
+    assert!(all.contains("moved package leaves 1.0.0 -> 1.1.0"), "{all}");
+    assert!(!shop.read("bun.lock")?.contains("major@"), "{all}");
+    assert!(!all.contains("major stays"), "{all}");
+    Ok(())
+}
+
 #[test]
 fn an_override_for_some_versions_moves_beside_the_direct_package() -> Fine {
     let text_of = |own: &str, some: &str| {
