@@ -2,6 +2,7 @@ Answer each question for this change. Report a break of a rule as must_fix, with
 
 - 1: Does a push or a hosted job refuse something that `check` or `verify` could have said here?
 - 2: Does a test ask for less than before, or does a fault that the base caught now pass? Plant one and run both.
+- 2: Does the repair of a reported fault end its cause, or only the case of its example? Change the example a little and run both.
 - 3: Does a common command start more programs or read more files than before? Is a number in a table of limits higher, and why?
 - 4: Does a new check come with a planted fault, a run over past changes with no stop on good work, and its time?
 - 6: Does the change make the way from push to live longer?

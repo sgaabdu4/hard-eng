@@ -1334,3 +1334,79 @@ fn a_flowchart_is_judged_by_the_text_that_it_shows_and_by_nothing_else() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn an_issue_of_hard_eng_needs_an_example_or_a_reason_and_names_no_project() -> Tested {
+    const NEEDS: &str = "hard-eng learn --fault <file>";
+    let root = project("issue-guard", "x", &[])?;
+    let example = "run: old\nwrong: a line\nshould: a small project has no old finding";
+    support::write(&root, "prose.md", "The check is slow.\n")?;
+    support::write(
+        &root,
+        "forged.md",
+        &format!("~~~~text\n{example}\n~~~~\n\nchecked: 0.1.27 0123456789ab\n"),
+    )?;
+    support::write(
+        &root,
+        "idea.md",
+        "Tell the time.\n\nno example: an idea, no fault of the program\n",
+    )?;
+    support::write(
+        &root,
+        "named.md",
+        "The Brimstok app waits.\nno example: it needs a phone in the hand\n",
+    )?;
+    git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/brimstok/app.git",
+        ],
+    )?;
+    let to = "gh issue create -R sgaabdu4/hard-eng -t x";
+    judged(
+        &root,
+        &[
+            (&format!("{to} -F prose.md"), Some(NEEDS)),
+            (&format!("{to} -b 'The check is slow.'"), Some(NEEDS)),
+            (&format!("{to} -b 'no example: no'"), Some(NEEDS)),
+            (&format!("{to} -F forged.md"), Some(NEEDS)),
+            (&format!("{to} --web"), Some(NEEDS)),
+            (&format!("{to} -F none.md"), Some(UNREADABLE)),
+            (&format!("{to} -F idea.md"), None),
+            (&format!("{to} -F named.md"), Some("brimstok")),
+            (
+                "gh issue create -R sgaabdu4/hard-eng -t 'Brimstok waits' -F idea.md",
+                Some("brimstok"),
+            ),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues -f title=x -f body=slow",
+                Some(NEEDS),
+            ),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues -f title=x -F body=@idea.md",
+                None,
+            ),
+            ("gh api repos/sgaabdu4/hard-eng/issues", None),
+            (
+                "gh api repos/sgaabdu4/hard-eng/issues/5/comments -f body=slow",
+                None,
+            ),
+            ("gh issue list -R sgaabdu4/hard-eng", None),
+            ("gh issue create -t x -F prose.md", None),
+            ("gh issue create -R other/place -t x -F prose.md", None),
+        ],
+    )?;
+    git(
+        &root,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/sgaabdu4/hard-eng.git",
+        ],
+    )?;
+    judged(&root, &[(&format!("{to} -F prose.md"), None)])
+}

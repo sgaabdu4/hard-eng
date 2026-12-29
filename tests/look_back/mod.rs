@@ -1,3 +1,4 @@
+mod faults;
 mod lessons;
 mod reports;
 

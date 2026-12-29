@@ -13,11 +13,11 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const MADE: &str = "https://github.com/sgaabdu4/hard-eng/issues/7";
+pub(super) const MADE: &str = "https://github.com/sgaabdu4/hard-eng/issues/7";
 const WIDER: &str = "the check names a wrong field before the command runs";
 
 /// A project with a remote whose base branch holds the setting, and a stand-in for `gh`.
-fn reporting(name: &str, landed: Option<bool>) -> Result<World, Box<dyn Error>> {
+pub(super) fn reporting(name: &str, landed: Option<bool>) -> Result<World, Box<dyn Error>> {
     let world = world(name)?;
     if let Some(is_on) = landed {
         set(&world, is_on)?;
@@ -61,7 +61,10 @@ fn learner(world: &World, words: &[&str]) -> Result<Command, Box<dyn Error>> {
     Ok(learner)
 }
 
-fn learn(world: &World, words: &[&str]) -> Result<(Option<i32>, String), Box<dyn Error>> {
+pub(super) fn learn(
+    world: &World,
+    words: &[&str],
+) -> Result<(Option<i32>, String), Box<dyn Error>> {
     let out = learner(world, words)?.output()?;
     Ok((out.status.code(), text(&out.stdout) + &text(&out.stderr)))
 }
@@ -70,7 +73,7 @@ fn idea(world: &World, words: &str) -> Result<(Option<i32>, String), Box<dyn Err
     learn(world, &["--general", words, "--serves", "fast"])
 }
 
-fn calls(world: &World) -> String {
+pub(super) fn calls(world: &World) -> String {
     fs::read_to_string(world.top.join("calls")).unwrap_or_default()
 }
 

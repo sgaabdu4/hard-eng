@@ -2,7 +2,7 @@ use crate::booking;
 use crate::git;
 use crate::work::tool_command;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 const REACH: [&str; 6] = [
     "HTTPS_PROXY",
@@ -30,6 +30,15 @@ pub(crate) fn default_now(root: &Path) -> Result<Option<String>, String> {
     Ok(names.next())
 }
 
+/// The way out of this machine, which `tool_command` gives no program.
+pub(crate) fn reach(command: &mut Command) {
+    for name in REACH {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+}
+
 /// What Git says after a call to the host, with the access that the clone itself has.
 fn of_host(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut command = tool_command(Path::new("git"), root);
@@ -40,12 +49,7 @@ fn of_host(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         .env("SSH_ASKPASS", "false")
         .env("SSH_ASKPASS_REQUIRE", "force")
         .args(args);
-    // `tool_command` gives no program the way out of this machine.
-    for name in REACH {
-        if let Some(value) = std::env::var_os(name) {
-            command.env(name, value);
-        }
-    }
+    reach(&mut command);
     let out = booking::output(&mut command, Stdio::null())
         .map_err(|error| format!("git cannot start: {}", error.kind()))?;
     if out.status.success() {
