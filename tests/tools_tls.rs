@@ -83,6 +83,7 @@ fn serve(
     body: &[u8],
     answer: Answer,
     seen: &Mutex<Vec<String>>,
+    asked: &Mutex<Vec<String>>,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
     let request = head(&mut stream)?;
@@ -92,7 +93,10 @@ fn serve(
     stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
     let connection = ServerConnection::new(config).map_err(io::Error::other)?;
     let mut tls = StreamOwned::new(connection, stream);
-    head(&mut tls)?;
+    let request = head(&mut tls)?;
+    if let Ok(mut asked) = asked.lock() {
+        asked.push(request.lines().next().unwrap_or_default().to_owned());
+    }
     let length = body.len();
     let (status, body) = match answer {
         Answer::Refused(status) => (status, body),
@@ -111,6 +115,8 @@ fn serve(
 struct Proxy {
     address: String,
     seen: Arc<Mutex<Vec<String>>>,
+    /// The first line of each request inside its connection.
+    asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Proxy {
@@ -130,16 +136,24 @@ impl Proxy {
         let address = format!("http://{}", listener.local_addr()?);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = Arc::clone(&seen);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let inside = Arc::clone(&asked);
         let body = body.to_vec();
         std::thread::spawn(move || {
             let answers = first.into_iter().chain(std::iter::repeat(Answer::Whole));
             for (stream, answer) in listener.incoming().map_while(Result::ok).zip(answers) {
-                if let Err(error) = serve(stream, Arc::clone(&config), &body, answer, &record) {
+                if let Err(error) =
+                    serve(stream, Arc::clone(&config), &body, answer, &record, &inside)
+                {
                     eprintln!("the test proxy closed a connection: {error}");
                 }
             }
         });
-        Ok(Proxy { address, seen })
+        Ok(Proxy {
+            address,
+            seen,
+            asked,
+        })
     }
 
     fn seen(&self) -> Result<Vec<String>, Box<dyn Error>> {
@@ -431,4 +445,38 @@ fn installed_through(
         b"#!/bin/sh\necho tool\n"
     );
     proxy.seen()
+}
+
+#[test]
+fn the_approved_lock_file_is_the_one_of_the_latest_release_of_the_host()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch("tls-approved")?;
+    let digest = "a".repeat(64);
+    let of = |version: &str| {
+        format!(
+            "hard-eng-lock 1\nlinux-x64 {digest} {digest} https://github.com/o/he/releases/download/hard-eng-{version}/hard-eng-{version}-linux-x64.gz\n"
+        )
+    };
+    let signer = authority("test proxy")?;
+    let bundle = root.join("bundle.pem");
+    fs::write(&bundle, &signer.pem)?;
+    let proxy = Proxy::start(&signer, of("1.2.0").as_bytes())?;
+    let project = root.join("project");
+    fs::create_dir_all(project.join(".he"))?;
+    fs::write(project.join(".he/hard-eng.lock"), of("1.1.0"))?;
+    let mut command = named::named(env!("CARGO_BIN_EXE_hard-eng"));
+    command
+        .args(["hook", "ask-approved"])
+        .env("XDG_DATA_HOME", root.join("data"))
+        .env_remove("HARD_ENG_TEST_APPROVED")
+        .current_dir(&project);
+    proxy.route(&mut command, Some(&bundle));
+    let out = command.output()?;
+    assert!(out.status.success(), "{}", String::from_utf8(out.stderr)?);
+    let kept = root.join("data/hard-eng/approved/o/he/hard-eng.lock");
+    assert_eq!(fs::read_to_string(kept)?, of("1.2.0"));
+    let asked = proxy.asked.lock().map_err(|_| "a poisoned lock")?.clone();
+    let wanted = "GET /o/he/releases/latest/download/hard-eng.lock HTTP/1.1";
+    assert_eq!(asked, [wanted]);
+    Ok(())
 }

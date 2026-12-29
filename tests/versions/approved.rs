@@ -39,7 +39,10 @@ fn run(ground: &Ground, words: &[&str], input: &str, at: u64) -> Result<String, 
     let mut stdin = child.stdin.take().ok_or("no input")?;
     stdin.write_all(input.as_bytes())?;
     drop(stdin);
-    Ok(said(&child.wait_with_output()?))
+    let out = child.wait_with_output()?;
+    let is_bad_answer = words == ["hook", "ask-approved"];
+    assert_eq!(out.status.success(), !is_bad_answer, "{}", said(&out));
+    Ok(said(&out))
 }
 
 fn latest(ground: &Ground) -> PathBuf {
@@ -70,6 +73,24 @@ fn push(ground: &Ground) -> Result<String, Box<dyn Error>> {
     let told = run(ground, &["push", "origin", "../origin.git"], "", now()?)?;
     assert!(told.contains("nothing was judged"), "{told}");
     Ok(told)
+}
+
+/// Writes into the pipe as soon as the run beside the session reads it.
+fn answers(pipe: &Path, content: &str) -> Fine {
+    use std::os::unix::fs::OpenOptionsExt;
+    let begun = Instant::now();
+    loop {
+        let mut open = fs::File::options();
+        match open
+            .write(true)
+            .custom_flags(nix::libc::O_NONBLOCK)
+            .open(pipe)
+        {
+            Ok(mut pipe) => return Ok(pipe.write_all(content.as_bytes())?),
+            Err(why) if begun.elapsed() > Duration::from_secs(30) => return Err(why.into()),
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    }
 }
 
 /// Waits for the run that a session or a push left behind.
@@ -124,7 +145,7 @@ fn a_session_learns_of_the_approved_version_without_waiting_for_the_host() -> Fi
     let first = start(&ground, now()?, None)?;
     assert!(!first.contains("Hard Eng 1.1.0"), "{first}");
     assert!(!first.contains("versions refresh"), "{first}");
-    fs::write(latest(&ground), of("1.2.0"))?;
+    answers(&latest(&ground), &of("1.2.0"))?;
     comes(&copy(&ground), &of("1.2.0"))?;
     let next = start(&ground, now()?, None)?;
     assert!(next.contains(TOLD), "{next}");
@@ -189,8 +210,17 @@ fn an_open_move_is_told_again_only_when_it_waits_for_days() -> Fine {
     approved(&ground, &of("1.2.0"))?;
     let branch = "refs/remotes/origin/hard-eng-1.2.0-into-main";
     ground.git(&["update-ref", branch, "HEAD"])?;
+    let other = start(&ground, now()?, None)?;
+    assert!(
+        other.contains(TOLD),
+        "the branch moves another project: {other}"
+    );
+    ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
+    ground.commit("move")?;
+    ground.git(&["update-ref", branch, "HEAD"])?;
+    ground.git(&["reset", "-q", "--hard", "HEAD~1"])?;
     let young = start(&ground, now()?, None)?;
-    assert!(!young.contains("Hard Eng 1.2.0"), "{young}");
+    assert!(!young.contains("1.2.0"), "{young}");
     let old = start(&ground, now()? + 49 * HOUR, None)?;
     assert!(old.contains(WAITS), "{old}");
     assert!(!old.contains("pin move"), "{old}");
@@ -209,5 +239,29 @@ fn a_push_tells_a_long_thread_one_time_a_day_and_stops_nothing() -> Fine {
         age(&entry?.path(), 25 * HOUR)?;
     }
     assert!(push(&ground)?.contains(TOLD));
+    Ok(())
+}
+
+#[test]
+fn each_project_of_a_repository_is_told_with_its_own_folder() -> Fine {
+    let ground = project("approved-many")?;
+    approved(&ground, &of("1.2.0"))?;
+    ground.git(&["rm", "-q", "-r", "--cached", ".he"])?;
+    fs::remove_dir_all(ground.root.join(".he"))?;
+    for name in ["a", "b"] {
+        ground.write(&format!("apps/{name}/.he/hard-eng.lock"), &of("1.1.0"))?;
+        let settings = r#"{"schema_version": 1, "base_branch": "main"}"#;
+        ground.write(&format!("apps/{name}/hard-eng.json"), settings)?;
+    }
+    ground.commit("two")?;
+    ground.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    for name in ["apps/a", "apps/b"] {
+        let words = ["push", "--root", name, "origin", "../origin.git"];
+        let told = run(&ground, &words, "", now()?)?;
+        let step = format!("--into <new folder> --root {name}`");
+        assert!(told.contains(&step), "{told}");
+        let again = run(&ground, &words, "", now()?)?;
+        assert!(!again.contains(TOLD), "{again}");
+    }
     Ok(())
 }

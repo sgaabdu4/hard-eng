@@ -187,6 +187,7 @@ jobs:
       - name: Make a draft that a person has to publish
         run: |
           grep -qF "$GITHUB_REF_NAME-linux-x64.gz" release/notes.md # The text of another version stops here.
+          grep -qF "releases/download/$GITHUB_REF_NAME" release/notes.md
           gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file release/notes.md \
             packed/*.gz packed/hard-eng.lock packed/hard-eng-licenses.txt release/fetch.sh

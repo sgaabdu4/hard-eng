@@ -22,7 +22,7 @@ It judges JavaScript, TypeScript, React, Python, Dart, Flutter, shell scripts, s
 You need Git, `curl` and a project on GitHub or GitLab. In the top folder of the project, on a new branch:
 
 ```sh
-from=https://github.com/sgaabdu4/hard-eng/releases/latest/download
+from=https://github.com/sgaabdu4/hard-eng/releases/download/hard-eng-0.1.25
 mkdir -p .he && curl -fsSL "$from/hard-eng.lock" -o .he/hard-eng.lock && curl -fsSL "$from/fetch.sh" -o /tmp/fetch.sh
 sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
 /tmp/hard-eng-first/hard-eng install

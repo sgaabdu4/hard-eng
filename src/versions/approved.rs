@@ -107,6 +107,15 @@ fn latest(repo: &str) -> Result<Vec<u8>, String> {
     crate::tools::download(&address, TIME, MOST).map_err(|error| error.to_string())
 }
 
+/// Nothing where the command starts in the project itself.
+fn flag(root: &Path) -> String {
+    let here = Path::new(".").canonicalize().ok();
+    if here.is_some() && here == root.canonicalize().ok() {
+        return String::new();
+    }
+    git::root_flag(root)
+}
+
 /// What the main session has to do, when the approved version is newer than that of this checkout
 /// and of the base branch.
 pub(crate) fn line(root: &Path) -> Option<String> {
@@ -126,30 +135,35 @@ fn told(root: &Path) -> Option<(Pinned, String)> {
         return None;
     }
     let branch = branch_name(&there.builds, &base, true);
-    let line = match git::committed_at(root, &of_origin(&branch)) {
+    // Another project of the repository can hold the branch of the same name.
+    let is_moved = |to: &Pinned| to.order >= there.order;
+    let open = Pinned::at(root, &of_origin(&branch)).filter(is_moved);
+    let line = match open.and_then(|_| git::committed_at(root, &of_origin(&branch))) {
         Some(at) if at.saturating_add(WAITS) > super::now().ok()? => return None,
         Some(at) => format!(
-            " The move of this project to Hard Eng {} waits on the branch {} since {}. Next step for the main session, after its own work is handed over: finish the request of that branch.",
+            " The move of this project to Hard Eng {} waits on the branch {} since {}. Next step for the main session, after its own work is handed over: finish the request of that branch. When origin no longer has it, run `git fetch --prune origin`.",
             there.version,
             one_line(&branch),
             date(at / DAY)
         ),
         None => format!(
-            " This project is on Hard Eng {}, and {} is approved for all projects. Next step for the main session, after its own work is handed over: `hard-eng pin move {} --into <new folder>`, and open the request that it names.",
+            " This project is on Hard Eng {}, and {} is approved for all projects. Next step for the main session, after its own work is handed over: `hard-eng pin move {} --into <new folder>{}`, and open the request that it names.",
             own.version,
             there.version,
-            git::shell_word(&file)
+            git::shell_word(&file),
+            flag(root)
         ),
     };
     Some((there, line))
 }
 
-/// The same for a thread that started before the answer came, one time a day for each clone.
+/// The same for a thread that started before the answer came, one time a day for each project of a clone.
 pub(crate) fn at_push(root: &Path) -> Option<String> {
     ask(root);
     let (there, line) = told(root)?;
     let clone = git::common_dir(root).ok()?;
-    let name = sha256_hex(clone.as_os_str().as_encoded_bytes());
+    let project = format!("{}\n{}", git::shown(&clone), git::prefix(root).ok()?);
+    let name = sha256_hex(project.as_bytes());
     let note = place(&there.repo)?.with_file_name(format!("told-{name}"));
     let is_told = fs::read_to_string(&note).is_ok_and(|told| told == there.version);
     if is_told && is_young(&note) {
