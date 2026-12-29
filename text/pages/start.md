@@ -1,6 +1,8 @@
 # Start
 
-For a project on GitHub or GitLab, in its top folder, with no open change. A project with `.hooks/hard-eng.py` has the older version: read `hard-eng read move` first.
+An empty folder, or a project for GitHub with no commit yet: run `hard-eng new`, and nothing else of this page. "Install" means the whole start there, and the page of Hard Eng tells the person so: a **private** repository on GitHub with one commit of Hard Eng's own files, and the rules of its branch where the plan of the person has them. It needs `gh`, signed in. Nothing is public, and no file of the person leaves the machine. Take `hard-eng new --local` only when the person said that they want no GitHub.
+
+Else, for a project on GitHub or GitLab, in its top folder, with no open change. A project with `.hooks/hard-eng.py` has the older version: read `hard-eng read move` first.
 
 1. Install the packages of the project first, for example with `bun install`. A script such as `prepare` can set the folder of the Git hooks, and `install` writes the push hook into the folder that is set at that moment.
 

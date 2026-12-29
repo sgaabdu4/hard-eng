@@ -227,7 +227,7 @@ flowchart LR
 
 ## Start
 
-You need Git, `curl` and a project on GitHub or GitLab. Give this to your agent, or run it in the top folder of the project:
+You need Git and `curl`. Give your agent the address of this page and say "install this", or run this in the top folder of the project:
 
 ```sh
 from=https://github.com/sgaabdu4/hard-eng/releases/latest/download
@@ -239,6 +239,8 @@ sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
 ```
 
 It gets the program, compares its checksum, and shows the next steps. After that, start it as `.he/hard-eng`.
+
+**A new project**, in an empty folder: put `new` in place of `read start` in the last line. "Install this" asks for the whole start there: your agent needs the GitHub program `gh`, signed in, and makes a **private** repository on GitHub, commits and pushes Hard Eng's own files, sets the rules of the branch where your plan of GitHub has them, and then asks you what it needs for the plan. Files that you had in the folder stay on your machine. Say "without GitHub" if you want none; that is `new --local`.
 
 | Later | Command |
 | --- | --- |

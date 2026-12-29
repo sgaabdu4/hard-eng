@@ -524,6 +524,25 @@ fn with_checks(mut command: Command, list: &str, checks: &[(String, Option<i64>)
     command
 }
 
+/// All rules of a branch that has none.
+fn first_rules(path: String, checks: &[(String, Option<i64>)]) -> Command {
+    let command = Command::new("PUT", path).typed("required_status_checks[strict]=false".into());
+    with_checks(command, "required_status_checks[checks]", checks)
+        .typed("enforce_admins=true".into())
+        .typed("required_pull_request_reviews[required_approving_review_count]=0".into())
+        .typed("restrictions=null".into())
+        .typed("allow_force_pushes=false".into())
+        .typed("allow_deletions=false".into())
+        .typed("required_conversation_resolution=true".into())
+}
+
+/// The words of the call that gives a new branch its rules.
+pub(crate) fn for_new_branch(repo: &str, name: &str) -> Vec<String> {
+    let checks = [jobs::CHECK_HOST, jobs::VERIFY_HOST].map(|job| (job.to_owned(), Some(ACTIONS)));
+    let path = format!("repos/{repo}/branches/{}/protection", url_path(name));
+    first_rules(path, &checks).0
+}
+
 struct Repair {
     commands: Vec<String>,
     by_hand: Vec<String>,
@@ -552,16 +571,7 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
     match &branch.classic {
         None if asks_classic => {
             kept_apart = false;
-            let command =
-                Command::new("PUT", path).typed("required_status_checks[strict]=false".into());
-            let command = with_checks(command, "required_status_checks[checks]", &pinned(wanted))
-                .typed("enforce_admins=true".into())
-                .typed("required_pull_request_reviews[required_approving_review_count]=0".into())
-                .typed("restrictions=null".into())
-                .typed("allow_force_pushes=false".into())
-                .typed("allow_deletions=false".into())
-                .typed("required_conversation_resolution=true".into());
-            commands.push(command.line());
+            commands.push(first_rules(path, &pinned(wanted)).line());
         }
         None => {}
         Some(set) => {

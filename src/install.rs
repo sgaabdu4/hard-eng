@@ -66,6 +66,30 @@ pub(crate) fn changed_by_install(root: &Path) -> Vec<&'static str> {
     FILES.into_iter().filter(is_other).collect()
 }
 
+/// The files of install in a new project that hold another text than install writes there.
+pub(crate) fn strange_in_new(root: &Path) -> Vec<String> {
+    let mut found: Vec<String> = FILES
+        .into_iter()
+        .filter(|name| {
+            let held = fs::symlink_metadata(root.join(name)).is_ok();
+            held && fs::read_to_string(root.join(name)).ok() != text_of(name, None, Some(root))
+        })
+        .map(str::to_owned)
+        .collect();
+    let other = |name: &str, own: &str| {
+        let path = root.join(name);
+        fs::symlink_metadata(&path).is_ok() && fs::read_to_string(path).ok().as_deref() != Some(own)
+    };
+    if other(crate::project::FILE, &pin::settings("main")) {
+        found.push(crate::project::FILE.to_owned());
+    }
+    // Install refuses each other text at the places of the pin, and a workflow in place of its own.
+    if root.join(crate::jobs::WORKFLOW).exists() && !pin::has_workflow(root) {
+        found.push(crate::jobs::WORKFLOW.to_owned());
+    }
+    found
+}
+
 fn made(
     name: &str,
     text: Option<&str>,

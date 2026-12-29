@@ -554,7 +554,7 @@ fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>),
     Ok((files, None))
 }
 
-pub(super) fn settings(base: &str) -> String {
+pub(crate) fn settings(base: &str) -> String {
     settings_with(base, &[], &[])
 }
 
