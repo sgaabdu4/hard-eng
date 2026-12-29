@@ -1,12 +1,13 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.30
+## New in 0.1.31
 
-- **Commands of agents:** the guard now also refuses a package script whose text holds a deploy. A request that the GitHub connection of Claude Code opens, changes or merges meets the same rules as `gh`. A merge in another repository through that connection passes. The rules for the connection need the new hook settings: `pin move` writes them, and a project with the program on the PATH runs `hard-eng install` once.
-- **Scripts on the input:** the rules for pushes, commits, merges, deploys, live data and stopped programs now also hold for a command that a Python or Node text on the input starts. Text that such a script only prints or writes stays free.
-- **Patches and folders:** a command inside `bash -c` is judged in the folder where it runs. `git apply` now follows the rules for patches in `~/.local/share`, and the message says what to do.
+- **A hang is gone:** when a test fails, `verify` no longer waits for memory that it holds itself, so it ends and shows the failure (#2074).
+- **Reviews:** a test that comes in the same commit as the repair, or after it, now counts as proof for a point of a review (#2064).
+- **Newest version:** a session hears at its start when a newer Hard Eng is out, with the command that moves the project. An issue for Hard Eng from a project that is behind waits until its text says that the fault was seen on the newest version. For the connection to GitHub this needs the new hook settings, which `pin move` writes.
+- **Open results:** when a check is red, ran out of time or left tests owed at the end of a turn, and only you saw that line, the agent now gets it beside your next words, one time. A review with a must-fix point asks the agent to correct what it told you.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.30/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.31/text/pages/update.md).
 
 ## What it does
 
@@ -45,7 +46,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.30-linux-x64.gz` and `hard-eng-0.1.30-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.31-linux-x64.gz` and `hard-eng-0.1.31-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
