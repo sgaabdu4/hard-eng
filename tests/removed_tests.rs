@@ -1937,6 +1937,38 @@ fn a_deno_test_that_bun_cannot_load_stops_no_removal_of_a_bun_test() -> Fine {
         let why = untrusted(&project)?;
         assert!(why.contains("functions/price_test.ts"), "{why}");
     }
+    // One name for a file and for an address, in the settings around the test or in a scope.
+    let text = ["import \"@own/gone.ts\";", case].concat();
+    project.write("functions/price_test.ts", &text)?;
+    let around =
+        "{ \"workspace\": [\"./functions\"], \"imports\": { \"@own/\": \"jsr:@own/all/\" } }\n";
+    project.write("deno.json", around)?;
+    let why = untrusted(&project)?;
+    assert!(why.contains("functions/price_test.ts"), "{why}");
+    project.write("deno.json", "{}\n")?;
+    let scoped = "{ \"imports\": { \"@own/\": \"./own/\" }, \"scopes\": { \"./a/\": { \"@own/\": \"jsr:@own/all/\" } } }\n";
+    project.write("functions/deno.json", scoped)?;
+    let why = untrusted(&project)?;
+    assert!(why.contains("functions/price_test.ts"), "{why}");
+    // The nearest map tells what a name stands for: one of the test's own scope, then its folder, then the workspace.
+    for (own, around) in [
+        (
+            "{ \"imports\": { \"@own/\": \"jsr:@own/all/\" }, \"scopes\": { \"./a/\": { \"@own/\": \"./own/\" } } }\n",
+            "{}\n",
+        ),
+        (
+            "{ \"imports\": { \"@own/\": \"./own/\" }, \"scopes\": { \"./\": { \"@own/\": \"jsr:@own/all/\" } } }\n",
+            "{}\n",
+        ),
+        (
+            "{ \"imports\": { \"@own/\": \"jsr:@own/all/\" } }\n",
+            "{ \"workspace\": [\"./functions\"], \"imports\": { \"@own/\": \"./own/\" } }\n",
+        ),
+    ] {
+        project.write("functions/deno.json", own)?;
+        project.write("deno.json", around)?;
+        assert_eq!(judged(&project)?, [], "{own}");
+    }
 
     let project = start("removed-alone-beside-deno", &[])?;
     project.write("src/price.test.ts", &file(&[BULK]))?;

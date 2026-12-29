@@ -256,6 +256,25 @@ const UNLOADED: &str = "removed_tests_that_do_not_load_against_the_new_code";
 const LEFT_TO_DENO: &str = "tests_that_only_deno_can_run";
 const UNREAD: &str = "changed_test_files_that_cannot_be_read";
 
+/// A project can have hundreds of these tests, so a line names the first ones, and the evidence holds them all.
+fn left_to_deno(body: &Value) -> Option<String> {
+    const NAMED: usize = 3;
+    let all = body.get(LEFT_TO_DENO).and_then(Value::as_array)?;
+    let first = all.iter().take(NAMED).filter_map(Value::as_str);
+    let first = first.collect::<Vec<&str>>().join(", ");
+    let more = match all.len() {
+        0 => return None,
+        count if count > NAMED => format!(
+            " and {} more, under {LEFT_TO_DENO} in {EVIDENCE}",
+            count - NAMED
+        ),
+        _ => String::new(),
+    };
+    Some(format!(
+        "Bun cannot load these tests of Deno, so no fault was asked of them: {first}{more}"
+    ))
+}
+
 /// What the job tells beside its findings.
 fn said(evidence: &Path) -> Option<String> {
     let body: Value = serde_json::from_slice(&fs::read(evidence).ok()?).ok()?;
@@ -284,14 +303,11 @@ fn said(evidence: &Path) -> Option<String> {
             UNREAD,
             "the base text of these test files cannot be read, so no test that left them is judged",
         ),
-        (
-            LEFT_TO_DENO,
-            "Bun cannot load these tests of Deno, so no fault was asked of them",
-        ),
     ];
     let named = |(key, words)| report::listed(&body, key, words);
     let lists = lists.into_iter().filter_map(named);
-    let parts: Vec<String> = left.into_iter().chain(lists).collect();
+    let parts = left.into_iter().chain(lists).chain(left_to_deno(&body));
+    let parts: Vec<String> = parts.collect();
     (!parts.is_empty()).then(|| format!("{}: {}", jobs::TEST_RULES, parts.join("; ")))
 }
 
