@@ -1282,7 +1282,7 @@ fn decisions(top: &Path, base: &str, changed: &[String]) -> Result<String, Refus
         return Ok(String::new());
     }
     let mut out = String::from(
-        "The project decided these for files of this change. Read each one. A change that breaks one is a defect, unless its goal or this change says that the decision ends:\n",
+        "The project decided these for files of this change. Read those whose name fits what it does. A change that breaks one is a defect, unless its goal or this change says that the decision ends:\n",
     );
     for (page, place) in found.iter().rev().take(MOST) {
         out.push_str(&format!("  {} (for {})\n", data(page), data(place)));
