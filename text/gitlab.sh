@@ -89,10 +89,6 @@ else
             exit 1
         fi
         base=$passed
-    # GitLab names zeros before the first push of a branch.
-    elif [ -z "${base//0/}" ]; then
-        echo "hard-eng: this is the first push of the branch, so there is no commit to compare it with, and nothing was judged. Next step: open a merge request, or push again; both are judged. .he/hard-eng whole judges each file." >&2
-        exit 1
     elif passed=${passed#red } && [ "$passed" != none ] && [ "$passed" != "$base" ] && git merge-base --is-ancestor "$passed" "$base"; then
         echo "hard-eng: \`$COMMAND\` has not passed for the commit before this push, so it judges what came after $passed."
         base=$passed

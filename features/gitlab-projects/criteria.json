@@ -60,11 +60,11 @@
     },
     {
       "id": "first-push",
-      "text": "The first push of a branch has no commit to compare with, and says so instead of passing.",
+      "text": "The first push of a branch has no commit to compare with, so each of its files is judged.",
       "proof": {
         "kind": "test",
         "file": "tests/gitlab_install.rs",
-        "test": "the_first_push_of_a_branch_is_told_as_not_judged_and_never_as_passed"
+        "test": "the_first_push_of_a_branch_judges_each_file"
       }
     },
     {

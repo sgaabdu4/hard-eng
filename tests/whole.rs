@@ -618,3 +618,19 @@ fn a_stopped_run_keeps_its_finished_jobs_and_stores_no_findings() -> Fine {
     assert!(!next.said.contains("stopped: "), "{}", next.said);
     Ok(())
 }
+
+#[test]
+fn a_repository_with_no_commit_is_told_the_next_step() -> Fine {
+    let repo = repo("whole-no-commit", false)?;
+    fs::remove_dir_all(repo.root.join(".git"))?;
+    git(&repo.root, &["init", "-q"])?;
+    let out = ws::program()?
+        .arg("whole")
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .output()?;
+    let said = text(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("no commit yet. Next step: commit"), "{said}");
+    Ok(())
+}

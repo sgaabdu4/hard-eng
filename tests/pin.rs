@@ -497,6 +497,29 @@ fn a_project_that_gets_no_workflow_is_told_why() -> Tested {
     )
 }
 
+/// A new repository has no remote that could name the base branch.
+#[test]
+fn a_new_repository_gets_the_workflow_for_its_first_branch() -> Tested {
+    let new = |name: &str, branch: &str| -> Result<Project, Box<dyn Error>> {
+        let project = Project::new(name)?;
+        fs::remove_dir_all(project.root.join(".git"))?;
+        project.git(&["init", "-q", "-b", branch])?;
+        Ok(project)
+    };
+    let project = new("pin-new", "main")?;
+    project.installed()?;
+    assert!(project.read(WORKFLOW)?.contains("branches: [\"main\"]"));
+    assert!(project.read("hard-eng.json")?.contains("\"main\""));
+
+    let unknown = "the base branch is not known";
+    let project = new("pin-new-task", "task")?;
+    assert!(project.installed()?.contains(unknown));
+    let project = new("pin-new-remote", "main")?;
+    project.git(&["remote", "add", "origin", "https://example.invalid/app.git"])?;
+    assert!(project.installed()?.contains(unknown));
+    Ok(())
+}
+
 #[test]
 fn the_printed_steps_for_a_missing_workflow_end_with_it() -> Tested {
     let project = Project::new("pin-workflow-later")?;
@@ -1229,6 +1252,70 @@ fn a_change_of_a_file_that_belongs_to_install_blocks_until_install_writes_it_aga
     write(&project.root, WORKFLOW, &format!("{quoted}\n# a note\n"))?;
     let (_, told) = checked(&project)?;
     assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
+
+/// Nothing stands before a first push, so a workflow without its checks would be the base of each later request.
+#[test]
+fn a_first_push_with_changed_files_of_hard_eng_is_refused() -> Tested {
+    let project = Project::new("pin-strange-first")?;
+    project.installed()?;
+    let checked = || -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let out = command::program()?
+            .current_dir(&project.root)
+            .env("PATH", PATH)
+            .args(["check", "--base", &"0".repeat(40)])
+            .output()?;
+        Ok((out.status.code(), said(&out)))
+    };
+    let (_, told) = checked()?;
+    assert!(!told.contains("pinned-program-files"), "{told}");
+    let good = project.read(WORKFLOW)?;
+    let step = ".he/hard-eng \"$COMMAND\" --base";
+    let bad = good.replace(step, &format!("true {step}"));
+    assert_ne!(bad, good);
+    write(&project.root, WORKFLOW, &bad)?;
+    let (code, told) = checked()?;
+    assert_eq!(code, Some(1), "{told}");
+    let line = format!("{WORKFLOW}: pinned-program-files: ");
+    assert!(told.contains(&line), "{told}");
+    assert!(!told.contains("check: pass"), "{told}");
+    write(&project.root, WORKFLOW, &good)?;
+
+    // An agent without its hooks, and a program that no clone can start.
+    let settings = ".claude/settings.json";
+    for (file, text) in [
+        (settings, Some("{\"disableAllHooks\": true}\n")),
+        (settings, None),
+        (".codex/hooks.json", Some("{}\n")),
+        ("AGENTS.md", Some("Rules.\n")),
+    ] {
+        let kept = project.read(file)?;
+        match text {
+            Some(text) => write(&project.root, file, text)?,
+            None => fs::remove_file(project.root.join(file))?,
+        }
+        let (code, told) = checked()?;
+        assert_eq!(code, Some(1), "{file}: {told}");
+        let line = format!("{file}: pinned-program-files: ");
+        assert!(told.contains(&line), "{file}: {told}");
+        write(&project.root, file, &kept)?;
+    }
+    let block = project.read("AGENTS.md")?;
+    for own in [
+        format!("{block}\nOur rules.\n"),
+        format!("Our rules.\n\n{block}"),
+        format!("Our rules.\n\n{}", block.replace(". ", ".\n")),
+    ] {
+        write(&project.root, "AGENTS.md", &own)?;
+        let (_, told) = checked()?;
+        assert!(!told.contains("pinned-program-files"), "{told}");
+    }
+    let program = project.root.join(".he/hard-eng");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o644))?;
+    let (code, told) = checked()?;
+    assert_eq!(code, Some(1), "{told}");
+    assert!(told.contains("without its execute bit"), "{told}");
     Ok(())
 }
 
