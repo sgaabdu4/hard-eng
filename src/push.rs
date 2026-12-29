@@ -7,6 +7,7 @@ use crate::git::{self, MergeBaseError, TreeHasher, shell_word, short};
 use crate::install::old_version;
 use crate::jobs;
 use crate::of_tree::OfTree;
+use crate::pin_files;
 use crate::private::PrivateFolder;
 use crate::project::Project;
 use crate::report::{Location, Outcome};
@@ -484,6 +485,15 @@ impl Push<'_> {
         if is_documents(&edits, &parts(&self.full, &commit, &edits)?) {
             let words = "only documents changed, so nothing is verified beyond the secret scan of the added lines";
             return self.scanned_alone(branch, &base, &commit, words);
+        }
+        if base.is_empty_remote {
+            let strange = pin_files::of_first_push(&self.full)?;
+            if !strange.is_empty() {
+                let mut refused =
+                    branch.refused("files of Hard Eng are not as install writes them");
+                refused.lines.extend(strange);
+                return Ok(refused);
+            }
         }
         let bases = self.bases(&base);
         // The two read different things, so the push does not get longer.

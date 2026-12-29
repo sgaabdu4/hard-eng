@@ -473,7 +473,8 @@ fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>),
         None => {
             let known = git::origin_default(root).map_err(failed)?;
             let in_job = || on_gitlab.then(crate::origin::default_branch).flatten();
-            let Some(base) = known.or_else(in_job) else {
+            let new = || git::first_branch(root).ok().flatten();
+            let Some(base) = known.or_else(in_job).or_else(new) else {
                 return none(format!(
                     "the base branch is not known. Next step: name it in {}: {{\"schema_version\": 1, \"base_branch\": \"<branch>\"}}. Then run install again",
                     project::FILE

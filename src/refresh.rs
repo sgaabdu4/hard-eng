@@ -60,7 +60,10 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let root = root
         .canonicalize()
         .map_err(|error| format!("the project folder cannot be read: {error}"))?;
-    let base = git::resolve(&root, base).map_err(failed)?;
+    let base = match git::before_first_push(base) {
+        git::EMPTY_TREE => git::EMPTY_TREE.to_owned(),
+        base => git::resolve(&root, base).map_err(failed)?,
+    };
     let changes = git::changes(&root, &base).map_err(failed)?;
     let has_change = supply::has_package_file(&changes);
     let files = git::tree_files(&root, ".").map_err(failed)?;

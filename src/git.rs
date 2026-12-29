@@ -753,6 +753,15 @@ fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
 /// The name of the tree with no file. Git knows it in each repository without an object.
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+/// What a run compares with when it is asked for `base`. The hosts name a commit of zeros as the one before the
+/// first push of a branch, and then each file is new.
+pub(crate) fn before_first_push(base: &str) -> &str {
+    match base.len() {
+        40 if base.bytes().all(|byte| byte == b'0') => EMPTY_TREE,
+        _ => base,
+    }
+}
+
 /// If the checkout has a commit. A new repository has none.
 pub(crate) fn has_commit(root: &Path) -> Result<bool, GitError> {
     let args = ["rev-parse", "--verify", "--quiet", "HEAD"];
@@ -3419,6 +3428,17 @@ pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
         .trim_end_matches('\n')
         .strip_prefix("refs/heads/")
         .map(str::to_owned))
+}
+
+/// The branch of a repository that no remote knows yet, when its name is one that Git gives to a first branch.
+pub(crate) fn first_branch(root: &Path) -> Result<Option<String>, GitError> {
+    if !git(root, &["remote"], None)?.is_empty() {
+        return Ok(None);
+    }
+    let set = setting(root, "init.defaultBranch")?;
+    let is_first =
+        |name: &String| ["main", "master"].contains(&name.as_str()) || Some(name) == set.as_ref();
+    Ok(branch(root)?.filter(is_first))
 }
 
 /// The branch that the file `HEAD` of this working tree names, read with no start of Git.

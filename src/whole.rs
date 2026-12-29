@@ -35,6 +35,11 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             "the history of this clone is cut off, so a document that names a file which an older commit removed would not be found. Next step: run `git fetch --unshallow`, then the same command again.".into(),
         ));
     }
+    if !git::has_commit(&root)? {
+        return Err(CheckError(
+            "this repository has no commit yet. Next step: commit your files, then run the same command again.".into(),
+        ));
+    }
     let base = git::compared(&root, &options.base)?.from;
     let changes = git::changes(&root, &base)?;
     let tree = TreeHasher::new(&root).hash()?;

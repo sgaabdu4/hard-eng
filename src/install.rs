@@ -49,6 +49,23 @@ pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>)
     made(name, existing, from_top.as_deref()).ok().flatten()
 }
 
+/// The files for agents that install would write in another way: a hook or a rule is out, or a setting switches them off.
+pub(crate) fn changed_by_install(root: &Path) -> Vec<&'static str> {
+    let is_other = |name: &&str| {
+        let held = fs::read_to_string(root.join(name)).ok();
+        let is_left_out = held.is_none() && *name == "AGENTS.override.md";
+        // Install does not move a block below other text, and it holds there too.
+        let is_below = |text: &String| {
+            // A formatter wraps the words.
+            let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+            words(text).contains(&words(&marked_block())) && text.matches(START_MARK).count() == 1
+        };
+        let holds = *name == "AGENTS.md" && held.as_ref().is_some_and(is_below);
+        !is_left_out && !holds && text_of(name, held.as_deref(), Some(root)) != held
+    };
+    FILES.into_iter().filter(is_other).collect()
+}
+
 fn made(
     name: &str,
     text: Option<&str>,

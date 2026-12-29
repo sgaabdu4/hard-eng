@@ -120,6 +120,7 @@ fn command(args: &[String]) -> ExitCode {
                     crate::plan_owed::with_refusal(summary, &asked.root, &asked.base)?;
                 let before_end = summary.lines.len().saturating_sub(1);
                 summary.lines.splice(before_end..before_end, plan);
+                let summary = crate::pin_files::with_first_push(summary, &own.root, &own.base)?;
                 let summary = crate::beside::told("check", &own.root, &own.base, summary)?;
                 Ok(crate::codex::told(&own.root, summary))
             }))
@@ -614,7 +615,7 @@ fn prepare_job<T>(
         tools: resolve(&installed),
         records: args.records.unwrap_or_else(own),
         root: args.root,
-        base: args.base,
+        base: crate::git::before_first_push(&args.base).to_owned(),
     })
 }
 

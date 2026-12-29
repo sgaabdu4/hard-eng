@@ -1051,6 +1051,28 @@ fn an_empty_remote_is_judged_against_the_empty_tree() -> Fine {
     Ok(())
 }
 
+/// GitHub names a commit of zeros as the one before the first push of a branch.
+#[test]
+fn the_first_push_is_judged_on_the_host_as_it_was_here() -> Fine {
+    let mut project = plain("push-first-on-host")?;
+    for base in [EMPTY_TREE, NONE] {
+        project.0.base = base.to_owned();
+        for command in ["check", "verify"] {
+            project.passed(command)?;
+        }
+        let refresh = ["packages", "refresh", "--base", base];
+        let out = project
+            .command(env!("CARGO_BIN_EXE_hard-eng"))?
+            .args(refresh)
+            .output()?;
+        has(&out, true, &[]);
+    }
+    has(&project.push("main")?, true, &[]);
+    project.commit("src/key.py", PLANTED)?;
+    has(&project.run("check")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
 #[test]
 fn a_first_push_to_an_empty_remote_finds_a_secret_that_a_later_commit_removed() -> Fine {
     let project = plain("push-empty-remote-removed-secret")?;

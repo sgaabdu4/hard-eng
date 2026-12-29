@@ -478,7 +478,7 @@ fn a_job_after_a_merge_runs_only_what_the_request_did_not_prove() -> Tested {
 
 /// GitLab names a commit of zeros as the one before the first push of a branch.
 #[test]
-fn the_first_push_of_a_branch_is_told_as_not_judged_and_never_as_passed() -> Tested {
+fn the_first_push_of_a_branch_judges_each_file() -> Tested {
     let project = Project::with_job("job-first-push", "")?;
     let none = "0".repeat(40);
     let push = [
@@ -487,9 +487,9 @@ fn the_first_push_of_a_branch_is_told_as_not_judged_and_never_as_passed() -> Tes
     ];
     for name in ["check", "verify"] {
         let ran = project.job(name, &push)?;
-        assert_eq!(ran.code, Some(1), "{}", ran.said);
-        assert!(ran.said.contains("nothing was judged"), "{}", ran.said);
-        assert_eq!(ran.calls, [""; 0], "{name}");
+        assert_eq!(ran.code, Some(0), "{}", ran.said);
+        let command = format!("{name} --base {none}");
+        assert!(ran.calls.contains(&command), "{:?}", ran.calls);
     }
     Ok(())
 }
