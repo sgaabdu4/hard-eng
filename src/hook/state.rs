@@ -309,7 +309,7 @@ impl Subject<'_> {
         Some(Branch::find(self.root, records, whole))
     }
 
-    /// The names of the jobs that no turn end starts and that have no passed record for these files, for this base or the whole branch, and the line for the person.
+    /// The names of the jobs that no turn end starts, or that it left in part, and that have no passed record for these files, for this base or the whole branch, and the line for the person.
     pub(super) fn owed(&self, lines: &[String]) -> Option<(String, String)> {
         let (_, owed) = lines.last()?.split_once(" owed: ")?;
         let records =
@@ -321,6 +321,7 @@ impl Subject<'_> {
             Some(is_of_these && record.result == Outcome::Success)
         };
         let jobs: Vec<&str> = [
+            jobs::SHELL,
             jobs::REACT,
             jobs::DART_DEAD_CODE,
             jobs::DART_LINT,

@@ -369,6 +369,7 @@ fn a_turn_end_reads_a_very_large_shell_script_quickly_and_the_check_reads_it_in_
     let number = "count=1\necho $count\n: ${count:=2}\n";
     edit(&repo, "big.sh", "echo one\n", number)?;
     let heard = turn_end(&repo, "two")?;
+    has(&heard, &["Still owed: shell. Next step: run"]);
     lacks(&heard, &["SC2", "\"block\""]);
     // The quick reading is no proof for a push.
     assert_eq!(shell_records(&repo)?, 1, "{heard}");
