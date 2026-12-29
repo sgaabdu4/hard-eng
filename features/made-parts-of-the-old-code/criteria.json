@@ -4,7 +4,7 @@
   "scope": "Only a proof that did not start with a copy of the present files, so no other proof gets slower.",
   "undo": "Revert the commit of this request.",
   "criteria": [
-    { "id": "made-again", "text": "A made part whose source is another one on the old side is made again there, and what stands in the way is told.",
+    { "id": "made-again", "text": "A made part whose source is another one on the old side is made again there, and what stands in the way is told. The same holds for a package in a folder.",
       "proof": { "kind": "test", "file": "tests/plan_dart.rs", "test": "a_made_dart_part_that_does_not_fit_the_old_code_is_made_again_there" } }
   ]
 }

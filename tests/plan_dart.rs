@@ -31,7 +31,8 @@ case "$*" in
     exit 0;;
   *"run build_runner build"*)
     [ ! -e "$HOME/no-build" ] || { echo "no builder" >&2; exit 78; }
-    for made in lib/*.g.dart; do
+    for made in lib/*.g.dart test/*.g.dart; do
+      [ -e "$made" ] || continue
       echo "// made" > "$made"
       if grep -q "extra" lib/sum.dart; then echo "int more() => extra();" >> "$made"; fi
     done
@@ -64,7 +65,7 @@ if [ -e "$HOME/variants" ]; then
 fi
 say '{"test":{"id":4,"name":"sum keeps the total'"$variant"'","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
 if grep -qs "hides" lib/*.g.dart; then end success true 0; fi
-if grep -qs "extra()" lib/*.g.dart && ! grep -q "extra" lib/sum.dart; then
+if grep -qs "extra()" lib/*.g.dart test/*.g.dart && ! grep -q "extra" lib/sum.dart; then
   say '{"testID":4,"error":"Failed to load: Method not found: extra","stackTrace":"","isFailure":false,"type":"error","time":3}'
   end error false 1
 fi
@@ -367,6 +368,35 @@ fn a_made_dart_part_that_does_not_fit_the_old_code_is_made_again_there() -> Test
     let again = "For the old code build_runner made lib/model.g.dart again";
     let fix = format!("{FIXED}int extra() => 1;\n");
     says(&far.proved(&fix)?, 0, &["row 1 (total): proved", again]);
+    // The package of the file counts, for a made file outside of `lib` and below a folder with `lib` in its name too.
+    for (place, source) in [
+        ("shop", "test/model.dart"),
+        ("common_lib", "lib/model.dart"),
+    ] {
+        let project = Project::new(&format!("dart-part-{place}"), "", builder)?;
+        let at = |file: &str| format!("packages/{place}/{file}");
+        let (test, sum) = (at("test/sum_test.dart"), at("lib/sum.dart"));
+        let row =
+            criteria("regression", &test, NAME).replace("[\"lib/", &format!("[\"{}lib/", at("")));
+        let model = "import 'package:own/sum.dart';\npart 'model.g.dart';\n";
+        project.commit(&[
+            (".gitignore", ".dart_tool\n*.g.dart\n"),
+            (&at("pubspec.yaml"), builder),
+            (&at("pubspec.lock"), "packages: {}\n"),
+            (&at(source), model),
+            (&sum, BROKEN),
+        ])?;
+        let part = at(&source.replace(".dart", ".g.dart"));
+        write(&project.root, &[(&part, made)])?;
+        project.commit(&[(CRITERIA, &row), (&test, TEST)])?;
+        project.commit(&[(&sum, &format!("{FIXED}int extra() => 1;\n"))])?;
+        let again = format!("For the old code build_runner made {part} again");
+        says(
+            &project.plan("verify")?,
+            0,
+            &["row 1 (total): proved", &again],
+        );
+    }
     // The new part compiles with the old code and hides its fault.
     let hidden = project("dart-part-hides", builder)?;
     write(&hidden.root, &[("lib/sum.g.dart", "// hides\n")])?;

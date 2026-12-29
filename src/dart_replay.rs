@@ -136,13 +136,12 @@ fn refusal(
     Ok(why)
 }
 
-/// The files of the project that this Dart file imports or exports.
-fn imports(file: &str, text: &[u8]) -> BTreeSet<String> {
+/// The files of the project that this Dart file of the package in `above` imports or exports.
+fn imports(above: &str, file: &str, text: &[u8]) -> BTreeSet<String> {
     let Ok(text) = std::str::from_utf8(text) else {
         return BTreeSet::new();
     };
     let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
-    let above = file.split_once("lib/").map_or("", |(above, _)| above);
     let lines = text.lines().filter(|line| {
         ["import ", "export "]
             .iter()
@@ -172,9 +171,10 @@ pub(crate) fn stale(
         let Some(old) = text(&source)? else {
             continue;
         };
+        let above = folder_of(root, &source).unwrap_or_default();
         let mut inputs = vec![source.clone()];
-        inputs.extend(imports(&source, &old));
-        inputs.extend(imports(file, bytes));
+        inputs.extend(imports(&above, &source, &old));
+        inputs.extend(imports(&above, file, bytes));
         for input in inputs {
             let is_same = match is_same.get(&input) {
                 Some(is_same) => *is_same,
