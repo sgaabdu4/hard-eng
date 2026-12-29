@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A new link to a skill or a picture brings back no old type fault of Python.",
+  "scope": "Only which changed links can lead to a Python module.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "no-module", "text": "Old type faults stay old beside a new link to a skill or a picture, and not beside one to a folder of modules.",
+      "proof": { "kind": "test", "file": "tests/language_old.rs", "test": "an_old_type_fault_stays_old_beside_lists_and_links_and_one_of_a_package_does_not" } }
+  ]
+}

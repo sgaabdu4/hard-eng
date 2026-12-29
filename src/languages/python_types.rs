@@ -74,7 +74,10 @@ const TOML_LISTS: [&str; 7] = [
 /// Modules that are no Python file, so a copy of the Python files lacks them.
 const COMPILED: [&str; 4] = ["so", "pyd", "pyx", "pxd"];
 /// A link with such an ending leads to no module.
-const TEXTS: [&str; 6] = ["md", "txt", "json", "yml", "yaml", "toml"];
+const TEXTS: [&str; 20] = [
+    "avif", "css", "gif", "html", "ico", "jpeg", "jpg", "js", "json", "md", "pdf", "png", "sh",
+    "svg", "toml", "ts", "txt", "webp", "yaml", "yml",
+];
 
 /// The first Python 3 whose `typing` has `override`.
 const OVERRIDE_SINCE: u32 = 12;
@@ -633,7 +636,9 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     }
     let is_repository = |path: &String| {
         let below = format!("{path}/");
-        run.root.join(path).is_dir() && !changed().any(|one| one.starts_with(&below))
+        let place = run.root.join(path);
+        // A link to a folder that can hold modules had its answer above.
+        !place.is_symlink() && place.is_dir() && !changed().any(|one| one.starts_with(&below))
     };
     if changed().any(|path| submodules.contains(path) || is_repository(path)) {
         return Ok(None);
