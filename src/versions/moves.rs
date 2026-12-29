@@ -269,6 +269,8 @@ fn branch(root: &Path) -> Result<String, String> {
 struct Plan<'a> {
     steps: Vec<Step<'a>>,
     lines: Vec<String>,
+    /// Each known fault that no step repairs, with its version, the one it moves to and its line.
+    faults: Vec<(&'a Held, Option<String>, String)>,
     /// Actions and SDKs that are due while packages move.
     others: BTreeMap<Kind, BTreeSet<&'a str>>,
     /// If a version in use can have a known fault, and it is not known what repairs it.
@@ -299,6 +301,7 @@ fn plan<'a>(
     let now = now()?;
     let mut steps: BTreeMap<(&str, &str, String), Step<'a>> = BTreeMap::new();
     let mut lines = BTreeSet::new();
+    let mut faults = Vec::new();
     let mut others: BTreeMap<Kind, BTreeSet<&str>> = BTreeMap::new();
     let mut is_open = false;
     for held in &here.held {
@@ -322,7 +325,11 @@ fn plan<'a>(
         };
         let judged = holds.judge(held, known, (ages, read));
         if let Some(kept) = judged.kept.filter(|_| is_asked && judged.fault.is_some()) {
-            lines.insert(left(held, kept));
+            let to = match &judged.verdict {
+                Verdict::Due { to, .. } => Some(to.clone()),
+                _ => None,
+            };
+            faults.push((held, to, left(held, kept)));
         }
         let to = match &judged.verdict {
             Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
@@ -375,6 +382,7 @@ fn plan<'a>(
     Ok(Plan {
         steps,
         lines: lines.into_iter().collect(),
+        faults,
         others,
         is_open,
     })
@@ -394,6 +402,7 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
     let Plan {
         steps,
         mut lines,
+        faults,
         others,
         is_open,
     } = plan(
@@ -413,6 +422,20 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
         }
         Kind::Package | Kind::Tool | Kind::Dart => move_packages::run(&root, &steps)?,
     };
+    // Another package that moved can need the faulty one no more.
+    if !faults.is_empty() {
+        let now = Tree::present(&root).map(|tree| tree.read().held);
+        let stays = |(held, to, line): (&Held, Option<String>, String)| {
+            let is_same = |one: &Held| {
+                (one.key(), &one.file) == (held.key(), &held.file)
+                    && (one.version == held.version || to.as_ref() == Some(&one.version))
+            };
+            let is_there = now.as_ref().map_or(true, |now| now.iter().any(is_same));
+            is_there.then_some(line)
+        };
+        let stay: BTreeSet<String> = faults.into_iter().filter_map(stays).collect();
+        lines.extend(stay);
+    }
     let word = order.kind.word();
     if steps.is_empty() {
         let beside = if lines.is_empty() {
