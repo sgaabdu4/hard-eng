@@ -1,0 +1,11 @@
+run: plan --base {base} --file features/total/criteria.json --moment verify
+wrong: holds no test of this name
+should: a row can name a test that is written for Deno
+=== before functions/deno.json
+{}
+=== before functions/total.test.ts
+let total = 0;
+=== after functions/total.test.ts
+Deno.test("adds a price", () => {});
+=== after features/total/criteria.json
+{"schema_version": 1, "outcome": "The price is added.", "scope": "The total.", "undo": "Revert.", "criteria": [{"id": "price", "text": "The price is added", "proof": {"kind": "test", "file": "functions/total.test.ts", "test": "adds a price"}}]}

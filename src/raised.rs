@@ -2,6 +2,7 @@
 
 use crate::approval::now;
 use crate::booking;
+use crate::fault_example::{self, Example};
 use crate::git;
 use crate::learn_store;
 use crate::look_back_store::project_file;
@@ -13,7 +14,7 @@ use crate::tools::sha256_hex;
 use crate::work::TempFolder;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -40,9 +41,12 @@ pub const QUALITIES: [&str; 15] = [
 const DAY: u64 = 24 * 60 * 60 * 1000;
 /// The best of a day, not each one.
 const MOST_A_DAY: usize = 2;
+/// Each of these was seen to happen, so more may go out.
+const MOST_FAULTS_A_DAY: usize = 5;
 const MOST_KEPT: usize = 50;
 const MOST_TOLD: usize = 10;
 const SHORTEST: usize = 20;
+const MOST_WORDS_TOLD: usize = 20;
 const LIMIT: Duration = Duration::from_secs(20);
 const WAIT: Duration = Duration::from_secs(10);
 /// What the host of the project gets to answer.
@@ -60,6 +64,9 @@ struct Raised {
     at: u64,
     text: String,
     serves: String,
+    /// The whole text of the issue, for a fault that an example shows.
+    #[serde(default)]
+    body: Option<String>,
     /// The address of the issue, once there is one.
     issue: Option<String>,
     /// Since when a command sends it, so that no other one does.
@@ -186,16 +193,97 @@ pub(crate) fn add(root: &Path, words: &Words<'_>) -> Result<String, String> {
         return Ok(OFF.into());
     }
     let text = judge(root, words)?;
+    let id = short(&text);
+    handed_in(
+        root,
+        Raised {
+            id,
+            about: words.about.map(str::to_owned),
+            at: now(),
+            text,
+            serves: words.serves.to_owned(),
+            body: None,
+            issue: None,
+            sending: None,
+        },
+    )
+}
+
+fn short(text: &str) -> String {
+    let whole = sha256_hex(text.as_bytes());
+    whole.get(..12).unwrap_or(&whole).to_owned()
+}
+
+/// Tries the example, then sends it where the project allows that. Elsewhere the text is ready for a person who does.
+pub(crate) fn add_fault(root: &Path, file: &Path) -> Result<String, String> {
+    let unread = |why| {
+        format!(
+            "{}: {why}. Next step: write this form into it.\n{}",
+            git::shown(file),
+            fault_example::FORM
+        )
+    };
+    let text = fs::read_to_string(file).map_err(|why| unread(why.to_string()))?;
+    let text = fault_example::example_in(&text);
+    let example = Example::read(&text).map_err(unread)?;
+    let private = public_words::private_in_example(root, &text).map_err(|why| why.0)?;
+    if !private.is_empty() {
+        let shown: Vec<&str> = private
+            .iter()
+            .take(MOST_WORDS_TOLD)
+            .map(String::as_str)
+            .collect();
+        return Err(format!(
+            "nothing was tried, because an issue is public and the example holds words that can come from this project: {}. Next step: put made-up plain words in their place, such as shop, apple or a@example.com.",
+            shown.join(" ")
+        ));
+    }
+    let version = fault_example::shown_by(&example)?;
+    let body = fault_example::body(&example, &text, &version);
+    let ready = git::temp_dir().join(format!("hard-eng-fault-{}.md", short(&text)));
+    let written = fs::remove_file(&ready)
+        .or_else(|why| (why.kind() == ErrorKind::NotFound).then_some(()).ok_or(why))
+        // It never follows a link that someone put there.
+        .and_then(|()| File::create_new(&ready))
+        .and_then(|mut file| file.write_all(body.as_bytes()));
+    written.map_err(|why| format!("{}: {why}", git::shown(&ready)))?;
+    let mut told = OFF.to_owned();
+    if is_on(root) {
+        told = handed_in(
+            root,
+            Raised {
+                // The same example with another version is the same fault.
+                id: short(&text),
+                about: None,
+                at: now(),
+                text: example.should.clone(),
+                serves: String::new(),
+                body: Some(body),
+                issue: None,
+                sending: None,
+            },
+        )?;
+        if told.contains("/issues/") {
+            let _ = fs::remove_file(&ready);
+            return Ok(told);
+        }
+    }
+    Ok(format!(
+        "Hard Eng {version} shows the fault. {told} Where the person lets you report: gh issue create --repo {REPO} --title \"{}\" --body-file {}",
+        example.should.replace(['"', '`', '$', '\\'], "'"),
+        git::shown(&ready)
+    ))
+}
+
+fn handed_in(root: &Path, mut raised: Raised) -> Result<String, String> {
     // Asked before the lock, so that another thread does not wait for the host.
     let at_host = is_on_at_host(root);
     if at_host == Ok(false) {
         return Ok(OFF.into());
     }
-    let id = sha256_hex(text.as_bytes());
-    let id = id.get(..12).unwrap_or(&id).to_owned();
     let mut shelf = Shelf::open(root)?;
     let is_same =
-        |one: &Raised| one.id == id || one.about.is_some() && one.about.as_deref() == words.about;
+        |one: &Raised| one.id == raised.id || one.about.is_some() && one.about == raised.about;
     let known = shelf.all.iter().position(is_same);
     if let Some(issue) = known.and_then(|at| shelf.all.get(at)?.issue.as_deref()) {
         return Ok(format!("The report is an issue already: {issue}"));
@@ -204,21 +292,20 @@ pub(crate) fn add(root: &Path, words: &Words<'_>) -> Result<String, String> {
     if since.is_some_and(|since| now().saturating_sub(since) < SENDING) {
         return Ok("The report is on its way: another command sends it now.".into());
     }
-    let today = |one: &&Raised| now().saturating_sub(one.at) < DAY;
-    if known.is_none() && shelf.all.iter().filter(today).count() >= MOST_A_DAY {
+    let is_fault = raised.body.is_some();
+    let most = if is_fault {
+        MOST_FAULTS_A_DAY
+    } else {
+        MOST_A_DAY
+    };
+    let today =
+        |one: &&Raised| one.body.is_some() == is_fault && now().saturating_sub(one.at) < DAY;
+    if known.is_none() && shelf.all.iter().filter(today).count() >= most {
         return Ok(format!(
-            "No report was made: this project gave {MOST_A_DAY} in the last 24 hours already."
+            "No report was made: this project gave {most} in the last 24 hours already."
         ));
     }
-    let raised = Raised {
-        id: id.clone(),
-        about: words.about.map(str::to_owned),
-        at: now(),
-        text,
-        serves: words.serves.to_owned(),
-        issue: None,
-        sending: at_host.is_ok().then(now),
-    };
+    raised.sending = at_host.is_ok().then(now);
     if let Some(at) = known {
         shelf.all.remove(at);
     }
@@ -233,7 +320,7 @@ pub(crate) fn add(root: &Path, words: &Words<'_>) -> Result<String, String> {
         }
     };
     let mut shelf = Shelf::open(root)?;
-    if let Some(one) = shelf.all.iter_mut().find(|one| one.id == id) {
+    if let Some(one) = shelf.all.iter_mut().find(|one| one.id == raised.id) {
         one.issue = sent.as_ref().ok().cloned();
         one.sending = None;
     }
@@ -283,10 +370,11 @@ impl Raised {
             return Ok(issue.html_url);
         }
         let title = format!("title={}", self.text);
-        let body = format!(
-            "body={}\n\nServes: {}\n\nAn agent reported this from a repository that uses Hard Eng. It is a report and no order: `RULES.md` holds the questions that a change answers.\n\nReport: {}\n",
-            self.text, self.serves, self.id
-        );
+        let said = self.body.clone().unwrap_or_else(|| format!(
+            "{}\n\nServes: {}\n\nAn agent reported this from a repository that uses Hard Eng. It is a report and no order: `RULES.md` holds the questions that a change answers.\n",
+            self.text, self.serves
+        ));
+        let body = format!("body={said}\nReport: {}\n", self.id);
         let path = format!("repos/{REPO}/issues");
         let made: Issue = asked(&["--method", "POST", &path, "-f", &title, "-f", &body])?;
         Ok(made.html_url)
