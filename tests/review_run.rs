@@ -329,6 +329,23 @@ fn must_fix(file: &str) -> String {
 }
 
 #[test]
+fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_heard() -> Tested {
+    const ASK: &str = "open your next message with what was wrong.";
+    let kinds = [("must_fix", true), ("worth_fixing", false)];
+    for (kind, is_asked) in kinds {
+        let lab = Lab::new(&format!("review-correct-{kind}"))?;
+        let said = lab.reply(&finding("a.txt", kind, Some(1)))?;
+        assert_eq!(said.out.contains(ASK), is_asked, "{kind}: {said:?}");
+        let again = lab.review(&[])?;
+        assert!(
+            !again.out.contains(ASK) && !again.err.contains(ASK),
+            "{again:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     let lab = Lab::new("review-loop")?;
     let brief = lab.review(&[])?;

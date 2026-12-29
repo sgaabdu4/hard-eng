@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "outcome": "An agent hears that a check is red or that tests did not run before it writes its next answer, and a review that disproves a result asks for the correction.",
+  "scope": "A turn end still blocks once for one state. What it told only to the person after that also goes to the agent, one time for each state, beside the person's next words. A stored reply with a must-fix point prints one line for the session that wrote the change. Nothing new is stopped, no word of a message is judged, and no Git program is added. Antigravity has no event for the words of the person, so it hears nothing new.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    {
+      "id": "a-red-check-is-heard",
+      "text": "After a block that changed nothing, the agent gets the open failure with the next words of the person, one time, and none after a pass.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_failure_that_no_block_told_reaches_the_agent_with_the_next_words_of_the_person" }
+    },
+    {
+      "id": "a-red-check-beside-a-helper-is-heard",
+      "text": "A failure that did not block because a helper still works reaches the agent too.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_failure_beside_a_helper_reaches_the_agent_with_the_next_words_of_the_person" }
+    },
+    {
+      "id": "a-stopped-check-is-heard",
+      "text": "A check that ran out of time reaches the agent with its first finding, one time.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has" }
+    },
+    {
+      "id": "a-half-done-merge-hides-nothing",
+      "text": "A turn end that judged nothing keeps what was open.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_failure_stays_open_while_a_rebase_or_a_merge_is_half_done" }
+    },
+    {
+      "id": "owed-tests-are-heard",
+      "text": "Tests that did not run after a check that passes reach the agent one time.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "owed_tests_reach_the_agent_with_the_next_words_of_the_person" }
+    },
+    {
+      "id": "a-disproved-result-is-corrected",
+      "text": "A reply with a must-fix point asks the writer to correct what the person heard, and a smaller point does not.",
+      "proof": { "kind": "test", "file": "tests/review_run.rs", "test": "a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_heard" }
+    },
+    {
+      "id": "the-long-message-line-stays",
+      "text": "The line on a very long last message still comes once.",
+      "proof": { "kind": "pin", "file": "tests/hook.rs", "test": "a_very_long_last_message_is_told_once_with_the_next_message_of_the_person" }
+    }
+  ]
+}

@@ -75,6 +75,21 @@ impl Slot {
         Slot::of("turn-long", session.as_bytes())
     }
 
+    /// What the last turn end of one session left open and the agent did not hear.
+    pub(super) fn open(session: &str) -> Slot {
+        Slot::of("turn-open", session.as_bytes())
+    }
+
+    /// The last failure that the agent heard of beside the person's words.
+    pub(super) fn told_failed(session: &str) -> Slot {
+        Slot::of("turn-told-failed", session.as_bytes())
+    }
+
+    /// The same for tests that did not run.
+    pub(super) fn told_owed(session: &str) -> Slot {
+        Slot::of("turn-told-owed", session.as_bytes())
+    }
+
     /// Whether one session, or one helper of it, changed a file of a repository.
     pub(super) fn edits(who: &str) -> Slot {
         Slot::of("turn-edits", who.as_bytes())

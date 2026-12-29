@@ -2,6 +2,7 @@ mod event;
 pub(crate) mod handed;
 mod long;
 mod mockup;
+mod open;
 pub(crate) mod repeat;
 mod state;
 
@@ -27,6 +28,7 @@ use crate::versions;
 use crate::work::{Branch, Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
 pub(crate) use mockup::{said, typed};
+use open::Open;
 use state::{Last, Run, Slot, Subject};
 use std::fs;
 use std::io::Read;
@@ -164,8 +166,10 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let (name, line) = match words {
                 Words::Message(words) => {
                     let long = long::told(&event.session, words);
+                    let open = open::told(&event.session, words);
                     let lines = [
                         heard.message(words),
+                        open,
                         long.filter(|_| project(&event).is_ok()),
                     ];
                     let lines: Vec<String> = lines.into_iter().flatten().collect();
@@ -219,7 +223,8 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);
             let session = event.session.clone();
-            let reply = turn_end(event, has_helper, check, &progress);
+            let (reply, open) = turn_end(event, has_helper, check, &progress);
+            open::keep(&session, open);
             if let Some(root) = progress.root() {
                 beside(&root, &session);
             }
@@ -706,6 +711,8 @@ struct Failure {
 enum Answer {
     Block,
     TellOnce,
+    /// The same, and no file was judged.
+    TellUnjudged,
     /// A check that is not a pass and was not run, so silence would read as one.
     TellEachTime,
 }
@@ -716,6 +723,9 @@ struct Progress {
     seen: Arc<Mutex<(Option<PathBuf>, Option<String>)>>,
     run: Arc<Mutex<Option<Run>>>,
     found: Found,
+    tree: Arc<Mutex<Option<String>>>,
+    /// The state and the line of the tests that are still owed after a pass.
+    owed: Arc<Mutex<Option<(String, String)>>>,
 }
 
 impl Progress {
@@ -731,6 +741,26 @@ impl Progress {
 
     fn told(&self) -> MutexGuard<'_, Told> {
         self.found.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn owed(&self) -> Open {
+        let owed = self.owed.lock().unwrap_or_else(PoisonError::into_inner);
+        match owed.clone() {
+            Some((state, text)) => Open::Owed(open::Words { state, text }),
+            None => Open::Nothing,
+        }
+    }
+
+    /// The same for the turn end that ran out of time and the later ones that start no check again. The files that
+    /// a helper goes on to change make no new one.
+    fn out_of_time(&self, has_helper: bool) -> String {
+        let tree = self.tree.lock().unwrap_or_else(PoisonError::into_inner);
+        let tree = tree.as_deref().filter(|_| !has_helper);
+        format!(
+            "out of time {} {}",
+            self.command(),
+            tree.unwrap_or_default()
+        )
     }
 
     fn command(&self) -> String {
@@ -787,10 +817,15 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 one_line(&branch)
             )],
             same_files: false,
-            answer: Answer::TellOnce,
+            answer: Answer::TellUnjudged,
         });
     }
     let tree = git::TreeHasher::new(&root).hash().ok();
+    progress
+        .tree
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone_from(&tree);
     Slot::turned(&event.session).keep("");
     let start = Slot::start(&event.session);
     let began = start.read().unwrap_or_default();
@@ -803,7 +838,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         // Commits of edits from before the session change no file.
         only_commits = began_commit
             .and_then(|commit| refused_commits(&root, commit).filter(|_| follows(&root, commit)));
-        if only_commits.is_none() {
+        if only_commits.is_none() && !git::is_rebasing_on_disk(&root) {
             return unchanged(&event.session, &root);
         }
     }
@@ -814,7 +849,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 "Hard Eng checked nothing at this turn end: the project is in the middle of {work}. The first turn end after it is checked."
             )],
             same_files: false,
-            answer: Answer::TellOnce,
+            answer: Answer::TellUnjudged,
         });
     }
     let tree = tree.unwrap_or_else(|| "no tree".into());
@@ -891,7 +926,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         let what = "did not finish in time at an earlier turn end with these files, so it was not started again";
         return Some(Failure {
             lines: vec![unfinished(what, "", &found, &progress.command())],
-            state: format!("out of time {base} {tree}"),
+            state: "out of time".into(),
             same_files: false,
             answer: Answer::TellEachTime,
         });
@@ -915,6 +950,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 None => told.forget(),
                 Some((jobs, line)) => {
                     let state = format!("owed {base} {jobs}");
+                    *progress.owed.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some((state.clone(), line.clone()));
                     if told.read().as_ref() != Some(&state) {
                         told.keep(&state);
                         lines.push(line);
@@ -1022,7 +1059,13 @@ fn came_back(lines: &[String]) -> String {
     )
 }
 
-fn turn_end(event: Event, has_helper: bool, check: Check, progress: &Progress) -> Option<Reply> {
+/// The answer to the client, and what of it the agent has not heard: the client shows words that stop nothing to the person only.
+fn turn_end(
+    event: Event,
+    has_helper: bool,
+    check: Check,
+    progress: &Progress,
+) -> (Option<Reply>, Open) {
     let blocks = Slot::block(&event.session);
     let is_continued = event.is_continued;
     let (done, result) = mpsc::channel();
@@ -1038,7 +1081,7 @@ fn turn_end(event: Event, has_helper: bool, check: Check, progress: &Progress) -
         Ok(Some(failure)) => failure,
         Ok(None) => {
             blocks.forget();
-            return None;
+            return (None, progress.owed());
         }
         Err(fault) => {
             // Read before the stop, so that a stopped job adds no line.
@@ -1057,22 +1100,30 @@ fn turn_end(event: Event, has_helper: bool, check: Check, progress: &Progress) -
             };
             let unknown = ", so nothing is known about this turn end";
             let line = unfinished(&what, unknown, &found, &progress.command());
-            return Some(Reply::Tell(line));
+            return unheard(progress.out_of_time(has_helper), line);
         }
     };
     let first = failure.lines.first().map_or("", String::as_str);
     if failure.answer == Answer::TellEachTime {
-        return Some(Reply::Tell(failure.lines.join("\n")));
+        let state = progress.out_of_time(has_helper);
+        return unheard(state, failure.lines.join("\n"));
     }
     if has_helper && failure.answer == Answer::Block {
-        return Some(Reply::Tell(format!(
+        let line = format!(
             "hard-eng check fails while a helper of this session still works, so the turn end is not blocked: {first}"
-        )));
+        );
+        // The files of the helper change the state of the failure all the time.
+        return unheard(digest(&[first.to_owned()], true), line);
     }
     let repeated = blocks.read().as_ref() == Some(&failure.state);
     let kept = repeated || blocks.keep(&failure.state);
-    if failure.answer == Answer::TellOnce {
-        return (!repeated).then(|| Reply::Tell(failure.lines.join("\n")));
+    if [Answer::TellOnce, Answer::TellUnjudged].contains(&failure.answer) {
+        let open = match failure.answer {
+            Answer::TellUnjudged => Open::Unjudged,
+            _ => progress.owed(),
+        };
+        let reply = (!repeated).then(|| Reply::Tell(failure.lines.join("\n")));
+        return (reply, open);
     }
     if repeated || !kept && is_continued {
         let same = if repeated && failure.same_files {
@@ -1080,18 +1131,40 @@ fn turn_end(event: Event, has_helper: bool, check: Check, progress: &Progress) -
         } else {
             ""
         };
-        return Some(Reply::Tell(format!(
-            "hard-eng check still fails{same}: {first}"
-        )));
+        let line = format!("hard-eng check still fails{same}: {first}");
+        return unheard(failure.state, line);
     }
     let reason = repeat::reason(progress, &failure);
-    Some(Reply::Block(format!("{reason}\n{WHOLE_ANSWER}")))
+    let reply = Reply::Block(format!("{reason}\n{WHOLE_ANSWER}"));
+    (Some(reply), Open::Heard)
+}
+
+fn unheard(state: String, text: String) -> (Option<Reply>, Open) {
+    let reply = Reply::Tell(text.clone());
+    (Some(reply), Open::Failed(open::Words { state, text }))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::digest;
+    use super::{Progress, digest};
     use crate::git;
+    use std::path::Path;
+    use std::sync::PoisonError;
+
+    #[test]
+    fn a_later_stop_is_a_new_state_only_when_the_session_itself_changed_a_file() {
+        let of = |tree: &str, has_helper| {
+            let progress = Progress::default();
+            progress.note(Path::new("/project"), Some("base"));
+            let mut kept = progress.tree.lock().unwrap_or_else(PoisonError::into_inner);
+            *kept = Some(tree.to_owned());
+            drop(kept);
+            progress.out_of_time(has_helper)
+        };
+        assert_eq!(of("one", false), of("one", false));
+        assert_ne!(of("one", false), of("two", false));
+        assert_eq!(of("one", true), of("two", true));
+    }
 
     fn of(line: &str, is_report: bool) -> String {
         digest(&[line.to_owned(), "Next step: anything".into()], is_report)
