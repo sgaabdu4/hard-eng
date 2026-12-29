@@ -19,6 +19,8 @@ pub(super) enum Starter {
     /// A shell that another program carries: it can run elsewhere, so it never shows that the text makes the repository.
     CarriedShell,
     Carried,
+    /// The text of a program in another language: what it does not show is no fault.
+    Text,
 }
 
 /// What one command text stages without naming it.
@@ -84,7 +86,7 @@ impl Staging {
                 let makes = matches!(subcommand, "init" | "clone")
                     || subcommand == "worktree"
                         && rest.first().is_some_and(|word| word.text == "add");
-                self.is_own |= makes && by == Starter::Shell;
+                self.is_own |= makes && matches!(by, Starter::Shell | Starter::Text);
                 if !(self.is_temporary || is_elsewhere || is_apart) && self.found.is_none() {
                     self.found = everything(subcommand, rest, is_whole);
                 }

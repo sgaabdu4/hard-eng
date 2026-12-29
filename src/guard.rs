@@ -14,6 +14,7 @@ mod settings;
 mod shell;
 mod staging;
 mod started;
+mod started_text;
 mod values;
 mod wait;
 
@@ -103,6 +104,7 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
         staging.is_temporary = is_temporary;
         let reading = match shell::read(&text) {
             Ok(reading) => reading,
+            Err(_) if starter == Starter::Text => continue,
             Err(why) => return Some(format!("The guard cannot read this command: {why}.")),
         };
         if reading.kept.iter().any(git::carries_hooks_path) {
@@ -112,6 +114,7 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
         let whole = before.at(&effects, usize::MAX, cwd);
         let quoted = reading.quoted.iter();
         texts.extend(quoted.map(|text| (text.clone(), false, starter, whole.clone())));
+        let place_before = (starter == Starter::Text).then(|| live.place());
         live.keep(&reading);
         let store = record::Store::of(&reading, cwd, (place.data)());
         for call in &reading.calls {
@@ -161,12 +164,21 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                     here = here.moved();
                 }
                 let around = cwd.map(|cwd| request::Surroundings { cwd, before: &here });
+                let of_text: Vec<_> = std::iter::once(&made)
+                    .chain(&carried)
+                    .flat_map(started_by)
+                    .collect();
                 let mut found = judge(made, base, around.as_ref(), &mut inner);
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
                     found = found.or_else(|| {
                         judge(carried, base, around.as_ref(), &mut inner_carried).filter(is_read)
                     });
+                }
+                if starter == Starter::Text {
+                    found = found
+                        .filter(is_read)
+                        .filter(|refusal| !matches!(refusal, Refusal::Request(_)));
                 }
                 match found {
                     Some(Refusal::Merge(_) | Refusal::Request(_)) if !(place.is_project)() => {}
@@ -177,8 +189,12 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                 let inner = inner.into_iter().map(|text| (text, starter));
                 let carried = inner_carried.into_iter();
                 let inner = inner.chain(carried.map(|text| (text, Starter::CarriedShell)));
+                let inner = inner.chain(of_text.into_iter().map(|text| (text, Starter::Text)));
                 texts.extend(inner.map(|(text, by)| (text, is_temporary, by, here.clone())));
             }
+        }
+        if let Some(before) = place_before {
+            live.go_back(before);
         }
         let mut most = values::MOST;
         for call in &reading.writes {
@@ -191,7 +207,8 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
             }
         }
         let mut unread = reading.unread.iter().map(|word| program(word));
-        if let Some(name) = unread.find(|word| PROGRAMS.contains(word))
+        if starter != Starter::Text
+            && let Some(name) = unread.find(|word| PROGRAMS.contains(word))
             && unread.any(|word| DECIDING.contains(&word) || word.contains(RUN_TIME))
         {
             return Some(format!(
@@ -304,6 +321,17 @@ fn starts_elsewhere(call: &Call) -> bool {
     of_env.iter().any(
         |option| matches!(option, Argument::Value(flag, _) if matches!(&**flag, "-C" | "--chdir")),
     )
+}
+
+/// The commands that the text on the input of a program in another language starts.
+fn started_by(call: &Call) -> Vec<String> {
+    let mut call = call.clone();
+    unwrap(&mut call, &mut Vec::new());
+    let name = call.words.first().map(|first| program(&first.text));
+    name.and_then(code_flags)
+        .and_then(|_| fed::text(&call))
+        .map(|(language, text)| started_text::commands(language, &text))
+        .unwrap_or_default()
 }
 
 fn judge(

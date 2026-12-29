@@ -446,6 +446,15 @@ impl Live {
         }
     }
 
+    /// The folder of now, for a text that moves only itself.
+    pub(super) fn place(&self) -> (Option<String>, bool) {
+        (self.folder.clone(), self.is_folder_hidden)
+    }
+
+    pub(super) fn go_back(&mut self, place: (Option<String>, bool)) {
+        (self.folder, self.is_folder_hidden) = place;
+    }
+
     fn enter(&mut self, folder: Option<&Word>) {
         let folder = folder.map_or("~", |word| &*word.text);
         self.is_folder_hidden |= folder.contains(RUN_TIME) || folder.starts_with('~');

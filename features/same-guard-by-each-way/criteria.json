@@ -1,12 +1,14 @@
 {
   "schema_version": 1,
-  "outcome": "A package script that deploys is refused, and a request that the GitHub connection of Claude Code opens, changes or merges follows the rules of `gh`. A merge in another repository passes.",
+  "outcome": "A package script that deploys is refused. A request that the GitHub connection of Claude Code opens, changes or merges follows the rules of `gh`. The rules for pushes, commits, merges, deploys, live data and stopped programs also hold for commands of Python and Node texts on the input.",
   "scope": "The guard of commands. A trial, a local start and a tool that only reads stay free.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     { "id": "named", "text": "The guard reads the text of a package script. One that changes what runs outside is refused, and the message names it.",
       "proof": { "kind": "test", "file": "tests/live_data.rs", "test": "a_package_script_that_changes_what_runs_outside_is_refused_by_its_name" } },
     { "id": "tool", "text": "A request through the GitHub connection of Claude Code is judged as one of the command line. A merge in another repository passes.",
-      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_request_through_a_connected_tool_is_judged_as_one_of_the_command_line" } }
+      "proof": { "kind": "test", "file": "tests/request.rs", "test": "a_request_through_a_connected_tool_is_judged_as_one_of_the_command_line" } },
+    { "id": "input", "text": "The rules for pushes, commits, merges, deploys, live data and stopped programs hold for a command that a Python or Node text on the input starts. Text that is only printed or written passes.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "a_command_that_another_program_gives_to_a_shell_is_judged" } }
   ]
 }
