@@ -477,3 +477,78 @@ fn commits_that_only_the_log_of_the_branch_holds_get_names() -> Tested {
     assert!(refs.contains(&lost), "{refs}");
     Ok(())
 }
+
+#[test]
+fn a_worktree_with_a_submodule_goes_and_a_late_edit_in_the_submodule_keeps_it() -> Tested {
+    let world = World::new("merged-submodule")?;
+    world.add_submodule()?;
+    let trees = [world.merged("done")?, world.merged("late")?];
+    for tree in &trees {
+        world.git(tree, &["submodule", "update", "-q", "--init"])?;
+        set_age(&world, tree, 1)?;
+    }
+    world.fetch()?;
+    let links = world.git(&trees[1], &["ls-files", "--stage"])?;
+    let link = links.lines().find(|line| line.starts_with("160000 "));
+    let (_, name) = link
+        .and_then(|line| line.split_once('\t'))
+        .ok_or("no submodule")?;
+    let late = trees[1]
+        .with_file_name(".hard-eng-wt-late")
+        .join(name)
+        .join("late.txt");
+    let script = format!("echo late > {}", World::shown(&late));
+    world.before_git("*/.hard-eng-wt-late*", &script)?;
+    note(&world, &["done", "late"], None)?;
+    run(&world)?;
+    assert!(
+        trees[0].symlink_metadata().is_err() && !world.has_branch("done")?,
+        "{:?}",
+        notes(&world)?
+    );
+    why(&world, "late", "late.txt")?;
+    assert!(trees[1].symlink_metadata()?.is_dir());
+    assert_eq!(
+        fs::read_to_string(trees[1].join(name).join("late.txt"))?,
+        "late\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_a_running_rebase_will_move_stays() -> Tested {
+    let (world, trees) = world("merged-rebase", &[], &["base", "top"])?;
+    world.git(&trees[1], &["reset", "-q", "--hard", "base"])?;
+    world.commit(&trees[1], "top.txt", "top\n")?;
+    note(&world, &["base"], None)?;
+    world.git(
+        &world.main,
+        &["worktree", "remove", World::text(&trees[0])?],
+    )?;
+    // It stops after the branch was passed, and moves it only at its end.
+    let stop = "test ! -f top.txt";
+    let words = ["rebase", "--update-refs", "--exec", stop, "base~1"];
+    assert!(world.git(&trees[1], &words).is_err());
+    run(&world)?;
+    why(&world, "base", "a rebase")?;
+    Ok(())
+}
+
+#[test]
+fn a_worktree_of_a_stopped_run_is_named_by_tidy_and_goes_back_with_its_new_commit() -> Tested {
+    let (world, trees) = world("merged-stopped", &[], &["left"])?;
+    let moved = trees[0].with_file_name(".hard-eng-wt-left");
+    note(&world, &["left"], None)?;
+    fs::rename(&trees[0], &moved)?;
+    world.commit(&moved, "late.txt", "late\n")?;
+    let told = world.tidy_from(&world.main, &["--dry-run"])?;
+    assert!(
+        told.all.contains(".hard-eng-wt-left") && !told.all.contains("prune"),
+        "{}",
+        told.all
+    );
+    run(&world)?;
+    why(&world, "left", "not merged")?;
+    assert!(trees[0].join("late.txt").exists() && !moved.exists());
+    Ok(())
+}
