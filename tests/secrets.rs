@@ -1712,7 +1712,11 @@ const DATABASE: [&str; 26] = [
     "postgres://app:{p}@example.com?host=db.example.test",
     "postgres://app:{p}@db.example.com/app?a=1&hostaddr=10.0.0.7",
 ];
-const NO_DATABASE_PASSWORD: [&str; 41] = [
+const NO_DATABASE_PASSWORD: [&str; 45] = [
+    "hosts: [postgres://app:{p}@db.example.com]",
+    "**postgres://app:{p}@db.example.com**",
+    "|postgres://app:{p}@db.example.com|",
+    "postgres://app:{p}@db.example.com#top",
     "postgresql://postgres:postgres@db1.example.test/app",
     "postgresql://app1:app1@db1.example.test/app",
     "postgresql://USER:PASSWORD@db1.example.test/app",
@@ -1844,6 +1848,128 @@ fn a_weak_password_in_an_address_that_the_scanner_takes_for_an_example_is_found(
         project.scan(&added(&changed, &[])),
         found(databases.chain(services).collect())
     );
+    Ok(())
+}
+
+/// #2042: the scanner has no word for a host that is reserved for examples, and the own rules leave these out.
+#[test]
+fn a_login_at_an_example_host_is_no_password_for_the_rule_of_the_scanner_either()
+-> Result<(), Box<dyn Error>> {
+    let rule = "betterleaks.generic-credential-uri";
+    let project = Project::new("secrets-example-hosts")?;
+    let rows = [
+        ("postgres://svc:", "p4sswQz", "@db.example.com/app", false),
+        (
+            "https://svc:",
+            "p4sswQz",
+            "@DB.EXAMPLE.COM.:8443/app",
+            false,
+        ),
+        ("redis://svc:", "password", "@cache.invalid:6379", false),
+        ("redis://svc:", "password", "@example.test:6379", false),
+        ("redis://svc:", "p4sswQz", "@cache.invalid:6379", true),
+        (
+            "redis://svc:",
+            "p4sswQz",
+            "@db.example.com:6379,redis.prod.test:6379",
+            true,
+        ),
+        ("https://svc:", "p4sswQz", "@example.com_db.prod.test", true),
+        (
+            "https://svc:",
+            "p4sswQz",
+            "@db.example.com{n}.prod.test",
+            true,
+        ),
+        (
+            "https://svc:",
+            "p4sswQz",
+            "@db.example.com%2eprod.test",
+            true,
+        ),
+        ("https://svc:", "p4sswQz", "@db.example.com#top", false),
+        ("https://svc:", "p4sswQz", "@db.example.com]", false),
+        (
+            "mongodb+srv://svc:",
+            "p4sswQz",
+            "@db.example.com/app",
+            false,
+        ),
+        ("mongodb://svc:", "p4sswQz", "@example.org:27017", false),
+        ("mongodb://svc:", "p4sswQz", "@db.prod.test/app", true),
+        (
+            "mongodb://svc:",
+            "p4sswQz",
+            "@db.example.com,db.prod.test/app",
+            true,
+        ),
+        ("mongodb://svc:", "p4s@swQz", "@db.example.com/app", true),
+        (
+            "https://svc:",
+            "p4sswQz",
+            "@db.example.com:1@prod.test",
+            true,
+        ),
+        ("redis://svc:", "p4sswQz", "@example.test:6379", true),
+        ("postgres://svc:", "password", "@db.prod.test/app", true),
+        (
+            "postgres://svc:",
+            "p4sswQz",
+            "@db.example.com.prod.test/app",
+            true,
+        ),
+        (
+            "postgres://svc:",
+            "p4sswQz",
+            "@db.example.com/app?host=db.prod.test",
+            true,
+        ),
+        (
+            "redis://svc:",
+            "p4sswQz",
+            concat!("@db.example.com,redis://svc:", "p4sswQz@db.prod.test"),
+            true,
+        ),
+    ];
+    let text: String = rows
+        .map(|(front, word, after, _)| format!("    let url = \"{front}{word}{after}\";\n"))
+        .concat();
+    project.write("src/url.rs", text.as_bytes())?;
+    let mut report: Value = serde_json::from_str(&answer(&[], &[copy_size(text.as_bytes())], 1))?;
+    // The copy starts with a line end.
+    let results: Vec<Value> = (2..)
+        .zip(&rows)
+        .map(|(line, (front, word, after, _))| {
+            // The rule for this database gives the place of the whole address.
+            let is_whole = front.starts_with("mongodb");
+            let rule = if is_whole { "betterleaks.mongodb-connection-string" } else { rule };
+            let first = "    let url = \"".len() + 1;
+            let start = if is_whole { first } else { first + front.len() };
+            let word = if is_whole { [*front, *word, *after].concat() } else { (*word).to_owned() };
+            json!({ "ruleId": rule, "locations": [{ "physicalLocation": {
+                "artifactLocation": { "uri": "./n/0" },
+                "region": { "startLine": line, "endLine": line, "startColumn": start, "endColumn": start + word.len() },
+            } }] })
+        })
+        .collect();
+    let run = &mut report["runs"][0];
+    run["properties"]["repository_audit"]["repositories"][0]["stats"]["findings"] =
+        json!(results.len());
+    run["results"] = json!(results);
+    project.answer("report.json", &report.to_string())?;
+    project.answer("report.exit", "200")?;
+    let lines: Vec<_> = (1..)
+        .zip(&rows)
+        .map(|(line, _)| ("src/url.rs", line))
+        .collect();
+    let outcome = project.scan(&added(&lines, &[]));
+    let Outcome::Findings { locations, .. } = &outcome else {
+        return Err(format!("{outcome:?}").into());
+    };
+    let told = |line| locations.iter().any(|one| one.line == Some(line));
+    for (line, (front, word, after, is_told)) in (1..).zip(rows) {
+        assert_eq!(told(line), is_told, "{front}{word}{after}");
+    }
     Ok(())
 }
 

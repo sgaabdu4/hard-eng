@@ -14,6 +14,7 @@ use crate::plain::one_line;
 use crate::prepared::{Copies, Prepared, lend_python};
 use crate::project::{FILE as SETTINGS, Project};
 use crate::review_run::written_by_install;
+use crate::secrets;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
 use crate::version_only::number::Version;
@@ -813,6 +814,15 @@ fn told(
             "a finding of the jobs secrets and switch-offs-added is never old. Clear it in this request, then run hard-eng whole{}",
             git::root_flag(&asked.root)
         ));
+        let is_address = |one: &Judged| {
+            one.fate == Fate::Never
+                && secrets::ADDRESS_RULES
+                    .iter()
+                    .any(|rule| one.rule.ends_with(rule))
+        };
+        if judged.iter().any(is_address) {
+            lines.push("A made-up login passes in an address at a host that is reserved for examples, such as db.example.com".into());
+        }
     }
     let wanted = old::wanted(judged);
     let file = old::FILE;

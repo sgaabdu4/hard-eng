@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "A password in an address at example.com, example.net or example.org, or at a host below them, is no finding, so it stops no version move and no change.",
+  "scope": "The rules for a password in an address, also of MongoDB. A weak password at a real host stays a finding, in a test too.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "one-answer", "text": "The rule of the scanner and the own rules leave out the same hosts, and a second host in the address still counts.",
+      "proof": { "kind": "test", "file": "tests/secrets.rs", "test": "a_login_at_an_example_host_is_no_password_for_the_rule_of_the_scanner_either" } },
+    { "id": "way-out", "text": "A version move that meets such a finding says which hosts pass.",
+      "proof": { "kind": "test", "file": "tests/pin_moves.rs", "test": "a_project_in_a_folder_is_judged_there_and_a_secret_is_never_counted" } }
+  ]
+}
