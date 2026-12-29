@@ -2,7 +2,7 @@
 use super::text::{self, Address, Key};
 use super::tracker;
 use super::values::{leaves, named, names_host};
-use super::{Files, Found, MISSING, PRODUCTION, SHARED, TYPE, path_of};
+use super::{Files, Found, LOCAL, MISSING, PRODUCTION, SHARED, TYPE, path_of};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -300,7 +300,12 @@ pub(super) fn shared(files: &Files, found: &mut Vec<Found>) {
         let keys: BTreeSet<String> = keys.map(|mark| text::shown(&mark.key)).collect();
         let keys: Vec<String> = keys.into_iter().collect();
         let names: Vec<String> = beside.keys().map(|name| path_of(name)).collect();
-        let why = format!("has one value with {}", names.join(" and "));
+        let way = if beside.contains_key(LOCAL) {
+            ". Write null in environments/local.json when this machine has none of its own"
+        } else {
+            ""
+        };
+        let why = format!("has one value with {}{way}", names.join(" and "));
         found.push(Found::new(
             SHARED,
             &path_of(PRODUCTION),

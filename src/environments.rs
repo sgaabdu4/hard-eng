@@ -60,6 +60,8 @@ struct Found {
     key: String,
     /// What makes it the same finding on the base. The file that deploys can change its name.
     same: String,
+    /// The finding of the base that is this one under another name.
+    cause: Option<String>,
 }
 
 impl Found {
@@ -70,12 +72,19 @@ impl Found {
             why: why.to_owned(),
             same: format!("{file} {why}"),
             key,
+            cause: None,
         }
     }
 
     fn is_same(&self, other: &Found) -> bool {
-        (self.rule, &self.same, &self.key) == (other.rule, &other.same, &other.key)
+        self.rule == other.rule
+            && ((&self.same, &self.key) == (&other.same, &other.key)
+                || self.cause.as_ref() == Some(&other.same))
     }
+}
+
+fn deploys_to(name: &str) -> String {
+    format!("deploys to {name}")
 }
 
 /// JSON in which no name stands twice in one object. A parser would keep only the last one.
@@ -280,9 +289,16 @@ fn judged(side: &Side<'_>) -> Vec<Found> {
         } else {
             ""
         };
+        let holds = if *name == LOCAL {
+            "It names each open setting for this machine, with null for a service that has none here".to_owned()
+        } else {
+            format!(
+                "It holds the open settings of {name}, with the address of an error tracker (a Sentry DSN) and `environment` set to \"{name}\" beside it{more}"
+            )
+        };
         add(
             &path_of(name),
-            &format!("is missing, and the project has this environment{more}"),
+            &format!("is missing, and the project has this environment. {holds}"),
         );
     }
     if let Some(names) = &declared {
@@ -316,7 +332,7 @@ fn judged(side: &Side<'_>) -> Vec<Found> {
             path_of(name)
         );
         found.push(Found {
-            same: format!("deploys to {name}"),
+            same: deploys_to(name),
             ..Found::new(TRACKER, file, &why, String::new())
         });
     }

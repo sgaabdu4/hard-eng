@@ -159,7 +159,12 @@ fn a_project_that_deploys_needs_the_settings_and_the_error_tracker() -> Tested {
         "environments/production.json settings-file",
     ];
     let words = ["the job `ship` deploys to production, so environments/production.json needs"];
-    says(&project, DEPLOY, DEPLOYS, &all, &words)?;
+    let missing = [
+        words[0],
+        "null for a service that has none here",
+        "It holds the open settings of production",
+    ];
+    says(&project, DEPLOY, DEPLOYS, &all, &missing)?;
     let named = DEPLOYS.replace(
         "environment: production",
         "environment:\n      name: ${{ github.ref == 'refs/heads/production' && 'staging' || 'preview' }}",
@@ -419,4 +424,105 @@ fn a_folder_of_another_tool_is_left_alone() -> Tested {
     )?;
     says(&project, "environments/live/main.tf", "a = 2\n", &[], &[])?;
     says(&project, ".env.staging", "A=1\n", &[], &[])
+}
+
+const ONE_BACKEND: &str = r#"{"apiUrl": "https://api.example.com"}"#;
+const NO_BACKEND: &str = r#"{"apiUrl": null}"#;
+
+fn tracked(dsn: &str, tag: &str) -> String {
+    ONE_BACKEND.replace(
+        '}',
+        &format!(r#", "sentry": {{"dsn": "{dsn}", "environment": "{tag}"}}}}"#),
+    )
+}
+
+/// Writes these files on the base, and compares what the job says about them.
+fn changed(
+    project: &Project,
+    files: &[(&str, &str)],
+    wanted: &[&str],
+) -> Result<String, Box<dyn Error>> {
+    project.clean()?;
+    for (path, text) in files {
+        project.write(path, text)?;
+    }
+    let (found, notes) = judged(project)?;
+    assert_eq!(found, wanted, "{files:?}\n{notes}");
+    Ok(notes)
+}
+
+#[test]
+fn a_project_with_one_backend_and_no_tracker_can_write_its_settings() -> Tested {
+    let project = Project::new("settings-one-backend", &[(DEPLOY, DEPLOYS)])?;
+    let with_tracker = tracked("https://abc456@o1.ingest.sentry.io/12", "production");
+    let own_machine = r#"{"apiUrl": "http://127.0.0.1:8000"}"#;
+    for files in [
+        &[(LOCAL, NO_BACKEND), (LIVE, ONE_BACKEND)][..],
+        &[(LIVE, ONE_BACKEND)],
+        &[(LOCAL, NO_BACKEND)],
+    ] {
+        let notes = changed(&project, files, &[])?;
+        assert!(notes.contains("old finding"), "{files:?}\n{notes}");
+    }
+    let names_tracker = r#"{"apiUrl": null, "sentry": {"dsn": null, "environment": "local"}}"#;
+    changed(
+        &project,
+        &[(LOCAL, names_tracker), (LIVE, &with_tracker)],
+        &[],
+    )?;
+    changed(&project, &[(LOCAL, own_machine), (LIVE, ONE_BACKEND)], &[])?;
+    let project = Project::new(
+        "settings-one-backend-good",
+        &[(DEPLOY, DEPLOYS), GOOD[0], GOOD[1], GOOD[2]],
+    )?;
+    changed(&project, &[(LIVE, &format!("{LIVE_TEXT}\n"))], &[])?;
+    Ok(())
+}
+
+#[test]
+fn an_old_missing_tracker_covers_no_other_fault_of_the_file() -> Tested {
+    let live = "environments/production.json error-tracker";
+    let deploy = ".github/workflows/deploy.yml error-tracker";
+    let dsn = "https://abc456@o1.ingest.sentry.io/12";
+    let untracked = LIVE_TEXT.replace(r#""https://abc456@o1.ingest.sentry.io/12""#, "null");
+
+    let project = Project::new("settings-cause", &[(DEPLOY, DEPLOYS)])?;
+    let slash = tracked(&format!("{dsn}/"), "production");
+    changed(&project, &[(LIVE, &slash)], &[live])?;
+    changed(&project, &[(LIVE, &tracked(dsn, "live"))], &[live])?;
+    changed(
+        &project,
+        &[(STAGING, ONE_BACKEND)],
+        &["environments/staging.json error-tracker"],
+    )?;
+    let notes = changed(
+        &project,
+        &[(LOCAL, ONE_BACKEND), (LIVE, ONE_BACKEND)],
+        &["environments/production.json settings-shared"],
+    )?;
+    assert!(
+        notes.contains("Write null in environments/local.json"),
+        "{notes}"
+    );
+
+    let project = Project::new(
+        "settings-cause-good",
+        &[(DEPLOY, DEPLOYS), GOOD[0], GOOD[1], GOOD[2]],
+    )?;
+    let empty = "environments/production.json settings-value";
+    changed(&project, &[(LIVE, &untracked)], &[deploy, live, empty])?;
+
+    let project = Project::new("settings-cause-new", &[])?;
+    changed(
+        &project,
+        &[(DEPLOY, DEPLOYS), (LIVE, ONE_BACKEND)],
+        &[deploy, "environments/local.json settings-file", live],
+    )?;
+
+    let project = Project::new(
+        "settings-cause-deploy",
+        &[GOOD[0], GOOD[1], (LIVE, &untracked)],
+    )?;
+    changed(&project, &[(DEPLOY, DEPLOYS)], &[deploy])?;
+    Ok(())
 }
