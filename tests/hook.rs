@@ -311,6 +311,7 @@ fn a_very_long_last_message_is_told_once_with_the_next_message_of_the_person() -
         // The first end of a turn tells more than each later one.
         ends("Done.")?;
         let later = ends("Done.")?;
+        hears(&session, "the failure that is open")?;
         for message in ["word ".repeat(400), code.clone()] {
             ends(&message)?;
             assert_eq!(hears(&session, "ok")?, Value::Null, "{message}");
@@ -325,6 +326,112 @@ fn a_very_long_last_message_is_told_once_with_the_next_message_of_the_person() -
             "{told}"
         );
         assert_eq!(hears(&session, "and now?")?, Value::Null);
+    }
+    Ok(())
+}
+
+fn hears(session: &Session, words: &str) -> Result<Option<String>, Box<dyn Error>> {
+    let reply = session.reply(&json!({
+        "session_id": session.id,
+        "cwd": session.cwd,
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": words,
+    }))?;
+    let line = &reply["hookSpecificOutput"]["additionalContext"];
+    Ok(line.as_str().map(str::to_owned))
+}
+
+const LAST_END: &str = "Hard Eng, at the last turn end that it judged: ";
+const CORRECT: &str = " If you told the person that this work passes or is done and did not name this, correct that first.";
+
+/// The client shows these answers to the person only.
+#[test]
+fn a_failure_that_no_block_told_reaches_the_agent_with_the_next_words_of_the_person() -> Tested {
+    for client in CLIENTS {
+        let repo = workspace(&format!("hook-open-{client:?}"))?;
+        let session = Session::new(client, &repo.root, &repo.xdg);
+        repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+        session.blocked()?;
+        assert_eq!(hears(&session, "and now?")?, None, "the block told it");
+        let line = session.told()?;
+        let notice = "<task-notification>done</task-notification>";
+        assert_eq!(hears(&session, notice)?, None);
+        assert_eq!(
+            hears(&session, "is it done?")?,
+            Some(format!("{LAST_END}{line}.{CORRECT}"))
+        );
+        session.told()?;
+        assert_eq!(hears(&session, "thanks")?, None, "once for one state");
+
+        repo.append(LIST, "\nexport const   more = 1;\n")?;
+        session.blocked()?;
+        session.told()?;
+        git(&repo.root, &["checkout", "--", LIST])?;
+        assert_eq!(session.turn_end()?, Value::Null);
+        assert_eq!(hears(&session, "and now?")?, None, "a pass ends it");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_failure_beside_a_helper_reaches_the_agent_with_the_next_words_of_the_person() -> Tested {
+    let (root, data) = plain("hook-open-helper")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let mut input = session.stop(false);
+    input["background_tasks"] = json!([{ "type": "subagent" }]);
+    session.reply(&input)?;
+    let line = hears(&session, "all done?")?.unwrap_or_default();
+    assert!(line.contains("no package was found"), "{line}");
+    write(&root, "a.txt", "the helper goes on")?;
+    session.reply(&input)?;
+    assert_eq!(hears(&session, "ok")?, None);
+    assert!(session.blocked()?.contains("no package was found"));
+    Ok(())
+}
+
+#[test]
+fn a_failure_stays_open_while_a_rebase_or_a_merge_is_half_done() -> Tested {
+    let (root, data) = plain("hook-open-half-done")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    session.start("startup")?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "own"])?;
+    write(&root, "a.txt", "own")?;
+    session.blocked()?;
+    session.told()?;
+    fs::remove_file(root.join("a.txt"))?;
+    let stopped = git(&root, &["rebase", "-q", "--root", "--exec", "false"]);
+    assert!(stopped.is_err(), "it waits for the person");
+    assert!(session.told()?.contains("checked nothing"));
+    let line = hears(&session, "done?")?.unwrap_or_default();
+    assert!(line.contains("no package was found"), "{line}");
+    Ok(())
+}
+
+#[test]
+fn owed_tests_reach_the_agent_with_the_next_words_of_the_person() -> Tested {
+    let repo = workspace("hook-open-owed")?;
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    repo.append(LIST, "\nexport const fine = 1;\n")?;
+    assert!(session.told()?.contains("Still owed: js-test"));
+    assert_eq!(session.turn_end()?, Value::Null, "the person hears it once");
+    let owed = "hard-eng check passes. Still owed: js-test, changed-lines-covered, test-rules. Do not call this work tested before they ran.";
+    assert_eq!(
+        hears(&session, "does it all pass?")?,
+        Some(format!("{LAST_END}{owed}"))
+    );
+    let fine = fs::read(repo.root.join(LIST))?;
+    for _ in 0..2 {
+        repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+        session.blocked()?;
+        session.told()?;
+        let red = hears(&session, "and now?")?.unwrap_or_default();
+        assert!(
+            red.contains("still fails") && red.ends_with(CORRECT),
+            "{red}"
+        );
+        fs::write(repo.root.join(LIST), &fine)?;
+        session.turn_end()?;
+        assert_eq!(hears(&session, "ok")?, None, "once for the same tests");
     }
     Ok(())
 }
@@ -1721,6 +1828,15 @@ fn a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has() -> Tested {
         told.contains("Next step: run `hard-eng check --base "),
         "{told}"
     );
+    let heard = hears(&session, "all fine?")?.unwrap_or_default();
+    assert!(
+        heard.contains("did not finish in 10 seconds") && heard.contains("list.ts"),
+        "with the first finding: {heard}"
+    );
+    assert!(
+        heard.ends_with(CORRECT) && !heard.contains("Next step"),
+        "{heard}"
+    );
     Ok(())
 }
 
@@ -1774,6 +1890,9 @@ fn a_check_that_was_out_of_time_is_started_again_only_for_changed_files() -> Tes
     let told = session.told()?;
     assert!(told.starts_with(OUT_OF_TIME), "{told}");
     assert_eq!(starts(&ran), 1);
+    assert!(hears(&session, "done?")?.is_some());
+    assert!(session.told()?.starts_with(NOT_AGAIN));
+    assert_eq!(hears(&session, "ok")?, None, "one time for one stop");
     for id in [session.id.clone(), "another session".into()] {
         session.id = id;
         let told = session.told()?;

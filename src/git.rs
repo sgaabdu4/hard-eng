@@ -3410,6 +3410,16 @@ pub(crate) fn is_rebasing(root: &Path) -> Result<bool, GitError> {
         .any(|state| folder.join(state).exists()))
 }
 
+/// The same with no Git program of its own.
+pub(crate) fn is_rebasing_on_disk(root: &Path) -> bool {
+    let place = trusted_git(root).and_then(|git| accepted(&git, root));
+    place.is_ok_and(|place| {
+        ["rebase-merge", "rebase-apply/rebasing"]
+            .iter()
+            .any(|state| place.index.with_file_name(state).exists())
+    })
+}
+
 /// The work that has stopped halfway in this working tree, in words.
 pub(crate) fn half_done(root: &Path) -> Option<&'static str> {
     if is_rebasing(root).ok()? {
