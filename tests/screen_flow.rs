@@ -225,10 +225,24 @@ fn each_loading_view_of_a_chain_is_judged_and_a_long_chain_is_told() -> Fine {
     let chain = page(&format!(
         "<main><p id=who>Signing in</p><h2 id=title>Your beds</h2><div id=rows aria-busy=true>{BONES}</div></main>{second}"
     ));
-    let long = page(&format!(
-        "<main><h1>Plots</h1><div id=rows aria-busy=true>{BONES}</div></main><script type=module>let data; for (const step of [1, 2, 3, 4, 5]) data = await (await fetch(`/step-${{step}}.json`)).json(); {SHOW}</script>"
-    ));
-    let told = compared_at("390", vec![("/chain", chain), ("/long", long)], &[])?;
+    let asks = |steps: &str, address: &str| {
+        page(&format!(
+            "<main><h1>Plots</h1><div id=rows aria-busy=true>{BONES}</div></main><script type=module>let data; for (const step of [{steps}]) data = await (await fetch(`{address}`)).json(); {SHOW}</script>"
+        ))
+    };
+    let pages = vec![
+        ("/chain", chain),
+        ("/long", asks("1, 2, 3, 4, 5", "/step-${step}.json")),
+        ("/three", asks("1, 2, 3", "/step-${step}.json")),
+        (
+            "/early",
+            asks("1, 2, 3, 4, 5", "/step-${step}.json")
+                .replace("aria-busy=true", "")
+                .replace(BONES, "Rows are here"),
+        ),
+        ("/again", asks("1, 2, 3, 4, 5", "/step.json?n=${step}.json")),
+    ];
+    let told = compared_at("390", pages, &[])?;
     let lines = told.new_lines();
     assert!(
         of(&lines, "/chain")
@@ -236,14 +250,47 @@ fn each_loading_view_of_a_chain_is_judged_and_a_long_chain_is_told() -> Fine {
             .any(|line| line.contains("changes its words")),
         "{lines:?}"
     );
-    assert!(of(&lines, "/long").is_empty(), "{lines:?}");
     let notes = told.told_lines();
     assert!(
         notes
             .iter()
-            .any(|line| line.starts_with("/long at 390 px") && line.contains("not judged")),
+            .any(|line| line.starts_with("/again at 390 px") && line.contains("not judged")),
         "{notes:?}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_page_that_asks_for_its_data_more_than_three_times_in_a_line_is_told() -> Fine {
+    let asks = |steps: &str, address: &str| {
+        page(&format!(
+            "<main><h1>Plots</h1><div id=rows aria-busy=true>{BONES}</div></main><script type=module>let data; for (const step of [{steps}]) data = await (await fetch(`{address}`)).json(); {SHOW}</script>"
+        ))
+    };
+    let pages = vec![
+        ("/long", asks("1, 2, 3, 4, 5", "/step-${step}.json")),
+        ("/three", asks("1, 2, 3", "/step-${step}.json")),
+        (
+            "/early",
+            asks("1, 2, 3, 4, 5", "/step-${step}.json")
+                .replace("aria-busy=true", "")
+                .replace(BONES, "Rows are here"),
+        ),
+        ("/again", asks("1, 2, 3, 4, 5", "/step.json?n=${step}.json")),
+    ];
+    let lines = compared_at("390", pages, &[])?.new_lines();
+    let long = of(&lines, "/long");
+    assert!(
+        matches!(&*long, [line] if line.contains("more than 3 times in a line")),
+        "{lines:?}"
+    );
+    for route in ["/three", "/again", "/early"] {
+        let lines = of(&lines, route);
+        assert!(
+            !lines.iter().any(|line| line.contains("in a line")),
+            "{lines:?}"
+        );
+    }
     Ok(())
 }
 
