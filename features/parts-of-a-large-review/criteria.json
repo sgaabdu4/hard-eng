@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "The printed steps for the parts of a large review work, also when a part names code of another part.",
+  "scope": "Only the order of check and review for the parts that `review` prints. The merge decision stays.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "whole-first", "text": "The checks of the whole branch pass before parts are printed, and then each printed command gives a brief that says where the missing code stands.",
+      "proof": { "kind": "test", "file": "tests/push.rs", "test": "a_part_of_a_checked_large_change_is_read_with_no_check_of_its_own" } }
+  ]
+}

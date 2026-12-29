@@ -755,7 +755,8 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                 head,
                 ..
             } = &change;
-            if is_open {
+            let whole = size::whole_of(&change);
+            if is_open && whole.is_none() {
                 waits(find_first::look_before(root, asked, start, head))?;
             }
             let mut life = life;
@@ -766,12 +767,20 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                 record.keep(place, life.clone());
                 shelf.save(record)?;
             }
-            waits(find_first::unchecked(root, start, head))?;
+            if whole.is_none() {
+                waits(find_first::unchecked(root, start, head))?;
+            }
             let own = written(&change, args)?;
             let mut before = ended.map_or_else(String::new, |why| {
                 format!("Earlier rounds under this branch name do not count: {why}.\n\n")
             });
             before.push_str(&other.why);
+            if let Some(whole) = whole {
+                let (own, whole) = (data(&change.branch), git::escaped(whole.as_bytes()));
+                before.push_str(&format!(
+                    "The branch {own} is one part of the branch {whole}, and the checks run for the whole. What this part names and does not hold stands in another part: read it with `git show {whole}:<path>` before you report it as missing.\n\n"
+                ));
+            }
             let text = brief(&change, &objects, life.as_ref(), &before, &left_out, &own)?;
             let Change {
                 top, branch, head, ..
@@ -1097,7 +1106,7 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
             ),
         ),
     };
-    let beside = if is_read && decided.step != Step::Clean {
+    let beside = if is_read && decided.step != Step::Clean && size::whole_of(change).is_none() {
         find_first::look_beside(&change.root, &change.asked, &change.start, &change.head)
     } else {
         String::new()

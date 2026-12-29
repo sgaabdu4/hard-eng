@@ -2,6 +2,7 @@ use super::joined::{Reached, reached, state};
 use super::part::{Read, read_on_start};
 use super::stored::{self, open_points};
 use super::{Args, Change, Life, Record, Refusal, Round, line, refuse, root_flag};
+use crate::find_first;
 use crate::git::{self, GitError, ObjectGit, shell_word};
 use crate::rules;
 use crate::small_change::is_code;
@@ -15,6 +16,9 @@ use std::path::Path;
 const MOST_NEW: usize = 400;
 /// A part names this many folders at most.
 const NAMED: usize = 4;
+
+/// What stands between the name of a branch and the number of its part.
+const PART: &str = "-part-";
 
 /// The new lines of code of each changed file.
 type Sizes = BTreeMap<String, usize>;
@@ -99,6 +103,14 @@ pub(super) fn refuse_large(
     let whole = sizes(top, objects, start, head)?;
     if !is_large(&whole) {
         return Ok(());
+    }
+    // The parts lean on each other, so the checks can pass only for the whole.
+    if whole_of(change).is_none() {
+        match find_first::unchecked(&change.root, start, head) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Err(Refusal(why)),
+            Err(error) => return Err(Refusal(error.0)),
+        }
     }
     let mut from = start.clone();
     if let Some(round) = life.and_then(|life| life.rounds.last())
@@ -189,7 +201,7 @@ pub(super) fn refuse_large(
     for part in &parts {
         let (name, tip) = loop {
             number += 1;
-            let name = format!("{}-part-{number}", change.branch);
+            let name = format!("{}{PART}{number}", change.branch);
             let tip = git::resolve(top, &format!("refs/heads/{name}")).ok();
             // A branch of an earlier call is this part. Another commit there is another part, and a branch that is
             // gone keeps its name while its point is open.
@@ -238,6 +250,29 @@ pub(super) fn refuse_large(
         super::again(args, &args.base)
     ));
     refuse(out, &steps)
+}
+
+/// The branch that this one is a part of: it has the name before the number. This change has a commit of it, or one
+/// that was made for a part when the branch was cut by files. The commands of a part name its start as a commit. A branch
+/// that somebody built on another one is usually asked for with the name of its base, and only then told apart.
+pub(super) fn whole_of(change: &Change) -> Option<&str> {
+    let (whole, number) = change.branch.rsplit_once(PART)?;
+    number.parse::<usize>().ok()?;
+    let tip = git::resolve(&change.top, &format!("refs/heads/{whole}")).ok()?;
+    let Change {
+        top,
+        start,
+        head,
+        asked,
+        ..
+    } = change;
+    if asked.len() < 40 || !asked.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let new_in = |tip: &str| git::commits_outside(top, start, &[tip]).ok();
+    let is_part =
+        !new_in(head)?.is_disjoint(&new_in(&tip)?) || git::has_unnamed(top, start, head).ok()?;
+    is_part.then_some(whole)
 }
 
 /// The other branches with an open must-fix point in a commit that HEAD holds, also when the parts are cut in another
