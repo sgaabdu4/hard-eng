@@ -605,7 +605,8 @@
   };
   const withText = new Set();
   for (const { element, kind } of ink)
-    for (let at = kind === "text" && element; at && !withText.has(at); at = above(at)) withText.add(at);
+    for (let at = kind === "text" && element; at && !withText.has(at); at = above(at))
+      withText.add(at);
 
   /** Two buttons beside each other that say the same, so nobody can tell what the second one does. */
   const sameButton = () => {
@@ -617,13 +618,22 @@
       if (!known.has(element)) {
         const ids = (element.getAttribute("aria-labelledby") ?? "").split(/\s+/).filter(Boolean);
         const others = [...ids.map((id) => document.getElementById(id)), ...(element.labels ?? [])];
-        const names = [element.innerText, element.ariaLabel, element.title, ...others.map((one) => one?.textContent)];
-        known.set(element, names.map((name) => (name ?? "").replace(/\s+/g, " ").trim().toLowerCase()));
+        const names = [
+          element.textContent,
+          element.ariaLabel,
+          element.title,
+          ...others.map((one) => one?.textContent),
+        ];
+        known.set(
+          element,
+          names.map((name) => (name ?? "").replace(/\s+/g, " ").trim().toLowerCase()),
+        );
       }
       return known.get(element);
     };
     for (const button of shown) {
-      if (!isButton(button) || button.matches(`:disabled, [aria-disabled=true], ${CHOICES}`)) continue;
+      if (!isButton(button) || button.matches(`:disabled, [aria-disabled=true], ${CHOICES}`))
+        continue;
       const [words, ...names] = said(button);
       if (!/\p{L}{2}/u.test(words) || words.length > 40) continue;
       const called = [words, ...names].join("\n");
@@ -669,23 +679,36 @@
   const cutName = () => {
     if (innerWidth < 1024) return;
     for (const element of shown) {
-      if (style(element).textOverflow !== "ellipsis" || element.scrollWidth <= element.clientWidth + 1)
+      if (
+        style(element).textOverflow !== "ellipsis" ||
+        element.scrollWidth <= element.clientWidth + 1
+      )
         continue;
-      const action = element.closest("a, button, [role=button], [role=link], [role=tab], [role=menuitem]");
+      const action = element.closest(
+        "a, button, [role=button], [role=link], [role=tab], [role=menuitem]",
+      );
       if (!action || !element.closest("nav, aside, [role=navigation]")) continue;
       if (element.clientWidth < 24) continue;
       const plain = (text) => (text ?? "").replace(/\s+/g, " ").trim();
       const words = plain(element.textContent);
       // What follows the name, as the start of a message, may be cut.
       if (!plain(action.textContent).startsWith(words)) continue;
-      const holders = [element, action, action.closest("[title]"), ...action.querySelectorAll("[title]")];
+      const holders = [
+        element,
+        action,
+        action.closest("[title]"),
+        ...action.querySelectorAll("[title]"),
+      ];
       const isGiven = holders.some((one) =>
         ["title", "aria-label"].some((name) => {
           const given = plain(one?.getAttribute(name));
           return given !== "" && (given.includes(words) || words.startsWith(given));
         }),
       );
-      if (!isGiven && !action.matches("[aria-describedby], [data-state=closed]:not([aria-expanded])"))
+      if (
+        !isGiven &&
+        !action.matches("[aria-describedby], [data-state=closed]:not([aria-expanded])")
+      )
         add(element, "cutName", element.scrollWidth - element.clientWidth);
     }
   };
