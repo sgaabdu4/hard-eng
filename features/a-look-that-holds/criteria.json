@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "A clean look at a screen of an app that reads no files of --data asks no reader again when only tests, files of tools, or styles and components of other pages changed in Git.",
+  "scope": "hard-eng look, for a screen whose last look on the branch has no open point.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "holds", "text": "For an app that reads no files of --data, a clean look holds while the only files that changed in Git are tests, files of tools, or styles and components that only other pages use, and the brief names each part that is hidden at the end of its animation.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_clean_look_holds_until_a_file_that_the_page_uses_changes" } },
+    { "id": "data", "text": "A look at an app that reads files of --data is asked again whenever its picture differs.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_clean_look_at_an_app_with_data_beside_git_is_asked_again" } }
+  ]
+}

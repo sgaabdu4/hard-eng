@@ -12,6 +12,8 @@
     }
     return all;
   };
+  // The parts that end hidden and are shown at another moment. A picture of them needs these words.
+  const held = window[Symbol.for("hard-eng")]?.held ?? new Set();
   const isClock = (animation) => animation.timeline instanceof DocumentTimeline;
   const seen = ({ target, pseudoElement }) => {
     const style = getComputedStyle(target, pseudoElement);
@@ -43,6 +45,11 @@
     const { delay, duration } = animation.effect.getComputedTiming();
     return partsOf(animation.effect).map((part) => delay + Math.min(part, 0.999) * (Number(duration) || 0));
   };
+  const hold = (animation) => {
+    const best = holdAtBest(animation, clockTimes(animation));
+    if (best > 0 && !animation.effect.pseudoElement) held.add(animation.effect.target);
+    return best;
+  };
   const stopClock = (animation, round) => {
     const { endTime } = animation.effect.getComputedTiming();
     if (endTime === Infinity || animation.playbackRate === 0) {
@@ -51,14 +58,14 @@
     }
     const isShownAtEnd = holdAt(animation, animation.playbackRate > 0 ? endTime : 0) > 0;
     const isFading = !(animation instanceof CSSTransition) && !isShownAtEnd;
-    if (isFading && holdAtBest(animation, clockTimes(animation)) > 0) return;
+    if (isFading && hold(animation) > 0) return;
     if (round < FINISHING_ROUNDS) animation.finish();
     else holdAtBest(animation, clockTimes(animation));
   };
   const asked = new WeakSet();
   const showEnded = (animation) => {
     asked.add(animation);
-    if (holdAtBest(animation, clockTimes(animation)) === 0) animation.finish();
+    if (hold(animation) === 0) animation.finish();
   };
   const showScrolled = (animation) => {
     asked.add(animation);
