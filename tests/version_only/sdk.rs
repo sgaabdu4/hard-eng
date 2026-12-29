@@ -28,6 +28,11 @@ fn a_new_sdk_version_with_the_files_that_name_it_only_moves_a_version() {
         (".fvmrc", FVM, up),
         ("app/parts/.fvm/fvm_config.json", FVM, up),
         (
+            ".fvm/fvm_config.json",
+            "{\n  \"flutterSdkVersion\": \"3.47.9\",\n  \"flavors\": {}\n}\n",
+            up,
+        ),
+        (
             "app/.tool-versions",
             "flutter 3.47.9-stable\nnode 3.47.9\n",
             ("flutter 3.47.9", "flutter 3.50.4"),
@@ -45,6 +50,23 @@ fn a_new_sdk_version_with_the_files_that_name_it_only_moves_a_version() {
     ] {
         let wanted = vec![moved("app/hard-eng.json"), moved(path)];
         assert_eq!(told(up, (path, text, swap)), Ok(wanted), "{path}");
+    }
+}
+
+/// A runtime takes the digest, so a new number beside the old digest would name a version that does not run.
+#[test]
+fn an_image_with_a_digest_is_no_move_of_a_version() {
+    let up = ("3.47.9", "3.50.4");
+    for image in [
+        "a/flutter:3.47.9@sha256:0123",
+        "\"a/flutter:3.47.9@sha256:0123\"",
+        "a/flutter@sha256:0123 # 3.47.9",
+    ] {
+        let path = ".github/workflows/image.yml";
+        let text = format!("jobs:\n  a:\n    container:\n      image: {image}\n");
+        let said = told(up, (path, &text, up));
+        let is_named = said.as_ref().is_err_and(|why| why.starts_with(path));
+        assert!(is_named, "{image}: {said:?}");
     }
 }
 

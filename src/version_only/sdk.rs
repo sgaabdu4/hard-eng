@@ -92,7 +92,8 @@ pub(super) fn settings(old: &Object, new: &Object) -> Result<Vec<Moved>, String>
     Ok(moved)
 }
 
-/// One line in parts. The flag marks what no move of an SDK changes: an action with its comment, and prose.
+/// One line in parts. The flag marks what no move of an SDK changes: an action with its comment, an image
+/// with its digest, and prose.
 struct Line<'a> {
     parts: Vec<(&'a str, bool)>,
     /// The words that can name the SDK, in small letters.
@@ -129,8 +130,9 @@ fn lines<'a>(path: &str, text: &'a str) -> Option<Vec<Line<'a>>> {
             let value = value.split('#').next().unwrap_or_default().trim();
             is_release(value.trim_matches(['"', '\'']))
         };
-        let is_kept = is_manifest
-            && !(is_environment && ["flutter", "sdk"].contains(&key) && is_exact())
+        // A runtime takes the digest of an image, and the version beside it is only text.
+        let is_kept = line.contains("@sha256:")
+            || is_manifest && !(is_environment && ["flutter", "sdk"].contains(&key) && is_exact())
             || !is_written && line.trim_start().starts_with('#');
         let mut parts = Vec::new();
         for place in kept.iter().filter(|_| !is_kept) {
@@ -172,8 +174,18 @@ const OPEN: [&str; 14] = [
     "version", "versions", "with",
 ];
 /// What can stand behind the name of an SDK in the name of its version or its archive.
-const TAILS: [&str; 10] = [
-    "arm64", "git", "linux", "macos", "sdk", "stable", "ver", "version", "versions", "x64",
+const TAILS: [&str; 11] = [
+    "arm64",
+    "git",
+    "linux",
+    "macos",
+    "sdk",
+    "sdkversion",
+    "stable",
+    "ver",
+    "version",
+    "versions",
+    "x64",
 ];
 const ADDS: [&str; 3] = ["activate", "add", "install"];
 
