@@ -821,7 +821,7 @@ fn told(
                     .any(|rule| one.rule.ends_with(rule))
         };
         if judged.iter().any(is_address) {
-            lines.push("A made-up login passes in an address at a host that is reserved for examples, such as db.example.com".into());
+            lines.push("A made-up login passes in an address at example.com, example.net, example.org or a host below them, such as db.example.com".into());
         }
     }
     let file = old::FILE;
