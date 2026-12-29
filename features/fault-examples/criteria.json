@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "outcome": "Each issue that a repository opens for Hard Eng holds a small made-up project that shows the fault, so it can be repeated, repaired at its cause and kept as a test.",
+  "scope": "One text file is the report, the issue and the test. The newest public version has to show the fault. Seven commands that read one project may stand in an example, with no path outside it and no setting that starts commands; `verify` still runs the tests of the example, so an example of a stranger is read before it is saved. What no small project can show, such as a phone, a host or a long time, goes out with a line `no example: <reason>`. The guard reads `gh issue create` and `gh api`, no other way to GitHub. The word list stops accidents and nobody who means to give something away. The outside check costs nothing in a run without a report.",
+  "undo": "Revert the commit. Examples in tests/reported are then read by nothing.",
+  "criteria": [
+    {
+      "id": "shown",
+      "text": "An example that shows the fault becomes one issue that holds it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/faults.rs",
+        "test": "a_fault_that_the_example_shows_becomes_one_issue_that_holds_the_example"
+      }
+    },
+    {
+      "id": "not-shown",
+      "text": "An example that shows nothing, does not run or leaves its folder is not sent, and the answer says why.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/faults.rs",
+        "test": "an_example_that_shows_nothing_or_does_not_run_is_not_sent"
+      }
+    },
+    {
+      "id": "private",
+      "text": "A name, a path, a number of a person, a key or an address stops the example before it runs, and made-up plain words pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/faults.rs",
+        "test": "a_word_that_can_come_from_the_project_stops_the_example_before_it_runs"
+      }
+    },
+    {
+      "id": "repaired",
+      "text": "A fault that the newest version no longer has is not sent, and the answer names that version.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/faults.rs",
+        "test": "a_fault_that_the_newest_version_repaired_is_not_sent"
+      }
+    },
+    {
+      "id": "off",
+      "text": "Without the setting nothing is sent and the checked text is ready.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/faults.rs",
+        "test": "without_the_setting_the_text_is_ready_and_nothing_is_sent"
+      }
+    },
+    {
+      "id": "guard",
+      "text": "An issue of Hard Eng with no tried example and no reason is refused before it goes out, and issues of other repositories pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/request.rs",
+        "test": "an_issue_of_hard_eng_needs_an_example_or_a_reason_and_names_no_project"
+      }
+    },
+    {
+      "id": "kept",
+      "text": "Each repaired fault stays a test that runs its example.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/reported.rs",
+        "test": "no_reported_fault_comes_back"
+      }
+    }
+  ]
+}
