@@ -1,19 +1,12 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.29
+## New in 0.1.30
 
-- **Old findings:** old Python type faults stay old when a change adds a link to a skill or a picture.
-- **Bun:** an update of the lock file is told less: no install script of a package that the project trusts, and no lower version when only a higher one went that nobody asks for any more.
-- **Large reviews:** the printed steps for the parts of a large change work.
-- **Looks at screens:** a clean look holds when the picture differs and the only files that changed in Git are tests, files of tools, or styles and components of other pages. Any other changed file can ask again, and so does each look at an app that reads files of `--data`. The brief of a look names a part that fades out.
-- **Deno tests:** the raw cover of a run no longer stays in the records, and what earlier versions left there goes by itself, in the background.
-- **Flutter and Dart versions:** `versions move` leaves an image with a digest as it is, and names it when the old version stands beside the digest. It names each .sh and .bash script, Dockerfile, Makefile and TOML file with a line that still names the SDK and its old version, and it moves `flutterSdkVersion`.
-- **Apps:** an app that `hard-eng apps` starts keeps its program while other runs of Bun begin and end, unless the project asks for `--bun` itself or has a package named bun or node.
-- **Fewer lines in vain:** a refused push names the setting for a release only when the passes against the default branch are there, and `versions move` does not name a known fault that goes with the same move.
-- **Old findings:** the step for a refused release says that the request into its branch also clears its own share and is counted.
-- **Dart repairs:** a generated file of a package in a folder is made again for the old code too.
+- **Commands of agents:** the guard now also refuses a package script whose text holds a deploy. A request that the GitHub connection of Claude Code opens, changes or merges meets the same rules as `gh`. A merge in another repository through that connection passes. The rules for the connection need the new hook settings: `pin move` writes them, and a project with the program on the PATH runs `hard-eng install` once.
+- **Scripts on the input:** the rules for pushes, commits, merges, deploys, live data and stopped programs now also hold for a command that a Python or Node text on the input starts. Text that such a script only prints or writes stays free.
+- **Patches and folders:** a command inside `bash -c` is judged in the folder where it runs. `git apply` now follows the rules for patches in `~/.local/share`, and the message says what to do.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.29/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.30/text/pages/update.md).
 
 ## What it does
 
@@ -52,7 +45,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.29-linux-x64.gz` and `hard-eng-0.1.29-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.30-linux-x64.gz` and `hard-eng-0.1.30-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
