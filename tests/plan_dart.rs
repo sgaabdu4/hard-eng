@@ -29,6 +29,11 @@ case "$*" in
     [ ! -e "$HOME/pub" ] || { cat "$HOME/pub" >&2; exit 65; }
     mkdir -p .dart_tool; echo '{}' > .dart_tool/package_config.json
     exit 0;;
+  *"run build_runner build"*)
+    [ ! -e "$HOME/no-build" ] || { echo "no builder" >&2; exit 78; }
+    echo "part of 'sum.dart';" > lib/sum.g.dart
+    if grep -q "extra" lib/sum.dart; then echo "int more() => extra();" >> lib/sum.g.dart; fi
+    exit 0;;
 esac
 report=/dev/stdout
 for file in "$@"; do
@@ -55,6 +60,10 @@ if [ -e "$HOME/variants" ]; then
   variant=' (variant: TargetPlatform.iOS)'
 fi
 say '{"test":{"id":4,"name":"sum keeps the total'"$variant"'","suiteID":0,"groupIDs":[2,3],"line":6,"url":null},"type":"testStart","time":1}'
+if grep -qs "extra()" lib/sum.g.dart && ! grep -q "extra" lib/sum.dart; then
+  say '{"testID":4,"error":"Failed to load: Method not found: extra","stackTrace":"","isFailure":false,"type":"error","time":3}'
+  end error false 1
+fi
 if grep -q "a - b" lib/sum.dart; then
   if [ -e "$HOME/widget" ]; then
     say '{"testID":4,"messageType":"print","message":"══╡ EXCEPTION CAUGHT BY FLUTTER TEST FRAMEWORK ╞══\nThe following '"$(cat "$HOME/widget")"' was thrown running a test:\nx","type":"print","time":2}'
@@ -311,6 +320,37 @@ fn a_dart_file_whose_part_is_made_and_ignored_costs_no_run_without_it() -> Teste
         .lines()
         .filter(|line| line.contains("test/sum_test.dart"));
     assert_eq!(tests.count(), 3, "{starts}");
+    Ok(())
+}
+
+/// #2043: the made part of the new code names a function that the old code lacks.
+#[test]
+fn a_made_dart_part_that_does_not_fit_the_old_code_is_made_again_there() -> Tested {
+    let with = |code: &str| format!("part 'sum.g.dart';\n{code}");
+    let made = "part of 'sum.dart';\nint more() => extra();\n";
+    let project = |name: &str, manifest: &str| -> Result<Project, Box<dyn Error>> {
+        let project = Project::new(name, "", manifest)?;
+        project.commit(&[
+            (".gitignore", ".dart_tool\n*.g.dart\n"),
+            ("lib/sum.dart", &with(BROKEN)),
+        ])?;
+        write(&project.root, &[("lib/sum.g.dart", made)])?;
+        Ok(project)
+    };
+    let builder = "name: own\ndev_dependencies:\n  build_runner: any\n  test: any\n";
+    let fix = with(&format!("{FIXED}int extra() => 1;\n"));
+    let fits = project("dart-part-again", builder)?;
+    says(&fits.proved(&fix)?, 0, &["row 1 (total): proved"]);
+    let starts = fits.starts()?;
+    assert_eq!(starts.matches("build_runner build").count(), 1, "{starts}");
+    assert_eq!(fs::read_to_string(fits.root.join("lib/sum.g.dart"))?, made);
+
+    let begin = "lib/sum.g.dart is a copy that was made from another lib/sum.dart";
+    let broken = project("dart-part-broken", builder)?;
+    write(&broken.top, &[("home/no-build", "")])?;
+    says(&broken.proved(&fix)?, 1, &[begin, "no builder"]);
+    let other = project("dart-part-other", DART)?;
+    says(&other.proved(&fix)?, 1, &[begin, "names no build_runner"]);
     Ok(())
 }
 

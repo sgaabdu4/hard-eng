@@ -405,7 +405,8 @@ pub(crate) fn run(
         };
         // Each run without the part would only tell that the file does not compile.
         if !asks.is_empty() && asks.iter().all(needs_part) {
-            return Ok(attempt(root, head, &runners, asks, Some(&copies))?.0);
+            let (answers, _) = attempt(root, head, &runners, asks, Some((&copies, false)))?;
+            return remade(root, head, &runners, asks, (answers, &copies));
         }
     }
     let (mut answers, unbuilt) = attempt(root, head, &runners, asks, None)?;
@@ -430,9 +431,45 @@ pub(crate) fn run(
     if copies.is_empty() && unbuilt.is_empty() {
         return Ok(answers);
     }
-    let (second, _) = attempt(root, head, &runners, &again, Some(&copies))?;
+    let (second, _) = attempt(root, head, &runners, &again, Some((&copies, false)))?;
+    let second = remade(root, head, &runners, &again, (second, &copies))?;
     for (at, answer) in stopped.into_iter().zip(second) {
         if let Some(slot) = answers.get_mut(at) {
+            *slot = answer;
+        }
+    }
+    Ok(answers)
+}
+
+/// A copy of a made Dart file can name what only the new code has, so the old code does not compile with it. Then its
+/// generator makes it again on each side whose source is another one. That takes up to a minute, so it comes last.
+fn remade(
+    root: &Path,
+    head: &str,
+    runners: &Runners<'_>,
+    asks: &[Ask],
+    (mut answers, copies): (Vec<Answer>, &Copies),
+) -> Result<Vec<Answer>, CheckError> {
+    let mut stale: BTreeMap<&str, bool> = BTreeMap::new();
+    for (at, ask) in asks.iter().enumerate() {
+        if !ask.needs(Runner::Dart) || !answers.get(at).is_some_and(did_not_start) {
+            continue;
+        }
+        let is_stale = match stale.get(ask.commit.as_str()) {
+            Some(is_stale) => *is_stale,
+            None => {
+                let found = dart_replay::stale(root, head, copies, |source| {
+                    Ok(git::file_at(root, &ask.commit, source)?)
+                })?;
+                *stale.entry(&ask.commit).or_insert(!found.is_empty())
+            }
+        };
+        if !is_stale {
+            continue;
+        }
+        let one = std::slice::from_ref(ask);
+        let (last, _) = attempt(root, head, runners, one, Some((copies, true)))?;
+        if let (Some(slot), Some(answer)) = (answers.get_mut(at), last.into_iter().next()) {
             *slot = answer;
         }
     }
@@ -491,13 +528,14 @@ fn lay(checkout: &Path, files: &Laid) -> Result<(), CheckError> {
     Ok(())
 }
 
-/// Gives also the packages that need a build. Only the second attempt makes it.
+/// Gives also the packages that need a build. Only the second attempt makes it. `second` holds the copies, and whether
+/// the made Dart files among them are made again.
 fn attempt(
     root: &Path,
     head: &str,
     runners: &Runners<'_>,
     asks: &[Ask],
-    second: Option<&Copies>,
+    second: Option<(&Copies, bool)>,
 ) -> Result<(Vec<Answer>, BTreeSet<String>), CheckError> {
     let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
     booking::run(root, jobs::TEST, units.iter(), |lease| {
@@ -541,7 +579,7 @@ fn attempt(
                         None => BTreeMap::new(),
                     };
                     let run = |files: &_| runners.start(&prepared, commit, lease, files, &refused);
-                    if let Some(copies) = second {
+                    if let Some((copies, _)) = second {
                         copies.write(prepared.root())?;
                         let start = |command| lease.output(command);
                         if let Some(bun) = &program
@@ -550,6 +588,13 @@ fn attempt(
                         {
                             faults.push(built::fault(&missing, commit));
                         }
+                    }
+                    if let Some((copies, true)) = second
+                        && let Some(sdk) = &runners.dart
+                    {
+                        let place = (root, &prepared, head);
+                        let told = dart_replay::make_again(place, sdk, lease, copies)?;
+                        faults.extend(told);
                     }
                     unbuilt.extend(missing);
                     let untracked = prepared.checkout().untracked()?;
@@ -602,7 +647,7 @@ fn attempt(
                         State::Owed(_) => State::Owed(vec![side]),
                     };
                 }
-                answer.copies = second.map(Copies::digests).unwrap_or_default();
+                answer.copies = second.map(|(copies, _)| copies.digests()).unwrap_or_default();
                 if second.is_some() {
                     answer.built.clone_from(&unbuilt);
                 }

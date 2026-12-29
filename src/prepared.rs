@@ -260,6 +260,14 @@ impl Copies {
         })
     }
 
+    /// Each made Dart file with the file beside it that it was made from: `a.g.dart` and `a.dart`.
+    pub(crate) fn made_dart(&self) -> impl Iterator<Item = (&String, String)> {
+        self.files.keys().filter_map(|file| {
+            let (stem, _) = file.strip_suffix(".dart")?.rsplit_once('.')?;
+            (!stem.ends_with('/')).then(|| (file, format!("{stem}.dart")))
+        })
+    }
+
     /// Each file with the digest of its bytes.
     pub(crate) fn digests(&self) -> Digests {
         let digest = |(file, bytes): (&String, &Vec<u8>)| (file.clone(), sha256_hex(bytes));

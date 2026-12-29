@@ -1,11 +1,12 @@
 //! One Dart test file in a checkout of its own commit.
 
 use crate::analyzer::Sdk;
+use crate::analyzer::generated::names;
 use crate::booking::Booking;
 use crate::dart_jobs::resolved::{PUB_VARIABLES, first_lines};
 use crate::dart_test::{self, Runner, Start};
 use crate::git;
-use crate::prepared::Prepared;
+use crate::prepared::{Copies, Prepared};
 use crate::regression_run::{Seen, Stop};
 use crate::short_folder::ShortFolder;
 use crate::work::{self, CheckError, io};
@@ -16,6 +17,7 @@ use yaml_serde::Value;
 
 const PUBSPEC: &str = "pubspec.yaml";
 const LOCK: &str = "pubspec.lock";
+const GENERATOR: &str = "build_runner";
 const NO_PACKAGE: &str = "no pubspec.yaml stands above it";
 
 /// The folder of the package that holds the file, and the name of the file in it.
@@ -130,6 +132,65 @@ fn refusal(
         why = Some(first_lines(&done.stderr));
     }
     Ok(why)
+}
+
+/// The made files whose source `text` gives with other bytes than the head, each with that source.
+pub(crate) fn stale(
+    root: &Path,
+    head: &str,
+    copies: &Copies,
+    text: impl Fn(&str) -> Result<Option<Vec<u8>>, CheckError>,
+) -> Result<Vec<(String, String)>, CheckError> {
+    let mut found = Vec::new();
+    for (file, source) in copies.made_dart() {
+        let old = text(&source)?;
+        if old.is_some() && old != git::file_at(root, head, &source)? {
+            found.push((file.clone(), source));
+        }
+    }
+    Ok(found)
+}
+
+/// Makes the stale files again from the sources of this checkout. Gives what stays in the way.
+pub(crate) fn make_again(
+    (root, prepared, head): (&Path, &Prepared, &str),
+    sdk: &Sdk,
+    lease: &Booking<'_>,
+    copies: &Copies,
+) -> Result<Vec<String>, CheckError> {
+    let place = prepared.root();
+    let found = stale(root, head, copies, |source| {
+        Ok(git::read_project_file(place, source))
+    })?;
+    let mut packages: BTreeMap<PathBuf, (String, String)> = BTreeMap::new();
+    for one in found {
+        if let Some((package, _)) = package_of(place, &one.0) {
+            packages.entry(package).or_insert(one);
+        }
+    }
+    let mut told = Vec::new();
+    for (package, (file, source)) in packages {
+        let begin = format!(
+            "{file} is a copy that was made from another {source} than the one of this side, so the code there may not compile with it"
+        );
+        if !names(&package.join(PUBSPEC), GENERATOR) {
+            told.push(format!(
+                "{begin}, and pubspec.yaml names no {GENERATOR} that could make it again. Next step: commit the made file, or put the fix in a file that no made file is a part of."
+            ));
+            continue;
+        }
+        let mut command = work::tool_command(&sdk.dart(), &package);
+        command.args(["--suppress-analytics", "run", GENERATOR, "build"]);
+        command.arg("--delete-conflicting-outputs");
+        let done = lease.output(command).map_err(io)?;
+        if !done.status.success() {
+            let why = first_lines(&[done.stdout, done.stderr].concat());
+            told.push(format!(
+                "{begin}, and {GENERATOR} could not make it again: {why} Next step: check out the commit before the fix in another folder with git worktree add, and run dart run {GENERATOR} build there to see the reason."
+            ));
+        }
+    }
+    Ok(told)
 }
 
 pub(crate) fn run_file(
