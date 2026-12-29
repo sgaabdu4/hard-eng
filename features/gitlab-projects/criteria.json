@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A project on GitLab gets the same checks before a merge as one on GitHub.",
-  "scope": "install writes the pipeline, stage leaves out what the merge request proved, branch-rules reads GitLab. Tried on a GitLab 19.7 of our own. Not for GitLab: delivered, request closes, batch, the jobs on a Mac.",
+  "scope": "install writes the pipeline, stage leaves out what the merge request proved, branch-rules reads GitLab. Tried on a GitLab 19.7 of our own. Not for GitLab: delivered, request closes, the jobs on a Mac.",
   "undo": "Revert the commit. A project then keeps the files that install wrote until it removes them.",
   "criteria": [
     {

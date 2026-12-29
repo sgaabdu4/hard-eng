@@ -707,25 +707,19 @@ fn an_address_that_is_not_https_and_a_command_without_gitlab_support_are_refused
         assert_eq!(answer.code, Some(2), "{address} {}", answer.err);
         assert!(answer.err.contains("--gitlab"), "{address} {}", answer.err);
     }
-    for words in [
-        &["delivered", "--pr", "7"][..],
-        &["batch", "--pr", "7", "--pr", "8"][..],
-    ] {
-        let mut args = words.to_vec();
-        args.extend([
-            "--repo",
-            "owner/name",
-            "--gitlab",
-            "https://example.invalid",
-        ]);
-        let out = hard_eng(&case.repo.root, &args)?;
-        assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert!(
-            text(&out.stderr).contains("--gitlab is not a flag of"),
-            "{}",
-            text(&out.stderr)
-        );
-    }
+    let args = [
+        "delivered",
+        "--pr",
+        "7",
+        "--repo",
+        "owner/name",
+        "--gitlab",
+        "https://example.invalid",
+    ];
+    let out = hard_eng(&case.repo.root, &args)?;
+    let told = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{told}");
+    assert!(told.contains("--gitlab is not a flag of"), "{told}");
     Ok(())
 }
 

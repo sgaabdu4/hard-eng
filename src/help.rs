@@ -68,7 +68,6 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("request", "writes or checks the text of a pull request"),
             ("decide", "says what a merge still lacks"),
             ("merge", "merges when `decide` allows it"),
-            ("batch", "tries several pull requests together"),
             (
                 "delivered",
                 "says if the base branch passed after the merge",

@@ -6,12 +6,6 @@ mod approval;
 mod apps;
 #[path = "../apps_deploy.rs"]
 mod apps_deploy;
-#[path = "../batch.rs"]
-mod batch;
-#[path = "../batch_git.rs"]
-mod batch_git;
-#[path = "../batch_run.rs"]
-mod batch_run;
 #[path = "../blocked.rs"]
 mod blocked;
 #[path = "../blocked_tell.rs"]
