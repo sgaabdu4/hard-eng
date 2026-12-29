@@ -86,3 +86,10 @@ pub(crate) fn has_no_edit(root: &Path) -> Result<bool, GitError> {
     let args = ["status", "--porcelain", "--untracked-files=no"];
     Ok(git(root, &args, None)?.is_empty())
 }
+
+/// If the branch on `origin` has all that `head` brings, also as other commits, as after a squash: a join of both gives it nothing new.
+pub(crate) fn has_landed(root: &Path, branch: &str, head: &str) -> Result<bool, GitError> {
+    let onto = super::resolve(root, &format!("refs/remotes/origin/{branch}"))?;
+    let joined = git(root, &["merge-tree", "--write-tree", &onto, head], None)?;
+    Ok(utf8(&joined)?.trim() == super::tree_of(root, &onto)?)
+}
