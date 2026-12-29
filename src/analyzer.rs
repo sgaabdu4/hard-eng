@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod excluded;
 mod formatter;
-mod generated;
+pub(crate) mod generated;
 pub(crate) mod kept;
 mod lints;
 mod locked;

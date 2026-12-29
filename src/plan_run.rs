@@ -780,10 +780,11 @@ impl Verifying<'_> {
             if answer.state == State::Proved {
                 proved += 1;
                 lines.push(format!(
-                    "{name}: proved; the test of {} {} passes on the head{}{}",
+                    "{name}: proved; the test of {} {} passes on the head{}{}{}",
                     ask.head_file,
                     plan_text::failed_at(ask),
                     plan_text::copies(&answer.copies),
+                    plan_text::made_again(&answer.made_again),
                     plan_text::builds(&answer.built)
                 ));
                 if !answer.copies.is_empty() {

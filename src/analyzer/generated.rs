@@ -93,7 +93,7 @@ fn is_unknown_name(item: &Value) -> bool {
         .is_some_and(|code| code.starts_with("undefined_") || UNKNOWN_NAME.contains(&code))
 }
 
-pub(super) fn names(manifest: &Path, package: &str) -> bool {
+pub(crate) fn names(manifest: &Path, package: &str) -> bool {
     let settings: Option<yaml_serde::Value> = fs::read(manifest)
         .ok()
         .and_then(|bytes| yaml_serde::from_slice(&bytes).ok());
