@@ -13,8 +13,9 @@ mod overrides;
 mod package_json;
 mod python;
 mod requirements;
+pub(crate) mod sdk;
 mod sets;
-mod tables;
+pub(crate) mod tables;
 mod toml_file;
 pub(crate) mod yaml;
 
@@ -80,6 +81,8 @@ enum Format {
     BunLock,
     Pubspec,
     PubLock,
+    /// The lock of a project whose SDK moves too.
+    PubLockOfSdk,
     Requirements,
     CargoSpec,
     CargoLock,
@@ -88,6 +91,10 @@ enum Format {
     DenoSpec,
     DenoLock,
     Actions,
+    /// `hard-eng.json`, of which only the version of the SDK can move.
+    Settings,
+    /// A file that names the SDK version of the settings beside it.
+    Follower,
 }
 
 fn format_of(path: &str) -> Option<Format> {
@@ -108,6 +115,8 @@ fn format_of(path: &str) -> Option<Format> {
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             Some(Format::Requirements)
         }
+        _ if sdk::is_settings(path) => Some(Format::Settings),
+        _ if sdk::is_follower(path) => Some(Format::Follower),
         _ if actions::is_read(path) => Some(Format::Actions),
         _ => None,
     }
@@ -159,12 +168,35 @@ type Named<T> = Result<T, (String, String)>;
 
 fn moves(files: &[File]) -> Named<Vec<Move>> {
     let mut all = Vec::new();
+    let mut sdks: Vec<(&str, tables::Moved)> = Vec::new();
     for file in files {
         let path = &file.edit.path;
-        let moved = format_of(path)
-            .ok_or_else(|| "has an unknown name".to_owned())
-            .and_then(|format| format.moves(&file.before, &file.after))
-            .map_err(|why| (path.clone(), why))?;
+        if format_of(path) == Some(Format::Settings) {
+            let moved = Format::Settings.moves(&file.before, &file.after);
+            let moved = moved.map_err(|why| (path.clone(), why))?;
+            sdks.extend(moved.into_iter().map(|one| (split(path).0, one)));
+        }
+    }
+    for file in files {
+        let path = &file.edit.path;
+        let beside = sdks
+            .iter()
+            .filter(|(folder, _)| is_changed(file) && sdk::is_beside(folder, path));
+        let beside: Vec<&tables::Moved> = beside.map(|(_, one)| one).collect();
+        let with_sdk = sdk::all_moved(path, (&file.before, &file.after), &beside);
+        let mut folders = sdks.iter().map(|(folder, _)| *folder);
+        let is_of_sdk = folders.any(|folder| sdk::are_nested(folder, split(path).0));
+        let moved = match with_sdk {
+            Some(moved) => moved,
+            None => format_of(path)
+                .map(|format| match format {
+                    Format::PubLock if is_of_sdk => Format::PubLockOfSdk,
+                    format => format,
+                })
+                .ok_or_else(|| "has an unknown name".to_owned())
+                .and_then(|format| format.moves(&file.before, &file.after))
+                .map_err(|why| (path.clone(), why))?,
+        };
         let version = |text: String| Some(text).filter(|text| !text.is_empty());
         all.extend(moved.into_iter().map(|(package, from, to)| Move {
             file: path.clone(),
@@ -209,6 +241,7 @@ impl Format {
             Format::BunLock => judge(json, bun_lock::moves),
             Format::Pubspec => judge(yaml::read, dart::spec),
             Format::PubLock => judge(yaml::read, dart::lock),
+            Format::PubLockOfSdk => judge(yaml::read, dart::lock_of_sdk),
             Format::CargoSpec => judge(toml_file::read, cargo::spec),
             Format::CargoLock => judge(toml_file::read, cargo::lock),
             Format::Pyproject => judge(toml_file::read, python::spec),
@@ -217,6 +250,10 @@ impl Format {
             Format::DenoLock => judge(json, deno::lock),
             Format::Requirements => requirements::moves(before, after),
             Format::Actions => actions::moves(before, after),
+            Format::Settings => judge(json, sdk::settings),
+            Format::Follower => {
+                Err("changes more than the version of an SDK that hard-eng.json moves too".into())
+            }
         }
     }
 }

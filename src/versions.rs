@@ -9,11 +9,13 @@ mod holds;
 mod manifest;
 mod move_actions;
 mod move_packages;
+mod move_sdks;
 mod moves;
 mod packages;
 mod program;
 mod refresh;
 pub mod rule;
+mod sdk;
 pub mod store;
 mod tell;
 mod tools;
@@ -33,6 +35,7 @@ use words::safe;
 pub(crate) const USAGE: &str = "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>] | versions move [<name> ...] [--actions] [--root <dir>]";
 const NOT_KNOWN: u8 = 2;
 
+#[derive(Clone)]
 struct Asked {
     root: PathBuf,
     base: Option<String>,

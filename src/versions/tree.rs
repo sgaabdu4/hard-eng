@@ -1,6 +1,6 @@
 use super::dart::Hosted;
 use super::tools::Source;
-use super::{actions, dart, packages, program, tools, unread};
+use super::{actions, dart, packages, program, sdk, tools, unread};
 use crate::foreign::is_in_skills;
 use crate::git;
 use serde::Deserialize;
@@ -15,6 +15,8 @@ pub(super) enum Kind {
     Tool,
     /// A package of a `pubspec.lock`. Dart and npm have packages of one name.
     Dart,
+    /// The Flutter or Dart SDK of `hard-eng.json`.
+    Sdk,
 }
 
 impl Kind {
@@ -24,6 +26,7 @@ impl Kind {
             Kind::Action => "action",
             Kind::Tool => "tool",
             Kind::Dart => "Dart package",
+            Kind::Sdk => "SDK",
         }
     }
 }
@@ -43,6 +46,8 @@ pub(super) enum From {
     Tool(Vec<Source>),
     /// A package that a `pubspec.lock` takes from a registry.
     Pub(Hosted),
+    /// The SDK, by the list of releases of its maker.
+    Sdk,
 }
 
 /// One version in use, with the file that names it.
@@ -137,6 +142,7 @@ impl<'a> Tree<'a> {
         actions::read(self, &mut found);
         tools::read(self, &mut found);
         program::read(self, &mut found);
+        sdk::read(self, &mut found);
         unread::read(self, &mut found);
         found
     }

@@ -1,6 +1,6 @@
 use super::hash::is_sha256;
-use super::number::{SIGNS, climbs};
-use super::tables::{Moved, fields, specs};
+use super::number::{SIGNS, Version, climbs, split as split_sign};
+use super::tables::{Moved, fields, objects, specs};
 use crate::plain::Object;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -97,5 +97,51 @@ fn entries(_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Result<
 pub(super) fn lock(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     let mut moved = Vec::new();
     fields("", old, new, (&["packages"], entries), &mut moved)?;
+    Ok(moved)
+}
+
+/// The ranges of the SDKs that the packages of the lock need, such as `>=3.10.0 <4.0.0`.
+fn sdks(place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Result<(), String> {
+    let (old, new) = objects(place, old, new)?;
+    if !old.keys().eq(new.keys()) {
+        return Err(format!("{place} names another SDK"));
+    }
+    for ((name, was), is) in old.iter().zip(new.values()) {
+        if was == is {
+            continue;
+        }
+        let (Some(was), Some(is)) = (was.as_str(), is.as_str()) else {
+            return Err(format!("{name} in {place} changes its form"));
+        };
+        // Dart writes `>=3.10.0-0 <4.0.0`, and only the lower bound moves.
+        let parts = |range: &str| {
+            let (low, rest) = range.split_once(' ').unwrap_or((range, ""));
+            let (sign, low) = split_sign(low, &[">="]);
+            (sign == ">=").then_some((Version::read(low)?, rest.to_owned()))
+        };
+        let rises = parts(was)
+            .zip(parts(is))
+            .is_some_and(|((low, rest), (new, more))| new > low && rest == more);
+        if !rises {
+            return Err(format!(
+                "{name} in {place} changes from {was} to {is}, which is more than a higher lowest version"
+            ));
+        }
+        moved.push((format!("{name} ({place})"), was.into(), is.into()));
+    }
+    Ok(())
+}
+
+/// As `lock`, beside a move of the SDK, which can raise the lowest SDK that the packages need.
+pub(super) fn lock_of_sdk(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
+    let read = |place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>| {
+        if place == "sdks" {
+            sdks(place, old, new, moved)
+        } else {
+            entries(place, old, new, moved)
+        }
+    };
+    let mut moved = Vec::new();
+    fields("", old, new, (&["packages", "sdks"], read), &mut moved)?;
     Ok(moved)
 }
