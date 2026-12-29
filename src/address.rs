@@ -7,6 +7,16 @@ pub(crate) fn is_local(line: &str, start: u32, end: u32) -> Option<bool> {
     is_local_at(line, offset(line, start)?, offset(line, end)?)
 }
 
+/// Whether the host of such an address is reserved for examples, so that no login works there.
+pub(crate) fn is_example_login(line: &str, start: u32, end: u32) -> Option<bool> {
+    let (start, end) = (offset(line, start)?, offset(line, end)?);
+    let (_, login) = line.get(..start)?.rsplit_once("://")?;
+    let after = line.get(end..)?;
+    let is_weak = is_example(login.strip_suffix(':')?, line.get(start..end)?);
+    let is_one = after.starts_with('@') && !whole(after).contains("://");
+    Some(is_one && (is_example_host(after) || is_weak && is_example_for_words(after)))
+}
+
 /// Whether the line holds an address with one of these schemes, with a password, on another host.
 pub(crate) fn opens(line: &str, schemes: &[&str]) -> bool {
     line.match_indices("://").any(|(at, mark)| {
@@ -141,7 +151,7 @@ pub(crate) const SERVICES: [&str; 13] = [
 /// Hosts that no database can have, because they are reserved for examples.
 const EXAMPLE_HOSTS: [&str; 3] = ["example.com", "example.net", "example.org"];
 
-/// Endings of hosts where a weak password is an example too.
+/// Endings of hosts where a weak password is an example too. Beside a strong one such a name can stand for a real host.
 const EXAMPLE_ENDINGS: [&str; 3] = ["example.test", "example", "invalid"];
 
 fn is_example_host(after: &str) -> bool {
@@ -152,17 +162,23 @@ fn is_example_for_words(after: &str) -> bool {
     is_example_host(after) || ends_in(after, &EXAMPLE_ENDINGS)
 }
 
+/// Whether each host of the address is one of these names or ends in one.
 fn ends_in(after: &str, names: &[&str]) -> bool {
-    let host = after.strip_prefix('@').unwrap_or(after);
-    let ends = |one: char| !one.is_ascii_alphanumeric() && !".-,".contains(one);
-    let host = host.split(ends).next().unwrap_or_default();
-    !names_a_host(whole(after))
-        && names.iter().any(|name| {
-            let front = host.strip_suffix(name);
-            front.is_some_and(|front| {
-                !front.contains(',') && (front.is_empty() || front.ends_with('.'))
-            })
-        })
+    let address = whole(after);
+    let address = address.strip_prefix('@').unwrap_or(address);
+    let hosts = address.split(['/', '?']).next().unwrap_or_default();
+    let is_reserved = |one: &str| {
+        let (host, port) = one.split_once(':').unwrap_or((one, ""));
+        let host = host.to_ascii_lowercase();
+        let host = host.strip_suffix('.').unwrap_or(&host);
+        let in_name = |one: char| one.is_ascii_alphanumeric() || ".-".contains(one);
+        let is_named = |name: &&str| {
+            let front = host.strip_suffix(*name);
+            front.is_some_and(|front| front.is_empty() || front.ends_with('.'))
+        };
+        host.chars().all(in_name) && !port.contains('@') && names.iter().any(is_named)
+    };
+    !names_a_host(address) && hosts.split(',').all(is_reserved)
 }
 
 /// Whether a parameter names a host or a socket. A client goes there instead.
