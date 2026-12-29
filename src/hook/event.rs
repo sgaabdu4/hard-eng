@@ -168,6 +168,34 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
     text.ok_or_else(|| format!("{name} is not text"))
 }
 
+/// The command of `gh` that does the same as this call of a connected GitHub, so that one guard judges both.
+fn request(tool: &str, input: &Value) -> Option<String> {
+    let action = match tool.rsplit("__").next()? {
+        "create_pull_request" => "create",
+        "update_pull_request" => "edit",
+        "merge_pull_request" => "merge",
+        _ => return None,
+    };
+    let text = |name: &str| input[name].as_str();
+    let quoted = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let mut words = format!("gh pr {action}");
+    if let (Some(owner), Some(repo)) = (text("owner"), text("repo")) {
+        words += &format!(" --repo {}", quoted(&format!("{owner}/{repo}")));
+    }
+    if let Some(number) = input["pullNumber"].as_u64() {
+        words += &format!(" {number}");
+    }
+    for name in ["title", "base", "head", "body"] {
+        if let Some(value) = text(name).filter(|_| action != "merge") {
+            words += &format!(" --{name} {}", quoted(value));
+        }
+    }
+    if action == "create" && input["draft"] == true {
+        words += " --draft";
+    }
+    Some(words)
+}
+
 /// The tools that run a shell command. Claude Code before 2.1.314 does not name a monitor as `Bash`.
 const SHELLS: [&str; 3] = ["Bash", "Monitor", "PowerShell"];
 
@@ -224,6 +252,15 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
                 return Err("tool_input.command is a patch that names no file".into());
             }
             Kind::Edit(files)
+        }
+        "PreToolUse" if input.tool_name.starts_with("mcp__") => {
+            match request(&input.tool_name, &input.tool_input) {
+                Some(command) => Kind::Guard {
+                    command,
+                    in_background: false,
+                },
+                None => return Ok(None),
+            }
         }
         "PreToolUse" if input.tool_name == "Artifact" => Kind::Page {
             input: input.tool_input,

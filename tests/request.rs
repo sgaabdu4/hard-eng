@@ -449,14 +449,18 @@ fn a_picture_with_a_local_path_passes_when_the_file_exists() -> Tested {
 }
 
 fn hook(root: &Path, shell: &str) -> Result<Option<String>, Box<dyn Error>> {
+    hook_of(root, "Bash", &json!({ "command": shell }))
+}
+
+fn hook_of(root: &Path, tool: &str, input: &Value) -> Result<Option<String>, Box<dyn Error>> {
     let input = json!({
         "session_id": "abc123",
         "transcript_path": "/transcripts/abc123.jsonl",
         "cwd": root,
         "permission_mode": "default",
         "hook_event_name": "PreToolUse",
-        "tool_name": "Bash",
-        "tool_input": { "command": shell },
+        "tool_name": tool,
+        "tool_input": input,
         "tool_use_id": "toolu_01"
     });
     let mut program = command::program()?;
@@ -473,7 +477,7 @@ fn hook(root: &Path, shell: &str) -> Result<Option<String>, Box<dyn Error>> {
         .ok_or("stdin")?
         .write_all(input.to_string().as_bytes())?;
     let out = child.wait_with_output()?;
-    assert_eq!(out.status.code(), Some(0), "{shell}: {:?}", out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{input}: {:?}", out.stderr);
     if out.stdout.is_empty() {
         return Ok(None);
     }
@@ -714,6 +718,33 @@ fn only_a_write_or_a_cd_before_the_request_in_its_shell_counts() -> Tested {
             ("eval 'cd src' && ls", None),
         ],
     )
+}
+
+#[test]
+fn a_request_through_a_connected_tool_is_judged_as_one_of_the_command_line() -> Tested {
+    let root = with_bodies("request-tool")?;
+    let homes = format!("{GOOD}\nRead /home/someone/a.\n");
+    let own = |body: &str| json!({ "owner": "own", "repo": "repo", "title": "It's", "head": "a", "base": "main", "body": body });
+    let changed = json!({ "owner": "own", "repo": "repo", "pullNumber": 4, "body": homes });
+    let merge = json!({ "owner": "own", "repo": "repo", "pullNumber": 4 });
+    let other = json!({ "owner": "x", "repo": "y", "title": "t", "head": "a", "base": "main", "body": homes });
+    for (tool, input, expected) in [
+        ("create_pull_request", own(&homes), Some("home folder")),
+        ("create_pull_request", own(GOOD), None),
+        ("create_pull_request", other, None),
+        ("update_pull_request", changed, Some("home folder")),
+        ("merge_pull_request", merge.clone(), Some("hard-eng merge")),
+        ("get_pull_request", merge, None),
+    ] {
+        let found = hook_of(&root, &format!("mcp__github__{tool}"), &input)?;
+        let is_right = match (&found, expected) {
+            (None, None) => true,
+            (Some(reason), Some(part)) => reason.contains(part),
+            _ => false,
+        };
+        assert!(is_right, "{tool} {input}: {found:?}");
+    }
+    Ok(())
 }
 
 #[test]
