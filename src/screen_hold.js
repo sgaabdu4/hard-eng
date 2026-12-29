@@ -29,6 +29,14 @@
   let changed = performance.now();
   let until = 0;
   let failures = 0;
+  const reads = new Set();
+  /** The place that a request only reads. A place that is read again, as each few seconds, is no new one. */
+  const reading = (method, address) => {
+    const { origin, pathname } = new URL(address, location.href);
+    // A player asks for the parts of a film one after the other.
+    if (/\.(aac|m3u8|m4s|mp3|mp4|mpd|ts|vtt|webm)$/i.test(pathname)) return undefined;
+    return (method ?? "GET").toUpperCase() === "GET" ? origin + pathname : undefined;
+  };
   const touch = () => {
     changed = performance.now();
   };
@@ -37,8 +45,8 @@
     page()?.tried();
     stop();
   };
-  const hand = (start, stop) => {
-    const one = { start, stop };
+  const hand = (start, stop, read) => {
+    const one = { start, stop, read };
     if (isFailing) fails(stop);
     else if (isHolding) queue.push(one);
     else start();
@@ -79,9 +87,11 @@
     const signal = init?.signal ?? input?.signal;
     let isFree = signal?.aborted;
     let isPart = false;
+    let read;
     try {
       isPart = isProgram(input);
       isFree ||= isPrefetch(input, init);
+      read = reading(init?.method ?? input?.method, input?.url ?? input);
     } catch {
       // The browser answers an address that it cannot read.
       isFree = true;
@@ -111,7 +121,7 @@
         start();
         return;
       }
-      const one = hand(start, () => failed(new TypeError("Failed to fetch")));
+      const one = hand(start, () => failed(new TypeError("Failed to fetch")), read);
       signal?.addEventListener(
         "abort",
         () => {
@@ -125,9 +135,11 @@
   const request = XMLHttpRequest.prototype;
   const { open, send, abort } = request;
   const later = new WeakSet();
+  const asked = new WeakMap();
   const waits = new WeakMap();
   request.open = function (...words) {
     drop(waits.get(this));
+    asked.set(this, words);
     if (words[2] === false) later.delete(this);
     else later.add(this);
     return open.apply(this, words);
@@ -169,7 +181,13 @@
         Object.defineProperty(this, "status", { configurable: true, value: 0 });
         for (const type of ["readystatechange", "error", "loadend"]) this.dispatchEvent(new ProgressEvent(type));
       });
-    waits.set(this, hand(start, stop));
+    let read;
+    try {
+      read = reading(...asked.get(this));
+    } catch {
+      // The browser answers an address that it cannot read.
+    }
+    waits.set(this, hand(start, stop, read));
   };
   new MutationObserver(touch).observe(document, { subtree: true, childList: true, characterData: true });
   const timed = (type, more) => {
@@ -201,6 +219,12 @@
   Object.defineProperty(window, "hardEngFlow", {
     value: {
       waiting: () => queue.length,
+      /** How many waiting requests read what the page has not asked for yet. */
+      reads: () => {
+        const fresh = new Set(queue.map((one) => one.read).filter((read) => read && !reads.has(read)));
+        for (const read of fresh) reads.add(read);
+        return fresh.size;
+      },
       framed: () => [...framed],
       /** The page as the server sends it. */
       sent: async () => {
