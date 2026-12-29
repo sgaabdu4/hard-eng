@@ -635,13 +635,20 @@ fn a_proxy_of_the_environment_gets_no_merge_of_this_machine() -> Tested {
 #[test]
 fn a_branch_that_gitlab_deleted_leaves_a_note_and_one_that_stays_is_named() -> Tested {
     let own = |is_protected: bool| json!({"default": false, "protected": is_protected});
-    for (source, words, is_noted) in [
-        (None, "goes by itself", true),
-        (Some(own(false)), "GitLab deletes it by itself only", true),
-        (Some(own(true)), "is merged into", false),
+    for (name, source, words, is_noted) in [
+        ("gone", None, "goes by itself", true),
+        (
+            "stays",
+            Some(own(false)),
+            "GitLab deletes it by itself only",
+            true,
+        ),
+        ("kept", Some(own(true)), "is merged into", false),
     ] {
-        let case = case("merge-gitlab-branch")?;
-        let tree = case.root.with_file_name("merge-gitlab-branch-linked");
+        // The run that a merge starts can still write into the folder of the row before.
+        let name = format!("merge-gitlab-branch-{name}");
+        let case = case(&name)?;
+        let tree = case.root.with_file_name(format!("{name}-linked"));
         if tree.exists() {
             fs::remove_dir_all(&tree)?;
         }
