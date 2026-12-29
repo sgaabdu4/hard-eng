@@ -180,6 +180,7 @@ pub mod regression;
 mod regression_run;
 pub mod removed_tests;
 mod repair;
+mod repeat_reads;
 pub mod report;
 pub mod request;
 pub mod review;

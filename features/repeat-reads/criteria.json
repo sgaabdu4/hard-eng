@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "A read by rpc() that a lost connection ends for good is named.",
+  "scope": "Calls of rpc() in changed scripts, to functions that the migrations declare stable or immutable.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "named", "text": "Check names a new call by POST to a function that only reads, and stays silent for one that writes or goes by GET.",
+      "proof": { "kind": "test", "file": "tests/lost_checks.rs", "test": "a_new_read_by_rpc_that_no_client_sends_again_is_named" } }
+  ]
+}

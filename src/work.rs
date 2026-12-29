@@ -420,6 +420,7 @@ impl Loaded {
         ));
         lines.extend(self.unheld());
         lines.extend(crate::weaker::lines(self));
+        lines.extend(crate::repeat_reads::note(self));
         lines.extend(self.uncommittable());
         lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());

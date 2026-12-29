@@ -254,6 +254,14 @@ fn put(root: &Path, relative: &str, body: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// What `check` says on the lines that start with `start`.
+fn told_by_check(repo: &Repo, start: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    let out = repo.run("check")?;
+    let all = text(&out.stdout) + &text(&out.stderr);
+    let lines = all.lines().filter(|line| line.starts_with(start));
+    Ok(lines.map(str::to_owned).collect())
+}
+
 #[test]
 fn a_removed_text_that_a_browser_test_still_looks_for_is_named_with_its_line()
 -> Result<(), Box<dyn Error>> {
@@ -326,5 +334,29 @@ fn a_removed_text_that_a_browser_test_still_looks_for_is_named_with_its_line()
         "{\"title\": \"A calm start\"}\n",
     )?;
     assert_eq!(told("check")?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_new_read_by_rpc_that_no_client_sends_again_is_named() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-repeat-reads")?;
+    let sql = "create function seen() returns int language sql stable as $$ select 1 $$;\n\
+               create function send() returns void language sql as $$ select 1 $$;\n";
+    put(&repo.root, "supabase/migrations/1_first.sql", sql)?;
+    let file = "packages/app-two/src/read.ts";
+    let old = "declare const db: { rpc(name: string, args?: object, how?: object): void };\n\
+               db.rpc(\"seen\");\n";
+    put(&repo.root, file, old)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a read"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let good = format!("{old}db.rpc(\"send\");\ndb.rpc(\"seen\", {{}}, {{ get: true }});\n");
+    put(&repo.root, file, &good)?;
+    assert_eq!(told_by_check(&repo, "supabase:")?, Vec::<String>::new());
+    put(&repo.root, file, &format!("{good}db.rpc(\"seen\");\n"))?;
+    let told = told_by_check(&repo, "supabase:")?;
+    assert_eq!(told.len(), 1, "{told:?}");
+    let want = format!("supabase: {file}:5 calls rpc(\"seen\"), a function that only reads");
+    assert!(told.iter().all(|line| line.starts_with(&want)), "{told:?}");
     Ok(())
 }
