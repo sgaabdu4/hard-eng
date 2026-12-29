@@ -46,9 +46,22 @@ fn aside(world: &World) -> Vec<PathBuf> {
         .flatten()
         .flatten()
         .map(|one| one.path())
+        .filter(|one| {
+            one.file_name()
+                .is_some_and(|name| name.as_encoded_bytes().contains(&b'-'))
+        })
         .collect();
     all.sort();
     all
+}
+
+/// The marker of a set aside folder under the new name of it, as if it was made long ago.
+fn age_marker(world: &World, from: &str, to: &str) -> Tested {
+    let all = common(world).join("hard-eng-removed/markers");
+    fs::rename(all.join(from), all.join(to))?;
+    let then = std::time::SystemTime::now() - Duration::from_secs(8 * 86_400);
+    let file = fs::File::options().write(true).open(all.join(to))?;
+    Ok(file.set_modified(then)?)
 }
 
 fn why(world: &World, branch: &str, words: &str) -> Tested {
@@ -133,9 +146,8 @@ fn a_merged_worktree_is_set_aside_with_its_branch_and_can_come_back() -> Tested 
         .ok_or("no name")?;
     let (_, rest) = name.split_once('-').ok_or("no time")?;
     let old = folder.with_file_name(format!("5-{rest}"));
-    // Its files were written now, which would keep it.
-    fs::remove_dir_all(folder)?;
-    fs::create_dir(&old)?;
+    fs::rename(folder, &old)?;
+    age_marker(&world, name, &format!("5-{rest}"))?;
     world.git(
         &world.main,
         &[
@@ -641,6 +653,8 @@ fn a_set_aside_folder_that_somebody_uses_is_not_deleted() -> Tested {
     let names: Vec<_> = left.iter().filter_map(|one| one.file_name()).collect();
     assert_eq!(names, ["5-used", "kept-5-written"]);
     assert!(all.join("kept-5-written/deep/late.txt").exists());
+    // One that waits starts no run at each session start.
+    assert!(all.join("asked").exists());
     Ok(())
 }
 
@@ -664,9 +678,12 @@ fn each_set_aside_worktree_keeps_its_own_names_and_a_stopped_removal_is_finished
     }
     // The run was stopped before Git forgot this one.
     let all = common(&world).join("hard-eng-removed");
-    fs::create_dir(&all)?;
-    let half = all.join(format!("{}-wt_half", u32::MAX));
+    fs::create_dir_all(all.join("markers"))?;
+    let name = format!("{}-wt_half", u32::MAX);
+    let half = all.join(&name);
     fs::rename(&trees[2], &half)?;
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(all.join("markers").join(&name), "")?;
     note(&world, &["one", "two", "half"], None)?;
     run(&world)?;
     assert_eq!(notes(&world)?, Vec::<Value>::new());
@@ -681,5 +698,88 @@ fn each_set_aside_worktree_keeps_its_own_names_and_a_stopped_removal_is_finished
             .count()
     };
     assert_eq!((count(&shared), count(&own)), (2, 1), "{refs}");
+    Ok(())
+}
+
+#[test]
+fn a_set_aside_rust_worktree_goes_after_its_days_and_what_was_moved_into_one_stays() -> Tested {
+    let (world, trees) = world("merged-days", &["Cargo.toml"], &["rust", "moved"])?;
+    let parts = ["target/debug", "target/x86_64-unknown-linux-gnu/debug"];
+    for tree in &trees {
+        world.write(tree, "target/CACHEDIR.TAG", "made\n")?;
+        for part in parts {
+            world.write(tree, &format!("{part}/.fingerprint/a/b"), "made\n")?;
+            world.write(tree, &format!("{part}/deps/app-1"), "made\n")?;
+            fs::hard_link(
+                tree.join(part).join("deps/app-1"),
+                tree.join(part).join("app"),
+            )?;
+        }
+        set_age(&world, tree, 1)?;
+    }
+    note(&world, &["rust", "moved"], None)?;
+    run(&world)?;
+    let of = |branch: &str| -> Result<PathBuf, Box<dyn Error>> {
+        let end = format!("-wt_{branch}");
+        let all = aside(&world);
+        let found = all
+            .into_iter()
+            .find(|one| one.to_str().is_some_and(|one| one.ends_with(&end)));
+        Ok(found.ok_or("not set aside")?)
+    };
+    let (rust, moved) = (of("rust")?, of("moved")?);
+    for part in parts {
+        assert!(rust.join(part).join("app").exists() && !rust.join(part).join("deps").exists());
+    }
+    // A move keeps the times of what is in the folder.
+    let notes = world.path("notes");
+    world.write(&notes, "old.txt", "only here\n")?;
+    fs::rename(&notes, moved.join("target/notes"))?;
+    for folder in [&rust, &moved] {
+        let name = folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or("no name")?;
+        let (_, rest) = name.split_once('-').ok_or("no time")?;
+        fs::rename(folder, folder.with_file_name(format!("5-{rest}")))?;
+        age_marker(&world, name, &format!("5-{rest}"))?;
+    }
+    run(&world)?;
+    let all = common(&world).join("hard-eng-removed");
+    assert!(!all.join("5-wt_rust").exists() && !all.join("kept-5-wt_rust").exists());
+    let kept = fs::read_to_string(all.join("kept-5-wt_moved/target/notes/old.txt"))?;
+    assert_eq!(kept, "only here\n");
+    // A person took what they needed: the commits of the folder have no use now.
+    let list = ["for-each-ref", "refs/hard-eng/removed/5-wt_moved/"];
+    world.git(
+        &world.main,
+        &["update-ref", "refs/hard-eng/removed/5-wt_moved/a", "HEAD"],
+    )?;
+    run(&world)?;
+    assert!(!world.git(&world.main, &list)?.is_empty());
+    fs::remove_dir_all(all.join("kept-5-wt_moved"))?;
+    run(&world)?;
+    assert_eq!(world.git(&world.main, &list)?, "");
+    Ok(())
+}
+
+#[test]
+fn a_stopped_removal_is_finished_with_relative_places_too() -> Tested {
+    let (world, trees) = world("merged-relative", &[], &["half"])?;
+    let admin = common(&world).join("worktrees/wt-half");
+    let all = common(&world).join("hard-eng-removed");
+    fs::create_dir(&all)?;
+    fs::write(
+        trees[0].join(".git"),
+        "gitdir: ../main/.git/worktrees/wt-half\n",
+    )?;
+    fs::write(admin.join("gitdir"), "../../../../wt-half/.git\n")?;
+    world.git(&trees[0], &["status"])?;
+    set_age(&world, &trees[0], 1)?;
+    fs::rename(&trees[0], all.join(format!("{}-wt_half", u32::MAX)))?;
+    note(&world, &["half"], None)?;
+    run(&world)?;
+    assert_eq!(notes(&world)?, Vec::<Value>::new());
+    assert!(!world.has_branch("half")? && !admin.exists());
     Ok(())
 }

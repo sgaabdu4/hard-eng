@@ -240,6 +240,7 @@ pub mod test_calls;
 mod test_retries;
 pub mod test_rules;
 mod tidy;
+mod tidy_aside;
 mod tidy_cache;
 mod tidy_compose;
 mod tidy_docker;

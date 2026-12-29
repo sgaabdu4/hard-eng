@@ -2830,6 +2830,15 @@ pub(crate) fn commits_named(root: &Path, names: &[&str]) -> Result<Vec<Option<St
         .collect())
 }
 
+/// Gives each commit its name, all in one step.
+pub(crate) fn name_commits(root: &Path, names: &[(String, String)]) -> Result<(), GitError> {
+    let args = ["update-ref", "--stdin"];
+    let asked = names
+        .iter()
+        .map(|(name, commit)| format!("update {name} {commit}\n"));
+    succeeded(&args, fed(root, &args, asked.collect::<String>())?).map(drop)
+}
+
 /// The branch that `refs/remotes/<remote>/HEAD` names.
 pub(crate) fn remote_default(root: &Path, remote: &str) -> Result<Option<String>, GitError> {
     let head = format!("refs/remotes/{remote}/HEAD");
