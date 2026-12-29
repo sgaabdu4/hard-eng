@@ -357,7 +357,7 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
                     _ => replayed(*run).to_owned(),
                 };
                 let told = match run {
-                    _ if ask.unfixed.is_none() => told,
+                    _ if !ask.has_test_of_head() => told,
                     Run::DidNotStart => format!(
                         "{told} When it needs another new file, commit the test and that file before the fix."
                     ),
