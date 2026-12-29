@@ -66,6 +66,15 @@
         "file": "tests/look_back/lessons.rs",
         "test": "a_lesson_that_is_right_work_is_asked_never_again"
       }
+    },
+    {
+      "id": "after-the-merge",
+      "text": "Work that the host merged as other commits is handed over too, also when its branch is deleted there. A half of it is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/look_back/lessons.rs",
+        "test": "work_that_was_merged_is_handed_over_also_when_its_branch_is_gone"
+      }
     }
   ]
 }

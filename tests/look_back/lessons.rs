@@ -427,6 +427,52 @@ fn work_is_handed_over_when_a_remote_holds_it_however_it_got_there() -> Tested {
 }
 
 #[test]
+fn work_that_was_merged_is_handed_over_also_when_its_branch_is_gone() -> Tested {
+    let world = world("handed-over-merged")?;
+    git(&world.root, &["remote", "add", "origin", "/none"])?;
+    let main = "refs/remotes/origin/main";
+    // Files that go need no scan for secrets, whose rules this machine may not have.
+    for file in ["a.txt", "b.txt", "of-another.txt"] {
+        write(&world.root, file, "old\n")?;
+    }
+    git(&world.root, &["add", "-A"])?;
+    git(&world.root, &["commit", "-q", "-m", "feat: old files"])?;
+    git(
+        &world.root,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", main],
+    )?;
+    git(&world.root, &["update-ref", main, "HEAD"])?;
+    slipped(&world, &BEFORE)?;
+    let mut thread = world.thread("three");
+    thread.starts()?;
+    thread.fails(SLIP.0, SLIP.1)?;
+    git(&world.root, &["switch", "-q", "-c", "piece"])?;
+    for file in ["a.txt", "b.txt"] {
+        git(&world.root, &["rm", "-q", file])?;
+        git(&world.root, &["commit", "-q", "-m", "feat: less"])?;
+    }
+    // The host joined another request first, and no remote branch holds a commit of this one.
+    let landed = |file: &str| -> Tested {
+        git(&world.root, &["checkout", "-q", "--detach", main])?;
+        git(&world.root, &["rm", "-q", file])?;
+        git(&world.root, &["commit", "-q", "-m", "landed"])?;
+        git(&world.root, &["update-ref", main, "HEAD"])?;
+        git(&world.root, &["switch", "-q", "piece"])?;
+        Ok(())
+    };
+    landed("of-another.txt")?;
+    landed("a.txt")?;
+    assert!(!thread.ends()?.out.contains(SAYS), "a half is not all");
+    landed("b.txt")?;
+    let mut said = String::new();
+    for _ in 0..2 {
+        said += &thread.ends()?.out;
+    }
+    assert_eq!(said.matches(SAYS).count(), 1, "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_repeat_in_one_thread_is_not_said_and_much_steering_is() -> Tested {
     let world = world("says-steering")?;
     let mut thread = world.thread("one");

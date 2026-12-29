@@ -1019,7 +1019,7 @@ const REPORT: &str = " Can another repository make this mistake too, or did this
 /// Without it the last message tells of the repair only, and the answer with its questions is lost.
 const WHOLE_ANSWER: &str = "The person reads only your last message. After the repair, give your whole answer again, with each open question; the check then runs again by itself.";
 
-/// This session made a commit, a remote holds what is checked out now, and no edit is left. How it got there does not matter.
+/// This session made a commit, no edit is left, and a remote holds what is checked out now, or its base branch has all of it. How it got there does not matter.
 fn is_handed_over(root: &Path, session: &str) -> bool {
     let made = || {
         let start = Slot::start(session);
@@ -1029,7 +1029,14 @@ fn is_handed_over(root: &Path, session: &str) -> bool {
     };
     let is_there = || {
         let head = git::resolve(root, "HEAD")?;
-        Ok::<_, GitError>(git::has_no_edit(root)? && git::is_on_a_remote(root, &head)?)
+        // A merge can write new commits and delete the branch, so then no remote holds this one.
+        let has_landed = || {
+            let branch = base_branch(root).ok().flatten();
+            branch.is_some_and(|branch| git::has_landed(root, &branch, &head).unwrap_or(false))
+        };
+        Ok::<_, GitError>(
+            git::has_no_edit(root)? && (git::is_on_a_remote(root, &head)? || has_landed()),
+        )
     };
     made().unwrap_or(false) && is_there().unwrap_or(false)
 }
