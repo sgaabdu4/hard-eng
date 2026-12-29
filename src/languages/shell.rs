@@ -247,17 +247,33 @@ fn callers(run: &Run<'_>, gone: &[&String], judged: &BTreeSet<&String>) -> Vec<S
         .collect()
 }
 
+/// Whether the path after `.` or `source` ends with this name. It can hold a command with blanks in brackets.
+fn is_path_to(words: &[&str], name: &str) -> bool {
+    let mut open = 0_usize;
+    let mut path = "";
+    for word in words {
+        path = word;
+        open = (open + word.matches('(').count()).saturating_sub(word.matches(')').count());
+        if open == 0 {
+            break;
+        }
+    }
+    let is_far = words.first().is_some_and(|first| {
+        let first = first.trim_start_matches(['"', '\'']);
+        first.starts_with('/')
+    });
+    let path = path.trim_end_matches([';', ')', '}', '&', '|']);
+    let path = path.trim_matches(['"', '\'']);
+    !is_far && path.rsplit('/').next() == Some(name)
+}
+
 /// Whether a line of the script reads the file with this name into it.
 fn reads(text: &str, name: &str) -> bool {
-    let is_named = |word: &str| {
-        let word = word.trim_end_matches([';', ')', '}', '&', '|']);
-        let word = word.trim_matches(['"', '\'']);
-        word.rsplit(['/', '=']).next() == Some(name)
-    };
     let mut hint = None;
     text.lines().map(str::trim_start).any(|line| {
-        if let Some(path) = line.strip_prefix("# shellcheck source=") {
-            hint = Some(path.trim());
+        if let Some(words) = line.strip_prefix("# shellcheck ") {
+            let mut words = words.split_whitespace();
+            hint = words.find_map(|word| word.strip_prefix("source=")).or(hint);
             return false;
         }
         let words: Vec<&str> = line.split_whitespace().collect();
@@ -266,13 +282,15 @@ fn reads(text: &str, name: &str) -> bool {
             before.is_none_or(|word| word.ends_with(';') || BEFORE_COMMAND.contains(word))
         };
         let is_command = |word: &str| matches!(word, "." | "source" | "\\.");
-        let at = (0..words.len())
-            .find(|at| words.get(*at).is_some_and(|word| is_command(word)) && starts(*at));
         // What the comment above the line names is read in its place.
         let hint = hint.take();
-        at.is_some_and(|at| match hint {
-            Some(path) => is_named(path),
-            None => words.iter().skip(at + 1).any(|word| is_named(word)),
+        words.iter().enumerate().any(|(at, word)| {
+            is_command(word)
+                && starts(at)
+                && match hint {
+                    Some(path) => is_path_to(&[path], name),
+                    None => is_path_to(words.get(at + 1..).unwrap_or_default(), name),
+                }
         })
     })
 }

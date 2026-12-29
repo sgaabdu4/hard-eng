@@ -275,9 +275,15 @@ fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested 
     let files = [
         ("big.sh", large.as_str()),
         ("reads.sh", "#!/bin/bash\n. ./big.sh\necho one\n"),
-        ("far.sh", "#!/bin/bash\nsource \"./reads.sh\"\necho one\n"),
+        (
+            "far.sh",
+            "#!/bin/bash\nsource \"$(cd \"$(dirname \"$0\")\" && pwd)/reads.sh\"\necho one\n",
+        ),
         ("small.sh", "#!/bin/bash\n# goes with big.sh\necho one\n"),
-        ("find.sh", "#!/bin/bash\nfind . -name big.sh\necho one\n"),
+        (
+            "find.sh",
+            "#!/bin/bash\n. /etc/big.sh\n. ./small.sh && find . -name big.sh # big.sh\necho one\n",
+        ),
         (
             "none.sh",
             "#!/bin/bash\n# shellcheck source=/dev/null\n. ./big.sh\necho one\n",
@@ -297,7 +303,7 @@ fn a_very_large_shell_script_is_judged_without_following_its_values() -> Tested 
     }
     let heard = said(&repo, "check", 1)?;
     let note = "are not judged: big.sh, far.sh, reads.sh";
-    let small = ["small.sh:5 SC2317", "find.sh:5 SC2317", "none.sh:6 SC2317"];
+    let small = ["small.sh:5 SC2317", "find.sh:8 SC2317", "none.sh:6 SC2317"];
     has(&heard, &small);
     has(&heard, &["sub/beside.sh:5 SC2317", note]);
     lacks(&heard, &["big.sh:", "reads.sh:", "far.sh:", "own.sh:"]);
