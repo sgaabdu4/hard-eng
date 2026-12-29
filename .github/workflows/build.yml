@@ -183,9 +183,10 @@ jobs:
           subject-path: |
             packed/*.gz
             packed/hard-eng.lock
+      # The host names no pre-release as its latest release, and only the latest one is approved for projects.
       - name: Make a draft that a person has to publish
         run: |
           grep -qF "$GITHUB_REF_NAME-linux-x64.gz" release/notes.md # The text of another version stops here.
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --title "$GITHUB_REF_NAME" \
             --notes-file release/notes.md \
             packed/*.gz packed/hard-eng.lock packed/hard-eng-licenses.txt release/fetch.sh

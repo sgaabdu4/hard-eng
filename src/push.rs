@@ -11,6 +11,7 @@ use crate::report::{Location, Outcome};
 use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
 use crate::tools::sha256_hex;
+use crate::versions::approved;
 use crate::work::{CheckError, Summary, io};
 use crate::{
     cli, forms, hook, owed, pin, plain, plan_owed, project, secrets, settled_review, signed,
@@ -45,6 +46,11 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             } else {
                 eprintln!("{line}");
             }
+        }
+        if summary.passed
+            && let Some(line) = approved::at_push(Path::new(root))
+        {
+            println!("hard-eng push:{line}");
         }
         Ok(u8::from(!summary.passed))
     });

@@ -1285,6 +1285,14 @@ pub(crate) fn first_commit_time(root: &Path, path: &str) -> Result<Option<i64>, 
         .min())
 }
 
+/// In seconds. None where this clone knows no such commit.
+pub(crate) fn committed_at(root: &Path, rev: &str) -> Option<u64> {
+    let commit = resolve(root, rev).ok()?;
+    let args = ["log", "-1", "--no-show-signature", "--format=%ct", &commit];
+    let time = git(root, &args, None).ok()?;
+    strict_text(&time, "a time").ok()?.trim().parse().ok()
+}
+
 pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitError> {
     let out = git(
         root,

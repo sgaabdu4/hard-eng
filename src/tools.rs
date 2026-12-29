@@ -517,76 +517,80 @@ pub struct Https;
 
 impl Fetch for Https {
     fn get(&self, url: &str) -> Result<Vec<u8>, ToolsError> {
-        let named = named_roots()?;
-        let mut config = ureq::Agent::config_builder()
-            .https_only(true)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
-        if let Some((_, roots)) = &named {
-            config = config.tls_config(TlsConfig::builder().root_certs(roots.clone()).build());
-        }
-        let trusted = named.as_ref().map_or_else(String::new, |(path, _)| {
-            let path = crate::git::shown(path);
-            format!("; only the certificates in {path}, named by {CERTIFICATE_FILE}, are trusted")
-        });
-        let agent: ureq::Agent = config.build().into();
-        let start = Instant::now();
-        let mut passing = None;
-        let hop = |current: &str, passing: &mut Option<Option<Duration>>| {
-            let fail = |reason: String| ToolsError::Fetch {
-                url: current.to_owned(),
-                reason,
-            };
-            let left = DOWNLOAD_LIMIT.saturating_sub(start.elapsed());
-            let mut response = agent
-                .get(current)
-                .config()
-                .timeout_global(Some(left))
-                .build()
-                .call()
+        download(url, DOWNLOAD_LIMIT, MAX_DOWNLOAD)
+    }
+}
+
+pub(crate) fn download(url: &str, limit: Duration, most: u64) -> Result<Vec<u8>, ToolsError> {
+    let named = named_roots()?;
+    let mut config = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
+    if let Some((_, roots)) = &named {
+        config = config.tls_config(TlsConfig::builder().root_certs(roots.clone()).build());
+    }
+    let trusted = named.as_ref().map_or_else(String::new, |(path, _)| {
+        let path = crate::git::shown(path);
+        format!("; only the certificates in {path}, named by {CERTIFICATE_FILE}, are trusted")
+    });
+    let agent: ureq::Agent = config.build().into();
+    let start = Instant::now();
+    let mut passing = None;
+    let hop = |current: &str, passing: &mut Option<Option<Duration>>| {
+        let fail = |reason: String| ToolsError::Fetch {
+            url: current.to_owned(),
+            reason,
+        };
+        let left = limit.saturating_sub(start.elapsed());
+        let mut response = agent
+            .get(current)
+            .config()
+            .timeout_global(Some(left))
+            .build()
+            .call()
+            .map_err(|error| {
+                *passing = is_cut(&error).then_some(None);
+                fail(format!("{error}{trusted}"))
+            })?;
+        let status = response.status().as_u16();
+        match status {
+            301 | 302 | 303 | 307 | 308 => {
+                let location = response
+                    .headers()
+                    .get("location")
+                    .and_then(|value| value.to_str().ok())
+                    .ok_or_else(|| fail("a redirect has no location".into()))?;
+                Ok(Hop::Redirect(location.to_owned()))
+            }
+            200 => response
+                .body_mut()
+                .with_config()
+                .limit(most)
+                .read_to_vec()
+                .map(Hop::Body)
                 .map_err(|error| {
                     *passing = is_cut(&error).then_some(None);
-                    fail(format!("{error}{trusted}"))
-                })?;
-            let status = response.status().as_u16();
-            match status {
-                301 | 302 | 303 | 307 | 308 => {
-                    let location = response
-                        .headers()
-                        .get("location")
-                        .and_then(|value| value.to_str().ok())
-                        .ok_or_else(|| fail("a redirect has no location".into()))?;
-                    Ok(Hop::Redirect(location.to_owned()))
-                }
-                200 => response
-                    .body_mut()
-                    .with_config()
-                    .limit(MAX_DOWNLOAD)
-                    .read_to_vec()
-                    .map(Hop::Body)
-                    .map_err(|error| {
-                        *passing = is_cut(&error).then_some(None);
-                        fail(error.to_string())
-                    }),
-                other => {
-                    let asked = response.headers().get("retry-after");
-                    let asked = asked.and_then(|value| value.to_str().ok()?.trim().parse().ok());
-                    let is_busy = other == 429 || (500..600).contains(&other);
-                    *passing = is_busy.then_some(asked.map(Duration::from_secs));
-                    Err(fail(format!("the server answered {other}")))
-                }
+                    fail(error.to_string())
+                }),
+            other => {
+                let asked = response.headers().get("retry-after");
+                let asked = asked.and_then(|value| value.to_str().ok()?.trim().parse().ok());
+                let is_busy = other == 429 || (500..600).contains(&other);
+                *passing = is_busy.then_some(asked.map(Duration::from_secs));
+                Err(fail(format!("the server answered {other}")))
             }
-        };
-        tried(&mut std::thread::sleep, &mut || {
-            passing = None;
-            follow(url, &mut |current| hop(current, &mut passing)).map_err(|error| Refused {
-                error,
-                is_passing: passing.is_some() && start.elapsed() < DOWNLOAD_LIMIT,
-                wait: passing.flatten(),
-            })
+        }
+    };
+    tried(&mut std::thread::sleep, &mut || {
+        passing = None;
+        follow(url, &mut |current| hop(current, &mut passing)).map_err(|error| Refused {
+            error,
+            is_passing: passing.is_some() && start.elapsed() < limit,
+            wait: passing.flatten(),
         })
-    }
+    })
 }
 
 fn hex(bytes: &[u8]) -> String {

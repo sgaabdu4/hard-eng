@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "Each project learns by itself which version of Hard Eng is approved, and is told how to take it. A new release is a pre-release until a person approves it.",
+  "scope": "The start of a session, the push hook, the draft of a release and the page on updates. Nothing is stopped because a version is old, and nobody waits for the host.",
+  "undo": "Revert the commit. The copies in the data folder are read by nothing else.",
+  "criteria": [
+    {
+      "id": "start",
+      "text": "A session is told of the approved version from a copy, and a run beside it fills the copy.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/approved.rs",
+        "test": "a_session_learns_of_the_approved_version_without_waiting_for_the_host"
+      }
+    },
+    {
+      "id": "copy",
+      "text": "The host is asked one time a day, and an answer that is no release of the same repository is not kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/approved.rs",
+        "test": "the_host_is_asked_one_time_a_day_and_a_bad_answer_changes_nothing"
+      }
+    },
+    {
+      "id": "quiet",
+      "text": "Nothing is told where the checkout or the base branch has the version, also on an older branch.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/approved.rs",
+        "test": "nothing_is_told_where_the_project_or_its_base_has_the_version"
+      }
+    },
+    {
+      "id": "open",
+      "text": "A move that is open is named again only after two days.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/approved.rs",
+        "test": "an_open_move_is_told_again_only_when_it_waits_for_days"
+      }
+    },
+    {
+      "id": "push",
+      "text": "A thread that runs for long hears it at a push, one time a day, and the push goes on.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/approved.rs",
+        "test": "a_push_tells_a_long_thread_one_time_a_day_and_stops_nothing"
+      }
+    }
+  ]
+}

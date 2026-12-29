@@ -3,6 +3,7 @@
 mod above;
 pub(crate) mod actions;
 mod age;
+pub(crate) mod approved;
 mod bun;
 mod dart;
 mod holds;
@@ -25,7 +26,7 @@ use crate::cli;
 use crate::git::root_flag;
 use crate::plain::one_line;
 use crate::version_only::tell_native_locks;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::SystemTime;
 use words::safe;
@@ -88,11 +89,6 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             ExitCode::from(NOT_KNOWN)
         }
     }
-}
-
-/// One sentence for the start of a session, when this project fell behind Hard Eng itself.
-pub(crate) fn start_line(root: &Path) -> Option<String> {
-    program::start_line(root)
 }
 
 /// The second in Unix time. A test gives its own.

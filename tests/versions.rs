@@ -2,6 +2,8 @@
 mod actions;
 #[path = "versions/age.rs"]
 mod age;
+#[path = "versions/approved.rs"]
+mod approved;
 #[path = "versions/back.rs"]
 mod back;
 #[path = "versions/copy.rs"]
