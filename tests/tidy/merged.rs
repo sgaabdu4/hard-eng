@@ -736,7 +736,7 @@ fn a_set_aside_rust_worktree_goes_after_its_days_and_what_was_moved_into_one_sta
     run(&world)?;
     let (rust, moved) = (set_aside(&world, "rust")?, set_aside(&world, "moved")?);
     for part in parts {
-        for made in ["app", "deps", ".fingerprint"] {
+        for made in ["deps", ".fingerprint"] {
             assert!(!rust.join(part).join(made).exists(), "{part}/{made}");
         }
     }
@@ -911,5 +911,37 @@ fn a_session_start_goes_on_with_a_deletion_that_was_stopped() -> Tested {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn committed_packages_and_a_second_name_of_a_made_file_keep_no_worktree() -> Tested {
+    let (world, trees) = world("merged-tracked", &["package.json"], &["pods", "names"])?;
+    world.write(&trees[0], "Pods/a/own.js", "committed\n")?;
+    world.git(&trees[0], &["add", "-f", "Pods"])?;
+    world.git(&trees[0], &["commit", "-q", "-m", "packages"])?;
+    world.write(&trees[1], "node_modules/a/x.css", "made\n")?;
+    fs::create_dir_all(trees[1].join("dist"))?;
+    fs::hard_link(
+        trees[1].join("node_modules/a/x.css"),
+        trees[1].join("dist/x.css"),
+    )?;
+    for tree in &trees {
+        set_age(&world, tree, 1)?;
+    }
+    note(&world, &["pods", "names"], None)?;
+    run(&world)?;
+    assert_eq!(notes(&world)?, Vec::<Value>::new());
+    let pods = set_aside(&world, "pods")?;
+    assert!(pods.join("Pods/a/own.js").exists());
+    make_old(&world, &pods)?;
+    let names = set_aside(&world, "names")?;
+    assert!(!names.join("node_modules").exists() && names.join("dist/x.css").exists());
+    make_old(&world, &names)?;
+    run(&world)?;
+    let left = aside(&world);
+    let left = left.iter().filter_map(|one| one.to_str());
+    let left: Vec<&str> = left.filter(|one| one.contains("-wt_")).collect();
+    assert_eq!(left, Vec::<&str>::new());
     Ok(())
 }

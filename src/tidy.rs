@@ -565,16 +565,22 @@ fn days_since_heard(anchor: &Path, branch: &str) -> Option<u64> {
 }
 
 fn run(asked: &Asked) -> Result<bool, Why> {
-    let repository = open(&asked.root)?;
     // The clean-up after a merge moves worktrees too, and each of the two would take the other one for a person.
-    let own = repository.common.join(crate::tidy_merged::RUN);
-    let held = crate::learn_store::lock(&own, Duration::from_secs(10));
-    if held.is_none() && !asked.is_dry {
+    let common = git::common_dir(&asked.root).ok();
+    let own = common.map(|common| common.join(crate::tidy_merged::RUN));
+    let lock = |own: &PathBuf| crate::learn_store::lock(own, Duration::from_secs(10));
+    let held = own.as_ref().and_then(lock);
+    if let Some(own) = own
+        && held.is_none()
+        && !asked.is_dry
+    {
+        let file = git::shell_word(&own.with_extension("lock"));
         return Err(why(
-            "the clean-up after a merge works at this moment",
-            "run `hard-eng tidy` again in a minute",
+            format!("the clean-up after a merge works at this moment, or {file} cannot be opened"),
+            "run `hard-eng tidy` again in a minute, and when it says the same, look at that file",
         ));
     }
+    let repository = open(&asked.root)?;
     if asked.is_dry {
         println!("hard-eng tidy: this is a dry run, so nothing is changed.");
     }

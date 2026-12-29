@@ -241,7 +241,7 @@ fn run(common: &Path) -> Result<(), String> {
     let root = main_of(&common)?;
     // A stopped run can have left one, and its branch can be another one now.
     for tree in tidy_git::trees(&root)?.iter().skip(1) {
-        bring_back(&tree.path).ok();
+        bring_back(&common, &tree.path).ok();
     }
     let is_due = |note: &&Note| note.may_go() && note.due <= now();
     let due: Vec<Note> = notes(&common).iter().filter(is_due).cloned().collect();
@@ -283,7 +283,7 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
     }
     let own: Vec<Tree> = repository.trees.iter().skip(1).cloned().collect();
     for tree in own.iter().filter(|tree| note.is_of(tree)) {
-        bring_back(&tree.path)?;
+        bring_back(&repository.common, &tree.path)?;
         if tree.path.is_symlink() {
             return Err("its place is a link to another folder".into());
         }
@@ -315,9 +315,13 @@ pub(crate) fn beside(tree: &Path) -> PathBuf {
 }
 
 /// Puts a worktree back that is still beside its place, also after a run that was stopped.
-fn bring_back(tree: &Path) -> Result<(), String> {
+fn bring_back(common: &Path, tree: &Path) -> Result<(), String> {
     let moved = beside(tree);
-    if moved.join(".git").symlink_metadata().is_err() {
+    // In a copy of the repository the places of the worktrees are those of the first one.
+    let link = fs::read_to_string(moved.join(".git")).unwrap_or_default();
+    let admin = link.trim_end().strip_prefix("gitdir: ");
+    let admin = admin.and_then(|admin| moved.join(admin).canonicalize().ok());
+    if !admin.is_some_and(|admin| admin.starts_with(common)) {
         return Ok(());
     }
     if fs::read_link(tree).is_ok_and(|to| to.file_name() == moved.file_name()) {
@@ -390,7 +394,7 @@ fn set_aside(
     let thrown = tidy_aside::throw_made(&repository.common, &moved, made);
     if let Err(problem) = put_away(repository, tree, done, note, &moved) {
         thrown.put_back();
-        let back = bring_back(&done.path).err();
+        let back = bring_back(&repository.common, &done.path).err();
         return Err(back.map_or(problem.clone(), |more| format!("{problem}; {more}")));
     }
     repository.trees.retain(|one| one.path != tree.path);

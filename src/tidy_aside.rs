@@ -6,7 +6,7 @@ use crate::tidy_git;
 use crate::tidy_merged::{DAY, HOUR, now};
 use crate::tidy_mount::refuse_mount;
 use crate::tools::sha256_hex;
-use std::fs::{self, Metadata};
+use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -79,10 +79,10 @@ fn tie(admin: &Path) -> String {
     )
 }
 
-/// How a folder or file looks: each name in it with its number, size and times. Each write and each move into it
-/// changes that, whatever the clock says. No answer when something cannot be read.
+/// How a folder or file looks: each name in it with its number, size, rights and the time of the last write. Each
+/// write and each move into it changes that, whatever the clock says. The other time of a file changes also when a
+/// second name of it goes, so it does not count. No answer when something cannot be read.
 fn look(at: &Path) -> Option<String> {
-    // To move it changes the other time of it.
     let top = at.symlink_metadata().ok()?;
     let mut seen = format!("{} {}.{}", top.ino(), top.mtime(), top.mtime_nsec()).into_bytes();
     if top.is_dir() {
@@ -99,10 +99,8 @@ fn look_in(folder: &Path, seen: &mut Vec<u8>) -> Option<()> {
         let one = entry.metadata().ok()?;
         seen.extend_from_slice(entry.file_name().as_encoded_bytes());
         let (number, size, mode) = (one.ino(), one.size(), one.mode());
-        let (wrote, changed) = (one.mtime(), one.ctime());
-        let (wrote_nsec, changed_nsec) = (one.mtime_nsec(), one.ctime_nsec());
-        let line =
-            format!("\0{number} {size} {mode} {wrote}.{wrote_nsec} {changed}.{changed_nsec}\n");
+        let (wrote, wrote_nsec) = (one.mtime(), one.mtime_nsec());
+        let line = format!("\0{number} {size} {mode} {wrote}.{wrote_nsec}\n");
         seen.extend_from_slice(line.as_bytes());
         if one.is_dir() {
             look_in(&entry.path(), seen)?;
@@ -175,14 +173,16 @@ pub(crate) fn drop_names(anchor: &Path, common: &Path, name: &str) -> bool {
 pub(crate) struct Made(Vec<(PathBuf, String)>);
 
 pub(crate) fn made(tree: &Path) -> Made {
-    let all = made_in(tree).into_iter();
-    Made(
-        all.filter_map(|one| {
-            let seen = look(&one)?;
-            Some((one.strip_prefix(tree).ok()?.to_owned(), seen))
-        })
-        .collect(),
-    )
+    // Packages can be committed, and without them Git sees deleted files.
+    let Ok(tracked) = tidy_git::tracked(tree) else {
+        return Made(Vec::new());
+    };
+    let look_at = |one: PathBuf| {
+        let inside = one.strip_prefix(tree).ok()?;
+        let is_tracked = tracked.iter().any(|file| file.starts_with(inside));
+        (!is_tracked).then_some((inside.to_owned(), look(&one)?))
+    };
+    Made(made_in(tree).into_iter().filter_map(look_at).collect())
 }
 
 /// What was moved to the trash: where it was, and where it is.
@@ -286,21 +286,13 @@ fn made_in(folder: &Path) -> Vec<PathBuf> {
                 let parts = ["deps", "build", "incremental", ".fingerprint"];
                 let parts = parts.iter().map(|part| profile.join(part));
                 made.extend(parts.filter(|part| part.is_dir()));
-                made.extend(linked_files(&profile));
             }
-        } else if name != ".git" {
+        } else if name != ".git" && path.join(".git").symlink_metadata().is_err() {
+            // What a submodule tracks is not known here, so it keeps all until its days are over.
             made.extend(made_in(&path));
         }
     }
     made
-}
-
-/// Cargo gives a program in `deps` a second name beside it. When the first one goes, the time of the second changes.
-fn linked_files(profile: &Path) -> impl Iterator<Item = PathBuf> + use<> {
-    let entries = fs::read_dir(profile).into_iter().flatten().flatten();
-    let is_linked = |one: &Metadata| one.is_file() && one.nlink() > 1;
-    let linked = entries.filter(move |entry| entry.metadata().is_ok_and(|one| is_linked(&one)));
-    linked.map(|entry| entry.path())
 }
 
 fn folders(folder: &Path) -> impl Iterator<Item = (String, PathBuf)> + use<> {
@@ -313,8 +305,8 @@ fn folders(folder: &Path) -> impl Iterator<Item = (String, PathBuf)> + use<> {
 pub(crate) fn delete_old(anchor: &Path, common: &Path, mounts: &Path) {
     for name in old(&common.join(ASIDE), now()) {
         let place = folder(common, &name);
-        if crate::tidy_live::refuse_in_use(anchor, &place, None).is_err()
-            || refuse_mount(mounts, &place).is_err()
+        if refuse_mount(mounts, &place).is_err()
+            || crate::tidy_live::refuse_in_use(anchor, &place, None).is_err()
         {
             continue;
         }
@@ -353,11 +345,14 @@ fn drop_orphans(anchor: &Path, common: &Path) {
     all.sort_unstable();
     all.dedup();
     let is_there = |name: &str| folder(common, name).symlink_metadata().is_ok();
+    let is_kept = |name: &str| is_there(&format!("{WRITTEN}{name}"));
     let is_orphan = |name: &&String| {
-        second_of(name).is_some_and(|at| at + STAYS <= now())
-            && !is_there(name)
-            && !is_there(&format!("{WRITTEN}{name}"))
+        second_of(name).is_some_and(|at| at + STAYS <= now()) && !is_there(name) && !is_kept(name)
     };
+    // A stopped run can have left the marker of a folder that stays.
+    for name in all.iter().filter(|name| is_kept(name)) {
+        fs::remove_file(marker(common, name)).ok();
+    }
     for name in all.iter().filter(is_orphan) {
         drop_names(anchor, common, name);
     }
@@ -388,7 +383,7 @@ pub(crate) fn written(common: &Path) -> Option<String> {
     };
     (!shown.is_empty()).then(|| {
         format!(
-            "hard-eng merge: something in {}{more} changed after it was set aside, so it stays. Next step: take out what you need, then delete the folder.",
+            "hard-eng merge: {}{more} does not look as it did when it was set aside, so it stays. Next step: take out what you need, then delete the folder.",
             shown.join(", ")
         )
     })
