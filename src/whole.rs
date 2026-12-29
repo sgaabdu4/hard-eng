@@ -101,8 +101,10 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         seen.add(job, outcome, &dir, &parts);
     }
     let set = Set::of(&root, std::mem::take(&mut seen.places));
-    if TreeHasher::new(&root).hash()? != tree {
-        seen.stopped.push("a file changed during the run".into());
+    if let Some(file) = git::first_change(&root, &tree, &TreeHasher::new(&root).hash()?) {
+        let file = crate::plain::one_line(&file);
+        seen.stopped
+            .push(format!("a file changed during the run: {file}"));
     }
     let judged: Vec<&str> = ledger.outcomes.iter().map(|(job, _)| *job).collect();
     let files = u64::try_from(changes.len()).unwrap_or(u64::MAX);

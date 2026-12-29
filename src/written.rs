@@ -74,8 +74,9 @@ pub(crate) enum Look {
     /// Only files moved that no job reads, so the results count and are not stored.
     Beside(String),
     /// An input was written and holds its old bytes again, so nobody knows which bytes the jobs saw.
-    Back,
-    Changed,
+    Back(String),
+    /// With the first input that is another one now.
+    Changed(Option<String>),
 }
 
 /// `read` holds the files that the type job read. Without it each source file counts as read.
@@ -87,8 +88,10 @@ pub(crate) fn look(
 ) -> Look {
     let judged = |changed| judge_these(top, (before, after), changed, read, true);
     let rewritten = before.rewritten(after);
-    if !rewritten.is_empty() && matches!(judged(rewritten), Moved::Input(_)) {
-        return Look::Back;
+    if !rewritten.is_empty()
+        && let Moved::Input(file) = judged(rewritten)
+    {
+        return Look::Back(file);
     }
     if before.digest() == after.digest() {
         return Look::Same;
@@ -97,7 +100,8 @@ pub(crate) fn look(
         Moved::Output(_) => Look::Beside(
             "a file that Git ignores and that no job reads changed during the run".to_owned(),
         ),
-        _ => Look::Changed,
+        Moved::Input(file) => Look::Changed(Some(file)),
+        _ => Look::Changed(None),
     }
 }
 

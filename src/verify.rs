@@ -646,7 +646,7 @@ fn no_package(
     let stamp = Stamp::of(writer, &dir, &tree, loaded);
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let read = key::Disk::read(
@@ -689,7 +689,7 @@ fn no_package(
     };
     let place = (&stamp, store.as_ref(), &hasher);
     let Some(counted) = database_calls(options, loaded, place, ledger)? else {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     };
     let look = Look::new(loaded, &tree, store.clone());
     let begun = match refusal {
@@ -881,14 +881,24 @@ fn database_calls(
     Ok(Some(vec![job]))
 }
 
-fn moved_by_tests(options: &Options, ledger: &work::RunLedger) -> Summary {
-    Summary {
+fn moved_by_tests(
+    options: &Options,
+    (hasher, tree): (&TreeHasher, &str),
+    ledger: &work::RunLedger,
+) -> Result<Summary, CheckError> {
+    let file = crate::git::first_change(&options.root, tree, &hasher.hash()?);
+    let file = file.map_or_else(String::new, |file| {
+        format!(" It is {}.", crate::plain::one_line(&file))
+    });
+    Ok(Summary {
         passed: false,
         lines: vec![
-            "hard-eng verify: a file changed while the tests ran, so nothing is recorded. Next step: let the tests write only into temporary folders, then run hard-eng verify again.".to_owned(),
+            format!(
+                "hard-eng verify: a file changed while the tests ran, so nothing is recorded.{file} Next step: let the tests write only into temporary folders, then run hard-eng verify again."
+            ),
             ledger.stopped_line(options),
         ],
-    }
+    })
 }
 
 fn next_step(is_settled: bool, dir: &Path) -> String {
@@ -1038,11 +1048,11 @@ fn verify_changed(
     let rules_ran = matches!(&rules, Some(test_rules::Answer::Done { hit: false, .. }));
     let mut moved = Moved::Nothing;
     if !coverage_hit || rules_ran {
-        let is_same_tree = hasher.hash()? == tree;
+        let other = crate::git::first_change(&loaded.root, &tree, &hasher.hash()?);
         moved = reuse.moved(&naming, &tree)?;
         if moved.refusal().is_none() {
-            if !is_same_tree {
-                moved = Moved::Input("a file".to_owned());
+            if let Some(file) = other {
+                moved = Moved::Input(file);
             } else if before.is_some() && !coverage_key().is_ok_and(|after| after == before) {
                 moved = Moved::Input("a settings or coverage file".to_owned());
             }
@@ -1060,7 +1070,7 @@ fn verify_changed(
     }
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     }
     let save_coverage = before.is_some()
         && !coverage_hit
@@ -1171,7 +1181,7 @@ fn verify_changed(
     };
     let place = (&stamp, reuse.store.as_ref(), &hasher);
     let Some(counted) = database_calls(options, loaded, place, ledger)? else {
-        return Ok(moved_by_tests(options, ledger));
+        return moved_by_tests(options, (&hasher, &tree), ledger);
     };
     let screens = look.settle(screens, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
