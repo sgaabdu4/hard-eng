@@ -175,24 +175,32 @@ impl Owed {
 /// A file that can draw, by its ending: a style, a page or a part with markup. A helper, a test and a story draw nothing that a person sees.
 const DRAWS: &str = "css scss sass less tsx jsx vue svelte astro html mdx";
 
-/// Whether a changed file draws something at HEAD or at the base.
-fn draws(root: &Path, from: &str, path: &str) -> bool {
-    let (stem, ending) = path.rsplit_once('.').unwrap_or((path, ""));
-    let is_apart = crate::verify::is_test_file(path)
-        || stem.ends_with(".stories")
-        || path.split('/').any(|part| has(TEST_FOLDERS, part));
-    if is_apart || !has(DRAWS, ending) {
-        return false;
-    }
-    if !matches!(ending, "tsx" | "jsx") {
-        return true;
-    }
-    let has_markup = |bytes: Option<Vec<u8>>| {
-        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
-        text.is_some_and(|text| text.contains("</") || text.contains("/>"))
+/// Which of these changed files draw something at HEAD or at the base. The base is read with two starts of Git for all of them.
+pub(crate) fn drawing<'a>(root: &Path, from: &str, paths: impl Iterator<Item = &'a str>) -> Paths {
+    let has_markup = |bytes: &[u8]| {
+        std::str::from_utf8(bytes).is_ok_and(|text| text.contains("</") || text.contains("/>"))
     };
-    has_markup(git::read_project_file(root, path))
-        || has_markup(git::file_at(root, from, path).ok().flatten())
+    let (mut drawing, mut open) = (Paths::new(), Vec::new());
+    for path in paths {
+        let (stem, ending) = path.rsplit_once('.').unwrap_or((path, ""));
+        let is_apart = crate::verify::is_test_file(path)
+            || stem.ends_with(".stories")
+            || path.split('/').any(|part| has(TEST_FOLDERS, part));
+        if is_apart || !has(DRAWS, ending) {
+            continue;
+        }
+        if !matches!(ending, "tsx" | "jsx")
+            || git::read_project_file(root, path).is_some_and(|bytes| has_markup(&bytes))
+        {
+            drawing.insert(path.to_owned());
+        } else {
+            open.push(path.to_owned());
+        }
+    }
+    let before = git::texts_at(root, from, &open).unwrap_or_default();
+    let before = before.into_iter().filter(|(_, bytes)| has_markup(bytes));
+    drawing.extend(before.map(|(path, _)| path));
+    drawing
 }
 
 fn segments(route: &str) -> Vec<&str> {
@@ -1469,11 +1477,7 @@ pub(crate) fn owed_since(
     let data = changed.iter().filter(|path| gives_data(app, path));
     owed.not_judged
         .extend(data.map(|path| format!("{path}: {DATA}")));
-    let drawing: Paths = changed
-        .iter()
-        .filter(|path| draws(&root, &from, path))
-        .cloned()
-        .collect();
+    let drawing = drawing(&root, &from, changed.iter().map(String::as_str));
     let in_app = drawing.iter().find(|path| Path::new(path).starts_with(app));
     let files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();
     // With no page to name, a change that is more than native code and text owes each page.

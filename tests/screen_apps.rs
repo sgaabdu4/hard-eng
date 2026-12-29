@@ -1333,8 +1333,37 @@ fn a_changed_screen_of_a_native_app_is_named_as_seen_by_no_check() -> Tested {
     let base = project.head()?;
     project.commit(&[("ios/Row.swift", &row("b"))])?;
     let told = project.verify(&base, "a")?;
-    let line = "not judged by screens: 1 changed Flutter or native screen file, first ios/Row.swift: no check looks at them";
+    let line = "not judged by screens: 1 changed screen file of a phone app, first ios/Row.swift: no check looks at them there. Next step: run the changed flow in the real app";
     assert!(told.out.contains(line), "{}\n{}", told.out, told.err);
+    Ok(())
+}
+
+#[test]
+fn a_changed_web_screen_of_a_phone_app_says_what_to_try_in_the_app() -> Tested {
+    let project = Project::plain("sa-phone")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    project.commit(&[("a.html", &styled("new"))])?;
+    let line = "1 changed screen file of a phone app, first a.html: no check looks at them there";
+    let told = project.verify(&base, "a")?;
+    assert!(!told.out.contains(line), "{}\n{}", told.out, told.err);
+    let config = (
+        "capacitor.config.json",
+        "{\"appId\": \"com.example.app\"}\n",
+    );
+    project.commit(&[config])?;
+    let told = project.verify(&base, "a")?;
+    assert!(told.out.contains(line), "{}\n{}", told.out, told.err);
+    // The phone app takes the build of another package.
+    project.commit(&[
+        ("mobile/package.json", "{\"name\": \"mobile\"}\n"),
+        (
+            "capacitor.config.ts",
+            "export default { appId: 'com.example.app', webDir: 'mobile/dist' };\n",
+        ),
+        ("capacitor.config.json", "{\"webDir\": \"mobile/dist\"}\n"),
+    ])?;
+    let told = project.verify(&base, "a")?;
+    assert!(!told.out.contains(line), "{}\n{}", told.out, told.err);
     Ok(())
 }
 
