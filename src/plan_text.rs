@@ -195,6 +195,17 @@ pub(crate) fn copies(files: &Digests) -> String {
     })
 }
 
+pub(crate) fn made_again(files: &BTreeSet<String>) -> String {
+    files.first().map_or_else(String::new, |first| {
+        let first = crate::git::plain_path(first.as_bytes());
+        let more = match files.len() {
+            1 => String::new(),
+            many => format!(" and {} more", many - 1),
+        };
+        format!(". For the old code build_runner made {first}{more} again")
+    })
+}
+
 pub(crate) fn builds(packages: &BTreeSet<String>) -> String {
     if packages.is_empty() {
         return String::new();
@@ -340,7 +351,7 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
         .map(|(side, run)| match side {
             Side::Replay => {
                 let told = match (run, counted(copies)) {
-                    (Run::Passed, Some((count, first))) => format!(
+                    (Run::Passed, Some((count, first))) if !ask.head_file.ends_with(".dart") => format!(
                         "the test passes, but both sides ran with a copy of {count} ({first}). When one is a build of the source, both sides ran the same code. Next step: give its package a script build that makes it, so that each side builds its own source. When none is, change the test so that it fails there, in a commit before the fix."
                     ),
                     _ => replayed(*run).to_owned(),
