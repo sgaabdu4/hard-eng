@@ -256,6 +256,17 @@ fn the_lock_of_dart_moves_with_the_sdk() {
         format!("{path}: dart (sdks) >=3.9.0-0 <4.0.0 -> >=3.10.0 <4.0.0"),
     ];
     assert_eq!(judged(&up, &new), Ok(wanted));
+    let more = format!(
+        "  more:\n    dependency: transitive\n    description:\n      name: more\n      sha256: \"{}\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.0.0\"\nsdks:",
+        "c".repeat(64)
+    );
+    let brought = lock(("1.16.0", 'a'), ">=3.10.0 <4.0.0").replace("sdks:", &more);
+    let wanted = vec![
+        "app/hard-eng.json: flutter 3.47.9 -> 3.50.4".to_owned(),
+        format!("{path}: more 1.0.0 is new"),
+        format!("{path}: dart (sdks) >=3.9.0-0 <4.0.0 -> >=3.10.0 <4.0.0"),
+    ];
+    assert_eq!(judged(&up, &brought), Ok(wanted));
     let table = format!("{path} sdks changes, and it is no table of versions");
     assert_eq!(judged(SETTINGS, &new), Err(table));
     for dart in [">=3.8.0 <4.0.0", ">=3.10.0 <5.0.0", "any"] {

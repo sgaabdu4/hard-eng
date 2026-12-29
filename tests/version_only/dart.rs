@@ -1,4 +1,4 @@
-use super::{judge_rows, no, yes};
+use super::{Row, judge_rows, no, yes};
 
 const SPEC: &str = r#"name: app
 version: 1.0.0+7
@@ -56,6 +56,13 @@ sdks:
   dart: ">=3.5.0 <4.0.0"
 "#;
 
+const NODE: &str = "  node_preamble:\n    dependency: transitive\n    description:\n      name: node_preamble\n      sha256: \"«a1»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"2.0.2\"\n";
+const ANY: &str = "  any_package:\n    dependency: \"direct main\"\n    description:\n      name: any_package\n      sha256: \"«a2»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.0.0\"\n";
+const DEEP: &str = "  path:\n    dependency: transitive\n    description:\n      name: path\n      sha256: \"«a3»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.9.0\"\n";
+/// A new indirect package, put before `sdks`.
+const MORE: &str = "  more:\n    dependency: transitive\n    description:\n      name: more\n      sha256: \"«b1»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.0.0\"\nsdks:";
+const OTHERS: &str = "  other:\n    dependency: transitive\n    description:\n      name: other\n      sha256: \"«b2»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"0.3.0\"\n  third:\n    dependency: transitive\n    description:\n      name: third\n      sha256: \"«b3»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"2.1.0\"\nsdks:";
+
 const PUBSPEC: &str = "app/pubspec.yaml";
 const LOCKED: &str = "app/pubspec.lock";
 const PROJECT: [(&str, &str); 2] = [(PUBSPEC, SPEC), (LOCKED, LOCK)];
@@ -101,6 +108,138 @@ fn a_move_of_versions_of_dart_packages_is_a_yes() {
         ),
     ];
     judge_rows(&PROJECT, &[], rows);
+}
+
+/// `LOCK` with two indirect packages and the direct one that `SPEC` names.
+fn tree() -> String {
+    LOCK.replace("sdks:", &format!("{NODE}{ANY}{DEEP}sdks:"))
+}
+
+#[test]
+fn a_move_that_brings_or_drops_indirect_dart_packages_is_a_yes() {
+    let (version, hash) = ((LOCKED, "10.7.0", "10.10.0"), (LOCKED, LETTER, FRESH));
+    let line = "app/pubspec.lock: sentry 10.7.0 -> 10.10.0";
+    let gone = "app/pubspec.lock: node_preamble 2.0.2 is gone";
+    let new = "app/pubspec.lock: more 1.0.0 is new";
+    let rows = vec![
+        yes(
+            "a package goes",
+            &[version, hash, (LOCKED, NODE, "")],
+            &[gone, line],
+        ),
+        yes(
+            "a package comes",
+            &[version, hash, (LOCKED, "sdks:", MORE)],
+            &[new, line],
+        ),
+        yes(
+            "three come and one goes",
+            &[
+                version,
+                hash,
+                (LOCKED, NODE, ""),
+                (LOCKED, "sdks:", MORE),
+                (LOCKED, "sdks:", OTHERS),
+            ],
+            &[
+                new,
+                gone,
+                "app/pubspec.lock: other 0.3.0 is new",
+                line,
+                "app/pubspec.lock: third 2.1.0 is new",
+            ],
+        ),
+        yes(
+            "only an indirect package moves, and another one goes",
+            &[
+                (LOCKED, "1.9.0", "1.9.1"),
+                (LOCKED, "«a3»", "«a4»"),
+                (LOCKED, NODE, ""),
+            ],
+            &[gone, "app/pubspec.lock: path 1.9.0 -> 1.9.1"],
+        ),
+        yes(
+            "a pin and its lock, and a package comes",
+            &[
+                (PUBSPEC, "^10.7.0", "^10.10.0"),
+                version,
+                hash,
+                (LOCKED, "sdks:", MORE),
+            ],
+            &["app/pubspec.yaml: sentry ^10.7.0 -> ^10.10.0", new, line],
+        ),
+    ];
+    judge_rows(&[(PUBSPEC, SPEC), (LOCKED, &tree())], &[], rows);
+}
+
+/// What another package needs comes and goes only in the known form, and only beside a move.
+fn other_comers() -> Vec<Row> {
+    let (version, hash) = ((LOCKED, "10.7.0", "10.10.0"), (LOCKED, LETTER, FRESH));
+    let comes = (LOCKED, "sdks:", MORE);
+    let adds = "app/pubspec.lock adds more, and only a hosted package that another one needs can come with a move";
+    let with = |name, swap, why| no(name, &[version, hash, comes, swap], why);
+    vec![
+        with(
+            "a new direct package",
+            (
+                LOCKED,
+                "transitive\n    description:\n      name: more",
+                "\"direct main\"\n    description:\n      name: more",
+            ),
+            adds,
+        ),
+        with(
+            "a new package from Git",
+            (
+                LOCKED,
+                "source: hosted\n    version: \"1.0.0\"\nsdks:",
+                "source: git\n    version: \"1.0.0\"\nsdks:",
+            ),
+            adds,
+        ),
+        with(
+            "a new package under another name",
+            (LOCKED, "name: more", "name: mare"),
+            adds,
+        ),
+        with(
+            "a new package from another address",
+            (
+                LOCKED,
+                "\"«b1»\"\n      url: \"https://pub.dev",
+                "\"«b1»\"\n      url: \"https://pub.example.invalid",
+            ),
+            "app/pubspec.lock takes more from another address than before",
+        ),
+        with(
+            "a new package with an old hash",
+            (LOCKED, "\"«b1»\"", LETTER),
+            "app/pubspec.lock gives more the hash of another package",
+        ),
+        no(
+            "a direct package goes",
+            &[version, hash, (LOCKED, ANY, "")],
+            "app/pubspec.lock removes any_package, and only a hosted package that another one needed can go with a move",
+        ),
+        no(
+            "a package comes and nothing moves",
+            &[comes],
+            "app/pubspec.lock adds more, and no package moves",
+        ),
+        no(
+            "a package goes and nothing moves",
+            &[(LOCKED, NODE, "")],
+            "app/pubspec.lock removes node_preamble, and no package moves",
+        ),
+        no(
+            "a new pin with its lock entries",
+            &[
+                (PUBSPEC, "  lints: 5.0.0", "  lints: 5.0.0\n  more: 1.0.0"),
+                comes,
+            ],
+            "app/pubspec.yaml more is added to dev_dependencies",
+        ),
+    ]
 }
 
 #[test]
@@ -190,6 +329,7 @@ fn another_change_of_a_dart_package_file_is_a_no() {
         ),
     ];
     judge_rows(&PROJECT, &[], rows);
+    judge_rows(&[(PUBSPEC, SPEC), (LOCKED, &tree())], &[], other_comers());
 }
 
 #[test]
@@ -260,7 +400,7 @@ fn another_change_of_a_dart_lock_is_a_no() {
                 hash,
                 (LOCKED, "sdks:", "  more:\n    version: \"1.0.0\"\nsdks:"),
             ],
-            "app/pubspec.lock adds more, and this lock does not say which package needs it",
+            "app/pubspec.lock adds more, and only a hosted package that another one needs can come with a move",
         ),
         no(
             "a package that goes",
@@ -273,7 +413,7 @@ fn another_change_of_a_dart_lock_is_a_no() {
                     "",
                 ),
             ],
-            "app/pubspec.lock removes flutter, and this lock does not say which package needed it",
+            "app/pubspec.lock removes flutter, and only a hosted package that another one needed can go with a move",
         ),
         no(
             "the range of the SDK",
