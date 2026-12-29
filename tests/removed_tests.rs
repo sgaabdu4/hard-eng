@@ -94,6 +94,14 @@ fn judged(project: &Project) -> Result<Found, Box<dyn Error>> {
         .collect()
 }
 
+/// Why the check stopped.
+fn untrusted(project: &Project) -> Result<String, Box<dyn Error>> {
+    match judge(&project.root, &project.base, &bun()?)? {
+        Outcome::Invalid(why) => Ok(why),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
 fn finding(file: &str, line: u32, message: &str) -> (String, u32, String) {
     (file.to_owned(), line, message.to_owned())
 }
@@ -1603,5 +1611,174 @@ fn a_test_file_that_takes_using_as_a_name_is_read() -> Fine {
         judged(&project)?,
         [finding("src/price.test.ts", 5, message)]
     );
+    Ok(())
+}
+
+const MAP: &str =
+    "{ \"imports\": { \"@std/assert\": \"jsr:@std/assert\", \"@own/\": \"./own/\" } }\n";
+
+/// #2040: Bun cannot load a test of Deno, and such a test failed the run without a fault.
+#[test]
+fn a_deno_test_that_bun_cannot_load_stops_no_removal_of_a_bun_test() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let deno = "import { assertEquals } from \"jsr:@std/assert\";\nimport { price } from \"../src/price.ts\";\nDeno.test(\"ten\", () => assertEquals(price(10), 2));\n";
+    let start = |name: &str, more: Files<'_>| {
+        let own = file(&[BULK, EDGE]);
+        let files = [
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", own.as_str()),
+            ("functions/deno.json", MAP),
+            ("functions/price_test.ts", deno),
+        ];
+        Project::new(name, &[&files[..], more].concat())
+    };
+    let edge = file(&[EDGE]);
+    let project = start("removed-beside-deno", &[("src/edge.test.ts", &edge)])?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?, []);
+
+    // Each other way to be a test that only Deno can run.
+    let case = "\nDeno.test(\"one\", () => {});\n";
+    let node = "import test from \"node:test\";\ntest(\"one\", () => {});\n";
+    for head in [
+        "import \"https://deno.land/std/assert/mod.ts\";",
+        "import \"npm:zod@3\";",
+        "import \"@std/assert\";",
+        "import \"@std/assert/equals\";",
+        "import \"@own/one.ts\";",
+        "import \"./help.ts\";",
+        "const { test } = Deno;",
+    ] {
+        let text = match head.starts_with("const") {
+            true => [head, "\ntest(\"one\", () => {});\n"].concat(),
+            false => [node, head, "\n"].concat(),
+        };
+        project.write("functions/price_test.ts", &text)?;
+        project.write("functions/help.ts", "import \"jsr:@std/assert\";\n")?;
+        assert_eq!(judged(&project)?, [], "{head}");
+    }
+    project.write(
+        "functions/price_test.ts",
+        &["import \"./gone.ts\";", case].concat(),
+    )?;
+    let why = untrusted(&project)?;
+    assert!(why.contains("functions/price_test.ts"), "{why}");
+
+    let project = start("removed-alone-beside-deno", &[])?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`. The tests that only Deno can run were not asked";
+    let found = judged(&project)?;
+    assert_eq!(found, [finding("src/price.test.ts", 4, message)]);
+    Ok(())
+}
+
+/// Such a test is left out only for what Deno alone knows. One that the change breaks stops the check, as before.
+#[test]
+fn a_test_in_a_deno_folder_that_the_change_or_a_fault_breaks_is_not_left_out() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let edge = file(&[EDGE]);
+    let own = file(&[BULK, EDGE]);
+    let start = |name: &str, deno: &str, more: Files<'_>| {
+        let files = [
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", own.as_str()),
+            ("functions/deno.json", "{}\n"),
+            ("functions/price_test.ts", deno),
+        ];
+        Project::new(name, &[&files[..], more].concat())
+    };
+    let price = "import { price } from \"../src/price.ts\";\n";
+    let case = "test(\"few\", () => deepStrictEqual(price(3), LIMIT));\n";
+
+    let help = "import { LIMIT } from \"../src/help.ts\";\n";
+    let deno = [NODE_TEST, price, help, case].concat();
+    let more = [
+        ("src/edge.test.ts", edge.as_str()),
+        ("src/help.ts", "export const LIMIT = 2;\n"),
+    ];
+    let project = start("removed-deno-broken", &deno, &more)?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    project.write("src/help.ts", "export const OTHER = 2;\n")?;
+    let why = untrusted(&project)?;
+    assert!(why.contains("functions/price_test.ts"), "{why}");
+
+    // It also uses Deno, but that does not stop Bun here.
+    let key = "export const key = () => Deno.env.get(\"KEY\");\n";
+    let use_key = "import { key } from \"./key.ts\";\n";
+    let deno = [NODE_TEST, price, help, use_key, case, "key;\n"].concat();
+    let more = [&more[..], &[("functions/key.ts", key)]].concat();
+    let project = start("removed-deno-broken-key", &deno, &more)?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?, []);
+    project.write("src/help.ts", "export const OTHER = 2;\n")?;
+    let why = untrusted(&project)?;
+    assert!(why.contains("functions/price_test.ts"), "{why}");
+
+    // The first run leaves a folder behind, and each later one fails there. No fault is caught.
+    let left = "import { mkdirSync } from \"node:fs\";\nconst LIMIT = 2;\nmkdirSync(new URL(\"./left\", import.meta.url));\n";
+    let deno = [NODE_TEST, price, left, "// Deno.test\n", case].concat();
+    let project = start("removed-deno-left", &deno, &[])?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let why = untrusted(&project)?;
+    assert!(why.contains("fail in the copy after the faults"), "{why}");
+    Ok(())
+}
+
+const NODE_TEST: &str =
+    "import test from \"node:test\";\nimport { deepStrictEqual } from \"node:assert\";\n";
+
+/// A test of Deno that Bun can load is asked like each other one.
+#[test]
+fn a_deno_test_that_bun_can_load_still_counts() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let node = |cases: &[&str]| {
+        let head = [
+            NODE_TEST,
+            "import { price } from \"../../src/price.ts\";\n\n",
+        ]
+        .concat();
+        [head, cases.concat()].concat()
+    };
+    let more = "test(\"bulk price\", () => deepStrictEqual(price(11), 1));\n";
+    let ten = "test(\"edge price\", () => deepStrictEqual(price(10), 2));\n";
+    let weak = "test(\"weak price\", () => deepStrictEqual(price(3), 2));\n";
+    let place = "supabase/functions/price_test.ts";
+
+    // The cases move from Bun to Deno word for word.
+    let old = ["import { test } from \"bun:test\";\nimport { deepStrictEqual } from \"node:assert\";\nimport { price } from \"./price.ts\";\n\n", more, ten].concat();
+    let project = Project::new(
+        "removed-to-deno",
+        &[("src/price.ts", PRICE), ("src/price.test.ts", &old)],
+    )?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    project.write(place, &node(&[more, ten]))?;
+    assert_eq!(judged(&project)?, []);
+
+    // Two other tests of Deno cover the one that goes.
+    let all = node(&[more, ten, weak]);
+    let project = Project::new("removed-of-deno", &[("src/price.ts", PRICE), (place, &all)])?;
+    project.write(place, &node(&[more, ten]))?;
+    project.write("src/price.test.ts", &file(&[LOOSE]))?;
+    assert_eq!(judged(&project)?, []);
+
+    // The new test of the changed line is one of Deno.
+    let project = Project::new(
+        "removed-for-deno",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK])),
+        ],
+    )?;
+    project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    let new = "test(\"new price\", () => deepStrictEqual([price(11), price(10)], [3, 4]));\n";
+    project.write(place, &node(&[new]))?;
+    assert_eq!(judged(&project)?, []);
     Ok(())
 }

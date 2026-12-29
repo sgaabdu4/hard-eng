@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "A request that removes a Bun test can pass in a project that has Deno tests that Bun cannot load.",
+  "scope": "The tests that stay, in test-rules and in hard-eng faults. A removed test of a Deno file is judged as before.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    { "id": "left-out", "text": "A Deno test that stays and that Bun cannot load, for something that only Deno knows, is left out. A finding that no other test catches a fault then says that such tests were not asked.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_deno_test_that_bun_cannot_load_stops_no_removal_of_a_bun_test" } },
+    { "id": "broken", "text": "A test in a Deno folder that the change or a planted fault breaks is not left out.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_test_in_a_deno_folder_that_the_change_or_a_fault_breaks_is_not_left_out" } },
+    { "id": "still-asked", "text": "A Deno test that Bun can load still counts among the tests that stay.",
+      "proof": { "kind": "test", "file": "tests/removed_tests.rs", "test": "a_deno_test_that_bun_can_load_still_counts" } }
+  ]
+}

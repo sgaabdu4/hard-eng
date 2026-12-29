@@ -7,7 +7,7 @@ use crate::prepared::{Copies, Prepared};
 use crate::report::{self, CaseEnd, Ended};
 use crate::verify::{self, BUN_FLAGS, is_test_file};
 use crate::work::{self, CheckError, TempFolder, io};
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -18,6 +18,9 @@ use std::time::{Duration, Instant};
 const LEAST_LIMIT: Duration = Duration::from_secs(10);
 /// 1 GiB in KiB.
 const LEAST_MEMORY: u64 = 1024 * 1024;
+/// Where Bun puts an error of a file that it could not load.
+const NO_CASE: &str = "(unhandled error)";
+pub(crate) const DENO_NOT_ASKED: &str = "The tests that only Deno can run were not asked";
 const UNHEARD: &str = "Bun ended with an error and its report names no failed test";
 
 pub(crate) struct Bench<'a> {
@@ -31,6 +34,8 @@ pub(crate) struct Bench<'a> {
     is_partial: bool,
     /// Which tests Playwright runs is read from the text of each one, so they are looked up one time.
     tests: OnceCell<BTreeSet<String>>,
+    /// The tests that Deno runs and that Bun could not load, so they are not asked.
+    unloaded: RefCell<BTreeSet<String>>,
     /// Dropped after the copy, so a signal ends the program only when the copy is removed.
     _cleanup: Hashing,
 }
@@ -102,6 +107,7 @@ impl Limit {
 
 pub(crate) struct Clean {
     pub(crate) tested: Tested,
+    tests: BTreeSet<String>,
     limit: Limit,
 }
 
@@ -139,6 +145,7 @@ pub(crate) fn with_copy<T>(
             lease,
             is_partial: copies.none_because.is_some(),
             tests: OnceCell::new(),
+            unloaded: RefCell::default(),
             reports: TempFolder::create("hard-eng-faults")?,
             _cleanup: cleanup,
         })
@@ -380,16 +387,85 @@ impl Bench<'_> {
                     time: Some(LEAST_LIMIT.max(started.elapsed() * 3)),
                     memory: LEAST_MEMORY.max(tested.peak.saturating_mul(3)),
                 };
-                Ok(Clean { tested, limit })
+                Ok(Clean {
+                    tested,
+                    tests: tests.clone(),
+                    limit,
+                })
             }
         })
+    }
+
+    /// Whether these tests still pass without a fault. None is left out here, or one that a fault broke would be.
+    pub(crate) fn still_passes(&self, clean: &Clean) -> Result<bool, CheckError> {
+        Ok(self.clean(&clean.tests)?.is_ok())
+    }
+
+    /// Those of these tests that Bun cannot load, each for something that only Deno knows.
+    fn only_for_deno(&self, tests: &BTreeSet<String>) -> Result<BTreeSet<String>, CheckError> {
+        self.run(tests, Limit::NONE, false)?;
+        let mut unloaded = BTreeSet::new();
+        let mut others = BTreeSet::new();
+        for (number, (folder, _)) in starts(&self.loaded, tests).into_iter().enumerate() {
+            let junit = self
+                .reports
+                .path()
+                .join(number.to_string())
+                .join("junit.xml");
+            let text = fs::read_to_string(junit).unwrap_or_default();
+            for case in report::junit_with_unloaded(&text).unwrap_or_default() {
+                let file = case
+                    .file
+                    .and_then(|file| crate::covered::project_path(folder, &file));
+                let Some(file) = file else {
+                    continue;
+                };
+                let is_for_deno = case.name == NO_CASE
+                    && matches!((&case.end, &case.said), (CaseEnd::Failed(Some(kind)), Some(said))
+                        if crate::languages::is_only_for_deno(&self.root, &file, kind, said));
+                if is_for_deno {
+                    unloaded.insert(file);
+                } else {
+                    others.insert(file);
+                }
+            }
+        }
+        Ok(&(&unloaded - &others) & tests)
+    }
+
+    /// The same for tests that stay. A test of Deno that Bun cannot load is left out, so it catches no fault.
+    pub(crate) fn clean_of_staying(
+        &self,
+        tests: &BTreeSet<String>,
+    ) -> Result<Result<Clean, String>, CheckError> {
+        loop {
+            let asked = tests - &*self.unloaded.borrow();
+            let clean = self.clean(&asked)?;
+            if clean.is_ok() {
+                return Ok(clean);
+            }
+            let is_of_deno = |file: &&String| crate::languages::is_of_deno(&self.root, file);
+            let deno: BTreeSet<String> = asked.iter().filter(is_of_deno).cloned().collect();
+            if deno.is_empty() {
+                return Ok(clean);
+            }
+            let gone = self.only_for_deno(&deno)?;
+            if gone.is_empty() {
+                return Ok(clean);
+            }
+            self.unloaded.borrow_mut().extend(gone);
+        }
+    }
+
+    /// What a finding adds when tests of Deno were left out.
+    pub(crate) fn deno_not_asked(&self) -> Option<&'static str> {
+        (!self.unloaded.borrow().is_empty()).then_some(DENO_NOT_ASKED)
     }
 
     pub(crate) fn planted(
         &self,
         file: &str,
         fault: &Fault,
-        tests: &BTreeSet<String>,
         clean: &Clean,
     ) -> Result<(Verdict, Tested), CheckError> {
         let source = self.text(file);
@@ -399,7 +475,7 @@ impl Bench<'_> {
         };
         let path = self.root.join(file);
         fs::write(&path, planted).map_err(io)?;
-        let tested = self.run(tests, clean.limit, true);
+        let tested = self.run(&clean.tests, clean.limit, true);
         fs::write(&path, source).map_err(io)?;
         let tested = tested?;
         // The run without the fault wrote a report, so a fault that ends Bun before that is noticed.
@@ -483,17 +559,19 @@ fn judged(bench: &Bench<'_>, faults: &[(String, Fault)]) -> Result<Vec<Verdict>,
             continue;
         }
         if !clean.contains_key(&tests) {
-            clean.insert(tests.clone(), bench.clean(&tests)?);
+            clean.insert(tests.clone(), bench.clean_of_staying(&tests)?);
         }
         let verdict = match clean.get(&tests) {
-            Some(Ok(clean)) => bench.planted(file, fault, &tests, clean)?.0,
+            Some(Ok(clean)) => bench.planted(file, fault, clean)?.0,
             Some(Err(why)) => Verdict::NotJudged(why.clone()),
             None => Verdict::NotJudged("no run without a fault".to_owned()),
         };
         found.push((tests, verdict));
     }
     for (tests, before) in &clean {
-        if before.is_ok() && bench.clean(tests)?.is_err() {
+        if let Ok(before) = before
+            && !bench.still_passes(before)?
+        {
             let why = "the tests fail in the copy after the faults also without one, so a test leaves something behind";
             for (_, verdict) in found.iter_mut().filter(|(of, _)| of == tests) {
                 *verdict = Verdict::NotJudged(why.to_owned());
@@ -507,8 +585,8 @@ pub(crate) fn report(options: &verify::Options) -> Result<work::Summary, CheckEr
     let loaded = work::load(&options.root, &options.base)?;
     let (all, unread) = changed_faults(&loaded)?;
     let (chosen, left) = planted::capped(all);
-    let verdicts = if chosen.is_empty() {
-        Vec::new()
+    let (verdicts, deno) = if chosen.is_empty() {
+        (Vec::new(), None)
     } else {
         let units = chosen.iter().map(|(file, _)| file.as_str()).collect();
         with_copy(&loaded, &options.tools.bun, &units, |bench| {
@@ -521,18 +599,19 @@ pub(crate) fn report(options: &verify::Options) -> Result<work::Summary, CheckEr
                     )));
                 }
             }
-            judged(bench, &chosen)
+            Ok((judged(bench, &chosen)?, bench.deno_not_asked()))
         })?
     };
     Ok(work::Summary {
         passed: true,
-        lines: told(&chosen, &verdicts, left, unread),
+        lines: told(&chosen, &verdicts, deno, left, unread),
     })
 }
 
 fn told(
     chosen: &[(String, Fault)],
     verdicts: &[Verdict],
+    deno: Option<&str>,
     left: usize,
     unread: Vec<String>,
 ) -> Vec<String> {
@@ -555,6 +634,9 @@ fn told(
             Verdict::Survived => lines.push(format!("survived: {place}")),
             Verdict::NotJudged(why) => lines.push(format!("not judged: {place}: {why}")),
         }
+    }
+    if let Some(deno) = deno.filter(|_| verdicts.contains(&Verdict::Survived)) {
+        lines.push(format!("{deno}."));
     }
     lines.extend(unread.into_iter().map(|why| format!("not judged: {why}")));
     if left > 0 {
