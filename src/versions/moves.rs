@@ -4,13 +4,14 @@ use super::move_packages::folder_of_lock;
 use super::rule::{Known, Verdict};
 use super::tell::{Said, stays, stored};
 use super::tree::{Found, From, Held, Kind, Tree};
-use super::{Asked, holds, move_actions, move_packages, now};
+use super::{Asked, holds, move_actions, move_packages, move_sdks, now};
 use crate::booking::Hold;
 use crate::git::{self, GitError, shell_word};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub(super) struct Order {
     asked: Asked,
     names: BTreeSet<String>,
@@ -40,6 +41,25 @@ impl Order {
             names,
             kind,
         })
+    }
+
+    /// The order with the kind that its names have here: `flutter` and `dart` are SDKs.
+    fn of(&self, here: &Found) -> Order {
+        let is = |name: &str, kind: Kind| {
+            let mut held = here.held.iter();
+            held.any(|one| one.kind == kind && one.name == name)
+        };
+        let are_sdks = self.kind == Kind::Package
+            && !self.names.is_empty()
+            && self
+                .names
+                .iter()
+                .all(|name| is(name, Kind::Sdk) && !is(name, Kind::Package));
+        let mut order = self.clone();
+        if are_sdks {
+            order.kind = Kind::Sdk;
+        }
+        order
     }
 }
 
@@ -249,8 +269,8 @@ fn branch(root: &Path) -> Result<String, String> {
 struct Plan<'a> {
     steps: Vec<Step<'a>>,
     lines: Vec<String>,
-    /// Actions that are due while packages move.
-    others: usize,
+    /// Actions and SDKs that are due while packages move.
+    others: BTreeMap<Kind, BTreeSet<&'a str>>,
     /// If a version in use can have a known fault, and it is not known what repairs it.
     is_open: bool,
 }
@@ -268,12 +288,18 @@ fn plan<'a>(
             .any(|one| one.kind == order.kind && one.name == *name)
     };
     if let Some(name) = order.names.iter().find(|name| !is_there(name)) {
+        let is_sdk = |one: &Held| one.kind == Kind::Sdk && one.name == *name;
+        if here.held.iter().any(is_sdk) {
+            return Err(format!(
+                "{name} is an SDK, and it moves apart from the packages. Next step: hard-eng versions move {name}"
+            ));
+        }
         return Err(format!("no {word} {name} is in use here, so nothing moves"));
     }
     let now = now()?;
     let mut steps: BTreeMap<(&str, &str, String), Step<'a>> = BTreeMap::new();
     let mut lines = BTreeSet::new();
-    let mut others = BTreeSet::new();
+    let mut others: BTreeMap<Kind, BTreeSet<&str>> = BTreeMap::new();
     let mut is_open = false;
     for held in &here.held {
         let is_named = order.names.contains(&held.name);
@@ -307,8 +333,8 @@ fn plan<'a>(
             }
         };
         if held.kind != order.kind {
-            if held.kind == Kind::Action {
-                others.insert(&held.name);
+            if matches!(held.kind, Kind::Action | Kind::Sdk) {
+                others.entry(held.kind).or_default().insert(&held.name);
             }
             continue;
         }
@@ -317,7 +343,7 @@ fn plan<'a>(
         }
         let folder = match &held.from {
             From::Bun { folder, .. } => folder,
-            From::Host { .. } | From::Tool(_) | From::Pub(_) => "",
+            From::Host { .. } | From::Tool(_) | From::Pub(_) | From::Sdk => "",
         };
         let released = known.releases.get(&to).copied().flatten();
         let age = ages.whole(held);
@@ -340,7 +366,7 @@ fn plan<'a>(
     Ok(Plan {
         steps: steps.into_values().collect(),
         lines: lines.into_iter().collect(),
-        others: others.len(),
+        others,
         is_open,
     })
 }
@@ -354,6 +380,7 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
     let branch = branch(&root)?;
     let copy = stored(&root, &order.asked)?;
     let here = Tree::present(&root)?.read();
+    let order = &order.of(&here);
     let holds = holds::read(&root, copy.read / super::rule::DAY);
     let Plan {
         steps,
@@ -366,8 +393,15 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
         &copy.names,
         (&holds, &Ages::read(&root, &here), copy.read),
     )?;
+    let mut files = BTreeSet::new();
     let done = match order.kind {
         Kind::Action => move_actions::run(&root, &steps)?,
+        Kind::Sdk => {
+            let done = move_sdks::run(&root, &steps)?;
+            files.extend(done.files);
+            lines.extend(done.lines);
+            done.whys
+        }
         Kind::Package | Kind::Tool | Kind::Dart => move_packages::run(&root, &steps)?,
     };
     let word = order.kind.word();
@@ -380,7 +414,6 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
         lines.push(format!("hard-eng versions move: no {word}{beside} is due"));
     }
     let mut is_late = is_open;
-    let mut files = BTreeSet::new();
     for (step, why) in steps.iter().zip(done) {
         match why {
             None => {
@@ -400,14 +433,18 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
     if !files.is_empty() {
         lines.extend(steps_of_git(order, &branch, &files));
     }
-    if others > 0 {
-        let (count, are) = if others == 1 {
-            ("1 action", "is")
+    for (kind, names) in others {
+        let (word, are) = match names.len() {
+            1 => (format!("1 {}", kind.word()), "is"),
+            count => (format!("{count} {}s", kind.word()), "are"),
+        };
+        let what = if kind == Kind::Action {
+            "--actions".to_owned()
         } else {
-            (&*format!("{others} actions"), "are")
+            Vec::from_iter(names).join(" ")
         };
         lines.push(format!(
-            "{count} {are} due too. Next step on a branch of its own: hard-eng versions move --actions"
+            "{word} {are} due too. Next step on a branch of its own: hard-eng versions move {what}"
         ));
     }
     Ok(Said { lines, is_late })
@@ -441,6 +478,9 @@ fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<St
             ));
         }
     }
+    if order.kind == Kind::Sdk {
+        lines.push("  get the new SDK on this machine, and run its pub get in each package. If that adds or removes a package in a lock, the request needs a plan".to_owned());
+    }
     lines.extend([
         format!("  {git} diff"),
         format!("  {git} add -- {}", named.join(" ")),
@@ -448,11 +488,13 @@ fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<St
         format!("  {git} push -u origin {}", shell_word(Path::new(branch))),
         "  open the request with your own sign-in, so that its checks start".to_owned(),
     ]);
-    if order.kind == Kind::Action {
-        lines.push(
-            "Keep packages out of this request: decide keeps a change of a workflow for a person"
-                .to_owned(),
-        );
-    }
+    let what = match order.kind {
+        Kind::Action => "packages",
+        Kind::Sdk => "packages that pub get does not move by itself",
+        _ => return lines,
+    };
+    lines.push(format!(
+        "Keep {what} out of this request: decide keeps a change of a workflow for a person"
+    ));
     lines
 }
