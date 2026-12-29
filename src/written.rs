@@ -4,12 +4,23 @@ use crate::{git, plain, tsc};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// What the stop of each job begins with.
+pub(crate) const STOPPED: &str = ": a file changed during the run, so no record was written";
+
+/// The first line of a job that stopped because of this file.
+pub(crate) fn stopped(job: &str, file: Option<&str>) -> String {
+    let named = file.map(|file| format!(": {}", plain::one_line(file)));
+    format!("{job}{STOPPED}{}", named.unwrap_or_default())
+}
+
 /// What changed on the disk while the tests ran.
 pub(crate) enum Moved {
     Nothing,
     /// Only files that Git ignores and that no kind, settings file or link makes an input.
     Output(String),
     Input(String),
+    /// A file that Git holds or would hold.
+    Edited(String),
     Refused(Unnamed),
 }
 
@@ -26,7 +37,7 @@ impl Moved {
                     "Next step: write the snapshot with `bun test <the test file>`, read it, and keep it with the test. Then run hard-eng verify again.".to_owned(),
                 ]);
             }
-            Self::Input(what) => format!(
+            Self::Input(what) | Self::Edited(what) => format!(
                 "{} changed during the run, and verify reads it, so nothing was stored, no record was written and no result is given",
                 plain::one_line(what)
             ),
@@ -74,8 +85,9 @@ pub(crate) enum Look {
     /// Only files moved that no job reads, so the results count and are not stored.
     Beside(String),
     /// An input was written and holds its old bytes again, so nobody knows which bytes the jobs saw.
-    Back,
-    Changed,
+    Back(String),
+    /// With the first input that is another one now.
+    Changed(Option<String>),
 }
 
 /// `read` holds the files that the type job read. Without it each source file counts as read.
@@ -87,8 +99,10 @@ pub(crate) fn look(
 ) -> Look {
     let judged = |changed| judge_these(top, (before, after), changed, read, true);
     let rewritten = before.rewritten(after);
-    if !rewritten.is_empty() && matches!(judged(rewritten), Moved::Input(_)) {
-        return Look::Back;
+    if !rewritten.is_empty()
+        && let Moved::Input(file) = judged(rewritten)
+    {
+        return Look::Back(file);
     }
     if before.digest() == after.digest() {
         return Look::Same;
@@ -97,7 +111,8 @@ pub(crate) fn look(
         Moved::Output(_) => Look::Beside(
             "a file that Git ignores and that no job reads changed during the run".to_owned(),
         ),
-        _ => Look::Changed,
+        Moved::Input(file) => Look::Changed(Some(file)),
+        _ => Look::Changed(None),
     }
 }
 

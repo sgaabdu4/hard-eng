@@ -18,7 +18,6 @@ const LONGEST_NAME: usize = 200;
 const MOST_NAMED: usize = 10;
 /// The lines after one of these are no lines of the report.
 const ENDS: [&str; 3] = ["Next step: ", "hard-eng check: ", "hard-eng: "];
-const MOVED: &str = ": a file changed during the run, so no record was written";
 
 /// One cause of a report: its job or rule and its file.
 pub(crate) struct Cause {
@@ -40,7 +39,11 @@ impl Report<'_> {
     /// `clean` names a line of an unknown form without the parts that vary from run to run.
     pub(crate) fn causes(&self, clean: impl Fn(&str) -> String) -> Vec<Cause> {
         let mut found: Vec<Cause> = Vec::new();
-        if self.lines.iter().any(|line| line.ends_with(MOVED)) {
+        if self
+            .lines
+            .iter()
+            .any(|line| line.contains(crate::written::STOPPED))
+        {
             return found;
         }
         let lines = self
@@ -584,7 +587,7 @@ mod tests {
     fn a_report_of_files_that_moved_during_the_run_names_no_cause() {
         let lines = [
             "a.ts:3 TS1: x (js-types)",
-            "js-lint: a file changed during the run, so no record was written",
+            "js-lint: a file changed during the run, so no record was written: a.ts",
         ]
         .map(str::to_owned);
         let report = Report {
