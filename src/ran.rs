@@ -33,6 +33,8 @@ const RECORDER_FILE: &str = "hard-eng-recorder.ts";
 /// More changed files than this cost more time to compare than their tests save.
 const COMPARED: usize = 60;
 const REASONS: usize = 5;
+/// It is another one in each checkout, whatever the files are.
+const GIT: &str = ".git";
 
 type Paths = BTreeSet<String>;
 /// A script, a file, the place of what a test left out of the script, and whether the recorder heard it.
@@ -128,9 +130,24 @@ impl Book {
         let real = root.canonicalize().map_err(io)?;
         let shown = [git::shown(root), git::shown(&real)];
         self.tests
-            .retain(|_, kept| !shown.iter().any(|root| kept.suite.contains(root)));
+            .retain(|_, kept| !shown.iter().any(|root| tells(&kept.suite, root)));
         serde_json::to_vec(&self).map_err(|why| CheckError(why.to_string()))
     }
+}
+
+/// Whether a part of a report holds the text, which can stand there as XML writes it.
+fn tells(suite: &str, text: &str) -> bool {
+    const SIGNS: [(&str, &str); 5] = [
+        ("&", "&amp;"),
+        ("<", "&lt;"),
+        (">", "&gt;"),
+        ("\"", "&quot;"),
+        ("'", "&apos;"),
+    ];
+    let escaped = SIGNS.iter().fold(text.to_owned(), |text, (sign, name)| {
+        text.replace(sign, name)
+    });
+    suite.contains(text) || suite.contains(&escaped)
 }
 
 fn kept(place: &Path) -> Option<Book> {
@@ -172,9 +189,10 @@ impl Ran {
             folder: Some(folder),
             recorder,
         };
-        let last = || kept(ran.last.as_deref()?);
-        if let Some(book) = kept(&ran.place).or_else(last)
-            && let Err(why) = ran.keep(loaded, book)
+        let own = kept(&ran.place).map(|book| (book, false));
+        let last = || Some((kept(ran.last.as_deref()?)?, true));
+        if let Some((book, is_handed)) = own.or_else(last)
+            && let Err(why) = ran.keep(loaded, book, is_handed)
         {
             work::stat(&format!(
                 "js-test: no earlier result is kept, because {why}"
@@ -183,8 +201,8 @@ impl Ran {
         Ok(Some(ran))
     }
 
-    /// Takes over the records of the tests that no edit since can change.
-    fn keep(&mut self, loaded: &Loaded, mut book: Book) -> Result<(), String> {
+    /// Takes over the records of the tests that no edit since can change. With `is_handed` they come from another checkout.
+    fn keep(&mut self, loaded: &Loaded, mut book: Book, is_handed: bool) -> Result<(), String> {
         if book.ground != self.ground {
             return Err("something beside the project's files changed".to_owned());
         }
@@ -193,7 +211,7 @@ impl Ran {
             .filter(|file| self.files.get(*file) != book.files.get(*file))
             .cloned()
             .collect();
-        if changed.is_empty() {
+        if changed.is_empty() && !is_handed {
             self.book = book;
             return Ok(());
         }
@@ -239,6 +257,7 @@ impl Ran {
                     let depth = moved.contains(file).then(|| new.count() + 1);
                     (file.clone(), readers.of(file, depth.unwrap_or_default()))
                 })
+                .chain(is_handed.then(|| (GIT.to_owned(), readers.of(GIT, 0))))
                 .collect(),
             readers: &readers,
             moved: &moved,
@@ -253,7 +272,11 @@ impl Ran {
         let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
         for (test, kept) in &book.tests {
             let own = changed.contains(test).then(|| format!("{test} changed"));
-            if let Some(why) = own.or_else(|| judge.why(kept)) {
+            let place = || {
+                let is_told = is_handed && judge.sees_checkout(kept);
+                is_told.then(|| "they can tell one checkout from another".to_owned())
+            };
+            if let Some(why) = own.or_else(place).or_else(|| judge.why(kept)) {
                 *reasons.entry(why).or_default() += 1;
                 // Another changed script can lead past this one now.
                 let loaded: Paths = kept
@@ -667,6 +690,8 @@ struct Marks {
     hides: Paths,
     /// It can ask for the numbers of lines.
     tells: Paths,
+    /// It asks for the folder that it runs in.
+    homes: Paths,
 }
 
 const TELLS: [&str; 10] = [
@@ -705,6 +730,7 @@ impl Marks {
                 (&mut marks.mocks, &["mock"][..]),
                 (&mut marks.hides, &HIDES),
                 (&mut marks.tells, &TELLS),
+                (&mut marks.homes, &["cwd()", "{ cwd }", "PWD"]),
             ] {
                 if has(words) {
                     paths.insert(script.clone());
@@ -765,6 +791,17 @@ impl Heard {
 }
 
 impl Judge<'_> {
+    /// Whether the test looked at Git's own files or asks for the folder that it runs in.
+    fn sees_checkout(&self, kept: &Kept) -> bool {
+        let heard = &kept.heard;
+        let mut seen = heard.reads.iter().chain(&heard.trees).chain(&heard.walks);
+        seen.any(|path| path.split('/').any(|part| part.eq_ignore_ascii_case(GIT)))
+            || kept
+                .files
+                .keys()
+                .any(|one| self.marks().homes.contains(one))
+    }
+
     /// Why the test can end in another way now.
     fn why(&self, kept: &Kept) -> Option<String> {
         self.leading.iter().find_map(|(file, leading)| {
@@ -946,5 +983,16 @@ impl Judge<'_> {
         let answer = ask();
         self.answers.borrow_mut().insert(place, answer);
         answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_report_tells_a_folder_also_as_xml_writes_it() {
+        let suite = "<testcase name=\"in /a/R&amp;D/ws\" />";
+        assert!(super::tells(suite, "/a/R&D/ws"));
+        assert!(super::tells("<testcase name=\"in /a/ws\" />", "/a/ws"));
+        assert!(!super::tells(suite, "/a/ws"));
     }
 }

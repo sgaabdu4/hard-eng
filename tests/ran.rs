@@ -1003,3 +1003,56 @@ fn a_result_that_names_its_checkout_stays_there() -> Done {
     assert_eq!(ran, names(&["place"]), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_test_that_can_tell_its_checkout_from_another_runs_in_each() -> Done {
+    let kind = one_test(
+        "kind",
+        "import { statSync } from \"node:fs\";",
+        "expect(statSync(`${import.meta.dir}/../../../.git`).isDirectory()).toBe(true);",
+    );
+    let head = one_test(
+        "head",
+        "import { existsSync } from \"node:fs\";",
+        "expect(existsSync(`${import.meta.dir}/../../../.git/HEAD`)).toBe(true);",
+    );
+    let started = one_test(
+        "started",
+        "",
+        "expect(Bun.spawnSync([\"git\", \"-C\", import.meta.dir, \"branch\", \"--show-current\"]).stdout.toString().trim()).not.toBe(\"\");",
+    );
+    let shell = one_test(
+        "shell",
+        "",
+        "expect((await Bun.$`git -C ${import.meta.dir} branch --show-current`.text()).trim()).not.toBe(\"\");",
+    );
+    let folder = one_test(
+        "folder",
+        "import { basename } from \"node:path\";",
+        "expect(basename(process.cwd())).toBe(\"ws\");",
+    );
+    let files = [
+        ("packages/shared/src/kind.test.ts", kind.as_str()),
+        ("packages/shared/src/head.test.ts", &head),
+        ("packages/shared/src/started.test.ts", &started),
+        ("packages/shared/src/shell.test.ts", &shell),
+        ("packages/shared/src/folder.test.ts", &folder),
+    ];
+    let known = Known::new("ran-beside-git", &files)?;
+    let all = ["folder", "head", "kind", "shell", "started"];
+    // The same files on another base, so that no result of the whole job is there.
+    let mut same = beside(&known, "same")?;
+    same.0.base = git(&same.0.root, &["rev-parse", "HEAD~1"])?;
+    fs::write(same.0.root.join("notes.txt"), "One note.\n")?;
+    let (is_green, ran, said) = same.verify(&[])?;
+    assert!(!is_green, "{said}");
+    assert_eq!(ran, names(&all), "{said}");
+    let edited = beside(&known, "edited")?;
+    fs::write(edited.0.root.join("notes.txt"), "One note.\n")?;
+    let ran = edited.after(false, TWO.0, TWO.1)?;
+    assert_eq!(
+        ran,
+        names(&["folder", "head", "kind", "shell", "started", "two"])
+    );
+    Ok(())
+}

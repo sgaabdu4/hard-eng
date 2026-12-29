@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "On a computer an edit runs again only the JavaScript tests that ran the changed code, or that can see the change in another way. The others keep their last green result.",
-  "scope": "JavaScript and TypeScript tests in `verify` on a computer. GitHub and each run with `CI` still start every test that the change can reach. A test keeps a result only from a green run, with the functions that it called, the files that it loaded, opened or listed, and the programs that it started. A change of a package, a setting or another file that any test can depend on runs all of them. A changed script is loaded by at least one test in its new text. Open: a test that takes the number of a line by a name of its own (`const { line } = error`), or whose library takes the text of a function of the project, can keep an old result until GitHub runs it. A result that hangs on the time of day or on the order of the tests was not certain before either.",
+  "scope": "JavaScript and TypeScript tests in `verify` on a computer. GitHub and each run with `CI` still start every test that the change can reach. A test keeps a result only from a green run, with the functions that it called, the files that it loaded, opened or listed, and the programs that it started. A change of a package, a setting or another file that any test can depend on runs all of them. A changed script is loaded by at least one test in its new text. Open: a test that takes the number of a line by a name of its own (`const { line } = error`), or whose library takes the text of a function of the project, can keep an old result until GitHub runs it. A result that hangs on the time of day or on the order of the tests was not certain before either. A test whose result hangs on the name of the project's folder, taken from `import.meta`, can keep the result of another checkout until GitHub runs it.",
   "undo": "Revert the commit. The kept results lie in the folder `ran` of the data folder, which nothing else reads, and `clean` removes them after 14 days.",
   "criteria": [
     {
@@ -101,6 +101,15 @@
         "kind": "test",
         "file": "tests/ran.rs",
         "test": "a_new_checkout_takes_over_what_the_last_one_ran"
+      }
+    },
+    {
+      "id": "tells-its-checkout",
+      "text": "A test that looks at Git's own files, starts a program or asks for its working folder runs in each new checkout.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/ran.rs",
+        "test": "a_test_that_can_tell_its_checkout_from_another_runs_in_each"
       }
     }
   ]
