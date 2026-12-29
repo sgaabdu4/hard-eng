@@ -900,7 +900,18 @@ fn a_package_that_stands_twice_is_compared_with_the_entry_that_it_follows() {
         low,
         high,
     );
+    // The highest one stays, and another place falls.
+    let beside = |delta| {
+        lock(&[
+            ("a", "a@1.0.0", r#""delta": "~1.2.0 || ~1.4.0""#),
+            ("b", "b@1.0.0", any),
+            ("delta", "delta@1.5.0", ""),
+            ("a/delta", delta, ""),
+        ])
+    };
     for (before, after, is_lower) in [
+        (&beside("delta@1.4.0"), beside("delta@1.2.0"), true),
+        (&beside("delta@1.2.0"), beside("delta@1.4.0"), false),
         (&twice, falls, true),
         (&twice, rises, false),
         (&newer_on_top, one(low, "x@1.8.1", "delta@1.2.0"), false),

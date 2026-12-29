@@ -598,7 +598,8 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
             .map(|entry| (entry.name.to_owned(), entry.source.to_owned()))
             .collect()
     };
-    let is_lower = |name: &str| gets_lower(name, (&was, &before), (&is, &after));
+    // One place can get an older version while the highest one of the package stays.
+    let is_lower = |name: &str, _: bool| gets_lower(name, (&was, &before), (&is, &after));
     sets::moves(&standard(&was), &standard(&is), is_lower)
 }
 

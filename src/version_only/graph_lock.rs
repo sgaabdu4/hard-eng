@@ -195,7 +195,7 @@ pub(super) fn moves(
             .map(|node| (node.name.clone(), node.version.clone()))
             .collect()
     };
-    let moved = sets::moves(&set(old), &set(new), |_| true)?;
+    let moved = sets::moves(&set(old), &set(new), |_, has_fallen| has_fallen)?;
     for (id, own) in is.iter().filter(|(_, node)| !node.is_published) {
         let Some(before) = was.get(id) else { continue };
         let before = direct(old, before);
