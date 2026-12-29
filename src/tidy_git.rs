@@ -330,7 +330,11 @@ pub(crate) fn has_work_on(common: &Path, branch: &str) -> bool {
             let says = |file: &str, wanted: &str| {
                 fs::read_to_string(admin.join(file)).is_ok_and(|text| text.trim_end() == wanted)
             };
-            says("rebase-merge/head-name", &name)
+            // A rebase with `--update-refs` moves these branches at its end.
+            let moves = fs::read_to_string(admin.join("rebase-merge/update-refs"))
+                .is_ok_and(|text| text.lines().any(|line| line == name));
+            moves
+                || says("rebase-merge/head-name", &name)
                 || says("rebase-apply/head-name", &name)
                 || says("BISECT_START", branch)
         })

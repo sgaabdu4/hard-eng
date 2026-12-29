@@ -242,6 +242,10 @@ fn run(common: &Path) -> Result<(), String> {
         return Ok(());
     };
     let root = main_of(&common)?;
+    // A stopped run can have left one, and its branch can be another one now.
+    for tree in tidy_git::trees(&root)?.iter().skip(1) {
+        bring_back(&tree.path).ok();
+    }
     let is_due = |note: &&Note| note.may_go() && note.due <= now();
     let due: Vec<Note> = notes(&common).iter().filter(is_due).cloned().collect();
     for note in due.iter().rev() {
@@ -275,12 +279,17 @@ fn main_of(common: &Path) -> Result<PathBuf, String> {
 
 /// Sets aside each worktree of the merge and deletes its local branch, or says why something stays.
 fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
+    if repository.common.join("reftable").is_dir() {
+        return Err(
+            "this repository keeps its log as a reftable, so only `hard-eng tidy` by hand cleans it".into(),
+        );
+    }
     let own: Vec<Tree> = repository.trees.iter().skip(1).cloned().collect();
     for tree in own.iter().filter(|tree| note.is_of(tree)) {
+        bring_back(&tree.path)?;
         if note.proves(tree).is_none() {
             return Err("its branch has commits that were not merged".into());
         }
-        bring_back(&tree.path)?;
         // A folder that is not there can be moved or on a disk that is away, so `assess` keeps it until Git prunes it.
         let done = repository.assess(tree).map_err(|why| why.what)?;
         refuse_worker(&done)?;
@@ -293,8 +302,8 @@ fn settle(repository: &mut Repository, note: &Note) -> Result<(), String> {
     delete_branch(repository, note)
 }
 
-/// Where a worktree is while it is looked at for the last time. Beside its place each relative link in it holds.
-fn beside(tree: &Path) -> PathBuf {
+/// Where a worktree is while it is looked at for the last time. Beside its place its own relative links hold.
+pub(crate) fn beside(tree: &Path) -> PathBuf {
     let mut name = std::ffi::OsString::from(".hard-eng-");
     name.push(tree.file_name().unwrap_or_default());
     tree.with_file_name(name)
@@ -305,6 +314,9 @@ fn bring_back(tree: &Path) -> Result<(), String> {
     let moved = beside(tree);
     if moved.join(".git").symlink_metadata().is_err() {
         return Ok(());
+    }
+    if fs::read_link(tree).is_ok_and(|to| to.file_name() == moved.file_name()) {
+        fs::remove_file(tree).ok();
     }
     fs::rename(&moved, tree).map_err(|error| {
         format!(
@@ -387,9 +399,18 @@ fn put_away(
     moved: &Path,
 ) -> Result<PathBuf, String> {
     let anchor = &repository.anchor;
-    repository
-        .look_at_moved(tree, moved)
-        .map_err(|why| why.what)?;
+    // The Git folder of a submodule names the place of its checkout, so the old place leads here for this look.
+    let links = tidy_git::gitlinks(moved)?;
+    let is_set_up = |link: &PathBuf| moved.join(link).join(".git").symlink_metadata().is_ok();
+    let has_modules = links.iter().any(is_set_up);
+    if has_modules {
+        std::os::unix::fs::symlink(moved, &done.path).map_err(|error| error.to_string())?;
+    }
+    let looked = repository.look_at_moved(tree, moved);
+    if has_modules {
+        fs::remove_file(&done.path).map_err(|error| error.to_string())?;
+    }
+    looked.map_err(|why| why.what)?;
     let commits = logged(anchor, &done.admin.join("logs/HEAD"), &note.tip)?;
     let name = place(&repository.common, &done.path, now())?;
     let to = repository.common.join(ASIDE).join(&name);

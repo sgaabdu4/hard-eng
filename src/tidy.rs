@@ -254,6 +254,14 @@ impl Repository {
     /// What holds for the folder before Git is asked about its files.
     fn place(&self, tree: &Tree) -> Result<PathBuf, Why> {
         let path = tree.path.canonicalize().map_err(|_| {
+            let moved = crate::tidy_merged::beside(&tree.path);
+            if moved.exists() {
+                let (moved, place) = (git::shell_word(&moved), git::shell_word(&tree.path));
+                return why(
+                    format!("a clean-up that was stopped left it in {moved}"),
+                    format!("run `mv {moved} {place}`"),
+                );
+            }
             why(
                 "its folder is not there",
                 "run `git worktree prune` when the folder is gone for good",

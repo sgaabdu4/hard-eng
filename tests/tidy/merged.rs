@@ -506,7 +506,7 @@ fn a_worktree_with_a_submodule_goes_and_a_late_edit_in_the_submodule_keeps_it() 
         "{:?}",
         notes(&world)?
     );
-    why(&world, "late", "late.txt")?;
+    why(&world, "late", "not committed: vendor/lib")?;
     assert!(trees[1].symlink_metadata()?.is_dir());
     assert_eq!(
         fs::read_to_string(trees[1].join(name).join("late.txt"))?,
@@ -550,5 +550,17 @@ fn a_worktree_of_a_stopped_run_is_named_by_tidy_and_goes_back_with_its_new_commi
     run(&world)?;
     why(&world, "left", "not merged")?;
     assert!(trees[0].join("late.txt").exists() && !moved.exists());
+    Ok(())
+}
+
+#[test]
+fn a_repository_whose_log_is_not_read_here_keeps_the_worktree() -> Tested {
+    let (world, trees) = world("merged-reftable", &[], &["done"])?;
+    set_age(&world, &trees[0], 1)?;
+    fs::create_dir(common(&world).join("reftable"))?;
+    note(&world, &["done"], None)?;
+    run(&world)?;
+    why(&world, "done", "reftable")?;
+    assert!(trees[0].exists());
     Ok(())
 }
