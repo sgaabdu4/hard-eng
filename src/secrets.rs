@@ -48,6 +48,7 @@ const RULES: &str = include_str!("secret-rules.yml");
 const RULES_FILE: &str = "rules.yml";
 /// The rule of the scanner for a password in an address.
 const ADDRESS: &str = "betterleaks.generic-credential-uri";
+const MONGO: &str = "betterleaks.mongodb-connection-string";
 /// An own rule, and the rules of the scanner that name the same key.
 const TWICE: [(&str, &[&str]); 2] = [
     ("hard-eng.stripe-key", &["betterleaks.stripe-access-token"]),
@@ -70,6 +71,7 @@ const PROGRAM_TEXT: [&str; 22] = [
 ];
 const DATABASE: &str = "hard-eng.database-address";
 const SERVICE: &str = "hard-eng.service-address";
+pub(crate) const ADDRESS_RULES: [&str; 4] = [ADDRESS, MONGO, DATABASE, SERVICE];
 const FLAGS: [&str; 12] = [
     "scan",
     "--no-validate",
@@ -479,8 +481,9 @@ fn holds(text: &str, value: &str) -> bool {
 /// what stands under a common name of a key.
 fn read_lines<'a>(results: &'a [Finding], copies: &Path) -> BTreeMap<(&'a str, u32), String> {
     let mut wanted: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
-    let is_read =
-        |finding: &&Finding| [ADDRESS, first_scan::GENERIC].contains(&finding.rule_id.as_str());
+    let is_read = |finding: &&Finding| {
+        [ADDRESS, MONGO, first_scan::GENERIC].contains(&finding.rule_id.as_str())
+    };
     let found = results.iter().filter(is_read);
     for place in found.flat_map(|finding| &finding.locations) {
         let line = place.physical_location.region.start_line;
@@ -507,10 +510,17 @@ fn places(
     window: impl Fn(&str) -> u32,
 ) -> Result<(Places, Texts), String> {
     let lines = read_lines(results, copies);
-    let is_local = |place: &Place| {
+    let opens_nothing = |place: &Place| {
         let region = &place.physical_location.region;
         let line = lines.get(&(place.uri(), region.start_line))?;
-        address::is_local(line, region.start_column, region.end_column)
+        let (start, end) = (region.start_column, region.end_column);
+        let is_example = address::is_example_login(line, start, end) == Some(true);
+        Some(is_example || address::is_local(line, start, end)?)
+    };
+    let is_example_address = |place: &Place| {
+        let region = &place.physical_location.region;
+        let line = lines.get(&(place.uri(), region.start_line))?;
+        address::is_example_address(line, region.start_column, region.end_column)
     };
     let is_id = |place: &Place, path: &str| {
         let region = &place.physical_location.region;
@@ -550,7 +560,8 @@ fn places(
                 continue;
             }
             let is_made_up = match finding.rule_id.as_str() {
-                ADDRESS => is_local(place) == Some(true),
+                ADDRESS => opens_nothing(place) == Some(true),
+                MONGO => is_example_address(place) == Some(true),
                 PASSWORD => is_example(&file.path),
                 first_scan::GENERIC => is_id(place, &file.path) == Some(true),
                 FIREBASE => {
