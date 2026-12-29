@@ -144,5 +144,18 @@ fn a_project_with_no_finding_and_no_list_owes_nothing() -> Fine {
     assert_eq!(cleared.code, Some(0), "{}", cleared.text);
     assert!(cleared.holds("so nothing is owed"), "{}", cleared.text);
     assert!(!cleared.holds("old start"), "{}", cleared.text);
+
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo, "README.md", "# Shop\n\nPrints two prices.\n")?;
+    commit(&repo)?;
+    forget(&repo)?;
+    let unknown = old(&repo, &["--base", &base])?;
+    assert_eq!(unknown.code, Some(1), "{}", unknown.text);
+    whole(&repo)?;
+    let clear = old(&repo, &["--base", &base])?;
+    assert!(clear.holds("are not known"), "{}", clear.text);
+    assert_eq!(clear.code, Some(0), "{}", clear.text);
+    assert!(clear.holds("so nothing is owed"), "{}", clear.text);
+    assert!(!clear.holds("worktree add"), "{}", clear.text);
     Ok(())
 }

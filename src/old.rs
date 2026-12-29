@@ -901,6 +901,9 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(format!("{NO_TYPES}, so a first count of it can be refused"));
         found = Stored::Set(set);
     }
+    let is_without_counts = matches!((&start, &present), (Start::None, None));
+    let is_clear =
+        is_without_counts && matches!(stored(root, &tree)?, Stored::Set(set) if set.total() == 0);
     let of_base = match found {
         Stored::Set(set) => {
             lines.push(format!(
@@ -916,7 +919,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 short(&base),
                 why(none, "it")
             ));
-            if base_tree != tree && !asked.is_base_unjudged {
+            if base_tree != tree && !asked.is_base_unjudged && !is_clear {
                 lines.extend(make_base(asked, &base, &place));
             }
             None
@@ -953,34 +956,30 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 is_free: said.is_free,
             });
         }
-        (Start::None, None)
-            if let Some(before) = &of_base
-                && let now = stored(root, &tree)?
-                && (before.total() == 0
-                    || matches!(&now, Stored::Set(set) if set.total() == 0)) =>
-        {
-            let (is_free, line) = match now {
-                Stored::Set(set) if set.total() == 0 => (
-                    true,
-                    format!("now: 0 findings, so nothing is owed and this project needs no {FILE}"),
+        (Start::None, None) if is_clear => {
+            lines.push(format!(
+                "now: 0 findings, so nothing is owed and this project needs no {FILE}"
+            ));
+            return Ok(Said {
+                lines,
+                is_free: true,
+            });
+        }
+        (Start::None, None) if of_base.as_ref().is_some_and(|set| set.total() == 0) => {
+            lines.push(match stored(root, &tree)? {
+                Stored::Set(set) => format!(
+                    "now: {}. There is no {FILE}, so none of them is old. Next step: clear them, then hard-eng whole{flag}",
+                    some(set.total(), "finding")
                 ),
-                Stored::Set(set) => (
-                    false,
-                    format!(
-                        "now: {}. There is no {FILE}, so none of them is old. Next step: clear them, then hard-eng whole{flag}",
-                        some(set.total(), "finding")
-                    ),
+                none => format!(
+                    "The findings of the present files are not known, because {}. Next step: hard-eng whole{flag}",
+                    why(none, "the present files")
                 ),
-                none => (
-                    false,
-                    format!(
-                        "The findings of the present files are not known, because {}. Next step: hard-eng whole{flag}",
-                        why(none, "the present files")
-                    ),
-                ),
-            };
-            lines.push(line);
-            return Ok(Said { lines, is_free });
+            });
+            return Ok(Said {
+                lines,
+                is_free: false,
+            });
         }
         (Start::None, None) => {
             lines.push(format!(
