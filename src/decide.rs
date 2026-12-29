@@ -125,9 +125,16 @@ impl Witness for Host {
         let at = |rev: &str| way_minutes(config, rev);
         // The base can have moved since.
         let from = git::merge_base(&config.root, base, head).unwrap_or_else(|_| base.to_owned());
-        let is_time = changed.iter().any(|path| path == project::FILE) && at(&from)? != at(head)?;
+        // The names start at the top of the repository, and the project can stand below it.
+        let folder = git::prefix(&config.root)?;
+        let own = |path: &str| path.strip_prefix(&folder).map(str::to_owned);
+        let is_file = |path: &String| own(path).as_deref() == Some(project::FILE);
+        let is_time = changed.iter().any(is_file) && at(&from)? != at(head)?;
         changed.retain(|path| {
-            JUDGES.iter().any(|judge| path.starts_with(judge)) || (is_time && path == project::FILE)
+            let is_judge = |name: &str| JUDGES.iter().any(|judge| name.starts_with(judge));
+            is_judge(path)
+                || own(path).is_some_and(|name| is_judge(&name))
+                || (is_time && is_file(path))
         });
         if changed.is_empty() {
             Ok(Ok(()))

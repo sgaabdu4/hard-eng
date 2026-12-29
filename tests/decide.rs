@@ -229,6 +229,8 @@ fn run_json(head: &str, attempt: u32, status: &str) -> Value {
         "run_attempt": attempt,
         "status": status,
         "conclusion": "success",
+        "run_started_at": at(0),
+        "updated_at": at(5),
         "head_repository": {"full_name": REPO},
         "pull_requests": [run_pull(7, "develop", head)],
     })
@@ -249,6 +251,8 @@ fn job_json(name: &str, head: &str, attempt: u32, conclusion: &str) -> Value {
         "run_attempt": attempt,
         "status": "completed",
         "conclusion": conclusion,
+        "started_at": at(0),
+        "completed_at": at(5),
     })
 }
 
@@ -865,6 +869,62 @@ fn more_time_for_the_way_to_live_is_left_to_a_person() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+/// The project is not at the top of its repository, and the names of its files start there.
+#[test]
+fn the_judge_of_a_project_in_a_subfolder_is_left_to_a_person() -> Result<(), Box<dyn Error>> {
+    let top = scratch::scratch("decide-subfolder")?;
+    let root = top.join("apps/shop");
+    let put = |file: &str, text: &str| -> Result<(), Box<dyn Error>> {
+        let file = root.join(file);
+        fs::create_dir_all(file.parent().ok_or("a folder")?)?;
+        Ok(fs::write(file, text)?)
+    };
+    put("hard-eng.json", "{\"schema_version\": 1}\n")?;
+    put("notes.txt", "one\n")?;
+    git(&top, &["init", "-q", "-b", "main"])?;
+    git(&top, &["add", "-A"])?;
+    git(&top, &["commit", "-q", "-m", "base"])?;
+    let base = git(&top, &["rev-parse", "HEAD"])?;
+    for (file, change, is_refused) in [
+        (
+            "hard-eng.json",
+            "{\"schema_version\": 1, \"way_minutes\": 400}\n",
+            true,
+        ),
+        ("hard-eng.json", "{ \"schema_version\": 1}\n", false),
+        ("hard-eng.lock", "{}\n", true),
+        (".he/fetch.sh", "exit 0\n", true),
+        ("notes.txt", "two\n", false),
+    ] {
+        git(&top, &["checkout", "-q", "--detach", &base])?;
+        put(file, change)?;
+        git(&top, &["add", "-A"])?;
+        git(&top, &["commit", "-q", "-m", "change"])?;
+        let head = git(&top, &["rev-parse", "HEAD"])?;
+        git(&top, &["checkout", "-q", "--detach", &base])?;
+        let pull = pull(&head, &base);
+        let fake = serve(move |seen, _| {
+            if seen.target.ends_with("/pulls/7") {
+                Reply::json(&pull)
+            } else {
+                Reply::missing()
+            }
+        })?;
+        let out = program()?
+            .args(["decide", "--repo", REPO, "--pr", "7", "--root", "."])
+            .current_dir(&root)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_API_URL", fake.address())
+            .env("GITHUB_TOKEN", "test-token")
+            .output()?;
+        let answer = text(&out.stderr);
+        let is_told =
+            answer.contains("workflow-changed") && answer.contains(&format!("apps/shop/{file}"));
+        assert_eq!(is_told, is_refused, "{file} {change}: {answer}");
+    }
+    Ok(())
+}
+
 /// A job with the minutes of a day at which it was ready, began and ended.
 type Slot = (&'static str, u64, u64, u64);
 
@@ -1105,6 +1165,92 @@ fn a_time_that_the_host_does_not_give_is_told_and_stops_nothing() -> Result<(), 
         );
         assert!(answer.out.contains(&told), "{}", answer.out);
     }
+    Ok(())
+}
+
+/// The host can leave a time out. Then the jobs tell it, and without theirs nobody knows it.
+#[test]
+fn a_time_that_the_host_leaves_empty_hides_no_long_run() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-empty")?;
+    let told = "The time of the checks was not compared: the host gives no time for the job browsers of run";
+    for field in ["run_started_at", "updated_at"] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, LONG);
+        world.others_ran(&[QUICK; 5]);
+        world.runs[1][field] = Value::Null;
+        let answer = paced(&base, world)?;
+        assert!(answer.err.contains("checks-too-slow"), "{}", answer.err);
+    }
+    for (run, field) in [
+        (OWN, "started_at"),
+        (OWN, "completed_at"),
+        (1002, "completed_at"),
+    ] {
+        let mut world = standard(&base)?;
+        world.head_ran(&base.head, OWN, LONG);
+        world.others_ran(&[QUICK; 5]);
+        world.timed.get_mut(&(run, 1)).ok_or("the jobs")?[1][field] = Value::Null;
+        let answer = paced(&base, world)?;
+        assert_eq!(answer.code, Some(0), "{}", answer.err);
+        assert!(
+            answer.out.contains(&format!("{told} {run}")),
+            "{}",
+            answer.out
+        );
+    }
+    Ok(())
+}
+
+/// A good request is not refused because a time beside it is empty.
+#[test]
+fn an_empty_time_of_another_commit_refuses_nobody() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-empty-others")?;
+    // Three others took as long, but the host gives no end of their runs.
+    let mut world = standard(&base)?;
+    world.head_ran(&base.head, OWN, LONG);
+    world.others_ran(&[&[QUICK; 8][..], &[LONG; 3][..]].concat());
+    for run in &mut world.recent[8..] {
+        run["updated_at"] = Value::Null;
+    }
+    let answer = paced(&base, world)?;
+    assert_eq!(answer.code, Some(0), "{}", answer.err);
+
+    Ok(())
+}
+
+#[test]
+fn an_empty_time_of_a_newer_run_refuses_nobody() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-empty-newer")?;
+    // A newer run of the same commit did the long job, and nobody knows how long.
+    let mut world = standard(&base)?;
+    world.head_ran(&base.head, OWN, LONG);
+    world.head_ran(&base.head, OWN + 1, QUICK);
+    world.others_ran(&[QUICK; 5]);
+    world.timed.get_mut(&(OWN + 1, 1)).ok_or("the jobs")?[1]["completed_at"] = Value::Null;
+    let answer = paced(&base, world)?;
+    assert_eq!(answer.code, Some(0), "{}", answer.err);
+    assert!(
+        answer.out.contains("no time for the job browsers"),
+        "{}",
+        answer.out
+    );
+
+    Ok(())
+}
+
+#[test]
+fn a_second_attempt_gives_the_time_that_the_first_one_did_not() -> Result<(), Box<dyn Error>> {
+    let base = case("decide-real-time-empty-attempt")?;
+    let mut world = standard(&base)?;
+    world.head_ran(&base.head, OWN, QUICK);
+    world.runs[1]["run_attempt"] = json!(2);
+    let again = world.timed[&(OWN, 1)].clone();
+    world.timed.insert((OWN, 2), again);
+    world.timed.get_mut(&(OWN, 1)).ok_or("the jobs")?[1]["completed_at"] = Value::Null;
+    world.others_ran(&[QUICK; 5]);
+    let answer = paced(&base, world)?;
+    assert_eq!(answer.code, Some(0), "{}", answer.err);
+    assert!(!answer.out.contains("was not compared"), "{}", answer.out);
     Ok(())
 }
 

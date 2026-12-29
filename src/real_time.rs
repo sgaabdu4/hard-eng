@@ -2,6 +2,7 @@
 
 use crate::decision::Reason;
 use crate::host::{Job, Run};
+use std::cell::Cell;
 use std::cmp::Reverse;
 
 /// The goal: all checks of a request are through in this many minutes.
@@ -13,6 +14,9 @@ const COMPARED: usize = 8;
 
 /// The jobs of a run in one of its attempts.
 pub(crate) type Jobs<'a, E> = dyn Fn(&Run, u32) -> Result<Vec<Job>, E> + 'a;
+
+/// What is told when a job that ran has no time.
+type Unread = Cell<Option<String>>;
 
 /// What the time of the checks says about a merge.
 #[derive(Debug, PartialEq, Eq)]
@@ -54,8 +58,9 @@ fn is_whole(run: &Run) -> bool {
 }
 
 /// If the host's own times leave room for more than that many minutes. A second attempt hides the time of the first.
+/// Without a time of the run its jobs tell it.
 fn can_be_over(run: &Run, limit: u64) -> bool {
-    span(run).is_some_and(|span| run.run_attempt > 1 || span > limit * 60)
+    run.run_attempt > 1 || span(run).is_none_or(|span| span > limit * 60)
 }
 
 /// The seconds from the start of a run to its end, with each wait in it.
@@ -73,19 +78,22 @@ struct Worked {
 }
 
 impl Worked {
-    fn of(job: Job) -> Option<Worked> {
+    /// `Err` holds the name of a job that ran and whose time the host does not give.
+    fn of(job: Job) -> Result<Option<Worked>, String> {
         if matches!(job.conclusion.as_deref(), None | Some("skipped")) {
-            return None;
+            return Ok(None);
         }
-        let start = seconds(job.started_at.as_deref()?)?;
-        let end = seconds(job.completed_at.as_deref()?)?;
-        let ready = job.created_at.as_deref().and_then(seconds);
-        (start <= end).then(|| Worked {
+        let at = |time: &Option<String>| time.as_deref().and_then(seconds);
+        let (Some(start), Some(end)) = (at(&job.started_at), at(&job.completed_at)) else {
+            return Err(job.name);
+        };
+        let ready = at(&job.created_at);
+        Ok((start <= end).then(|| Worked {
             name: job.name,
             ready: ready.unwrap_or(start),
             start,
             end,
-        })
+        }))
     }
 
     fn took(&self) -> u64 {
@@ -94,12 +102,20 @@ impl Worked {
 }
 
 /// The jobs of a run that ran. Of a job that was run again the newest time counts, from the place that it had at first.
-fn worked<E>(run: &Run, jobs: &Jobs<'_, E>) -> Result<Vec<Worked>, E> {
+fn worked<E>(run: &Run, jobs: &Jobs<'_, E>, unread: &Unread) -> Result<Vec<Worked>, E> {
     let mut all: Vec<Worked> = Vec::new();
+    let mut without: Vec<String> = Vec::new();
     for attempt in 1..=run.run_attempt {
-        let found = jobs(run, attempt)?.into_iter().filter_map(Worked::of);
+        let mut found: Vec<Worked> = Vec::new();
+        for job in jobs(run, attempt)? {
+            match Worked::of(job) {
+                Ok(job) => found.extend(job),
+                Err(name) => without.push(name),
+            }
+        }
+        without.retain(|name| !found.iter().any(|job| job.name == *name));
         // A job that a later attempt only takes over is listed again, as made after its own start.
-        let found: Vec<Worked> = found.filter(|job| job.ready <= job.start).collect();
+        found.retain(|job| job.ready <= job.start);
         let earlier = std::mem::take(&mut all);
         let is_new = |old: &Worked| !found.iter().any(|job| job.name == old.name);
         let (kept, again): (Vec<_>, Vec<_>) = earlier.into_iter().partition(is_new);
@@ -109,6 +125,13 @@ fn worked<E>(run: &Run, jobs: &Jobs<'_, E>) -> Result<Vec<Worked>, E> {
                 (again.iter().find(|old| old.name == job.name)).map_or(job.ready, |old| old.ready),
             ..job
         }));
+    }
+    if let Some(name) = without.first() {
+        unread.set(Some(format!(
+            " The time of the checks was not compared: the host gives no time for the job {} of run {}.",
+            name.escape_default(),
+            run.id
+        )));
     }
     Ok(all)
 }
@@ -165,7 +188,8 @@ fn others<'a>(own: &Run, recent: &'a [Run]) -> Vec<&'a Run> {
     if all.iter().any(|run| run.path == own.path) {
         all.retain(|run| run.path == own.path);
     }
-    all.sort_by_key(|run| Reverse(span(run)));
+    // A run without a time can be a long one, and its jobs tell it.
+    all.sort_by_key(|run| Reverse(span(run).unwrap_or(u64::MAX)));
     all.truncate(COMPARED);
     all
 }
@@ -175,11 +199,12 @@ fn slowest<'a, E>(
     runs: &'a [Run],
     limit: u64,
     jobs: &Jobs<'_, E>,
+    unread: &Unread,
 ) -> Result<Option<(&'a Run, Row)>, E> {
     let whole = || runs.iter().filter(|run| is_whole(run));
     let mut most: Option<(&Run, Row)> = None;
     for run in whole().filter(|run| can_be_over(run, limit)) {
-        let row = row(&mut worked(run, jobs)?);
+        let row = row(&mut worked(run, jobs, unread)?);
         if most.as_ref().is_none_or(|(_, most)| row.took > most.took) {
             most = Some((run, row));
         }
@@ -187,16 +212,23 @@ fn slowest<'a, E>(
     let Some((own, own_row)) = most.filter(|(_, row)| row.took > limit * 60) else {
         return Ok(None);
     };
+    // It is over the limit already, and a job without a time makes it only longer.
+    unread.take();
     let longest = own_row.longest.as_ref().map(|(name, _)| name.clone());
     let mut newer: Vec<&Run> = whole()
         .filter(|run| run.path == own.path && run.id > own.id)
         .collect();
     newer.sort_by_key(|run| Reverse(run.id));
     for run in newer {
-        let mut worked = worked(run, jobs)?;
+        let mut worked = worked(run, jobs, unread)?;
         if worked.iter().any(|job| Some(&job.name) == longest.as_ref()) {
             let row = row(&mut worked);
             return Ok((row.took > limit * 60).then_some((run, row)));
+        }
+        // It can hold a newer time of the long job.
+        if let Some(told) = unread.take() {
+            unread.set(Some(told));
+            return Ok(None);
         }
     }
     Ok(Some((own, own_row)))
@@ -210,9 +242,11 @@ pub(crate) fn judge<E>(
     jobs: &Jobs<'_, E>,
 ) -> Result<Pace, E> {
     let limit = allowed.unwrap_or(GOAL).max(GOAL);
-    let Some((run, row)) = slowest(runs, limit, jobs)? else {
-        return Ok(Pace::Fine);
+    let unread = Unread::default();
+    let Some((run, row)) = slowest(runs, limit, jobs, &unread)? else {
+        return Ok(unread.take().map_or(Pace::Fine, Pace::Told));
     };
+    unread.take();
     let Some((longest, longest_took)) = row.longest else {
         return Ok(Pace::Fine);
     };
@@ -220,7 +254,7 @@ pub(crate) fn judge<E>(
     // The time of each, and if the same long job ran.
     let mut times: Vec<(bool, u64)> = Vec::new();
     for other in others(run, &recent) {
-        let mut worked = worked(other, jobs)?;
+        let mut worked = worked(other, jobs, &unread)?;
         let has_it = worked.iter().any(|job| job.name == longest);
         times.push((has_it, self::row(&mut worked).took));
     }
@@ -250,6 +284,10 @@ pub(crate) fn judge<E>(
     // A busy day is no fault of the change.
     if row.took <= usual + usual / 2 {
         return Ok(Pace::Fine);
+    }
+    // The usual time could be longer than it seems.
+    if let Some(told) = unread.take() {
+        return Ok(Pace::Told(told));
     }
     Ok(Pace::Slow(Reason::TooSlow(format!(
         "the checks of the head commit worked for {took} minutes one after the other; the goal is {limit}, and {} are usual here. They were {work}. The longest is {} with {}",

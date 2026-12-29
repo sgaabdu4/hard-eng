@@ -264,6 +264,33 @@
         "file": "tests/decide.rs",
         "test": "a_project_that_was_given_more_time_is_measured_against_it"
       }
+    },
+    {
+      "id": "subfolder",
+      "text": "A project in a subfolder cannot give itself more time.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "the_judge_of_a_project_in_a_subfolder_is_left_to_a_person"
+      }
+    },
+    {
+      "id": "empty-time",
+      "text": "A time that the host leaves empty hides no long run, and is told when nobody knows it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_time_that_the_host_leaves_empty_hides_no_long_run"
+      }
+    },
+    {
+      "id": "empty-refuses-nobody",
+      "text": "An empty time of other commits, or of a newer run of the same commit, refuses nobody.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "an_empty_time_of_a_newer_run_refuses_nobody"
+      }
     }
   ]
 }

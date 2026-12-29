@@ -270,6 +270,7 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
     let run = json!({
         "id": RUN, "path": WORKFLOW, "head_sha": world.head, "event": "pull_request",
         "run_attempt": 1, "status": status, "conclusion": conclusion,
+        "run_started_at": "2026-01-02T10:00:00Z", "updated_at": "2026-01-02T10:05:00Z",
         "head_repository": {"full_name": REPO},
         "pull_requests": [{
             "number": 7,
@@ -281,6 +282,7 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
         json!({
             "name": name, "head_sha": world.head, "run_attempt": 1,
             "status": "completed", "conclusion": world.conclusion,
+            "started_at": "2026-01-02T10:00:00Z", "completed_at": "2026-01-02T10:05:00Z",
         })
     };
     let artifact = |id: u64, host: &str| {
