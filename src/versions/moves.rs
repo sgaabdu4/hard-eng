@@ -2,7 +2,7 @@
 use super::age::Ages;
 use super::move_packages::folder_of_lock;
 use super::rule::{Known, Verdict};
-use super::tell::{Said, stays, stored};
+use super::tell::{Said, left, stays, stored};
 use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, holds, move_actions, move_packages, move_sdks, now};
 use crate::booking::Hold;
@@ -320,14 +320,17 @@ fn plan<'a>(
             }
             _ => continue,
         };
-        let holds::Judged { verdict, hold, .. } = holds.judge(held, known, (ages, read));
-        let to = match &verdict {
+        let judged = holds.judge(held, known, (ages, read));
+        if let Some(kept) = judged.kept.filter(|_| is_asked && judged.fault.is_some()) {
+            lines.insert(left(held, kept));
+        }
+        let to = match &judged.verdict {
             Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
             _ => {
-                let is_unknown = matches!(verdict, Verdict::NotKnown(_));
+                let is_unknown = matches!(judged.verdict, Verdict::NotKnown(_));
                 is_open |= is_asked && is_unknown && known.faults.contains_key(&held.version);
                 if is_asked && (is_named || is_unknown) {
-                    lines.insert(stays(held, (verdict, hold), known));
+                    lines.insert(stays(held, judged, known));
                 }
                 continue;
             }

@@ -9,7 +9,7 @@ mod hash;
 mod native_locks;
 pub(crate) use native_locks::is_member;
 pub mod number;
-mod overrides;
+pub(crate) mod overrides;
 mod package_json;
 mod python;
 mod requirements;

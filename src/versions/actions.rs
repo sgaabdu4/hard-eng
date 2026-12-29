@@ -1,6 +1,6 @@
 //! The actions that workflow files pin, and what their repository says about one.
 use super::rule::{Known, Next, Verdict, judge, order};
-use super::tree::{Found, From, Held, Kind, Tree};
+use super::tree::{Forced, Found, From, Held, Kind, Tree};
 use crate::graph::visit;
 use crate::host::{Host, is_repo_name};
 use crate::packages::unix_seconds;
@@ -58,6 +58,7 @@ pub(super) fn read(tree: &Tree<'_>, found: &mut Found) {
                         line: Some(one.line),
                         version: tag.to_owned(),
                         from: From::Host { commit },
+                        forced: Forced::default(),
                     });
                 }
                 None => {

@@ -59,6 +59,18 @@ pub enum Verdict {
     NotKnown(String),
 }
 
+impl Verdict {
+    /// The release that is offered now or soon.
+    pub(super) fn release(&self) -> Option<&str> {
+        match self {
+            Verdict::Soon(Next { to, .. })
+            | Verdict::Due { to, .. }
+            | Verdict::Fault { to, .. } => Some(to),
+            Verdict::Newest | Verdict::NoRepair(_) | Verdict::NotKnown(_) => None,
+        }
+    }
+}
+
 fn first_day(released: u64, age: u64) -> u64 {
     released.saturating_add(age).div_ceil(DAY)
 }

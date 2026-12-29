@@ -1,8 +1,11 @@
 use super::dart::Hosted;
+use super::rule::order;
 use super::tools::Source;
 use super::{actions, dart, packages, program, sdk, tools, unread};
 use crate::foreign::is_in_skills;
 use crate::git;
+use crate::version_only::bun_lock::Need;
+use crate::version_only::number::fits;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -60,9 +63,41 @@ pub(super) struct Held {
     pub(super) line: Option<usize>,
     pub(super) version: String,
     pub(super) from: From,
+    pub(super) forced: Forced,
+}
+
+/// What an override that gives a version cannot leave.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Forced {
+    /// What the packages ask for that get this version, when no folder of the project asks for it.
+    pub(super) needs: BTreeSet<Need>,
+    /// The versions that its key names, or empty for all.
+    pub(super) versions: String,
+}
+
+/// Why an override does not take a release.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Bar<'a> {
+    User(&'a Need),
+    Key(&'a str),
 }
 
 impl Held {
+    /// What keeps this release away. For its users a step inside the sign `^` is free, for the override itself took such
+    /// steps.
+    pub(super) fn barred_by(&self, release: &str) -> Option<Bar<'_>> {
+        let (now, to) = (order(&self.version)?, order(release)?);
+        let key = self.forced.versions.as_str();
+        if !key.is_empty() && fits(key, &now) == Some(true) && fits(key, &to) == Some(false) {
+            return Some(Bar::Key(key));
+        }
+        if now.stays_in_caret() == to.stays_in_caret() {
+            return None;
+        }
+        let is_out = |need: &&Need| fits(&need.range, &to) == Some(false);
+        self.forced.needs.iter().find(is_out).map(Bar::User)
+    }
+
     /// The name of the row in the stored copy.
     pub(super) fn key(&self) -> String {
         format!("{} {}", self.kind.word(), self.name)
