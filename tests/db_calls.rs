@@ -200,6 +200,13 @@ fn a_run_with_a_failed_test_judges_nothing_and_says_so() -> Fine {
     assert_eq!(end, Some(Outcome::Success), "{said}");
     let line = "not judged: database-calls: the project root: the tests do not pass with the counting in them";
     assert!(said.contains(line), "{said}");
+    // The run that finds out why stands on the memory of the tests: a second booking could wait for the first one for ever.
+    let told = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
+    let said = text(&told.stderr);
+    if !cfg!(target_os = "macos") {
+        assert!(said.contains("memory booking: starts, js-test "), "{said}");
+    }
+    assert!(!said.contains("database-calls project"), "{said}");
     Ok(())
 }
 

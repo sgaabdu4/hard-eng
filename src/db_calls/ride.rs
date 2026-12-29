@@ -5,6 +5,7 @@ use super::doors::Files;
 use super::judge::Found;
 use super::rewrite::START;
 use super::{Base, Said};
+use crate::booking::Booking;
 use crate::dart_test::{self, Lines, Ran, Runner, Start};
 use crate::report::Outcome;
 use crate::verify;
@@ -141,8 +142,8 @@ impl Counting {
     /// The tests failed while they counted. True: that can come from the counting, so they must run again without it.
     pub(crate) fn is_to_blame(
         &self,
-        loaded: &Loaded,
-        bun: &Tool,
+        (loaded, bun): (&Loaded, &Tool),
+        held: &Booking<'_>,
         outcome: &Outcome,
     ) -> Result<bool, CheckError> {
         let Some(ready) = self
@@ -168,7 +169,7 @@ impl Counting {
         }
         let place = count::place()?;
         let alone = run(loaded, bun, ready, &files);
-        let red = alone.scripts(place.path(), &files, None)?;
+        let red = alone.scripts(place.path(), &files, None, Some(held))?;
         Ok(red.err().map_or(0, |red| failed(&red.said)) != *count)
     }
 
