@@ -1961,6 +1961,24 @@ fn a_look_that_was_tried_and_could_not_be_taken_lets_the_next_review_start() -> 
 const CROWDED: &str = r#","points":[{"rule":"crowded","place":"the row of buttons","claim":"five equal buttons hide the one to press","remedy":"keep Save filled and the others plain"}]"#;
 
 #[test]
+fn a_clean_look_names_a_changed_phone_screen_that_no_browser_shows() -> Tested {
+    let project = Project::plain("sa-native")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let native = "import SwiftUI\nstruct Row: View { var body: some View { Text(\"c\") } }\n";
+    project.commit(&[("ios/Row.swift", native)])?;
+    project.look(&base, &[])?.says(
+        0,
+        &[
+            "hard-eng look: clean",
+            "No screen that was compared looks different",
+            "Not looked at: 1 changed screen file of a phone app, first ios/Row.swift: no check looks at them there. Next step: run the changed flow",
+        ],
+        &[],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed() -> Tested {
     let project = Project::plain("sa-look")?;
     let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
@@ -1968,7 +1986,10 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     let none = project.look(&base, &[])?;
     none.says(
         0,
-        &["hard-eng look: clean", "No screen looks different"],
+        &[
+            "hard-eng look: clean",
+            "No screen that was compared looks different",
+        ],
         &[],
     );
     assert!(

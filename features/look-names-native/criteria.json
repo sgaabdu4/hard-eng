@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "`hard-eng look` never says that nothing looks different when a changed phone screen was not looked at.",
+  "scope": "The words of `look`. What it compares stays the same.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "native", "text": "A changed native screen is named with the next step.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed" } }
+  ]
+}
