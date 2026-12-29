@@ -537,7 +537,7 @@ impl<'a> Judge<'a> {
 
     fn asked(&mut self, tests: &Paths) -> Result<Option<Unjudged>, CheckError> {
         if !self.clean.contains_key(tests) {
-            match self.bench.clean(tests)? {
+            match self.bench.clean_of_staying(tests)? {
                 Ok(clean) => {
                     self.clean.insert(tests.clone(), clean);
                 }
@@ -577,7 +577,7 @@ impl<'a> Judge<'a> {
             return Ok(false);
         };
         let started = Instant::now();
-        let is_caught = self.bench.planted(file, fault, &near, clean)?.0 == Verdict::Killed;
+        let is_caught = self.bench.planted(file, fault, clean)?.0 == Verdict::Killed;
         if !is_caught {
             self.asked_twice += started.elapsed();
         }
@@ -602,7 +602,7 @@ impl<'a> Judge<'a> {
             return Ok(Ok(Verdict::NotJudged("no run without a fault".to_owned())));
         };
         self.faulted.insert(all.clone());
-        Ok(Ok(self.bench.planted(file, fault, &all, clean)?.0))
+        Ok(Ok(self.bench.planted(file, fault, clean)?.0))
     }
 
     fn still_run(
@@ -653,6 +653,7 @@ impl<'a> Judge<'a> {
                     Err(why) => return Ok(Some(why)),
                 },
             };
+            let message = message.map(|message| self.with_deno(message));
             for (case, message) in one.cases.iter().zip(message.iter().cycle()) {
                 self.find(case, message);
             }
@@ -771,6 +772,13 @@ impl<'a> Judge<'a> {
         Ok(Ok(first.map(|fault| format!("{message} {fault}"))))
     }
 
+    fn with_deno(&self, message: String) -> String {
+        match self.bench.deno_not_asked() {
+            Some(deno) => format!("{message}. {deno}"),
+            None => message,
+        }
+    }
+
     fn tell<'c>(&mut self, cases: impl IntoIterator<Item = &'c Case>) {
         self.broken.extend(cases.into_iter().map(place));
     }
@@ -837,7 +845,8 @@ impl<'a> Judge<'a> {
             match verdict {
                 Verdict::Killed => {}
                 Verdict::Survived => {
-                    self.find(&case, &format!("no test that stays catches {place}"));
+                    let message = format!("no test that stays catches {place}");
+                    self.find(&case, &self.with_deno(message));
                 }
                 Verdict::NotJudged(why) => {
                     self.find(
@@ -847,8 +856,12 @@ impl<'a> Judge<'a> {
                 }
             }
         }
-        for tests in &self.faulted {
-            if self.bench.clean(tests)?.is_err() {
+        for clean in self
+            .faulted
+            .iter()
+            .filter_map(|tests| self.clean.get(tests))
+        {
+            if !self.bench.still_passes(clean)? {
                 return Ok(Some(Unjudged(
                     "the tests that stay fail in the copy after the faults also without one"
                         .to_owned(),
@@ -889,7 +902,7 @@ impl<'a> Judge<'a> {
                 break;
             }
             left -= 1;
-            let (verdict, tested) = self.bench.planted(&file, &fault, tests, &clean)?;
+            let (verdict, tested) = self.bench.planted(&file, &fault, &clean)?;
             match verdict {
                 Verdict::Survived => {}
                 Verdict::NotJudged(why) => return unjudged(&why),

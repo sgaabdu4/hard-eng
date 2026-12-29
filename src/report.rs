@@ -862,6 +862,11 @@ pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
     Ok(junit_ended(text)?.into_iter().map(named).collect())
 }
 
+/// Each case of the report, and each file that Bun could not load as a failed case. `junit_ended` refuses such a report.
+pub(crate) fn junit_with_unloaded(text: &str) -> Result<Vec<Ended>, String> {
+    junit_ended(&text.replace("type=\"BuildMessage\"", "type=\"Unloaded\""))
+}
+
 pub(crate) fn junit_ended(text: &str) -> Result<Vec<Ended>, String> {
     let end = |case: &Case| match case {
         Case { errored: true, .. } => CaseEnd::Failed(None),

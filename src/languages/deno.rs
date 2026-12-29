@@ -88,8 +88,9 @@ pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
 }
 
-/// The names that an import map gives to a package or a file. `text` is that map, or settings of Deno that hold one.
-fn mapped(text: &str) -> BTreeSet<String> {
+/// The names that an import map gives to a package or a file, each with what it stands for. `text` is that map, or settings
+/// of Deno that hold one.
+fn mapped(text: &str) -> BTreeSet<(String, String)> {
     let held = plain::object(text).unwrap_or_default();
     let scopes = held.get("scopes").and_then(Value::as_object);
     let maps = scopes.into_iter().flat_map(|scopes| scopes.values());
@@ -97,15 +98,16 @@ fn mapped(text: &str) -> BTreeSet<String> {
         .into_iter()
         .chain(maps)
         .filter_map(Value::as_object)
-        .flat_map(|map| map.keys().cloned())
+        .flatten()
+        .map(|(name, target)| (name.clone(), target.as_str().unwrap_or_default().to_owned()))
         .collect()
 }
 
-/// Deno runs the file, and its settings name the package: those of its folder, the import map that they point to, or
-/// those of the workspace around them.
-pub(crate) fn lists(root: &Path, file: &str, package: &str) -> bool {
+/// The names that the settings of Deno give to a file that it runs: those of its folder, the import map that they point
+/// to, and those of the workspace around them.
+fn names_for(root: &Path, file: &str) -> BTreeSet<(String, String)> {
     let Some(folder) = owner_in(root, file) else {
-        return false;
+        return BTreeSet::new();
     };
     let config = |folder: &str| {
         let mut all = CONFIGS.iter().map(|name| join(folder, name));
@@ -123,10 +125,50 @@ pub(crate) fn lists(root: &Path, file: &str, package: &str) -> bool {
     let around =
         around.filter(|text| plain::object(text).is_ok_and(|held| held.contains_key("workspace")));
     let texts = own.or_else(beside).into_iter().chain(pointed).chain(around);
+    texts.flat_map(|text| mapped(&text)).collect()
+}
+
+/// Deno runs the file, and its settings name the package.
+pub(crate) fn lists(root: &Path, file: &str, package: &str) -> bool {
     let below = format!("{package}/");
-    texts
-        .flat_map(|text| mapped(&text))
-        .any(|name| name == package || name.starts_with(&below))
+    names_for(root, file)
+        .iter()
+        .any(|(name, _)| name == package || name.starts_with(&below))
+}
+
+/// Whether Bun could not load a file of Deno for something that only Deno knows: its global object, an address of a package,
+/// or a name that its settings give to one. A name for a file of the project can be missing because of the change. `kind` and `said` are what Bun reports.
+pub(crate) fn is_only_for_deno(root: &Path, file: &str, kind: &str, said: &str) -> bool {
+    if kind == "ReferenceError" {
+        return said == "Deno is not defined";
+    }
+    let is_address = |name: &str| {
+        let mut all = ["jsr:", "npm:", "https://", "http://"].iter();
+        all.any(|start| name.starts_with(start))
+    };
+    if let Some(read) = said.strip_prefix("Could not read \"") {
+        return is_address(read);
+    }
+    let mut starts = ["Cannot find module '", "Cannot find package '"].iter();
+    let Some((name, from)) = starts
+        .find_map(|start| said.strip_prefix(start))
+        .and_then(|rest| rest.split_once("' from '"))
+    else {
+        return false;
+    };
+    let from = Path::new(from.trim_end_matches('\''));
+    let from = from.strip_prefix(root).ok().and_then(Path::to_str);
+    let is_named = |(given, _): &&(String, String)| {
+        let below = name.strip_prefix(given.as_str());
+        let is_it = |rest: &str| rest.is_empty() || rest.starts_with('/') || given.ends_with('/');
+        below.is_some_and(is_it)
+    };
+    let names = names_for(root, from.unwrap_or(file));
+    let named = names
+        .iter()
+        .filter(is_named)
+        .max_by_key(|(given, _)| given.len());
+    is_address(name) || named.is_some_and(|(_, target)| is_address(target))
 }
 
 /// Settings of Deno beside a `package.json` count for functions below and for the parts of a workspace, and for no other code.
