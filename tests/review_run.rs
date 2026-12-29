@@ -1120,6 +1120,37 @@ fn each_round_knows_the_goal_and_a_later_one_what_was_read() -> Tested {
 }
 
 #[test]
+fn a_decision_of_the_project_is_named_when_the_change_touches_its_files() -> Tested {
+    let lab = Lab::new("review-decision")?;
+    let page = |status: &str, place: &str| {
+        format!(
+            "# Two people\n\nStatus: {status}\n\nApplies to: `{place}`\n\nA refund over 100 needs two people.\n"
+        )
+    };
+    lab.commit("docs/adr/0001-two-people.md", &page("accepted", "src/pay/"))?;
+    lab.commit("docs/adr/0002-other.md", &page("accepted", "src/bill.ts"))?;
+    lab.commit(
+        "docs/adr/0003-old.md",
+        &page("superseded by 0001", "src/pay/"),
+    )?;
+    let part = page(
+        "Accepted; the limits are superseded in part by 5",
+        "src/pay/",
+    );
+    lab.commit("docs/adr/0004-part.md", &part)?;
+    lab.commit("docs/adr/0005-idea.md", &page("proposed", "src/pay/"))?;
+    lab.git(&["branch", "-f", "main"])?;
+    lab.commit("src/paying.ts", "export const a = 1;\n")?;
+    let brief = lab.review(&[])?;
+    assert!(!brief.out.contains("The project decided"), "{brief:?}");
+    lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
+    let brief = lab.review(&[])?;
+    let told = "says that the decision ends:\n  docs/adr/0004-part.md (for src/pay/)\n  docs/adr/0001-two-people.md (for src/pay/)\n\n";
+    assert!(brief.out.contains(told), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
     let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);
