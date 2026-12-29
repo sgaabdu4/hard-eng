@@ -1961,6 +1961,137 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     Ok(())
 }
 
+/// #2049: another moment of the same page is no new screen, and only a changed file of the page asks again.
+#[test]
+fn a_clean_look_holds_until_a_file_that_the_page_uses_changes() -> Tested {
+    let project = Project::plain("sa-same")?;
+    let mood = project.top.path().join("mood.css");
+    fs::write(&mood, "p { color: #111 }\n")?;
+    let server = SERVER.replace(
+        "const file = ",
+        &format!(
+            "if (path === \"/mood.css\") return new Response(Bun.file({:?}));\n    const file = ",
+            hard_eng::git::path_text(&mood)?
+        ),
+    );
+    let base = project.commit(&[
+        ("hard-eng.json", &one_app(".", "server.ts")),
+        ("server.ts", &server),
+    ])?;
+    let shows = "Your order for the week";
+    let fades = "<style>@keyframes away { to { opacity: 0 } } #old { animation: away 1s forwards }</style>\
+                 <link rel=stylesheet href=/mood.css><p id=old>An old message goes</p>";
+    let text = |more: &str| page("", &format!("{fades}<p>{shows}</p>{more}"));
+    project.commit(&[("a.html", &text(""))])?;
+    let brief = project.look(&base, &[])?;
+    let told = "hidden at the end of its animation: p \"An old message goes\"";
+    brief.says(0, &["1 screen of HEAD", told], &[]);
+    project
+        .reads(&base, &brief, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    fs::write(&mood, "p { color: #222 }\n")?;
+    project.commit(&[("a.test.ts", "1;\n")])?;
+    let same = project.look(&base, &[])?;
+    let kept = "/a.html at 390 px keeps its look";
+    same.says(0, &["hard-eng look: clean"], &[kept]);
+
+    // The page changes and shows the same at that moment. The reader did not see the change.
+    project.commit(&[("a.html", &text("<!-- one -->"))])?;
+    project
+        .look(&base, &[])?
+        .says(0, &["hard-eng look: clean"], &[]);
+    fs::write(&mood, "p { color: #242 }\n")?;
+    project.commit(&[("a.test.ts", "2;\n")])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+    project
+        .reads(&base, &asked, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    // A server can put a file with an address of its own into this page too.
+    fs::write(&mood, "p { color: #252 }\n")?;
+    project.commit(&[("b.html", &format!("{}<!-- one -->", styled("b")))])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+    project
+        .reads(&base, &asked, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    // A server can read a text by a path that nobody can follow.
+    fs::write(&mood, "p { color: #322 }\n")?;
+    project.commit(&[("content/home.md", "one\n")])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+    project
+        .reads(&base, &asked, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    // No import joins this file to a page, so the page can have changed.
+    let route = "export const GET = () => new Response('other');\n";
+    fs::write(&mood, "p { color: #333 }\n")?;
+    project.commit(&[("app/api/data/route.ts", route)])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+
+    project
+        .reads(&base, &asked, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    // A server can use a script of another page for its data.
+    fs::write(&mood, "p { color: #343 }\n")?;
+    let uses = "<script type=module src=/lib/orders.ts></script>";
+    project.commit(&[
+        ("lib/orders.ts", "export const orders = 1;\n"),
+        ("b.html", &styled(&format!("b{uses}"))),
+    ])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+    project
+        .reads(&base, &asked, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+    fs::write(&mood, "p { color: #353 }\n")?;
+    project.commit(&[("lib/orders.ts", "export const orders = 2;\n")])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+
+    project.commit(&[("a.html", &text("<p>more</p>"))])?;
+    let other = project.look(&base, &[])?;
+    other.says(0, &["  looked at before: "], &[]);
+    Ok(())
+}
+
+/// Git does not know such a file, so nobody can say that the page is the same.
+#[test]
+fn a_clean_look_at_an_app_with_data_beside_git_is_asked_again() -> Tested {
+    let project = Project::plain("sa-dt")?;
+    let server = SERVER.replace(
+        "const file = ",
+        "if (path === \"/mood.css\") return new Response(Bun.file(\"mood.css\"));\n    const file = ",
+    );
+    let entry =
+        one_app(".", "server.ts").replace(r#""--closed""#, r#""--data", "mood.css", "--closed""#);
+    let base = project.commit(&[
+        (".gitignore", "mood.css\n"),
+        ("hard-eng.json", &entry),
+        ("server.ts", &server),
+    ])?;
+    let mood = project.root.join("mood.css");
+    fs::write(&mood, "p { color: #111 }\n")?;
+    let shows = "Your order for the week";
+    let sheet = "<link rel=stylesheet href=/mood.css>";
+    project.commit(&[("a.html", &page("", &format!("{sheet}<p>{shows}</p>")))])?;
+    let brief = project.look(&base, &[])?;
+    project
+        .reads(&base, &brief, shows, "")?
+        .says(0, &["hard-eng look: clean"], &[]);
+    fs::write(&mood, "p { color: #232 }\n")?;
+    project.commit(&[("a.test.ts", "1;\n")])?;
+    let asked = project.look(&base, &[])?;
+    asked.says(0, &["  looked at before: "], &[]);
+    Ok(())
+}
+
 #[test]
 fn a_wrong_point_is_declined_and_after_three_looks_the_person_is_asked() -> Tested {
     let project = Project::plain("sa-lk3")?;

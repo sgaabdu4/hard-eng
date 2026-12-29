@@ -1,5 +1,5 @@
 (input) => {
-  const { ways, to, names, cut } = input;
+  const { ways, to, names, cut, held } = input;
   const find = (way) => document.querySelector(way);
   /** The part of an element that its scroll areas and the window let through. */
   const visible = (element) => {
@@ -45,7 +45,7 @@
     };
     return JSON.stringify(cut.filter(isCut));
   }
-  if (names) {
+  if (names || held) {
     const nameOf = (element) => {
       const text =
         element.getAttribute("aria-label") ??
@@ -56,6 +56,11 @@
       const start = [...words].slice(0, 40).join("");
       return words ? `${element.localName} ${JSON.stringify(start)}` : element.localName;
     };
+    if (held) {
+      const all = [...(window[Symbol.for("hard-eng")]?.held ?? [])];
+      const isOuter = (one) => !all.some((other) => other !== one && other.contains(one));
+      return JSON.stringify(all.filter((one) => one.isConnected && isOuter(one)).map(nameOf));
+    }
     const found = names.map((way) => [way, find(way)]).filter(([, element]) => element);
     return JSON.stringify(
       Object.fromEntries(found.map(([way, element]) => [way, nameOf(element)])),

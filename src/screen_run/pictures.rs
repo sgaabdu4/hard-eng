@@ -37,13 +37,25 @@ pub(crate) struct Pictured {
     /// The hosts outside this machine that the pages of the change called and did not reach.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub blocked: BTreeSet<String>,
-    /// Each element with its tag and its first words.
+    /// Each element with its tag and its first words. Those that end hidden stand here once more, under `ENDS_HIDDEN`,
+    /// because an older program in another worktree reads no field that it does not know.
     pub names: BTreeMap<String, String>,
     /// The files with the views of the page at the head, and at the base.
     pub head: Vec<String>,
     pub base: Vec<String>,
     /// The changed elements that stand in no picture.
     pub left_out: usize,
+}
+
+const ENDS_HIDDEN: &str = "ends hidden ";
+
+impl Pictured {
+    /// The parts that end hidden. The pictures show each at the moment when it is seen best.
+    pub fn held(&self) -> Vec<String> {
+        let all = self.names.iter();
+        let held = all.filter(|(way, _)| way.starts_with(ENDS_HIDDEN));
+        held.map(|(_, name)| name.clone()).collect()
+    }
 }
 
 struct Page {
@@ -105,7 +117,11 @@ impl Browser<'_> {
         self.show(&asked, steps, Entry::of(shown), None)?;
         let text = said(&self.eval(TEXT_SCRIPT)?).map_err(Why::Unread)?;
         let all: Vec<&String> = all.keys().collect();
-        let names = self.view_script(&serde_json::json!({ "names": all }))?;
+        let mut names: BTreeMap<String, String> =
+            self.view_script(&serde_json::json!({ "names": all }))?;
+        let held: Vec<String> = self.view_script(&serde_json::json!({ "held": true }))?;
+        let held = held.into_iter().enumerate();
+        names.extend(held.map(|(at, name)| (format!("{ENDS_HIDDEN}{at:03}"), name)));
         let mut files: Vec<String> = Vec::new();
         let mut cut = ways.clone();
         loop {

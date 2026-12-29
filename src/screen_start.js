@@ -20,6 +20,7 @@
     clicked: new WeakSet(),
     isClicked: false,
     workers: [],
+    held: new Set(),
   };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
   // Where each part stands at some moments of the start. A part that then stands elsewhere has jumped.

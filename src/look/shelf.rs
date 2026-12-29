@@ -1,5 +1,5 @@
 //! What is kept of the looks at the screens of one clone.
-use super::{Look, Name, Taken, fault};
+use super::{Look, Name, Seen, Taken, fault};
 use crate::git;
 use crate::screen_run::pictures::Pictured;
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -14,6 +14,9 @@ const FORMAT: u32 = 1;
 const MOST_TAKEN: usize = 40;
 const MOST_LOOKS: usize = 2000;
 const FILE: &str = "looks.json";
+/// The name under which a picture holds the first commit that looked like it, when the list of that commit is gone. An older
+/// program in another worktree reads no field that it does not know.
+const FIRST: &str = "first commit";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,9 +45,34 @@ impl State {
     pub fn keep(&mut self, taken: Taken) {
         self.taken.push(taken);
         let more = self.taken.len().saturating_sub(MOST_TAKEN);
-        self.taken.drain(..more);
+        for old in self.taken.drain(..more).collect::<Vec<_>>() {
+            for seen in old.screens {
+                let same = |one: &&mut Seen| one.is_as(&seen.name, &seen.picture.look);
+                let mut left = self.taken.iter_mut().flat_map(|taken| &mut taken.screens);
+                if let Some(next) = left.find(same) {
+                    let first = seen.picture.names.get(FIRST).unwrap_or(&old.head);
+                    next.picture.names.insert(FIRST.to_owned(), first.clone());
+                }
+            }
+        }
         let more = self.looks.len().saturating_sub(MOST_LOOKS);
         self.looks.drain(..more);
+    }
+
+    /// The oldest commit whose page looked as in this look. The reader saw that one or a later one, so a change since then
+    /// can be one that the reader did not see.
+    pub fn first_with(&self, look: &Look) -> Option<&str> {
+        self.taken.iter().find_map(|taken| {
+            let mut screens = taken.screens.iter();
+            let seen = screens.find(|seen| seen.is_as(&look.name, &look.look))?;
+            Some(
+                seen.picture
+                    .names
+                    .get(FIRST)
+                    .unwrap_or(&taken.head)
+                    .as_str(),
+            )
+        })
     }
 
     pub fn could_not_take(&mut self, start: &str) {
@@ -174,5 +202,51 @@ impl Shelf {
             fs::copy(from.join(file), place.join(file)).map_err(io)?;
         }
         Ok(folder)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MOST_TAKEN, State};
+    use crate::look::{Look, Name, Seen, Taken};
+    use crate::screen_run::pictures::Pictured;
+
+    #[test]
+    fn the_first_commit_of_a_look_stays_known_when_its_list_is_gone() {
+        let name = Name {
+            app: ".".to_owned(),
+            route: "/a".to_owned(),
+            state: None,
+            width: 390,
+        };
+        let taken = |at: usize, look: &str| Taken {
+            head: format!("commit {at}"),
+            tree: format!("tree {at}"),
+            start: "start".to_owned(),
+            screens: vec![Seen {
+                name: name.clone(),
+                files: String::new(),
+                picture: Pictured {
+                    look: look.to_owned(),
+                    ..Pictured::default()
+                },
+                like: None,
+            }],
+        };
+        let look = |look: &str| Look {
+            branch: "work".to_owned(),
+            name: name.clone(),
+            look: look.to_owned(),
+            points: Vec::new(),
+            rounds: 0,
+        };
+        let mut state = State::default();
+        for at in 0..MOST_TAKEN + 5 {
+            state.keep(taken(at, if at == 3 { "other" } else { "same" }));
+        }
+        assert_eq!(state.taken.len(), MOST_TAKEN);
+        assert_eq!(state.first_with(&look("same")), Some("commit 0"));
+        assert_eq!(state.first_with(&look("other")), None);
+        assert_eq!(state.first_with(&look("new")), None);
     }
 }
