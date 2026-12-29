@@ -302,7 +302,30 @@ fn an_old_type_fault_stays_old_beside_lists_and_links_and_one_of_a_package_does_
     edit(&repo, "pyproject.toml", "\"1\"", "\"2\"")?;
     fs::remove_file(repo.root.join(".tools/ruff.toml"))?;
     write(&repo.root, ".program/tool.lock", "version 1\n")?;
+    // The link of a skill and the one of a picture lead to no module.
+    write(
+        &repo.root,
+        ".agents/skills/demo/SKILL.md",
+        "---\nname: demo\ndescription: Read it before a demo.\n---\nShow it.\n",
+    )?;
+    fs::create_dir_all(repo.root.join(".claude/skills"))?;
+    std::os::unix::fs::symlink(
+        "../../.agents/skills/demo",
+        repo.root.join(".claude/skills/demo"),
+    )?;
+    write(
+        &repo.root,
+        "art/logo.svg",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+    )?;
+    std::os::unix::fs::symlink("art/logo.svg", repo.root.join("logo.svg"))?;
+    write(&repo.root, "art/logo.webp", "RIFF")?;
+    std::os::unix::fs::symlink("art/logo.webp", repo.root.join("logo.webp"))?;
     has(&said(&repo, "check", 0)?, &["py-types: 2 old findings"]);
+    // One to a folder of modules can change what an import finds.
+    std::os::unix::fs::symlink("lib", repo.root.join("more"))?;
+    lacks(&said(&repo, "check", 1)?, &["py-types: 2 old findings"]);
+    fs::remove_file(repo.root.join("more"))?;
     edit(&repo, "requirements.txt", "1", "2")?;
     let heard = said(&repo, "check", 1)?;
     has(
