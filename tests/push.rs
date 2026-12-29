@@ -3061,6 +3061,88 @@ fn no_review_starts_before_the_checks_of_the_commit_passed() -> Fine {
     Ok(())
 }
 
+/// A part of a large change can name code of another part, so only the whole can pass `check`.
+#[test]
+fn a_part_of_a_checked_large_change_is_read_with_no_check_of_its_own() -> Fine {
+    let project = installed("review-part-checked")?;
+    let rows = |name: &str| -> String {
+        (0..300)
+            .map(|row| format!("export const {name}{row} = {row};\n"))
+            .collect()
+    };
+    write(&project.root, "lib/one.ts", &rows("one"))?;
+    project.commit("lib/two.ts", &rows("two"))?;
+    has(
+        &review(&project)?,
+        false,
+        &["no stored pass: ", "run `hard-eng check "],
+    );
+    project.passed("check")?;
+    let out = review(&project)?;
+    has(
+        &out,
+        false,
+        &["Part 1, 300 new lines", "Part 2, 300 new lines"],
+    );
+    let told = said(&out);
+    let commands: Vec<&str> = told
+        .split('`')
+        .filter(|one| one.starts_with("git -C ") || one.starts_with("hard-eng review --base "))
+        .filter(|one| one.contains("-part-"))
+        .collect();
+    assert_eq!(commands.len(), 4, "{told}");
+    for command in commands {
+        let command =
+            command.replacen("hard-eng ", concat!(env!("CARGO_BIN_EXE_hard-eng"), " "), 1);
+        let ran = project.command("bash")?.args(["-c", &command]).output()?;
+        if command.contains(" review ") {
+            has(
+                &ran,
+                true,
+                &[
+                    "Review brief: round 1 of ",
+                    "is one part of the branch feature",
+                ],
+            );
+        } else {
+            has(&ran, true, &[]);
+        }
+    }
+    // A repair can make a part large again, and its own check cannot pass then either.
+    let part = project.root.with_file_name("work-feature-part-1");
+    write(&part, "lib/three.ts", &rows("three"))?;
+    git(&part, &["add", "-A"])?;
+    git(&part, &["commit", "-q", "-m", "repair"])?;
+    let ran = project
+        .command(env!("CARGO_BIN_EXE_hard-eng"))?
+        .args(["review", "--base", &project.base, "--root"])
+        .arg(&part)
+        .output()?;
+    has(&ran, false, &["this change has 600 new lines of code"]);
+
+    // Another change whose name only looks like the one of a part has checks of its own.
+    git(
+        &project.root,
+        &["switch", "-q", "-c", "feature-part-9", &project.base],
+    )?;
+    project.commit("lib/four.ts", "export const four = 4;\n")?;
+    has(&review(&project)?, false, &["no stored pass: "]);
+    let named = project
+        .command(env!("CARGO_BIN_EXE_hard-eng"))?
+        .args(["review", "--base", &project.base])
+        .output()?;
+    has(&named, false, &["no stored pass: "]);
+
+    // Nor is one that somebody built on the large change.
+    git(
+        &project.root,
+        &["switch", "-q", "-c", "feature-part-8", "feature"],
+    )?;
+    project.commit("lib/five.ts", "export const five = 5;\n")?;
+    has(&review(&project)?, false, &["no stored pass: "]);
+    Ok(())
+}
+
 /// The push hook or the host has judged a pushed commit, and a worktree made for a merge has no results.
 #[test]
 fn a_pushed_commit_and_a_change_of_documents_need_no_result_for_a_review() -> Fine {

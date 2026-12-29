@@ -2927,6 +2927,19 @@ pub(crate) fn empty_tree(root: &Path) -> Result<String, GitError> {
     written_id(git_command(root)?, &["mktree"])
 }
 
+const UNNAMED: &str = "hard-eng@example.invalid";
+
+/// True when one of the commits since `base` was made by `unnamed_commit`.
+pub(crate) fn has_unnamed(root: &Path, base: &str, head: &str) -> Result<bool, GitError> {
+    let author = format!("--author=<{UNNAMED}>");
+    let out = git(
+        root,
+        &["rev-list", "-1", &author, head, &format!("^{base}"), "--"],
+        None,
+    )?;
+    Ok(!out.is_empty())
+}
+
 /// A commit of a tree that no name points to. The same words give the same commit every time.
 pub(crate) fn unnamed_commit(
     root: &Path,
@@ -2937,7 +2950,7 @@ pub(crate) fn unnamed_commit(
     for side in ["AUTHOR", "COMMITTER"] {
         command
             .env(format!("GIT_{side}_NAME"), "hard-eng")
-            .env(format!("GIT_{side}_EMAIL"), "hard-eng@example.invalid")
+            .env(format!("GIT_{side}_EMAIL"), UNNAMED)
             .env(format!("GIT_{side}_DATE"), "@0 +0000");
     }
     let mut args = vec!["commit-tree", tree, "-m", "hard-eng batch"];
