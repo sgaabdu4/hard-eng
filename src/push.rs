@@ -214,11 +214,15 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
     let mut clean: BTreeMap<Judged<'_>, &str> = BTreeMap::new();
     for (update, name) in branches {
         let branch = Branch { update, name };
-        // These two names have a base of their own, so their judgement counts for no other name.
+        // These two names have a base of their own, and so does one that Git's setting sends to the default branch. Their
+        // judgement counts for no other name.
         let own = push
             .work
             .as_ref()
-            .is_some_and(|work| name == work.default || name == work.named);
+            .is_some_and(|work| name == work.default || name == work.named)
+            || push
+                .target_setting(&branch)?
+                .is_some_and(|(_, is_named)| is_named);
         let id = (update.commit, branch.is_proto(), own.then_some(name));
         let judged = match clean.get(&id) {
             Some(first) => branch.passed(&format!("the same commit as {first}")),
@@ -365,6 +369,16 @@ impl Branch<'_> {
     fn is_proto(&self) -> bool {
         is_proto(self.name)
     }
+}
+
+/// The default branch as the target of a request, when requests go to another branch. A release goes there.
+struct IntoDefault<'a> {
+    name: &'a str,
+    shared: String,
+    holds_all: bool,
+    /// `gh pr create` reads the target of a request from this setting of Git too.
+    setting: String,
+    is_named: bool,
 }
 
 struct Push<'a> {
@@ -754,33 +768,41 @@ impl Push<'_> {
             )));
         }
         let named = (self.root != Path::new(".")).then_some(self.root);
-        let found = OfTree::read(&self.full, &tree, &base.id, named)?;
+        let into = self.default_target(branch, base, commit)?;
+        let mut target = into.as_ref().filter(|into| into.is_named);
+        let mut judged = target.map_or(&base.id, |into| &into.shared);
+        let mut found = OfTree::read(&self.full, &tree, judged, named)?;
+        let is_open = |line: &owed::Line| line.state != owed::State::Passed;
+        // The setting adds a way to go, and passes against the branch for requests count as without it.
+        if target.is_some() && found.lines.iter().any(is_open) {
+            let usual = OfTree::read(&self.full, &tree, &base.id, named)?;
+            if !usual.lines.iter().any(is_open) {
+                (found, target, judged) = (usual, None, &base.id);
+            }
+        }
         if found.lines.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
         let lines = &found.lines;
-        let open: Vec<&owed::Line> = lines
-            .iter()
-            .filter(|line| line.state != owed::State::Passed)
-            .collect();
+        let open: Vec<&owed::Line> = lines.iter().filter(|line| is_open(line)).collect();
         if open.is_empty() {
-            let words = format!("{} jobs have a stored pass", lines.len());
-            // The secret job read the disk, so where that differs it did not read `HEAD`.
-            return if is_same && lines.iter().any(|line| line.job == jobs::SECRETS) {
-                self.history(branch, base, commit, &words)
-            } else {
-                self.scanned(branch, base, commit, &words)
-            };
+            let into = target.map(|into| format!(" against {}, for a request into it", into.name));
+            let into = into.unwrap_or_default();
+            let words = format!("{} jobs have a stored pass{into}", lines.len());
+            return self.with_passes(branch, base, commit, (lines, is_same), &words);
         }
-        let mut commands: Vec<String> = Vec::new();
-        for line in &open {
-            if let Some(command) = owed::command(&line.job, &base.id, named, None) {
-                let command = format!("`{command}`");
-                if !commands.contains(&command) {
-                    commands.push(command);
+        let commands = |lines: &[&owed::Line], base: &str| {
+            let mut commands: Vec<String> = Vec::new();
+            for line in lines {
+                if let Some(command) = owed::command(&line.job, base, named, None) {
+                    let command = format!("`{command}`");
+                    if !commands.contains(&command) {
+                        commands.push(command);
+                    }
                 }
             }
-        }
+            commands.join(" and ")
+        };
         let fix = if open.iter().any(|line| line.state == owed::State::Failed) {
             "fix the findings, "
         } else {
@@ -801,9 +823,89 @@ impl Push<'_> {
         }
         refused.lines.push(format!(
             "Next step: {fix}run {}, {AGAIN}",
-            commands.join(" and ")
+            commands(&open, judged)
         ));
+        let is_elsewhere = |line: &&owed::Line| matches!(&line.state, owed::State::Owed { why, .. } if *why == owed::Why::OtherBase);
+        // After a release that landed by a merge or a squash the branch does not hold all of the default branch.
+        if let Some(into) = into.filter(|into| !into.is_named)
+            && open.iter().any(is_elsewhere)
+            && (into.holds_all || {
+                let of_release = OfTree::read(&self.full, &tree, &into.shared, named)?;
+                !of_release.lines.iter().any(is_open)
+            })
+        {
+            refused.lines.push(format!(
+                "Only for a release, whose request goes into {}: run `git config {} {}`, {AGAIN}",
+                into.name,
+                shell_word(Path::new(&into.setting)),
+                shell_word(Path::new(into.name))
+            ));
+        }
         refused.lines.extend(self.saved_alone(branch, commit)?);
         Ok(refused)
+    }
+
+    fn with_passes(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+        (lines, is_same): (&[owed::Line], bool),
+        words: &str,
+    ) -> Result<Summary, CheckError> {
+        // The secret job read the disk, so where that differs it did not read `HEAD`.
+        if is_same && lines.iter().any(|line| line.job == jobs::SECRETS) {
+            self.history(branch, base, commit, words)
+        } else {
+            self.scanned(branch, base, commit, words)
+        }
+    }
+
+    /// The setting that names the target of a request from this branch, the default branch with its shared commit, and
+    /// whether the setting names it. None for a branch that has only one possible target.
+    fn default_target(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+    ) -> Result<Option<IntoDefault<'_>>, CheckError> {
+        let (Some(work), Default::Tip(tip)) = (&self.work, &self.default) else {
+            return Ok(None);
+        };
+        let Some((setting, is_named)) = self.target_setting(branch)? else {
+            return Ok(None);
+        };
+        let Ok(shared) = git::merge_base(&self.full, commit, tip) else {
+            return Ok(None);
+        };
+        Ok((shared != base.id).then(|| IntoDefault {
+            name: &work.default,
+            holds_all: shared == *tip,
+            shared,
+            setting,
+            is_named,
+        }))
+    }
+
+    /// The setting of Git that names the target of a request from this branch, and whether it names the default branch.
+    fn target_setting(&self, branch: &Branch<'_>) -> Result<Option<(String, bool)>, CheckError> {
+        let Some(work) = &self.work else {
+            return Ok(None);
+        };
+        let has_own = branch.name == work.default || branch.name == work.named;
+        let (Some(local), false) = (git::branch(&self.full)?, has_own) else {
+            return Ok(None);
+        };
+        // The setting is for the request of this branch, and a push can send its commit to another one.
+        let is_upstream = || -> Result<bool, git::GitError> {
+            let upstream = git::setting(&self.full, &format!("branch.{local}.merge"))?;
+            Ok(upstream.is_some_and(|name| name.strip_prefix("refs/heads/") == Some(branch.name)))
+        };
+        if branch.name != local && !is_upstream()? {
+            return Ok(None);
+        }
+        let setting = format!("branch.{local}.gh-merge-base");
+        let is_named = git::setting(&self.full, &setting)?.as_ref() == Some(&work.default);
+        Ok(Some((setting, is_named)))
     }
 }
