@@ -134,6 +134,7 @@ mod named_files;
 mod named_value;
 mod of_tree;
 mod old;
+mod old_colours;
 mod old_format;
 mod old_lines;
 mod old_lint;

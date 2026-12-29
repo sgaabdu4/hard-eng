@@ -360,3 +360,44 @@ fn a_new_read_by_rpc_that_no_client_sends_again_is_named() -> Result<(), Box<dyn
     assert!(told.iter().all(|line| line.starts_with(&want)), "{told:?}");
     Ok(())
 }
+
+#[test]
+fn a_copy_of_a_colour_that_left_the_design_is_named_with_its_line() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-old-colours")?;
+    let sheet = "packages/app-two/src/theme.css";
+    let theme = |brand: &str| format!(":root {{\n  --brand: {brand};\n  --calm: #225588;\n}}\n");
+    put(&repo.root, sheet, &theme("#5a2d75"))?;
+    let icon = "packages/app-two/public/icon.svg";
+    put(
+        &repo.root,
+        icon,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#5A2D75\"/>\n</svg>\n",
+    )?;
+    put(
+        &repo.root,
+        "packages/app-two/src/mail.ts",
+        "export const mail = \"<p style='color:#225588;background:#5a2d75'>\";\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a brand"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo.root, sheet, &theme("#0f766e"))?;
+    let line = format!(
+        "old colour: the change takes #5a2d75 out of the design, and a copy still stands in {icon}:2, \
+         packages/app-two/src/mail.ts:1. Give each the new colour, or name the old one in DESIGN.md"
+    );
+    assert_eq!(told_by_check(&repo, "old colour")?, [line]);
+    // The same colour as a function is no new colour, and a colour that goes over to another file is there now.
+    put(&repo.root, sheet, &theme("rgb(90 45 117)"))?;
+    assert_eq!(told_by_check(&repo, "old colour")?, Vec::<String>::new());
+    let moved = "packages/app-two/src/theme.ts";
+    put(&repo.root, sheet, ":root {\n  --calm: #225588;\n}\n")?;
+    assert_eq!(told_by_check(&repo, "old colour")?.len(), 1);
+    put(&repo.root, moved, "export const brand = \"#5a2d75\";\n")?;
+    assert_eq!(told_by_check(&repo, "old colour")?, Vec::<String>::new());
+    fs::remove_file(repo.root.join(moved))?;
+    let kept = theme("#0f766e").replace("--calm", "--was: #5a2d75;\n  --calm");
+    put(&repo.root, sheet, &kept)?;
+    assert_eq!(told_by_check(&repo, "old colour")?, Vec::<String>::new());
+    Ok(())
+}
