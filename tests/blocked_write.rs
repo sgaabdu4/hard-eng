@@ -482,6 +482,8 @@ fn a_job_that_passed_over_the_named_base_is_no_step_to_record_again() -> Tested 
     lab.stop("secrets", "runner-stopped", None)?;
     lab.stop("review", "quota", Some("claude"))?;
     lab.checks("work~1")?;
+    // A check over another base takes no pass of this one away (#2096).
+    lab.checks("main")?;
     let told = lab.blocked(&["--base", "work~1"])?;
     told.holds(
         2,

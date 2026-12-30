@@ -353,7 +353,7 @@ fn a_work_folder_of_an_agent_in_the_project_stops_no_push_and_no_command() -> Fi
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
 /// The last ones added ask what a merge would still lack beside the jobs, and run beside the reading of the results.
 #[cfg(target_os = "linux")]
-const MOST: (usize, u64) = (72, 30);
+const MOST: (usize, u64) = (71, 30);
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -3088,6 +3088,33 @@ fn no_review_starts_before_the_checks_of_the_commit_passed() -> Fine {
     has(&project.run("check")?, false, &[]);
     let words = ["failed: ", "repair all findings of these jobs", &step];
     has(&review(&project)?, false, &words);
+    Ok(())
+}
+
+/// #2096: the check of the last commit alone took the pass of the whole branch away, and the other way round.
+#[test]
+fn a_check_over_another_base_leaves_the_pass_of_the_first_one() -> Fine {
+    let project = installed("review-two-bases")?;
+    project.commit("prices.txt", "one\n")?;
+    let middle = git(&project.root, &["rev-parse", "HEAD"])?
+        .trim()
+        .to_owned();
+    project.commit("prices.txt", "one\ntwo\n")?;
+    let on = |command: &str, base: &str| -> Result<Output, Box<dyn Error>> {
+        Ok(project
+            .command(env!("CARGO_BIN_EXE_hard-eng"))?
+            .args([command, "--base", base])
+            .output()?)
+    };
+    let brief = ["End mark: "];
+    has(&on("check", &project.base)?, true, &[]);
+    has(&on("review", &project.base)?, true, &brief);
+    has(&on("review", &middle)?, false, &["no stored pass: "]);
+    for checked in [&middle, &project.base] {
+        has(&on("check", checked)?, true, &[]);
+        has(&on("review", &project.base)?, true, &brief);
+        has(&on("review", &middle)?, true, &brief);
+    }
     Ok(())
 }
 

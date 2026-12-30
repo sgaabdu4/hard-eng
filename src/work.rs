@@ -1328,9 +1328,16 @@ pub fn write_record(stamp: &Stamp<'_>, job: &Job, is_stored: bool) -> Result<Rec
         && branch.has_pass(stamp, job.name)
     {
         fs::write(beside, &text).map_err(io)?;
+        end_kept(stamp.dir, job.name, &record)?;
+        keep_pass(stamp.dir, job.name, &text)?;
         return Ok(record);
     }
     remove(&beside)?;
+    if is_of_this_build(stamp.dir, job.name) {
+        let last = fs::read_to_string(stamp.dir.join(format!("{}.json", job.name)));
+        keep_pass(stamp.dir, job.name, &last.map_err(io)?)?;
+    }
+    end_kept(stamp.dir, job.name, &record)?;
     let mark = stamp.dir.join(build_file(job.name));
     fs::write(stamp.dir.join(format!("{}.json", job.name)), &text).map_err(io)?;
     if stamp.counts {
@@ -1346,6 +1353,69 @@ pub(crate) fn remove(path: &Path) -> Result<(), CheckError> {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
         _ => Ok(()),
     }
+}
+
+/// Keeps a pass under its base, so a result over another base does not take it away (#2096).
+fn keep_pass(dir: &Path, job: &str, text: &str) -> Result<(), CheckError> {
+    match Record::from_json(text) {
+        Ok(record) if record.result == Verdict::Success => {
+            let file = dir.join(format!(".{job}.{}.pass", record.subject.base));
+            fs::write(file, format!("{}\n{text}", build_mark(text))).map_err(io)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Removes what the new result ends: the kept pass over its base, and after a fault each one, because the fault can be theirs too.
+fn end_kept(dir: &Path, job: &str, new: &Record) -> Result<(), CheckError> {
+    for (file, kept) in kept_files(dir, job) {
+        if new.result == Verdict::Failure
+            || kept.is_none_or(|kept| kept.subject.base == new.subject.base)
+        {
+            remove(&file)?;
+        }
+    }
+    Ok(())
+}
+
+/// Each kept pass of the job with its file. One that another build wrote, or that cannot be read, has no record.
+fn kept_files(dir: &Path, job: &str) -> Vec<(PathBuf, Option<Record>)> {
+    let start = format!(".{job}.");
+    let is_kept = |name: &str| name.starts_with(&start) && name.ends_with(".pass");
+    let files = fs::read_dir(dir).into_iter().flatten().flatten();
+    files
+        .filter(|file| file.file_name().to_str().is_some_and(is_kept))
+        .map(|file| {
+            let text = fs::read_to_string(file.path()).unwrap_or_default();
+            let record = text.split_once('\n').and_then(|(mark, text)| {
+                (mark == build_mark(text)).then(|| Record::from_json(text).ok())?
+            });
+            (file.path(), record)
+        })
+        .collect()
+}
+
+pub(crate) fn kept_passes(dir: &Path, job: &str) -> impl Iterator<Item = Record> {
+    kept_files(dir, job)
+        .into_iter()
+        .filter_map(|(_, kept)| kept)
+}
+
+/// The last result of the job, or its kept pass over an asked base when the last one is over another.
+pub(crate) fn record_over(
+    dir: &Path,
+    job: &str,
+    is_asked: impl Fn(&str) -> bool,
+) -> Option<Result<Record, String>> {
+    let last = read_record(dir, job)?;
+    if last
+        .as_ref()
+        .is_ok_and(|last| !is_asked(&last.subject.base))
+        && let Some(pass) = kept_passes(dir, job).find(|pass| is_asked(&pass.subject.base))
+    {
+        return Some(Ok(pass));
+    }
+    Some(last)
 }
 
 /// The name of the result of a later part of the branch, beside the pass of the whole branch.
@@ -1634,7 +1704,7 @@ impl RunLedger {
             let record = found.as_ref();
             record.is_ok_and(|record| record.subject.base == self.base)
         };
-        let mut found = read_record(dir, name);
+        let mut found = record_over(dir, name, |base| base == self.base);
         if !found.as_ref().is_some_and(is_asked)
             && let Some(later) = read_record(dir, &beside(name)).filter(is_asked)
         {
@@ -1779,13 +1849,27 @@ mod prior_tests {
         write("later", Outcome::Pass, false, false)?;
         assert_eq!(
             prior("whole"),
-            passed("later"),
-            "a result that does not count"
+            passed("whole"),
+            "a result over another base that does not count"
         );
         assert!(!is_of_this_build(dir, crate::jobs::LINT));
         write("older", Outcome::Pass, false, true)?;
         write("later", Outcome::Pass, false, true)?;
-        assert_eq!(prior("older"), passed("later"), "a pass of another base");
+        for base in ["older", "later"] {
+            assert_eq!(
+                prior(base),
+                passed(base),
+                "each base keeps its pass (#2096)"
+            );
+        }
+        assert_eq!(prior("other"), passed("later"), "a pass of another base");
+        write("older", fault(), false, true)?;
+        let failed = Some(("older".to_owned(), Verdict::Failure));
+        assert_eq!((prior("older"), prior("later")), (failed.clone(), failed));
+        write("other", Outcome::Pass, false, true)?;
+        for base in ["older", "later"] {
+            assert_eq!(prior(base), passed("other"), "a pass from before a fault");
+        }
         Ok(())
     }
 

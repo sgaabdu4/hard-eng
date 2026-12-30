@@ -5,7 +5,7 @@ use crate::jobs;
 use crate::key::{self, Disk};
 use crate::origin;
 use crate::owed;
-use crate::record::{Outcome, Record};
+use crate::record::Outcome;
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::unjudged;
@@ -336,10 +336,9 @@ impl Subject<'_> {
         let records =
             data_dir_from_env().map(|data| work::own_records(&data, self.root).join(self.tree));
         let is_passed = |job: &str| {
-            let text = fs::read_to_string(records.as_ref().ok()?.join(format!("{job}.json"))).ok();
-            let record = Record::from_json(&text?).ok()?;
-            let is_of_these = [self.base, self.whole].contains(&record.subject.base.as_str());
-            Some(is_of_these && record.result == Outcome::Success)
+            let is_of_these = |base: &str| [self.base, self.whole].contains(&base);
+            let record = work::record_over(records.as_ref().ok()?, job, is_of_these)?.ok()?;
+            Some(is_of_these(&record.subject.base) && record.result == Outcome::Success)
         };
         let jobs: Vec<&str> = [
             jobs::REACT,
