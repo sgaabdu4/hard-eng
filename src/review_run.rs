@@ -175,6 +175,12 @@ struct Change {
 impl Change {
     fn read(args: &Args) -> Result<Change, Refusal> {
         let root = Path::new(args.root.as_deref().unwrap_or("."));
+        if !root.is_dir() {
+            return refuse(
+                format!("there is no folder {}", shown(root)),
+                "run the review of the whole branch again, which prints the command that makes it.",
+            );
+        }
         let top = git::repository(root)?;
         let Some(branch) = git::branch(&top)? else {
             if git::is_rebasing(&top)? {
@@ -675,7 +681,10 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
     if matches!(args.act, Act::Show) {
         change.refuse_dirty()?;
     }
-    change.refuse_empty()?;
+    // A part whose only file was dropped has no change left, and its point can still be declined.
+    if !matches!(args.act, Act::Decline { .. }) {
+        change.refuse_empty()?;
+    }
     let shelf = Shelf::open(&change)?;
     let again = &change.again;
     let mut record = shelf.load(&change.branch, again)?;

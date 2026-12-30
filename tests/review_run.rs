@@ -3283,6 +3283,22 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     let said = lab.review(&[])?;
     said.refuses("branch work-part-1 has an open must-fix point. Finish it there first.");
     assert!(parts(&said)?.is_empty(), "{said:?}");
+    let folder = hard_eng::git::path_text(&first.folder)?;
+    let command = format!("  `hard-eng review --base {} --root {folder}`", first.base);
+    said.refuses(&command);
+    // A folder that is gone is made again with the printed command.
+    lab.git(&["worktree", "remove", folder])?;
+    let said = lab.review(&[])?;
+    let made = said.err.lines().find(|row| row.contains("worktree add"));
+    let made = made
+        .ok_or("no command for the folder")?
+        .trim()
+        .trim_matches('`');
+    let ran = std::process::Command::new("bash")
+        .args(["-c", made])
+        .status()?;
+    assert!(ran.success(), "{made}");
+    said.refuses(&command);
     // A second look at the same part under another name does not hide the open point.
     let folder = hard_eng::git::path_text(&first.folder)?;
     lab.git(&["-C", folder, "switch", "-q", "-c", "another-name"])?;
@@ -3294,6 +3310,103 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     lab.reply_on_part(first, NONE)?.is(0, "clean");
     lab.git(&["cherry-pick", "work-part-1"])?;
     lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+/// A branch with one part for each file of 300 new lines, where only the first one is not read.
+fn three_parts(name: &str) -> Result<(Lab, Printed), Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    for (file, row) in [("src/a.ts", "first"), ("b.ts", "second"), ("c.ts", "third")] {
+        lab.commit(file, &code(row, 300))?;
+    }
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 3, "{name}");
+    for part in found.iter().skip(1) {
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    let first = found.into_iter().next().ok_or("no part")?;
+    Ok((lab, first))
+}
+
+/// #2065: a point of a dropped file stays open, and the printed command ends it.
+#[test]
+fn an_open_point_of_a_dropped_file_is_declined_with_the_printed_command() -> Tested {
+    for name in ["held", "removed", "picked"] {
+        let (lab, first) = three_parts(&format!("review-parts-dropped-{name}"))?;
+        lab.reply_on_part(&first, &must_fix("src/a.ts"))?
+            .is(1, "repair");
+        let kept = lab.review(&[])?;
+        kept.refuses("has an open must-fix point");
+        assert!(!kept.err.contains("--decline"), "{kept:?}");
+        lab.git(&["rm", "-q", "src/a.ts"])?;
+        lab.git(&["commit", "-q", "-m", "drop"])?;
+        let folder = hard_eng::git::path_text(&first.folder)?.trim_end_matches('/');
+        match name {
+            "removed" => drop(lab.git(&["worktree", "remove", folder])?),
+            "picked" => drop(lab.git(&["-C", folder, "cherry-pick", "work"])?),
+            _ => {}
+        }
+        let said = lab.review(&[])?;
+        said.refuses("has an open must-fix point");
+        for command in said.err.lines().filter_map(|row| row.strip_prefix("  `")) {
+            let command = command.trim_end_matches('`');
+            if let Some(args) = command.strip_prefix("hard-eng ") {
+                if !args.contains("--decline") {
+                    continue;
+                }
+                let args = args.replace("<text>", "gone");
+                let ran = lab.start(&args.split(' ').collect::<Vec<_>>())?;
+                assert_eq!(ran.err, "", "{name}: {ran:?}");
+            } else {
+                let ran = std::process::Command::new("bash")
+                    .args(["-c", command])
+                    .status()?;
+                assert!(ran.success(), "{command}");
+            }
+        }
+        lab.review(&[])?.is(0, "clean");
+    }
+    Ok(())
+}
+
+/// #2066: each printed command works when the folder of a part is gone, stands in another place, or was deleted by hand.
+#[test]
+fn the_commands_of_a_part_fit_the_folder_that_it_has_now() -> Tested {
+    for name in ["removed", "moved", "deleted", "locked", "empty", "link"] {
+        let lab = large(&format!("review-folder-{name}"))?;
+        let found = parts(&lab.review(&[])?)?;
+        let part = found.first().ok_or("no part")?;
+        let old = hard_eng::git::path_text(&part.folder)?.trim_end_matches('/');
+        let moved = lab.root.with_file_name("elsewhere");
+        match name {
+            "removed" => lab.git(&["worktree", "remove", old])?,
+            "moved" => lab.git(&["worktree", "move", old, hard_eng::git::path_text(&moved)?])?,
+            _ => {
+                if name == "locked" {
+                    lab.git(&["worktree", "lock", old])?;
+                }
+                fs::remove_dir_all(old)?;
+                match name {
+                    "empty" => fs::create_dir(old)?,
+                    "link" => std::os::unix::fs::symlink(lab.root.join("nowhere"), old)?,
+                    _ => {}
+                }
+                String::new()
+            }
+        };
+        if !["empty", "link"].contains(&name) {
+            let gone = lab.on_part(part, &[])?;
+            let next = "Next step: run the review of the whole branch again, which prints the command that makes it.";
+            assert!(gone.err.contains("there is no folder "), "{gone:?}");
+            assert!(gone.err.contains(next), "{gone:?}");
+            assert!(!gone.err.contains("Install git"), "{gone:?}");
+        }
+        let found = parts(&lab.review(&[])?)?;
+        let part = found.first().ok_or("no part")?;
+        lab.on_part(part, &[])?.is_brief(1);
+        assert_eq!(part.folder.starts_with(&moved), name == "moved");
+    }
     Ok(())
 }
 
@@ -3330,7 +3443,7 @@ fn an_open_point_of_a_part_is_named_when_later_commits_cut_the_parts_in_another_
         let said = lab.review(&[])?;
         said.refuses(open);
         assert!(parts(&said)?.is_empty(), "{said:?}");
-        assert!(said.err.contains(&format!("review --base {}`", part.base)));
+        assert!(said.err.contains(&format!("review --base {} ", part.base)));
         if is_gone {
             let (_, make) = said
                 .err

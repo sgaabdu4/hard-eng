@@ -52,6 +52,9 @@ fn is_executable(metadata: &fs::Metadata) -> bool {
 }
 
 fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
+    if !root.is_dir() {
+        return Err(GitError(format!("there is no folder {}", shown(root))));
+    }
     let found = GIT_ON_PATH
         .get_or_init(locate_git)
         .clone()
@@ -3276,6 +3279,34 @@ pub(crate) fn branches_checked_out(
             && folder.is_dir()
         {
             found.push((folder.clone(), utf8(branch)?.to_owned()));
+        }
+    }
+    Ok(found)
+}
+
+/// A working tree that the clone knows, also one whose folder is gone.
+#[derive(Debug)]
+pub(crate) struct Worktree {
+    pub folder: PathBuf,
+    pub branch: Option<String>,
+    pub is_locked: bool,
+}
+
+pub(crate) fn worktrees(root: &Path) -> Result<Vec<Worktree>, GitError> {
+    let out = git(root, &["worktree", "list", "--porcelain", "-z"], None)?;
+    let mut found: Vec<Worktree> = Vec::new();
+    for line in out.split(|byte| *byte == 0) {
+        if let Some(path) = line.strip_prefix(b"worktree ") {
+            found.push(Worktree {
+                folder: PathBuf::from(OsStr::from_bytes(path)),
+                branch: None,
+                is_locked: false,
+            });
+        } else if let Some(tree) = found.last_mut() {
+            if let Some(name) = line.strip_prefix(b"branch refs/heads/") {
+                tree.branch = Some(utf8(name)?.to_owned());
+            }
+            tree.is_locked |= line == b"locked" || line.starts_with(b"locked ");
         }
     }
     Ok(found)
