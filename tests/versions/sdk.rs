@@ -200,7 +200,7 @@ fn a_move_of_flutter_takes_the_file_of_the_version_manager_that_counts_and_names
     for line in [
         "git add -- .fvmrc one/hard-eng.json one/parts/.fvmrc one/pubspec.lock\n",
         "one/held/.fvmrc still names 3.47.9.",
-        "get the new SDK on this machine, and run its pub get in each package",
+        "get the new SDK on this machine, and run its pub get in each package. When `hard-eng version-only` then says no, the request needs a plan",
     ] {
         assert!(told.contains(line), "{line}: {told}");
     }

@@ -512,7 +512,7 @@ fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<St
     }
     if order.kind == Kind::Sdk {
         lines.push(
-            "  get the new SDK on this machine, and run its pub get in each package".to_owned(),
+            "  get the new SDK on this machine, and run its pub get in each package. When `hard-eng version-only` then says no, the request needs a plan".to_owned(),
         );
     }
     lines.extend([

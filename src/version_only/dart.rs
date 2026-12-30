@@ -43,9 +43,21 @@ fn hosted(entry: &Value) -> Option<Hosted<'_>> {
     })
 }
 
-/// A package that only another one needs, the one kind that can come or go with a move.
-fn indirect<'a>(entry: &'a Value, name: &str) -> Option<Hosted<'a>> {
-    hosted(entry).filter(|it| it.rest.0 == "transitive" && it.rest.1 == name)
+/// The version of a package of the SDK that only another one needs.
+fn of_sdk(entry: &Value) -> Option<&str> {
+    let entry = entry.as_object()?;
+    let is = |key: &str, texts: &[&str]| {
+        let text = entry.get(key).and_then(Value::as_str);
+        text.is_some_and(|text| texts.contains(&text))
+    };
+    let is_known = entry.len() == 4
+        && is("dependency", &["transitive"])
+        && is("description", &["dart", "flutter"])
+        && is("source", &["sdk"]);
+    entry
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|_| is_known)
 }
 
 /// pub itself refuses a lock that has a package too many or too few, in the check of each Dart job.
@@ -67,9 +79,16 @@ fn entries(
         let (was, is) = match (old.get(name), new.get(name)) {
             (Some(was), Some(is)) => (was, is),
             (None, is) => {
-                let Some(is) = is.and_then(|is| indirect(is, name)) else {
+                if let Some(version) = is.and_then(of_sdk) {
+                    came_or_went.get_or_insert(("adds", name));
+                    moved.push((name.clone(), String::new(), version.into()));
+                    continue;
+                }
+                let is = is.and_then(hosted);
+                let is = is.filter(|is| is.rest.0 == "transitive" && is.rest.1 == name);
+                let Some(is) = is else {
                     return Err(format!(
-                        "adds {name}, and only a hosted package that another one needs can come with a move"
+                        "adds {name}, and only a package that another one needs, hosted or of the SDK, can come with a move"
                     ));
                 };
                 if !addresses.contains(&is.rest.2) {
@@ -83,14 +102,14 @@ fn entries(
                 continue;
             }
             (Some(was), None) => {
-                let was = hosted(was).filter(|was| was.rest.0 == "transitive");
-                let Some(was) = was else {
+                let held = hosted(was).filter(|was| was.rest.0 == "transitive");
+                let Some(version) = held.map(|was| was.version).or_else(|| of_sdk(was)) else {
                     return Err(format!(
-                        "removes {name}, and only a hosted package that another one needed can go with a move"
+                        "removes {name}, and only a package that another one needed, hosted or of the SDK, can go with a move"
                     ));
                 };
                 came_or_went.get_or_insert(("removes", name));
-                moved.push((name.clone(), was.version.into(), String::new()));
+                moved.push((name.clone(), version.into(), String::new()));
                 continue;
             }
         };
