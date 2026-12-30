@@ -8,13 +8,12 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import board, facts, health, report, state
+from . import board, dates, health, report, state
 from .api import Client, Refused, Secrets, TokenRefused, TrelloError, holds_secret, one_row, redact
 from .config import (
     OPTIONAL_LISTS,
     REQUIRED_LISTS,
     Config,
-    check_commands,
     inspect_trigger,
     load_config,
     refuse_wall,
@@ -23,7 +22,6 @@ from .config import (
 from .secrets import (
     SAVED_NAMES,
     Place,
-    git,
     load_secrets,
     locate,
     save_secret,
@@ -213,43 +211,6 @@ def refuse_foreign_links(
         raise TrelloError(f"Not a card on this board: {', '.join(unknown)}")
 
 
-def refuse_unbacked(
-    session: Session, *pieces: str, card: Obj | None = None, cards: list[Obj] | None = None
-) -> None:
-    """Refuse a post that holds a number, date or clock time that no fact of this run holds."""
-    client, board_id = session.client, session.config.board
-    run_id = current_run(session)
-
-    def card_numbers() -> set[int]:
-        rows = cards
-        if rows is None:
-            rows = board.fetch_all_cards(client, board_id, "name")
-        return board.card_numbers(rows)
-
-    def their_words() -> list[str]:
-        if card is None:
-            return []
-        path = f"/cards/{text(card.get('id'))}/actions"
-        posted = state.posted_ids(session.place.state)
-        return [
-            text(obj(action.get("data")).get("text"))
-            for action in board.paged(client, path, {"filter": "commentCard"})
-            if text(action.get("id")) not in posted
-        ]
-
-    if missing := facts.unbacked(
-        pieces,
-        lambda: facts.outputs(session.place.state, run_id),
-        card_numbers,
-        their_words,
-    ):
-        raise TrelloError(
-            f"No fact of this run holds: {', '.join(missing)}. Read each from its source with "
-            "`fact --run <id> -- <command>` or `card <card> --run <id>`, then post; "
-            "a value with no source stays out."
-        )
-
-
 def card_changes(session: Session, card_id: str, limit: int = 20) -> list[Obj]:
     """The newest times this card was made or changed its list."""
     return objs(
@@ -377,19 +338,6 @@ def probe(session: Session, args: argparse.Namespace) -> Obj:
     return payload
 
 
-# These excerpts repeat comments, ours among them, so they are no source for a later post.
-FROM_COMMENTS = ("requests", "information", "owner", "promises", "silent", "buried", "waitsOnUs")
-
-
-def without_excerpts(report_: Obj) -> Obj:
-    kept = {k: v for k, v in report_.items() if k not in (*FROM_COMMENTS, "runId")}
-    for field in FROM_COMMENTS:
-        kept[field] = [
-            {k: v for k, v in item.items() if k != "excerpt"} for item in objs(report_.get(field))
-        ]
-    return kept
-
-
 def read_handover(directory: Path) -> str:
     try:
         return (directory / "handover.md").read_text(encoding="utf-8")
@@ -430,13 +378,6 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
         tracker_token(session.place.main),
         read_handover(directory),
     )
-    facts.record(
-        directory,
-        session.run_id,
-        stamp(started),
-        ["trello.py", "check"],
-        json.dumps(without_excerpts(result), ensure_ascii=False),
-    )
     state.save_state(
         directory,
         {
@@ -458,7 +399,6 @@ def comment(session: Session, args: argparse.Namespace) -> Obj:
     asked = asked_people(session, body)
     found = resolve_card(session, args.card)
     card = text(found.get("id"))
-    refuse_unbacked(session, body, card=found)
     sent, images = attach_once(session, card, body, args.image)
     end = board.CLOSING if any(obj(row).get("newScreen") for row in images) else ""
     action_id = sent or post_comment(session, card, body, images, end)
@@ -674,7 +614,6 @@ def new(session: Session, args: argparse.Namespace) -> Obj:
     asked = check_new_comment(session, details, comment_body)
     cards = board.fetch_all_cards(client, config.board)
     refuse_foreign_links(session, title, details, comment_body, cards=cards)
-    refuse_unbacked(session, title, details, comment_body, cards=cards)
     now = state.utc_now()
     candidates = [card for card in cards if board.is_duplicate_candidate(card, now)]
     ignored_ids = board.resolve_ignored(cards, raw_ignored)
@@ -776,8 +715,6 @@ def move(session: Session, args: argparse.Namespace) -> Obj:
     card_id = text(card.get("id"))
     if args.role in ("testing", "done"):
         refuse_open_items(session, card_id)
-    if body or args.shows:
-        refuse_unbacked(session, body, *args.shows, card=card)
     if body:
         sent, proofs = attach_once(session, card_id, body, args.proof, args.shows or None)
         posted = sent or post_comment(session, card_id, body, proofs)
@@ -939,7 +876,7 @@ EARLIEST, LATEST = timezone(timedelta(hours=-12)), timezone(timedelta(hours=14))
 
 def days_of(words: str, base: date) -> object:
     try:
-        return facts.named_days(words, base)
+        return dates.named_days(words, base)
     except TrelloError as error:
         return str(error)
 
@@ -974,12 +911,12 @@ def check_due(session: Session, card_id: str, args: argparse.Namespace) -> str:
     if args.source_comment:
         words, said_at = owner_words(session, card_id, args.source_comment)
     if args.source_comment and args.said:
-        if not facts.stands_in(facts.squeeze(args.said).strip(facts.QUOTE_ENDS), facts.squeeze(words)):
+        if not dates.stands_in(dates.squeeze(args.said).strip(dates.QUOTE_ENDS), dates.squeeze(words)):
             raise TrelloError(f"The words of --said are not in comment {args.source_comment}: copy them from it")
         words = args.said
     if not offset:
         refuse_unknown_day(words, said_at)
-    named = facts.named_days(words, said_at.astimezone(moment.tzinfo).date())
+    named = dates.named_days(words, said_at.astimezone(moment.tzinfo).date())
     if not named:
         raise TrelloError("The owner's words name no date: ask the owner for one")
     if moment.date() not in named:
@@ -1024,7 +961,6 @@ def update(session: Session, args: argparse.Namespace) -> Obj:
     offset = check_due(session, text(found.get("id")), args) if args.due else ""
     if args.name:
         refuse_private(session, args.name)
-        refuse_unbacked(session, report.NUMBER.sub("", args.name), card=found)
     if args.renumber:
         title = report.NUMBER.sub("", args.name or text(found.get("name"))).strip()
         changes["name"] = f"#{next_number(session)} {title}"
@@ -1037,21 +973,7 @@ def update(session: Session, args: argparse.Namespace) -> Obj:
 
 def card(session: Session, args: argparse.Namespace) -> Obj:
     card_id = text(resolve_card(session, args.card).get("id"))
-    client, board_id = session.client, session.config.board
-    shown = board.card_detail(client, board_id, card_id)
-    if args.run:
-        require_live_run(session.place, "card --run", args.run, session.config.every_minutes)
-        posted = state.posted_ids(session.place.state)
-        rows = objs(shown["comments"])
-        theirs = {**shown, "comments": [r for r in rows if r.get("id") not in posted]}
-        facts.record(
-            session.place.state,
-            args.run,
-            stamp(state.utc_now()),
-            ["trello.py", "card", args.card],
-            redact(json.dumps(theirs, ensure_ascii=False), client.secrets),
-        )
-    return shown
+    return board.card_detail(session.client, session.config.board, card_id)
 
 
 def download(session: Session, args: argparse.Namespace) -> Obj:
@@ -1098,43 +1020,6 @@ HANDLERS: dict[str, Callable[[Session, argparse.Namespace], Obj]] = {
 }
 
 
-def fact(place: Place, config: Config, secrets: Secrets, args: argparse.Namespace) -> Obj:
-    require_live_run(place, "fact", args.run, config.every_minutes)
-    command = args.source[1:] if args.source[:1] == ["--"] else args.source
-    committed = git(place.root, "show", "HEAD:trello.json")
-    try:
-        saved = obj(json.loads(committed.stdout or "{}"))
-    except ValueError:
-        saved = {}
-    named = check_commands(saved.get("factCommands", []))
-    output = redact(facts.run(command, place.root, named), secrets)
-    facts.record(
-        place.state,
-        args.run,
-        stamp(state.utc_now()),
-        [redact(w, secrets) for w in command],
-        output,
-        typed=True,
-    )
-    return {"command": list[Json](command), "output": output}
-
-
-def facts_check(place: Place, config: Config, secrets: Secrets, args: argparse.Namespace) -> Obj:
-    run_id = state.live_lease(place.state, config.every_minutes)
-    source = read_file(args.file)
-
-    def card_numbers() -> set[int]:
-        return board.card_numbers(board.fetch_all_cards(Client(secrets), config.board))
-
-    missing = facts.unbacked(
-        [source], lambda: facts.outputs(place.state, run_id), card_numbers, lambda: []
-    )
-    payload: Obj = {"unbacked": list[Json](missing)}
-    if missing:
-        payload["error"] = "Some values are in no fact of this run"
-    return payload
-
-
 def build_parser() -> tuple[
     argparse.ArgumentParser, dict[str, argparse.ArgumentParser]
 ]:
@@ -1150,12 +1035,6 @@ def build_parser() -> tuple[
         subs[name] = commands.add_parser(name, parents=[write])
     for name in ("card", "download"):
         subs[name] = commands.add_parser(name)
-    subs["card"].add_argument("--run", default="")
-    subs["fact"] = commands.add_parser("fact")
-    subs["fact"].add_argument("--run", default="")
-    subs["fact"].add_argument("source", nargs=argparse.REMAINDER)
-    subs["facts"] = commands.add_parser("facts")
-    subs["facts"].add_argument("file")
     subs["finish"].add_argument("run_id")
     subs["save-secret"] = commands.add_parser("save-secret")
     subs["save-secret"].add_argument("name", choices=SAVED_NAMES)
@@ -1212,9 +1091,9 @@ def run_command(
     if args.command != "probe" and own.lower() != config.account.lower():
         raise TrelloError("The token belongs to another account than trello.json names")
     session = Session(client, config, place, own, run_id)
-    if args.command in (*WRITE_COMMANDS, "check") or (args.command == "card" and args.run):
+    if args.command in (*WRITE_COMMANDS, "check"):
         state.require_history(place.state)
-    if args.command in WRITE_COMMANDS or (args.command == "card" and args.run):
+    if args.command in WRITE_COMMANDS:
         settle(session)
     payload = HANDLERS[args.command](session, args)
     if dry_run:
@@ -1258,10 +1137,6 @@ def require_live_run(
 
 def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
     config = load_config(place.root)
-    if args.command == "fact":
-        return fact(place, config, secrets, args)
-    if args.command == "facts":
-        return facts_check(place, config, secrets, args)
     if args.command == "finish":
         return {"finished": state.end_lease(place.state, args.run_id)}
     if args.command != "check":
@@ -1272,7 +1147,6 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
     run_id = state.take_lease(place.state, config.every_minutes)
     if run_id is None:
         return {"skipped": True}
-    facts.start(place.state)
     try:
         payload = refusal_aware(args, place, secrets, config, run_id)
     except BaseException:

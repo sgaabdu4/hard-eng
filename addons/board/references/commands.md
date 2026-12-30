@@ -12,17 +12,15 @@ Board writes (`comment` to `archive` and `detach` below) run only in the main ch
 | `check` | Starts the run lease and prints the report with `runId`. Writes nothing to Trello. |
 | `finish <runId>` | Ends the run lease. Run it last. |
 | `save-secret <name> <file>` | Saves `TRELLO_KEY`, `TRELLO_TOKEN` or `SENTRY_ACCESS_TOKEN` to the ignored env file. |
-| `card <card> [--run ID]` | Prints the card with comments and attachments. With `--run`, also records a fact. |
+| `card <card>` | Prints the card with comments and attachments. |
 | `download <card> [--since ISO] [--dir DIR]` | Saves its attachments. |
-| `fact --run ID -- <command>` | Runs a command that reads a source and records its output. |
-| `facts <file>` | Lists the values in the file that no fact holds, and card numbers that the board lacks. |
 | `comment <card> <text-file> [--image PATH ...]` | Posts a new comment with pictures. Refuses keys, tokens, emails, phone numbers, `privacy` matches, walls of text and links to other boards. A tagged question adds the person and their label. After an [error](state.md#secrets-and-state), run it again. |
 | `move <card> <role> [--proof PATH ...] [--shows TEXT] [--check TEXT] [--comment FILE]` | Moves it to the top of a list. See [testing move](release.md#testing-move). `done` removes need labels. |
 | `new <role> <title> [--description-file PATH] [--comment FILE] [--not-duplicate-of CARD] [--reason TEXT]` | Makes `#N <title>`. Refuses a likely duplicate without `--not-duplicate-of` and `--reason`, and a question in the description without `--comment`. |
 | `member <card> add\|remove <username>` | Adds or removes a board member. |
 | `tick <card> <item> [--undo]` | Marks a checklist item. |
 | `label <card> add\|remove <label>` | Adds or removes a label. |
-| `update <card> [--name TEXT] [--due ISO-with-offset] [--from ID] [--said WORDS] [--renumber]` | Renames or numbers it, or sets the owner's [due date](facts.md#due-dates). |
+| `update <card> [--name TEXT] [--due ISO-with-offset] [--from ID] [--said WORDS] [--renumber]` | Renames or numbers it, or sets the owner's [due date](due-dates.md). |
 | `upload <card> PATH ...` | Attaches files and prints their Markdown. |
 | `archive <card> --into CARD` | Notes the original on the copy and closes it. |
 | `detach <card> <attachment-id> ...` | Deletes attachments, such as an old mockup. |
@@ -47,4 +45,3 @@ It sits at the repository root, is tracked and holds no secrets.
 | `errorTracker` | `url` (https), `organization` and `project` of a Sentry. |
 | `keyFiles` | Local key files that workers need. `check` lists missing or empty ones. |
 | `base` | The base branch. Left out: the branch that `origin/HEAD` names. |
-| `factCommands` | Starts of commands that `fact` may also run, each a list of words. |
