@@ -79,6 +79,7 @@ pub enum Rule {
     StepBack,
     TabsNoRole,
     SentUnread,
+    WholeFade,
 }
 
 impl Rule {
@@ -226,6 +227,9 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::NotAtTop => format!("{element} opens a page that does not open at its top"),
         Rule::TapLost => format!(
             "the page takes no tap while the view changes, for {amount} ms; give the root no view-transition-name and ::view-transition no pointer events"
+        ),
+        Rule::WholeFade => format!(
+            "{element} fades with the menu in it after a step, for {amount} ms; fade only the part that changes, or nothing"
         ),
         Rule::ListBlanked => format!("{element} goes blank although the step changes one row at most"),
         Rule::EntranceAgain => format!("{element} enters again on a return and is pale for {amount} ms"),
