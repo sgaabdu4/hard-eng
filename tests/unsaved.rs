@@ -190,7 +190,7 @@ fn a_command_that_throws_work_away_keeps_the_unsaved_files_first() -> Tested {
         ("git switch --discard-changes other", &root, &own),
         (&format!("git -C {name} checkout ."), &away, &own),
         (&format!("cd {name} && git restore ."), &away, &own),
-        ("cd /no/such/folder; git reset --hard", &root, &own),
+        ("cd \"$FOLDER\"; git reset --hard", &root, &own),
         ("bash -c 'git reset --hard'", &root, &own),
         (
             &format!("git worktree remove --force {tree_name}"),

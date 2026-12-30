@@ -2,6 +2,7 @@ mod command;
 mod scratch;
 mod support;
 
+use hard_eng::git::shown;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
@@ -4425,4 +4426,64 @@ fn a_path_with_dots_is_the_path_that_the_host_gets() -> Tested {
     );
     rows.push(("gh api repos/a/b/contents/../pulls/5", None));
     judge("dots", &rows)
+}
+
+#[test]
+fn a_git_that_writes_behind_a_cd_that_fails_is_refused() -> Tested {
+    let cwd = scratch::scratch("lost-cd")?;
+    let root = shown(&cwd);
+    let gone = cwd.join("gone");
+    let gone = shown(&gone);
+    let stopped = [
+        format!("cd {gone}; git switch -q --detach HEAD~1"),
+        format!("cd {gone} && git fetch -q; git switch -q main; mv a b"),
+        format!("cd {gone}\ngit commit -m a"),
+        format!("cd {gone} || true; git reset --hard"),
+        format!("cd {gone} 2>/dev/null || echo no; git stash"),
+        format!("cd {gone}; git -c user.name=x commit -m a"),
+    ];
+    for command in &stopped {
+        let said = answer(&claude(command, &cwd), None)?.unwrap_or_default();
+        let wanted = format!("fails, because {gone} is not there, and `git ");
+        assert!(said.contains(&wanted), "{command}: {said}");
+        assert!(said.contains(&format!("then runs in {root}.")), "{said}");
+    }
+    let passes = [
+        format!("cd {gone} && git switch main"),
+        format!("mkdir -p {gone}; cd {gone}; git commit -m a"),
+        format!("cd {gone} || exit 1; git reset --hard"),
+        format!("set -e; cd {gone}; git pull"),
+        format!("cd {gone}; git status"),
+        format!("cd {gone}; git -C {root} commit -m a"),
+        format!("cd {root}; git pull"),
+        format!("if cd {gone}; then git pull; fi"),
+        format!("(cd {gone}; ls); git pull"),
+        "cd \"$FOLDER\"; git pull".to_owned(),
+        format!("cd {gone}*; git pull"),
+        format!("cd {gone}?; git pull"),
+        format!("cd {gone}[1]; git pull"),
+        format!("[ -d {gone} ] && cd {gone}; git pull"),
+        format!("[[ -d {gone} ]] || exit 0; cd {gone}; git pull"),
+        format!("test -d {gone} || exit 0; cd {gone}; git pull"),
+        format!("until cd {gone}; do git pull; done"),
+        format!("while cd {gone}; do ls; done; git pull"),
+        format!("cd {gone} || git clone -q {root} {gone}; cd {gone}; git checkout dev"),
+        format!("cd {gone} || mkdir -p {gone} && cd {gone}; git add a"),
+        format!("if ! cd {gone}; then git clone u {gone}; cd {gone}; fi; git checkout dev"),
+        format!("mkdir -p {gone}; bash -c 'cd {gone}; git init; git commit -m a'"),
+        format!("timeout 9 bash -c 'cd {gone}; git merge main'"),
+        format!("f() {{ cd {gone}; git init; git add -A; }}; mkdir -p {gone}; f"),
+        format!("while ! cd {gone}; do mkdir {gone}; done; git add a"),
+        format!("cd {gone}; git clean -n"),
+        format!("cd {gone}; git clean -nd"),
+        format!("cd {gone}; git add -n ."),
+        format!("cd {gone}; git commit -h"),
+        format!("cd {gone}; GIT_DIR={root}/.git git commit -m a"),
+        format!("cd {gone}; git commit --dry-run"),
+        format!("cd {gone}; git --git-dir={root}/.git --work-tree={root} commit -m a"),
+    ];
+    for command in &passes {
+        assert_eq!(answer(&claude(command, &cwd), None)?, None, "{command}");
+    }
+    Ok(())
 }
