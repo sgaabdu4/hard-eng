@@ -1180,6 +1180,13 @@ fn decision(
             ),
         ),
     };
+    let next = match size::whole_of(change) {
+        Some(whole) if decided.step != Step::Clean => format!(
+            "{next} This branch is a part of {}: take each commit there too with `git cherry-pick <commit>`, and run `hard-eng check` there before the next reading.",
+            git::escaped(whole.as_bytes())
+        ),
+        _ => next,
+    };
     let beside = if is_read && decided.step != Step::Clean && size::whole_of(change).is_none() {
         find_first::look_beside(&change.root, &change.asked, &change.start, &change.head)
     } else {
