@@ -358,6 +358,9 @@ fn a_fault_that_the_base_has_too_blocks_until_it_is_recorded() -> Tested {
     let absent = old(claim).replace("\"line\":1", "\"line\":99");
     lab.reply(&absent)?
         .refuses("line 99 of base.txt, which does not exist");
+    let after_the_last = old(claim).replace("\"line\":1", "\"line\":3");
+    lab.reply(&after_the_last)?
+        .refuses("line 3 of base.txt, which does not exist");
     let said = lab.reply(&old(claim))?;
     said.is(1, "record");
     for words in [
@@ -392,6 +395,45 @@ fn a_fault_that_the_base_has_too_blocks_until_it_is_recorded() -> Tested {
     let said = decline("4", "No fault: `node a.js` printed 2.")?;
     said.is(1, "repair");
     assert!(!said.out.contains("Record it now"), "{said:?}");
+    Ok(())
+}
+
+/// Only the start of a claim speaks of the base.
+#[test]
+fn a_base_class_or_the_common_base_in_a_claim_is_no_fault_of_the_base() -> Tested {
+    for (at, claim) in [
+        "The method on the base `Shape` class is never called.",
+        "It takes the common base `git merge-base` prints, and not the tip.",
+        "On the base `Shape` class, the method `area` is never called.",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let lab = Lab::new(&format!("review-base-words-{at}"))?;
+        let told = finding("base.txt", "worth_fixing", Some(1)).replace("It is wrong.", claim);
+        lab.reply(&told)?.is(0, "clean");
+    }
+    Ok(())
+}
+
+/// A copy of an old line is a new caller of the fault. A moved line is the old one.
+#[test]
+fn a_moved_line_stands_on_the_base_and_a_copied_line_is_written_by_the_change() -> Tested {
+    let lab = Lab::new("review-of-base-moved")?;
+    const OLD: &str = "const total = price * quantity - discount;\n";
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("old.js", OLD)?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("old.js", &format!("{OLD}{OLD}"))?;
+    let claim = "On the base: `node old.js` printed 3 and not 2.";
+    let on =
+        |file: &str, line| finding(file, "worth_fixing", Some(line)).replace("It is wrong.", claim);
+    lab.reply(&on("old.js", 2))?
+        .refuses("names line 2 of old.js, which this change writes");
+    lab.commit("old.js", "")?;
+    lab.commit("copy.js", OLD)?;
+    lab.reply(&on("copy.js", 1))?.is(1, "record");
     Ok(())
 }
 
