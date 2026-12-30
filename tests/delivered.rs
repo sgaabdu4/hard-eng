@@ -306,7 +306,7 @@ fn a_merged_pull_request_with_a_passing_push_run_is_delivered() -> Tested {
     told.is(
         0,
         &[
-            "passed: pull request 7 of owner/name",
+            "not-looked-at: pull request 7 of owner/name",
             "run 101 attempt 2",
             &merge,
             "job check succeeded",
@@ -487,7 +487,7 @@ fn a_later_run_that_judged_other_files_is_no_proof() -> Tested {
         passed(102, &first),
         passed(103, &second),
     ];
-    ask(&root, world(&merge, both), &[])?.is(0, &["passed: ", &second]);
+    ask(&root, world(&merge, both), &[])?.is(0, &["not-looked-at: ", &second]);
     let again = commit(&root, &[("a.txt", "4\n")])?;
     let third = commit(&root, &[("b.txt", "4\n")])?;
     let broken = vec![
@@ -543,7 +543,7 @@ fn a_wait_prints_one_line_for_each_new_reason() -> Tested {
     let queued = vec![run(100, &merge, "queued", None)];
     given.runs = vec![queued.clone(), queued, vec![passed(100, &merge)]];
     let told = ask(&root, given, &["--wait", "90"])?;
-    told.is(0, &["passed: "]);
+    told.is(0, &["not-looked-at: "]);
     assert_eq!(told.err.matches("waiting: ").count(), 1, "{}", told.err);
     assert!(told.err.contains("queued"), "{}", told.err);
     Ok(())
@@ -726,7 +726,7 @@ fn a_content_from_before_the_commits_of_the_request_is_not_a_revert() -> Tested 
     let later = commit(&root, &oldest)?;
     let runs = vec![failed(100, &merge), passed(101, &later)];
     ask(&root, world(&merge, runs), &[])?
-        .is(0, &["passed: ", &later])
+        .is(0, &["not-looked-at: ", &later])
         .lacks("reverted");
     Ok(())
 }
@@ -753,7 +753,7 @@ fn a_release_with_an_issue_of_its_closing_lines_still_open_is_not_delivered() ->
         .lacks("passed: ");
     given.issues[0].1 = "closed";
     let told = ask(&root, given, &[])?;
-    told.is(0, &["passed: "]);
+    told.is(0, &["not-looked-at: "]);
     let read: Vec<&String> = told
         .calls
         .iter()
@@ -779,14 +779,14 @@ fn an_issue_that_cannot_be_read_is_a_refusal_with_the_cause() -> Tested {
 fn a_body_that_closes_nothing_or_goes_to_another_branch_reads_no_issue() -> Tested {
     let (root, given) = released("delivered-closes-nothing", "Refs #3\nIt closes #4 later.\n")?;
     let told = ask(&root, given, &[])?;
-    told.is(0, &["passed: "]);
+    told.is(0, &["not-looked-at: "]);
     let extra = |call: &String| call == "/repos/owner/name" || call.contains("/issues/");
     assert!(!told.calls.iter().any(extra), "{:?}", told.calls);
     let (root, merge) = merged("delivered-closes-work-base")?;
     let mut given = world(&merge, vec![passed(100, &merge)]);
     given.pull["body"] = json!("Closes #3\n");
     let told = ask(&root, given, &[])?;
-    told.is(0, &["passed: "]);
+    told.is(0, &["not-looked-at: "]);
     assert!(
         !told.calls.iter().any(|call| call.contains("/issues/")),
         "{:?}",
@@ -914,7 +914,10 @@ fn a_merge_is_delivered_only_when_the_live_version_holds_it() -> Tested {
     let (root, merge) = merged("delivered-live")?;
     let old = git(&root, &["rev-parse", "HEAD^"])?;
     let pass = || world(&merge, vec![passed(100, &merge)]);
-    ask(&root, pass(), &[])?.is(0, &["not-looked-at: "]);
+    ask(&root, pass(), &[])?
+        .is(0, &["delivered: not-looked-at: pull request 7"])
+        .lacks("passed: ")
+        .lacks("is delivered");
 
     let own = "printf '{\"status\": \"passed\", \"revision\": \"%s\"}' \"$HE_SHIP_REVISION\"\n";
     looks(&root, own, "")?;
@@ -940,7 +943,10 @@ fn a_merge_is_delivered_only_when_the_live_version_holds_it() -> Tested {
     }
     // A command for another branch says nothing about this merge.
     looks(&root, &live(&old), r#", "branch": "main""#)?;
-    ask(&root, pass(), &[])?.is(0, &["not-looked-at: "]);
+    ask(&root, pass(), &[])?
+        .is(0, &["delivered: not-looked-at: pull request 7"])
+        .lacks("passed: ")
+        .lacks("is delivered");
     looks(&root, "", r#", "branch": """#)?;
     ask(&root, pass(), &[])?.is(1, &["settings-not-read: "]);
     Ok(())

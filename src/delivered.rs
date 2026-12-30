@@ -15,6 +15,7 @@ const RIGHTS: &str = "read pull requests and actions, and issues for closing lin
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Passed,
+    Unseen,
     Waiting,
     Failed,
     Cancelled,
@@ -24,6 +25,7 @@ impl State {
     fn word(self) -> &'static str {
         match self {
             State::Passed => "passed",
+            State::Unseen => "not-looked-at",
             State::Waiting => "waiting",
             State::Failed => "failed",
             State::Cancelled => "cancelled",
@@ -254,7 +256,7 @@ impl Judge<'_> {
             let (state, told) = self.verdict(run)?;
             let told = format!("on {base}, the later commit {sha}: {told}");
             match state {
-                State::Waiting => {
+                State::Waiting | State::Unseen => {
                     pending.get_or_insert(told);
                 }
                 State::Passed => {
@@ -324,8 +326,11 @@ impl Judge<'_> {
         let base = self.merged.base.clone();
         let steps = live_version::steps(self.config, &base)?;
         if steps.is_empty() {
-            self.say(format!(
-                "not-looked-at: hard-eng.json names no command in `delivery` for {base}, so nothing looked at the live version"
+            return Ok((
+                State::Unseen,
+                format!(
+                    "{why}. hard-eng.json names no command in `delivery` for {base}, so it is not known what runs live"
+                ),
             ));
         }
         let mut seen = Vec::new();
@@ -542,6 +547,13 @@ pub fn command(words: &[&str]) -> ExitCode {
         Ok((State::Passed, why)) => {
             println!(
                 "hard-eng delivered: passed: pull request {pull} of {repo} is delivered; {why}"
+            );
+            ExitCode::SUCCESS
+        }
+        Ok((State::Unseen, why)) => {
+            println!(
+                "hard-eng delivered: {}: pull request {pull} of {repo} is merged and its checks passed; {why}",
+                State::Unseen.word()
             );
             ExitCode::SUCCESS
         }
