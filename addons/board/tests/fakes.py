@@ -30,7 +30,7 @@ CONFIG: dict[str, object] = {
 
 
 def modules():
-    names = ("api", "board", "commands", "config", "report", "state")
+    names = ("api", "board", "commands", "config", "health", "report", "state")
     return SimpleNamespace(
         **{name: importlib.import_module(f"trello_board.{name}") for name in names}
     )

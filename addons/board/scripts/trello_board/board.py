@@ -477,7 +477,13 @@ def describe(kind: str, data: Obj) -> tuple[str, str]:
     match kind:
         case "commentCard":
             return "comment", text(data.get("text"))
-        case "createCard" | "copyCard" | "convertToCardFromCheckItem" | "moveCardToBoard" | "emailCard":
+        case (
+            "createCard"
+            | "copyCard"
+            | "convertToCardFromCheckItem"
+            | "moveCardToBoard"
+            | "emailCard"
+        ):
             return "created", ""
         case "addAttachmentToCard":
             return "image", text(obj(data.get("attachment")).get("name"))
