@@ -2200,7 +2200,7 @@ fn a_screen_whose_pictures_are_the_same_as_at_the_base_gets_no_look() -> Tested 
     let base = put("1", "All of your people")?;
     put("1.000001", "All of your people")?;
     let brief = project.look(&base, &[])?;
-    brief.says(0, &["hard-eng look: clean"], &[]);
+    brief.says(0, &["hard-eng look: no change seen", "a.html draws"], &[]);
     // The lower end of a tall part stands in no picture of the size of the window.
     let tall = |colour: &str| {
         let part = format!(
@@ -2220,6 +2220,34 @@ fn a_screen_whose_pictures_are_the_same_as_at_the_base_gets_no_look() -> Tested 
     let brief = project.look(&base, &[])?;
     brief.says(0, &["1 screen of HEAD", "/b.html"], &[]);
     assert!(!brief.out.contains("/a.html"), "{}", brief.out);
+    Ok(())
+}
+
+#[test]
+fn a_changed_part_of_a_page_that_no_screen_shows_is_not_called_clean() -> Tested {
+    let project = Project::plain("sa-lkn")?;
+    project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let behind = |heading: &str| {
+        let button = format!(
+            "<h1>Welcome</h1><button onclick=\"document.querySelector('main').innerHTML='<h1>{heading}</h1>'\">Enter</button>"
+        );
+        page("", &button)
+    };
+    let start = project.commit(&[("a.html", &behind("Inventory"))])?;
+    project.commit(&[("a.html", &behind("Removed"))])?;
+    let told = project.look(&start, &[])?;
+    let said = "hard-eng look: no change seen\na.html draws a part of a page";
+    let step = "--state <name> --click <element> --see <element>";
+    told.says(0, &[said, step], &[]);
+    assert!(!told.out.contains("look: clean"), "{}", told.out);
+    project.commit(&[
+        ("b.html", &behind("Removed")),
+        ("a.html", &behind("Inventory")),
+    ])?;
+    let start = project.head()?;
+    project.commit(&[("a.html", &behind("Gone")), ("b.html", &behind("Gone"))])?;
+    let told = project.look(&start, &[])?;
+    told.says(0, &["a.html (and 1 more) draws a part"], &[]);
     Ok(())
 }
 
