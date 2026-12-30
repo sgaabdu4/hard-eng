@@ -1241,6 +1241,9 @@ pub(crate) fn open_store(dir: Option<&Path>, in_ci: bool) -> Result<Option<Store
 pub(crate) fn record_folder(records: &Path, tree: &str) -> Result<PathBuf, CheckError> {
     let dir = absolute(records)?.join(tree);
     fs::create_dir_all(&dir).map_err(io)?;
+    // A run uses the records, so the clean-up of old ones passes them over.
+    let used = fs::File::open(&dir).and_then(|dir| dir.set_modified(std::time::SystemTime::now()));
+    used.map_err(io)?;
     fs::canonicalize(dir).map_err(io)
 }
 

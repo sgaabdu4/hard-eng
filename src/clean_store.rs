@@ -40,7 +40,7 @@ const WRITTEN: [&[&str]; 9] = [
 type Kind = fn(&mut Sweep) -> io::Result<()>;
 
 /// Each kind with the name of the stamp of its last cleaning.
-const KINDS: [(&str, Kind); 6] = [
+const KINDS: [(&str, Kind); 7] = [
     ("cleaned-results", results),
     ("cleaned-analyzer", analyzer),
     ("cleaned-tools", tool_versions),
@@ -49,6 +49,7 @@ const KINDS: [(&str, Kind); 6] = [
     ("cleaned-unsaved", |sweep| {
         unsaved_copies(sweep, COPIES_TIME)
     }),
+    ("cleaned-records", old_records),
 ];
 
 /// The end of `check` and `verify`. Nothing here changes the exit code.
@@ -411,16 +412,52 @@ fn leftovers(sweep: &mut Sweep) -> io::Result<()> {
     done
 }
 
-/// What versions up to 0.1.28 left: up to millions of small files, so nobody waits while they go.
-fn raw_cover(sweep: &mut Sweep) -> io::Result<()> {
-    let is_tree =
-        |name: &str| name.len() >= 40 && name.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let mut trees = sweep.below(&["records"])?;
+/// What `records` holds, and the folders there of the projects below the top.
+fn in_records(sweep: &Sweep) -> io::Result<Vec<Entry>> {
+    let mut found = sweep.below(&["records"])?;
     for project in sweep.below(&["records"])? {
         if project.name.starts_with("in-") {
-            trees.extend(sweep.entries(&project.path).unwrap_or_default());
+            found.extend(sweep.entries(&project.path).unwrap_or_default());
         }
     }
+    Ok(found)
+}
+
+fn is_tree(name: &str) -> bool {
+    name.len() >= 40 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The records of a tree that no run wrote for 14 days. No record is no pass, and a run makes it again.
+fn old_records(sweep: &mut Sweep) -> io::Result<()> {
+    let is_old = |entry: &Entry| age(&entry.found) >= RESULT_KEPT;
+    let mut goes = BTreeSet::new();
+    for tree in in_records(sweep)? {
+        // The rest goes on another day.
+        if goes.len() == 1000 {
+            break;
+        }
+        if tree.is_cut_off("incoming") {
+            goes.insert(tree.path);
+        } else if is_tree(&tree.name)
+            && tree.found.is_dir()
+            && is_old(&tree)
+            && sweep
+                .entries(&tree.path)
+                .is_ok_and(|held| held.iter().all(is_old))
+        {
+            let name = format!("incoming-{}-{}", std::process::id(), work::unique());
+            let aside = tree.path.with_file_name(name);
+            if fs::rename(&tree.path, &aside).is_ok() {
+                goes.insert(aside);
+            }
+        }
+    }
+    remove_beside(&goes)
+}
+
+/// What versions up to 0.1.28 left: up to millions of small files, so nobody waits while they go.
+fn raw_cover(sweep: &mut Sweep) -> io::Result<()> {
+    let trees = in_records(sweep)?;
     let mut old = Vec::new();
     for tree in trees.iter().filter(|tree| is_tree(&tree.name)) {
         for run in sweep.entries(&tree.path).unwrap_or_default() {
@@ -444,22 +481,31 @@ fn raw_cover(sweep: &mut Sweep) -> io::Result<()> {
             goes.insert(to);
         }
     }
+    remove_beside(&goes)?;
     if goes.is_empty() {
         return Ok(());
     }
-    Command::new("nice")
-        .args(["/bin/rm", "-rf", "--"])
-        .args(&goes)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn()?;
     eprintln!(
         "hard-eng: the raw test cover of {} old Deno runs is being removed from {}",
         goes.len(),
         git::shown(&sweep.data.join("records"))
     );
+    Ok(())
+}
+
+/// By a program of its own, so nobody waits for it.
+fn remove_beside(goes: &BTreeSet<PathBuf>) -> io::Result<()> {
+    if goes.is_empty() {
+        return Ok(());
+    }
+    Command::new("nice")
+        .args(["/bin/rm", "-rf", "--"])
+        .args(goes)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()?;
     Ok(())
 }
 
