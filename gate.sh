@@ -58,6 +58,8 @@ lint() {
     texts_apart
     told_losses
     named_commands
+    proved_notes
+    program_size
 }
 
 # Commands that only tests start. This list may only get shorter.
@@ -110,6 +112,69 @@ named_commands() {
         printf 'gate: nothing names these commands outside cli.rs, help.rs, tests, plans and release notes:%s\ngate: an unused command goes, with a line Gone: <command>, rule 13: <reason>.\n' "$unnamed" >&2
         exit 1
     fi
+}
+
+# Each line of the notes of a version that is not out yet claims only what this version proves: release/proof.tsv names,
+# for the bold words that start the line, a test that the last version did not have, or a line Gone: of a commit since then.
+proved_notes() {
+    [ -f release/notes.md ] && [ -f Cargo.toml ] || return 0
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+    ! git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null || return 0
+    lines=$(awk -v head="## New in $version" '$0 == head { on = 1; next } on && /^(## |\*\*Do )/ { exit } on && /^[-*+] /' release/notes.md)
+    if [ -z "$lines" ]; then
+        echo "gate: release/notes.md has no line under ## New in $version, and that version is not out yet." >&2
+        exit 1
+    fi
+    if ! last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD 2>/dev/null); then
+        echo "gate: no tag of an earlier version is here, so nothing tells what the notes of $version may claim." >&2
+        exit 1
+    fi
+    lists=$(mktemp -d)
+    tests_of "$last" | LC_ALL=C sort -u >"$lists/before"
+    tests_of | LC_ALL=C sort -u >"$lists/now"
+    # Each name of a line Gone: <name>, <name>: <reason>.
+    git log --format=%B "$last..HEAD" | sed -n 's/^Gone: //p' | sed 's/`//g; s/: .*//' | tr ',' '\n' | sed 's/^ *//; s/ *$//' >"$lists/gone"
+    proofs_file=release/proof.tsv
+    [ -f "$proofs_file" ] || proofs_file=/dev/null
+    found=$(printf '%s\n' "$lines" | while IFS= read -r line; do
+        lead=$(printf '%s\n' "$line" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//')
+        if [ -z "$lead" ]; then
+            echo "a line with no bold words at its start: $line"
+            continue
+        fi
+        proofs=$(awk -F '\t' -v lead="$lead" '$1 == lead { print $2 }' "$proofs_file" | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$') || true
+        if [ -z "$proofs" ]; then
+            echo "$lead: no row in release/proof.tsv"
+            continue
+        fi
+        printf '%s\n' "$proofs" | while IFS= read -r proof; do
+            case $proof in
+            Gone:*)
+                name=${proof#Gone: }
+                grep -qxF -- "$name" "$lists/gone" || echo "$lead: no commit since $last says Gone: $name"
+                ;;
+            *)
+                if ! grep -qxF -- "$proof" "$lists/now"; then
+                    echo "$lead: no test $proof"
+                elif grep -qxF -- "$proof" "$lists/before"; then
+                    echo "$lead: $proof is in $last already, so it proves nothing new"
+                fi
+                ;;
+            esac
+        done
+    done)
+    rm -rf -- "$lists"
+    if [ -n "$found" ]; then
+        printf '%s\ngate: a line of the notes of %s claims what no test of this version proves. Give it a row in release/proof.tsv: <bold words><tab><file>::<new test>, or Gone: <name>.\n' "$found" "$version" >&2
+        exit 1
+    fi
+}
+
+# Prints how much the program grows, so each request shows it. Tests and plans are not counted.
+program_size() {
+    base=$(git merge-base HEAD origin/main 2>/dev/null) || return 0
+    git diff --numstat "$base" -- . ':!tests' ':!features' |
+        awk '$1 != "-" { added += $1; removed += $2 } END { printf "gate: program lines since origin/main: +%d -%d, net %+d\n", added, removed, added - removed }' >&2
 }
 
 # The settings of a person must not change what a list holds.

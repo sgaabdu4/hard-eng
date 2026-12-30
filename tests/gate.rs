@@ -924,6 +924,62 @@ fn the_lint_part_refuses_a_command_that_nothing_names_and_a_new_door_for_tests()
 }
 
 #[test]
+fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Tested {
+    let world = World::new("gate-notes", &["one::works"])?;
+    let root = ruled(&world)?;
+    git_in(&root, &["tag", "hard-eng-0.1.0"])?;
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
+    let notes = "Intro.\n\n## New in 0.2.0\n\n- **Sums:** they add up.\n* **Old part:** it is gone.\n\n**Do you have an earlier version?**\n- not a claim\n";
+    fs::write(root.join("release/notes.md"), notes)?;
+    let three = format!("{TWO_TESTS}\n#[test]\nfn adds() {{ run(); }}\n");
+    fs::write(root.join("tests/one.rs"), &three)?;
+    commit_all(&root, "0.2.0")?;
+    for (rows, why) in [
+        ("", "Sums: no row in release/proof.tsv"),
+        (
+            "Sums\tone::works\n",
+            "one::works is in hard-eng-0.1.0 already",
+        ),
+        ("Sums\tone::nothing\n", "Sums: no test one::nothing"),
+        (
+            "Sums\tone::adds\nOld part\tGone: the old part\n",
+            "no commit since hard-eng-0.1.0 says Gone: the old part",
+        ),
+    ] {
+        fs::write(root.join("release/proof.tsv"), rows)?;
+        commit_all(&root, "rows")?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(ran.code, Some(1), "{rows}");
+        assert!(ran.err.contains(why), "{rows}: {}", ran.err);
+        assert!(!ran.err.contains("not a claim"), "{}", ran.err);
+    }
+    commit_all(&root, "Gone: the old part's twin, rule 13: a longer name")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
+    commit_all(&root, "Gone: `the old part`, rule 13: nobody used it")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    // A version that is not out has its lines.
+    fs::write(
+        root.join("release/notes.md"),
+        notes.replace("0.2.0", "0.1.9"),
+    )?;
+    commit_all(&root, "the heading of another version")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert!(
+        ran.err.contains("no line under ## New in 0.2.0"),
+        "{}",
+        ran.err
+    );
+    fs::write(root.join("release/notes.md"), notes)?;
+    // The notes of a version that is out are not judged again.
+    fs::write(root.join("release/proof.tsv"), "")?;
+    commit_all(&root, "no rows")?;
+    git_in(&root, &["tag", "hard-eng-0.2.0"])?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    Ok(())
+}
+
+#[test]
 fn the_lint_part_refuses_a_test_a_check_or_a_rule_that_goes_with_no_reason() -> Tested {
     let world = World::new("gate-gone", &["one::works"])?;
     let root = ruled(&world)?;
