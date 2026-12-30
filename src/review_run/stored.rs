@@ -75,7 +75,9 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
             if points > 0 { &mut open } else { &mut clean }.push(found);
         }
     }
-    if !clean.is_empty() && clash::is_cut_at(root, start).map_err(fault)? {
+    // Each push comes here, so Git is asked only where the answer can take a round away.
+    let is_other = |held: &Held| held.start != start;
+    if clean.iter().any(is_other) && clash::is_cut_at(root, start).map_err(fault)? {
         clean.retain(|held| held.start == start);
     }
     let mut unsettled = Vec::new();
