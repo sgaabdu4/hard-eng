@@ -7,6 +7,7 @@ mod git;
 mod host;
 mod kill;
 mod live;
+mod lost_cd;
 mod options;
 mod own_names;
 mod plain_write;
@@ -216,6 +217,11 @@ pub(crate) fn refusal_in(
         }
         if let Some(before) = place_before {
             live.go_back(before);
+        }
+        if text == command
+            && let Some(refusal) = lost_cd::refusal(&store, &reading)
+        {
+            return Some(refusal);
         }
         let mut most = values::MOST;
         for call in &reading.writes {

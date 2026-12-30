@@ -154,6 +154,8 @@ pub(super) struct Call {
     pub group: Option<usize>,
     /// Where the part ends that the shell reaches only when this `cd` has run.
     pub until: usize,
+    /// From where the shell goes on also when this `cd` has failed.
+    pub goes_on: usize,
     /// How long `timeout` lets it run.
     pub limit: Option<Word>,
 }
@@ -209,6 +211,8 @@ pub(super) struct Reading {
     /// Commands in backticks that the grammar leaves in the text of a here-document.
     pub quoted: Vec<String>,
     pub assigned: Vec<Assigned>,
+    /// Where a `[` or `[[` test stands.
+    pub tests: Vec<usize>,
     /// Variables that more than plain assignments set, `*` for all, and `@name` for the words of a function.
     pub unfollowed: HashSet<String>,
     pub functions: Vec<(Range<usize>, String)>,
@@ -579,6 +583,27 @@ fn holds_until(mut node: Node<'_>) -> usize {
     usize::MAX
 }
 
+/// The end of the part that the shell passes over when `node` has failed.
+fn goes_on_from(mut node: Node<'_>) -> usize {
+    while let Some(above) = node.parent() {
+        let sign = above.child(1).map(|sign| sign.kind().to_string());
+        let is_first = above.named_child(0) == Some(node);
+        match above.kind() {
+            "list" if sign.as_deref() == Some("&&") || !is_first => {}
+            "redirected_statement" => {}
+            "while_statement" | "negated_command" => return 0,
+            "if_statement" if is_first => {
+                let mut parts = std::iter::successors(Some(node), Node::next_sibling);
+                let other = parts.find(|part| part.kind() == "else_clause");
+                return other.map_or(above.end_byte(), |other| other.start_byte());
+            }
+            _ => break,
+        }
+        node = above;
+    }
+    node.end_byte()
+}
+
 /// Whether a declaration names no variable to set and so writes variables out.
 fn lists(parts: &[(bool, Word)]) -> bool {
     let mut words = parts.iter().map(|(_, word)| &*word.text);
@@ -631,6 +656,7 @@ impl Reader<'_> {
                 self.reading.pipes.extend(pipes);
             }
             "command" => self.command(node),
+            "test_command" => self.reading.tests.push(node.start_byte()),
             "redirected_statement" => self.redirected(node),
             "function_definition" => {
                 for part in all_children(node) {
@@ -910,6 +936,7 @@ impl Reader<'_> {
         let first = call.words.iter().find(|word| !is_front(word));
         if first.is_some_and(|first| first.text == "cd") {
             call.until = holds_until(node);
+            call.goes_on = goes_on_from(node);
         }
         self.sets(node, &call.words);
         self.reading.calls.push(call);
