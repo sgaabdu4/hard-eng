@@ -364,7 +364,9 @@ fn a_new_page_pays_for_a_shared_part_only_when_the_change_can_have_made_the_faul
     );
     assert_eq!(
         causes(&["/new"])?,
-        vec!["/new at 390 px, footer: a-1 is 7 px too wide; no base page shows this element"]
+        vec![
+            "/new at 390 px, footer: a-1 is 7 px too wide; no base page shows this element; when a page that the change leaves alone has this part, name that page with --route too"
+        ]
     );
     Ok(())
 }
