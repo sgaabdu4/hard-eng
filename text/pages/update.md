@@ -1,5 +1,7 @@
 # Take a new version
 
+Read [the notes](https://github.com/sgaabdu4/hard-eng/releases) of each version after yours first.
+
 1. Get `hard-eng.lock` of the release:
 
    ```sh
