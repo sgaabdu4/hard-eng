@@ -36,7 +36,10 @@ def write_atomic(path: Path, content: str) -> None:
 
 
 def unreadable(name: str) -> TrelloError:
-    return TrelloError(f"{name} in the state folder cannot be read; repair or restore it, then run again")
+    without = ", or delete it if there is no copy" if name == STATE_FILE else ""
+    return TrelloError(
+        f"{name} in the state folder cannot be read; repair or restore it{without}, then run again"
+    )
 
 
 def load_state(directory: Path) -> Obj:
