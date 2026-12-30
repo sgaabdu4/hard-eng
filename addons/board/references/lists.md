@@ -24,7 +24,7 @@
 
 ## Promise words
 
-`promises` reads our newest comment for "I will", "I'll", "Next:", "I am fixing", "I post" and the like. It skips what follows "if", "when", "once", "after", "until" or "before", it skips questions, and it reads only what follows the last "is live" or "is done". `waitsOnUs` reads "next release", "not built yet", "I will fix", "waits for the #N fix" and the like.
+`promises` reads our newest comment for "I will", "I'll", "Next:", "I am fixing", "I post" and the like. It skips what follows "if", "when", "once", "after", "until" or "before", it skips questions, and it reads only what follows the last "is live" or "is done". `waitsOnUs` reads "next release", "not built yet", "I will fix", "waits for the #N fix" and the like, only after the last "is live".
 
 ## Health fields
 

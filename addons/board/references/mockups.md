@@ -38,7 +38,7 @@ The worker never writes proof files.
 
 ## Proof file
 
-Open each picture, then write `<picture>.json` beside it (`home.png.json`). `comment`, `move` and `upload` refuse a picture or video whose proof file is missing, older or incomplete.
+Open each picture, then write `<picture>.json` beside it (`home.png.json`). `comment`, `move` and `upload` refuse a picture whose proof file is missing, older or incomplete. A video needs none.
 
 ```json
 {

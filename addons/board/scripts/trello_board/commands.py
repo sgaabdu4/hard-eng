@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import re
 import sys
@@ -11,6 +12,7 @@ from pathlib import Path
 from . import board, dates, health, report, state
 from .api import Client, Refused, Secrets, TokenRefused, TrelloError, holds_secret, one_row, redact
 from .config import (
+    BOARD_LINK,
     OPTIONAL_LISTS,
     REQUIRED_LISTS,
     Config,
@@ -200,6 +202,9 @@ def refuse_private(session: Session, *pieces: str, files: Iterable[str] = ()) ->
 def refuse_foreign_links(
     session: Session, *pieces: str, cards: list[Obj] | None = None
 ) -> None:
+    boards = {name for piece in pieces for name in BOARD_LINK.findall(piece)}
+    if other := sorted(boards - {session.config.board}):
+        raise TrelloError(f"Not this board: {', '.join(other)}")
     linked = {name for piece in pieces for name in CARD_LINK.findall(piece)}
     if not linked:
         return
@@ -520,7 +525,7 @@ def next_number(session: Session, cards: list[Obj] | None = None) -> int:
 def read_file(path: str) -> str:
     try:
         return Path(path).read_text()
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise TrelloError(f"Cannot read {path}") from error
 
 
@@ -529,7 +534,7 @@ def read_optional_file(path: str | None, label: str) -> str:
         return ""
     try:
         return Path(path).read_text()
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         raise TrelloError(f"The {label} file could not be read") from error
 
 
@@ -588,6 +593,8 @@ def finish_new_with_comment(
         session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
         labels, people = ask_people(session, {"id": posted_id}, *asked)
     except TrelloError as error:
+        with contextlib.suppress(TrelloError):
+            session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
         where = f" ({url})" if url else ""
         raise TrelloError(
             f"Card #{number}{where} was created, but a later step failed: {error}"
@@ -676,6 +683,7 @@ def testing_comment(session: Session, args: argparse.Namespace) -> str:
         body = body.rstrip() + "\n\nTo try: " + args.check.strip()
     refuse_private(session, body, *args.shows, files=args.proof)
     refuse_wall(body)
+    refuse_foreign_links(session, body, *args.shows)
     tagged = {name.lower() for name in board.tags_in(body)}
     if not tagged & set(member_ids(session)):
         raise TrelloError("The testing comment must tag at least one board member")
@@ -958,6 +966,11 @@ def update(session: Session, args: argparse.Namespace) -> Obj:
     if not changes and not args.renumber:
         raise TrelloError("update needs --name, --due or --renumber")
     found = resolve_card(session, args.card)
+    number = report.NUMBER.match(text(found.get("name")))
+    if args.name and number and not args.renumber:
+        if (given := report.NUMBER.match(args.name)) and given[1] != number[1]:
+            raise TrelloError(f"The card is #{number[1]}; only --renumber changes its number")
+        changes["name"] = f"#{number[1]} {report.NUMBER.sub('', args.name).strip()}"
     offset = check_due(session, text(found.get("id")), args) if args.due else ""
     if args.name:
         refuse_private(session, args.name)
@@ -978,7 +991,10 @@ def card(session: Session, args: argparse.Namespace) -> Obj:
 
 def download(session: Session, args: argparse.Namespace) -> Obj:
     card = text(resolve_card(session, args.card).get("id"))
-    since = parse_time(args.since) if args.since else None
+    try:
+        since = parse_time(args.since) if args.since else None
+    except ValueError as error:
+        raise TrelloError("--since must be an ISO date and time") from error
     folder = Path(args.dir) if args.dir else session.place.state / "downloads"
     rows = objs(
         session.client.request(
@@ -996,7 +1012,11 @@ def download(session: Session, args: argparse.Namespace) -> Obj:
             f"/cards/{card}/attachments/{ident}/download/{urllib.parse.quote(name)}"
         )
         folder.mkdir(parents=True, exist_ok=True)
-        target = folder / f"{ident}-{name}"
+        stem, suffix = Path(name).stem, Path(name).suffix
+        if len(suffix.encode()) > 20:
+            stem, suffix = name, ""
+        room = 255 - len(f"{ident}-{suffix}".encode())
+        target = folder / f"{ident}-{stem.encode()[:room].decode(errors='ignore')}{suffix}"
         target.write_bytes(data)
         saved.append(str(target))
     return {"paths": saved}

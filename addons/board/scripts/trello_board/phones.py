@@ -30,7 +30,7 @@ CHAT_HOST = re.compile(
 )
 CALL_PART = re.compile(
     r"(?i)(?:call|tel|phone|send|whatsapp|sms|mobile|dial|callto|telephone|phones|calls|fax"
-    r"|contacts|contact|number|phone-number)[:=]?"
+    r"|contacts|contact|number|phone-number|chat|chats|message|messages|customer|customers|user|users)[:=]?"
 )
 ID_PART = re.compile(r"[1-9]\d*([.,;:!?*_|`]*)")
 YEAR, MONTH, DAY = r"(?:19|20)\d\d", r"(?:0?[1-9]|1[0-2])", r"(?:0?[1-9]|[12]\d|3[01])"

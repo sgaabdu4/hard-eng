@@ -17,7 +17,9 @@ CARD_NUMBER = re.compile(r"^\s*#(\d+)")
 WORD = re.compile(r"[^\W_]+")
 QUESTION_SENTENCE = re.compile(r"(?:[^.!?]|\.(?=\S))+\?")
 HEADING_LINE = re.compile(r"^\s*#{1,6}(?:\s|$)")
-MD_LINK = re.compile(r"\[([^\]\n]*)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)")
+MD_LINK = re.compile(
+    r"""\[([^\]\n]*)\]\((https?://(?:[^\s()]|\([^\s()]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)"""
+)
 TRAILING_PUNCT = ".,;:?\"'`]"
 STRIP_TRAILING = TRAILING_PUNCT + "!)*~_"
 OPEN_BEFORE = "([{<\"'*~_"

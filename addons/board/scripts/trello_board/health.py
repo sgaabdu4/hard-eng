@@ -1,3 +1,4 @@
+import http.client
 import json
 import re
 import stat
@@ -262,7 +263,7 @@ def with_owners(issues: list[Json], handover: str, cards: set[str]) -> list[Json
         found_seen = SEEN.search(line)
         seen = known_time(found_seen.group(1)) if found_seen else None
         last = known_time(text(issue.get("lastSeen")))
-        waiting = issue.get("cameBack") is True or "resolve" in line.lower()
+        waiting = issue.get("cameBack") is True or bool(re.search(r"\bresolved?\b", line, re.IGNORECASE))
         newer = seen is None or (last is not None and last > seen)
         found.append({**issue, "owner": owner, "reopen": bool(owner) and waiting and newer})
     return found
@@ -299,7 +300,7 @@ def health_report(
     else:
         try:
             count, issues = unresolved_issues(tracker, token, fetch_page)
-        except (TrelloError, OSError, ValueError) as error:
+        except (TrelloError, OSError, ValueError, http.client.HTTPException) as error:
             unread = True
             not_checked.append(f"Error tracker: {error}")
         else:
