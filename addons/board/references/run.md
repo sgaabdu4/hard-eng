@@ -3,7 +3,7 @@
 ## Order
 
 1. Do the schedule check of this host in [hosts](hosts.md). Run `probe` when it has not passed in this session, or the skill or `trello.json` changed since. A wrong account or a missing list: stop and report.
-2. Run `check`. When it prints `heldElsewhere`, [stop this host](state.md#another-machine-holds-the-claim) and end. Any other `skipped`: end. Read `handover.md` in the state folder. Act on every item of every [list](lists.md) before anything else. Only `idle` cards wait for step 4.
+2. Run `check`. When it prints `skipped`: end. Read `handover.md` in the state folder. Act on every item of every [list](lists.md) before anything else. Only `idle` cards wait for step 4.
 3. Check project health, below.
 4. Start, follow up and review [workers](workers.md).
 5. Update `handover.md`, [report](posts.md#report-to-the-owner), then run `finish <runId>`.

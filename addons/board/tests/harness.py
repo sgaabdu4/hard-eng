@@ -17,9 +17,8 @@ from pathlib import Path
 from unittest import mock
 
 from fakes import CONFIG, KEY, NOW, TOKEN, FakeTrello, Project, comment, make_card, modules, refs
-from trello_board import api, claim, health, secrets, state
+from trello_board import api, health, state
 
-CLAIM_REF = "refs/trello-coordinator/claim"
 SEAL: Path | None = None
 
 
@@ -86,7 +85,7 @@ def add_origin(root):
 
 
 def build_template():
-    """One project with its origin and its claim; each test works on a copy."""
+    """One project with its origin; each test works on a copy."""
     assert SEAL, "the template stands in the sealed folder of a test"
     folder = SEAL / "template"
     if folder.is_dir():
@@ -99,9 +98,7 @@ def build_template():
     (main / ".env.trello.local").write_text(f"TRELLO_KEY={KEY}\nTRELLO_TOKEN={TOKEN}\n")
     commit(main, "fixture")
     add_origin(main)
-    with mock.patch.object(claim, "utc_now", lambda: NOW):
-        place = secrets.locate(main)
-        assert claim.hold(place, api.Secrets(KEY, TOKEN)) is None
+    (main / ".git/trello-coordinator").mkdir()
     return folder
 
 
@@ -116,7 +113,6 @@ def make_project(case):
     real = api.transport
     patch = case.patch
     patch.setattr(state, "utc_now", lambda: NOW)
-    patch.setattr(claim, "utc_now", lambda: NOW)
     patch.setattr(api, "transport", fake)
     patch.setattr(api, "pause", waits.append)
     patch.setattr(health, "merged_pulls", serve_pulls([]))
@@ -225,51 +221,8 @@ def serve_pulls(pulls):
     return lambda _root: pulls
 
 
-def enter(patch, project):
-    patch.chdir(project.main)
-    return project
-
-
 def origin_of(project):
     return project.main.parent / "origin.git"
-
-
-def claim_commit(project):
-    return git(origin_of(project), "for-each-ref", "--format=%(objectname)", CLAIM_REF)
-
-
-def private_remote(_place):
-    return True
-
-
-def make_note(folder):
-    note = folder / "claim-note.txt"
-    note.write_text("Planned text")
-    return note
-
-
-def drop_claim(*projects):
-    git(origin_of(projects[0]), "update-ref", "-d", CLAIM_REF)
-    for project in projects:
-        (project.state / "claim-record").unlink(missing_ok=True)
-
-
-def second_machine(project, name="second"):
-    clone = project.main.parent / name
-    git(project.main, "clone", "-q", str(origin_of(project)), str(clone))
-    git(clone, "config", "user.name", "Repo Owner")
-    git(clone, "config", "user.email", "owner@example.invalid")
-    (clone / ".env.trello.local").write_text(f"TRELLO_KEY={KEY}\nTRELLO_TOKEN={TOKEN}\n")
-    return Project(clone, project.fake, project.mods, project.waits, project.real_transport)
-
-
-def run_and_remember(case, project):
-    project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-    case.assertEqual(project.run("check").code, 0)
-    note = str(make_note(case.tmp))
-    case.assertEqual(project.run("comment", "1", note, "--run", project.run_id).code, 0)
-    (project.state / "handover.md").write_text("card 1: worker thread t1\n")
-    case.assertEqual(project.finish().payload, {"finished": True})
 
 
 def is_listed_as_waiting(project: Project, role: str, text: str) -> bool:

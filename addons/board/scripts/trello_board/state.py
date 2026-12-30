@@ -15,7 +15,6 @@ STATE_FILE = "state.json"
 POSTED_FILE = "posted.log"
 INTENT_FILE = "posting.json"
 SETTLED_FILE = "settled.json"
-MEMORY_FILES = ("handover.md", POSTED_FILE, STATE_FILE, INTENT_FILE, SETTLED_FILE)
 
 
 def utc_now() -> datetime:
@@ -36,11 +35,21 @@ def write_atomic(path: Path, content: str) -> None:
         raise
 
 
+def unreadable(name: str) -> TrelloError:
+    return TrelloError(f"{name} in the state folder cannot be read; repair or restore it, then run again")
+
+
 def load_state(directory: Path) -> Obj:
+    """Only a file that is not there is a first run."""
     try:
-        return obj(json.loads((directory / STATE_FILE).read_text()))
-    except (OSError, ValueError):
+        saved = json.loads((directory / STATE_FILE).read_text())
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as error:
+        raise unreadable(STATE_FILE) from error
+    if not isinstance(saved, dict):
+        raise unreadable(STATE_FILE)
+    return obj(saved)
 
 
 def save_state(directory: Path, state: Obj) -> None:
@@ -50,8 +59,15 @@ def save_state(directory: Path, state: Obj) -> None:
 def posted_ids(directory: Path) -> set[str]:
     try:
         return set((directory / POSTED_FILE).read_text().split())
-    except OSError:
+    except FileNotFoundError:
         return set()
+    except (OSError, ValueError) as error:
+        raise unreadable(POSTED_FILE) from error
+
+
+def require_history(directory: Path) -> None:
+    load_state(directory)
+    posted_ids(directory)
 
 
 def log_posted(directory: Path, action_id: str) -> None:

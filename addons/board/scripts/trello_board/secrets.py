@@ -23,8 +23,6 @@ def git(
     cwd: Path,
     *arguments: str,
     timeout: float | None = None,
-    env: dict[str, str] | None = None,
-    stdin: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -34,8 +32,6 @@ def git(
             text=True,
             check=False,
             timeout=timeout,
-            env={**os.environ, **env} if env else None,
-            input=stdin,
         )
     except subprocess.TimeoutExpired as error:
         raise TrelloError("git did not answer in time") from error
