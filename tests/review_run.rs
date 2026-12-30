@@ -3385,6 +3385,30 @@ fn parts_come_to_an_end_when_a_later_one_renames_a_file_that_was_repaired() -> T
     Err("each review of a part is clean, and the whole is not".into())
 }
 
+/// What leaves an ended part has to leave the whole branch too, and only that commit.
+#[test]
+fn the_last_round_of_a_part_sends_the_commit_that_takes_it_out_to_the_whole() -> Tested {
+    let lab = large("review-parts-last")?;
+    let found = parts(&lab.review(&[])?)?;
+    let first = found.first().ok_or("no part")?;
+    let folder = hard_eng::git::path_text(&first.folder)?;
+    let told = "take the commit that takes it out there too with `git cherry-pick <commit>`, and run `hard-eng check --base <base of work>` there";
+    for round in 1..=4 {
+        let said = lab.reply_on_part(first, &must_fix("src/one/a.ts"))?;
+        assert_eq!(said.out.contains(told), round == 4, "{said:?}");
+        assert_eq!(
+            said.out.contains("take each commit there too"),
+            round < 4,
+            "{said:?}"
+        );
+        let text = format!("{}export const more = {round};\n", code("one", 150));
+        write(&first.folder, "src/one/a.ts", &text)?;
+        lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "again"])?;
+    }
+    lab.on_part(first, &[])?.refuses(told);
+    Ok(())
+}
+
 #[test]
 fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested {
     let lab = large("review-parts-open")?;
@@ -3394,7 +3418,7 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     };
     let said = lab.reply_on_part(first, &must_fix("src/one/a.ts"))?;
     said.is(1, "repair");
-    let whole = "This branch is a part of work: take each commit there too with `git cherry-pick <commit>`, and run `hard-eng check` there before the next reading.";
+    let whole = "This branch is a part of work: take each commit there too with `git cherry-pick <commit>`, and run `hard-eng check --base <base of work>` there before the next reading.";
     assert!(said.out.contains(whole), "{said:?}");
     let said = lab.reply_on_part(second, NONE)?;
     said.is(0, "clean");
