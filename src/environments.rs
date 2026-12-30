@@ -60,8 +60,10 @@ struct Found {
     key: String,
     /// What makes it the same finding on the base. The file that deploys can change its name.
     same: String,
-    /// The finding of the base that is this one under another name.
+    /// The reason of this finding, when one of the base can have it under another name.
     cause: Option<String>,
+    /// The reason that this finding tells of another file.
+    covers: Option<String>,
 }
 
 impl Found {
@@ -73,18 +75,19 @@ impl Found {
             same: format!("{file} {why}"),
             key,
             cause: None,
+            covers: None,
         }
     }
 
     fn is_same(&self, other: &Found) -> bool {
         self.rule == other.rule
             && ((&self.same, &self.key) == (&other.same, &other.key)
-                || self.cause.as_ref() == Some(&other.same))
+                || self.cause.is_some() && self.cause == other.covers)
     }
 }
 
-fn deploys_to(name: &str) -> String {
-    format!("deploys to {name}")
+fn no_tracker(name: &str) -> String {
+    format!("{name} has no error tracker")
 }
 
 /// JSON in which no name stands twice in one object. A parser would keep only the last one.
@@ -325,6 +328,10 @@ fn judged(side: &Side<'_>) -> Vec<Found> {
         {
             continue;
         }
+        // A tracker with a fault is one that a later change can still take away.
+        let has_none = files
+            .get(*name)
+            .map_or(!there.contains(name), tracker::has_none);
         let job = job.as_ref().map(|job| format!("the job `{job}` "));
         let why = format!(
             "{}deploys to {name}, so {} needs the address of an error tracker (a Sentry DSN) and `environment` set to \"{name}\" beside it",
@@ -332,7 +339,8 @@ fn judged(side: &Side<'_>) -> Vec<Found> {
             path_of(name)
         );
         found.push(Found {
-            same: deploys_to(name),
+            same: format!("deploys to {name}"),
+            covers: has_none.then(|| no_tracker(name)),
             ..Found::new(TRACKER, file, &why, String::new())
         });
     }

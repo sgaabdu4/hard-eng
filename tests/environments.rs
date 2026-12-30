@@ -524,5 +524,17 @@ fn an_old_missing_tracker_covers_no_other_fault_of_the_file() -> Tested {
         &[GOOD[0], GOOD[1], (LIVE, &untracked)],
     )?;
     changed(&project, &[(DEPLOY, DEPLOYS)], &[deploy])?;
+
+    // Errors that arrive under a wrong name still arrive, until a change takes the address away.
+    for (name, faulty) in [
+        ("settings-cause-tag", tracked(dsn, "live")),
+        ("settings-cause-slash", slash),
+    ] {
+        let project = Project::new(
+            name,
+            &[(DEPLOY, DEPLOYS), GOOD[0], GOOD[1], (LIVE, &faulty)],
+        )?;
+        changed(&project, &[(LIVE, &untracked)], &[live, empty])?;
+    }
     Ok(())
 }
