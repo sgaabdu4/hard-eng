@@ -33,7 +33,7 @@
     },
     {
       "id": "clash-in-one-file",
-      "text": "When the changes of two parts of a large branch clash in one file, only that file is read again, and the rest of both parts counts.",
+      "text": "When two parts of a large branch clash in one file, the file with the fewest new lines is read again, and the rest of both parts counts.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
@@ -51,7 +51,7 @@
     },
     {
       "id": "open-text-blocks",
-      "text": "An open must-fix point blocks the whole branch as long as the change has its text.",
+      "text": "An open must-fix point of a part blocks the whole branch as long as a new line that it names is in the branch, in whatever file, or, without such a line, half of the lines that its part brought to the file.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
