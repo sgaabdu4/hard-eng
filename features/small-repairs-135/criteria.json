@@ -24,7 +24,7 @@
     },
     {
       "id": "part-out-words",
-      "text": "When review asks for a test of a point whose part has left the change, it names the words that close the point first. Each stored test counts until then.",
+      "text": "When review asks for a test of a point whose file has left the change, it names first the command that gives a reason in place of the test. Each stored test counts until such a reason is given. The next reader still judges the point.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
