@@ -23,8 +23,9 @@ FIELDS = (
     "errorTracker",
     "keyFiles",
     "base",
-    "factCommands",
 )
+# Fields of an earlier release that an old file may still have; nothing reads them.
+RETIRED_FIELDS = ("factCommands",)
 SCHEDULES = ("timer", "manual")
 TRIGGER_DESCRIPTOR = Path(".config") / "trello-coordinator" / "trigger.json"
 TRACKER_FIELDS = ("url", "organization", "project")
@@ -176,16 +177,6 @@ def check_key_files(value: Json) -> tuple[str, ...]:
                 f"trello.json: keyFiles entry {item!r} {error}"
             ) from error
     return tuple(found)
-
-
-def check_commands(value: Json) -> list[list[str]]:
-    rows = value if isinstance(value, list) else None
-    if rows is None or not all(
-        isinstance(row, list) and row and all(isinstance(word, str) for word in row)
-        for row in rows
-    ):
-        raise TrelloError("trello.json: factCommands must be a list of command word lists")
-    return [[word for word in row if isinstance(word, str)] for row in rows if isinstance(row, list)]
 
 
 def check_tracker(value: Json) -> dict[str, str]:
@@ -368,7 +359,7 @@ def load_config(root: Path) -> Config:
     data = read_json(root / "trello.json")
     if any(SECRET.search(item) for item in strings_in(data)):
         raise TrelloError("trello.json holds a value that looks like a key or token")
-    unknown = sorted(set(data) - set(FIELDS))
+    unknown = sorted(set(data) - set(FIELDS) - set(RETIRED_FIELDS))
     if unknown:
         raise TrelloError(f"trello.json: unknown field: {', '.join(unknown)}")
     lists: dict[str, str] = {}
@@ -384,7 +375,7 @@ def load_config(root: Path) -> Config:
         not isinstance(allowed, list) or not all(isinstance(n, str) for n in allowed)
     ):
         raise TrelloError("trello.json: allowed must be a list of usernames")
-    config = Config(
+    return Config(
         board=board_id(data),
         account=name_field(data, "account") if "account" in data else "",
         allowed=None
@@ -407,5 +398,3 @@ def load_config(root: Path) -> Config:
         schedule_configured=schedule_configured,
         base=name_field(data, "base") if "base" in data else "",
     )
-    check_commands(data.get("factCommands", []))
-    return config

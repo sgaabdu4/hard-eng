@@ -352,8 +352,3 @@ class Due(Case):
     def test_the_days_late_are_calendar_days(self, hours, late):
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing", due=ago(hours))]
         self.assertIn(late, self.project.report()["overdue"][0]["excerpt"])
-
-    def test_the_offset_of_a_due_date_is_no_fact(self):
-        known = self.project.mods.facts.Known([("", "due 2030-01-10 (UTC-12:30), missed")])
-        self.assertEqual(known.times, set())
-        self.assertEqual(known.numbers, set())

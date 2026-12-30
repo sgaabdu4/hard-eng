@@ -182,7 +182,7 @@ class Lost(Case):
         run = project.mods.state.live_lease(project.state, 15)
         for step in (
             (*call, "--dry-run"),
-            ("card", "1", "--run", run),
+            ("card", "1"),
             ("label", "2", "add", "Needs Sam", "--run", run),
         ):
             result = project.run(*step)

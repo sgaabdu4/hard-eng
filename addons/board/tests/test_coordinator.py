@@ -2,7 +2,6 @@
 
 from pathlib import Path
 import json
-import os
 import re
 
 from fakes import BOARD, KEY, ROLES, Result, TOKEN, ago, checklist, comment, lease_owner, make_action, make_card, modules, move_action, picture, refs, write_lease
@@ -83,7 +82,7 @@ class Coordinator(Case):
         project = self.project
         roles = {role: {"model": "m", "why": "w"} for role in ROLES}
         roles["builder"] = {"model": "m", "why": "w", "provider": "codex"}
-        project.configure(roles=roles, timing={"chaseHours": 12})
+        project.configure(roles=roles, timing={"chaseHours": 12}, factCommands=[["gh", "api"]])
         assert project.mods.config.load_config(project.main).chase_hours == 12
         for bad in ({"quietHours": "22:00-07:00"}, {"chaseHours": 0}):
             project.configure(timing=bad)
@@ -260,9 +259,6 @@ class Coordinator(Case):
             note.write_text(private)
             result = project.write("comment", "1", str(note))
             assert result.code == 1, private
-        lease = project.mods.state.live_lease(project.state, 15)
-        when = ("date", "-u", "-d", "2026-11-04 09:00 UTC +25 hours", "+%F %H:%M")
-        assert project.run("fact", "--run", lease, "--", *when).code == 0
         note.write_text("Planned for 2026-11-05 10:00 as #1")
         assert project.run("comment", "1", str(note), "--dry-run").code == 0
         assert len(project.fake.writes) == before

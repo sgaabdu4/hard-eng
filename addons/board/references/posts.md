@@ -33,4 +33,3 @@ For a routine task that a person should know, give the steps and fix the screen.
 - Do not repeat a standing wait or an item already reported as not checked. A worker that still works needs no message.
 - Never call the project healthy while `check` printed `"healthy": false`.
 - Say what this run did not check, and why. Keep "worker reported" apart from "I checked".
-- Before you send numbers or dates, check them with `facts <file>`.
