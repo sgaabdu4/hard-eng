@@ -3,7 +3,6 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.36
 
 - **Large branches:** when two parts of a branch write the same file, only that file is read again. The rest of both parts still counts. An open must-fix point blocks the whole branch as long as the change has its text, and a damaged review record is named.
-- **Regression tests:** a proved test stays proved when a later commit renames it, moves its fixture to a new file or changes the fixed file (#2098, #2102).
 - **Reviews:** each printed step fits the point that it names, also after a file got another name. The answer to the last round prints the whole command, and says what a part owes the whole branch. Each reviewer asks whether a change of somebody else can be lost where stored data is written.
 - **Long branches:** the advice on `base_branch` ends with `git fetch origin`. No merge is needed.
 

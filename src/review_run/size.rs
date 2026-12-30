@@ -177,13 +177,12 @@ pub(super) fn refuse_large(
             rest = not_read(top, rest, &records, &mut open)?;
         } else {
             // The repair of an open point changes what is left.
-            waits = true;
+            let left = not_read(top, std::mem::take(&mut rest), &records, &mut open.clone())?;
+            waits = !left.is_empty();
             parts.clear();
         }
     }
-    if waits {
-        rest.clear();
-    } else if rest.is_empty() {
+    if !waits && rest.is_empty() {
         parts = not_read(top, parts, &records, &mut open)?;
         if parts.is_empty() && open.is_empty() {
             rest = rest_of(change, objects, &read)?;
@@ -268,8 +267,11 @@ pub(super) fn refuse_large(
         );
     }
     steps.push_str(&format!(
-        "Repair a point of a part with a new commit on the branch of that part, let the same reviewer read it, and take it into {} with `git cherry-pick <commit>`. When all parts are clean, run `{}` again.",
+        "Repair a point of a part with a new commit on the branch of that part, take it into {} with `git cherry-pick <commit>`, run `{} check --base {}{}` there, and let the same reviewer read it. When all parts are clean, run `{}` again.",
         git::escaped(change.branch.as_bytes()),
+        super::program(args),
+        shell_word(Path::new(&args.base)),
+        super::root_flag(args),
         super::again(args, &args.base)
     ));
     refuse(out, &steps)
