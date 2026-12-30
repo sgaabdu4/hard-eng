@@ -45,6 +45,9 @@ pub enum Kind {
     WorthFixing,
 }
 
+/// The start of the claim of a fault that the base has too.
+pub(crate) const OF_BASE: &str = "On the base:";
+
 impl Reply {
     pub fn new(findings: Vec<Finding>) -> Reply {
         Reply { findings }
@@ -104,6 +107,24 @@ impl Finding {
         self.kind
     }
 
+    /// The reader saw it on the code without the change too. The change is not held to repair it, only to record it.
+    pub(crate) fn is_of_base(&self) -> bool {
+        self.kind == Kind::WorthFixing && is_told_of_base(&self.claim)
+    }
+
+    /// The claim says so in another form, so it would neither block nor be recorded.
+    pub(crate) fn nearly_of_base(&self) -> bool {
+        let claim = self.claim.to_ascii_lowercase().replace(['*', '_'], "");
+        let is_near = ["on the base", "on base"].iter().any(|words| {
+            claim.match_indices(words).any(|(at, _)| {
+                let rest = claim.get(at + words.len()..).unwrap_or_default();
+                let has_run = |rest: &str| rest.trim_start().starts_with('`');
+                has_run(rest.strip_prefix(':').unwrap_or(rest))
+            })
+        });
+        self.kind == Kind::WorthFixing && is_near && !self.is_of_base()
+    }
+
     pub fn claim(&self) -> &str {
         &self.claim
     }
@@ -147,6 +168,11 @@ impl Decline {
     pub fn reason(&self) -> &str {
         &self.reason
     }
+}
+
+pub(crate) fn is_told_of_base(claim: &str) -> bool {
+    let start = claim.trim_start().get(..OF_BASE.len());
+    start.is_some_and(|start| start.eq_ignore_ascii_case(OF_BASE))
 }
 
 fn plain_path(file: &str) -> Result<(), Fault> {
@@ -332,8 +358,9 @@ pub struct Point {
 }
 
 impl Point {
+    /// A fault of the base blocks until it is recorded.
     pub fn blocks(&self) -> bool {
-        self.open && self.finding.kind == Kind::MustFix
+        self.open && (self.finding.kind == Kind::MustFix || self.finding.is_of_base())
     }
 }
 
