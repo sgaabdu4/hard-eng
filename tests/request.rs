@@ -431,7 +431,21 @@ fn a_body_has_a_size_and_a_line_limit() -> Tested {
         "main",
         &format!("{GOOD}\n<details>\n\n{many}\n</details>\n"),
     )?;
-    passes(&root, "main", &format!("{GOOD}\n<!--\n{many}-->\n"))
+    passes(&root, "main", &format!("{GOOD}\n<!--\n{many}-->\n"))?;
+    let nodes: String = (0..800)
+        .map(|at| format!("  n{at} --> n{}\n", at + 1))
+        .collect();
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\n```mermaid\nflowchart TD\n{nodes}```\n"),
+    )?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\n```text\n{nodes}```\n"),
+        &["6000 visible"],
+    )
 }
 
 #[test]
