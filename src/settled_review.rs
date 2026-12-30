@@ -61,7 +61,8 @@ pub(crate) fn settle(
     if let Some(what) = design::unsettled(root, &start, head, branch)? {
         settled.unsettled.push(place.design(what)?);
     }
-    let judged = stored_proof::judge(root, base, &start, head)?;
+    let mut not_run = Vec::new();
+    let judged = stored_proof::judge(root, base, &start, head, &mut not_run)?;
     let is_verified =
         |(_, fault): &&(String, Option<Fault>)| !matches!(fault, Some(Fault::TestGone(_)));
     settled.proof = match judged.iter().filter(is_verified).count() {
@@ -69,6 +70,10 @@ pub(crate) fn settle(
         1 => "Proof: 1 criteria file of this change is verified.".into(),
         many => format!("Proof: {many} criteria files of this change are verified."),
     };
+    if !not_run.is_empty() {
+        let rows = not_run.join(", ");
+        settled.proof = format!("Proof: no command of hard-eng ran the test of {rows}.");
+    }
     let evals = place.evals(&start, &edits)?;
     if let Some(why) = plan_owed::missing(root, (&start, head), edits)? {
         let next = plan_owed::NEXT.into();

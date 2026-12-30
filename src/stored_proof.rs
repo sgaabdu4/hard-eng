@@ -162,6 +162,15 @@ pub(crate) fn is_criteria(file: &str, body: &[u8]) -> bool {
     file.rsplit('/').next() == Some("criteria.json") || serde_json::from_slice(body).is_ok_and(has)
 }
 
+/// The rows that a passed plan run tells as not run.
+fn unrun(file: &str, lines: &[String]) -> impl Iterator<Item = String> {
+    lines
+        .iter()
+        .filter_map(|line| line.split_once(": not "))
+        .filter(|(_, why)| why.starts_with("run: ") || why.starts_with("read and not run"))
+        .map(move |(row, _)| format!("{row} of {file}"))
+}
+
 /// Each criteria file that the change from `start` to `head` adds or edits, with the reason why it is not proved.
 /// No test starts here.
 pub(crate) fn judge(
@@ -169,8 +178,9 @@ pub(crate) fn judge(
     base: &str,
     start: &str,
     head: &str,
+    not_run: &mut Vec<String>,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
-    judge_in(root, None, None, (base, start, head))
+    judge_in(root, None, None, (base, start, head), not_run)
 }
 
 /// Runs the regression rows of a request on the host, whose merge button asks only its own runs. The runs of a
@@ -184,7 +194,13 @@ pub(crate) fn judge_on_host(
     let Ok(start) = git::merge_base(root, base, &head) else {
         return Ok((true, Vec::new()));
     };
-    let judged = judge_in(root, None, Some(bun), (base, &start, &head))?;
+    let judged = judge_in(
+        root,
+        None,
+        Some(bun),
+        (base, &start, &head),
+        &mut Vec::new(),
+    )?;
     let holds = judged.iter().all(|(_, fault)| fault.is_none());
     let has_service = |file: &str| -> Result<bool, CheckError> {
         let body = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
@@ -241,6 +257,7 @@ fn judge_in(
     place: Option<&Path>,
     bun: Option<&Tool>,
     (base, start, head): (&str, &str, &str),
+    not_run: &mut Vec<String>,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
     let changed = regression_run::changed(root, start, head)?;
     let mut judged = Vec::new();
@@ -266,7 +283,9 @@ fn judge_in(
         {
             continue;
         }
-        let is_stored = Proof::of(root, base, head, &file)?.stored(root).is_some();
+        let stored = Proof::of(root, base, head, &file)?.stored(root);
+        let is_stored = stored.is_some();
+        not_run.extend(unrun(&file, &stored.unwrap_or_default()));
         let has_service = std::str::from_utf8(&body).is_ok_and(service::has_rows);
         if is_stored && !has_service {
             judged.push((file, None));
@@ -304,7 +323,10 @@ fn judge_in(
             Some(bun) => bun.path().map(Tool::from).map_err(|CheckError(why)| why),
             None => Err(NO_RUN.into()),
         }) {
-            Ok(summary) if summary.passed => None,
+            Ok(summary) if summary.passed => {
+                not_run.extend(unrun(&file, &summary.lines));
+                None
+            }
             Ok(summary) => Some(Fault::Fails(
                 summary.lines.into_iter().next().unwrap_or_default(),
             )),
@@ -408,7 +430,13 @@ pub(crate) fn owed_at_push(
         return Ok(Vec::new());
     }
     let mut lines = Vec::new();
-    for (file, fault) in judge_in(root, Some(root), None, (base, &start, head))? {
+    for (file, fault) in judge_in(
+        root,
+        Some(root),
+        None,
+        (base, &start, head),
+        &mut Vec::new(),
+    )? {
         let next = format!("Next step: run `{}`.", words(base, &file));
         let line = match fault {
             None => continue,
