@@ -1,8 +1,12 @@
 {
   "schema_version": 1,
-  "outcome": "A request shows each changed screen before and after.",
-  "scope": "The pictures that `look` took, and the pictures that tests keep in Git. At most four screens are shown, more are counted. On GitLab nothing is shown. No check asks for the pictures.",
+  "outcome": "A request shows each changed screen before and after, and the way it works before and after.",
+  "scope": "The pictures that `look` took, and the pictures that tests keep in Git. At most four screens are shown, more are counted. On GitLab nothing is shown. No check asks for the pictures. A new plan draws the way before and the new way in Mermaid, or says in a sentence why it stays; a plan of repairs only needs none.",
   "undo": "Revert the commit.",
+  "flow": [
+    "flowchart TD\n  plan[plan] --> request[request]",
+    "flowchart TD\n  plan[plan with<br/>its drawings] --> request[request]\n  look[pictures] --> request"
+  ],
   "criteria": [
     {
       "id": "pages",
@@ -20,6 +24,24 @@
         "kind": "test",
         "file": "tests/request.rs",
         "test": "write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture"
+      }
+    },
+    {
+      "id": "plan-draws",
+      "text": "A new plan that brings something new draws the way or says why it stays, and a wrong drawing is told.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_new_plan_draws_how_the_way_changes_or_says_why_it_stays"
+      }
+    },
+    {
+      "id": "request-shows-way",
+      "text": "The request shows the way before and after, the new one alone, or the sentence, and the body passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/request.rs",
+        "test": "write_shows_how_the_way_works_before_and_after"
       }
     }
   ]

@@ -203,6 +203,56 @@ fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     Ok(())
 }
 
+#[test]
+fn write_shows_how_the_way_works_before_and_after() -> Tested {
+    let flow =
+        |flow: &str| CRITERIA.replace(r#""criteria":"#, &format!(r#""flow": {flow}, "criteria":"#));
+    let before = "Before:\n\n```mermaid\nflowchart TD\n  a --> b\n```\n";
+    let after = "After:\n\n```mermaid\nflowchart TD\n  a --> c --> b\n```\n";
+    let cases = [
+        (
+            "two",
+            flow(r#"["flowchart TD\n  a --> b", "flowchart TD\n  a --> c --> b"]"#),
+            vec![before, after],
+        ),
+        (
+            "one",
+            flow(r#"["flowchart TD\n  a --> c --> b"]"#),
+            vec![after],
+        ),
+        (
+            "same",
+            flow(r#""It works as before.""#),
+            vec!["How it works:\n\nIt works as before.\n"],
+        ),
+        ("none", CRITERIA.to_owned(), vec![]),
+    ];
+    for (name, plan, parts) in cases {
+        let root = project(
+            &format!("request-flow-{name}"),
+            "Count each line",
+            &[("features/total/criteria.json", &plan)],
+        )?;
+        let ran = request(&root, &["write", "--base", "main"])?;
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        assert_eq!(
+            ran.out.contains("How it works:"),
+            !parts.is_empty(),
+            "{}",
+            ran.out
+        );
+        assert_eq!(ran.out.contains("Before:"), name == "two", "{}", ran.out);
+        for part in parts {
+            assert!(ran.out.contains(part), "{part:?} in\n{}", ran.out);
+        }
+        let filled = ran
+            .out
+            .replace("FILL IN: what no check covers", "nothing on a phone.");
+        passes(&root, "main", &filled)?;
+    }
+    Ok(())
+}
+
 /// #2056: a rule that only the agent chose reaches the person in the request.
 #[test]
 fn write_names_each_rule_that_the_plan_assumes() -> Tested {

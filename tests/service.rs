@@ -60,7 +60,7 @@ fn without(mut row: Value, key: &str) -> Value {
 }
 
 fn criteria(rows: &[Value]) -> String {
-    json!({"schema_version": 1, "outcome": "Orders are paid", "scope": "pay", "undo": "revert", "criteria": rows})
+    json!({"schema_version": 1, "outcome": "Orders are paid", "scope": "pay", "undo": "revert", "flow": "Orders are paid the same way.", "criteria": rows})
         .to_string()
 }
 
