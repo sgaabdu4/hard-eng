@@ -1,6 +1,7 @@
 use crate::built;
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
 use crate::fallow::{MOST_BRANCHES, MOST_COGNITIVE};
+use crate::jobs;
 use crate::own_rules;
 use crate::plan_run::Kept;
 use crate::prepared::Digests;
@@ -65,9 +66,15 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
             Some(why) => format!(
                 "names the rule {rule}, which no check reads, because {why}. Next step: prove the row with a test."
             ),
-            None => format!(
-                "names the rule {rule}, which the program does not hold. Next step: name a rule that it holds, or prove the row with a test."
-            ),
+            None => {
+                let what = if jobs::ALL.contains(&rule.as_str()) {
+                    format!("names the job {rule}, which is no rule")
+                } else {
+                    format!("names the rule {rule}, which the program does not hold")
+                };
+                let all = Vec::from_iter(own_rules::named()).join(", ");
+                format!("{what}. Next step: name one of these, or prove the row with a test: {all}.")
+            }
         },
         Reason::NotPlainPath => {
             "is not a plain path. Next step: write the path from the project root, with / between its parts, no . or .. part, and each special byte as %XX.".into()
