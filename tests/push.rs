@@ -1141,7 +1141,12 @@ fn more_than_100_commits_since_the_base_are_refused_with_the_count() -> Fine {
     )?;
     git(&project.root, &["fetch", "-q", "origin"])?;
     let name = "sets `\"base_branch\": \"develop\"` in hard-eng.json";
-    has(&project.push("feature")?, false, &["102 commits", name]);
+    let fetch = "Then run `git fetch origin`, and this branch is counted from develop";
+    has(
+        &project.push("feature")?,
+        false,
+        &["102 commits", name, fetch],
+    );
     git(
         &project.root,
         &["switch", "-q", "-c", "names-it", "origin/main"],
@@ -1150,14 +1155,8 @@ fn more_than_100_commits_since_the_base_are_refused_with_the_count() -> Fine {
     project.commit("hard-eng.json", &file)?;
     git(&project.root, &["push", "-q", "origin", "HEAD:main"])?;
     git(&project.root, &["switch", "-q", "feature"])?;
-    git(
-        &project.root,
-        &["merge", "-q", "-m", "take main", "origin/main"],
-    )?;
-    let out = project.push("feature")?;
-    let shared = git(&project.root, &["merge-base", "HEAD", "origin/develop"])?;
-    has(&out, false, &[&format!("hard-eng check --base {shared}")]);
-    assert!(!said(&out).contains("too many"), "{}", said(&out));
+    git(&project.root, &["fetch", "-q", "origin"])?;
+    has(&project.push("feature")?, true, &[]);
     Ok(())
 }
 
