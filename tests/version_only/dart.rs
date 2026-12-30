@@ -59,6 +59,7 @@ sdks:
 const NODE: &str = "  node_preamble:\n    dependency: transitive\n    description:\n      name: node_preamble\n      sha256: \"«a1»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"2.0.2\"\n";
 const ANY: &str = "  any_package:\n    dependency: \"direct main\"\n    description:\n      name: any_package\n      sha256: \"«a2»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.0.0\"\n";
 const DEEP: &str = "  path:\n    dependency: transitive\n    description:\n      name: path\n      sha256: \"«a3»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.9.0\"\n";
+const OF_SDK: &str = "  flutter_web_plugins:\n    dependency: transitive\n    description: flutter\n    source: sdk\n    version: \"0.0.0\"\nsdks:";
 /// A new indirect package, put before `sdks`.
 const MORE: &str = "  more:\n    dependency: transitive\n    description:\n      name: more\n      sha256: \"«b1»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"1.0.0\"\nsdks:";
 const OTHERS: &str = "  other:\n    dependency: transitive\n    description:\n      name: other\n      sha256: \"«b2»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"0.3.0\"\n  third:\n    dependency: transitive\n    description:\n      name: third\n      sha256: \"«b3»\"\n      url: \"https://pub.dev\"\n    source: hosted\n    version: \"2.1.0\"\nsdks:";
@@ -133,6 +134,11 @@ fn a_move_that_brings_or_drops_indirect_dart_packages_is_a_yes() {
             &[new, line],
         ),
         yes(
+            "a package of the SDK comes",
+            &[version, hash, (LOCKED, "sdks:", OF_SDK)],
+            &["app/pubspec.lock: flutter_web_plugins 0.0.0 is new", line],
+        ),
+        yes(
             "three come and one goes",
             &[
                 version,
@@ -176,7 +182,7 @@ fn a_move_that_brings_or_drops_indirect_dart_packages_is_a_yes() {
 fn other_comers() -> Vec<Row> {
     let (version, hash) = ((LOCKED, "10.7.0", "10.10.0"), (LOCKED, LETTER, FRESH));
     let comes = (LOCKED, "sdks:", MORE);
-    let adds = "app/pubspec.lock adds more, and only a hosted package that another one needs can come with a move";
+    let adds = "app/pubspec.lock adds more, and only a package that another one needs, hosted or of the SDK, can come with a move";
     let with = |name, swap, why| no(name, &[version, hash, comes, swap], why);
     vec![
         with(
@@ -187,6 +193,20 @@ fn other_comers() -> Vec<Row> {
                 "\"direct main\"\n    description:\n      name: more",
             ),
             adds,
+        ),
+        no(
+            "a new direct package of the SDK",
+            &[
+                version,
+                hash,
+                (LOCKED, "sdks:", OF_SDK),
+                (
+                    LOCKED,
+                    "transitive\n    description: flutter",
+                    "\"direct main\"\n    description: flutter",
+                ),
+            ],
+            "app/pubspec.lock adds flutter_web_plugins, and only a package that another one needs, hosted or of the SDK, can come with a move",
         ),
         with(
             "a new package from Git",
@@ -219,7 +239,7 @@ fn other_comers() -> Vec<Row> {
         no(
             "a direct package goes",
             &[version, hash, (LOCKED, ANY, "")],
-            "app/pubspec.lock removes any_package, and only a hosted package that another one needed can go with a move",
+            "app/pubspec.lock removes any_package, and only a package that another one needed, hosted or of the SDK, can go with a move",
         ),
         no(
             "a package comes and nothing moves",
@@ -400,7 +420,7 @@ fn another_change_of_a_dart_lock_is_a_no() {
                 hash,
                 (LOCKED, "sdks:", "  more:\n    version: \"1.0.0\"\nsdks:"),
             ],
-            "app/pubspec.lock adds more, and only a hosted package that another one needs can come with a move",
+            "app/pubspec.lock adds more, and only a package that another one needs, hosted or of the SDK, can come with a move",
         ),
         no(
             "a package that goes",
@@ -413,7 +433,7 @@ fn another_change_of_a_dart_lock_is_a_no() {
                     "",
                 ),
             ],
-            "app/pubspec.lock removes flutter, and only a hosted package that another one needed can go with a move",
+            "app/pubspec.lock removes flutter, and only a package that another one needed, hosted or of the SDK, can go with a move",
         ),
         no(
             "the range of the SDK",
