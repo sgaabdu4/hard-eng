@@ -1058,7 +1058,12 @@ fn a_newly_published_package_fault_is_not_called_new_with_this_version() -> Fine
         .lines()
         .find(|line| line.starts_with("packages attrs@25.4.0"));
     let row = row.ok_or_else(|| said.text.clone())?;
-    assert!(row.ends_with(": not counted yet. The list of known faults grows each day, so this need not come from this version"), "{row}");
+    assert!(
+        row.ends_with(
+            ": the list of known faults grows each day, so this need not come from this version"
+        ),
+        "{row}"
+    );
     Ok(())
 }
 
@@ -1125,7 +1130,7 @@ fn a_new_version_and_the_dart_repair_that_it_asks_for_pass_as_one_request() -> F
     // Generated files of now can bring such a finding into the base commit, so it is never written as old (#2035).
     let said = world.pin(&["--write"])?;
     said.ends(1);
-    said.shows(&["js-format, js-types and dart-analyze are never counted as old here. Repair them in this request, with .he/hard-eng setup for the format, then run .he/hard-eng whole"]);
+    said.shows(&["js-format, js-types and dart-analyze are never counted as old here. Repair those that the present files have in this request, with .he/hard-eng setup for the format, then run .he/hard-eng whole"]);
     assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
     world.put(SOURCE, "void main() {}\n")?;
     world.check_head()?.ends(0);
@@ -1137,6 +1142,10 @@ fn a_new_version_and_the_dart_repair_that_it_asks_for_pass_as_one_request() -> F
     ]);
     world.old()?.ends(0);
     assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+    // An earlier program wrote it into the file of the branch.
+    let earlier = entries(&[("dart-analyze undefined_function", 1, 0), (WAITS, 10, 0)]);
+    world.put(FILE, &earlier)?;
+    world.check_head()?.ends(0);
     Ok(())
 }
 
@@ -1281,7 +1290,7 @@ fn a_fault_of_the_format_is_repaired_in_the_request_and_never_counted() -> Fine 
     said.ends(1);
     said.shows(&[
         "js-format format: now 1, no first count, so none is allowed: new with this version",
-        "js-format, js-types and dart-analyze are never counted as old here. Repair them in this request, with hard-eng setup for the format, then run hard-eng whole",
+        "js-format, js-types and dart-analyze are never counted as old here. Repair those that the present files have in this request, with hard-eng setup for the format, then run hard-eng whole",
     ]);
     let held = entries(&[(VAR, 1, 0), (README, 1, 1)]);
     assert_eq!(world.held()?, held);

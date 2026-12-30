@@ -748,7 +748,7 @@ fn row(one: &Judged) -> String {
     let new = if one.fate == Fate::Kept {
         ""
     } else if rule.split(' ').next() == Some(jobs::PACKAGES) {
-        ": not counted yet. The list of known faults grows each day, so this need not come from this version"
+        ": the list of known faults grows each day, so this need not come from this version"
     } else {
         ": new with this version"
     };
@@ -807,7 +807,7 @@ fn told(
     lines.extend(own);
     if has(Fate::Repair) {
         lines.push(format!(
-            "js-format, js-types and dart-analyze are never counted as old here. Repair them in this request, with hard-eng setup{0} for the format, then run hard-eng whole{0}",
+            "js-format, js-types and dart-analyze are never counted as old here. Repair those that the present files have in this request, with hard-eng setup{0} for the format, then run hard-eng whole{0}",
             git::root_flag(&asked.root)
         ));
     }
