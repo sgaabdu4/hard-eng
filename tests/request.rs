@@ -203,6 +203,39 @@ fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     Ok(())
 }
 
+/// The pictures are a help, so a store of looks that cannot be read leaves them out and keeps the body.
+#[test]
+fn write_prints_the_body_when_the_pictures_cannot_be_read() -> Tested {
+    let root = project(
+        "request-no-looks",
+        "Count each line",
+        &[("features/total/criteria.json", CRITERIA)],
+    )?;
+    let data = scratch::scratch("request-no-looks-data")?;
+    std::fs::create_dir_all(data.join("hard-eng"))?;
+    std::fs::write(data.join("hard-eng/looks"), "not a folder")?;
+    let out = command::program()?
+        .args(["request", "write", "--base", "main", "--root"])
+        .arg(&root)
+        .current_dir(&root)
+        .env("XDG_DATA_HOME", &data)
+        .output()?;
+    let (body, told) = (
+        String::from_utf8(out.stdout)?,
+        String::from_utf8(out.stderr)?,
+    );
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    assert!(
+        body.starts_with("## Summary\n\n- The total counts each line.\n"),
+        "{body}"
+    );
+    assert!(
+        told.contains("the part Screens is left out"),
+        "told: {told:?} body: {body:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn write_shows_how_the_way_works_before_and_after() -> Tested {
     let flow =
