@@ -638,6 +638,7 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
             "add-project",
             "add-reviewer",
             "assignee",
+            "attach",
             "base",
             "body",
             "body-file",

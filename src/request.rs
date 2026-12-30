@@ -783,6 +783,8 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         };
         body.push_str(&format!("{word} #{number}\n"));
     }
+    let (screens, uploads) = crate::request_pictures::part(root, &from)?;
+    body.push_str(&screens);
     if let Err(error) = crate::start::as_it_is(&body) {
         return Err(format!("the body cannot be printed: {error}"));
     }
@@ -791,6 +793,11 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         if !fault.text.contains(FILL) {
             eprintln!("hard-eng request write: {fault}");
         }
+    }
+    if !uploads.is_empty() {
+        eprintln!(
+            "hard-eng request write: the pictures of the part Screens are on this machine. Next step: open the request with gh 2.99 or newer and these options too:{uploads}"
+        );
     }
     Ok(true)
 }

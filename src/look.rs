@@ -9,12 +9,14 @@ use crate::git::{self, shell_word};
 use crate::hook::handed;
 use crate::project::{Project, ProjectError, ScreenApp};
 use crate::record::decimal;
+use crate::request_pictures::Pair;
 use crate::review_run::is_documents_since;
 use crate::screen_job;
 use crate::screen_owed::{Before, Owed, drawing, format, owed_between};
 use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
+pub(crate) use shelf::folder;
 use shelf::{Shelf, State};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -597,6 +599,52 @@ pub(crate) fn was_never_tried(root: &Path, start: &str, head: &str) -> Result<bo
     Ok(!is_tried && is_owed(root, start, head)?)
 }
 
+/// The pictures of each screen that HEAD changes over `start`, where they were taken: the first view that is not the same.
+pub(crate) fn pairs(root: &Path, start: &str) -> Result<Vec<Pair>, CheckError> {
+    let (state, head) = (shelf::read(root)?, git::resolve(root, "HEAD")?);
+    let Some(taken) = held(&state, root, start, &head)? else {
+        return Ok(Vec::new());
+    };
+    let folder = shelf::folder(root)?;
+    let mut pairs = Vec::new();
+    for seen in taken.screens.iter().filter(|seen| seen.like.is_none()) {
+        let file =
+            |name: &String| Some(folder.join(&seen.files).join(name)).filter(|file| file.is_file());
+        let (old, new) = (&seen.picture.base, &seen.picture.head);
+        let bytes =
+            |name: Option<&String>| name.and_then(file).and_then(|file| fs::read(file).ok());
+        let at = (0..new.len()).find(|at| bytes(old.get(*at)) != bytes(new.get(*at)));
+        let at = at.unwrap_or_default();
+        if let Some(after) = new.get(at).and_then(file) {
+            pairs.push(Pair {
+                name: seen.name.text(),
+                before: old.get(at).or(old.last()).and_then(file),
+                after,
+            });
+        }
+    }
+    Ok(pairs)
+}
+
+/// The pictures of this head, or of one since which only documents changed.
+fn held<'a>(
+    state: &'a State,
+    root: &Path,
+    start: &str,
+    head: &str,
+) -> Result<Option<&'a Taken>, CheckError> {
+    let tree = git::tree_of(root, head)?;
+    if let Some(taken) = state.taken(&tree, start) {
+        return Ok(Some(taken));
+    }
+    for one in state.taken.iter().rev().filter(|one| one.start == start) {
+        if is_documents_since(root, &one.head, head)? {
+            return Ok(Some(one));
+        }
+    }
+    Ok(None)
+}
+
 /// Why the looks do not let the head land, when its screens are to be compared.
 pub(crate) fn unsettled(root: &Path, base: &str, head: &str) -> Result<Option<Reason>, CheckError> {
     let Ok(start) = git::merge_base(root, base, head) else {
@@ -611,16 +659,7 @@ pub(crate) fn unsettled(root: &Path, base: &str, head: &str) -> Result<Option<Re
         no_look_here(&tree)
     );
     let state = shelf::read(root)?;
-    let mut held = state.taken(&tree, &start);
-    if held.is_none() {
-        for one in state.taken.iter().rev().filter(|one| one.start == start) {
-            if is_documents_since(root, &one.head, head)? {
-                held = Some(one);
-                break;
-            }
-        }
-    }
-    let Some(taken) = held else {
+    let Some(taken) = held(&state, root, &start, head)? else {
         return Ok(Some(Reason::LookMissing { next }));
     };
     let (mut points, mut owed) = (0, false);
