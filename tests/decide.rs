@@ -2175,6 +2175,33 @@ fn a_run_that_fails_takes_an_earlier_proof_of_the_same_tree_away() -> Result<(),
     Ok(())
 }
 
+/// #1451
+#[test]
+fn a_row_whose_test_nobody_ran_is_told_and_not_called_verified() -> Result<(), Box<dyn Error>> {
+    let spec = "import { test } from \"@playwright/test\";\ntest(\"walks\", async () => {});\n";
+    let proof = json!({"kind": "journey", "file": "e2e/walk.spec.ts", "test": "walks"});
+    let case = case_from(repo("decide-unrun-row", false)?, "", |repo| {
+        let package = r#"{"name":"e2e","private":true,"keywords":["@playwright/test"]}"#;
+        write_all(
+            repo,
+            &[
+                (CRITERIA, &criteria(&proof)),
+                ("e2e/walk.spec.ts", spec),
+                ("e2e/package.json", package),
+            ],
+        )
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    case.review("[]")?;
+    let answer = judged(&case)?;
+    answer.allows("no command of hard-eng ran the test of row 1 (");
+    assert!(!answer.out.contains("verified"), "{}", answer.out);
+    Ok(())
+}
+
 #[test]
 fn a_criteria_file_is_judged_with_no_stored_run_when_no_row_needs_one() -> Result<(), Box<dyn Error>>
 {
