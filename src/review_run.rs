@@ -2,6 +2,7 @@ mod cases;
 mod error_text;
 mod form;
 mod joined;
+mod of_base;
 mod part;
 mod renamed;
 mod size;
@@ -32,7 +33,7 @@ use crate::model_calls;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
-    Point, Step, blocking_files, decide,
+    OF_BASE, Point, Step, blocking_files, decide,
 };
 use crate::review_forms;
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
@@ -745,6 +746,9 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
     };
     let life = own.or(other.life);
     let left_out = change.left_out(&record.lives, place) + &other.open;
+    if let Some(life) = &life {
+        of_base::refuse_unrecorded(life, &change, &args.act)?;
+    }
     match &args.act {
         Act::Show => {
             if let Some(life) = &life
@@ -883,6 +887,10 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                     ),
                 );
             }
+            if let Some((at, why)) = of_base::fault(&change, reply.findings())? {
+                let rule = "a fault of the base is seen by a run on the base, and each place of it is a line that this change leaves as it is; any other one is must_fix, or worth_fixing with no word of a run on the base";
+                return bad_reply(file, &format!("finding {at} {why}. For {rule}"));
+            }
             let has_must_fix = reply
                 .findings()
                 .iter()
@@ -950,6 +958,7 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                     &format!("run `{again}`."),
                 );
             };
+            of_base::refuse_no_record(&life, *point, reason, again)?;
             let declined = Decline::new(*point, reason.clone())
                 .and_then(|decline| life.history.add(Entry::Declined(decline)));
             if let Err(fault) = declined {
@@ -1161,7 +1170,12 @@ fn decision(
     let is_read = life.has_read(change);
     let found = life.history.blocked_rounds();
     let decline = format!("decline a wrong one with `{again} --decline <point> --reason <text>`");
+    let blocking = || decided.points.iter().filter(|point| point.blocks());
+    let is_only_of_base = blocking().all(|point| point.finding.is_of_base());
     let (word, next) = match &decided.step {
+        Step::Repair | Step::ChangeApproach { .. } if is_read && is_only_of_base => {
+            ("record", of_base::recorded(again))
+        }
         Step::Repair | Step::ChangeApproach { .. } if found >= LAST_ROUND => (
             "no more rounds",
             format!("{} Or {decline}.", part_out(change)),
@@ -1192,11 +1206,13 @@ fn decision(
             ),
         ),
     };
-    let next = if decided.step == Step::Clean || word == "no more rounds" {
-        next
-    } else {
-        next + &into_whole(change, "each commit")
-    };
+    let mut next = next;
+    if word != "record" && blocking().any(|point| point.finding.is_of_base()) {
+        next.push_str(&format!(" And {}", of_base::recorded(again)));
+    }
+    if decided.step != Step::Clean && !["no more rounds", "record"].contains(&word) {
+        next.push_str(&into_whole(change, "each commit"));
+    }
     let beside = if is_read && decided.step != Step::Clean && size::whole_of(change).is_none() {
         find_first::look_beside(&change.root, &change.asked, &change.start, &change.head)
     } else {
@@ -1243,7 +1259,8 @@ fn decision(
 }
 
 fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>) {
-    if !decided.points.iter().any(Point::blocks) {
+    let mut points = decided.points.iter();
+    if !points.any(|point| point.blocks() && !point.finding.is_of_base()) {
         return;
     }
     let Some(lines) = lines else {
@@ -1261,7 +1278,11 @@ fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>
     if lines.rebased {
         out.push_str("The branch moved to another place on the base since round 1, so each line that it changes counts as a line of a repair.\n");
     }
-    for point in decided.points.iter().filter(|point| point.blocks()) {
+    for point in decided
+        .points
+        .iter()
+        .filter(|point| point.blocks() && !point.finding.is_of_base())
+    {
         let place = point.finding.place();
         if place.line().is_some() && lines.unknown.contains(place.file()) {
             line(
@@ -1301,7 +1322,11 @@ fn told_point(out: &mut String, point: &Point) {
         &format!(
             "Point {} ({}) {}",
             point.number,
-            kind_word(finding.kind()),
+            if finding.is_of_base() {
+                "a fault of the base"
+            } else {
+                kind_word(finding.kind())
+            },
             place_word(finding)
         ),
     );
@@ -1424,6 +1449,7 @@ fn brief(
     let key = part.key(change);
     let end = part.end_mark(change);
     let round = life.map_or(1, |life| life.rounds.len() + 1);
+    let old = of_base::commit(change)?;
     let mut out = format!(
         "Review brief: round {round} of {head}
 
@@ -1433,6 +1459,7 @@ Report only defects that are real and that a user or a caller can reach. Read th
 For each changed line that writes stored data ask: can a change that somebody else makes between reading that data and this write be lost, and what does the person see then?
 In another clone than the one that wrote the change, first run `git fetch` and `git switch --detach {head}`. When `git rev-parse HEAD` then prints another commit, or `git status --short` prints a line, say so and give no reply.
 - must_fix: a wrong result, lost data, a security fault, or a broken promise of the change. `git log {diff}` shows the promises.
+- A fault that stands without the change too is no must_fix of it. Run its trigger on {old} in a folder of its own (`git worktree add --detach <folder> {old}`). Only when it gives the same wrong result there, and the change makes it no easier to reach, as a new caller, a removed check or a wider input does, the kind is worth_fixing, its places are lines that the change leaves as they are, and the claim starts with exactly `{OF_BASE}`, then the command in backticks and what it gave there. Without that run it is must_fix.
 - worth_fixing: every other real defect, and each rule of the business that the change decides, that no request, answer or document states, and that the scope of its plan does not name; the remedy is to name it there as `Assumed: <the rule>`.
 - Also worth_fixing: what the change does not need. A part nobody would miss, a second way to do what the repository already does (name the file of the first), a repair where a fault showed and not at its cause (name the cause and its other callers). Such a remedy only deletes, shrinks or reuses, never adds. A guard, a backup or a test that can catch a real fault is not extra.
 
@@ -1473,8 +1500,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     out.push_str(&model_calls::questions(root, top, seen, head)?);
     out.push_str(&made_images::question(top, seen, head)?);
     out.push_str(&crate::design::questions(root, seen, head).map_err(|why| GitError(why.0))?);
-    let landed = git::landed_start(root, start, &change.asked)?;
-    out.push_str(&own_questions(top, &landed)?);
+    out.push_str(&own_questions(top, &old)?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {

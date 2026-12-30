@@ -330,6 +330,91 @@ fn must_fix(file: &str) -> String {
     finding(file, "must_fix", Some(1))
 }
 
+/// The change is not held to repair it, only to record it.
+#[test]
+fn a_fault_that_the_base_has_too_blocks_until_it_is_recorded() -> Tested {
+    let lab = Lab::new("review-of-base")?;
+    let brief = lab.review(&[])?;
+    let rule = format!(
+        "Run its trigger on {}",
+        lab.git(&["merge-base", "main", "HEAD"])?
+    );
+    assert!(brief.out.contains(&rule), "{brief:?}");
+    let with =
+        |kind: &str, claim: &str| finding("a.txt", kind, Some(1)).replace("It is wrong.", claim);
+    // Without the run there it is no old fault.
+    let said = lab.reply(&with("worth_fixing", "On the base: it was wrong before."))?;
+    said.refuses("names no run there");
+    let claim = "On the base: `node a.js` printed 3 and not 2.";
+    let said = lab.reply(&with("worth_fixing", claim))?;
+    // The line that it names is new.
+    said.refuses("names line 1 of a.txt, which this change writes");
+    let old = |claim: &str| with("worth_fixing", claim).replace("a.txt", "base.txt");
+    let near = lab.reply(&old("**On the base:** `node a.js` printed 3."))?;
+    near.refuses("does not start with `On the base:`");
+    let other = "On the base class the tax counts on the base: net.";
+    lab.reply(&old(other))?.is(0, "clean");
+    lab.commit("a.txt", "again\n")?;
+    let absent = old(claim).replace("\"line\":1", "\"line\":99");
+    lab.reply(&absent)?
+        .refuses("line 99 of base.txt, which does not exist");
+    let said = lab.reply(&old(claim))?;
+    said.is(1, "record");
+    for words in [
+        "Point 2 (a fault of the base) base.txt:1",
+        "do not repair a fault of the base in this branch",
+        "gh issue create",
+    ] {
+        assert!(said.out.contains(words), "{said:?}");
+    }
+    // The next reader could leave it out.
+    lab.commit("b.txt", "more\n")?;
+    let waits = "a fault of the base is not recorded yet: point 2 (base.txt)";
+    lab.review(&[])?.refuses(waits);
+    lab.review(&["--case", "2", "--reason", "seen"])?
+        .refuses(waits);
+    let decline = |number, reason| lab.review(&["--decline", number, "--reason", reason]);
+    decline("2", "It is old.")?.refuses("does not name the place where it is recorded");
+    decline("2", "recorded in #12")?;
+    // A must-fix point beside it is repaired as ever.
+    let both = old(claim).replace(
+        "\"findings\":[",
+        &must_fix("b.txt")
+            .replace("{\"findings\":[", "\"findings\":[")
+            .replace("]}", ","),
+    );
+    let said = lab.reply(&both)?;
+    said.is(1, "repair");
+    assert!(
+        said.out.contains("Record it now as work of its own"),
+        "{said:?}"
+    );
+    let said = decline("4", "No fault: `node a.js` printed 2.")?;
+    said.is(1, "repair");
+    assert!(!said.out.contains("Record it now"), "{said:?}");
+    Ok(())
+}
+
+/// The commit before a part is no old code: the part before it wrote it.
+#[test]
+fn a_fault_of_the_branch_below_is_no_fault_of_the_base() -> Tested {
+    let lab = Lab::new("review-of-base-below")?;
+    let landed = lab.git(&["merge-base", "main", "HEAD"])?;
+    let below = lab.head()?;
+    lab.git(&["switch", "-c", "above"])?;
+    lab.commit("c.txt", "more\n")?;
+    let brief = lab.review_on(&below, &[])?;
+    assert!(
+        brief.out.contains(&format!("Run its trigger on {landed}")),
+        "{brief:?}"
+    );
+    let claim = "On the base: `node a.js` printed 3 and not 2.";
+    let told = finding("a.txt", "worth_fixing", Some(1)).replace("It is wrong.", claim);
+    let said = lab.reply_on(&below, &told)?;
+    said.refuses("names line 1 of a.txt, which this change writes");
+    Ok(())
+}
+
 #[test]
 fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_heard() -> Tested {
     const ASK: &str = "open your next message with what was wrong.";
