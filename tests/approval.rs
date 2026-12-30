@@ -1354,3 +1354,64 @@ fn a_file_tool_writes_the_words_of_a_yes_into_any_other_file() -> Tested {
     assert_eq!(edited(&desk, "Write", &json!({}))?, Value::Null);
     Ok(())
 }
+
+/// #2061
+#[test]
+fn a_question_of_a_branch_or_project_that_is_gone_is_not_named_as_open() -> Tested {
+    let desk = Desk::new("gone")?;
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    let commit = ["commit", "-q", "--allow-empty", "-m", "a"];
+    git(&desk.root, &[&identity[..], &commit].concat())?;
+    git(&desk.root, &["branch", "local"])?;
+    git(&desk.root, &["branch", "far"])?;
+    let on = |branch: &str| with(act(), "scope", &json!(format!("branch {branch}")));
+    let gone = desk.ask(&on("local"))?;
+    let remote = desk.ask(&on("far"))?;
+    let coming = desk.ask(&on("not-yet"))?;
+    git(
+        &desk.root,
+        &["update-ref", "refs/remotes/origin/far", "HEAD"],
+    )?;
+    git(&desk.root, &["branch", "-qD", "local", "far"])?;
+    let line = desk.say("Fix the footer")?;
+    assert!(
+        !line.contains(&gone) && line.contains(&remote) && line.contains(&coming),
+        "{line}"
+    );
+    let (list, _) = desk.run(&["answers"], "")?;
+    let of = |id: &str| list.lines().find(|line| line.starts_with(id));
+    assert!(of(&gone).is_some_and(|line| line.contains(": ended, its branch is gone")));
+    assert!(
+        of(&remote).is_some_and(|line| line.contains(": open")),
+        "{list}"
+    );
+    let (state, passed) = desk.state(&gone)?;
+    assert!(
+        !passed && state.contains("ended, its branch is gone"),
+        "{state}"
+    );
+
+    // In a clone of one branch a pushed branch leaves no trace.
+    for (key, value) in [
+        ("remote.origin.url", "https://example.invalid/a.git"),
+        (
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ),
+    ] {
+        git(&desk.root, &["config", key, value])?;
+    }
+    let (list, _) = desk.run(&["answers"], "")?;
+    let line = list.lines().find(|line| line.starts_with(&gone));
+    assert!(line.is_some_and(|line| line.contains(": open")), "{list}");
+
+    let other = desk.root.with_file_name("other");
+    fs::create_dir_all(&other)?;
+    git(&other, &["init", "-q"])?;
+    let env = [("CLAUDE_CODE_SESSION_ID", "s2")];
+    let out = desk.run_with(&other, &env, &["ask"], &choice().to_string())?;
+    assert!(out.status.success(), "{}", text(&out.stderr)?);
+    fs::remove_dir_all(&other)?;
+    assert_eq!(desk.event(&desk.message("s2", "Fix the footer"))?, "");
+    Ok(())
+}

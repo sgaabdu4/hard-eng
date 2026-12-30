@@ -2901,6 +2901,24 @@ pub(crate) fn has_remote_branches(root: &Path, remote: &str) -> Result<bool, Git
     Ok(!out.is_empty())
 }
 
+/// Whether the clone knows the branch, as its own or as one of a remote. Also from a Git folder.
+pub(crate) fn has_branch(folder: &Path, name: &str) -> Result<bool, GitError> {
+    let [own, tracked, under] =
+        ["heads", "remotes", "remotes/*"].map(|at| format!("refs/{at}/{name}"));
+    let args = ["for-each-ref", "--count=1", &own, &tracked, &under];
+    Ok(!finished(person_git(&trusted_git(folder)?, folder), &args)?.is_empty())
+}
+
+/// Whether a push or a fetch names each branch of each remote here. A clone of one branch does not.
+pub(crate) fn follows_all_branches(folder: &Path) -> Result<bool, GitError> {
+    let args = ["config", "--get-regexp", r"^remote\..*\.(url|fetch)$"];
+    // Git ends with 1 when there is no remote.
+    let said = finished(person_git(&trusted_git(folder)?, folder), &args).unwrap_or_default();
+    let said = utf8(&said)?;
+    let of = |end: &str| said.lines().filter(|line| line.contains(end)).count();
+    Ok(of(" +refs/heads/*:refs/remotes/") >= of(".url "))
+}
+
 /// Whether a branch of any remote, as it is known here, holds the commit.
 pub(crate) fn is_on_a_remote(root: &Path, commit: &str) -> Result<bool, GitError> {
     let holds = format!("--contains={commit}");

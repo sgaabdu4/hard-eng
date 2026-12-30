@@ -179,7 +179,10 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
                     let (line, passed) = told(&answer);
                     (line, passed || is_chosen)
                 }
-                State::Open => told(&Answer::Open(asked.question.id())),
+                State::Open => match shelf.ended(&asked.question) {
+                    Some(why) => (format!("{id}: ended, {why}. Next step: ask again when the work goes on."), false),
+                    None => told(&Answer::Open(asked.question.id())),
+                },
                 State::Replaced => (format!("{id}: no answer counts, because a later question on the same act and scope took its place. Next step: {}", again(id)), false),
             })
         }),
@@ -326,6 +329,7 @@ fn ask(question: &Question) -> Result<(String, bool), String> {
     if !matches!(state, Some(State::Open)) {
         shelf.ask(question)?;
     }
+    shelf.place(question, Path::new("."))?;
     let session = own_session();
     if let Some(session) = &session {
         Session::of(session)?.add(&shelf, &id)?;
@@ -377,9 +381,15 @@ fn list(words: &str) -> Result<(String, bool), String> {
             question.question, question.act, question.scope
         );
         if replies.is_empty() {
+            let ended = shelf.ended(question).map(|why| format!("ended, {why}"));
+            let state = ended.unwrap_or_else(|| "open".into());
             lines.push((
                 asked.at,
-                format!("{}: open, asked {}. {what}", question.id(), date(asked.at)),
+                format!(
+                    "{}: {state}, asked {}. {what}",
+                    question.id(),
+                    date(asked.at)
+                ),
             ));
         }
         for reply in replies {
@@ -438,7 +448,10 @@ fn unstored(why: &str) -> String {
 
 /// The line on questions that wait for an answer with the id.
 fn left(open: &[(Shelf, Asked)], is_left: impl Fn(&str) -> bool) -> Option<String> {
-    let ids = open.iter().map(|(_, asked)| asked.question.id());
+    let live = open
+        .iter()
+        .filter(|(shelf, asked)| shelf.ended(&asked.question).is_none());
+    let ids = live.map(|(_, asked)| asked.question.id());
     let ids: Vec<String> = ids.filter(|id| is_left(id)).collect();
     let first = ids.first()?;
     let count = match ids.len() {
@@ -501,6 +514,9 @@ impl Heard<'_> {
         }
         if let [(shelf, asked)] = &*open {
             let verdict = reader::read(&asked.question, words);
+            if verdict.is_none() && shelf.ended(&asked.question).is_some() {
+                return Ok(None);
+            }
             return self.store(shelf, asked, verdict, words);
         }
         Ok(left(&open, |_| true).map(|line| {
