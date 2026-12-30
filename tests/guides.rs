@@ -323,7 +323,6 @@ fn the_own_lines_of_a_project_follow_the_guide_and_stay_as_they_are() -> Tested 
     Ok(())
 }
 
-/// A project with a pinned program has no `hard-eng` on the `PATH`.
 /// A project whose AGENTS.md is near its limit is stopped by an update alone when this text grows. The number is the
 /// size in 0.1.34, and it may only go down.
 #[test]
@@ -332,6 +331,7 @@ fn the_text_in_agents_md_never_grows() {
     assert!(size <= 1_756, "{size}");
 }
 
+/// A project with a pinned program has no `hard-eng` on the `PATH`.
 #[test]
 fn a_guide_names_the_program_as_the_project_starts_it() -> Tested {
     let root = project("guides-start")?;
