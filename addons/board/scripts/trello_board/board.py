@@ -450,14 +450,15 @@ def edited_comments(client: Client, cards: list[Obj], since: str) -> list[Obj]:
     if not since:
         return []
     found: list[Obj] = []
+    floor = parse_time(since) - SINCE_OVERLAP
     for card in cards:
         active = text(card.get("dateLastActivity"))
-        if not active or parse_time(active) <= parse_time(since):
+        if not active or parse_time(active) <= floor:
             continue
         path = f"/cards/{text(card.get('id'))}/actions"
         for action in paged(client, path, {"filter": "commentCard"}):
             edited = text(obj(action.get("data")).get("dateLastEdited"))
-            if edited and parse_time(edited) > parse_time(since):
+            if edited and parse_time(edited) > floor:
                 found.append(action)
     return found
 
@@ -474,7 +475,7 @@ def describe(kind: str, data: Obj) -> tuple[str, str]:
     match kind:
         case "commentCard":
             return "comment", text(data.get("text"))
-        case "createCard":
+        case "createCard" | "copyCard" | "convertToCardFromCheckItem" | "moveCardToBoard" | "emailCard":
             return "created", ""
         case "addAttachmentToCard":
             return "image", text(obj(data.get("attachment")).get("name"))
@@ -483,7 +484,9 @@ def describe(kind: str, data: Obj) -> tuple[str, str]:
     return "", ""
 
 
-def to_event(action: Obj, members: dict[str, str], own: str) -> Event | None:
+def to_event(
+    action: Obj, members: dict[str, str], own: str, posted: Collection[str] = ()
+) -> Event | None:
     data = obj(action.get("data"))
     card = text(obj(data.get("card")).get("id"))
     kind, body = describe(text(action.get("type")), data)
@@ -491,7 +494,9 @@ def to_event(action: Obj, members: dict[str, str], own: str) -> Event | None:
         return None
     creator = text(action.get("idMemberCreator"))
     mine = members.get(creator, creator).lower() == own.lower()
-    edited = text(data.get("dateLastEdited")) if kind == "comment" and not mine else ""
+    # Our own reply keeps its place; a comment typed by hand counts from its edit.
+    ours = mine and text(action.get("id")) in posted
+    edited = text(data.get("dateLastEdited")) if kind == "comment" and not ours else ""
     return Event(
         text(action.get("id")),
         card,
@@ -571,6 +576,38 @@ def merge_moves(saved: Json, fresh: list[Event]) -> dict[str, str]:
     return moves
 
 
+def deleted_comments(client: Client, actions: list[Obj], events: list[Event]) -> set[str]:
+    """Comments that left a card where one was deleted, told by all the comments it holds now."""
+    touched = {
+        text(obj(obj(action.get("data")).get("card")).get("id"))
+        for action in actions
+        if text(action.get("type")) == "deleteComment"
+    }
+    known: dict[str, set[str]] = {}
+    for event in events:
+        if event.kind == "comment" and event.card in touched:
+            known.setdefault(event.card, set()).add(event.id)
+    gone: set[str] = set()
+    for card, idents in known.items():
+        rows = paged(client, f"/cards/{card}/actions", {"filter": "commentCard"})
+        gone |= idents - {text(row.get("id")) for row in rows}
+    return gone
+
+
+def own_change(rows: list[Obj], own: str, after: str, seen: Collection[str]) -> str:
+    """Our move to a list, or without a list our new card: the oldest that was not seen."""
+    kind = "updateCard" if after else "createCard"
+    for row in reversed(rows):
+        ident = text(row.get("id"))
+        if ident in seen or text(row.get("type")) != kind:
+            continue
+        # A card that was just made has one such action, so only a move asks who made it.
+        moved = text(obj(obj(row.get("data")).get("listAfter")).get("id"))
+        if not after or (moved == after and text(row.get("idMemberCreator")) == own):
+            return ident
+    return ""
+
+
 def fetch(
     client: Client, config: Config, own: str, posted_now: Callable[[], set[str]], saved: Obj
 ) -> Snapshot:
@@ -580,20 +617,28 @@ def fetch(
     lists = fetch_names(client, board, "lists", "name")
     labels = fetch_names(client, board, "labels", "name")
     since = text(saved.get("checkedAt"))
-    fresh = [
-        replace(e, text=redact(e.text, client.secrets))
-        for a in [
-            *board_actions(client, board, since),
-            *edited_comments(client, cards, since),
-        ]
-        if (e := to_event(a, members, own))
+    actions = [
+        *board_actions(client, board, since),
+        *edited_comments(client, cards, since),
     ]
     # Asked after the actions were read, so that each comment among them can be known as ours.
     posted = posted_now()
+    fresh = [
+        replace(e, text=redact(e.text, client.secrets))
+        for a in actions
+        if (e := to_event(a, members, own, posted))
+    ]
     open_ids = {text(card.get("id")) for card in cards}
     people = frozenset(name.lower() for name in members.values())
+    kept = threads_from(saved.get("threads"))
+    events = [e for found in kept.values() for e in found] + fresh
+    gone = deleted_comments(client, actions, [e for e in events if e.card in open_ids])
     threads = merge_threads(
-        threads_from(saved.get("threads")), fresh, own, posted, people
+        {card: [e for e in found if e.id not in gone] for card, found in kept.items()},
+        [e for e in fresh if e.id not in gone],
+        own,
+        posted,
+        people,
     )
     return Snapshot(
         cards,

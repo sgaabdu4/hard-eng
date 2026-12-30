@@ -3,12 +3,12 @@ import json
 import re
 import sys
 import urllib.parse
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from . import board, claim, facts, health, report, state
+from . import board, facts, health, report, state
 from .api import Client, Refused, Secrets, TokenRefused, TrelloError, holds_secret, one_row, redact
 from .config import (
     OPTIONAL_LISTS,
@@ -250,18 +250,32 @@ def refuse_unbacked(
         )
 
 
-def log_newest_change(session: Session, card_id: str) -> None:
-    if session.client.dry_run:
-        return
-    rows = objs(
+def card_changes(session: Session, card_id: str, limit: int = 20) -> list[Obj]:
+    """The newest times this card was made or changed its list."""
+    return objs(
         session.client.request(
             "GET",
             f"/cards/{card_id}/actions",
-            {"filter": "createCard,updateCard:idList", "limit": "1"},
+            {"filter": "createCard,updateCard:idList", "limit": str(limit)},
         )
     )
-    if rows:
-        state.log_posted(session.place.state, text(rows[0].get("id")))
+
+
+def log_newest_change(
+    session: Session, card_id: str, after: str = "", seen: Collection[str] = ()
+) -> None:
+    if session.client.dry_run:
+        return
+    rows = card_changes(session, card_id)
+    own = member_ids(session).get(session.own.lower(), "") if after else ""
+    ident = board.own_change(rows, own, after, seen)
+    if not ident and len(rows) == 20:
+        more = card_changes(session, card_id, 1000)
+        # Behind the oldest change that was read before the step, all are old.
+        old = [i for i, row in enumerate(more) if text(row.get("id")) in seen]
+        ident = board.own_change(more[: max(old)] if old else more, own, after, seen)
+    if ident:
+        state.log_posted(session.place.state, ident)
 
 
 def attach(
@@ -769,8 +783,9 @@ def move(session: Session, args: argparse.Namespace) -> Obj:
         posted = sent or post_comment(session, card_id, body, proofs)
     else:
         posted, proofs = "", attach(session, card_id, args.proof, args.shows or None)
+    seen = {text(row.get("id")) for row in card_changes(session, card_id)}
     client.request("PUT", f"/cards/{card_id}", {"idList": target, "pos": "top"})
-    log_newest_change(session, card_id)
+    log_newest_change(session, card_id, target, seen)
     removed = clear_needs(session, card) if args.role == "done" else list[Json]()
     labels, people = ask_people(session, card, *asked)
     return {
@@ -1129,7 +1144,7 @@ def build_parser() -> tuple[
     write.add_argument("--dry-run", action="store_true")
     write.add_argument("--run", default="")
     subs: dict[str, argparse.ArgumentParser] = {}
-    for name in ("probe", "check", "finish", "takeover"):
+    for name in ("probe", "check", "finish"):
         subs[name] = commands.add_parser(name)
     for name in WRITE_COMMANDS:
         subs[name] = commands.add_parser(name, parents=[write])
@@ -1197,6 +1212,8 @@ def run_command(
     if args.command != "probe" and own.lower() != config.account.lower():
         raise TrelloError("The token belongs to another account than trello.json names")
     session = Session(client, config, place, own, run_id)
+    if args.command in (*WRITE_COMMANDS, "check") or (args.command == "card" and args.run):
+        state.require_history(place.state)
     if args.command in WRITE_COMMANDS or (args.command == "card" and args.run):
         settle(session)
     payload = HANDLERS[args.command](session, args)
@@ -1246,15 +1263,10 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
     if args.command == "facts":
         return facts_check(place, config, secrets, args)
     if args.command == "finish":
-        ended = state.end_lease(place.state, args.run_id)
-        claim.save(place, secrets)
-        return {"finished": ended}
-    if args.command == "takeover":
-        return claim.takeover(place, secrets, config.every_minutes)
+        return {"finished": state.end_lease(place.state, args.run_id)}
     if args.command != "check":
         if args.command in WRITE_COMMANDS and not args.dry_run:
             require_live_run(place, args.command, args.run, config.every_minutes)
-            claim.require(place)
         return refusal_aware(args, place, secrets, config, getattr(args, "run", ""))
     health.refuse_stale_checkout(place, config.base)
     run_id = state.take_lease(place.state, config.every_minutes)
@@ -1262,10 +1274,6 @@ def guarded(args: argparse.Namespace, place: Place, secrets: Secrets) -> Obj:
         return {"skipped": True}
     facts.start(place.state)
     try:
-        elsewhere = claim.hold(place, secrets)
-        if elsewhere:
-            state.end_lease(place.state, run_id)
-            return elsewhere
         payload = refusal_aware(args, place, secrets, config, run_id)
     except BaseException:
         state.end_lease(place.state, run_id)

@@ -1,16 +1,14 @@
-"""Runs, claims, requests, posts and new cards."""
+"""Runs, requests, posts and new cards."""
 
 from datetime import timedelta
 from http.client import HTTPMessage
-import importlib
 import io
 import json
 import threading
 import urllib.request
 
-from trello_board import claim
 from fakes import BOARD, CONFIG, KEY, NOW, Project, TOKEN, ago, checklist, comment, create_action, edit_comment, lease_owner, make_action, make_card, modules, move_action, picture, refs, write_lease
-from harness import Case, drop_claim, git, parametrize, paste, second_machine, is_listed_as_waiting, ours, save_both_secrets
+from harness import Case, git, parametrize, paste, is_listed_as_waiting, ours, save_both_secrets
 
 
 class Failing:
@@ -69,57 +67,6 @@ class Board(Case):
             thread.join()
         assert len([w for w in winners if w]) == 1
         assert lease_owner(project) in winners
-
-    def test_one_machine_wins_an_open_claim(self):
-        project = self.project
-        mods = modules()
-        other = second_machine(project)
-        secrets = mods.api.Secrets(KEY, TOKEN)
-        locate = importlib.import_module("trello_board.secrets").locate
-        places = [locate(project.main), locate(other.main)]
-
-        def race() -> list[object]:
-            answers: list[object] = []
-            start = threading.Barrier(2)
-
-            def contend(place: object) -> None:
-                start.wait()
-                answers.append(claim.hold(place, secrets))
-
-            threads = [threading.Thread(target=contend, args=(p,)) for p in places]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-            return answers
-
-        for _ in range(3):
-            drop_claim(project, other)
-            answers = race()
-            assert len(answers) == 2
-            assert answers.count(None) == 1
-            lost = next(answer for answer in answers if answer is not None)
-            assert isinstance(lost, dict) and lost["heldElsewhere"] is True
-
-    def test_a_push_lost_before_any_holder_shows_tries_again(self):
-        monkeypatch = self.patch
-        project = self.project
-        mods = modules()
-        """Two pushes can race for the ref lock: the loser fails while the winner's ref is not written yet."""
-        drop_claim(project)
-        place = importlib.import_module("trello_board.secrets").locate(project.main)
-        real = claim.push
-        tries: list[str] = []
-
-        def push(place: object, sha: str, expected: str) -> str | None:
-            tries.append(sha)
-            return real(place, sha, expected) if len(tries) > 1 else "lost the ref lock"
-
-        monkeypatch.setattr(claim, "push", push)
-        assert claim.hold(place, mods.api.Secrets(KEY, TOKEN)) is None
-        assert len(tries) == 2
-        record = claim.load_record(project.state)
-        assert record is not None and record.sha == claim.remote_sha(place) == tries[1]
 
     @parametrize(
         "text,listed",

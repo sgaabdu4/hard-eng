@@ -2,16 +2,15 @@
 
 Run `python3 -I -B <this skill>/scripts/trello.py <command>`. `<card>` is the card number (the `#N` in its name) or its shortLink.
 
-Board writes (`comment` to `archive` and `detach` below) run only in the main checkout with `--run <id>` from the live `check`, on the machine that holds the claim. `--dry-run` prints the planned requests, sends nothing and needs neither. Workers may use `probe`, `card` and `download`. A card number that two cards share is refused: use the shortLink.
+Board writes (`comment` to `archive` and `detach` below) run only in the main checkout with `--run <id>` from the live `check`. `--dry-run` prints the planned requests, sends nothing and needs neither. Workers may use `probe`, `card` and `download`. A card number that two cards share is refused: use the shortLink.
 
 ## Commands
 
 | Command | Result |
 | --- | --- |
 | `probe` | Account, board, lists, labels, schedule and trigger. Exit 1 for a wrong account or a missing list. |
-| `check` | Starts the run lease, takes a free claim and prints the report with `runId`. Writes nothing to Trello. |
-| `finish <runId>` | Ends the run lease and saves the memory to the claim. Run it last. |
-| `takeover` | Moves the claim to this machine. Owner's order only. |
+| `check` | Starts the run lease and prints the report with `runId`. Writes nothing to Trello. |
+| `finish <runId>` | Ends the run lease. Run it last. |
 | `save-secret <name> <file>` | Saves `TRELLO_KEY`, `TRELLO_TOKEN` or `SENTRY_ACCESS_TOKEN` to the ignored env file. |
 | `card <card> [--run ID]` | Prints the card with comments and attachments. With `--run`, also records a fact. |
 | `download <card> [--since ISO] [--dir DIR]` | Saves its attachments. |

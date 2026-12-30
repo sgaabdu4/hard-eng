@@ -1,14 +1,12 @@
 """The coordinator's commands against the fake board."""
 
 from pathlib import Path
-import importlib
 import json
 import os
 import re
 
-from trello_board import claim
 from fakes import BOARD, KEY, ROLES, Result, TOKEN, ago, checklist, comment, lease_owner, make_action, make_card, modules, move_action, picture, refs, write_lease
-from harness import CLAIM_REF, Case, claim_commit, drop_claim, enter, git, make_note, origin_of, parametrize, private_remote, run_and_remember, second_machine
+from harness import Case, git, parametrize
 
 def write_note(tmp_path: Path, body: str = "") -> Path:
     note = tmp_path / ("other.txt" if body else "testing.txt")
@@ -16,12 +14,6 @@ def write_note(tmp_path: Path, body: str = "") -> Path:
         body or "**Ready to try.**\n\n@sam please open the list and check the total."
     )
     return note
-
-
-def failed_private_check(_place: object) -> bool:
-    return False
-
-
 
 
 class Coordinator(Case):
@@ -574,200 +566,6 @@ class Coordinator(Case):
         assert len(project.fake.calls) > calls
         assert project.run_id != "someone"
         assert lease_owner(project) == project.run_id
-
-    def test_a_second_machine_is_skipped_and_cannot_write(self):
-        monkeypatch = self.patch
-        tmp_path = self.tmp
-        project = self.project
-        drop_claim(project)
-        project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-        first = project.run("check")
-        assert first.code == 0 and "skipped" not in first.payload
-        assert claim_commit(project)
-        other = enter(monkeypatch, second_machine(project))
-        calls = len(project.fake.calls)
-        skipped = other.run("check")
-        assert skipped.code == 0
-        assert skipped.payload["skipped"] is True
-        assert skipped.payload["heldElsewhere"] is True
-        assert skipped.payload["heldSince"]
-        assert len(project.fake.calls) == calls
-        assert not (other.state / "lease").exists()
-        refused = other.write("comment", "1", str(make_note(tmp_path)))
-        assert refused.code == 1
-        assert "claim" in str(refused.payload["error"])
-        planned = other.run("comment", "1", str(make_note(tmp_path)), "--dry-run")
-        assert planned.code == 0, planned.text
-        assert project.fake.writes == []
-        who = git(
-            origin_of(project), "log", "-1", "--format=%an <%ae>|%cn <%ce>", CLAIM_REF
-        )
-        fixed = "trello-coordinator <trello-coordinator@invalid>"
-        assert who == f"{fixed}|{fixed}"
-        assert (
-            enter(monkeypatch, project)
-            .run("comment", "1", str(make_note(tmp_path)), "--run", project.run_id)
-            .code
-            == 0
-        )
-
-    def test_takeover_moves_the_claim_and_memory(self):
-        monkeypatch = self.patch
-        tmp_path = self.tmp
-        project = self.project
-        monkeypatch.setattr(claim, "is_private", private_remote)
-        drop_claim(project)
-        run_and_remember(self, project)
-        names = git(origin_of(project), "ls-tree", "--name-only", CLAIM_REF).split()
-        assert {"holder", "posted.log", "handover.md", "state.json"} <= set(names)
-        other = enter(monkeypatch, second_machine(project))
-        held = other.run("check").payload
-        assert held["heldElsewhere"] is True
-        write_lease(other, "busy", 1)
-        busy = other.run("takeover")
-        assert busy.code == 1 and "run" in str(busy.payload["error"])
-        (other.state / "lease").unlink()
-        saved = git(origin_of(project), "log", "-1", "--format=%cI", CLAIM_REF)
-        moved = other.run("takeover")
-        assert moved.code == 0, moved.text
-        assert moved.payload == {
-            "tookOver": True,
-            "previousSince": held["heldSince"],
-            "previousSaved": saved,
-            "memoryRestored": True,
-        }
-        for name in ("posted.log", "handover.md"):
-            assert (other.state / name).read_text() == (project.state / name).read_text()
-        assert other.run("check").code == 0
-        assert other.finish().payload == {"finished": True}
-        old = enter(monkeypatch, project)
-        assert old.run("check").payload["heldElsewhere"] is True
-        assert not (old.state / "lease").exists()
-        assert old.write("comment", "1", str(make_note(tmp_path))).code == 1
-        (old.state / "handover.md").write_text("late note\n")
-        lost = old.run("finish", "late")
-        assert lost.code == 1
-        assert "another machine holds" in str(lost.payload["error"]).lower()
-
-    def test_a_public_remote_gets_no_memory(self):
-        monkeypatch = self.patch
-        tmp_path = self.tmp
-        project = self.project
-        drop_claim(project)
-        run_and_remember(self, project)
-        assert git(origin_of(project), "ls-tree", "--name-only", CLAIM_REF) == "holder"
-        other = enter(monkeypatch, second_machine(project))
-        (other.state).mkdir(parents=True)
-        (other.state / "handover.md").write_text("my own note\n")
-        moved = other.run("takeover")
-        assert moved.code == 0, moved.text
-        assert moved.payload["memoryRestored"] is False
-        assert (other.state / "handover.md").read_text() == "my own note\n"
-        assert other.run("check").code == 0
-
-    @parametrize(
-        ("leak", "refused"), [(KEY, True), (TOKEN, True), ("ab" * 20, False)]
-    )
-    def test_memory_with_a_key_is_never_pushed(self, leak, refused):
-        monkeypatch = self.patch
-        project = self.project
-        monkeypatch.setattr(claim, "is_private", private_remote)
-        drop_claim(project)
-        project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-        assert project.run("check").code == 0
-        before = claim_commit(project)
-        (project.state / "handover.md").write_text(f"login was {leak} yesterday\n")
-        finished = project.finish()
-        assert (finished.code == 1) == refused
-        assert ("handover.md" in str(finished.payload.get("error"))) == refused
-        assert leak not in finished.text
-        assert (claim_commit(project) == before) == refused
-
-    def test_a_lost_local_record_is_rebuilt_from_the_claim(self):
-        tmp_path = self.tmp
-        project = self.project
-        project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-        (project.state / "claim-record").unlink()
-        note = make_note(tmp_path)
-        assert project.write("comment", "1", str(note)).code == 1
-        assert project.finish().payload == {"finished": True}
-        held = claim_commit(project)
-        again = project.run("check")
-        assert again.code == 0 and "skipped" not in again.payload
-        assert claim_commit(project) == held
-        assert project.run("comment", "1", str(note), "--run", project.run_id).code == 0
-
-    def test_unchanged_memory_pushes_nothing(self):
-        monkeypatch = self.patch
-        project = self.project
-        monkeypatch.setattr(claim, "is_private", private_remote)
-        project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
-        assert project.run("check").code == 0
-        taken = claim_commit(project)
-        assert project.finish().payload == {"finished": True}
-        saved = claim_commit(project)
-        assert saved != taken
-        assert project.run("finish", "again").payload == {"finished": False}
-        assert claim_commit(project) == saved
-
-    def test_a_failed_private_check_keeps_the_saved_memory(self):
-        monkeypatch = self.patch
-        tmp_path = self.tmp
-        project = self.project
-        monkeypatch.setattr(claim, "is_private", private_remote)
-        drop_claim(project)
-        run_and_remember(self, project)
-        saved = claim_commit(project)
-        monkeypatch.setattr(claim, "is_private", failed_private_check)
-        assert project.run("check").code == 0
-        (project.state / "handover.md").write_text("changed while the check failed\n")
-        assert project.finish().payload == {"finished": True}
-        assert claim_commit(project) == saved
-
-    def test_an_unreachable_origin_stops_the_run(self):
-        project = self.project
-        git(project.main, "remote", "set-url", "origin", str(project.main.parent / "gone"))
-        calls = len(project.fake.calls)
-        failed = project.run("check")
-        assert failed.code == 1
-        assert "origin could not be reached" in str(failed.payload["error"])
-        assert "does not appear to be a git repository" in str(failed.payload["error"])
-        assert len(project.fake.calls) == calls
-        assert not (project.state / "lease").exists()
-
-    def test_only_a_github_remote_can_be_private(self):
-        monkeypatch = self.patch
-        tmp_path = self.tmp
-        project = self.project
-        place = importlib.import_module("trello_board.secrets").locate(project.main)
-        folder = tmp_path / "bin"
-        folder.mkdir()
-        monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
-        answers = []
-        for answer in ("PRIVATE", "PUBLIC", ""):
-            (folder / "gh").write_text(f"#!/bin/sh\necho '{answer}'\n")
-            (folder / "gh").chmod(0o755)
-            answers.append(claim.is_private(place))
-        assert answers == [False, False, False]
-        git(project.main, "remote", "set-url", "origin", "https://github.com/o/r.git")
-        answers = []
-        for answer in ("PRIVATE", "PUBLIC", "", "INTERNAL"):
-            (folder / "gh").write_text(f"#!/bin/sh\necho '{answer}'\n")
-            answers.append(claim.is_private(place))
-        assert answers == [True, False, False, False]
-        public = "https://github.com/o/public.git"
-        git(project.main, "remote", "set-url", "--push", "origin", public)
-        (folder / "gh").write_text('#!/bin/sh\ncase "$*" in *o/r*) echo PRIVATE;; esac\n')
-        assert claim.is_private(place) is False
-        git(project.main, "remote", "set-url", "--push", "origin", "https://github.com/o/r")
-        git(project.main, "remote", "set-url", "--add", "--push", "origin", public)
-        assert claim.is_private(place) is False
-        git(project.main, "remote", "set-url", "--delete", "--push", "origin", public)
-        monkeypatch.setenv("GH_HOST", "github.example.com")
-        (folder / "gh").write_text(
-            '#!/bin/sh\ncase "$*" in *"view github.com/o/r "*) echo PRIVATE;; esac\n'
-        )
-        assert claim.is_private(place) is True
 
     def test_state_saves_atomically(self):
         monkeypatch = self.patch

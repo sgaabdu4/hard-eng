@@ -79,7 +79,7 @@ class Text(Case):
             documented[name] = set(re.findall(r"--[a-z-]+", cell))
         _, subs = commands.build_parser()
         self.assertEqual(set(documented), set(subs))
-        self.assertEqual(set(subs), {*commands.HANDLERS, "finish", "save-secret", "takeover", "fact", "facts"})
+        self.assertEqual(set(subs), {*commands.HANDLERS, "finish", "save-secret", "fact", "facts"})
         for name, parser in subs.items():
             options = {s for a in parser._actions for s in a.option_strings if s.startswith("--")}
             shared = {"--help", "--dry-run", "--run"} if name in commands.WRITE_COMMANDS else {"--help"}

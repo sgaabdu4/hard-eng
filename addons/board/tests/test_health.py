@@ -9,7 +9,7 @@ import http.server
 import json
 import threading
 
-from trello_board import claim, health
+from trello_board import health
 from fakes import ADD_ON, KEY, Project, Result, TOKEN, ago, checklist, make_card, move_action, modules, write_lease
 from harness import Case, Patch, commit, git, origin_of, parametrize, serve_pulls
 
@@ -500,7 +500,6 @@ class Health(Case):
             make_card(1, "#1 Card", "l-doing"),
             make_card(2, "#2 Other", "l-doing"),
         ]
-        remote_calls = count_calls(monkeypatch, claim, "remote_sha")
         assert set(WRITES) == set(project.mods.commands.WRITE_COMMANDS)
         for command, arguments in WRITES.items():
             want = (
@@ -513,13 +512,10 @@ class Health(Case):
             assert str(refused.payload["error"]) == want
         assert project.run("comment", "1", "note.md", "--run", "missing-lease").code == 1
         assert project.fake.calls == []
-        assert remote_calls[0] == 0
 
         assert project.run("check").code == 0
         run_id = project.run_id
-        before_remote = remote_calls[0]
         assert project.run("comment", "1", "note.md", "--run", "wrong-id").code == 1
-        assert remote_calls[0] == before_remote
 
         monkeypatch.chdir(worktree)
         calls = len(project.fake.calls)
@@ -527,7 +523,6 @@ class Health(Case):
         assert in_wt.code == 1
         assert "live --run id from check" in str(in_wt.payload["error"])
         assert len(project.fake.calls) == calls
-        assert remote_calls[0] == before_remote
         for allowed in (
             ("probe",),
             ("card", "1"),
@@ -542,15 +537,11 @@ class Health(Case):
         assert lease_reads[0] == 1
 
         write_lease(project, run_id, 31)
-        before_remote = remote_calls[0]
         assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
-        assert remote_calls[0] == before_remote
 
         write_lease(project, run_id, 1)
         assert project.finish().payload == {"finished": True}
-        before_remote = remote_calls[0]
         assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
-        assert remote_calls[0] == before_remote
 
     def test_schedule_config_defaults_accepts_manual_and_refuses_invalid(self):
         project = self.project

@@ -7,7 +7,7 @@ description: Run a repository's Trello board as its coordinator. It answers ever
 
 The script is `scripts/trello.py` in this folder. Setup is a tracked `trello.json` without secrets (`{"board": "<board link>"}` is enough) and `.env.trello.local` with the key and the token.
 
-- One coordinator runs a board, on one machine at a time. Ordinary coding threads never load this skill.
+- One coordinator runs a board, on one machine. Its memory stays on that machine. Ordinary coding threads never load this skill.
 - Take as little of people's attention as you can. Each message changes what someone does or answers what they asked. A clean run sends no message.
 
 ## Read
@@ -19,7 +19,7 @@ The script is `scripts/trello.py` in this folder. Setup is a tracked `trello.jso
 - Testing move or release: [release](references/release.md).
 - Design or picture: [mockups](references/mockups.md).
 - The script or `trello.json`: [commands](references/commands.md).
-- Keys, state, the claim or a refused `check`: [state](references/state.md).
+- Keys, state or a refused `check`: [state](references/state.md).
 
 ## Core rules
 

@@ -16,8 +16,6 @@ const PROOFS: &[&str] = &[
     "test_health.Health.test_board_writes_require_a_live_run_id_in_the_main_checkout",
     "test_cards.Cards.test_new_refuses_description_question_without_tagging_comment",
     "test_report.Report.test_a_new_comment_on_an_old_done_card_is_listed",
-    "test_claim.ClaimFiles.test_only_the_named_memory_files_travel_in_the_claim",
-    "test_claim.ClaimFiles.test_a_refused_claim_push_shows_the_git_refusal",
     "test_facts.Posting.test_a_value_in_no_fact_is_refused",
     "test_facts.Posting.test_another_kind_or_a_near_value_does_not_count",
     "test_facts.Posting.test_only_a_command_that_reads_a_source_makes_a_fact",
@@ -51,6 +49,19 @@ const PROOFS: &[&str] = &[
     "test_privacy.Privacy.test_an_ordinary_text_is_no_phone_number",
     "test_privacy.Privacy.test_a_word_that_holds_a_key_prefix_is_no_key",
     "test_privacy.Privacy.test_a_long_run_of_digits_is_checked_fast",
+    "test_requests.Requests.test_unreadable_history_stops_every_step_and_is_not_rewritten",
+    "test_requests.Requests.test_an_edit_by_hand_from_the_shared_account_is_listed",
+    "test_requests.Requests.test_a_deleted_comment_leaves_the_requests",
+    "test_requests.Requests.test_an_edit_just_before_the_last_check_is_read_once",
+    "test_requests.Requests.test_a_reorder_claims_no_earlier_change_as_ours",
+    "test_requests.Requests.test_a_card_that_comes_onto_the_board_is_a_request",
+    "test_requests.Requests.test_a_move_records_its_own_action_and_no_other",
+    "test_requests.Requests.test_an_earlier_move_to_the_same_list_is_not_claimed",
+    "test_requests.Requests.test_a_move_is_ours_when_the_card_left_another_list_than_read",
+    "test_requests.Requests.test_a_deletion_on_many_cards_reads_the_saved_events_once",
+    "test_requests.Requests.test_a_later_move_to_the_same_list_is_not_claimed_instead_of_ours",
+    "test_requests.Requests.test_our_move_is_found_behind_twenty_later_changes",
+    "test_requests.Requests.test_an_old_move_behind_twenty_changes_is_not_claimed",
 ];
 
 struct Run {
