@@ -439,6 +439,13 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
     {
         let said = lab.reply(&must_fix(file))?;
         said.is(1, word);
+        // The reply is for the head before, so the same command would be refused.
+        assert_eq!(
+            said.out
+                .contains("Commit, and run `hard-eng review --base main`, so that the rest lands"),
+            word == "no more rounds",
+            "{said:?}"
+        );
         assert_eq!(
             said.out.contains("then repair the listed points"),
             word == "repair"
@@ -4093,11 +4100,11 @@ fn a_point_that_left_with_its_part_after_the_last_round_is_closed_with_words() -
             for (point, words) in [
                 (
                     "4",
-                    "must-fix point 4 is repaired. Next step: for a point whose fault left",
+                    "must-fix point 4 is repaired. Next step: No file of point 4 is in the change now. When its fault left too, run",
                 ),
                 (
                     "1",
-                    "Point 1: its file has left the change. When its fault left with it, run",
+                    "No file of point 1 is in the change now. When its fault left too, run",
                 ),
             ] {
                 let said = lab.show()?;
@@ -4125,11 +4132,49 @@ fn a_point_that_left_with_its_part_after_the_last_round_is_closed_with_words() -
             assert_eq!(said.code, Some(0), "{said:?}");
             let said = lab.show()?;
             said.refuses("Point 1: ");
-            assert!(!said.err.contains("its file has left"), "{said:?}");
+            assert!(!said.err.contains("No file of point"), "{said:?}");
             lab.commit(SUM, &sum("+"))?;
         }
         lab.show()?.is_brief(5);
         lab.reply(NONE)?.is(0, "clean");
+    }
+    Ok(())
+}
+
+/// A file can leave the change by another name, with its fault, and the commands behind it are for a point that is there.
+#[test]
+fn an_answer_on_a_file_that_left_names_the_right_point_for_each_command() -> Tested {
+    for (name, left) in [
+        ("review-left-one", 1),
+        ("review-left-two", 2),
+        ("review-left-name", 0),
+    ] {
+        let lab = Lab::new(name)?;
+        let first = "No file of point 1 is in the change now. When its fault left too, run `hard-eng review --base main --case 1 --reason <text>`, and say that. ";
+        let next = if left == 0 {
+            lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+            lab.git(&["mv", "a.txt", "c.txt"])?;
+            "Else commit a test that fails before the repair, then the repair, and run `hard-eng review --base main --case 1 --test <file>"
+        } else {
+            for file in ["b.txt", "d.txt"] {
+                lab.commit(file, "one\n")?;
+            }
+            let (a, b) = (must_fix("a.txt"), must_fix("b.txt"));
+            let more = b.trim_start_matches("{\"findings\":[");
+            lab.reply(&format!("{},{more}", a.trim_end_matches("]}")))?;
+            lab.git(&["rm", "-q", "a.txt"])?;
+            if left == 2 {
+                lab.git(&["rm", "-q", "b.txt"])?;
+                lab.git(&["commit", "-qm", "both leave"])?;
+                let said = lab.show()?;
+                said.refuses("review --base main --case 2 --reason <text>`, and say that. Else commit a test");
+                said.refuses("--case <point> --test <file>");
+                continue;
+            }
+            "For each other point commit a test that fails before the repair, then the repair, and run `hard-eng review --base main --case 2 --test <file>"
+        };
+        lab.git(&["commit", "-qm", "a leaves"])?;
+        lab.show()?.refuses(&format!("{first}{next}"));
     }
     Ok(())
 }

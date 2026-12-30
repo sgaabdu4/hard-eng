@@ -79,6 +79,13 @@ fn gone(life: &Life, change: &Change) -> Result<BTreeSet<NonZeroU32>, Refusal> {
     Ok(left.map(|point| point.number).collect())
 }
 
+/// The file can have another name now, so only the writer knows whether the fault went too.
+fn told_gone(point: NonZeroU32, again: &str) -> String {
+    format!(
+        "No file of point {point} is in the change now. When its fault left too, run `{again} --case {point} --reason <text>`, and say that."
+    )
+}
+
 /// Each open must-fix point needs a case, and the test of each case, also of a round before, passes on HEAD.
 pub(super) fn run(
     life: &mut Life,
@@ -90,17 +97,27 @@ pub(super) fn run(
         .into_iter()
         .filter(|point| case_of(life, point.number).is_none())
         .collect();
-    if let Some(first) = bare.first() {
+    if !bare.is_empty() {
         let named: Vec<String> = bare.iter().map(|point| point.number.to_string()).collect();
         let again = &change.again;
         let gone = gone(life, change)?;
-        let out = bare.iter().find(|point| gone.contains(&point.number));
-        let out = out.map_or_else(String::new, |point| {
-            format!(
-                "for a point whose fault left the change with its part, run `{again} --case {} --reason <text>`, and say that. For each other point: ",
-                point.number
-            )
+        let (out, here): (Vec<NonZeroU32>, Vec<NonZeroU32>) = bare
+            .iter()
+            .map(|point| point.number)
+            .partition(|number| gone.contains(number));
+        let mut steps: String = out
+            .iter()
+            .map(|point| told_gone(*point, again) + " ")
+            .collect();
+        steps.push_str(match (out.is_empty(), here.is_empty()) {
+            (true, _) => "for each one",
+            (_, true) => "Else",
+            _ => "For each other point",
         });
+        let first = match (here.first(), &out[..]) {
+            (Some(point), _) | (None, [point]) => point.to_string(),
+            _ => "<point>".to_owned(),
+        };
         return refuse(
             format!(
                 "nothing shows yet that the must-fix {} {} is repaired",
@@ -108,8 +125,8 @@ pub(super) fn run(
                 named.join(", ")
             ),
             &format!(
-                "{out}for each one commit a test that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
-                first.number, first.number
+                "{steps} commit a test that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
+                first, first
             ),
         );
     }
@@ -251,12 +268,7 @@ pub(super) fn run(
     let gone = gone(life, change)?;
     let failed: BTreeSet<NonZeroU32> = faults.iter().map(|(point, _)| *point).collect();
     for point in failed.intersection(&gone) {
-        line(
-            &mut out,
-            &format!(
-                "Point {point}: its file has left the change. When its fault left with it, run `{again} --case {point} --reason <text>`, and say that."
-            ),
-        );
+        line(&mut out, &told_gone(*point, again));
     }
     for (point, fault) in faults {
         line(&mut out, &format!("Point {point}: {fault}"));
