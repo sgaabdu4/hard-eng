@@ -807,7 +807,7 @@ fn told(
     lines.extend(own);
     if has(Fate::Repair) {
         lines.push(format!(
-            "js-format and js-types are never counted as old here. Repair them in this request: hard-eng setup{0}, then hard-eng whole{0}",
+            "js-format, js-types and dart-analyze are never counted as old here. Repair them in this request, with hard-eng setup{0} for the format, then run hard-eng whole{0}",
             git::root_flag(&asked.root)
         ));
     }

@@ -6,8 +6,8 @@ use crate::debt::{self, Cohort};
 use crate::jobs;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Faults of the format and of the type settings are repaired in the request itself.
-pub(crate) const REPAIRED: [&str; 2] = [jobs::FORMAT, jobs::TYPES];
+/// Faults of the format, of the type settings and of the Dart analyzer are repaired in the request itself: `check` stops for them anyway.
+pub(crate) const REPAIRED: [&str; 3] = [jobs::FORMAT, jobs::TYPES, jobs::ANALYZE];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fate {
