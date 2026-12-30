@@ -161,9 +161,17 @@ fn a_menu_that_takes_no_second_tap_while_the_view_changes_is_new() -> Fine {
             "<button id=two>Two</button>",
         )
         .replace("<a href='#/one'>One</a>", "<button>One</button>");
+    // A button in a header of a page with no menu.
+    let action = tabs
+        .replace("<button>One</button>", "")
+        .replace("<nav", "<header")
+        .replace("</nav>", "</header>")
+        .replace("'nav", "'header");
+    assert!(!action.contains("<nav"), "{action}");
     let steps = [
         ("/deaf", TWO),
         ("/tabs", TWO),
+        ("/action", TWO),
         ("/named", TWO),
         ("/brief", TWO),
         ("/plain", TWO),
@@ -172,6 +180,7 @@ fn a_menu_that_takes_no_second_tap_while_the_view_changes_is_new() -> Fine {
         vec![
             ("/deaf", deaf),
             ("/tabs", tabs),
+            ("/action", action),
             ("/named", named),
             ("/brief", brief),
             ("/plain", plain),

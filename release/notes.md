@@ -3,10 +3,11 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.35
 
 - **Two bases:** a check of one commit against a second base no longer takes the pass against the first one away, so the review finds it (#2096).
-- **Settings files:** a project with one backend and no error tracker can write its settings files. The answer says what each file holds (#2015).
+- **Settings files:** a project that deploys already, with one backend and no error tracker, can write its settings files. The answer says what each file holds (#2015).
 - **Dart packages:** a change of versions only may bring or drop a package that only another one needs (#2018).
-- **Screens:** when the view changes and the page takes no tap, a menu of buttons is judged as one of links. A page that fades as a whole, together with a menu that stands, is a new fault. When only the page before the sign-in was measured, the answer says so and names `--sign-in`.
-- **Guides:** `hard-eng read motion` finds the guide on motion. The guide `learn` also says what to do when a fault passed all local jobs or Hard Eng was wrong (a part of #2048).
+- **Screens:** when the view changes and the page takes no tap, a menu of buttons is judged as one of links. A page that fades as a whole, together with a menu that stands, is a new fault. When `screen` or `verify` measured only the page before the sign-in, it says so, with the words that a sign-in needs in `hard-eng.json`.
+- **Long branches:** the refusal of a push with more than 100 commits names `base_branch`, when a branch such as `develop` holds a part of the work.
+- **Guides:** `hard-eng read motion` finds the guide on motion. The guide `learn` also says what to do when local jobs missed a fault or Hard Eng was wrong (a part of #2048).
 
 **Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.35/text/pages/update.md).
 

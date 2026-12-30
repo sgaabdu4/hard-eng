@@ -2515,6 +2515,24 @@ fn tests_that_passed_for_the_whole_branch_are_not_owed_by_a_session_that_goes_on
     Ok(())
 }
 
+/// #2096: `verify` over another base took the passes of this one away, and the turn end named the jobs as owed.
+#[test]
+fn a_later_verify_over_another_base_leaves_nothing_owed_at_the_turn_end() -> Tested {
+    let repo = workspace("hook-two-bases")?;
+    repo.append(LIST, "\nexport const fine = 1;\n")?;
+    for base in ["HEAD", "HEAD^"] {
+        let out = ws::program()?
+            .args(["verify", "--base", base])
+            .env("XDG_DATA_HOME", &repo.xdg)
+            .current_dir(&repo.root)
+            .output()?;
+        assert!(out.status.success(), "{}", ws::text(&out.stdout));
+    }
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    assert_eq!(session.turn_end()?, Value::Null, "nothing is owed");
+    Ok(())
+}
+
 #[test]
 fn a_commit_that_the_push_refuses_for_its_words_blocks_the_turn_end_that_made_it() -> Tested {
     let repo = workspace("hook-signed")?;

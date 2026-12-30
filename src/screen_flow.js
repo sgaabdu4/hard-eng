@@ -492,9 +492,10 @@
     );
   /** What a person changes the view with. An app without addresses has buttons there. */
   const ENTRY = "a[href], button, [role=button], [role=tab]";
+  // One button in a header is no menu.
   const isEntry = (element) =>
-    element.closest("nav, header, [role=tablist]") !== null &&
-    element.closest("main, [role=main]") === null;
+    element.closest(`nav, [role=tablist]${element.matches("a[href]") ? ", header" : ""}`) !==
+      null && element.closest("main, [role=main]") === null;
   const menuEntries = () =>
     [...document.querySelectorAll(ENTRY)].filter((entry) => isEntry(entry) && isShown(entry));
   const isInSight = (rect) =>
