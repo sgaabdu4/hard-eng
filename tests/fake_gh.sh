@@ -33,7 +33,7 @@ case "$*" in
         owner=me
         case "$*" in *"POST orgs/"*) owner=${all#*POST orgs/} owner=${owner%%/*} ;; esac
         repo=$owner/${name%% *}
-        git init -q --bare "$GH_WORLD/$repo.git"
+        git init -q --bare --object-format=sha1 "$GH_WORLD/$repo.git"
         case "$*" in *private=true*) ;; *) echo public >"$GH_WORLD/$repo.git/is" ;; esac
         [ ! -e "$GH_WORLD/makes" ] || cp "$GH_WORLD/makes" "$GH_WORLD/$repo.git/is"
         tell "$repo"
