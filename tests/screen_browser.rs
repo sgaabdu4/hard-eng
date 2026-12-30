@@ -971,6 +971,16 @@ fn a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all() -> Fine {
         text.contains("measured signed in as member: /account"),
         "{text}"
     );
+    assert!(!text.contains("not proved: the pages behind"), "{text}");
+    let out = program()?
+        .env("XDG_DATA_HOME", &data)
+        .args(["screen", "--base", &base, "--head", &head])
+        .args(["--width", "390", "--route", "/in", "--route", "/account"])
+        .args(browser()?)
+        .output()?;
+    let alone = String::from_utf8([out.stdout, out.stderr].concat())?;
+    let behind = "not proved: the pages behind the sign-in were not measured: /in asks for one";
+    assert!(alone.contains(behind), "{alone}");
     let nobody = ["--as", "member", "--route", "/account", "--as", "none"];
     let (code, text) = told(secret, &nobody)?;
     assert_eq!(code, Some(0), "{text}");

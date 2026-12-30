@@ -1631,6 +1631,13 @@ impl Outcome {
         self.told_lines_but(&[])
     }
 
+    /// The pages that ask for a sign-in.
+    pub fn sign_in_pages(&self) -> BTreeSet<&str> {
+        let told = self.judged.told().iter();
+        let asking = told.filter(|seen| seen.finding.is_sign_in_page());
+        asking.map(|seen| seen.route.as_str()).collect()
+    }
+
     /// The told lines, with no word of a failed request for the screens of `said`, which have their own line.
     fn told_lines_but(&self, said: &[Place]) -> Vec<String> {
         let is_said = |seen: &Seen| {
@@ -1647,7 +1654,7 @@ impl Outcome {
             .judged
             .told()
             .iter()
-            .filter(|seen| !is_said(seen))
+            .filter(|seen| !is_said(seen) && !seen.finding.is_sign_in_page())
             .partition(|seen| seen.finding.is_unchecked());
         let line = |(seen, widths): (&Seen, _)| {
             let screen = screen_text(&seen.route, seen.state.as_deref(), seen.width);
@@ -2948,6 +2955,13 @@ fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> Ex
         if let Some(named) = named(places) {
             println!("{UNPROVED}{named}: {why}");
         }
+    }
+    let asking: Vec<&str> = outcome.sign_in_pages().into_iter().collect();
+    if !asking.is_empty() && !plan.told.has_sign_in() {
+        println!(
+            "{UNPROVED}the pages behind the sign-in were not measured: {} asks for one, and no --sign-in is given. Add --sign-in with an account of test data, and --as for its pages",
+            asking.join(", ")
+        );
     }
     if plan.lists_old {
         for line in outcome.old_lines() {

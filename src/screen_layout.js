@@ -692,6 +692,16 @@
       add(null, "noWayBack", 1);
   };
 
+  /** A page that asks who the person is. What lies behind it is another page. */
+  const signIn = () => {
+    const FIELDS =
+      "input[type=password]:not([autocomplete~=new-password]), input[autocomplete~=one-time-code], input[autocomplete~=username], input[autocomplete~=webauthn]";
+    const isTitle = (element) =>
+      element.matches("h1, h2") && /^\s*(sign|log)[ -]?in\b/i.test(element.textContent);
+    if (shown.some((element) => element.matches(FIELDS) || isTitle(element)))
+      add(null, "signInPage", 1);
+  };
+
   const hiddenSizes = () => {
     for (const element of everyElement) {
       const own = style(element);
@@ -1612,6 +1622,7 @@
       narrowColumn,
       deadScroll,
       wayBack,
+      signIn,
       hiddenSizes,
       smallFields,
       unload,
