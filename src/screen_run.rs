@@ -2553,7 +2553,9 @@ fn cause_text(cause: Cause) -> &'static str {
     match cause {
         Cause::CleanAtBase => "the base does not have this fault",
         Cause::WorseThanBase => "it is worse than at the base",
-        Cause::NotAtBase => "no base page shows this element",
+        Cause::NotAtBase => {
+            "no base page shows this element; when a page that the change leaves alone has this part, name that page with --route too"
+        }
         Cause::PagesDisagree => "the other pages of the base do not agree",
         Cause::EditedPart => {
             "other pages have it at the base, but this part is not the same in both apps, so the change can have made it"
