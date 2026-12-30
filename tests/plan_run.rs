@@ -233,6 +233,56 @@ fn a_plan_may_name_files_that_the_work_adds_and_a_fault_stops_it() -> Tested {
 }
 
 #[test]
+fn a_rule_that_check_prints_proves_a_row_and_a_wrong_name_lists_them() -> Tested {
+    let project = Project::new("plan-printed-rules")?;
+    let rows = |names: &[&str]| {
+        let row = |name: &&str| {
+            format!(r#"{{"id":"{name}","text":"t","proof":{{"kind":"rule","rule":"{name}"}}}}"#)
+        };
+        criteria(&names.iter().map(row).collect::<Vec<_>>())
+    };
+    let held = ["secrets", "doc-link", "doc-not-named"];
+    project.write(&[(CRITERIA, &rows(&held))])?;
+    project.plan("plan")?.says(0, &["3 rows, 0 wait"]);
+    project.commit(&[(CRITERIA, &rows(&["secrets"]))])?;
+    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.commit(&[(CRITERIA, &rows(&["doc-link"]))])?;
+    let unread = "names the rule doc-link, which no check reads";
+    project.plan("verify")?.says(1, &[unread]);
+    project.write(&[("node_modules/a/README.md", "# A\n")])?;
+    git(&project.top, &["add", "-f", "node_modules/a/README.md"])?;
+    project.commit(&[])?;
+    project.plan("verify")?.says(1, &[unread]);
+    project.commit(&[("README.md", "# App\n")])?;
+    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    let holds = |rule: &str, is_read: bool| -> Tested {
+        project.commit(&[(CRITERIA, &rows(&[rule]))])?;
+        let unread = format!("names the rule {rule}, which no check reads");
+        let (code, text) = if is_read {
+            (0, "verified 1 rows")
+        } else {
+            (1, unread.as_str())
+        };
+        project.plan("verify")?.says(code, &[text]);
+        Ok(())
+    };
+    holds("skill-form", false)?;
+    project.commit(&[(".claude/skills/a/SKILL.md", "# A\n")])?;
+    holds("skill-form", true)?;
+    project.write(&[(CRITERIA, &rows(&["own-rules", "no-such-rule"]))])?;
+    let told = project.plan("plan")?;
+    told.says(
+        1,
+        &[
+            "row 1: proof.rule names the job own-rules, which is no rule. Next step: name one of these",
+            "row 2: proof.rule names the rule no-such-rule, which the program does not hold",
+            "doc-not-named",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_test_of_deno_proves_a_row_and_no_regression() -> Tested {
     let project = Project::new("plan-deno-test")?;
     let file = "functions/total.test.ts";

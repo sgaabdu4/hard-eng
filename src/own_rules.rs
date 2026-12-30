@@ -41,14 +41,24 @@ const DEPLOYS: [&str; 4] = [
     deploy_start::REPEATED,
 ];
 
+/// Each name that a row can give as its rule.
+pub(crate) fn named() -> BTreeSet<String> {
+    let mut all = Engine::embedded().map_or_else(|_| BTreeSet::new(), |engine| engine.ids());
+    let lists: [&[&str]; 6] = [
+        &DEPLOYS,
+        &environments::RULES,
+        &query_columns::RULES,
+        &style::RULES,
+        &docs::RULES,
+        &[jobs::SECRETS],
+    ];
+    all.extend(lists.concat().into_iter().map(str::to_owned));
+    all
+}
+
 /// Why no check reads this rule. `None`: the program holds no such rule.
 pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
-    let is_known = DEPLOYS.contains(&rule)
-        || environments::RULES.contains(&rule)
-        || query_columns::RULES.contains(&rule)
-        || style::RULES.contains(&rule)
-        || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
-    is_known.then_some(NO_FILE)
+    named().contains(rule).then_some(NO_FILE)
 }
 
 /// The one rule that reads settings files and no syntax.
@@ -106,6 +116,13 @@ pub(crate) fn read_of(
             }
             if environments::RULES.contains(&rule.as_str()) {
                 return has(&environments::is_read);
+            }
+            if docs::RULES.contains(&rule.as_str()) {
+                return has(&|file| docs::is_judged(rule, file));
+            }
+            // `check` reads all new text for them.
+            if rule == jobs::SECRETS {
+                return has(&|_| true);
             }
             ids.contains(rule) && has(&|file| can_read(&engine, rule, file))
         })
