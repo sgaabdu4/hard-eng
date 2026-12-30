@@ -158,7 +158,9 @@ impl World {
     fn made(&self, repo: &str, kind: &str) -> Tested {
         let hub = self.dir.join(format!("hub/{repo}.git"));
         fs::create_dir_all(&hub)?;
-        self.git(&["init", "-q", "--bare", path_text(&hub)?])?;
+        // GitHub has this kind of commit names, whatever the person set.
+        let words = ["init", "-q", "--bare", "--object-format=sha1"];
+        self.git(&[&words[..], &[path_text(&hub)?]].concat())?;
         Ok(fs::write(hub.join("is"), kind)?)
     }
 
@@ -232,7 +234,8 @@ fn what_the_person_had_in_the_folder_is_named_and_stays_here() -> Tested {
     let world = World::new("new-files")?;
     write(&world.root, "samples/customers.csv", "a,b\n")?;
     write(&world.root, "brief.md", "A shop.\n")?;
-    world.passes(&[], &["not pushed", "brief.md", "samples/"])?;
+    write(&world.root, "döner/ü.md", "A menu.\n")?;
+    world.passes(&[], &["not pushed", "brief.md", "samples/", "döner/"])?;
     let files = world.git(&["ls-files"])?;
     assert!(
         !files.contains("brief.md") && !files.contains("samples"),
@@ -350,6 +353,40 @@ fn a_start_that_stopped_goes_on_from_there() -> Tested {
     Ok(())
 }
 
+/// The person may stop after the fault, and then nothing else would name the repository.
+#[test]
+fn a_repository_that_was_made_is_named_when_a_later_step_fails() -> Tested {
+    let world = World::new("new-named")?;
+    let ssh = world.dir.join("bin/ssh");
+    fs::remove_file(&ssh)?;
+    fs::write(&ssh, "#!/bin/sh\nexit 1\n")?;
+    fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    world.refused(&[], "made the repository me/my-shop on GitHub")?;
+    fs::remove_file(&ssh)?;
+    std::os::unix::fs::symlink(SSH, &ssh)?;
+    world.passes(&[], &["me/my-shop, a private repository"])?;
+
+    let world = World::new("new-lost")?;
+    world.mark("lost")?;
+    world.refused(&[], "me/my-shop may be there now")?;
+    world.passes(&[], &["me/my-shop, a private repository"])
+}
+
+#[test]
+fn the_printed_step_for_a_hooks_folder_of_all_projects_leads_on() -> Tested {
+    let world = World::new("new-hooks")?;
+    let hook = "home/githooks/pre-push";
+    write(&world.dir, hook, "#!/bin/sh\nexit 0\n")?;
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    fs::set_permissions(world.dir.join(hook), mode)?;
+    world.sets("[core]\n\thooksPath = ~/githooks\n")?;
+    world.refused(&[], "`git config core.hooksPath .githooks`")?;
+    world.git(&["config", "core.hooksPath", ".githooks"])?;
+    world.passes(&[], &["takes only a pull request"])?;
+    assert!(world.is_on_github());
+    Ok(())
+}
+
 /// The usual way to begin by hand, with a repository made on the page of GitHub.
 #[test]
 fn an_origin_that_names_the_empty_private_repository_is_used() -> Tested {
@@ -396,6 +433,11 @@ fn only_a_private_empty_repository_of_the_asked_name_is_written_to() -> Tested {
         &[],
         not_private,
     )?;
+    let turns = |w: &World| {
+        w.made("me/my-shop", "private")?;
+        Ok(fs::write(w.dir.join("hub/turns"), "public")?)
+    };
+    case("new-turns", &turns, &[], not_private)?;
     let makes = |w: &World| Ok(fs::write(w.dir.join("hub/makes"), "internal")?);
     case("new-makes", &makes, &["--owner", "other"], not_private)?;
     let public_origin = |w: &World| {

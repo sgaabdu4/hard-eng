@@ -211,19 +211,8 @@ fn first_commit(root: &Path, lines: &mut Vec<String>) -> Result<String, CheckErr
         ));
     }
     let outcome = with_settings(root)?;
-    // The commit is judged alone. What the packages of the person ask for comes with the branch that brings them.
-    let alone = TempFolder::create("hard-eng-new-alone")?;
-    let alone = alone.path();
-    start_git(alone)?;
-    fs::create_dir_all(alone.join(pin::LOCK).with_file_name("")).map_err(io)?;
-    fs::copy(root.join(pin::LOCK), alone.join(pin::LOCK)).map_err(io)?;
-    // A disk that keeps no modes is no fault here: the commit gets them below.
-    if let Some(open) = with_settings(alone)?.open
-        && git::reads_modes(alone)?
-    {
-        return stop(open);
-    }
-    // Install wrote it for the packages that the commit does not hold.
+    // Install wrote it for the packages of the person. The commit does not hold them, and the branch that brings them
+    // brings their steps.
     let workflow = root.join(jobs::WORKFLOW);
     let is_link = |place: &&Path| fs::symlink_metadata(place).is_ok_and(|held| held.is_symlink());
     let mut inside = workflow.ancestors().take_while(|place| *place != root);
@@ -234,7 +223,7 @@ fn first_commit(root: &Path, lines: &mut Vec<String>) -> Result<String, CheckErr
         ));
     }
     fs::create_dir_all(workflow.with_file_name("")).map_err(io)?;
-    fs::copy(alone.join(jobs::WORKFLOW), &workflow).map_err(io)?;
+    fs::write(&workflow, pin::first_workflow(BASE)).map_err(io)?;
     lines.push(
         "Hard Eng is in the project: its program, hooks, rules for agents and checks for GitHub"
             .into(),
@@ -340,8 +329,30 @@ const OLD: &str = "this project has commits already, so it is no new one. Next s
 
 /// The files that Git does not know and does not ignore, a folder as one name.
 fn others(root: &Path) -> Result<Vec<String>, CheckError> {
-    let words = ["ls-files", "--others", "--exclude-standard", "--directory"];
-    Ok(done(root, &words)?.lines().map(str::to_owned).collect())
+    let words = [
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ];
+    let out = git_out(root, &words)?;
+    if !out.status.success() {
+        text_of(&words, &out)?;
+    }
+    // The person knows the names as they are, and only a sign that a terminal reads is written in another way.
+    let plain = |sign: char| {
+        if sign.is_control() {
+            sign.escape_default().to_string()
+        } else {
+            sign.to_string()
+        }
+    };
+    let names = out.stdout.split(|byte| *byte == 0);
+    let names = names.filter(|name| !name.is_empty());
+    Ok(names
+        .map(|name| git::escaped(name).chars().map(plain).collect())
+        .collect())
 }
 
 /// Refuses a commit that holds other than what Hard Eng wrote, or not all of it.
@@ -556,13 +567,13 @@ fn told(why: Refused) -> CheckError {
     };
     let (why, more) = why.split_once('\n').unwrap_or((&why, ""));
     let text = format!(
-        "the project is ready here and not on GitHub: {why}. Next step: {step}, then start again; it goes on from here. Without GitHub: --local.\n{more}"
+        "the project is ready here and was not pushed to GitHub: {why}. Next step: {step}, then start again; it goes on from here. Without GitHub: --local.\n{more}"
     );
     CheckError(text.trim_end().to_owned())
 }
 
 /// The name of the repository after the push. Only a private one of exactly the asked name that holds nothing, or only
-/// this commit, is ever written to, and it is asked right before.
+/// this commit, is ever written to, and GitHub is asked right before the push.
 fn hosted(
     root: &Path,
     asked: &Asked,
@@ -574,7 +585,7 @@ fn hosted(
     if has_origin {
         only_names(root, &repo)?;
     }
-    let held = private(&repo, is_own)?;
+    let held = private(&repo, is_own, lines)?;
     if !has_origin {
         let address = address(&held)?;
         done(root, &["remote", "add", ORIGIN, &address])?;
@@ -598,6 +609,7 @@ fn hosted(
     let own = format!("{commit}\trefs/heads/{BASE}");
     if refs.is_empty() {
         only_names(place, &repo)?;
+        is_private(&repo, &api(&[&format!("repos/{repo}")]).map_err(told)?)?;
         let to = format!("{commit}:refs/heads/{BASE}");
         let how = ["--no-follow-tags", "--receive-pack=git-receive-pack"];
         over_net(place, &[&["push"], &how[..], &[ORIGIN, &to]].concat())?;
@@ -700,7 +712,7 @@ fn repo_of(address: &str) -> Option<String> {
 
 /// What GitHub says of the repository of this name, which is made when it is not there. Refuses each that is not
 /// private, also one that each member of a company can read.
-fn private(repo: &str, is_own: bool) -> Result<Value, CheckError> {
+fn private(repo: &str, is_own: bool, lines: &mut Vec<String>) -> Result<Value, CheckError> {
     let held = match api(&[&format!("repos/{repo}")]) {
         Err(why) if why.is("404") => {
             let (owner, name) = repo.split_once('/').unwrap_or_default();
@@ -712,11 +724,25 @@ fn private(repo: &str, is_own: bool) -> Result<Value, CheckError> {
             let name = format!("name={name}");
             let words = ["--method", "POST", &path, "-f", &name];
             let kind = ["-F", "private=true", "-F", "delete_branch_on_merge=true"];
-            api(&[&words[..], &kind].concat())
+            let made = api(&[&words[..], &kind].concat());
+            // The person may stop after a later fault, and then this line alone names the repository.
+            match &made {
+                Ok(_) => lines.push(format!("made the repository {repo} on GitHub")),
+                Err(Refused::NoAnswer(..)) => lines.push(format!(
+                    "GitHub was asked to make {repo} and gave no clear answer: {repo} may be there now, and the next start looks"
+                )),
+                Err(Refused::Said(..)) => {}
+            }
+            made
         }
         held => held,
     }
     .map_err(told)?;
+    is_private(repo, &held)?;
+    Ok(held)
+}
+
+fn is_private(repo: &str, held: &Value) -> Result<(), CheckError> {
     let is_same = held["full_name"]
         .as_str()
         .is_some_and(|name| name.eq_ignore_ascii_case(repo));
@@ -725,7 +751,7 @@ fn private(repo: &str, is_own: bool) -> Result<Value, CheckError> {
             "GitHub does not say that {repo} is a private repository of this name, so nothing was pushed. Next step: start again with --name <another name>, or the person makes it private."
         ));
     }
-    Ok(held)
+    Ok(())
 }
 
 fn address(held: &Value) -> Result<String, CheckError> {

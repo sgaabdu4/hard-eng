@@ -12,6 +12,8 @@ tell() {
     private=true
     [ "$kind" != public ] || private=false
     name=$(cat "$GH_WORLD/$1.git/named" 2>/dev/null || echo "$1")
+    # The kind can change between two questions.
+    [ ! -e "$GH_WORLD/turns" ] || mv "$GH_WORLD/turns" "$GH_WORLD/$1.git/is"
     echo "{\"full_name\": \"$name\", \"private\": $private, \"visibility\": \"$kind\", \"clone_url\": \"https://github.com/$1.git\", \"ssh_url\": \"git@github.com:$1.git\"}"
 }
 [ ! -e "$GH_WORLD/signed-out" ] || exit 4
@@ -35,6 +37,8 @@ case "$*" in
         repo=$owner/${name%% *}
         git init -q --bare --object-format=sha1 "$GH_WORLD/$repo.git"
         case "$*" in *private=true*) ;; *) echo public >"$GH_WORLD/$repo.git/is" ;; esac
+        # It was made, and the answer is lost.
+        [ ! -e "$GH_WORLD/lost" ] || exit 1
         [ ! -e "$GH_WORLD/makes" ] || cp "$GH_WORLD/makes" "$GH_WORLD/$repo.git/is"
         tell "$repo"
         ;;

@@ -17,8 +17,8 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **The board add-on:** unreadable history stops a run, edits and deletions are read right, and most phone numbers are refused, also with unusual spacing (#2069, #2070, #2071, #2073). A post that links to another board is refused. The check of figures in a post is gone (#2072), and so is the claim: one machine runs a board. Stop the schedule on every other machine before you update.
 - **Gone:** the command `batch`. No guide named it, and none of the sessions that we counted used it.
 - **A new project in one step:** `hard-eng new` in an empty folder starts the repository, puts Hard Eng in, makes a private repository on GitHub with your own `gh`, pushes and sets the rules of the branch where GitHub gives them. A second start goes on where the first one ended. `--local` stays on your machine.
-- **Install:** started in a folder inside a repository, `install` writes nothing and says how to name that folder with `--root .`. When the remote is on a host that is neither GitHub nor GitLab by its name, it says that the checks may never start there.
-- **First push:** the first run of a new project on GitHub is no longer red, because the check compares with an empty project. Files of Hard Eng that are not as `install` writes them stop a first push.
+- **Install:** started in a folder inside a repository that has no Hard Eng of its own yet, `install` writes nothing and says how to name that folder with `--root .`. When the remote is on a host that is neither GitHub nor GitLab by its name, it says that the checks may never start there.
+- **First push:** the first run of a new project on GitHub is no longer red for want of a commit to compare with: the check compares with an empty project. Files of Hard Eng that are not as `install` writes them stop a first push.
 - **Fewer lines to read:** five lines that agents read again and again and did nothing with are gone, such as the count of old findings. The note that Codex started no hook comes once a session. What a check stops is the same.
 - **Reviews in parts:** parts that were read are not asked for again after a branch with many merges (#2093), and the brief says where to run an example (#2092).
 - **Smaller faults:** a test run with a too slow file is not stored (#1436). `pin move` stops waiting for a remote that never answers (#1329). A fault that no base page shows names the way out (#1479). A merge reads up to five pages of scheduled runs, so a rare red one is seen (#1402). `decide` names a plan row whose test no command ran (#1451). A package fault that was published later is not called new with the version. `pin` never writes a finding of the Dart analyzer as an old one (#2035).
@@ -38,7 +38,7 @@ It judges JavaScript, TypeScript, React, Python, Dart, Flutter, shell scripts, s
 
 ## Install
 
-You need Git, `curl` and a project on GitHub or GitLab. In the top folder of the project, on a new branch:
+You need Git and `curl`. For a project on GitHub or GitLab, run this in its top folder, on a new branch. For a new project, run it in an empty folder and put `new` in place of `install` in the last line; that needs the GitHub program `gh`, signed in:
 
 ```sh
 from=https://github.com/sgaabdu4/hard-eng/releases/latest/download

@@ -313,6 +313,15 @@ fn only_a_change_that_the_app_is_built_from_asks_for_a_mac() -> Tested {
         let (said, output) = world.plan(path, "// another\n")?;
         assert_eq!(output, format!("mac={on_mac}\n"), "{path}: {said}");
     }
+    // The hosts name a commit of zeros before the first push, and then each file is new.
+    for hosted in ["false", "true"] {
+        let zeros = "0".repeat(40);
+        let mut command = world.command(PROGRAM);
+        command.args(["apple", "plan", "--base", &zeros]);
+        let out = command.env("GITHUB_ACTIONS", hosted).output()?;
+        assert!(out.status.success(), "{}", said(&out));
+        assert!(said(&out).contains("a Mac judges "), "{}", said(&out));
+    }
     let world = World::new("apple-plan-package", &PACKAGE)?;
     for (path, on_mac) in [
         ("server/index.txt", false),

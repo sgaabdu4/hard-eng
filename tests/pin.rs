@@ -512,6 +512,10 @@ fn a_new_repository_gets_the_workflow_for_its_first_branch() -> Tested {
     assert!(project.read("hard-eng.json")?.contains("\"main\""));
 
     let unknown = "the base branch is not known";
+    let project = new("pin-new-own", "main")?;
+    write(&project.root, WORKFLOW, "on: push\n")?;
+    assert!(project.installed()?.contains(unknown));
+    assert_eq!(project.read(WORKFLOW)?, "on: push\n");
     let project = new("pin-new-task", "task")?;
     assert!(project.installed()?.contains(unknown));
     let project = new("pin-new-remote", "main")?;
