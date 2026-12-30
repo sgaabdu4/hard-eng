@@ -9,7 +9,6 @@ use crate::cli;
 use crate::git::{self, GitError, TreeHasher, shell_word};
 use crate::jobs::{self, Expected};
 use crate::owed::{self, State};
-use crate::record::Record;
 use crate::review_run::stored;
 use crate::stage_run::Owners;
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -324,10 +323,9 @@ impl Present {
 
     /// The jobs whose record of this tree and base passes for the inputs of now.
     fn passed(&self, keys: &Inputs, tree: &str, base: &str) -> Inputs {
+        let dir = self.records.join(tree);
         let records = self.expected.iter().filter_map(|Expected { job, .. }| {
-            let file = self.records.join(tree).join(format!("{job}.json"));
-            let text = fs::read_to_string(file).ok()?;
-            let record = Record::from_json(&text).map_err(|error| error.to_string());
+            let record = work::record_over(&dir, job, |asked| asked == base)?;
             Some((job.clone(), record))
         });
         let wanted = keys

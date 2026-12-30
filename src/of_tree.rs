@@ -5,7 +5,7 @@ use crate::owed::{self, Line, State, Why};
 use crate::record::Record;
 use crate::work::{self, CheckError};
 use crate::{git, tools};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(crate) struct OfTree {
@@ -29,7 +29,7 @@ impl OfTree {
         let mut expected = jobs::expected(&work::load(root, base)?)?;
         // A Mac of the workflow answers this one after the push.
         expected.retain(|item| item.job != jobs::APPLE);
-        let records = records(root, &expected, &dir, base);
+        let (records, kept) = records(root, &expected, &dir, base);
         // The files are what the record names by its tree, so the key inside it is not compared.
         let keys: BTreeMap<String, Option<String>> = expected
             .iter()
@@ -42,6 +42,7 @@ impl OfTree {
         let mut lines = owed::ledger(&expected, &records, &keys, tree, base, named, None);
         for line in &mut lines {
             if matches!(line.state, State::Passed | State::Failed)
+                && !kept.contains(&line.job)
                 && !work::is_of_this_build(&dir, &line.job)
                 && let Some(command) = owed::command(&line.job, base, named, None)
             {
@@ -56,29 +57,42 @@ impl OfTree {
     }
 }
 
-/// The records of the tree. A record that names another commit of the same base counts for it.
+/// The records of the tree, and the jobs whose record is a kept pass, because the last run was over another base. A record
+/// that names another commit of the same base counts for it.
 fn records(
     root: &Path,
     expected: &[Expected],
     dir: &Path,
     base: &str,
-) -> BTreeMap<String, Result<Record, String>> {
-    let mut found = BTreeMap::new();
-    let mut is_same: BTreeMap<String, bool> = BTreeMap::new();
+) -> (BTreeMap<String, Result<Record, String>>, BTreeSet<String>) {
+    let (mut found, mut kept) = (BTreeMap::new(), BTreeSet::new());
+    let mut same: BTreeMap<String, bool> = BTreeMap::new();
+    let mut is_same = |record: &Record| {
+        *same
+            .entry(record.subject.base.clone())
+            .or_insert_with_key(|asked| {
+                git::compared(root, asked).is_ok_and(|named| named.from == base)
+            })
+    };
     for item in expected {
         let Some(mut record) = work::read_record(dir, &item.job) else {
             continue;
         };
-        if let Ok(record) = &mut record
-            && *is_same
-                .entry(record.subject.base.clone())
-                .or_insert_with_key(|asked| {
-                    git::compared(root, asked).is_ok_and(|named| named.from == base)
-                })
-        {
-            base.clone_into(&mut record.subject.base);
+        if let Ok(last) = &mut record {
+            if last.subject.base != base
+                && !is_same(last)
+                && let Some(pass) = work::kept_passes(dir, &item.job)
+                    .find(|pass| pass.subject.base == base)
+                    .or_else(|| work::kept_passes(dir, &item.job).find(|pass| is_same(pass)))
+            {
+                *last = pass;
+                kept.insert(item.job.clone());
+            }
+            if last.subject.base != base && is_same(last) {
+                base.clone_into(&mut last.subject.base);
+            }
         }
         found.insert(item.job.clone(), record);
     }
-    found
+    (found, kept)
 }
