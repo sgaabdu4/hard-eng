@@ -4,6 +4,7 @@ use super::stored::{self, open_points};
 use super::{Args, Change, Life, Record, Refusal, Round, line, refuse, root_flag};
 use crate::find_first;
 use crate::git::{self, GitError, ObjectGit, shell_word};
+use crate::install::pin::LOCK;
 use crate::review::blocking_files;
 use crate::rules;
 use crate::small_change::is_code;
@@ -39,7 +40,30 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-fn sizes(top: &Path, objects: &ObjectGit, from: &str, to: &str) -> Result<Sizes, GitError> {
+/// How often a change removes each line.
+fn removed(objects: &ObjectGit, from: &str, to: &str) -> Result<BTreeMap<String, usize>, GitError> {
+    let mut gone: BTreeMap<String, usize> = BTreeMap::new();
+    let patch = objects.patch(from, to)?;
+    let mut is_content = false;
+    for row in patch.split(|byte| *byte == b'\n') {
+        is_content = !row.starts_with(b"diff --git ") && (is_content || row.starts_with(b"@@ "));
+        let row = row.strip_prefix(b"-").filter(|_| is_content);
+        // Only a line of text can stand again in a file of code.
+        if let Some(row) = row.and_then(|row| std::str::from_utf8(row).ok()) {
+            *gone.entry(plain(row)).or_default() += 1;
+        }
+    }
+    Ok(gone)
+}
+
+/// A line counts as moved when this change or `moved_in` removes it in another place.
+fn sizes(
+    top: &Path,
+    objects: &ObjectGit,
+    from: &str,
+    to: &str,
+    moved_in: Option<&(String, String)>,
+) -> Result<Sizes, GitError> {
     let mut sizes: Sizes = objects
         .paths_between(from, to)?
         .into_iter()
@@ -51,15 +75,12 @@ fn sizes(top: &Path, objects: &ObjectGit, from: &str, to: &str) -> Result<Sizes,
     if texts.is_empty() {
         return Ok(sizes);
     }
-    let mut gone: BTreeMap<String, usize> = BTreeMap::new();
-    let patch = objects.patch(from, to)?;
-    let mut is_content = false;
-    for row in patch.split(|byte| *byte == b'\n') {
-        is_content = !row.starts_with(b"diff --git ") && (is_content || row.starts_with(b"@@ "));
-        let row = row.strip_prefix(b"-").filter(|_| is_content);
-        // Only a line of text can stand again in a file of code.
-        if let Some(row) = row.and_then(|row| std::str::from_utf8(row).ok()) {
-            *gone.entry(plain(row)).or_default() += 1;
+    let mut gone = removed(objects, from, to)?;
+    if let Some((from, to)) = moved_in {
+        // One removal can show in both, so the larger count holds, not the sum.
+        for (row, count) in removed(objects, from, to)? {
+            let most = gone.entry(row).or_default();
+            *most = (*most).max(count);
         }
     }
     for file in &texts {
@@ -101,7 +122,8 @@ pub(super) fn refuse_large(
     let is_large = |sizes: &Sizes| {
         total(sizes) > MOST_NEW && sizes.values().filter(|size| **size > 0).count() > 1
     };
-    let whole = sizes(top, objects, start, head)?;
+    let moved_in = whole_change(change)?;
+    let whole = sizes(top, objects, start, head, moved_in.as_ref())?;
     if !is_large(&whole) {
         return Ok(());
     }
@@ -117,7 +139,7 @@ pub(super) fn refuse_large(
     if let Some(round) = life.and_then(|life| life.rounds.last())
         && let Read::At { from: at, moved } = read_on_start(change, objects, round)?
     {
-        if !is_large(&sizes(top, objects, &at, head)?) {
+        if !is_large(&sizes(top, objects, &at, head, moved_in.as_ref())?) {
             return Ok(());
         }
         from = match moved {
@@ -167,6 +189,7 @@ pub(super) fn refuse_large(
             return Ok(());
         }
     }
+    refuse_another_version(change, &parts)?;
     let mut out = format!(
         "this change has {} new lines of code, and one review reads at most {MOST_NEW}, because a reviewer misses more in a larger one. Tests, generated files and lines that only moved do not count",
         total(&whole)
@@ -239,6 +262,34 @@ pub(super) fn refuse_large(
         super::again(args, &args.base)
     ));
     refuse(out, &steps)
+}
+
+/// The commands of a part run the version of Hard Eng that its own lock names.
+fn refuse_another_version(change: &Change, parts: &[Part]) -> Result<(), Refusal> {
+    let lock = format!("{}{LOCK}", git::prefix(&change.root)?);
+    let lock = git::plain_path(lock.as_bytes());
+    for part in parts {
+        // A part with no lock is from before the first install.
+        if git::paths_between(&change.top, &part.to, &change.head)?.contains(&lock)
+            && git::file_at(&change.root, &part.to, LOCK)?.is_some()
+        {
+            return refuse(
+                "this branch moves Hard Eng to another version and is too large for one review",
+                "land the move of the version alone first, on a branch of its own where `hard-eng version-only --base <commit>` answers yes, then join the base into this branch and run this again.",
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The whole change of a part, where its review looks for removed lines: one can have moved from another part.
+fn whole_change(change: &Change) -> Result<Option<(String, String)>, GitError> {
+    let Some(whole) = whole_of(change) else {
+        return Ok(None);
+    };
+    let from = git::landed_start(&change.top, &change.start, &change.asked)?;
+    let to = git::resolve(&change.top, &format!("refs/heads/{whole}"))?;
+    Ok(Some((from, to)))
 }
 
 /// The branch that this one is a part of: it has the name before the number. This change has a commit of it, or one
@@ -451,13 +502,13 @@ fn parts(
     let mut parts: Vec<Part> = Vec::new();
     let mut open: Option<Part> = None;
     for (commit, _) in &commits {
-        let mut own = sizes(top, objects, &start, commit)?;
+        let mut own = sizes(top, objects, &start, commit, None)?;
         if total(&own) > MOST_NEW
             && let Some(full) = open.take()
         {
             start.clone_from(&full.to);
             parts.push(full);
-            own = sizes(top, objects, &start, commit)?;
+            own = sizes(top, objects, &start, commit, None)?;
         }
         if total(&own) > MOST_NEW {
             parts.extend(by_files(objects, top, &start, commit)?);
@@ -485,7 +536,7 @@ fn stem(path: &str) -> String {
 
 /// Parts of whole files, each a commit of its own on the one before. The last one has the files of `to`.
 fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec<Part>, Refusal> {
-    let all = sizes(top, objects, from, to)?;
+    let all = sizes(top, objects, from, to, None)?;
     let mut groups: Vec<Sizes> = Vec::new();
     let mut open = Sizes::new();
     for (path, size) in all.iter().filter(|(_, size)| **size > 0) {
@@ -495,11 +546,17 @@ fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec
         open.insert(path.clone(), *size);
     }
     groups.push(open);
+    // Each part runs the version that its lock names, so the first one brings it.
+    let is_lock = |path: &str| {
+        path.strip_suffix(LOCK)
+            .is_some_and(|top| top.is_empty() || top.ends_with('/'))
+    };
     for (path, size) in all.iter().filter(|(_, size)| **size == 0) {
         let place = groups.iter().position(|group| {
-            group
-                .iter()
-                .any(|(code, size)| *size > 0 && stem(code) == stem(path))
+            is_lock(path)
+                || group
+                    .iter()
+                    .any(|(code, size)| *size > 0 && stem(code) == stem(path))
         });
         let place = place.unwrap_or(groups.len() - 1);
         if let Some(group) = groups.get_mut(place) {
