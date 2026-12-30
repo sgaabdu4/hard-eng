@@ -1,4 +1,4 @@
-use crate::criteria::{self, Facts, Moment};
+use crate::criteria::{self, Facts, Flow, Moment};
 use crate::git;
 use crate::named_commits;
 use crate::plain::{one_line, sentences};
@@ -725,7 +725,7 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         .or_else(|_| git::resolve(root, base))
         .map_err(told)?;
     let from = git::compared(root, &start).map_err(told)?.from;
-    let [outcomes, undos, assumed] = criteria_texts(root, &from)?;
+    let [outcomes, undos, assumed, flows] = criteria_texts(root, &from)?;
     let mut body = String::from("## Summary\n\n");
     if outcomes.is_empty() {
         body.push_str(&format!("- {FILL} what changes for the user\n"));
@@ -742,6 +742,10 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
     if !assumed.is_empty() {
         body.push_str("\nDecided here, because nobody had stated it:\n\n");
         assumed.iter().for_each(|rule| body.push_str(&bullet(rule)));
+    }
+    if !flows.is_empty() {
+        body.push_str("\nHow it works:\n");
+        flows.iter().for_each(|flow| body.push_str(flow));
     }
     body.push_str("\nUndo:");
     if undos.is_empty() {
@@ -832,10 +836,10 @@ fn bullet(text: &str) -> String {
 const ASSUMED: &str = "Assumed:";
 
 /// The outcome, the undo and the assumed rules of each criteria file that the branch adds or edits.
-fn criteria_texts(root: &Path, from: &str) -> Result<[Vec<String>; 3], String> {
+fn criteria_texts(root: &Path, from: &str) -> Result<[Vec<String>; 4], String> {
     let told = |error: git::GitError| error.0;
     let facts = Facts::default();
-    let (mut outcomes, mut undos, mut assumed) = (Vec::new(), Vec::new(), Vec::new());
+    let [mut outcomes, mut undos, mut assumed, mut flows]: [Vec<String>; 4] = Default::default();
     let head = git::resolve(root, "HEAD").map_err(told)?;
     let changed =
         crate::regression_run::changed(root, from, &head).map_err(|error| error.to_string())?;
@@ -857,11 +861,37 @@ fn criteria_texts(root: &Path, from: &str) -> Result<[Vec<String>; 3], String> {
             return Err(format!("{file}: {why}"));
         };
         outcomes.push(header.outcome().to_owned());
+        flows.extend(header.flow().map(flow_text));
         let rules = header.scope().split(ASSUMED).skip(1).map(str::trim);
         assumed.extend(rules.filter(|rule| !rule.is_empty()).map(str::to_owned));
         if !undos.iter().any(|undo| undo == header.undo()) {
             undos.push(header.undo().to_owned());
         }
     }
-    Ok([outcomes, undos, assumed])
+    Ok([outcomes, undos, assumed, flows])
+}
+
+/// What the body check would refuse in the part How it works, told when the plan is judged.
+pub(crate) fn flow_faults(root: &Path, flow: &Flow) -> Vec<String> {
+    let body = format!(
+        "## Summary\n\n- A change.\n\nHow it works:\n{}\nUndo: revert the merge commit.\n\nNot checked: nothing.\n",
+        flow_text(flow)
+    );
+    let faults = faults(&body, root, None, false).into_iter();
+    faults
+        .map(|fault| format!("flow: {}", fault.text))
+        .collect()
+}
+
+/// How it works, in the body: the way before and the new way, or why it stays.
+fn flow_text(flow: &Flow) -> String {
+    let drawing =
+        |name: &str, text: &str| format!("\n{name}:\n\n```mermaid\n{}\n```\n", text.trim());
+    match flow {
+        Flow::Same(said) => format!("\n{said}\n"),
+        Flow::Drawn { before, after } => {
+            let before = before.as_deref().map(|text| drawing("Before", text));
+            before.unwrap_or_default() + &drawing("After", after)
+        }
+    }
 }

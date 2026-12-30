@@ -104,7 +104,7 @@ fn test_row(id: &str, kind: &str, file: &str, name: &str) -> String {
 
 fn criteria(rows: &[String]) -> String {
     format!(
-        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","criteria":[{}]}}"#,
+        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","flow":"The same way","criteria":[{}]}}"#,
         rows.join(",")
     )
 }
@@ -2299,5 +2299,61 @@ fn a_renamed_test_is_found_when_a_later_test_repeats_its_old_title() -> Tested {
         0,
         &["row 1 (total-is-kept): settled; the base holds the same row, and its test has a new title and the same text"],
     );
+    Ok(())
+}
+
+#[test]
+fn a_new_plan_draws_how_the_way_changes_or_says_why_it_stays() -> Tested {
+    let project = Project::new("plan-flow")?;
+    let old = "packages/app/old.test.ts";
+    let row = test_row("there", "test", old, "is old");
+    let with =
+        |flow: &str| criteria(std::slice::from_ref(&row)).replace(r#""flow":"The same way""#, flow);
+    let missing = "flow is missing";
+    let drawn = r#""flow":["flowchart TD\n  a --> b","flowchart TD\n  a --> c --> b"]"#;
+    for flow in [
+        r#""flow":"The same way""#,
+        drawn,
+        r#""flow":["flowchart TD\n  a --> b"]"#,
+    ] {
+        project.write(&[(CRITERIA, &with(flow))])?;
+        project.plan("plan")?.says(0, &["in form"]);
+    }
+    let none = criteria(std::slice::from_ref(&row)).replace(r#""flow":"The same way","#, "");
+    project.write(&[(CRITERIA, &none)])?;
+    project.plan("plan")?.says(1, &[missing]);
+    for wrong in [
+        r#""flow":["```mermaid\nflowchart TD\n  a --> b\n```"]"#,
+        r#""flow":["a then b"]"#,
+        r#""flow":["graph LR\n a-->b","graph LR\n a-->c","graph LR\n c-->b"]"#,
+        r#""flow":"a --> b""#,
+        r#""flow":"It stays.\n~~~""#,
+        r##""flow":"# It stays""##,
+    ] {
+        project.write(&[(CRITERIA, &with(wrong))])?;
+        project
+            .plan("plan")?
+            .says(1, &["is not one sentence and not a list"]);
+    }
+    let long = "It works as before, and each of the steps that the person takes stays where it was, with the same words and the same order on every page.";
+    for (flow, told) in [
+        (
+            r#""flow":["flowchart TD\n  a[Load the shopping cart] --> b"]"#.to_owned(),
+            "flow: ",
+        ),
+        (format!(r#""flow":"{long}""#), "flow: "),
+    ] {
+        project.write(&[(CRITERIA, &with(&flow))])?;
+        project.plan("plan")?.says(1, &[told]);
+    }
+    let repair = criteria(&[total_row()]).replace(r#""flow":"The same way","#, "");
+    project.write(&[(CRITERIA, &repair)])?;
+    project.plan("plan")?.lacks(&[missing]);
+    project.commit(&[(CRITERIA, &none)])?;
+    let project = Project {
+        base: git(&project.top, &["rev-parse", "HEAD"])?,
+        ..project
+    };
+    project.plan("plan")?.lacks(&[missing]);
     Ok(())
 }

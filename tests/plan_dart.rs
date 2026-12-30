@@ -120,7 +120,7 @@ fn criteria(kind: &str, file: &str, name: &str) -> String {
         ""
     };
     format!(
-        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","criteria":[{{"id":"total","text":"The total is the sum","proof":{{"kind":"{kind}","file":"{file}","test":"{name}"{more}}}}}]}}"#
+        r#"{{"schema_version":1,"outcome":"The total is right","scope":"sum","undo":"revert","flow":"The same way","criteria":[{{"id":"total","text":"The total is the sum","proof":{{"kind":"{kind}","file":"{file}","test":"{name}"{more}}}}}]}}"#
     )
 }
 

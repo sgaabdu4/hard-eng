@@ -245,6 +245,13 @@ pub(crate) fn rows_of(text: &str) -> Vec<serde_json::Value> {
     }
 }
 
+/// Whether a row is more than a repair or what stays. Only then can the way that something works be another one.
+fn brings_new(text: &str) -> bool {
+    let rows = rows_of(text);
+    let mut kinds = rows.iter().map(|row| &row["proof"]["kind"]);
+    kinds.any(|kind| kind != "regression" && kind != "pin")
+}
+
 fn fixes_named(text: &str) -> Vec<String> {
     rows_of(text)
         .iter()
@@ -366,6 +373,19 @@ impl Verifying<'_> {
             lines.extend(waits.iter().map(|wait| format!("{name}: waiting: {wait}")));
         }
         lines.extend(self.own_commits());
+        let has_no_flow = reading
+            .header()
+            .is_some_and(|header| header.flow().is_none());
+        if has_no_flow && !self.trees.base.contains(self.file) && brings_new(self.text) {
+            lines.push(plan_text::NO_FLOW.into());
+            is_blocked = true;
+        }
+        let flow = reading.header().and_then(criteria::Header::flow);
+        if let Some(flow) = flow.filter(|_| !self.trees.base.contains(self.file)) {
+            let faults = crate::request::flow_faults(self.root, flow);
+            is_blocked |= !faults.is_empty();
+            lines.extend(faults);
+        }
         if !is_blocked && self.trees.head.contains(MANIFEST) {
             lines.push(plan_text::limits());
         }
