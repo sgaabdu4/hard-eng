@@ -1,4 +1,3 @@
-mod helpers;
 mod landed;
 
 use crate::cli;
@@ -564,13 +563,6 @@ impl Verifying<'_> {
         let changed = regression_run::changed(self.root, self.base, head)?;
         for ((name, id, test, fixes), facts) in regressions.iter().zip(&facts) {
             let (choice, from_head) = self.choose(test, head, facts)?;
-            let unfixed = |commit: &str| -> Result<Unfixed, CheckError> {
-                Ok(Unfixed {
-                    commit: facts.base.id.clone(),
-                    files: facts.fixes.clone(),
-                    helpers: helpers::helpers(self.root, (commit, head), &test.file, &facts.fixes)?,
-                })
-            };
             match choice {
                 Choice::Replay {
                     commit,
@@ -592,30 +584,28 @@ impl Verifying<'_> {
                         .faults
                         .extend(faults.iter().map(|fault| format!("{name}: {fault}")));
                     let ask = Ask {
-                        unfixed: from_head.then(|| unfixed(&commit)).transpose()?,
                         commit,
                         name: title,
                         replay_file,
                         head_file,
+                        unfixed: from_head.then(|| Unfixed {
+                            commit: facts.base.id.clone(),
+                            files: facts.fixes.clone(),
+                        }),
                         is_known_old: false,
                     };
-                    // The commit before the last change of these files can hold the repair already.
-                    let early = match regression::before_early_fix(facts) {
-                        None => self.before_with_other_name(test, facts)?,
-                        early => early,
-                    };
-                    let early = early.filter(|early| !from_head && *early != ask.commit);
-                    let early = match early {
-                        Some(commit) => Some(Ask {
-                            commit: commit.to_owned(),
-                            name: test.name.clone(),
-                            replay_file: test.file.clone(),
-                            head_file: test.file.clone(),
-                            unfixed: Some(unfixed(commit)?),
-                            is_known_old: false,
+                    let early = regression::before_early_fix(facts).filter(|_| !from_head);
+                    let early = early.map(|commit| Ask {
+                        commit: commit.to_owned(),
+                        name: test.name.clone(),
+                        replay_file: test.file.clone(),
+                        head_file: test.file.clone(),
+                        unfixed: Some(Unfixed {
+                            commit: facts.base.id.clone(),
+                            files: facts.fixes.clone(),
                         }),
-                        None => None,
-                    };
+                        is_known_old: false,
+                    });
                     judged.asks.push(Asked {
                         name: name.clone(),
                         ask,
@@ -747,40 +737,6 @@ impl Verifying<'_> {
         }
     }
 
-    /// The commit before the first fix, when this test stands there already under another name.
-    fn before_with_other_name<'f>(
-        &self,
-        test: &NamedTest,
-        facts: &'f Facts,
-    ) -> Result<Option<&'f str>, CheckError> {
-        let Some(commit) = regression::before_fix(facts) else {
-            return Ok(None);
-        };
-        let now = text_of(self.root, &test.file).unwrap_or_default();
-        let Ok(test_calls::Calls::One(call)) = test_calls::named(&test.file, &now, &test.name)
-        else {
-            return Ok(None);
-        };
-        let title = test_calls::own_title(&test.name);
-        // Only the title of this one test may differ, because the lines beside it decide what it runs.
-        let Some((before, after)) = now.split_once(call).and_then(|(before, after)| {
-            let (open, end) = call.split_once(title)?;
-            Some((format!("{before}{open}"), format!("{end}{after}")))
-        }) else {
-            return Ok(None);
-        };
-        let name = git::name_of(&test.file).unwrap_or_default();
-        let old = git::file_at(self.root, commit, &name)?.unwrap_or_default();
-        let old = String::from_utf8(old).unwrap_or_default();
-        let title = old
-            .strip_prefix(&*before)
-            .and_then(|rest| rest.strip_suffix(&*after));
-        let is_same = title.is_some_and(|title| {
-            !title.is_empty() && !title.contains(['\n', '"', '\'', '`', '\\', '$'])
-        });
-        Ok(is_same.then_some(commit))
-    }
-
     /// The number of rows that a run proved.
     fn prove(
         &self,
@@ -841,14 +797,6 @@ impl Verifying<'_> {
         }
         Ok(proved)
     }
-}
-
-fn is_file(files: &BTreeSet<String>, path: &Path) -> bool {
-    path.to_str().is_some_and(|path| files.contains(path))
-}
-
-fn files_at(root: &Path, commit: &str) -> Result<BTreeSet<String>, CheckError> {
-    Ok(git::files_at(root, commit, ".")?.into_iter().collect())
 }
 
 /// A regression row to run.
