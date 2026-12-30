@@ -103,6 +103,76 @@ fn refuses(root: &Path, base: &str, body: &str, parts: &[&str]) -> Tested {
 
 const CRITERIA: &str = r#"{"schema_version": 1, "outcome": "The total counts each line.", "scope": "the total", "undo": "Revert the merge commit.", "criteria": [{"id": "a", "text": "the total", "proof": {"kind": "test", "file": "src/total.txt", "test": "total"}}]}"#;
 
+/// The files behind `--attach`, each with the words that stand beside its picture.
+fn attached(told: &str) -> Vec<(String, String)> {
+    let options = told.split("--attach ").skip(1);
+    let parts = options.filter_map(|one| one.trim().trim_matches('\'').split_once('#'));
+    parts
+        .map(|(file, words)| (file.to_owned(), words.to_owned()))
+        .collect()
+}
+
+#[test]
+fn write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture() -> Tested {
+    let new = [
+        ("test/goldens/late.png", "late screen"),
+        ("test/goldens/orders.png", "orders now"),
+        ("web/icon.png", "icon"),
+    ];
+    let root = project("request-pictures", "Late orders", &new)?;
+    git(&root, &["checkout", "-q", "main"])?;
+    support::write(&root, "test/goldens/orders.png", "orders then")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "the first picture"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    git(&root, &["checkout", "task", "--", "."])?;
+    git(&root, &["commit", "-q", "-m", "Late orders"])?;
+
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let list = "before and then after:\n\n1. test/goldens/late.png (new, so one picture)\n2. test/goldens/orders.png\n";
+    assert!(ran.out.ends_with(list), "{}", ran.out);
+    let mut seen = Vec::new();
+    for (file, words) in attached(&ran.err) {
+        assert!(!ran.out.contains(&file), "{}", ran.out);
+        seen.push((words, std::fs::read_to_string(file)?));
+    }
+    let wanted = [
+        ("test/goldens/late.png after", "late screen"),
+        ("test/goldens/orders.png before", "orders then"),
+        ("test/goldens/orders.png after", "orders now"),
+    ];
+    assert_eq!(
+        seen,
+        wanted.map(|(words, text)| (words.into(), text.into()))
+    );
+
+    for name in ["a", "b", "c"] {
+        support::write(&root, &format!("test/goldens/{name}.png"), name)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "More"])?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    let more =
+        "\n4. test/goldens/late.png (new, so one picture)\n\nMore screens that look different: 1\n";
+    assert!(ran.out.ends_with(more), "{}", ran.out);
+    assert_eq!(attached(&ran.err).len(), 4, "{}", ran.err);
+
+    git(&root, &["checkout", "-q", "main"])?;
+    git(&root, &["checkout", "-q", "-b", "same"])?;
+    support::write(&root, "web/icon.png", "another icon")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "Icon"])?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert!(
+        !ran.out.contains("Screens") && !ran.err.contains("--attach"),
+        "{}",
+        ran.err
+    );
+    Ok(())
+}
+
 #[test]
 fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     let root = project(
@@ -560,6 +630,10 @@ fn the_guard_judges_the_body_that_a_request_command_sets() -> Tested {
     judged(
         &root,
         &[
+            (
+                "gh pr create --title x --attach shot.png --body-file bad.md",
+                Some(NO_SUMMARY),
+            ),
             (
                 "gh pr create --title x --body-file bad.md",
                 Some(NO_SUMMARY),

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A request shows each changed screen before and after.",
+  "scope": "The pictures that `look` took, and the pictures that tests keep in Git. At most four screens are shown, more are counted. On GitLab nothing is shown. No check asks for the pictures.",
+  "undo": "Revert the commit.",
+  "criteria": [
+    {
+      "id": "pages",
+      "text": "The two pictures of a changed page are different, and both files exist.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "the_pictures_show_a_changed_part_inside_a_scroll_area_and_name_it_by_its_words"
+      }
+    },
+    {
+      "id": "kept",
+      "text": "A changed picture of a test is shown before and after, a new one alone, and an icon never.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/request.rs",
+        "test": "write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture"
+      }
+    }
+  ]
+}

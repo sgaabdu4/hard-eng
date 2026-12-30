@@ -2159,6 +2159,16 @@ fn the_pictures_show_a_changed_part_inside_a_scroll_area_and_name_it_by_its_word
         assert_eq!(files.len(), 2, "{line} {files:?}");
         assert_ne!(fs::read(&files[0])?, fs::read(&files[1])?);
     }
+
+    // The request shows the same screen, before and after.
+    let body = project.command(&["request", "write", "--base", &base])?;
+    assert!(body.out.contains("\n1. /a.html"), "{}", body.out);
+    let shown = body.err.split("--attach ").skip(1);
+    let files: Vec<&str> = shown
+        .filter_map(|one| one.trim_start_matches('\'').split('#').next())
+        .collect();
+    assert_eq!(files.len(), 2, "{}", body.err);
+    assert_ne!(fs::read(files[0])?, fs::read(files[1])?);
     Ok(())
 }
 
