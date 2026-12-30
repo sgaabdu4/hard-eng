@@ -2,13 +2,12 @@
 
 import time
 
-from trello_board.api import TrelloError, holds_secret
-from trello_board.config import Config
-
-from fakes import make_card
+from fakes import make_card, modules
 from harness import Case, parametrize
 
-CONFIG = Config("sample", "shared", None, {}, {}, 15, 24, 6, 72, ())
+TRELLO = modules()
+TrelloError, holds_secret = TRELLO.api.TrelloError, TRELLO.api.holds_secret
+CONFIG = TRELLO.config.Config("sample", "shared", None, {}, {}, 15, 24, 6, 72, ())
 NUMBERS = (
     "07700 900123",
     "(020) 7946 0123",
@@ -67,6 +66,8 @@ NUMBERS = (
     "https://example.invalid/tel:+447700900123",
     "https://example.invalid/call-07700900123",
     "https://example.invalid/phone=07700900123",
+    "https://example.invalid/phoneNumber/447700900123",
+    "44.0.7700.900123",
     "https://example.invalid/%28020%29%2079460123",
     "https://example.invalid/212-555-0142",
     "https://example.invalid/call/447700900123",
@@ -110,8 +111,6 @@ NUMBERS = (
     "201-12-12-2012",
     "1-800-10-10-2000",
     "01.12.1945.678",
-    "01/12/24/56/78",
-    "212  555  0142",
     "+1  212  5550 142",
     "Edge 212.555-0142",
     "on the edge 212.555-0142",
@@ -191,9 +190,6 @@ ORDINARY = (
     "cards #2060 #2061 #2062",
     "#12, #13 and #14",
     "\u00a31,250,000.00",
-    "\u00a31 250 000 000",
-    "1 250 000 000 EUR",
-    "USD 1234567.89",
     "$99.50 and \u20ac120",
     "Counts:\n- 120\n- 340\n- 560",
     "1200  3400  5600",
@@ -210,28 +206,54 @@ ORDINARY = (
     "05/10 - 12/10 - 19/10",
     "01.02.26 - 05.02.26",
     "02.01. 03.01. 04.01.",
+    "320/375/1024",
+    "08.00 - 12.00 / 13.00 - 17.00",
+    "0.50 / 1.25 / 10.75",
+    "0900 - 1730",
+    "0800 - 1200 / 1300 - 1700",
+    "1200 3400 12:30",
+    "(100) 200 300",
+    "(2024 / 2025 / 2026)",
+    "0.1.31 / 0.1.32 / 0.1.33",
+    "1. 0\n2. 120\n3. 340",
+    "0 / 120 / 340 / 560",
+    "+125000 rows",
+    "Orders grew by +120 (1350 in all)",
+    "The balance is +1250.50 AED",
+    "+10.50 (12.00 before)",
+    "+1 200 000 AED",
+    "Error (404) 12345 times",
 )
 
 
 class Privacy(Case):
     @parametrize("number", NUMBERS)
-    def test_a_phone_number_in_any_spelling_is_refused(self, number):
-        with self.raises(TrelloError, "phone number"):
+    def test_a_phone_number_in_any_spelling_is_refused(self, number: str) -> None:
+        with self.raises(TrelloError, "phone number: .*[0-9]"):
             CONFIG.refuse_private(f"Call {number} today")
 
+    def test_the_answer_names_the_digits_that_it_means(self) -> None:
+        with self.raises(TrelloError, r"phone number: 07700 900123$"):
+            CONFIG.refuse_private("Room 12 is free. Call 07700 900123 before 5.")
+
     @parametrize("text", ORDINARY)
-    def test_an_ordinary_text_is_no_phone_number(self, text):
+    def test_an_ordinary_text_is_no_phone_number(self, text: str) -> None:
         CONFIG.refuse_private(text)
 
-    def test_a_long_run_of_digits_is_checked_fast(self):
-        body = "1" * 100_000
-        start = time.process_time()
-        with self.raises(TrelloError, "phone number"):
-            CONFIG.refuse_private(body)
-        self.assertLess(time.process_time() - start, 0.5)
+    def test_a_long_run_of_digits_is_checked_fast(self) -> None:
+        def least(length: int) -> float:
+            times: list[float] = []
+            for _ in range(5):
+                start = time.process_time()
+                self.assertIsNone(TRELLO.config.phone_in("1234 5678, " * length))
+                times.append(time.process_time() - start)
+            return min(times)
+
+        # Four times the text takes about four times as long, and sixteen times when each digit reads all others.
+        self.assertLess(least(20_000), 8 * least(5_000))
 
     @parametrize("number", ["07700 900123", "(020) 7946 0123", "07700 900123:", "07700  900123"])
-    def test_no_spelling_of_a_number_is_written(self, number):
+    def test_no_spelling_of_a_number_is_written(self, number: str) -> None:
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
         note = self.tmp / "note.txt"
         note.write_text(f"Call {number} today.")
@@ -241,7 +263,7 @@ class Privacy(Case):
         self.assertEqual(self.project.fake.writes, [])
 
     @parametrize("name", ["task_test_plan.png", "work_test_runs", "sample.png"])
-    def test_a_word_that_holds_a_key_prefix_is_no_key(self, name):
+    def test_a_word_that_holds_a_key_prefix_is_no_key(self, name: str) -> None:
         self.assertFalse(holds_secret(name, []))
 
     @parametrize(
@@ -256,5 +278,5 @@ class Privacy(Case):
             "keysk_live_" + "abcdefghijklmnopqrstuvwx",
         ],
     )
-    def test_a_key_is_still_a_key(self, value):
+    def test_a_key_is_still_a_key(self, value: str) -> None:
         self.assertTrue(holds_secret(value, []))

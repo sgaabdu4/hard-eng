@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from .api import TrelloError
-from .phones import holds_phone
+from .phones import phone_in
 from .shapes import Json, Obj, obj
 
 FIELDS = (
@@ -87,8 +87,8 @@ class Config:
         if EMAIL.search(body):
             raise TrelloError("The comment holds an email address")
         # The name of a screenshot holds its date and time.
-        if not file_name and holds_phone(body):
-            raise TrelloError("The comment holds a phone number")
+        if not file_name and (number := phone_in(body)):
+            raise TrelloError(f"The comment holds a phone number: {number}")
         if any(pattern.search(body) for pattern in self.privacy):
             raise TrelloError("The comment matches a privacy pattern in trello.json")
 
@@ -322,7 +322,10 @@ def inspect_trigger(main: Path) -> Obj:
     except (OSError, ValueError):
         raw = None
     if not isinstance(raw, dict):
-        return {"installed": False, "unreadable": f"~/{TRIGGER_DESCRIPTOR} cannot be read; repair it"}
+        return {
+            "installed": False,
+            "unreadable": f"~/{TRIGGER_DESCRIPTOR} cannot be read; repair it",
+        }
     app_dir = raw.get("appDir")
     register_cmd = raw.get("register")
     if (
