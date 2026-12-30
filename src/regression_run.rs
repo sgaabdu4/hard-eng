@@ -291,6 +291,12 @@ impl Answer {
     pub(crate) fn passes_before(&self) -> bool {
         matches!(&self.state, State::Failed(wrong) if wrong.contains(&(Side::Replay, Run::Passed)))
     }
+
+    /// The old code gave no verdict of the test's own check.
+    pub(crate) fn stops_before(&self) -> bool {
+        let stops = [Run::DidNotStart, Run::Skipped, Run::TimedOut];
+        matches!(&self.state, State::Failed(wrong) if wrong.iter().any(|(side, run)| *side == Side::Replay && stops.contains(run)))
+    }
 }
 
 /// The files of a commit, with some of another one laid over them.

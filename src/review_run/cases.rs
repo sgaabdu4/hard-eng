@@ -134,7 +134,7 @@ pub(super) fn run(
                 },
             )),
             None => faults.push((case.point, format!(
-                "no commit of this branch brings the test {} in {}. Next step: commit a new test that fails, and after it the repair.",
+                "no commit of this branch brings the test {} in {}. Next step: commit a new test that fails, and after it the repair. A JavaScript or TypeScript test is found only as a plain `test` or `it` call, not `test.each`, whose title is one plain string, as that of each group around it. Give that title alone, or the titles of its groups and its own with ` > ` between them.",
                 data(title),
                 data(file)
             ))),
@@ -153,7 +153,8 @@ pub(super) fn run(
             answers.map_err(|error| Refusal(error.0))
         };
         let mut answers = run(&wanted)?;
-        // The repair can be in the commit that brings the test, or in one before it. The code that the reader read has the
+        // The repair can be in the commit that brings the test, or in one before it, and the test can have been corrected
+        // since then. The code that the reader read has the
         // fault. On another start it can also miss what a joined branch brought.
         let read = life.rounds.last();
         let read = read.filter(|round| round.start == change.start);
@@ -163,7 +164,9 @@ pub(super) fn run(
             let mut late: Vec<_> = asks
                 .iter_mut()
                 .zip(&mut answers)
-                .filter(|((_, is_known, _), answer)| !is_known && answer.passes_before())
+                .filter(|((_, is_known, _), answer)| {
+                    !is_known && (answer.passes_before() || answer.stops_before())
+                })
                 .collect();
             for ((.., ask), _) in &mut late {
                 ask.commit = read.to_owned();

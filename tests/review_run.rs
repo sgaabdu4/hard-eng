@@ -3908,6 +3908,43 @@ fn a_test_in_the_commit_of_the_repair_or_after_it_is_tried_on_the_code_that_was_
     Ok(())
 }
 
+/// #2090: a test that stops on an error of its own and is corrected later, before the repair or after it.
+#[test]
+fn a_corrected_test_is_tried_on_the_code_that_was_read() -> Tested {
+    let broken = sum_test(TITLE, 5).replace("sum(2, 3)", "sum((undefined as any)[0], 3)");
+    for (name, is_repaired_first) in [("review-case-corrected", false), ("review-case-late", true)]
+    {
+        let lab = project_with_point(name)?;
+        if is_repaired_first {
+            lab.commit(SUM, &sum("+"))?;
+        }
+        lab.commit(SUM_TEST, &broken)?;
+        lab.case("1", TITLE)?;
+        lab.show()?
+            .refuses("stops on an error before its own check");
+        lab.commit(SUM_TEST, &sum_test(TITLE, 5))?;
+        if !is_repaired_first {
+            lab.commit(SUM, &sum("+"))?;
+        }
+        lab.show()?.is_brief(2);
+    }
+    Ok(())
+}
+
+/// #2089: a title that the file does not write is named with the form that the review finds.
+#[test]
+fn a_title_that_the_test_file_does_not_write_is_told_with_the_form_that_counts() -> Tested {
+    let lab = project_with_point("review-case-generated")?;
+    let made = sum_test(TITLE, 5).replace(&format!("\"{TITLE}\""), "\"adds \" + \"two numbers\"");
+    lab.commit(SUM_TEST, &made)?;
+    lab.commit(SUM, &sum("+"))?;
+    lab.case("1", TITLE)?;
+    let said = lab.show()?;
+    said.refuses("no commit of this branch brings the test");
+    said.refuses("whose title is one plain string");
+    Ok(())
+}
+
 /// The base brings what the test asks for, so its failure on the code that was read shows nothing.
 #[test]
 fn a_test_that_needs_the_moved_base_shows_no_point_on_the_code_that_was_read() -> Tested {

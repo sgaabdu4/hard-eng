@@ -1115,7 +1115,7 @@ fn decision(
         Step::Repair => (
             "repair",
             format!(
-                "for each must-fix point commit a test that fails, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
+                "for each must-fix point commit a test that fails, its title a plain string, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
         Step::ChangeApproach { .. } => (
