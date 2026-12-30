@@ -787,7 +787,11 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         };
         body.push_str(&format!("{word} #{number}\n"));
     }
-    let (screens, uploads) = crate::request_pictures::part(root, &from)?;
+    // The pictures are a help: a fault of theirs stops no body.
+    let (screens, uploads) = crate::request_pictures::part(root, &from).unwrap_or_else(|why| {
+        eprintln!("hard-eng request write: the part Screens is left out: {why}");
+        Default::default()
+    });
     body.push_str(&screens);
     if let Err(error) = crate::start::as_it_is(&body) {
         return Err(format!("the body cannot be printed: {error}"));
