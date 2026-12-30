@@ -3,6 +3,7 @@ mod clash;
 mod error_text;
 mod form;
 mod joined;
+mod open_text;
 mod part;
 mod renamed;
 mod size;
@@ -691,9 +692,9 @@ impl Shelf {
                     lives: vec![],
                 });
             }
-            read => read.ok(),
+            read => read.map_err(|error| stored::unread(&self.file, &error))?,
         };
-        let whole = read.and_then(|bytes| Record::read(&bytes));
+        let whole = Record::read(&read);
         match whole.filter(|record| record.branch == branch) {
             Some(record) => Ok(record),
             None => refuse(
@@ -701,7 +702,9 @@ impl Shelf {
                     "the stored review rounds of this branch cannot be read: {}",
                     shown(&self.file)
                 ),
-                &format!("remove that file, and then run `{again}`; it starts at round 1."),
+                &format!(
+                    "remove that file, and then run `{again}`; it starts at round 1, and an open point in that file is lost."
+                ),
             ),
         }
     }

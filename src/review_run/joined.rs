@@ -1,7 +1,6 @@
 use super::clash::{self, Clash, Way};
-use super::{Life, Record, Round, stored::open_points};
+use super::{Life, Record, Round, open_text, stored::open_points};
 use crate::git::{self, GitError, ObjectGit, Side, Sides};
-use crate::review::blocking_files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -206,50 +205,6 @@ impl Joins<'_> {
         joined.ok_or(Stopped::Conflict)
     }
 
-    /// The change has the line that an open point names, or all that the round of the point brought to its files.
-    fn still_has_point(&mut self, root: &Path, read: &Read, goal: &State, ends: [&str; 2]) -> bool {
-        let [start, head] = ends;
-        let mut is_there = |file: &Sides| {
-            goal.get(&file.path).is_some_and(|now| {
-                match self.side(&file.before, now, &file.after) {
-                    Ok(joined) => joined == *now,
-                    Err(Stopped::Conflict) => false,
-                    Err(Stopped::Unknown) => *now == file.after,
-                }
-            })
-        };
-        read.life.blocking().iter().any(|point| {
-            let named = blocking_files(std::slice::from_ref(point));
-            let is_named =
-                |file: &&Sides| named.contains(git::plain_path(file.path.as_bytes()).as_str());
-            let of_point: Vec<&Sides> = read.files.iter().filter(is_named).collect();
-            let place = point.finding.place();
-            let has_line = of_point.iter().any(|file| {
-                let rows = |commit: &str| rows_of(root, commit, &file.path);
-                let is_place = git::plain_path(file.path.as_bytes()) == place.file();
-                let number = place.line().filter(|_| is_place);
-                let Some(number) = number.and_then(|line| usize::try_from(line.get()).ok()) else {
-                    return false;
-                };
-                let after = rows(&read.round.head);
-                after.get(number - 1).is_some_and(|row| {
-                    row.chars().any(char::is_alphanumeric)
-                        && goal.contains_key(&file.path)
-                        && rows(head).contains(row)
-                        && ![start, &read.round.start]
-                            .iter()
-                            .any(|one| rows(one).contains(row))
-                })
-            });
-            has_line
-                || if of_point.is_empty() {
-                    read.files.iter().all(&mut is_there)
-                } else {
-                    of_point.into_iter().all(&mut is_there)
-                }
-        })
-    }
-
     fn next(&mut self, state: &State, read: &Read) -> Result<State, Stopped> {
         let mut next = state.clone();
         for file in &read.files {
@@ -264,14 +219,6 @@ impl Joins<'_> {
         }
         Ok(next)
     }
-}
-
-/// The lines of a file at a commit, without the space around them. None of a file that is no text.
-fn rows_of(root: &Path, commit: &str, file: &str) -> Vec<String> {
-    let bytes = git::name_of(file).and_then(|name| git::file_at(root, commit, &name).ok()?);
-    let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
-    let rows = text.iter().flat_map(|text| text.lines());
-    rows.map(|row| row.trim().to_owned()).collect()
 }
 
 /// The number of files in which two states differ.
@@ -314,11 +261,7 @@ pub(super) fn reached<'a>(
         clash: None,
         open: Vec::new(),
     };
-    for read in reads.iter().filter(|read| read.is_open) {
-        if joins.still_has_point(root, read, &found.goal, [start, head]) {
-            found.open.push(read.life);
-        }
-    }
+    found.open = open_text::rounds(root, &objects, records, start, head)?;
     // The state nearest to HEAD goes first.
     while let Some((_, state)) = waiting.pop_first() {
         let (mut clean, mut open) = (BTreeMap::new(), BTreeSet::new());
@@ -347,7 +290,7 @@ pub(super) fn reached<'a>(
         }
     }
     if !found.is_joined() {
-        found.clash = clashed(root, &found, joins, &reads, start)?;
+        found.clash = clashed(root, &found, joins, &reads, [start, head])?;
     }
     Ok(found)
 }
@@ -357,18 +300,21 @@ fn clashed<'a>(
     found: &Reached<'a>,
     joins: Joins,
     reads: &[Read<'a>],
-    start: &str,
+    ends: [&str; 2],
 ) -> Result<Option<Clashed>, GitError> {
-    let mut clash = Clash::new(root, joins, reads, start, &found.goal)?;
+    if reads.iter().all(|read| read.is_open) {
+        return Ok(None);
+    }
+    let mut clash = Clash::new(root, joins, reads, ends, &found.goal)?;
     let state = found.nearest();
-    let least = distance(&state, &found.goal);
+    let least = clash.left(&state);
     let mut ways = clash.earlier()?;
     ways.push(Way::default());
     ways.push(Way::whole(found.way_to(&state), state));
-    let mut best: Option<(usize, Way)> = None;
+    let mut best: Option<((usize, usize), Way)> = None;
     for way in ways {
         let way = clash.go_on(way);
-        let left = distance(&way.state, &found.goal);
+        let left = clash.left(&way.state);
         if left < best.as_ref().map_or(least, |(left, _)| *left) {
             best = Some((left, way));
         }

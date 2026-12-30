@@ -342,10 +342,16 @@ impl Place<'_> {
                 let words: Vec<String> = files.iter().map(|file| shell_word(file)).collect();
                 let names: Vec<String> = files.iter().map(|file| shown(file)).collect();
                 Reason::ReviewUnreadable {
-                    next: format!(
-                        "run `rm {}`, and then the same command again.",
-                        words.join(" ")
-                    ),
+                    // One that the system does not give can be whole.
+                    next: match files.iter().find_map(|file| std::fs::read(file).err()) {
+                        Some(error) => format!(
+                            "{error}: make the file readable, and then the same command again."
+                        ),
+                        None => format!(
+                            "run `rm {}`, and then the same command again.",
+                            words.join(" ")
+                        ),
+                    },
                     file: names.join(", "),
                 }
             }

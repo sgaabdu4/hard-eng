@@ -325,12 +325,25 @@ pub(super) fn open_points(life: &Life) -> Result<usize, String> {
     Ok(decided.points.iter().filter(|point| point.blocks()).count())
 }
 
+/// Such a record can be whole, so nothing asks to remove it.
+pub(super) fn unread(file: &Path, error: &std::io::Error) -> Refusal {
+    Refusal(format!(
+        "the stored review {} cannot be read: {error}. Next step: make the file readable, and then the same command again.",
+        git::shown(file)
+    ))
+}
+
 /// With a damaged record nobody can say what was read, so the list of the parts would ask for all of it again.
 pub(super) fn damaged(files: &[PathBuf]) -> Refusal {
+    for file in files {
+        if let Err(error) = fs::read(file) {
+            return unread(file, &error);
+        }
+    }
     let words: Vec<String> = files.iter().map(|file| git::shell_word(file)).collect();
     let names: Vec<String> = files.iter().map(|file| git::shown(file)).collect();
     Refusal(format!(
-        "the stored review {} is damaged, so no stored review counts. Next step: run `rm {}`, and then the same command again.",
+        "the stored review {} is damaged, so no stored review counts, and an open point in it is lost. Next step: run `rm {}`, and then the same command again.",
         names.join(", "),
         words.join(" ")
     ))
