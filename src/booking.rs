@@ -182,8 +182,8 @@ struct Table {
 
 impl Table {
     fn occupied(&mut self, dir: &Path) -> sys::Result<(u64, Vec<String>)> {
-        let mut used = 0_u64;
-        let mut holders = Vec::new();
+        // Per process: its first project, what its running jobs booked and what its ended jobs hold.
+        let mut owners = BTreeMap::new();
         let mut stale = Vec::new();
         for (token, lease) in &self.leases {
             let owned = !lease.finished && lease.owner.alive()?;
@@ -193,22 +193,30 @@ impl Table {
             {
                 stale.push(token.clone());
             } else {
-                let live = if owned {
-                    linux::tree(lease.owner.pid)
+                let (_, running, ended) = owners
+                    .entry((lease.owner.pid, lease.owner.start))
+                    .or_insert((lease.project.as_str(), None, 0_u64));
+                if owned {
+                    *running = Some(lease.booked.saturating_add(running.unwrap_or(0)));
                 } else {
-                    0
-                };
-                let held = if live > lease.booked {
+                    *ended = ended.saturating_add(lease.booked);
+                }
+            }
+        }
+        let mut used = 0_u64;
+        let mut holders = Vec::new();
+        for ((pid, _), (project, running, ended)) in owners {
+            let running = running.map_or(0, |booked| {
+                let live = linux::tree(pid);
+                if live > booked {
                     reservation(live)
                 } else {
-                    lease.booked
-                };
-                used = used.saturating_add(held);
-                holders.push(format!(
-                    "{} PID {} ({} KiB)",
-                    lease.project, lease.owner.pid, held
-                ));
-            }
+                    booked
+                }
+            });
+            let held = running.saturating_add(ended);
+            used = used.saturating_add(held);
+            holders.push(format!("{project} PID {pid} ({held} KiB)"));
         }
         for token in stale {
             self.leases.remove(&token);

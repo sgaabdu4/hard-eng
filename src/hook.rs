@@ -1100,7 +1100,12 @@ fn turn_end(
             }
             let what = match fault {
                 RecvTimeoutError::Timeout => {
-                    format!("did not finish in {} seconds", limit.as_secs())
+                    let why = if is_out_of_time {
+                        ""
+                    } else {
+                        ", and a job of it had to wait for memory"
+                    };
+                    format!("did not finish in {} seconds{why}", limit.as_secs())
                 }
                 RecvTimeoutError::Disconnected => "ended with a fault of its own".into(),
             };

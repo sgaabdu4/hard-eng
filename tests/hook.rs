@@ -1958,7 +1958,9 @@ fn a_check_that_only_waited_for_memory_is_tried_again() -> Tested {
     write(&bookings, "table.json", &held.to_string())?;
     let guard = fs::File::create(bookings.join(hard_eng::tools::sha256_hex(b"other")))?;
     guard.lock_shared()?;
-    assert!(session.told()?.starts_with(OUT_OF_TIME));
+    let told = session.told()?;
+    let waited = "hard-eng check did not finish in 20 seconds, and a job of it had to wait for memory, so nothing is known about this turn end.";
+    assert!(told.starts_with(waited), "{told}");
     assert_eq!(starts(&ran), 0);
     drop(guard);
     assert!(session.told()?.starts_with(ONLY_OWED));
