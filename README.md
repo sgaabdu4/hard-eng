@@ -66,7 +66,7 @@ Next step: fix the findings above, then run hard-eng check again.
 | **Structure** | dead code, copied code, one list kept in two files, a page that builds its own button |
 | **Screens** | text that is cut off, a page that jumps while it loads, a button that cannot be reached by keyboard |
 | **AI calls** | a prompt or a model that changed with no new test of its answers (eval) |
-| **Deploys** | a pull request that deploys to production, a setting that live does not have, a function that triggers itself endlessly |
+| **Deploys** | a pull request that deploys to production, a setting that live does not have, an Appwrite function that triggers itself endlessly |
 | **Documents** | a link, a file name or a command that leads nowhere |
 
 Screens are opened in Chrome at three widths, with their data held back, failed and released. More than 60 things are measured there, and accessibility up to WCAG 2.2 AA. They are opened in WebKit too, the engine of Safari, at the width of a phone.
