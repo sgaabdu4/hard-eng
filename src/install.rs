@@ -184,6 +184,26 @@ impl fmt::Display for Outcome {
     }
 }
 
+/// Why install does not start in a folder inside a repository when nobody named that folder: its files would go there,
+/// and its hook into the outer project. A folder that has the block of Hard Eng is a project of its own already.
+pub(crate) fn unnamed_below(root: &Path) -> Option<InstallError> {
+    let root = root.canonicalize().ok()?;
+    let top = git::repository(&root).ok()?;
+    let is_own = root == top
+        || fs::read_to_string(root.join("AGENTS.md")).is_ok_and(|text| text.contains(START_MARK))
+        || git::is_ignored(&top, &root).unwrap_or_default();
+    (!is_own).then(|| {
+        InstallError::new(
+            format!(
+                "{} is a folder inside the repository {}, so nothing was written.",
+                shown(&root),
+                shown(&top)
+            ),
+            "run install in the folder of the repository; or, when this folder is a project of its own in it, `hard-eng install --root .`".into(),
+        )
+    })
+}
+
 /// `replaces_old`: the older version of Hard Eng goes out first.
 pub fn install(root: &Path, command: &str, replaces_old: bool) -> Result<Outcome, InstallError> {
     if root.as_os_str().is_empty() {
