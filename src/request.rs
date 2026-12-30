@@ -320,7 +320,10 @@ impl Scan {
     }
 
     fn text(&mut self, text: &str, line: usize) {
-        self.shown(text);
+        // A drawing shows as a picture, not as its text.
+        if !self.in_drawing {
+            self.shown(text);
+        }
         if self.in_code {
             if let Some(drawing) = self.drawings.last_mut().filter(|_| self.in_drawing) {
                 drawing.push(text, line);
