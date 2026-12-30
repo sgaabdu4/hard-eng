@@ -229,6 +229,22 @@ fn read(
     Ok((status, body.read_to_vec().map_err(|_| Unread::Cut)?))
 }
 
+impl host::Host {
+    /// A file of the default branch. `None` when that branch has no such file.
+    pub fn file_text(&self, repo: &str, file: &str) -> Result<Option<String>, HostError> {
+        let path = format!("/repos/{repo}/contents/{}", url_path(file));
+        match self.reply_as(&path, host::Side::Raw)? {
+            (404, ..) => Ok(None),
+            (200, body, _) => String::from_utf8(body)
+                .map(Some)
+                .map_err(|_| HostError(format!("GET {path}: the file is no text."))),
+            (status, ..) => Err(HostError(format!(
+                "GET {path}: the host answered {status}."
+            ))),
+        }
+    }
+}
+
 pub(crate) fn url_path(text: &str) -> String {
     text.bytes()
         .map(|byte| {

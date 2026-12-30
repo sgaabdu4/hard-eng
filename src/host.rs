@@ -162,8 +162,9 @@ enum Answer {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     Api,
+    Raw,
     Signed,
 }
 
@@ -542,9 +543,10 @@ impl Host {
             Err(word) => return Answer::Failed(word),
         };
         let mut request = self.agent.get(url);
-        if side == Side::Api {
+        if side != Side::Signed {
+            let form = if side == Side::Raw { ".raw" } else { "" };
             request = request
-                .header("Accept", "application/vnd.github+json")
+                .header("Accept", &format!("application/vnd.github{form}+json"))
                 .header("X-GitHub-Api-Version", "2022-11-28")
                 .header("Authorization", &format!("Bearer {}", self.token));
         }
@@ -559,16 +561,16 @@ impl Host {
         let status = response.status().as_u16();
         let next = match side {
             Side::Signed => Next::No,
-            Side::Api => Next::of(response.headers()),
+            Side::Api | Side::Raw => Next::of(response.headers()),
         };
         let column = match (side, next) {
             (Side::Signed, _) => "-",
-            (Side::Api, Next::Unread) => "next unread",
-            (Side::Api, Next::Yes) => "next yes",
-            (Side::Api, Next::No) => "next no",
+            (_, Next::Unread) => "next unread",
+            (_, Next::Yes) => "next yes",
+            (_, Next::No) => "next no",
         };
         let kept =
-            !(300..400).contains(&status) && (side == Side::Api || (200..300).contains(&status));
+            !(300..400).contains(&status) && (side != Side::Signed || (200..300).contains(&status));
         if !kept {
             self.keep(shown, &status.to_string(), column, None);
             let location = location(response.headers());
@@ -647,8 +649,16 @@ impl Host {
 
     /// The status and the body as they came, for a reader that takes a 403 or a 404 as an answer.
     pub(crate) fn reply(&self, path: &str) -> Result<(u16, Vec<u8>, Next), HostError> {
+        self.reply_as(path, Side::Api)
+    }
+
+    pub(crate) fn reply_as(
+        &self,
+        path: &str,
+        side: Side,
+    ) -> Result<(u16, Vec<u8>, Next), HostError> {
         let url = format!("{}{path}", self.api);
-        match self.fetch(&url, path.to_owned(), Side::Api) {
+        match self.fetch(&url, path.to_owned(), side) {
             Answer::Failed(word) => Err(HostError(format!(
                 "GET {path}: no whole answer was read ({word})."
             ))),
