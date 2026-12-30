@@ -1,7 +1,7 @@
 use super::{Act, Change, Life, Refusal, refuse};
 use crate::git::{self, Between, GitError};
 use crate::review::{Finding, OF_BASE, Point};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
 /// A shorter line, such as `return null;`, can stand in new code too.
@@ -32,7 +32,7 @@ pub(super) fn fault(
 fn fault_of(
     change: &Change,
     finding: &Finding,
-    before: &mut Option<BTreeSet<Vec<u8>>>,
+    before: &mut Option<Counts>,
 ) -> Result<Option<String>, GitError> {
     if !finding.is_of_base() {
         return Ok(finding.nearly_of_base().then(|| {
@@ -62,7 +62,8 @@ fn fault_of(
             None => vec![],
         };
         let at = usize::try_from(line.get()).unwrap_or(usize::MAX) - 1;
-        let Some(row) = text
+        let whole = text.strip_suffix(b"\n").unwrap_or(&text);
+        let Some(row) = whole
             .split(|byte| *byte == b'\n')
             .nth(at)
             .filter(|_| !text.is_empty())
@@ -86,9 +87,9 @@ fn fault_of(
             >= OWN_TEXT
             && match before {
                 Some(before) => before,
-                None => before.insert(old_lines(change, &base)?),
+                None => before.insert(counts(change, &base)?),
             }
-            .contains(row.trim_ascii());
+            .is_moved(row.trim_ascii());
         if !has_moved {
             return Ok(Some(format!(
                 "names line {line} of {file}, which this change writes"
@@ -99,14 +100,35 @@ fn fault_of(
 }
 
 /// Each line that the changed files had before the change.
-fn old_lines(change: &Change, base: &str) -> Result<BTreeSet<Vec<u8>>, GitError> {
-    let mut lines = BTreeSet::new();
-    for path in git::paths_between(&change.top, base, &change.head)? {
-        let text = git::file_at(&change.top, base, &path)?.unwrap_or_default();
-        let rows = text.split(|byte| *byte == b'\n');
-        lines.extend(rows.map(|row| row.trim_ascii().to_owned()));
+/// How often each line stands in the changed files, before and after the change.
+struct Counts {
+    before: BTreeMap<Vec<u8>, usize>,
+    after: BTreeMap<Vec<u8>, usize>,
+}
+
+impl Counts {
+    /// Moved, not copied: the change took the text away where it stood as often as it wrote it.
+    fn is_moved(&self, row: &[u8]) -> bool {
+        let before = self.before.get(row).copied().unwrap_or(0);
+        before > 0 && self.after.get(row).copied().unwrap_or(0) <= before
     }
-    Ok(lines)
+}
+
+fn counts(change: &Change, base: &str) -> Result<Counts, GitError> {
+    let mut sides = [
+        (base, BTreeMap::new()),
+        (change.head.as_str(), BTreeMap::new()),
+    ];
+    for path in git::paths_between(&change.top, base, &change.head)? {
+        for (commit, lines) in &mut sides {
+            let text = git::file_at(&change.top, commit, &path)?.unwrap_or_default();
+            for row in text.split(|byte| *byte == b'\n') {
+                *lines.entry(row.trim_ascii().to_owned()).or_insert(0) += 1;
+            }
+        }
+    }
+    let [(_, before), (_, after)] = sides;
+    Ok(Counts { before, after })
 }
 
 /// The next reader can leave such a point out, so it is recorded before another round or a case.

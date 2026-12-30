@@ -115,12 +115,12 @@ impl Finding {
     /// The claim says so in another form, so it would neither block nor be recorded.
     pub(crate) fn nearly_of_base(&self) -> bool {
         let claim = self.claim.to_ascii_lowercase().replace(['*', '_'], "");
+        let claim = claim.trim_start();
         let is_near = ["on the base", "on base"].iter().any(|words| {
-            claim.match_indices(words).any(|(at, _)| {
-                let rest = claim.get(at + words.len()..).unwrap_or_default();
-                let has_run = |rest: &str| rest.trim_start().starts_with('`');
-                has_run(rest.strip_prefix(':').unwrap_or(rest))
-            })
+            claim
+                .strip_prefix(words)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .is_some_and(|rest| rest.trim_start().starts_with('`'))
         });
         self.kind == Kind::WorthFixing && is_near && !self.is_of_base()
     }
