@@ -692,13 +692,19 @@
       add(null, "noWayBack", 1);
   };
 
-  /** A page that asks who the person is. What lies behind it is another page. */
+  /** A password beside a name or an e-mail address: the page asks who the person is. A key or the password of a file has none. */
   const signIn = () => {
-    const FIELDS =
-      "input[type=password]:not([autocomplete~=new-password]), input[autocomplete~=one-time-code], input[autocomplete~=username], input[autocomplete~=webauthn]";
-    const isTitle = (element) =>
-      element.matches("h1, h2") && /^\s*(sign|log)[ -]?in\b/i.test(element.textContent);
-    if (shown.some((element) => element.matches(FIELDS) || isTitle(element)))
+    const isName = (field) => {
+      const told = ["type", "name", "id", "autocomplete", "aria-label", "placeholder"];
+      const labels = [...(field.labels ?? [])].map((label) => label.textContent);
+      const words = [...told.map((name) => field.getAttribute(name)), ...labels].join(" ");
+      return field.type !== "password" && /e-?mail|user|login/i.test(words);
+    };
+    const fields = shown.filter((element) => element.matches("input"));
+    const passwords = fields.filter((field) =>
+      field.matches("[type=password]:not([autocomplete~=new-password])"),
+    );
+    if (passwords.some(({ form }) => fields.some((field) => field.form === form && isName(field))))
       add(null, "signInPage", 1);
   };
 

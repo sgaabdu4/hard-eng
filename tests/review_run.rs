@@ -459,10 +459,13 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
     lab.git(&["commit", "-qm", "take d out"])?;
     lab.review(&[])?.is_brief(5);
     lab.reply(NONE)?.is(0, "clean");
-    // What was taken out comes back on a branch of its own.
-    lab.commit("d.txt", "four\n")?;
+    // With no open point the change may grow, as for a check that asks for one more file.
+    lab.commit("f.txt", "one\n")?;
+    lab.review(&[])?.is_brief(6);
+    lab.reply(&must_fix("f.txt"))?.is(1, "no more rounds");
+    lab.commit("f.txt", "two\n")?;
     lab.review(&[])?
-        .refuses("this branch now changes more: d.txt");
+        .refuses("5 rounds found a must-fix point, and one is still open in f.txt");
     Ok(())
 }
 
