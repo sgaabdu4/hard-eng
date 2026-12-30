@@ -333,7 +333,7 @@ fn must_fix(file: &str) -> String {
 #[test]
 fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_heard() -> Tested {
     const ASK: &str = "open your next message with what was wrong.";
-    const LOST: &str = "\nFor each changed line that writes stored data ask: can a change that somebody else makes between the read and this write be lost, and what does the person see then?\n";
+    const LOST: &str = "\nFor each changed line that writes stored data ask: can a change that somebody else makes between reading that data and this write be lost, and what does the person see then?\n";
     let kinds = [("must_fix", true), ("worth_fixing", false)];
     for (kind, is_asked) in kinds {
         let lab = Lab::new(&format!("review-correct-{kind}"))?;
@@ -468,6 +468,9 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
         .refuses("this branch now changes more: d2.txt");
     lab.git(&["rm", "-q", "d2.txt"])?;
     lab.git(&["commit", "-qm", "take d out"])?;
+    // A new file would be refused here, so the step names the place for the test.
+    lab.show()?
+        .refuses("Else commit a test, in a file that the last round read, that fails");
     lab.review(&[])?.is_brief(5);
     lab.reply(NONE)?.is(0, "clean");
     // With no open point the change may grow, as for a check that asks for one more file.
@@ -3392,7 +3395,12 @@ fn the_last_round_of_a_part_sends_the_commit_that_takes_it_out_to_the_whole() ->
     let found = parts(&lab.review(&[])?)?;
     let first = found.first().ok_or("no part")?;
     let folder = hard_eng::git::path_text(&first.folder)?;
-    let told = "take the commit that takes it out there too with `git cherry-pick <commit>`, and run `hard-eng check --base <base of work>` there";
+    let step = |program: &str| {
+        format!(
+            "take the commit that takes it out there too with `git cherry-pick <commit>`, and run `{program} check --base <base of work>` there"
+        )
+    };
+    let told = &*step("hard-eng");
     for round in 1..=4 {
         let said = lab.reply_on_part(first, &must_fix("src/one/a.ts"))?;
         assert_eq!(said.out.contains(told), round == 4, "{said:?}");
@@ -3406,6 +3414,10 @@ fn the_last_round_of_a_part_sends_the_commit_that_takes_it_out_to_the_whole() ->
         lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "again"])?;
     }
     lab.on_part(first, &[])?.refuses(told);
+    // The project has the program in its own folder, and nothing of it on the PATH.
+    write(&lab.root, ".git/info/exclude", ".he/\n")?;
+    write(&first.folder, ".he/hard-eng", "")?;
+    lab.on_part(first, &[])?.refuses(&step(".he/hard-eng"));
     Ok(())
 }
 

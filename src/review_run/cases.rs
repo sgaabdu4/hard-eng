@@ -118,6 +118,13 @@ pub(super) fn run(
             (Some(point), _) | (None, [point]) => point.to_string(),
             _ => "<point>".to_owned(),
         };
+        // The rest of an ended branch lands with no new file.
+        let is_last = life.history.blocked_rounds() >= LAST_ROUND;
+        let place = if is_last {
+            ", in a file that the last round read,"
+        } else {
+            ""
+        };
         return refuse(
             format!(
                 "nothing shows yet that the must-fix {} {} is repaired",
@@ -125,7 +132,7 @@ pub(super) fn run(
                 named.join(", ")
             ),
             &format!(
-                "{steps} commit a test that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
+                "{steps} commit a test{place} that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
                 first, first
             ),
         );

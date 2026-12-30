@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "A large branch keeps what was read, a proved test stays proved, and the steps that Hard Eng prints lead on as they stand.",
-  "scope": "The joined review of a large branch, the proof of a renamed or tidied regression test, and words of the answers of review and push, the notes and the page on updates. #2099 stays open.",
+  "outcome": "A large branch keeps what was read, and the steps that Hard Eng prints lead on as they stand.",
+  "scope": "The joined review of a large branch, and words of the answers of review and push, the notes and the page on updates. #2098, #2099 and #2102 stay open.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
@@ -33,7 +33,7 @@
     },
     {
       "id": "clash-in-one-file",
-      "text": "When two parts of a large branch write the same file, only that file is read again, and the rest of both parts counts.",
+      "text": "When the changes of two parts of a large branch clash in one file, only that file is read again, and the rest of both parts counts.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
@@ -60,7 +60,7 @@
     },
     {
       "id": "damaged-record",
-      "text": "A damaged review record is named and not taken for no review.",
+      "text": "When a stored review is damaged, the review of a large branch names its file and does not list all parts again.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
@@ -74,15 +74,6 @@
         "kind": "test",
         "file": "tests/review_run.rs",
         "test": "the_last_round_of_a_part_sends_the_commit_that_takes_it_out_to_the_whole"
-      }
-    },
-    {
-      "id": "tidied-test",
-      "text": "A proved regression test stays proved when a later commit renames it, moves its fixture to a new file or changes the fixed file.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/plan_run.rs",
-        "test": "a_proved_test_that_is_tidied_later_stays_proved"
       }
     }
   ]
