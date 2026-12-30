@@ -1,5 +1,4 @@
-use super::clash::{self, Clash, Way};
-use super::{Life, Record, Round, open_text, stored::open_points};
+use super::{Life, Record, Round, stored::open_points};
 use crate::git::{self, GitError, ObjectGit, Side, Sides};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -12,14 +11,14 @@ const MOST_STATES: usize = 4_000;
 const MOST_JOINS: usize = 200;
 
 /// The last round of a stored life, as the files that it changed.
-pub(super) struct Read<'a> {
-    pub(super) life: &'a Life,
-    pub(super) round: &'a Round,
-    pub(super) files: Vec<Sides>,
+struct Read<'a> {
+    life: &'a Life,
+    round: &'a Round,
+    files: Vec<Sides>,
     /// It left a must-fix point open.
-    pub(super) is_open: bool,
+    is_open: bool,
     /// What the files of the round are at the start of the change, where that is another commit than its own.
-    pub(super) moved: State,
+    moved: State,
 }
 
 /// What clean rounds reach from the start of a change, when Git's own join puts one read diff on the other.
@@ -28,45 +27,20 @@ pub(super) struct Reached<'a> {
     /// Each state, with the state and the round before it.
     came: BTreeMap<State, Option<(State, &'a Life)>>,
     goal: State,
-    /// Where they come nearer than those states, because files that clash were read again or still wait for a reader.
-    clash: Option<Clashed>,
-    /// Rounds with an open must-fix point in a text that the change still has.
-    pub(super) open: Vec<&'a Life>,
 }
 
-struct Clashed {
-    is_whole: bool,
-    state: State,
-    lives: Vec<Life>,
-}
-
-impl<'a> Reached<'a> {
+impl Reached<'_> {
     /// Each line of the change was read.
     pub(super) fn is_whole(&self) -> bool {
-        self.open.is_empty() && self.is_joined()
-    }
-
-    fn is_joined(&self) -> bool {
-        self.came.contains_key(&self.goal) || self.clash.as_ref().is_some_and(|one| one.is_whole)
+        self.came.contains_key(&self.goal)
     }
 
     /// The rounds that are together the change.
     pub(super) fn lives(&self) -> Vec<Life> {
-        match &self.clash {
-            Some(clash) => clash.lives.clone(),
-            None => self.way_to(&self.goal).into_iter().cloned().collect(),
-        }
-    }
-
-    /// The words for the commits of the parts that are left, when the clean rounds clash.
-    pub(super) fn words(&self) -> Option<&[Life]> {
-        self.clash.as_ref().map(|clash| clash.lives.as_slice())
-    }
-
-    fn way_to<'s>(&'s self, mut at: &'s State) -> Vec<&'a Life> {
         let mut lives = Vec::new();
+        let mut at = &self.goal;
         while let Some(Some((before, life))) = self.came.get(at) {
-            lives.push(*life);
+            lives.push((*life).clone());
             at = before;
         }
         lives.reverse();
@@ -75,9 +49,6 @@ impl<'a> Reached<'a> {
 
     /// The state that lacks the fewest files of the change.
     pub(super) fn nearest(&self) -> State {
-        if let Some(clash) = &self.clash {
-            return clash.state.clone();
-        }
         let states = self.came.keys();
         let nearest = states.min_by_key(|state| distance(state, &self.goal));
         nearest.cloned().unwrap_or_default()
@@ -169,26 +140,21 @@ fn beside<'a>(
     Ok(found)
 }
 
-pub(super) struct Joins<'a> {
-    pub(super) objects: &'a ObjectGit,
+struct Joins<'a> {
+    objects: &'a ObjectGit,
     empty: String,
     known: BTreeMap<[Side; 3], Option<Side>>,
 }
 
 /// Why a round reaches no next state.
-pub(super) enum Stopped {
+enum Stopped {
     Conflict,
     /// Git cannot say, or the search is too long.
     Unknown,
 }
 
 impl Joins<'_> {
-    pub(super) fn side(
-        &mut self,
-        before: &Side,
-        now: &Side,
-        after: &Side,
-    ) -> Result<Side, Stopped> {
+    fn side(&mut self, before: &Side, now: &Side, after: &Side) -> Result<Side, Stopped> {
         if now == before || now == after {
             return Ok(after.clone());
         }
@@ -222,7 +188,7 @@ impl Joins<'_> {
 }
 
 /// The number of files in which two states differ.
-pub(super) fn distance(state: &State, goal: &State) -> usize {
+fn distance(state: &State, goal: &State) -> usize {
     let other = state
         .iter()
         .filter(|(path, side)| goal.get(*path) != Some(side));
@@ -242,13 +208,6 @@ pub(super) fn reached<'a>(
     };
     let goal = state(&objects, start, head)?;
     let reads = beside(&objects, records, start, &goal)?;
-    // Each push comes here, and with no round to join there is nothing to ask Git.
-    if !reads.is_empty() && clash::is_cut_at(root, start)? {
-        return Ok(Reached {
-            goal,
-            ..Reached::default()
-        });
-    }
     let mut joins = Joins {
         objects: &objects,
         empty: git::empty_tree(root)?,
@@ -258,10 +217,7 @@ pub(super) fn reached<'a>(
     let mut found = Reached {
         came: BTreeMap::from([(State::new(), None)]),
         goal,
-        clash: None,
-        open: Vec::new(),
     };
-    found.open = open_text::rounds(root, &objects, records, start, head)?;
     // The state nearest to HEAD goes first.
     while let Some((_, state)) = waiting.pop_first() {
         let (mut clean, mut open) = (BTreeMap::new(), BTreeSet::new());
@@ -285,43 +241,9 @@ pub(super) fn reached<'a>(
             waiting.insert((distance(&next, &found.goal), next.clone()));
             found.came.insert(next, Some((state.clone(), life)));
         }
-        if found.is_joined() || found.came.len() > MOST_STATES {
+        if found.is_whole() || found.came.len() > MOST_STATES {
             break;
         }
     }
-    if !found.is_joined() {
-        found.clash = clashed(root, &found, joins, &reads, [start, head])?;
-    }
     Ok(found)
-}
-
-fn clashed<'a>(
-    root: &Path,
-    found: &Reached<'a>,
-    joins: Joins,
-    reads: &[Read<'a>],
-    ends: [&str; 2],
-) -> Result<Option<Clashed>, GitError> {
-    if reads.iter().all(|read| read.is_open) {
-        return Ok(None);
-    }
-    let mut clash = Clash::new(root, joins, reads, ends, &found.goal)?;
-    let state = found.nearest();
-    let least = clash.left(&state);
-    let mut ways = clash.earlier()?;
-    ways.push(Way::default());
-    ways.push(Way::whole(found.way_to(&state), state));
-    let mut best: Option<((usize, usize), Way)> = None;
-    for way in ways {
-        let way = clash.go_on(way);
-        let left = clash.left(&way.state);
-        if left < best.as_ref().map_or(least, |(left, _)| *left) {
-            best = Some((left, way));
-        }
-    }
-    Ok(best.map(|(_, way)| Clashed {
-        is_whole: clash.is_whole(&way),
-        state: way.state,
-        lives: way.lives.into_iter().cloned().collect(),
-    }))
 }

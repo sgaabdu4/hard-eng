@@ -1,5 +1,3 @@
-mod unnamed;
-
 use crate::booking::{self, Hashing};
 use crate::forms;
 use crate::index_times;
@@ -12,7 +10,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-pub(crate) use unnamed::{branches_with, unnamed_commit, unnamed_commit_with, unnamed_words};
 
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
@@ -2973,6 +2970,24 @@ pub(crate) fn has_unnamed(root: &Path, base: &str, head: &str) -> Result<bool, G
     Ok(!out.is_empty())
 }
 
+/// A commit of a tree that no name points to. The same words give the same commit every time.
+pub(crate) fn unnamed_commit(
+    root: &Path,
+    tree: &str,
+    parent: Option<&str>,
+) -> Result<String, GitError> {
+    let mut command = git_command(root)?;
+    for side in ["AUTHOR", "COMMITTER"] {
+        command
+            .env(format!("GIT_{side}_NAME"), "hard-eng")
+            .env(format!("GIT_{side}_EMAIL"), UNNAMED)
+            .env(format!("GIT_{side}_DATE"), "@0 +0000");
+    }
+    let mut args = vec!["commit-tree", tree, "-m", "hard-eng batch"];
+    args.extend(parent.iter().flat_map(|parent| ["-p", *parent]));
+    written_id(command, &args)
+}
+
 fn written_id(command: Command, args: &[&str]) -> Result<String, GitError> {
     Ok(utf8(&finished(command, args)?)?.trim().to_owned())
 }
@@ -4590,13 +4605,6 @@ impl Side {
             GITLINK => Some("commit"),
             _ => Some("blob"),
         }
-    }
-}
-
-impl Side {
-    /// The object of a plain file.
-    pub(crate) fn file(&self) -> Option<&str> {
-        self.mode.starts_with("100").then_some(&self.object)
     }
 }
 
