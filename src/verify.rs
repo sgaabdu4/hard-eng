@@ -993,6 +993,16 @@ fn verify_changed(
     };
 
     ledger.note_failure(&tested);
+    for (is_edited, file, line, name) in ran.iter().flat_map(|ran| flaky(loaded, ran)) {
+        if !is_edited {
+            let line = line.map_or_else(String::new, |line| format!(":{line}"));
+            ledger.told.push(format!(
+                "flaky: {}{line} {} failed first and passed only when it ran again, so this result is not stored. Next step: repair what makes it fail.",
+                crate::plain::one_line(&file),
+                crate::plain::one_line(&name)
+            ));
+        }
+    }
     let source = match (&ran, &tested.outcome) {
         (None, _) => Source::NoRun,
         (Some(_), Outcome::Invalid(why)) => Source::NotProven(why.clone()),
@@ -1670,7 +1680,11 @@ impl Reuse {
             };
             let (mut ran, mut tested) = start()?;
             let bun = &naming.options.tools.bun;
-            if db_calls::counting(loaded)?.is_to_blame((loaded, bun), lease, &tested.outcome)? {
+            // A test that passed on its second try is a finding too, and no fault of the counting.
+            let is_red = ran.starts.iter().any(|start| start.code != Some(0));
+            if is_red
+                && db_calls::counting(loaded)?.is_to_blame((loaded, bun), lease, &tested.outcome)?
+            {
                 (ran, tested) = start()?;
             }
             if tested.outcome != Outcome::Pass || scope.is_part && scope.tests.len() < MANY {
@@ -1817,6 +1831,11 @@ fn save(
         if holds(&junit) || lcov.as_deref().is_some_and(holds) {
             return Ok(Saved::Refused(
                 "an output holds the checkout path".to_owned(),
+            ));
+        }
+        if report::may_be_flaky(&junit) {
+            return Ok(Saved::Refused(
+                "a test passed only when it ran again".to_owned(),
             ));
         }
         outputs.push(Output { code, junit, lcov });
@@ -2119,12 +2138,54 @@ fn test_job(
         }
     }));
     let evidence = evidence_of(dir, ran)?;
+    let edited = flaky(loaded, ran).filter(|one| one.0);
+    let edited = edited.map(|(_, file, line, name)| report::Location {
+        file,
+        line,
+        rule: Some(format!("failed test: {name}")),
+        message: Some("it failed first and passed only when it ran again".to_owned()),
+    });
     Ok(Job {
         name: jobs::TEST,
-        outcome: crate::dart_jobs::merged([outcome, Outcome::of(scope.missing())].into_iter()),
+        outcome: crate::dart_jobs::merged(
+            [
+                outcome,
+                Outcome::of(edited.collect()),
+                Outcome::of(scope.missing()),
+            ]
+            .into_iter(),
+        ),
         skipped: false,
         evidence,
         inputs,
+    })
+}
+
+fn only_moved(loaded: &work::Loaded, file: &str) -> bool {
+    let Ok(now) = fs::read(loaded.root.join(file)) else {
+        return false;
+    };
+    let mut gone = loaded.changes.iter().filter(|change| change.deleted);
+    gone.any(|old| {
+        let before = git::file_at(&loaded.root, &loaded.base, &old.path);
+        before.is_ok_and(|before| before.is_some_and(|before| before == now))
+    })
+}
+
+/// The tests that passed only when they ran again, each with whether the change edits its file. A file that only moved
+/// is not edited.
+fn flaky<'a>(
+    loaded: &'a work::Loaded,
+    ran: &'a Ran,
+) -> impl Iterator<Item = (bool, String, Option<u32>, String)> + 'a {
+    let found = ran
+        .starts
+        .iter()
+        .flat_map(|start| report::junit_flaky(&start.junit, &start.folder));
+    found.map(|(file, line, name)| {
+        let mut changes = loaded.changes.iter();
+        let is_edited = changes.any(|change| change.path == file) && !only_moved(loaded, &file);
+        (is_edited, file, line, name)
     })
 }
 

@@ -211,6 +211,27 @@ fn a_run_with_a_failed_test_judges_nothing_and_says_so() -> Fine {
 }
 
 #[test]
+fn a_test_that_passed_on_its_second_try_is_no_fault_of_the_counting() -> Fine {
+    let repo = project("db-calls-second-try", &orders(&[OWNER, TAKE]))?;
+    let mark = repo.root.with_extension("tried");
+    let flaky = format!(
+        "\ntest(\"second try\", () => {{\n\tconst tried = existsSync({mark:?});\n\twriteFileSync({mark:?}, \"\");\n\texpect(tried).toBe(true);\n}}, {{ retry: 1 }});\n"
+    );
+    write(
+        &repo.root,
+        "packages/shared/src/orders.test.ts",
+        &format!("import {{ existsSync, writeFileSync }} from \"node:fs\";\n{TEST}{flaky}"),
+    )?;
+    let (said, end) = judged(&repo, &orders(&[OWNER_TWICE, TAKE]))?;
+    assert!(mark.exists(), "{said}");
+    let line = "failed test: second try: it failed first and passed only when it ran again";
+    assert!(said.contains(line), "{said}");
+    assert_eq!(end, Some(Outcome::Failure), "{said}");
+    fs::remove_file(mark)?;
+    Ok(())
+}
+
+#[test]
 fn a_failed_call_that_nobody_waits_for_fails_the_tests_as_before() -> Fine {
     let repo = project("db-calls-floating", &orders(&[OWNER, TAKE]))?;
     let test = TEST
