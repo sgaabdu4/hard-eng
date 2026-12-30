@@ -52,7 +52,7 @@ TIMING_HOURS = {
 TIMING_FIELDS = tuple(TIMING_HOURS)
 SECRET = re.compile(r"\b(?:[0-9a-f]{32,}|ATTA[0-9A-Za-z]{20,})\b", re.IGNORECASE)
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-SKIP_LINE = re.compile(r"^(?:!\[|```|https?://)")
+SKIP_LINE = re.compile(r"^(?:!\[|```|https?://\S+$)")
 LINK = re.compile(r"https?://\S+")
 BOLD_LEAD = re.compile(r"^(?:#+\s+)?(?:@\w+\s+)*\*\*.+\*\*")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
@@ -97,7 +97,7 @@ def refuse_wall(body: str) -> None:
     lines = [line.strip() for line in body.splitlines()]
     prose = [line for line in lines if line and not SKIP_LINE.match(line)]
     plain = LINK.sub("", "\n".join(prose))
-    if "`" in plain:
+    if "`" in plain or "```" in body:
         raise TrelloError("Card text has code formatting; say it in plain words")
     if word := JARGON.search(plain):
         raise TrelloError(
@@ -112,13 +112,14 @@ def refuse_wall(body: str) -> None:
         ]
         items = BULLET_BREAK.split("\n" + "\n".join(kept))
         for item in items:
-            sentences = [s for s in SENTENCE_END.split(" ".join(item.split())) if s]
+            spaced = " ".join(item.replace("**", "").split())
+            sentences = [s for s in SENTENCE_END.split(spaced) if s]
             if len(sentences) > 3:
                 raise TrelloError(
                     f"A paragraph has {len(sentences)} sentences; use bullets"
                 )
             for sentence in sentences:
-                if (words := len(sentence.replace("**", "").split())) > 25:
+                if (words := len(sentence.split())) > 25:
                     raise TrelloError(
                         f"A sentence has {words} words; keep each to 25 or fewer: "
                         + " ".join(sentence.split()[:6])
@@ -316,10 +317,12 @@ def inspect_trigger(main: Path) -> Obj:
     descriptor = Path.home() / TRIGGER_DESCRIPTOR
     try:
         raw = json.loads(descriptor.read_text())
+    except FileNotFoundError:
+        return {"installed": False}
     except (OSError, ValueError):
-        return {"installed": False}
+        raw = None
     if not isinstance(raw, dict):
-        return {"installed": False}
+        return {"installed": False, "unreadable": f"~/{TRIGGER_DESCRIPTOR} cannot be read; repair it"}
     app_dir = raw.get("appDir")
     register_cmd = raw.get("register")
     if (

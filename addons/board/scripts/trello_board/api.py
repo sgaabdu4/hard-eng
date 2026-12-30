@@ -100,7 +100,7 @@ OPENER = urllib.request.build_opener(StripAuthRedirects())
 def read_body(error: urllib.error.HTTPError) -> bytes:
     try:
         return error.read()
-    except OSError:
+    except (OSError, http.client.HTTPException):
         return b""
 
 

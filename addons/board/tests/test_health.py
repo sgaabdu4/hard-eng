@@ -578,10 +578,12 @@ class Health(Case):
 
         descriptor = fake_home / ".config" / "trello-coordinator" / "trigger.json"
         descriptor.parent.mkdir(parents=True)
+        unreadable = "~/.config/trello-coordinator/trigger.json cannot be read; repair it"
+        broken = {"installed": False, "unreadable": unreadable}
         descriptor.write_text("{broken json")
-        assert project.run("probe").payload["trigger"] == {"installed": False}
+        assert project.run("probe").payload["trigger"] == broken
         descriptor.write_text("[]")
-        assert project.run("probe").payload["trigger"] == {"installed": False}
+        assert project.run("probe").payload["trigger"] == broken
 
         app_dir = tmp_path / "board-trigger"
         app_dir.mkdir()

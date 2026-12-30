@@ -20,7 +20,7 @@ Board writes (`comment` to `archive` and `detach` below) run only in the main ch
 | `member <card> add\|remove <username>` | Adds or removes a board member. |
 | `tick <card> <item> [--undo]` | Marks a checklist item. |
 | `label <card> add\|remove <label>` | Adds or removes a label. |
-| `update <card> [--name TEXT] [--due ISO-with-offset] [--from ID] [--said WORDS] [--renumber]` | Renames or numbers it, or sets the owner's [due date](due-dates.md). |
+| `update <card> [--name TEXT] [--due ISO-with-offset] [--from ID] [--said WORDS] [--renumber]` | Renames it under its number, numbers it, or sets the owner's [due date](due-dates.md). |
 | `upload <card> PATH ...` | Attaches files and prints their Markdown. |
 | `archive <card> --into CARD` | Notes the original on the copy and closes it. |
 | `detach <card> <attachment-id> ...` | Deletes attachments, such as an old mockup. |

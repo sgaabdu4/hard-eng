@@ -2,7 +2,7 @@
 
 ## Card text
 
-- Write for a reader without technical knowledge: one idea per sentence, 20 words or fewer, active voice, everyday words. Say what they see and tap, never how it was built.
+- Write for a reader without technical knowledge: one idea per sentence, 25 words or fewer, active voice, everyday words. Say what they see and tap, never how it was built.
 - Put the result or question in a bold first line, then bullets or numbered steps. `comment` and `new` refuse long sentences and paragraphs, code formatting and developer words.
 - Ask one question at a time: tagged, with one line of context and the recommendation first. Never repeat a question by card number alone.
 - Sound like a person: vary the words and use no fixed opener.

@@ -56,6 +56,18 @@ const PROOFS: &[&str] = &[
     "test_requests.Requests.test_a_later_move_to_the_same_list_is_not_claimed_instead_of_ours",
     "test_requests.Requests.test_our_move_is_found_behind_twenty_later_changes",
     "test_requests.Requests.test_an_old_move_behind_twenty_changes_is_not_claimed",
+    "test_faults.Faults.test_a_link_to_another_board_or_card_is_refused_in_each_comment",
+    "test_faults.Faults.test_a_new_card_keeps_its_description_when_the_comment_fails",
+    "test_faults.Faults.test_open_work_beside_finished_work_waits_on_us",
+    "test_faults.Faults.test_the_word_unresolved_is_no_wait_for_the_resolve",
+    "test_faults.Faults.test_a_done_card_asks_for_no_needs_label",
+    "test_faults.Faults.test_a_rename_keeps_the_card_number",
+    "test_faults.Faults.test_a_link_with_a_title_gives_its_address_alone",
+    "test_faults.Faults.test_an_interrupted_answer_is_reported",
+    "test_faults.Faults.test_a_damaged_trigger_file_is_told_apart_from_none",
+    "test_faults.Faults.test_a_long_attachment_name_is_saved",
+    "test_faults.Faults.test_a_bad_date_or_undecodable_text_is_an_error_message",
+    "test_faults.Faults.test_markdown_hides_no_prose_rule",
 ];
 
 struct Run {

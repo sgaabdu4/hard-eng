@@ -12,7 +12,7 @@ REAL_CASE = "Waiting for real case"
 OPEN_WORK = frozenset({"todo", "doing", "urgent"})
 TRELLO_ID = re.compile(r"[0-9a-f]{24}")
 TOUCHES = frozenset({"comment", "move", "created"})
-WORKING = r"\b(?:I am (?:fixing|building|changing)|I will fix|being built|waits for the #\d+ fix)\b"
+WORKING = r"\b(?:I(?: am|['’]m) (?:fixing|building|changing)|I will fix|being built|waits for the #\d+ fix)\b"
 INTENT = (
     r"\bI(?: am|['’]m) (?:fixing|building|changing|adding|checking|making|watching|writing|looking"
     r"|testing|updating|sending|posting|going to)\b"
@@ -284,6 +284,7 @@ def label_gap(ctx: Context, view: View, person: str, label: str) -> str:
     has = label in view.labels
     asked = person.lower() in {name for _, name in view.questions}
     asked = asked or (view.role == "testing" and person.lower() in view.owed)
+    asked = asked and view.role != "done"
     if has and not asked:
         return f"{label} is set with no open question to @{person}"
     if asked and not has:
@@ -309,7 +310,9 @@ def waits_on_us(ctx: Context, view: View) -> list[Item]:
     pattern = {"testing": WAITS, "doing": WAITS_IN_DOING}.get(view.role)
     if not ours or pattern is None:
         return []
-    if says(pattern, ours.text) and not says(LIVE, ours.text):
+    body = plain(ours.text)
+    ends = [found.end() for found in LIVE.finditer(body)]
+    if pattern.search(body[ends[-1] if ends else 0 :]):
         return [from_event(view, ours)]
     return []
 
