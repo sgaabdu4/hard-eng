@@ -558,9 +558,10 @@ fn a_second_run_does_not_repeat_the_jobs_that_finished_and_a_change_repeats_them
 
 /// The process of the type job below this run.
 #[cfg(target_os = "linux")]
-fn has_compiler(run: u32) -> bool {
+fn compiler(run: u32) -> Option<i32> {
     let children = fs::read_dir("/proc").into_iter().flatten().flatten();
-    children.map(|entry| entry.path()).any(|process| {
+    let mut children = children.map(|entry| entry.path());
+    let found = children.find(|process| {
         let is_child = fs::read_to_string(process.join("status"))
             .is_ok_and(|status| status.lines().any(|line| line == format!("PPid:\t{run}")));
         let words = fs::read(process.join("cmdline")).unwrap_or_default();
@@ -568,12 +569,15 @@ fn has_compiler(run: u32) -> bool {
             && words
                 .split(|byte| *byte == 0)
                 .any(|word| word == b"--listFiles")
-    })
+    })?;
+    found.file_name()?.to_str()?.parse().ok()
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn a_stopped_run_keeps_its_finished_jobs_and_stores_no_findings() -> Fine {
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
     let repo = ready("whole-stopped")?;
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let mut run = ws::program()?
@@ -588,14 +592,17 @@ fn a_stopped_run_keeps_its_finished_jobs_and_stores_no_findings() -> Fine {
         .stderr(std::process::Stdio::piped())
         .spawn()?;
     let id = run.id();
-    while !has_compiler(id) {
+    let job = loop {
+        if let Some(job) = compiler(id) {
+            break Pid::from_raw(job);
+        }
         assert!(run.try_wait()?.is_none(), "no type job was seen");
         std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-    let sent = std::process::Command::new("kill")
-        .args(["-INT", &id.to_string()])
-        .status()?;
-    assert!(sent.success());
+    };
+    // The job waits until the run has its signal, or it can end first on a machine with much to do.
+    kill(job, Signal::SIGSTOP)?;
+    kill(Pid::from_raw(i32::try_from(id)?), Signal::SIGINT)?;
+    kill(job, Signal::SIGCONT)?;
     let out = run.wait_with_output()?;
     let said = text(&out.stdout) + &text(&out.stderr);
     assert!(said.contains("stopped: "), "{said}");
