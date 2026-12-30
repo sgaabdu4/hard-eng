@@ -653,3 +653,51 @@ fn the_time_before_a_booked_start_is_no_silence_of_the_tool() -> Test {
     fs::remove_dir_all(s.dir)?;
     Ok(())
 }
+
+#[test]
+fn each_live_process_is_counted_once_and_named_once() -> Test {
+    let s = schedule(temp());
+    let held = [
+        s.acquire("one", jobs::TEST, false, Path::new(""))?,
+        s.acquire("one", jobs::TEST, false, Path::new(""))?,
+        s.acquire("one", jobs::TEST, false, Path::new(""))?,
+    ];
+    let mut owner = Command::new("cat")
+        .process_group(0)
+        .stdin(Stdio::piped())
+        .spawn()?;
+    let pid = owner.id();
+    let start = linux::leader_start(pid)?;
+    s.update(|table| {
+        for (lease, project) in table.leases.values_mut().zip(["first", "second", "third"]) {
+            lease.owner = Process { pid, start };
+            lease.project = project.into();
+            lease.booked = 1;
+        }
+        let one = 512 * 1024;
+        let (used, holders) = table.occupied(&s.dir)?;
+        assert_eq!(used, one, "the whole process is compared with all its bookings");
+        assert_eq!(holders, [format!("first PID {pid} ({one} KiB)")]);
+        for lease in table.leases.values_mut() {
+            lease.booked = 1024 * 1024;
+        }
+        assert_eq!(table.occupied(&s.dir)?.0, 3 * 1024 * 1024);
+        if let Some(lease) = table.leases.values_mut().next() {
+            lease.finished = true;
+            lease.groups = vec![pid];
+            lease.starts = BTreeMap::from([(pid, start)]);
+            lease.booked = 7;
+        }
+        let (used, holders) = table.occupied(&s.dir)?;
+        assert_eq!(used, 2 * 1024 * 1024 + 7, "a finished one keeps its booking");
+        assert_eq!(holders.len(), 1);
+        Ok(())
+    })?;
+    drop(owner.stdin.take());
+    assert!(owner.wait()?.success());
+    for booking in held {
+        booking.finish(Cost::default())?;
+    }
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}
