@@ -12,6 +12,17 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const LARGEST: u64 = 64 * 1024;
+const PROJECT: &str = "project-folder";
+
+fn branch_of(scope: &str) -> Option<&str> {
+    let name = scope.strip_prefix("branch ")?;
+    (!name.contains(' ')).then_some(name)
+}
+
+/// The mark that the branch of the question was there when it was asked.
+fn had_branch(question: &Question) -> String {
+    format!("{}.had-branch", question.id())
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,6 +239,34 @@ impl Shelf {
 
     pub(super) fn is_marked(&self, name: &str) -> bool {
         self.names.iter().any(|known| known == name)
+    }
+
+    /// Keeps what can tell later that the branch of the question, or its project, is gone.
+    pub(super) fn place(&self, question: &Question, root: &Path) -> Result<(), String> {
+        let Ok(common) = git::common_dir(root) else {
+            return Ok(());
+        };
+        let common = fs::canonicalize(&common).unwrap_or(common);
+        if let Some(folder) = common.to_str() {
+            write(&self.folder, PROJECT, folder)?;
+        }
+        let had = |name| git::has_branch(&common, name).unwrap_or(false);
+        match branch_of(&question.scope) {
+            Some(name) if had(name) => self.mark(&had_branch(question)),
+            _ => Ok(()),
+        }
+    }
+
+    /// Why nobody needs the answer any more. What cannot be read leaves the question open.
+    pub(super) fn ended(&self, question: &Question) -> Option<&'static str> {
+        let folder = PathBuf::from(fs::read_to_string(self.folder.join(PROJECT)).ok()?);
+        if let Err(why) = fs::symlink_metadata(&folder) {
+            return (why.kind() == ErrorKind::NotFound).then_some("its project folder is gone");
+        }
+        let name = branch_of(&question.scope).filter(|_| self.is_marked(&had_branch(question)))?;
+        let is_gone = matches!(git::has_branch(&folder, name), Ok(false))
+            && matches!(git::follows_all_branches(&folder), Ok(true));
+        is_gone.then_some("its branch is gone or has another name")
     }
 
     /// Each question, or the fault of its file.
