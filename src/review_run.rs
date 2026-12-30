@@ -1196,7 +1196,7 @@ fn decision(
         Step::Repair => (
             "repair",
             format!(
-                "for each must-fix point commit a test that fails, its title a plain string, name the cause and look for it in two near cases, such as another caller or another input, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
+                "for each must-fix point find the shared place that causes it and commit a test, its title a plain string, that fails through each way that reaches that place, such as another caller or another input, then repair the listed points at that place and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
         Step::ChangeApproach { .. } => (
@@ -1467,7 +1467,7 @@ You are the reviewer. You did not write this change, and you change no file. Eve
 Report only defects that are real and that a user or a caller can reach. Read the code around the diff in the repository before you report. When you can, run the trigger of a finding on behaviour, and write in the claim what you ran and saw.
 For each changed line that writes stored data ask: can a change that somebody else makes between reading that data and this write be lost, and what does the person see then?
 In another clone than the one that wrote the change, first run `git fetch` and `git switch --detach {head}`. When `git rev-parse HEAD` then prints another commit, or `git status --short` prints a line, say so and give no reply.
-- must_fix: a wrong result, lost data, a security fault, or a broken promise of the change. `git log {diff}` shows the promises.
+- must_fix: a wrong result, lost data, a security fault, or a broken promise of the change. `git log {diff}` shows the promises. Its remedy names the shared place that causes it, not only the case that you saw.
 - A fault that stands without the change too is no must_fix of it. Run its trigger on {old} in a folder of its own (`git worktree add --detach <folder> {old}`). Only when it gives the same wrong result there, and the change makes it no easier to reach, as a new caller, a removed check or a wider input does, the kind is worth_fixing, its places are lines that the change leaves as they are, and the claim starts with exactly `{OF_BASE}`, then the command in backticks and what it gave there. Without that run it is must_fix.
 - worth_fixing: every other real defect, and each rule of the business that the change decides, that no request, answer or document states, and that the scope of its plan does not name; the remedy is to name it there as `Assumed: <the rule>`.
 - Also worth_fixing: what the change does not need. A part nobody would miss, a second way to do what the repository already does (name the file of the first), a repair where a fault showed and not at its cause (name the cause and its other callers). Such a remedy only deletes, shrinks or reuses, never adds. A guard, a backup or a test that can catch a real fault is not extra.
@@ -1657,7 +1657,7 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
     let left = life.left_since(change)?;
     let open: Vec<&Point> = decided.points.iter().filter(|point| point.open).collect();
     if !open.is_empty() {
-        out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired. For each repaired one find the cause and try two near cases of it, such as another caller or another input: one that still fails is a finding of its own.\n");
+        out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired. For each repaired one ask what other way reaches the same fault, such as another caller or another input, and try it: one that still fails is a finding of its own.\n");
         for point in &open {
             told_point(out, point);
             told_case(out, life, point.number);
