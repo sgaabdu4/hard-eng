@@ -46,6 +46,9 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
         Reason::NotTextOrList => {
             "is not text and not a list. Next step: list the other places of the same cause, or write the search that found none.".into()
         }
+        Reason::NotFlow => {
+            "is not one sentence and not a list of one or two Mermaid texts, such as [\"flowchart TD\\n  a --> b\"]. Next step: list the way before and the new way with no code fence, only the new way when there was none, or say in one sentence on one line, with no code or markup, why the way stays the same.".into()
+        }
         Reason::UnsupportedKind => {
             "is not a known kind. Next step: use test, journey, regression, rule, pin or service.".into()
         }
@@ -148,6 +151,8 @@ pub(crate) fn test_as_fix(file: &str) -> String {
         "proof.fixes names the test file {file}, and a change of a test is no fix. Next step: name the files of the code that the fix changes."
     )
 }
+
+pub(crate) const NO_FLOW: &str = "flow is missing. Next step: add it while the way of now is in view: two Mermaid texts, the way before and the new way, or only the new way when there was none, or one sentence when the way stays the same. The request shows it to the person.";
 
 pub(crate) const HELD_TEST: &str = "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test when this test already failed at the base.";
 
