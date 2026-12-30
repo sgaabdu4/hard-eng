@@ -567,15 +567,15 @@ impl Life {
     }
 
     /// After the last round, while a must-fix point is open, the change may only get smaller: fewer files than the last
-    /// round read, no new one, and none of that point. So the rounds end.
-    fn refuse_endless(&self, change: &Change) -> Result<(), Refusal> {
+    /// round read, no new one, and none of that point. So the rounds end. The files that are left once the part is out.
+    fn refuse_endless(&self, change: &Change) -> Result<Option<BTreeSet<String>>, Refusal> {
         let found = self.history.blocked_rounds();
         let Some(round) = self.rounds.last().filter(|_| found >= LAST_ROUND) else {
-            return Ok(());
+            return Ok(None);
         };
         let points = self.blocking();
         if points.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
         let plain = |from: &str, to: &str| -> Result<BTreeSet<String>, GitError> {
             let paths = git::paths_between(&change.top, from, to)?;
@@ -598,7 +598,7 @@ impl Life {
         } else if now.len() == read.len() {
             "one is open, and no file was taken out of this branch".into()
         } else {
-            return Ok(());
+            return Ok(Some(now));
         };
         refuse(
             format!("{found} rounds found a must-fix point, and {why}"),
@@ -811,14 +811,18 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             if is_open && whole.is_none() {
                 waits(find_first::look_before(root, asked, start, head))?;
             }
-            if let Some(life) = &life {
-                life.refuse_endless(&change)?;
-            }
+            let rest = match &life {
+                Some(life) => life.refuse_endless(&change)?,
+                None => None,
+            };
             let mut life = life;
             if let Some(life) = &mut life
                 && !life.rounds.is_empty()
             {
-                cases::run(life, &change, bun)?;
+                if let Some(rest) = &rest {
+                    cases::leave(life, &change, rest)?;
+                }
+                cases::run(life, &change, rest.is_some(), bun)?;
                 record.keep(place, life.clone());
                 shelf.save(record)?;
             }

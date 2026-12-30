@@ -656,11 +656,9 @@
     const height = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0);
     return Math.max(width, 0) * Math.max(height, 0);
   };
-  /** What began to move with the step. One that ended before it is still listed when it keeps its last frame. */
-  const begun = (state) => document.getAnimations().filter((one) => !state.moving.has(one));
   /** A large part of the content that starts see-through and takes long to show. */
   const notePale = (state) => {
-    for (const one of begun(state)) {
+    for (const one of document.getAnimations()) {
       const { target, pseudoElement } = one.effect ?? {};
       if (!target || pseudoElement || target.closest(`${POPUPS}, [role=alert], [role=status]`))
         continue;
@@ -723,7 +721,6 @@
       open: new Set([...document.querySelectorAll(POPUPS)].filter(isShown)),
       popups: new Map(),
       stood: new Set(all()),
-      moving: new Set(document.getAnimations()),
       lists: rowsOf(),
     };
     const state = kept.watch;

@@ -57,16 +57,41 @@ pub(super) fn keep(life: &mut Life, case: Case) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Each open must-fix point needs a case, and the test of each case, also of a round before, passes on HEAD.
+/// Ends each case whose point and test left the change with the part that was taken out. `rest` holds the files that are left.
+pub(super) fn leave(
+    life: &mut Life,
+    change: &Change,
+    rest: &BTreeSet<String>,
+) -> Result<(), Refusal> {
+    let folder = git::prefix(&change.root)?;
+    let points = [life.history.repaired(), life.blocking()].concat();
+    life.cases.retain(|case| {
+        let ShownBy::Test { file, .. } = &case.shown_by else {
+            return true;
+        };
+        let test = git::plain_path(format!("{folder}{file}").as_bytes());
+        let Some(point) = points.iter().find(|point| point.number == case.point) else {
+            return true;
+        };
+        let finding = &point.finding;
+        let mut places = std::iter::once(finding.place()).chain(finding.other_places());
+        rest.contains(&test) || places.any(|place| rest.contains(place.file()))
+    });
+    Ok(())
+}
+
+/// Each open must-fix point needs a case, and the test of each case, also of a round before, passes on HEAD. A point whose
+/// part is out needs none: a new test file would be refused.
 pub(super) fn run(
     life: &mut Life,
     change: &Change,
+    is_part_out: bool,
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<(), Refusal> {
     let bare: Vec<Point> = life
         .blocking()
         .into_iter()
-        .filter(|point| case_of(life, point.number).is_none())
+        .filter(|point| !is_part_out && case_of(life, point.number).is_none())
         .collect();
     if let Some(first) = bare.first() {
         let named: Vec<String> = bare.iter().map(|point| point.number.to_string()).collect();
