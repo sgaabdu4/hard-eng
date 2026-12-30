@@ -288,6 +288,9 @@ fn a_guide_is_printed_as_it_is_and_the_same_each_time() -> Tested {
         said.contains("Next step:") && said.contains("- plan:"),
         "{said}"
     );
+    // The last word of a web guide is enough when no other guide ends with it.
+    let whole = passed(read(&["ui-behaviors/motion"], Path::new("."))?)?;
+    assert_eq!(passed(read(&["motion"], Path::new("."))?)?, whole);
     let wrong = read(&["plan", "build"], Path::new("."))?;
     assert_eq!(wrong.status.code(), Some(2));
     Ok(())
