@@ -294,13 +294,14 @@ pub(super) fn reached<'a>(
         return Ok(Reached::default());
     };
     let goal = state(&objects, start, head)?;
-    if clash::is_cut_at(root, start)? {
+    let reads = beside(&objects, records, start, &goal)?;
+    // Each push comes here, and with no round to join there is nothing to ask Git.
+    if !reads.is_empty() && clash::is_cut_at(root, start)? {
         return Ok(Reached {
             goal,
             ..Reached::default()
         });
     }
-    let reads = beside(&objects, records, start, &goal)?;
     let mut joins = Joins {
         objects: &objects,
         empty: git::empty_tree(root)?,
