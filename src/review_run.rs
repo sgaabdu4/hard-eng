@@ -1,9 +1,7 @@
 mod cases;
-mod clash;
 mod error_text;
 mod form;
 mod joined;
-mod open_text;
 mod part;
 mod renamed;
 mod size;

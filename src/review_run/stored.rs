@@ -1,4 +1,3 @@
-use super::clash;
 use super::joined::reached;
 use super::{Change, Life, Loop, Record, Refusal, Round, decide, shelf_folder};
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
@@ -74,11 +73,6 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
             };
             if points > 0 { &mut open } else { &mut clean }.push(found);
         }
-    }
-    // Each push comes here, so Git is asked only where the answer can take a round away.
-    let is_other = |held: &Held| held.start != start;
-    if clean.iter().any(is_other) && clash::is_cut_at(root, start).map_err(fault)? {
-        clean.retain(|held| held.start == start);
     }
     let mut unsettled = Vec::new();
     for held in open {
