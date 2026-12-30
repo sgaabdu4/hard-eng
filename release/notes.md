@@ -1,13 +1,14 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.31
+## New in 0.1.32
 
-- **A hang is gone:** when a test fails, `verify` no longer waits for memory that it holds itself, so it ends and shows the failure (#2074).
-- **Reviews:** a test that comes in the same commit as the repair, or after it, now counts as proof for a point of a review, when it fails on the code that the reader read and the branch still starts at the same commit of its base (#2064).
-- **Newest version:** in a project that pins its version, a session hears at its start when a newer Hard Eng is out, with the command that moves the project. An issue for Hard Eng from a project that is behind is stopped first, and the answer asks for a try on the newest version, with the command for it. For the GitHub connection of Claude Code this needs the new hook settings, which `pin move` writes.
-- **Open results:** when a check is red, ran out of time or left tests owed at the end of a turn, and only you saw that line, the agent now gets it beside your next words, one time. Antigravity has no event for your words, so there the agent does not get it. A review with a must-fix point asks the agent to correct what it told you.
+- **Tests that pass only on a second try:** `verify` names a Bun test that does so, and its result is never stored or reused. When the change edits the file of that test, it counts as a failed test (#2087).
+- **Database calls:** when the code before a change cannot be counted, the note names up to three places that the change can have added, and the end of a turn says them once (#2086).
+- **Reviews in parts:** the review prints the step that ends a point on a file that left the branch, and the printed commands fit folders that were moved, deleted or locked (#2065, #2066). The first part brings a new version of Hard Eng, no part that is still to be read runs another one, and a part is not cut a second time (#2083, #2084).
+- **Tests as proof in a review:** when no commit brings a test with the title of a case, the answer says which form of a JavaScript or TypeScript title counts (#2089). A test that stopped on an error of its own and was corrected later is tried as corrected, while the branch still starts at the same commit of its base (#2090).
+- **Issues for Hard Eng:** everybody can read them, so a new issue that holds the name of your project, its owner or its folder is stopped, and the answer says how to write it. Comments, later edits, names of one or two letters and a short list of everyday words such as `app` or `notes` are not judged. When your project has another everyday word as its name, an issue that uses this word is stopped too.
 
-**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.31/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.32/text/pages/update.md).
 
 ## What it does
 
@@ -46,7 +47,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.31-linux-x64.gz` and `hard-eng-0.1.31-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.32-linux-x64.gz` and `hard-eng-0.1.32-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
