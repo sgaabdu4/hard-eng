@@ -1838,6 +1838,12 @@ fn save(
                 "a test passed only when it ran again".to_owned(),
             ));
         }
+        // A free machine can be fast enough, so it has to run again.
+        if std::str::from_utf8(&junit)
+            .is_ok_and(|text| crate::test_rules::slow_tests(&start.folder, text) != Ok(Vec::new()))
+        {
+            return Ok(Saved::Refused("a test file was too slow".to_owned()));
+        }
         outputs.push(Output { code, junit, lcov });
     }
     if let Err(why) = named_sources(loaded, ran, &outputs, required) {
