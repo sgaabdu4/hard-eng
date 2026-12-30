@@ -3,6 +3,7 @@
 
 mod versions;
 
+use crate::deploy_start::WORK;
 use crate::git::{self, MergeBaseError, TreeHasher, shell_word, short};
 use crate::install::old_version;
 use crate::jobs;
@@ -580,12 +581,45 @@ impl Push<'_> {
         }
         let part = shell_word(Path::new(&format!("{}-part-1", branch.name)));
         let mut refused = branch.refused(&format!(
-            "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request. Next step: split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
+            "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request. Next step: {}split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
             commits.len(),
+            self.unnamed_work(branch, &commits, commit)?,
             short(last)
         ));
         refused.lines.extend(self.saved_alone(branch, commit)?);
         Ok(Some(refused))
+    }
+
+    /// A branch such as `develop` that already holds a part of these commits, when no file names it as the base branch.
+    fn unnamed_work(
+        &self,
+        branch: &Branch<'_>,
+        commits: &[(String, Vec<String>)],
+        commit: &str,
+    ) -> Result<String, CheckError> {
+        if self.work.is_some() || self.remote != "origin" {
+            return Ok(String::new());
+        }
+        for name in WORK {
+            let Ok(tip) = git::resolve(&self.full, &format!("refs/remotes/{}/{name}", self.remote))
+            else {
+                continue;
+            };
+            let shared = git::merge_base(&self.full, commit, &tip).ok();
+            if !shared.is_some_and(|shared| commits.iter().any(|(id, _)| *id == shared)) {
+                continue;
+            }
+            let own = if branch.name == name {
+                format!(". Push it as another branch then, and open a pull request into {name}")
+            } else {
+                String::new()
+            };
+            return Ok(format!(
+                "when the work goes to {name} first, say so on the default branch, with a small pull request that sets `\"base_branch\": \"{name}\"` in {}; a new file needs `\"schema_version\": 1` too, and the host must still ask for a pull request there. Merge the default branch into this one, and it is counted from {name}{own}. Else ",
+                project::FILE
+            ));
+        }
+        Ok(String::new())
     }
 
     /// How work that is not ready gets to the remote all the same. The address of a remote can hold a password, so

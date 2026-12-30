@@ -49,7 +49,8 @@ const NO_PRODUCTION: [&str; 17] = [
     "uat",
 ];
 const RELEASES: [&str; 5] = ["main", "master", "production", "prod", "release"];
-const WORK: [&str; 9] = [
+/// The usual names of a branch that work goes to before a release.
+pub(crate) const WORK: [&str; 9] = [
     "dev",
     "develop",
     "development",
