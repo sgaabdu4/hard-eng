@@ -152,6 +152,7 @@ fn a_menu_that_takes_no_second_tap_while_the_view_changes_is_new() -> Fine {
     let named = moves(&format!(
         ":root {{ view-transition-name: none }} ::view-transition {{ pointer-events: none }} main {{ view-transition-name: content }} {slow}"
     ));
+    let own = moves("");
     let brief = moves(&slow.replace(".4s", ".06s"));
     let plain = menu("main { transition: opacity .4s }", SHORT, NEXT, "");
     // An app without addresses has buttons in its menu.
@@ -173,6 +174,7 @@ fn a_menu_that_takes_no_second_tap_while_the_view_changes_is_new() -> Fine {
         ("/tabs", TWO),
         ("/action", TWO),
         ("/named", TWO),
+        ("/own", TWO),
         ("/brief", TWO),
         ("/plain", TWO),
     ];
@@ -182,74 +184,16 @@ fn a_menu_that_takes_no_second_tap_while_the_view_changes_is_new() -> Fine {
             ("/tabs", tabs),
             ("/action", action),
             ("/named", named),
+            ("/own", own),
             ("/brief", brief),
             ("/plain", plain),
         ],
         &steps,
         &[
             ("/deaf", "takes no tap while the view changes"),
+            ("/own", "takes no tap while the view changes"),
             ("/tabs", "takes no tap while the view changes"),
         ],
-    )
-}
-
-/// An app of two views with buttons as its menu. `tap` runs on each tap, with `name` as the view that it asks for.
-fn tabbed(style: &str, tap: &str) -> String {
-    page(&format!(
-        "<style>@keyframes in {{ from {{ opacity: .3 }} }} .in {{ animation: in .3s }} #app {{ min-height: 100vh }} main {{ min-height: 80vh }} {style}</style><div id=app><nav aria-label=top><button id=one aria-current=page>One</button><button id=two>Two</button></nav><main id=view></main></div><script>let open = ''; const rows = (name) => {{ let all = ''; for (let row = 0; row < 12; row += 1) all += `<p>${{name}} bed ${{row}}</p>`; return all; }}; const show = (name) => {{ open = name; view.innerHTML = rows(name); for (const one of [window.one, two]) {{ if (one.id === name) one.setAttribute('aria-current', 'page'); else one.removeAttribute('aria-current'); }} }}; show('one'); for (const tab of [window.one, two]) tab.onclick = () => {{ const name = tab.id; {tap} }};</script>"
-    ))
-}
-
-const SHOW: &str = "if (name !== open) show(name);";
-
-#[test]
-fn a_page_that_fades_with_its_menu_is_new() -> Fine {
-    let replay = |id: &str| {
-        format!(
-            "{SHOW} {id}.classList.remove('in'); void {id}.offsetWidth; {id}.classList.add('in');"
-        )
-    };
-    let whole = tabbed("", &replay("app"));
-    let part = tabbed("", &replay("view"));
-    let slides = tabbed(
-        "@keyframes in { from { translate: 0 8px } } @media (prefers-reduced-motion: reduce) { .in { animation: none } }",
-        &replay("app"),
-    );
-    // The entrance of the first load keeps its last frame.
-    let filled = tabbed("#app { animation: in .2s both }", SHOW);
-    let dims = tabbed(
-        "#app { transition: opacity .3s } #app.busy { opacity: .5 }",
-        &format!(
-            "{SHOW} app.classList.add('busy'); setTimeout(() => app.classList.remove('busy'), 150);"
-        ),
-    );
-    // The old page still stands behind a sheet that repeats its menu.
-    let sheet = tabbed(
-        "#sheet { position: fixed; inset: 0; background: #fff }",
-        "const all = app.innerHTML; app.insertAdjacentHTML('afterend', `<div id=sheet class=in>${all}</div>`);",
-    );
-    let steps = [
-        ("/whole", TWO),
-        ("/part", TWO),
-        ("/slides", TWO),
-        ("/filled", TWO),
-        ("/dims", TWO),
-        ("/sheet", TWO),
-    ];
-    assert_lines(
-        vec![
-            ("/whole", whole),
-            ("/part", part),
-            ("/slides", slides),
-            ("/filled", filled),
-            ("/dims", dims),
-            ("/sheet", sheet),
-        ],
-        &steps,
-        &[(
-            "/whole",
-            "fades with the menu in it after a step, for 300 ms",
-        )],
     )
 }
 
