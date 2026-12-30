@@ -300,7 +300,19 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
             })
         });
         let runs: Vec<Value> = runs.collect();
-        return Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}));
+        let page = call
+            .target
+            .split_once("&page=")
+            .map_or("1", |(_, page)| page);
+        let before = 100 * (page.parse().unwrap_or(1_usize) - 1);
+        let shown: Vec<&Value> = runs.iter().skip(before).take(100).collect();
+        if shown.iter().any(|run| run["conclusion"] == "unreadable") {
+            return Reply {
+                status: 502,
+                ..Reply::bytes(Vec::new())
+            };
+        }
+        return Reply::json(&json!({"total_count": runs.len(), "workflow_runs": shown}));
     }
     if let Some(file) = rest.strip_prefix("/contents/") {
         return match world.on_default.iter().find(|(path, ..)| *path == file) {
@@ -477,6 +489,61 @@ fn a_merge_names_each_scheduled_workflow_that_is_red() -> Tested {
         "The scheduled workflow {safety} is red: its last 2 runs in a row failed, the newest is run 9. Next step: `gh run view 9 --repo {REPO} --log-failed`"
     );
     assert_eq!(red, [wanted]);
+    Ok(())
+}
+
+/// #1402
+#[test]
+fn a_red_schedule_behind_a_page_of_newer_runs_is_still_named() -> Tested {
+    let case = case("merge-nightly-pages")?;
+    let [hourly, weekly] = [
+        ".github/workflows/hourly.yml",
+        ".github/workflows/weekly.yml",
+    ];
+    let mut nightly: Vec<_> = (10..130).rev().map(|id| (hourly, id, "success")).collect();
+    nightly.push((weekly, 5, "failure"));
+    let world = World {
+        nightly,
+        on_default: vec![(weekly, 200, "on:\n  schedule: [{cron: '0 1 * * 0'}]\n")],
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    assert!(
+        answer.out.contains(&format!("{weekly} is red")),
+        "{}",
+        answer.out
+    );
+    Ok(())
+}
+
+#[test]
+fn a_page_that_cannot_be_read_does_not_hide_a_red_schedule_before_it() -> Tested {
+    let case = case("merge-nightly-unread")?;
+    let [hourly, nightly] = [
+        ".github/workflows/hourly.yml",
+        ".github/workflows/nightly.yml",
+    ];
+    let mut runs = vec![(nightly, 300, "failure")];
+    runs.extend((10..120).rev().map(|id| (hourly, id, "success")));
+    runs.push((hourly, 5, "unreadable"));
+    let world = World {
+        nightly: runs,
+        on_default: vec![(nightly, 200, "on:\n  schedule: [{cron: '0 1 * * *'}]\n")],
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    assert!(
+        answer.out.contains(&format!("{nightly} is red")),
+        "{}",
+        answer.out
+    );
+    assert!(
+        answer.out.contains("not checked: the scheduled workflows"),
+        "{}",
+        answer.out
+    );
     Ok(())
 }
 

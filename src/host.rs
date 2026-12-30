@@ -739,9 +739,10 @@ impl Host {
     }
 
     /// The newest runs that a clock started. The host starts these only on the default branch.
-    pub fn scheduled(&self, repo: &str) -> Result<Vec<Run>, HostError> {
-        let path =
-            format!("/repos/{repo}/actions/runs?event=schedule&status=completed&per_page={PAGE}");
+    pub fn scheduled(&self, repo: &str, page: u64) -> Result<Vec<Run>, HostError> {
+        let path = format!(
+            "/repos/{repo}/actions/runs?event=schedule&status=completed&per_page={PAGE}&page={page}"
+        );
         let (runs, _): (Runs, Next) = self.page(&path)?;
         Ok(runs.workflow_runs)
     }

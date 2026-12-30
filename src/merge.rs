@@ -5,7 +5,7 @@ use crate::deploy_start::github::is_scheduled;
 use crate::forms::is_object_id;
 use crate::git;
 use crate::gitlab;
-use crate::host::{Host, Run};
+use crate::host::{Host, PAGE, Run};
 use crate::host_write::{MergePull, Put, WriteHost};
 use crate::settled_review::Settled;
 use std::cmp::Reverse;
@@ -125,10 +125,21 @@ fn still_to_come(config: &decide::Config, branch: &str) -> String {
 
 /// A job that a clock starts fails where nobody looks, so a merge names each one that is red.
 fn red_schedules(repo: &str, reader: &Host) -> Vec<String> {
-    let runs = match reader.scheduled(repo) {
-        Ok(runs) => runs,
-        Err(error) => return vec![format!("not checked: the scheduled workflows: {error}")],
-    };
+    let mut runs: Vec<Run> = Vec::new();
+    let mut unread = None;
+    // Frequent jobs fill the first page and can hide a rare one.
+    for page in 1..=5 {
+        match reader.scheduled(repo, page) {
+            Ok(found) => runs.extend(found),
+            Err(error) => {
+                unread = Some(format!("not checked: the scheduled workflows: {error}"));
+                break;
+            }
+        }
+        if (runs.len() as u64) < page * PAGE {
+            break;
+        }
+    }
     let mut by_file: BTreeMap<&str, Vec<&Run>> = BTreeMap::new();
     for run in runs.iter().filter(|run| run.event == "schedule") {
         by_file.entry(&run.path).or_default().push(run);
@@ -156,7 +167,7 @@ fn red_schedules(repo: &str, reader: &Host) -> Vec<String> {
             newest.id
         ))
     });
-    red.collect()
+    red.chain(unread).collect()
 }
 
 /// A history of runs outlives its schedule, so the file of the default branch is asked.
