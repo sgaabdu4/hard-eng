@@ -133,6 +133,30 @@ fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     Ok(())
 }
 
+/// #2056: a rule that only the agent chose reaches the person in the request.
+#[test]
+fn write_names_each_rule_that_the_plan_assumes() -> Tested {
+    let scope = r#""scope": "the total. Assumed: a moved order counts on its old day. Assumed: a trial is no order.""#;
+    let plan = CRITERIA.replace(r#""scope": "the total""#, scope);
+    let named = "Decided here, because nobody had stated it:\n\n- a moved order counts on its old day.\n- a trial is no order.\n";
+    for (name, plan, is_named) in [("with", &*plan, true), ("without", CRITERIA, false)] {
+        let root = project(
+            &format!("request-assumed-{name}"),
+            "Count each line",
+            &[("features/total/criteria.json", plan)],
+        )?;
+        let ran = request(&root, &["write", "--base", "main"])?;
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        assert_eq!(ran.out.contains(named), is_named, "{}", ran.out);
+        assert_eq!(ran.out.contains("Decided here"), is_named, "{}", ran.out);
+        let filled = ran
+            .out
+            .replace("FILL IN: what no check covers", "nothing on a phone.");
+        passes(&root, "main", &filled)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn write_needs_no_branch_name_on_a_detached_head() -> Tested {
     let root = project("request-write-detached", "Count each line, closes #3", &[])?;

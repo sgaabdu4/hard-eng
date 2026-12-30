@@ -1,6 +1,6 @@
 # Plan
 
-It is one file, `features/<name>/criteria.json`, and no other.
+It is one file, `features/<name>/criteria.json`.
 
 A small change needs none: documents only, or at most 3 files and 20 changed lines, with no added, deleted or renamed file, no shorter test file, and no settings, script, lock file, migration or agent instruction. Test files that only gain lines do not count, new ones too. A review counts them, and each removed test line needs one.
 
@@ -8,7 +8,7 @@ A small change needs none: documents only, or at most 3 files and 20 changed lin
 {
   "schema_version": 1,
   "outcome": "What is different for the person, in one sentence.",
-  "scope": "What changes, and what stays on purpose.",
+  "scope": "What changes, what stays. Assumed: unstated rules.",
   "undo": "Which commits to revert, and each step outside Git.",
   "criteria": [
     { "id": "total-has-tax", "text": "A cart with one taxed item shows the total with tax.",

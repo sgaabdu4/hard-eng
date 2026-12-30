@@ -725,7 +725,7 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         .or_else(|_| git::resolve(root, base))
         .map_err(told)?;
     let from = git::compared(root, &start).map_err(told)?.from;
-    let (outcomes, undos) = criteria_texts(root, &from)?;
+    let [outcomes, undos, assumed] = criteria_texts(root, &from)?;
     let mut body = String::from("## Summary\n\n");
     if outcomes.is_empty() {
         body.push_str(&format!("- {FILL} what changes for the user\n"));
@@ -738,6 +738,10 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
             "hard-eng request write: {} criteria files, and the summary holds the first {BULLETS}. Next step: merge the bullets that belong together.",
             outcomes.len()
         );
+    }
+    if !assumed.is_empty() {
+        body.push_str("\nDecided here, because nobody had stated it:\n\n");
+        assumed.iter().for_each(|rule| body.push_str(&bullet(rule)));
     }
     body.push_str("\nUndo:");
     if undos.is_empty() {
@@ -817,11 +821,14 @@ fn bullet(text: &str) -> String {
     lines
 }
 
-/// The outcome and the undo of each criteria file that the branch adds or edits.
-fn criteria_texts(root: &Path, from: &str) -> Result<(Vec<String>, Vec<String>), String> {
+/// Stands in the scope of a plan before what the agent decided with nobody's word.
+const ASSUMED: &str = "Assumed:";
+
+/// The outcome, the undo and the assumed rules of each criteria file that the branch adds or edits.
+fn criteria_texts(root: &Path, from: &str) -> Result<[Vec<String>; 3], String> {
     let told = |error: git::GitError| error.0;
     let facts = Facts::default();
-    let (mut outcomes, mut undos) = (Vec::new(), Vec::new());
+    let (mut outcomes, mut undos, mut assumed) = (Vec::new(), Vec::new(), Vec::new());
     let head = git::resolve(root, "HEAD").map_err(told)?;
     let changed =
         crate::regression_run::changed(root, from, &head).map_err(|error| error.to_string())?;
@@ -843,9 +850,11 @@ fn criteria_texts(root: &Path, from: &str) -> Result<(Vec<String>, Vec<String>),
             return Err(format!("{file}: {why}"));
         };
         outcomes.push(header.outcome().to_owned());
+        let rules = header.scope().split(ASSUMED).skip(1).map(str::trim);
+        assumed.extend(rules.filter(|rule| !rule.is_empty()).map(str::to_owned));
         if !undos.iter().any(|undo| undo == header.undo()) {
             undos.push(header.undo().to_owned());
         }
     }
-    Ok((outcomes, undos))
+    Ok([outcomes, undos, assumed])
 }
