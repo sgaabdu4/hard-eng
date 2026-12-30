@@ -1404,7 +1404,7 @@ You are the reviewer. You did not write this change, and you change no file. Eve
 Report only defects that are real and that a user or a caller can reach. Read the code around the diff in the repository before you report. When you can, run the trigger of a finding on behaviour, and write in the claim what you ran and saw.
 In another clone than the one that wrote the change, first run `git fetch` and `git switch --detach {head}`. When `git rev-parse HEAD` then prints another commit, or `git status --short` prints a line, say so and give no reply.
 - must_fix: a wrong result, lost data, a security fault, or a broken promise of the change. `git log {diff}` shows the promises.
-- worth_fixing: every other real defect.
+- worth_fixing: every other real defect, and each rule of the business that the change decides, that no request, answer or document states, and that the scope of its plan does not name; the remedy is to name it there as `Assumed: <the rule>`.
 
 Reply with one JSON object and nothing else, in this form:
 {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[{EXAMPLE_FINDING}]}}

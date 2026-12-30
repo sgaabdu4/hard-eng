@@ -33,6 +33,7 @@ pub struct Reading {
 #[derive(Clone, PartialEq, Eq)]
 pub struct Header {
     outcome: String,
+    scope: String,
     undo: String,
 }
 
@@ -198,6 +199,10 @@ impl fmt::Debug for Row {
 impl Header {
     pub fn outcome(&self) -> &str {
         &self.outcome
+    }
+
+    pub fn scope(&self) -> &str {
+        &self.scope
     }
 
     pub fn undo(&self) -> &str {
@@ -648,9 +653,11 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
     );
     let shared = shared_ids(&rows);
     let header = match (outcome, scope, undo) {
-        (Some(outcome), Some(_), Some(undo)) if walk.faults.is_empty() => {
-            Some(Header { outcome, undo })
-        }
+        (Some(outcome), Some(scope), Some(undo)) if walk.faults.is_empty() => Some(Header {
+            outcome,
+            scope,
+            undo,
+        }),
         _ => None,
     };
     Reading {
