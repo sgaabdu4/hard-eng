@@ -1,17 +1,13 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.35
+## New in 0.1.36
 
-- **Reviews end:** after four rounds with a must-fix point, and while one is open, only a smaller change is read: the part with that point leaves the branch, so the rest can land. No person is asked. This counts for branches that are past four rounds already (#2057).
-- **Rules that nobody stated:** they stand in the plan as `Assumed: <the rule>`. The reviewer looks for them, and `hard-eng request write` shows them to the person (#2056).
-- **Two bases:** a check of one commit against a second base no longer takes the pass against the first one away, so the review finds it (#2096).
-- **Settings files:** a project that deploys already, with one backend and no error tracker, can write its settings files. The answer says what each file holds (#2015).
-- **Dart packages:** a change of versions only may bring or drop a package that only another one needs (#2018).
-- **Screens:** when the view changes and the page takes no tap, a menu of buttons is judged as one of links. When a measured page asks for a user name or an e-mail address and a password, and no `--sign-in` is given, `screen` and `verify` say that the pages behind it were not measured, with the words that a sign-in needs in `hard-eng.json`.
-- **Long branches:** the refusal of a push with more than 100 commits names `base_branch`, when a branch such as `develop` holds a part of the work.
-- **Guides:** `hard-eng read motion` finds the guide on motion. The guide `learn` also says what to do when local jobs missed a fault or Hard Eng was wrong (a part of #2048).
+- **Large branches:** when two parts of a branch write the same file, only that file is read again. The rest of both parts still counts. An open must-fix point blocks the whole branch as long as the change has its text, and a damaged review record is named.
+- **Regression tests:** a proved test stays proved when a later commit renames it, moves its fixture to a new file or changes the fixed file (#2098, #2102).
+- **Reviews:** each printed step fits the point that it names, also after a file got another name. The answer to the last round prints the whole command, and says what a part owes the whole branch. Each reviewer asks whether a change of somebody else can be lost where stored data is written.
+- **Long branches:** the advice on `base_branch` ends with `git fetch origin`. No merge is needed.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.35/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.36/text/pages/update.md).
 
 ## What it does
 
@@ -50,7 +46,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.35-linux-x64.gz` and `hard-eng-0.1.35-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.36-linux-x64.gz` and `hard-eng-0.1.36-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
