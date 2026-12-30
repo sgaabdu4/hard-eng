@@ -418,6 +418,8 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
     )?;
     let lines = r#"{"title": "It hangs", "body": "Seen in:\nblue-heron\n"}"#;
     ground.write("lines.json", lines)?;
+    let field = r#"{"title": "x", "body": "slow", "at": "blue-heron"}"#;
+    ground.write("field.json", field)?;
     ground.write("report.json", r#"{"command": "check", "at": "blue-heron"}"#)?;
     let judged = |command: &str| -> Result<bool, Box<dyn Error>> {
         let event = json!({
@@ -449,6 +451,8 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
         ("alias", "github-work:red-kite/hard-eng.git"),
         ("part", "git@github.com:acme-inc/eng.git"),
         ("notes", "git@github.com:acme-inc/notes.git"),
+        ("server", "https://git.example.com/scm/grey-owl/web.git"),
+        ("azure", "git@ssh.dev.azure.com:v3/snow-hare/shop/web"),
         ("home", "git@github.com:acme-inc/home.git"),
         ("check", "git@github.com:acme-inc/check.git"),
     ] {
@@ -473,6 +477,10 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
             false,
         ),
         (format!("{to} -t x -F report.json"), true),
+        (format!("{to} -t x -F field.json"), true),
+        (format!("{api} --input field.json"), false),
+        (format!("{to} -t x -b 'It hangs for grey-owl.'"), true),
+        (format!("{to} -t x -b 'It hangs for snow-hare.'"), true),
         (
             format!("{to} -t x -F - <<'E'\nIt hangs in blue-heron.\nE"),
             true,
