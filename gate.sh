@@ -57,6 +57,59 @@ lint() {
     held_rules
     texts_apart
     told_losses
+    named_commands
+}
+
+# Commands that only tests start. This list may only get shorter.
+doors='apps help jobs pipeline'
+
+# Each command is named outside cli.rs, help.rs, tests, plans and release notes: by a workflow, a hook, a guide or a message of another part.
+# A command that nothing names is unused and goes.
+named_commands() {
+    # A tree with no command line, as a test of the gate, has no command to judge.
+    [ -f src/cli.rs ] || return 0
+    # Each word of the first place of an arm, as "ask" | "answers".
+    commands=$(sed -n 's/^ *\[\([^],]*\)[],].*=>.*/\1/p' src/cli.rs | grep -oE '"[a-z][a-z-]*"' | tr -d '"' | LC_ALL=C sort -u) || true
+    if [ -z "$commands" ]; then
+        echo "gate: no command was read from src/cli.rs." >&2
+        exit 1
+    fi
+    if ! grep -qx "doors='$doors'" gate.sh; then
+        echo "gate: the list of doors in gate.sh is not one line doors='<command> ...'." >&2
+        exit 1
+    fi
+    if ! base=$(git merge-base HEAD origin/main 2>/dev/null); then
+        echo "gate: not judged, because origin/main is not here: which commands only tests start." >&2
+        [ -z "${GITHUB_ACTIONS:-}" ] || exit 1
+    else
+        before=$(git show "$base:gate.sh" | sed -n "s/^doors='\(.*\)'$/\1/p")
+        # The first version with the list sets it.
+        if [ -z "$before" ] && git show "$base:gate.sh" | grep -q '^doors='; then
+            echo "gate: the list of doors of origin/main cannot be read." >&2
+            exit 1
+        fi
+        [ -n "$before" ] || before=$doors
+        for door in $doors; do
+            case " $before " in
+            *" $door "*) ;;
+            *)
+                echo "gate: \`$door\` is a new command that only tests start. Name it where a person or a job uses it, or take it out." >&2
+                exit 1
+                ;;
+            esac
+        done
+    fi
+    unnamed=
+    for command in $commands; do
+        case " $doors " in *" $command "*) continue ;; esac
+        found=$(listed_by_git -hE "hard-eng[\"']?\)? +$command([^a-z-]|\$)" -- . ':!src/cli.rs' ':!src/help.rs' ':!tests' ':!features' ':!release/notes.md' |
+            grep -vE "usage: hard-eng $command|hard-eng $command: " | head -n 1) || true
+        [ -n "$found" ] || unnamed="$unnamed $command"
+    done
+    if [ -n "$unnamed" ]; then
+        printf 'gate: nothing names these commands outside cli.rs, help.rs, tests, plans and release notes:%s\ngate: an unused command goes, with a line Gone: <command>, rule 13: <reason>.\n' "$unnamed" >&2
+        exit 1
+    fi
 }
 
 # The settings of a person must not change what a list holds.

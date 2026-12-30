@@ -800,7 +800,10 @@ fn ruled(world: &World) -> Result<PathBuf, Box<dyn Error>> {
     fs::create_dir_all(root.join("tests/all"))?;
     fs::create_dir_all(root.join(".agents"))?;
     fs::create_dir_all(root.join("rules"))?;
+    fs::create_dir_all(root.join("src"))?;
     fs::copy(own.join("gate.sh"), root.join("gate.sh"))?;
+    fs::write(root.join("src/cli.rs"), COMMANDS)?;
+    fs::write(root.join("ci.yml"), "run: hard-eng one --base x\n")?;
     fs::write(root.join("tests/all/main.rs"), "mod one;\n")?;
     fs::write(root.join("tests/seconds.txt"), "3 one\n")?;
     fs::write(root.join("tests/one.rs"), TWO_TESTS)?;
@@ -814,6 +817,7 @@ fn ruled(world: &World) -> Result<PathBuf, Box<dyn Error>> {
     Ok(root)
 }
 
+const COMMANDS: &str = "        [\"one\", rest @ ..] => one(rest),\n";
 const TWO_TESTS: &str = "#[test]\nfn works() { run(); }\n\n#[test]\nfn holds() { run(); }\n";
 const RULED: &str = "| # | Rule | Held by |\n| --- | --- | --- |\n| 1 | One | `one::works` |\n| 2 | Two | `one::holds`, reader |\n";
 
@@ -867,6 +871,55 @@ fn the_lint_part_refuses_a_rule_that_names_no_test_and_has_no_question() -> Test
         assert_eq!(ran.code, Some(1), "{why}");
         assert!(ran.err.contains(why), "{why}: {}", ran.err);
     }
+    Ok(())
+}
+
+#[test]
+fn the_lint_part_refuses_a_command_that_nothing_names_and_a_new_door_for_tests() -> Tested {
+    let world = World::new("gate-unnamed", &["one::works"])?;
+    let root = ruled(&world)?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    let two = format!("{COMMANDS}        [\"two\", rest @ ..] => two(rest),\n");
+    fs::write(root.join("src/cli.rs"), &two)?;
+    // Its own usage and the help name it, and that is not a use.
+    fs::write(
+        root.join("src/two.rs"),
+        "\"usage: hard-eng two --base <a>\"\n\"hard-eng two: done\"\n",
+    )?;
+    commit_all(&root, "two")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("notes: two\n"), "{}", ran.err);
+    // A release note that says it is gone is no use of it.
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("release/notes.md"), "- `hard-eng two` is gone.\n")?;
+    commit_all(&root, "a note")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
+    fs::write(
+        root.join("guide.md"),
+        "Run `hard-eng two --base <commit>` first.\n",
+    )?;
+    commit_all(&root, "a guide names two")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    fs::remove_file(root.join("guide.md"))?;
+    let gate = fs::read_to_string(root.join("gate.sh"))?;
+    let door = gate.replace("\ndoors='apps ", "\ndoors='two apps ");
+    assert_ne!(door, gate);
+    fs::write(root.join("gate.sh"), door)?;
+    commit_all(&root, "two is for tests")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(
+        ran.err
+            .contains("`two` is a new command that only tests start"),
+        "{}",
+        ran.err
+    );
+    fs::write(root.join("src/cli.rs"), "")?;
+    commit_all(&root, "no command")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("no command was read"), "{}", ran.err);
     Ok(())
 }
 
