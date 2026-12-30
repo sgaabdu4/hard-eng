@@ -163,6 +163,8 @@ struct Link<'a> {
     key: Option<&'a str>,
     id: Option<(&'a str, &'a str)>,
     is_needed: bool,
+    /// False for an optional peer, which nothing has to hold.
+    is_asked: bool,
 }
 
 /// By the place that has the dependency, its section and its name.
@@ -175,6 +177,7 @@ fn links<'a>(
     facts: &'a Object,
     found: &mut Links<'a>,
 ) -> Result<(), String> {
+    let optional = facts.get("optionalPeers").and_then(Value::as_array);
     for section in DEPENDENCY_SECTIONS {
         let Some(table) = facts.get(section) else {
             continue;
@@ -189,6 +192,8 @@ fn links<'a>(
                 key,
                 id: key.and_then(|key| lock.entries.get(key)).map(Entry::id),
                 is_needed: matches!(section, "dependencies" | "devDependencies"),
+                is_asked: section != "peerDependencies"
+                    || !optional.is_some_and(|all| all.iter().any(|one| one == name)),
             };
             found.insert((place.to_owned(), section, name), link);
         }
@@ -567,6 +572,21 @@ fn lower<'a>(
     found.next()
 }
 
+/// A package that the lock held and holds no more, although one of its places still asks for it.
+fn lost(was: &Lock<'_>, is: &Lock<'_>, after: &Links<'_>) -> Option<String> {
+    let had = |name: &str| {
+        let mut all = was.entries.values();
+        all.any(|entry| entry.path.last().is_some_and(|own| own == name))
+    };
+    let ((place, _, name), _) = after
+        .iter()
+        .find(|((_, _, name), link)| link.is_asked && link.key.is_none() && had(name))?;
+    let owner = owner_of(is, place).0;
+    Some(format!(
+        "{name} is gone from its place in bun.lock, but {owner} still asks for it. Next step: run the install again so that the lock holds it"
+    ))
+}
+
 /// The packages that moved. An empty version stands for none.
 pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     let (was, is) = (Lock::read(old)?, Lock::read(new)?);
@@ -601,6 +621,9 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     }
     judge_entries(&was, &is)?;
     let ((before, _), (after, seen)) = (reached(&was)?, reached(&is)?);
+    if let Some(why) = lost(&was, &is, &after) {
+        return Err(why);
+    }
     if let Some(key) = is.entries.keys().find(|key| !seen.contains(*key)) {
         return Err(format!("has the entry {key}, which no package needs"));
     }
