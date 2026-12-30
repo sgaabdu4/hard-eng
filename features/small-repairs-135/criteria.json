@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "Four reported faults no longer stop right work, and two gaps in the look at screens are closed.",
-  "scope": "Stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, a page that fades with its menu, pages before a sign-in, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
+  "outcome": "Three reported faults no longer stop right work, and three gaps in the check of screens are closed.",
+  "scope": "Stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, a page that fades with its menu, pages before a sign-in, the refusal of more than 100 commits, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
@@ -14,8 +14,26 @@
       }
     },
     {
+      "id": "two-bases-turn-end",
+      "text": "After a verify over a second base, the end of a turn names no job as owed that passed over the first one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/hook.rs",
+        "test": "a_later_verify_over_another_base_leaves_nothing_owed_at_the_turn_end"
+      }
+    },
+    {
+      "id": "fault-ends-passes",
+      "text": "A fault in a job ends each stored pass of that job for the same files, also when an older version found it.",
+      "proof": {
+        "kind": "test",
+        "file": "src/work.rs",
+        "test": "a_later_part_of_the_branch_takes_a_stored_pass_away_only_when_it_is_no_pass"
+      }
+    },
+    {
       "id": "no-tracker",
-      "text": "A project with one backend and no error tracker can write its settings files.",
+      "text": "A project that deploys already, with one backend and no error tracker, can write its settings files.",
       "proof": {
         "kind": "test",
         "file": "tests/environments.rs",
@@ -46,12 +64,12 @@
       "proof": {
         "kind": "test",
         "file": "tests/version_only/dart.rs",
-        "test": "another_change_of_a_dart_lock_is_a_no"
+        "test": "another_change_of_a_dart_package_file_is_a_no"
       }
     },
     {
       "id": "menu-of-buttons",
-      "text": "A menu of buttons that takes no second tap while the view changes is a fault, as one of links is.",
+      "text": "A menu of buttons that takes no second tap while the view changes is a fault, as one of links is. A button in a header with no menu is none.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_menus.rs",
@@ -69,7 +87,7 @@
     },
     {
       "id": "before-sign-in",
-      "text": "A look that measured only the page before the sign-in says so and names the option, and stops nothing.",
+      "text": "A run of screen that measured only the page before the sign-in says so, with words that measure the pages behind it when they are filled in.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_browser.rs",
@@ -89,9 +107,36 @@
       "id": "guide-commands",
       "text": "Each command that a guide names, the guide learn too, is one that the program takes.",
       "proof": {
-        "kind": "test",
+        "kind": "pin",
         "file": "tests/guides.rs",
         "test": "each_command_of_the_program_in_a_text_is_one_that_the_program_takes"
+      }
+    },
+    {
+      "id": "sign-in-entry",
+      "text": "The printed entry for an app names the words that a sign-in needs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_changed_screen_of_an_app_with_no_entry_stops_until_the_printed_entry_or_a_reason_is_there"
+      }
+    },
+    {
+      "id": "work-branch",
+      "text": "The refusal of more than 100 commits names base_branch when a branch for the work holds a part of them.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "more_than_100_commits_since_the_base_are_refused_with_the_count"
+      }
+    },
+    {
+      "id": "text-size",
+      "text": "The text in AGENTS.md is not longer than before, so the update alone stops no project with a long one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "the_text_in_agents_md_never_grows"
       }
     }
   ]

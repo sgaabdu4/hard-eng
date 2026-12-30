@@ -1366,12 +1366,16 @@ fn keep_pass(dir: &Path, job: &str, text: &str) -> Result<(), CheckError> {
     }
 }
 
+/// Whether the last result of the job is a fault. It ends each kept pass, also when a version wrote it that knows none.
+fn has_fault(dir: &Path, job: &str) -> bool {
+    read_record(dir, job).is_some_and(|last| last.is_ok_and(|last| last.result == Verdict::Failure))
+}
+
 /// Removes what the new result ends: the kept pass over its base, and after a fault each one, because the fault can be theirs too.
 fn end_kept(dir: &Path, job: &str, new: &Record) -> Result<(), CheckError> {
+    let is_fault = new.result == Verdict::Failure || has_fault(dir, job);
     for (file, kept) in kept_files(dir, job) {
-        if new.result == Verdict::Failure
-            || kept.is_none_or(|kept| kept.subject.base == new.subject.base)
-        {
+        if is_fault || kept.is_none_or(|kept| kept.subject.base == new.subject.base) {
             remove(&file)?;
         }
     }
@@ -1396,9 +1400,8 @@ fn kept_files(dir: &Path, job: &str) -> Vec<(PathBuf, Option<Record>)> {
 }
 
 pub(crate) fn kept_passes(dir: &Path, job: &str) -> impl Iterator<Item = Record> {
-    kept_files(dir, job)
-        .into_iter()
-        .filter_map(|(_, kept)| kept)
+    let kept = (!has_fault(dir, job)).then(|| kept_files(dir, job));
+    kept.into_iter().flatten().filter_map(|(_, kept)| kept)
 }
 
 /// The last result of the job, or its kept pass over an asked base when the last one is over another.
@@ -1863,6 +1866,24 @@ mod prior_tests {
             );
         }
         assert_eq!(prior("other"), passed("later"), "a pass of another base");
+        // A version that knows no kept passes finds a fault, and leaves them where they are.
+        let kept = kept_files(dir, crate::jobs::LINT);
+        let texts: Vec<_> = kept
+            .into_iter()
+            .map(|(file, _)| (fs::read(&file), file))
+            .collect();
+        assert!(!texts.is_empty());
+        write("third", fault(), false, true)?;
+        for (text, file) in texts {
+            fs::write(file, text.map_err(io)?).map_err(io)?;
+        }
+        let failed = Some(("third".to_owned(), Verdict::Failure));
+        assert_eq!((prior("older"), prior("later")), (failed.clone(), failed));
+        write("third", Outcome::Pass, false, true)?;
+        assert_eq!(prior("older"), passed("third"), "a pass from before it");
+
+        write("older", Outcome::Pass, false, true)?;
+        write("later", Outcome::Pass, false, true)?;
         write("older", fault(), false, true)?;
         let failed = Some(("older".to_owned(), Verdict::Failure));
         assert_eq!((prior("older"), prior("later")), (failed.clone(), failed));
