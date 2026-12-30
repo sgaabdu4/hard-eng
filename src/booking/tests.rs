@@ -701,3 +701,49 @@ fn each_live_process_is_counted_once_and_named_once() -> Test {
     fs::remove_dir_all(s.dir)?;
     Ok(())
 }
+
+#[test]
+fn a_waiting_job_leaves_the_table_as_it_is_while_it_polls() -> Test {
+    use std::os::unix::fs::MetadataExt;
+    let s = schedule(temp());
+    let first = s.acquire("one", jobs::TEST, false, Path::new(""))?;
+    s.update(|table| {
+        let cost = Cost {
+            shared: 0,
+            worker: 9 * 1024 * 1024,
+        };
+        table.costs.insert(
+            format!("two/{}", jobs::TEST),
+            Record {
+                cost,
+                measured_at: 1,
+            },
+        );
+        Ok(())
+    })?;
+    let path = s.dir.join(store::TABLE);
+    let written = || fs::metadata(&path).map(|m| (m.ino(), m.mtime(), m.mtime_nsec()));
+    let before = written()?;
+    std::thread::scope(|scope| -> Test {
+        let waiter = scope.spawn(|| {
+            s.acquire("two", jobs::TEST, false, Path::new(""))?
+                .finish(Cost::default())
+                .map_err(io)
+        });
+        std::thread::sleep(Duration::from_millis(450));
+        let after = written();
+        let waited = !waiter.is_finished();
+        first.finish(Cost::default())?;
+        waiter.join().map_err(|_| "waiter failed")??;
+        assert!(waited);
+        assert_eq!(after?, before);
+        Ok(())
+    })?;
+    fs::remove_file(s.dir.join(store::BACKUP))?;
+    let before = written()?;
+    s.update(|_| Ok(()))?;
+    assert_eq!(written()?, before);
+    assert!(s.dir.join(store::BACKUP).exists(), "a missing backup is made");
+    fs::remove_dir_all(s.dir)?;
+    Ok(())
+}

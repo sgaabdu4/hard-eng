@@ -260,7 +260,13 @@ impl Scheduler {
         };
         let result = change(&mut state)?;
         let data = serde_json::to_vec(&state)?;
-        for path in [table, backup] {
+        // A waiting job polls ten times a second, so an equal table is not written again.
+        let is_new = fs::read(&table).ok().as_ref() != Some(&data);
+        let no_backup = !backup.try_exists()?;
+        for (path, write) in [(table, is_new), (backup, is_new || no_backup)] {
+            if !write {
+                continue;
+            }
             let temp = self.dir.join(store::WRITING);
             fs::write(&temp, &data)?;
             fs::rename(temp, path)?;
