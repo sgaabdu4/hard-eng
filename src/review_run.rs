@@ -603,7 +603,8 @@ impl Life {
         refuse(
             format!("{found} rounds found a must-fix point, and {why}"),
             &format!(
-                "{PART_OUT} Or decline a wrong point with `{} --decline <point> --reason <text>`.",
+                "{} Or decline a wrong point with `{} --decline <point> --reason <text>`.",
+                part_out(&change.again),
                 change.again
             ),
         )
@@ -1116,7 +1117,12 @@ fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
 const TOLD_FROM: usize = 3;
 /// After this many rounds with a must-fix point, no round reads a file with an open one again.
 const LAST_ROUND: usize = 4;
-const PART_OUT: &str = "take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run the same command again, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.";
+/// `again` is the command that shows the state of the review: the one that brought the last reply is for the head before.
+fn part_out(again: &str) -> String {
+    format!(
+        "take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run `{again}`, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work."
+    )
+}
 
 /// The answer for a HEAD that has only documents beside what a clean round read.
 fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> String {
@@ -1143,9 +1149,10 @@ fn decision(
     let found = life.history.blocked_rounds();
     let decline = format!("decline a wrong one with `{again} --decline <point> --reason <text>`");
     let (word, next) = match &decided.step {
-        Step::Repair | Step::ChangeApproach { .. } if found >= LAST_ROUND => {
-            ("no more rounds", format!("{PART_OUT} Or {decline}."))
-        }
+        Step::Repair | Step::ChangeApproach { .. } if found >= LAST_ROUND => (
+            "no more rounds",
+            format!("{} Or {decline}.", part_out(again)),
+        ),
         _ if !is_read => (
             "new round needed",
             format!(
