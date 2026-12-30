@@ -294,6 +294,9 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         }
         [name] if !name.starts_with('-') => {
             let Some(guide) = GUIDES.iter().find(|guide| guide.name == *name) else {
+                if let Some(found) = web_guide::by_last_word(name) {
+                    return told(web_guide::text(&found));
+                }
                 eprint!(
                     "hard-eng: there is no guide {}. Next step: choose one of these.\n{}",
                     shown(Path::new(name)),

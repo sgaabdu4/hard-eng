@@ -103,6 +103,17 @@ fn of_list(index: &str, word: Option<&str>) -> Result<Vec<Topic>, String> {
         .collect()
 }
 
+/// The whole name of the only guide whose last part is this word.
+pub(crate) fn by_last_word(word: &str) -> Option<String> {
+    let all = topics(None).ok()?;
+    let mut same = all
+        .into_iter()
+        .filter(|topic| topic.name.rsplit('/').next() == Some(word));
+    same.next()
+        .filter(|_| same.next().is_none())
+        .map(|topic| topic.name)
+}
+
 /// One guide, or the licence of one source.
 pub fn text(name: &str) -> Result<String, String> {
     let mut archive = open()?;
