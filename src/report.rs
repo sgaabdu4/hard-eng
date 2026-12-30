@@ -663,6 +663,7 @@ struct Case {
     kind: Option<String>,
     said: Option<String>,
     time: Option<String>,
+    flaky: bool,
 }
 
 fn attributes(start: &BytesStart<'_>) -> Result<BTreeMap<String, String>, String> {
@@ -760,7 +761,7 @@ impl JunitState {
                     ..Case::default()
                 });
             }
-            "failure" | "error" | "skipped" => {
+            "failure" | "error" | "skipped" | "flakyFailure" => {
                 let case = self
                     .case
                     .as_mut()
@@ -787,6 +788,7 @@ impl JunitState {
                         case.errored = true;
                         case.said = attributes(start)?.remove("message");
                     }
+                    "flakyFailure" => case.flaky = true,
                     _ => case.skipped = true,
                 }
             }
@@ -909,6 +911,28 @@ pub(crate) fn junit_times(text: &str) -> Result<JunitTimes, String> {
         cases,
         suites: state.timed,
     })
+}
+
+pub(crate) fn may_be_flaky(report: &[u8]) -> bool {
+    let mark = b"<flakyFailure";
+    report.windows(mark.len()).any(|part| part == mark)
+}
+
+/// The cases that passed only when they ran again: file, line and name.
+pub(crate) fn junit_flaky(path: &Path, folder: &str) -> Vec<(String, Option<u32>, String)> {
+    // A report that cannot be read is refused by `read`.
+    let text = fs::read_to_string(path).unwrap_or_default();
+    if !text.contains("<flakyFailure") {
+        return Vec::new();
+    }
+    let cases = read_junit(&text).unwrap_or_default().into_iter();
+    cases
+        .filter(|case| case.flaky && !case.failed && !case.errored)
+        .filter_map(|case| {
+            let file = crate::covered::in_folder(folder, &case.file?);
+            Some((file, case.line, case.name))
+        })
+        .collect()
 }
 
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {

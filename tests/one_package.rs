@@ -643,6 +643,50 @@ fn a_test_setting_that_hides_a_result_does_not_reach_the_test_start() -> Tested 
 }
 
 #[test]
+fn a_test_that_passes_only_when_it_runs_again_is_no_clean_pass() -> Tested {
+    let mut repo = one("one-package-flaky")?;
+    let flaky = "import { expect, test } from \"bun:test\";\nimport { toCents } from \"./money\";\n\nlet runs = 0;\ntest(\n  \"passes when it runs again\",\n  () => {\n    runs += 1;\n    expect([toCents(1), runs]).toEqual([100, 2]);\n  },\n  { retry: 1 },\n);\n";
+    write(&repo.root, "src/flaky.test.ts", flaky)?;
+    commit(&mut repo)?;
+    cover(&repo)?;
+    let line = "flaky: src/flaky.test.ts:6 passes when it runs again failed first and passed only when it ran again, so this result is not stored. Next step: repair what makes it fail.";
+    let verify = || -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        Ok((out.status.code(), said))
+    };
+    for _ in 0..2 {
+        let (code, heard) = verify()?;
+        assert_eq!(code, Some(0), "{heard}");
+        assert!(heard.contains(line), "{heard}");
+        assert!(heard.contains("result store: miss, not stored"), "{heard}");
+    }
+    // A file that only moved is not edited.
+    let (old, new) = ("src/flaky.test.ts", "src/moved.test.ts");
+    fs::rename(repo.root.join(old), repo.root.join(new))?;
+    let (code, heard) = verify()?;
+    assert_eq!(code, Some(0), "{heard}");
+    assert!(heard.contains(&line.replace(old, new)), "{heard}");
+    fs::rename(repo.root.join(new), repo.root.join(old))?;
+    repo.append(
+        "src/flaky.test.ts",
+        "\ntest(\"nothing\", () => {\n  expect(toCents(0)).toBe(0);\n});\n",
+    )?;
+    let (code, heard) = verify()?;
+    assert_eq!(code, Some(1), "{heard}");
+    let failed = "src/flaky.test.ts:6 failed test: passes when it runs again: it failed first and passed only when it ran again";
+    assert!(heard.contains(failed), "{heard}");
+    repo.edit("src/flaky.test.ts", |text| {
+        text.replace("[100, 2]", "[100, 1]")
+    })?;
+    let (code, heard) = verify()?;
+    assert_eq!(code, Some(0), "{heard}");
+    assert!(heard.contains(", stored, key "), "{heard}");
+    assert!(!heard.contains("flaky:"), "{heard}");
+    Ok(())
+}
+
+#[test]
 fn a_test_setting_that_can_change_a_result_is_refused_by_name() -> Tested {
     let repo = one("one-package-refused-settings")?;
     for (key, value) in [
