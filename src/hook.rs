@@ -84,6 +84,16 @@ pub(crate) fn has_begun(session: &str) -> bool {
         .any(|slot| slot.read().is_some())
 }
 
+/// Whether this session hears for the first time that no hook runs in it.
+pub(crate) fn first_unhooked(session: &str) -> bool {
+    let slot = Slot::unhooked(session);
+    let is_first = slot.read().is_none();
+    if is_first {
+        slot.keep("told");
+    }
+    is_first
+}
+
 /// What a session start runs beside the session. Nobody reads its answer.
 pub(crate) fn fill() -> ExitCode {
     match crate::analyzer::fill(Path::new(".")) {

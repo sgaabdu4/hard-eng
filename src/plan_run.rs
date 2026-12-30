@@ -105,10 +105,6 @@ pub(crate) fn run_and_name_copies(
     }
 }
 
-/// A plan with more rows is told to give away what can stand alone. A large request took 17 hours and
-/// 23 review rounds, a small one of the same project 1.4 hours (#1916).
-const MOST_ROWS: usize = 8;
-
 /// The compile of the rules takes most of the time of a run, and only a row of the kind rule asks for them.
 fn rules_named(text: &str) -> BTreeSet<String> {
     let rows = rows_of(text);
@@ -373,17 +369,14 @@ impl Verifying<'_> {
         if !is_blocked && self.trees.head.contains(MANIFEST) {
             lines.push(plan_text::limits());
         }
-        let rows = reading.rows().len();
-        if rows > MOST_ROWS {
-            lines.push(plan_text::large(rows));
-        }
         let services = service::rows(&reading, self.text);
         lines.extend(outside::lines(self.root, self.base, self.file, &services));
         lines.push(if is_blocked {
             "hard-eng plan: the criteria file has faults. Fix the lines above, then run the same command again.".into()
         } else {
             format!(
-                "hard-eng plan: the criteria file is in form ({rows} rows, {waiting} wait for files or tests that the work adds). No test ran."
+                "hard-eng plan: the criteria file is in form ({} rows, {waiting} wait for files or tests that the work adds). No test ran.",
+                reading.rows().len()
             )
         });
         Ok(Summary {

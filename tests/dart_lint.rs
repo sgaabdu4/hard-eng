@@ -84,7 +84,7 @@ fn started(all: &str) -> bool {
 }
 
 #[test]
-fn a_changed_file_that_breaks_a_rule_is_named_and_an_old_finding_is_counted() -> Fine {
+fn a_changed_file_that_breaks_a_rule_is_named_and_an_old_finding_is_not() -> Fine {
     let new = "int second() => 2; // BAD avoid_null_bang\n";
     let moved = format!("\n\n{}", OLD.1);
     let project = project(
@@ -96,7 +96,7 @@ fn a_changed_file_that_breaks_a_rule_is_named_and_an_old_finding_is_counted() ->
     let wanted = ["lib/b.dart:1 flutter_skill_lints/avoid_null_bang"];
     assert_eq!(places(&all), wanted, "{all}");
     assert!(all.contains("Repair lib/b.dart"), "{all}");
-    assert!(all.contains("dart-lint: 1 old finding"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     assert!(!started(&project.check()?), "the same state");
     Ok(())
 }
@@ -463,8 +463,7 @@ fn only_the_files_that_an_edit_can_touch_are_judged_now_and_at_the_base() -> Fin
     assert_eq!(places(&all), Vec::<String>::new(), "{all}");
     let wanted = "lib/main.dart lib/model.dart lib/page.dart lib/page_part.dart lib/user.dart test/user_test.dart";
     assert_eq!(asked(&project)?, [wanted, wanted], "{all}");
-    let told = "dart-lint: 2 old findings in the 6 files that this change can touch, the base has them too";
-    assert!(all.contains(told), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     Ok(())
 }
 

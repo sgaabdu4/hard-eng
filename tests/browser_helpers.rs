@@ -13,7 +13,6 @@ const FAKE: &str = "packages/shared/test/fake.ts";
 const SPEC: &str = "packages/shared/e2e/save.spec.ts";
 const HELPER: &str = "export function rowOf(name: string) {\n  return { name };\n}\n\nexport function pageAnswer(name: string) {\n  return `${name} is saved`;\n}\n";
 const BROWSER_TEST: &str = "import { expect, test } from \"@playwright/test\";\nimport { pageAnswer } from \"../test/fake\";\n\ntest(\"saved\", async ({ page }) => {\n  await expect(page.getByText(pageAnswer(\"Ann\"))).toBeVisible();\n});\n";
-const FREED: &str = "not judged by tests: browser tests use these helpers, and no report shows them, 1 changed file, first packages/shared/";
 
 /// One helper for a unit test and a browser test. The files of `more` stand at the base too.
 fn project(name: &str, more: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
@@ -50,10 +49,14 @@ fn verified(repo: &Repo) -> Result<(bool, String), Box<dyn Error>> {
     Ok((out.status.success(), said))
 }
 
-fn passes(repo: &Repo, file: &str) -> Fine {
+/// No line is told but that no job starts a browser test.
+fn passes(repo: &Repo) -> Fine {
     let (is_good, said) = verified(repo)?;
+    let mut told = said
+        .lines()
+        .filter(|line| line.starts_with("not judged by tests"));
     assert!(
-        is_good && said.contains(&format!("{FREED}{file}")),
+        is_good && told.all(|line| line.contains("no job starts it")),
         "{said}"
     );
     Ok(())
@@ -62,7 +65,6 @@ fn passes(repo: &Repo, file: &str) -> Fine {
 fn is_refused(repo: &Repo, finding: &str) -> Fine {
     let (is_good, said) = verified(repo)?;
     assert!(!is_good && said.contains(finding), "{said}");
-    assert!(!said.contains(FREED), "{said}");
     Ok(())
 }
 
@@ -80,7 +82,7 @@ fn a_helper_that_only_tests_use_and_a_browser_test_loads_owes_no_unit_test() -> 
         FAKE,
         "\nexport const more = (name: string) => name.trim();\n",
     )?;
-    passes(&repo, "test/fake.ts")?;
+    passes(&repo)?;
     git(&repo.root, &["checkout", "-q", "--", "."])?;
     write(
         &repo.root,
@@ -93,21 +95,15 @@ fn a_helper_that_only_tests_use_and_a_browser_test_loads_owes_no_unit_test() -> 
         "{import}\nimport {{ wide }} from \"../test/session\";\n\nexport const used = wide;"
     );
     change(&repo, SPEC, import, &both)?;
-    passes(&repo, "test/session.ts")
+    passes(&repo)
 }
 
 #[test]
-fn a_changed_browser_test_is_named_as_a_test_and_not_as_a_helper() -> Fine {
+fn a_changed_browser_test_owes_no_unit_test_and_no_line_is_told() -> Fine {
     let file = "packages/shared/e2e/save.e2e.ts";
     let repo = project("browser-test-itself", &[(file, BROWSER_TEST)])?;
     change(&repo, file, "Ann", "Bob")?;
-    let (is_good, said) = verified(&repo)?;
-    let line = format!(
-        "not judged by tests: these files are browser tests, and no report shows them, 1 changed file, first {file}"
-    );
-    assert!(is_good && said.contains(&line), "{said}");
-    assert!(!said.contains("use these helpers"), "{said}");
-    Ok(())
+    passes(&repo)
 }
 
 #[test]
@@ -124,7 +120,7 @@ fn a_file_that_the_settings_of_the_browser_tests_start_owes_no_unit_test() -> Fi
         "packages/shared/test/start.ts",
         "export default function start() {\n  return 1;\n}\n",
     )?;
-    passes(&repo, "test/start.ts")?;
+    passes(&repo)?;
     let ran = repo.records(&["js-test"])?;
     assert_eq!(ran.len(), 1, "the unit tests ran");
     Ok(())
@@ -196,7 +192,7 @@ fn a_browser_test_that_takes_using_as_a_name_is_read() -> Fine {
     change(&repo, SPEC, import, &named)?;
     git(&repo.root, &["commit", "-q", "-a", "-m", "using"])?;
     change(&repo, FAKE, "is saved", "was saved")?;
-    passes(&repo, "test/fake.ts")
+    passes(&repo)
 }
 
 const STARTED: &str = "not judged by tests: tests name these scripts by their path to start them, and no report shows them, ";

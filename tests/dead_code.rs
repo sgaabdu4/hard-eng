@@ -158,7 +158,7 @@ fn an_export_that_loses_its_last_use_is_named_in_the_file_that_did_not_change() 
 }
 
 #[test]
-fn old_findings_do_not_block_a_change_and_are_counted() -> Fine {
+fn old_findings_do_not_block_a_change_and_are_not_told() -> Fine {
     let mut project = Project::new("dead-old")?;
     project.write(LONELY, "export const lonely = 1;\n")?;
     project
@@ -179,10 +179,7 @@ fn old_findings_do_not_block_a_change_and_are_counted() -> Fine {
         .repo
         .edit(MONEY, |text| text.replace("export const two", "const two"))?;
     let out = said(&project.check()?);
-    assert!(
-        out.contains("dead-code: 2 old findings, the base has them too"),
-        "{out}"
-    );
+    assert!(!out.contains("old finding"), "{out}");
     Ok(())
 }
 
@@ -1157,7 +1154,6 @@ fn the_same_state_starts_no_tool_again_and_a_changed_one_does() -> Fine {
     fs::remove_dir_all(&project.repo.records)?;
     let again = project.check()?;
     assert!(!started(&again), "{}", said(&again));
-    assert!(said(&again).contains("dead-code: 1 old finding, the base has it too"));
     let records = project.repo.records(&[JOB])?;
     let evidence = &records.get(JOB).ok_or("no record")?.evidence;
     assert!(matches!(evidence, Evidence::StoreHit { .. }));

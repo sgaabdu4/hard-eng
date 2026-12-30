@@ -1022,10 +1022,6 @@ fn told_held(held: &Held, change: &Change, left_out: &str) -> String {
     );
     told_declines(&mut out, &held.life.history);
     out.push_str(left_out);
-    line(
-        &mut out,
-        "Next step: the review of this HEAD is done; a new commit needs a new round.",
-    );
     out
 }
 
@@ -1055,7 +1051,6 @@ fn told_parts(lives: &[Life], change: &Change, left_out: &str) -> String {
         told_declines(&mut out, &life.history);
     }
     out.push_str(left_out);
-    out.push_str("Next step: the review of this HEAD is done; a new commit needs a new round.\n");
     out
 }
 
@@ -1084,10 +1079,6 @@ fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> S
     );
     told_declines(&mut out, &life.history);
     out.push_str(left_out);
-    line(
-        &mut out,
-        "Next step: the review of this HEAD is done; a new commit with more than documents needs a new round.",
-    );
     out
 }
 
@@ -1108,10 +1099,7 @@ fn decision(
                 "commit any repair, run `{again}`, and give the brief to a separate reviewer session."
             ),
         ),
-        Step::Clean => (
-            "clean",
-            "the review of this HEAD is done; a new commit needs a new round.".to_owned(),
-        ),
+        Step::Clean => ("clean", String::new()),
         Step::Repair => (
             "repair",
             format!(
@@ -1170,7 +1158,9 @@ fn decision(
     if let Some(more) = more {
         line(&mut out, more);
     }
-    line(&mut out, &format!("Next step: {beside}{next}"));
+    if !clean {
+        line(&mut out, &format!("Next step: {beside}{next}"));
+    }
     Ok((out, clean))
 }
 

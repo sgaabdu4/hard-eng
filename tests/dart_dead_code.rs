@@ -119,14 +119,14 @@ fn settings_of_the_project_cannot_take_a_finding_away() -> Fine {
 }
 
 #[test]
-fn an_old_finding_does_not_block_and_is_counted() -> Fine {
+fn an_old_finding_does_not_block_and_is_not_told() -> Fine {
     let mut project = project("dart-dead-old", CHAIN)?;
     project.edit(&[("lib/old.dart", "int old() => 0;\n")])?;
     project.commit()?;
     project.edit(&[("lib/c.dart", "int third() => 4;\n")])?;
     let all = project.check()?;
     assert_lines(&all, &[]);
-    assert!(all.contains("dart-dead-code: 1 old finding"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     Ok(())
 }
 
