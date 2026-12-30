@@ -45,6 +45,9 @@ pub struct Project {
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
     pub deploy_units: Vec<DeployUnit>,
+    /// The minutes that the hosted job `verify` may run, when 30 are too few.
+    #[serde(default)]
+    pub verify_minutes: Option<u16>,
 }
 
 /// What one backend function listens to and writes.
@@ -300,6 +303,10 @@ impl DeployUnit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectError(String);
 
+/// The minutes of the hosted job `verify` that the workflow gives without `verify_minutes`.
+pub(crate) const VERIFY_MINUTES: u16 = 30;
+const MOST_MINUTES: u16 = 360;
+
 impl fmt::Display for ProjectError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(out, "hard-eng.json is not valid: {}", self.0)
@@ -457,6 +464,13 @@ impl Project {
             )));
         }
         project.check_variables()?;
+        if let Some(minutes) = project.verify_minutes
+            && !(VERIFY_MINUTES..=MOST_MINUTES).contains(&minutes)
+        {
+            return Err(ProjectError(format!(
+                "verify_minutes is {minutes}, and it is a whole number from {VERIFY_MINUTES} to {MOST_MINUTES}, the most that a hosted machine of GitHub runs a job"
+            )));
+        }
         let mut seen = BTreeSet::new();
         if let Some(name) = project
             .environments

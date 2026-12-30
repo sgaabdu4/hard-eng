@@ -513,6 +513,7 @@ fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>),
         ));
     }
     let has_screens = own.as_ref().is_some_and(Project::has_screened_app);
+    let minutes = own.as_ref().and_then(|project| project.verify_minutes);
     // One step for each command, so that each starts in the top folder and none hides the failure of another.
     let (commands, variables) = own.map_or_else(Default::default, |project| {
         (project.prepare, project.prepare_variables)
@@ -554,7 +555,7 @@ fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>),
         &branches.replace("\",\"", "\", \""),
         (&steps, on_mac.as_deref()),
         &scripts,
-        has_screens,
+        (has_screens, minutes),
     );
     files.push(owned_workflow(root, &workflow)?);
     Ok((files, None))
@@ -646,7 +647,7 @@ fn hosted_text(
     branches: &str,
     (steps, on_mac): (&str, Option<&str>),
     scripts: &str,
-    has_screens: bool,
+    (has_screens, minutes): (bool, Option<u16>),
 ) -> String {
     let apple = on_mac.map(|steps| APPLE_TEXT.replace("@MAC_PACKAGES@", steps));
     // A workflow with a name that nothing uses is refused by the job `workflows`.
@@ -665,7 +666,9 @@ fn hosted_text(
     } else {
         (String::new(), String::new(), "")
     };
+    let limit = verify_limit(minutes.unwrap_or(project::VERIFY_MINUTES));
     WORKFLOW_TEXT
+        .replace(&verify_limit(project::VERIFY_MINUTES), &limit)
         .replace("@BROWSER_KEY@", key)
         .replace("      # @STORED_BROWSER@\n", &stored)
         .replace("      # @BROWSER@\n", &browser)
@@ -679,9 +682,14 @@ fn hosted_text(
         .replace("      # @SCRIPTS@\n", scripts)
 }
 
+/// The time limit of the job `verify`, the only one before its settings.
+fn verify_limit(minutes: u16) -> String {
+    format!("timeout-minutes: {minutes}\n    env: \"@VERIFY_ENV@\"")
+}
+
 /// The workflow of a project that holds only the files of Hard Eng.
 pub(crate) fn first_workflow(base: &str) -> String {
-    let body = hosted_text(&format!("[\"{base}\"]"), ("", None), "", false);
+    let body = hosted_text(&format!("[\"{base}\"]"), ("", None), "", (false, None));
     format!("{}\n{body}", stamp(&body))
 }
 
@@ -701,7 +709,7 @@ fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {
                 "{WORKFLOW} is not the file that install wrote, or it was changed after that. The program trusts only a run of this file, so it holds the jobs of Hard Eng alone."
             ),
             format!(
-                "name the commands that the project needs before the checks in `prepare` of {}, and move your own jobs to another file, such as with `git mv {WORKFLOW} {}`",
+                "name the commands that the project needs before the checks in `prepare` of {0}, a longer time limit of verify in `verify_minutes` of {0}, and move your own jobs to another file, such as with `git mv {WORKFLOW} {1}`",
                 project::FILE,
                 shell_word(Path::new(".github/workflows/project.yml"))
             ),

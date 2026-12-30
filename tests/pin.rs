@@ -2302,3 +2302,47 @@ fn the_text_of_the_workflow_can_be_read_before_its_marks_are_filled() -> Tested 
     assert!(text["jobs"]["verify"].is_object(), "{text}");
     Ok(())
 }
+
+#[test]
+fn the_time_limit_of_verify_is_a_setting_and_a_hand_edit_names_it() -> Tested {
+    let project = Project::new("pin-minutes")?;
+    let minutes = |text: &str, job: &str| -> Result<Value, Box<dyn Error>> {
+        let written: Value = yaml_serde::from_str(text)?;
+        Ok(written[&"jobs"][job]["timeout-minutes"].clone())
+    };
+    write(&project.root, "hard-eng.json", &settings(""))?;
+    project.installed()?;
+    let plain = project.read(WORKFLOW)?;
+    assert_eq!(minutes(&plain, "verify")?, 30);
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"verify_minutes\": 90"),
+    )?;
+    project.installed()?;
+    let longer = project.read(WORKFLOW)?;
+    assert_eq!(minutes(&longer, "verify")?, 90);
+    assert_eq!(minutes(&longer, "check")?, 30);
+    for wrong in ["29", "361"] {
+        write(
+            &project.root,
+            "hard-eng.json",
+            &settings(&format!(", \"verify_minutes\": {wrong}")),
+        )?;
+        project.refused("verify_minutes")?;
+    }
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"verify_minutes\": \"60\""),
+    )?;
+    project.refused("hard-eng.json is not valid")?;
+    write(&project.root, "hard-eng.json", &settings(""))?;
+    write(
+        &project.root,
+        WORKFLOW,
+        &longer.replace("timeout-minutes: 90", "timeout-minutes: 120"),
+    )?;
+    project.refused("`verify_minutes` of hard-eng.json")?;
+    Ok(())
+}
