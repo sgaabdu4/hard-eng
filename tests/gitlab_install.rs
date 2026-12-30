@@ -686,6 +686,31 @@ fn the_files_of_a_second_host_are_a_finding_and_hide_no_change() -> Tested {
     Ok(())
 }
 
+#[test]
+fn a_host_that_is_neither_of_the_two_is_told_what_starts_there() -> Tested {
+    const TOLD: &str = "code.example.invalid is not GitHub or GitLab";
+    let project = Project::new("third-host", "https://code.example.invalid/one/app.git")?;
+    let told = project.installed()?;
+    assert!(told.contains(TOLD), "{told}");
+    // The printed step for a GitLab of another name.
+    fs::remove_file(project.root.join(WORKFLOW))?;
+    project.write(TOP, "")?;
+    let told = project.installed()?;
+    assert!(told.contains(PIPELINE) && !told.contains(TOLD), "{told}");
+    for (name, address) in [
+        ("third-github", "git@github.com:one/app.git"),
+        (
+            "third-company",
+            "https://github.example.invalid/one/app.git",
+        ),
+        ("third-gitlab", ADDRESS),
+    ] {
+        let told = Project::new(name, address)?.installed()?;
+        assert!(!told.contains("is not GitHub or GitLab"), "{told}");
+    }
+    Ok(())
+}
+
 /// GitLab then starts no job of Hard Eng, or none whose answer counts.
 #[test]
 fn a_pipeline_that_starts_neither_job_any_more_is_a_finding() -> Tested {

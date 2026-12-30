@@ -302,6 +302,12 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         }
         files.push(hook.file);
     }
+    if files
+        .iter()
+        .any(|file| file.name == crate::jobs::WORKFLOW && file.new.is_some())
+    {
+        notes.extend(gitlab::told_of_other_host(root)?);
+    }
     Ok(Outcome {
         old: String::new(),
         written: put(&files)?,

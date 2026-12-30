@@ -3,6 +3,7 @@
 use super::pin::{STAMP, Step, is_changed, own_file, stamp};
 use super::{InstallError, Target, failed, read};
 use crate::git;
+use crate::jobs::WORKFLOW;
 use std::fs;
 use std::path::Path;
 use yaml_serde::{Mapping, Value};
@@ -67,6 +68,25 @@ pub(super) fn is_host(root: &Path) -> Result<bool, InstallError> {
         return Ok(true);
     }
     Ok(fs::symlink_metadata(root.join(TOP)).is_ok())
+}
+
+/// What starts the workflow for GitHub where the remote is on a host of another name.
+pub(super) fn told_of_other_host(root: &Path) -> Result<Option<String>, InstallError> {
+    if git::repository(root).is_err() {
+        return Ok(None);
+    }
+    let addresses = git::remote_addresses(root).map_err(failed)?;
+    let hosts: Vec<String> = addresses.iter().map(|address| host(address)).collect();
+    // A folder on this machine has no host, and a short name of SSH says nothing of the place.
+    let is_named = |host: &String| host.trim_matches('.').contains('.');
+    if hosts.iter().any(|host| host.contains("github")) {
+        return Ok(None);
+    }
+    Ok(hosts.into_iter().find(is_named).map(|host| {
+        format!(
+            "{host} is not GitHub or GitLab by its name, and install writes jobs only for these two: {WORKFLOW} may never start there, and then only the push hook checks. Is it GitLab? Remove {WORKFLOW}, add an empty {TOP}, and run install again. Else start `check` and `verify` in the jobs of that host."
+        )
+    }))
 }
 
 /// The host of the only jobs that install wrote. None where it wrote none, or some for both hosts.
