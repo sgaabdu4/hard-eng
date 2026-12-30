@@ -104,6 +104,7 @@ impl World {
             "leftovers",
             "cover",
             "unsaved",
+            "records",
         ] {
             match fs::remove_file(self.data.join(format!("cleaned-{kind}"))) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -447,6 +448,39 @@ fn the_old_raw_cover_of_deno_goes_by_itself_and_nothing_beside_it() -> Tested {
     world.forget_last()?;
     world.run(&["check", "--base", "HEAD"], &[("XDG_DATA_HOME", "../xdg")])?;
     wait_until_gone(&[last]);
+    Ok(())
+}
+
+/// #2055
+#[test]
+fn the_records_of_a_tree_go_after_14_days_with_no_write() -> Tested {
+    let world = World::new("store-records")?;
+    let [first, second, third, fourth] = ["a", "b", "c", "d"].map(|letter| letter.repeat(40));
+    let below = format!("in-{}", "e".repeat(64));
+    let record = |place: &str, file: u64| -> Result<PathBuf, Box<dyn Error>> {
+        let path = world.file(&format!("records/{place}/js-test.json"), file)?;
+        let folder = path.parent().ok_or("no folder")?.to_owned();
+        set_time(&folder, 15 * DAY)?;
+        Ok(folder)
+    };
+    let left = [
+        record(&first, 15 * DAY)?,
+        record(&format!("{below}/{second}"), 15 * DAY)?,
+        world.folder("records/incoming-7-9", 0, 10)?,
+    ];
+    let kept = [
+        record(&third, DAY)?,
+        record(&format!("{below}/{fourth}"), 13 * DAY)?,
+        record(&format!("pin/{first}"), 99 * DAY)?,
+        record(&format!("whole/{first}"), 99 * DAY)?,
+        record("notes", 99 * DAY)?,
+        record(&"f".repeat(39), 99 * DAY)?,
+        world.file("records/held.json", 99 * DAY)?,
+        world.file("answers/p/q.question", 99 * DAY)?,
+    ];
+    world.check()?;
+    wait_until_gone(&left);
+    assert_eq!(gone(&kept.each_ref()), Vec::<PathBuf>::new());
     Ok(())
 }
 
