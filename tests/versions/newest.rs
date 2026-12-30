@@ -456,6 +456,7 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
             "below",
             "https://git.example.com/bitbucket/scm/plum-tree/web.git",
         ),
+        ("middle", "https://gitlab.com/tall-oak/scm/orders-api.git"),
         ("azure", "git@ssh.dev.azure.com:v3/snow-hare/shop/web"),
         ("home", "git@github.com:acme-inc/home.git"),
         ("check", "git@github.com:acme-inc/check.git"),
@@ -486,6 +487,7 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
         (format!("{to} -t x -b 'It hangs for grey-owl.'"), true),
         (format!("{to} -t x -b 'It hangs for snow-hare.'"), true),
         (format!("{to} -t x -b 'It hangs for plum-tree.'"), true),
+        (format!("{to} -t x -b 'It hangs for tall-oak.'"), true),
         (
             format!("{to} -t x -F - <<'E'\nIt hangs in blue-heron.\nE"),
             true,

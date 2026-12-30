@@ -35,6 +35,7 @@ pub(crate) fn command(words: &[&str], bun: fn() -> Result<PathBuf, String>) -> E
             return ExitCode::from(2);
         }
     };
+    let base = crate::git::before_first_push(base);
     let done = work::load(Path::new(root), base).and_then(|loaded| {
         if is_plan {
             plan(&loaded)

@@ -33,14 +33,17 @@ pub(super) fn of(cwd: &Path, public: &str) -> BTreeSet<String> {
         // Bitbucket Server and Azure write a word of their own before the owner.
         let own = ["scm/", "v3/"]
             .iter()
-            .find_map(|word| path.strip_prefix(word))
-            .or_else(|| path.split_once("/scm/").map(|(_, rest)| rest));
+            .find_map(|word| path.strip_prefix(word));
         let path = own.unwrap_or(path);
-        if path == public {
-            return BTreeSet::new();
+        // Below another path that word can also be a group of the owner before it, so both count.
+        let below = path.split_once("/scm/").map(|(_, rest)| rest);
+        for path in [Some(path), below].into_iter().flatten() {
+            if path == public {
+                return BTreeSet::new();
+            }
+            let mut parts = path.split('/').map(str::to_owned);
+            names.extend(parts.next().into_iter().chain(parts.next_back()));
         }
-        let mut parts = path.split('/').map(str::to_owned);
-        names.extend(parts.next().into_iter().chain(parts.next_back()));
     }
     // A worktree has a folder of its own, so the one of the shared store counts.
     if let Ok(store) = git::common_dir(cwd)

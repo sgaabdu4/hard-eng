@@ -473,7 +473,13 @@ fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>),
         None => {
             let known = git::origin_default(root).map_err(failed)?;
             let in_job = || on_gitlab.then(crate::origin::default_branch).flatten();
-            let new = || git::first_branch(root).ok().flatten();
+            // A workflow of the project itself stays, and install goes on without one.
+            let is_free = !is_there(WORKFLOW) || is_written(root);
+            let new = || {
+                is_free
+                    .then(|| git::first_branch(root).ok().flatten())
+                    .flatten()
+            };
             let Some(base) = known.or_else(in_job).or_else(new) else {
                 return none(format!(
                     "the base branch is not known. Next step: name it in {}: {{\"schema_version\": 1, \"base_branch\": \"<branch>\"}}. Then run install again",
@@ -671,6 +677,12 @@ fn hosted_text(
         .replace("\"@BASE@\"", "${{ github.ref_name }}")
         .replace("      # @PACKAGES@\n", steps)
         .replace("      # @SCRIPTS@\n", scripts)
+}
+
+/// The workflow of a project that holds only the files of Hard Eng.
+pub(crate) fn first_workflow(base: &str) -> String {
+    let body = hosted_text(&format!("[\"{base}\"]"), ("", None), "", false);
+    format!("{}\n{body}", stamp(&body))
 }
 
 fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {
