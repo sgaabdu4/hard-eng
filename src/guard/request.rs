@@ -497,6 +497,8 @@ fn of_hard_eng(asked: &Asked, given: Given<'_>, around: &Surroundings<'_>) -> Op
             _ => body(source, around),
         };
         match read {
+            // With a title of its own the whole file is the text of the issue, also when it is JSON.
+            Ok(read) if asked.title.is_some() => text = format!("{text}{read}\n"),
             Ok(read) => text = format!("{text}{}\n", spoken(read)),
             Err(why) => unread = Some(why),
         }
