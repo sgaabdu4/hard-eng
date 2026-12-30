@@ -2,8 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.36
 
-- **Large branches:** when two parts of a branch clash in one file, the file with the fewest new lines is read again. The rest of both parts still counts. An open must-fix point of a part blocks the whole branch as long as a new line that it names is in the branch, in whatever file. A point without such a line blocks as long as half of the lines that its part brought to the file are there. A damaged stored review stops a large branch and is named.
-- **Reviews:** each printed step fits the point that it names, also after a file got another name. The answer to the last round prints the whole command, and says what a part owes the whole branch. Each reviewer asks whether a change of somebody else can be lost where stored data is written. A stored review that cannot be opened is named with its error.
+- **Reviews:** each printed step fits the point that it names, also after a file got another name. The answer to the last round prints the whole command. A part of a large branch says what it owes the whole branch, with the program of the project. A stored review that is damaged or cannot be opened is named when a large branch is read. Each reviewer asks whether a change of somebody else can be lost where stored data is written.
 - **Long branches:** the advice on `base_branch` ends with `git fetch origin`. No merge is needed.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.36/text/pages/update.md).
