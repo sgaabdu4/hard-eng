@@ -1,6 +1,7 @@
 use crate::cli;
 use crate::decide;
 use crate::decision::Decision;
+use crate::deploy_start::github::is_scheduled;
 use crate::forms::is_object_id;
 use crate::git;
 use crate::gitlab;
@@ -143,14 +144,31 @@ fn red_schedules(repo: &str, reader: &Host) -> Vec<String> {
         let count = runs.iter().take_while(is_red).count();
         let newest = runs.first().filter(|_| count > 0)?;
         let times = if count == 1 { "run" } else { "runs in a row" };
+        let doubt = match still_scheduled(repo, file, reader) {
+            Ok(false) => return None,
+            Ok(true) => String::new(),
+            Err(why) => format!(". It is not known if the default branch still has this schedule: {why}"),
+        };
         Some(format!(
-            "The scheduled workflow {} is red: its last {count} {times} failed, the newest is run {}. Next step: `gh run view {} --repo {repo} --log-failed`",
+            "The scheduled workflow {} is red: its last {count} {times} failed, the newest is run {}. Next step: `gh run view {} --repo {repo} --log-failed`{doubt}",
             file.escape_default(),
             newest.id,
             newest.id
         ))
     });
     red.collect()
+}
+
+/// A history of runs outlives its schedule, so the file of the default branch is asked.
+fn still_scheduled(repo: &str, path: &str, reader: &Host) -> Result<bool, String> {
+    let file = path.split_once('@').map_or(path, |(file, _)| file);
+    if !file.starts_with(".github/workflows/") {
+        return Ok(true);
+    }
+    match reader.file_text(repo, file).map_err(|error| error.0)? {
+        None => Ok(false),
+        Some(text) => is_scheduled(&text).ok_or_else(|| "its file is no YAML mapping".into()),
+    }
 }
 
 pub(crate) fn not_merged(why: String) -> Vec<String> {

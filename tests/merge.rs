@@ -174,6 +174,8 @@ struct World {
     running: usize,
     /// The file, the number and the end of each run that a clock started.
     nightly: Vec<(&'static str, u64, &'static str)>,
+    /// The answer of the default branch for each workflow file.
+    on_default: Vec<(&'static str, u16, &'static str)>,
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -196,6 +198,7 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         writers: json!([]),
         flaky: false,
         running: 0,
+        on_default: Vec::new(),
         nightly: Vec::new(),
     })
 }
@@ -298,6 +301,13 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16, time: usize)
         });
         let runs: Vec<Value> = runs.collect();
         return Reply::json(&json!({"total_count": runs.len(), "workflow_runs": runs}));
+    }
+    if let Some(file) = rest.strip_prefix("/contents/") {
+        return match world.on_default.iter().find(|(path, ..)| *path == file) {
+            Some((_, 200, text)) => Reply::bytes(text.as_bytes().to_vec()),
+            Some((_, status, _)) => reply(&(*status, json!({}))),
+            None => Reply::missing(),
+        };
     }
     match rest {
         "/pulls/7" if asked.load(Ordering::SeqCst) => after(world),
@@ -453,6 +463,7 @@ fn a_merge_names_each_scheduled_workflow_that_is_red() -> Tested {
             (safety, 4, "success"),
             (safety, 3, "failure"),
         ],
+        on_default: vec![(safety, 200, "on:\n  schedule: [{cron: '0 1 * * *'}]\n")],
         ..standard(&case)?
     };
     let answer = ask(&case, world)?;
@@ -466,6 +477,44 @@ fn a_merge_names_each_scheduled_workflow_that_is_red() -> Tested {
         "The scheduled workflow {safety} is red: its last 2 runs in a row failed, the newest is run 9. Next step: `gh run view 9 --repo {REPO} --log-failed`"
     );
     assert_eq!(red, [wanted]);
+    Ok(())
+}
+
+/// #2085
+#[test]
+fn only_a_schedule_of_the_default_branch_is_named_as_red() -> Tested {
+    let case = case("merge-retired")?;
+    let [active, gone, unscheduled, closed] = [
+        ".github/workflows/current.yml",
+        ".github/workflows/retired.yml",
+        ".github/workflows/by-hand.yml",
+        ".github/workflows/closed.yml",
+    ];
+    let world = World {
+        nightly: vec![
+            (active, 9, "failure"),
+            (gone, 8, "failure"),
+            (unscheduled, 7, "failure"),
+            (closed, 6, "failure"),
+        ],
+        on_default: vec![
+            (active, 200, "on:\n  schedule: [{cron: '0 1 * * *'}]\n"),
+            (unscheduled, 200, "on: [push]\n"),
+            (closed, 403, ""),
+        ],
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    let named = |file: &str| answer.out.lines().find(|line| line.contains(file));
+    assert!(named(active).is_some_and(|line| !line.contains("not known")));
+    assert_eq!([named(gone), named(unscheduled)], [None, None]);
+    let doubt = "It is not known if the default branch still has this schedule: ";
+    assert!(
+        named(closed).is_some_and(|line| line.contains(doubt) && line.contains("403")),
+        "{}",
+        answer.out
+    );
     Ok(())
 }
 

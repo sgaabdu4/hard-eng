@@ -624,6 +624,13 @@ fn events(text: &Yaml) -> Vec<(String, Option<&Yaml>)> {
     }
 }
 
+/// Whether a clock starts the workflow. `None` when the text is no YAML mapping.
+pub(crate) fn is_scheduled(text: &str) -> Option<bool> {
+    let text: Yaml = yaml_serde::from_str(text).ok()?;
+    text.as_mapping()?;
+    Some(events(&text).iter().any(|(name, _)| name == "schedule"))
+}
+
 /// A branch filter of the host as a pattern.
 fn glob(filter: &str) -> Pattern {
     let mut body = String::from("^");
