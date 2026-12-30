@@ -94,7 +94,7 @@ impl State {
     }
 }
 
-fn folder(root: &Path) -> Result<PathBuf, CheckError> {
+pub(crate) fn folder(root: &Path) -> Result<PathBuf, CheckError> {
     let data = data_dir_from_env().map_err(|error| fault(error.to_string()))?;
     let common = git::common_dir(root)?;
     let of_project = format!("{}\n{}", git::shown(&common), git::prefix(root)?);
