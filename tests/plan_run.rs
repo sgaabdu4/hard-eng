@@ -255,20 +255,6 @@ fn a_rule_that_check_prints_proves_a_row_and_a_wrong_name_lists_them() -> Tested
     project.plan("verify")?.says(1, &[unread]);
     project.commit(&[("README.md", "# App\n")])?;
     project.plan("verify")?.says(0, &["verified 1 rows"]);
-    let holds = |rule: &str, is_read: bool| -> Tested {
-        project.commit(&[(CRITERIA, &rows(&[rule]))])?;
-        let unread = format!("names the rule {rule}, which no check reads");
-        let (code, text) = if is_read {
-            (0, "verified 1 rows")
-        } else {
-            (1, unread.as_str())
-        };
-        project.plan("verify")?.says(code, &[text]);
-        Ok(())
-    };
-    holds("skill-form", false)?;
-    project.commit(&[(".claude/skills/a/SKILL.md", "# A\n")])?;
-    holds("skill-form", true)?;
     project.write(&[(CRITERIA, &rows(&["own-rules", "no-such-rule"]))])?;
     let told = project.plan("plan")?;
     told.says(

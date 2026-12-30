@@ -452,6 +452,10 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
         ("part", "git@github.com:acme-inc/eng.git"),
         ("notes", "git@github.com:acme-inc/notes.git"),
         ("server", "https://git.example.com/scm/grey-owl/web.git"),
+        (
+            "below",
+            "https://git.example.com/bitbucket/scm/plum-tree/web.git",
+        ),
         ("azure", "git@ssh.dev.azure.com:v3/snow-hare/shop/web"),
         ("home", "git@github.com:acme-inc/home.git"),
         ("check", "git@github.com:acme-inc/check.git"),
@@ -481,6 +485,7 @@ fn an_issue_of_hard_eng_names_no_project() -> Fine {
         (format!("{api} --input field.json"), false),
         (format!("{to} -t x -b 'It hangs for grey-owl.'"), true),
         (format!("{to} -t x -b 'It hangs for snow-hare.'"), true),
+        (format!("{to} -t x -b 'It hangs for plum-tree.'"), true),
         (
             format!("{to} -t x -F - <<'E'\nIt hangs in blue-heron.\nE"),
             true,

@@ -118,7 +118,7 @@ pub(crate) fn read_of(
                 return has(&environments::is_read);
             }
             if docs::RULES.contains(&rule.as_str()) {
-                return has(&|file| docs::is_judged(rule, file));
+                return has(&|file| docs::is_document(file));
             }
             // `check` reads all new text for them.
             if rule == jobs::SECRETS {

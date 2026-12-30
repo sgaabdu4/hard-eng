@@ -53,10 +53,11 @@ pub(super) fn refusal(store: &Store, reading: &Reading) -> Option<String> {
         let is_named = options
             .iter()
             .any(|option| matches!(option, Argument::Value(name, _) if FOLDERS.contains(&&**name)))
-            || call
-                .assignments
-                .iter()
-                .any(|one| one.text.starts_with("GIT_"));
+            || call.assignments.iter().any(|one| {
+                ["GIT_DIR=", "GIT_WORK_TREE="]
+                    .iter()
+                    .any(|name| one.text.starts_with(name))
+            });
         if name == "git"
             && WRITES.contains(&format!(" {sub} "))
             && !reads

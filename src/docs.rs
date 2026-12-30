@@ -24,7 +24,8 @@ const REMOVED: &str = "doc-removed-name";
 const NOT_NAMED: &str = "doc-not-named";
 const SKILL: &str = "skill-form";
 const SIZE: &str = "agent-text-size";
-pub(crate) const RULES: [&str; 5] = [LINK, REMOVED, NOT_NAMED, SKILL, SIZE];
+/// The rules that read each document.
+pub(crate) const RULES: [&str; 3] = [LINK, REMOVED, NOT_NAMED];
 
 const CORE: [&str; 9] = [
     "agents.md",
@@ -201,11 +202,6 @@ fn is_sample(skill: &str, path: &str) -> bool {
 pub(crate) fn is_document(path: &str) -> bool {
     let is_of_skill = || skill_of(path).is_some_and(|skill| !is_sample(skill, path));
     is_page(path) && !has_modules_folder(path) && is_of_skill() || is_core(path)
-}
-
-/// Whether the rule of `RULES` can read this file.
-pub(crate) fn is_judged(rule: &str, path: &str) -> bool {
-    is_document(path) && (rule != SKILL || path.ends_with("/SKILL.md"))
 }
 
 /// A page in a folder of decisions.
