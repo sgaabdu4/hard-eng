@@ -3499,13 +3499,6 @@ pub(crate) fn half_done(root: &Path) -> Option<&'static str> {
     (!unmerged.is_empty()).then_some("a merge with conflicts")
 }
 
-/// Each commit that the branch has pointed at since it was made, the newest first.
-pub(crate) fn branch_tips(root: &Path, branch: &str) -> Result<Vec<String>, GitError> {
-    let name = format!("refs/heads/{branch}");
-    let out = git(root, &["rev-list", "--walk-reflogs", &name, "--"], None)?;
-    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
-}
-
 /// Each point where the branch stood, the newest first, with the words that Git wrote about the move there.
 pub(crate) fn branch_moves(root: &Path, branch: &str) -> Result<Vec<(String, String)>, GitError> {
     let name = format!("refs/heads/{branch}");

@@ -84,7 +84,6 @@ mod file_length;
 mod find_first;
 mod first_scan;
 mod flutter_version;
-mod fold;
 mod foreign;
 pub mod forms;
 pub mod git;

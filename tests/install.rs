@@ -2628,7 +2628,7 @@ fn each_command_with_a_base_passes_in_each_kind_of_project_that_has_what_it_need
     let with_a_base: BTreeSet<&str> = usage
         .iter()
         .filter_map(|form| form.strip_suffix(" --base <commit>"))
-        .filter(|command| !["review", "fold", "look"].contains(command))
+        .filter(|command| !["review", "look"].contains(command))
         .collect();
     assert_eq!(with_a_base, named);
     for (command, needs_modules, needs_map, needs_tsconfig) in NEEDS {
@@ -2676,8 +2676,6 @@ fn each_command_with_a_base_passes_in_each_kind_of_project_that_has_what_it_need
             let looked = run_line(kind, "look")?;
             assert_eq!(looked.status.code(), Some(0), "{}: {looked:?}", kind.name);
         }
-        let folded = run_line(kind, "fold")?;
-        assert_eq!(folded.status.code(), Some(0), "{}: {folded:?}", kind.name);
     }
     Ok(())
 }

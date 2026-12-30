@@ -98,8 +98,6 @@ mod evals;
 mod fallow;
 #[path = "../fixture.rs"]
 mod fixture;
-#[path = "../fold.rs"]
-mod fold;
 #[path = "../foreign_files.rs"]
 mod foreign_files;
 #[path = "../format_left.rs"]
@@ -130,6 +128,8 @@ mod hook;
 mod index;
 #[path = "../install.rs"]
 mod install;
+#[path = "../joins.rs"]
+mod joins;
 #[path = "../language_faults.rs"]
 mod language_faults;
 #[path = "../language_old.rs"]

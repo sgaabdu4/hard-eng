@@ -122,8 +122,8 @@ mod tests {
                 "hard-eng: run P tools install, then P old start",
             ),
             (
-                "usage: hard-eng fold --base <a>",
-                "usage: P fold --base <a>",
+                "usage: hard-eng plan --base <a>",
+                "usage: P plan --base <a>",
             ),
             (
                 "1. a\n2. hard-eng whole\n  hard-eng whole",
