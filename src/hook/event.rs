@@ -399,7 +399,8 @@ impl Reply {
             (Client::Antigravity, Reply::Block(reason)) => {
                 json!({ "decision": "continue", "reason": reason })
             }
-            (Client::Antigravity, Reply::Tell(_)) => return None,
+            // Antigravity has no note beside a command that runs.
+            (Client::Antigravity, Reply::Tell(_) | Reply::Context("PreToolUse", _)) => return None,
             (Client::Antigravity, Reply::Context(_, words)) => {
                 json!({ "injectSteps": [{ "systemMessage": { "systemMessage": words } }] })
             }

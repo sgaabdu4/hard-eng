@@ -348,6 +348,8 @@ mod tools_tls;
 mod trial;
 #[path = "../tsc.rs"]
 mod tsc;
+#[path = "../unsaved.rs"]
+mod unsaved;
 #[path = "../verify.rs"]
 mod verify;
 #[path = "../version_only.rs"]

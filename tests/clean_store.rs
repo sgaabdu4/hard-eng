@@ -97,7 +97,14 @@ impl World {
 
     /// Makes each kind due again.
     fn forget_last(&self) -> Tested {
-        for kind in ["results", "analyzer", "tools", "leftovers", "cover"] {
+        for kind in [
+            "results",
+            "analyzer",
+            "tools",
+            "leftovers",
+            "cover",
+            "unsaved",
+        ] {
             match fs::remove_file(self.data.join(format!("cleaned-{kind}"))) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(error.into());
@@ -158,6 +165,26 @@ fn a_result_unused_for_14_days_goes_and_a_younger_one_stays() -> Tested {
     assert_eq!(gone(&[&old, &young, &strange, &file, &link]), [old]);
     assert!(outside.join("work").exists());
     assert!(!ran.said.contains("removed"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_unsaved_files_goes_after_14_days() -> Tested {
+    let world = World::new("unsaved-old")?;
+    let old = world.folder("unsaved/1-2", 15 * DAY, 10)?;
+    let young = world.folder("unsaved/3-4", 13 * DAY, 10)?;
+    world.check()?;
+    assert_eq!(gone(&[&old, &young]), [old]);
+    Ok(())
+}
+
+#[test]
+fn copies_above_1_gb_lose_the_oldest_first() -> Tested {
+    let world = World::new("unsaved-full")?;
+    let old = world.folder("unsaved/1-2", 3 * DAY, 600_000_000)?;
+    let young = world.folder("unsaved/3-4", 2 * DAY, 600_000_000)?;
+    world.check()?;
+    assert_eq!(gone(&[&old, &young]), [old]);
     Ok(())
 }
 

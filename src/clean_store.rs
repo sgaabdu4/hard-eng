@@ -1,7 +1,7 @@
 //! Old files in the data folder: stored results, unused tool versions and what a cut-off write left.
 use crate::analyzer::kept;
 use crate::store::{self, Store};
-use crate::{booking, git, origin, tools, work};
+use crate::{booking, git, origin, tools, unsaved, work};
 use std::collections::BTreeSet;
 use std::fs::{self, File, Metadata};
 use std::io::{self, ErrorKind};
@@ -9,10 +9,12 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const RESULT_KEPT: Duration = DAY.saturating_mul(14);
+/// How long a run beside the check may count the copies of unsaved files. The hook has less.
+const COPIES_TIME: Duration = Duration::from_secs(60);
 const TOOL_KEPT: Duration = DAY.saturating_mul(30);
 /// A use is marked once a day, so a result that a run uses now was marked less than this ago.
 const IN_USE: Duration = DAY.saturating_mul(2);
@@ -38,12 +40,15 @@ const WRITTEN: [&[&str]; 9] = [
 type Kind = fn(&mut Sweep) -> io::Result<()>;
 
 /// Each kind with the name of the stamp of its last cleaning.
-const KINDS: [(&str, Kind); 5] = [
+const KINDS: [(&str, Kind); 6] = [
     ("cleaned-results", results),
     ("cleaned-analyzer", analyzer),
     ("cleaned-tools", tool_versions),
     ("cleaned-leftovers", leftovers),
     ("cleaned-cover", raw_cover),
+    ("cleaned-unsaved", |sweep| {
+        unsaved_copies(sweep, COPIES_TIME)
+    }),
 ];
 
 /// The end of `check` and `verify`. Nothing here changes the exit code.
@@ -267,6 +272,34 @@ fn results(sweep: &mut Sweep) -> io::Result<()> {
         }
         done = done.and(sweep.remove_result(&path));
         total -= size;
+    }
+    done
+}
+
+/// The same after each new copy, because not every session ends with a check.
+pub(crate) fn old_copies(data: PathBuf, limit: Duration) {
+    let _ = unsaved_copies(
+        &mut Sweep::new(data, nix::unistd::geteuid().as_raw()),
+        limit,
+    );
+}
+
+/// Copies of unsaved files that are 14 days old, and the oldest while all are too large.
+/// What the limit leaves over waits for the next time.
+fn unsaved_copies(sweep: &mut Sweep, limit: Duration) -> io::Result<()> {
+    let began = Instant::now();
+    let (mut done, mut total) = (Ok(()), 0);
+    let mut entries = sweep.below(&[unsaved::FOLDER])?;
+    entries.sort_by_key(|entry| age(&entry.found));
+    for entry in entries {
+        let is_old = age(&entry.found) >= RESULT_KEPT;
+        if !is_old && began.elapsed() < limit {
+            total += size(&entry.path);
+        }
+        let goes = entry.found.is_dir() && (is_old || total > STORE_SIZE / 5);
+        if goes && began.elapsed() < 2 * limit {
+            done = done.and(sweep.remove_folder(&entry.path));
+        }
     }
     done
 }
