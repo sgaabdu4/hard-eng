@@ -465,3 +465,28 @@ fn a_branch_of_this_version_on_the_remote_is_the_one_change_for_each_clone() -> 
     assert_eq!(code, Some(0), "{said}");
     Ok(())
 }
+
+/// #1329
+#[test]
+fn a_remote_that_never_lists_its_branches_is_stopped_and_nothing_is_written() -> Fine {
+    let world = World::new("arrive-silent")?;
+    // The fetch is answered, and the question for the branch after it hangs.
+    let script = world.dir.join("upload-pack");
+    program(
+        &script,
+        "#!/bin/sh\nif [ -e \"$0.asked\" ]; then exec sleep 30; fi\n: > \"$0.asked\"\nexec git-upload-pack \"$@\"\n",
+    )?;
+    let script = script.to_str().ok_or("not UTF-8")?;
+    world.git(&world.root, &["config", "remote.origin.uploadpack", script])?;
+    let words = ["pin", "move", "../release.lock", "--into", "../new"];
+    let out = world
+        .command(env!("CARGO_BIN_EXE_hard-eng"), &world.root)
+        .args(words)
+        .env("HARD_ENG_TEST_LIMITS", "60,2,60")
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("was stopped by the limit"), "{said}");
+    assert!(!world.new_folder().exists(), "{said}");
+    Ok(())
+}

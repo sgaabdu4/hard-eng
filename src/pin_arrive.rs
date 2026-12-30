@@ -116,7 +116,7 @@ fn fetched(root: &Path, base: &str) -> Result<String, CheckError> {
 fn refuse_branch_of_origin(root: &Path, branch: &str, base: &str) -> Result<(), CheckError> {
     let mut asked = own_git(root)?;
     asked.args(["ls-remote", "origin", &format!("refs/heads/{branch}")]);
-    let out = asked.output().map_err(io)?;
+    let out = booking::output(&mut asked, Stdio::null()).map_err(io)?;
     if !out.status.success() {
         return Err(CheckError(format!(
             "origin cannot be asked for the branch {branch}, so nothing is written. Next step: repair what Git says here, then run this command again.\n{}",
