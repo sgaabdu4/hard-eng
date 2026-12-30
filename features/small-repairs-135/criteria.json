@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "Reviews end after four rounds with a must-fix point, three reported faults no longer stop right work, and three gaps in the check of screens are closed.",
-  "scope": "The end of the review rounds, rules that nobody stated in plan and request, stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, a page that fades with its menu, pages before a sign-in, the refusal of more than 100 commits, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
+  "outcome": "Reviews end after four rounds with a must-fix point, three reported faults no longer stop right work, and two gaps in the check of screens are closed.",
+  "scope": "The end of the review rounds, rules that nobody stated in plan and request, stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, pages before a sign-in, the refusal of more than 100 commits, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
@@ -101,15 +101,6 @@
         "kind": "test",
         "file": "tests/screen_menus.rs",
         "test": "a_menu_that_takes_no_second_tap_while_the_view_changes_is_new"
-      }
-    },
-    {
-      "id": "whole-fade",
-      "text": "A page that fades as a whole together with its standing menu is a fault, and a fade of the part that changes is none.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/screen_menus.rs",
-        "test": "a_page_that_fades_with_its_menu_is_new"
       }
     },
     {

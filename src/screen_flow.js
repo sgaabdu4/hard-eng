@@ -477,7 +477,6 @@
     notice(state);
     listen(state);
     notePale(state);
-    noteFade(state);
     noteGone(state);
     requestAnimationFrame(watch);
   };
@@ -680,29 +679,6 @@
       ) {
         state.entrance = { element: target, pale };
       }
-    }
-  };
-  /** A menu that stands fades too when the animated box holds all of the page. */
-  const noteFade = (state) => {
-    if (state.fade) return;
-    for (const { effect } of begun(state)) {
-      const { target, pseudoElement } = effect ?? {};
-      if (!target || pseudoElement || target.closest(POPUPS)) continue;
-      const { endTime } = effect.getComputedTiming();
-      if (
-        endTime >= 100 &&
-        endTime < Infinity &&
-        seenArea(target) >= 0.9 * innerWidth * innerHeight &&
-        parseFloat(effect.getKeyframes()[0]?.opacity) <= 0.3 &&
-        kept.bars.some(([old, name]) =>
-          [...target.querySelectorAll(old.localName)].some(
-            (bar) =>
-              (bar === old || (!old.isConnected && barName(bar) === name)) &&
-              bar.querySelector(ENTRY),
-          ),
-        )
-      )
-        state.fade = { element: target, time: Math.round(endTime) };
     }
   };
   /** Read only after a change, because the words of a long list take long to read. */
@@ -919,7 +895,6 @@
     if (kept.toggle && isTabPress(kept.toggle))
       add(kept.target.place, "tabsNoRole", 1, kept.target.way);
     if (kept.watch.deaf) screen("tapLost", kept.watch.deaf);
-    if (kept.watch.fade) blame(kept.watch.fade.element, "wholeFade", kept.watch.fade.time);
     // A button under a list moves as the list grows or shrinks. A header or tab that moves when pressed is a fault.
     const target = kept.target;
     if (
