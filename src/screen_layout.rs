@@ -80,6 +80,7 @@ pub enum Rule {
     TabsNoRole,
     SentUnread,
     WholeFade,
+    SignInPage,
 }
 
 impl Rule {
@@ -91,6 +92,7 @@ impl Rule {
                 | Rule::ContrastUnchecked
                 | Rule::TabsNoRole
                 | Rule::SentUnread
+                | Rule::SignInPage
         )
     }
 }
@@ -231,6 +233,7 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::WholeFade => format!(
             "{element} fades with the menu in it after a step, for {amount} ms; fade only the part that changes, or nothing"
         ),
+        Rule::SignInPage => "the page asks for a sign-in".to_owned(),
         Rule::ListBlanked => format!("{element} goes blank although the step changes one row at most"),
         Rule::EntranceAgain => format!("{element} enters again on a return and is pale for {amount} ms"),
         Rule::RebuiltAtStart => format!("{element} is built again while the page starts"),

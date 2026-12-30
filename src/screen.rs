@@ -189,6 +189,17 @@ impl Finding {
         )
     }
 
+    /// A page that asks for a sign-in, so what lies behind it is another page.
+    pub(crate) fn is_sign_in_page(&self) -> bool {
+        matches!(
+            self.fault,
+            Fault::Layout {
+                rule: Rule::SignInPage,
+                ..
+            }
+        )
+    }
+
     /// A larger number is a worse fault.
     fn harm(&self) -> i64 {
         match self.fault {

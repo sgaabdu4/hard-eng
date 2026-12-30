@@ -160,6 +160,10 @@ impl Routes {
         roles.into_iter().map(line).collect()
     }
 
+    pub(crate) fn has_sign_in(&self) -> bool {
+        !self.sign_ins.is_empty()
+    }
+
     pub fn sign_in(&self, route: &str) -> Option<&SignIn> {
         let role = self.roles.get(route).or(self.role.as_ref())?;
         self.sign_ins.get(role)
