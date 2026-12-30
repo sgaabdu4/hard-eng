@@ -1196,7 +1196,7 @@ fn decision(
         Step::Repair => (
             "repair",
             format!(
-                "for each must-fix point commit a test that fails, its title a plain string, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
+                "for each must-fix point commit a test that fails, its title a plain string, name the cause and look for it in two near cases, such as another caller or another input, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
         Step::ChangeApproach { .. } => (
@@ -1657,7 +1657,7 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
     let left = life.left_since(change)?;
     let open: Vec<&Point> = decided.points.iter().filter(|point| point.open).collect();
     if !open.is_empty() {
-        out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired.\n");
+        out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired. For each repaired one find the cause and try two near cases of it, such as another caller or another input: one that still fails is a finding of its own.\n");
         for point in &open {
             told_point(out, point);
             told_case(out, life, point.number);

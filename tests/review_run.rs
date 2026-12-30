@@ -600,6 +600,11 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
             said.out.contains("then repair the listed points"),
             word == "repair"
         );
+        assert_eq!(
+            said.out
+                .contains("name the cause and look for it in two near cases"),
+            word == "repair"
+        );
         assert!(!said.out.contains("person has chosen"), "{said:?}");
         lab.commit(file, "two\n")?;
     }
@@ -988,6 +993,7 @@ fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(brief.out.contains(shown), "{brief:?}");
+    assert!(!brief.out.contains("two near cases"), "{brief:?}");
     assert!(!brief.out.contains("Open points of the last round"));
     Ok(())
 }
@@ -4457,6 +4463,12 @@ fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
     assert_eq!(kept.code, Some(0), "{kept:?}");
     let brief = lab.show()?;
     brief.is_brief(2);
+    assert!(
+        brief
+            .out
+            .contains("find the cause and try two near cases of it"),
+        "{brief:?}"
+    );
     assert!(
         brief.out.contains("\n  no test: Seen on the page."),
         "{brief:?}"
