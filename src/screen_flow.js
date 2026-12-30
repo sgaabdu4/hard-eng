@@ -477,6 +477,7 @@
     notice(state);
     listen(state);
     notePale(state);
+    noteFade(state);
     noteGone(state);
     requestAnimationFrame(watch);
   };
@@ -489,6 +490,13 @@
     [...document.querySelectorAll("nav a[href], header a[href]")].filter(
       (link) => isShown(link) && !link.closest("main, [role=main], [role=tablist], [role=tab]"),
     );
+  /** What a person changes the view with. An app without addresses has buttons there. */
+  const ENTRY = "a[href], button, [role=button], [role=tab]";
+  const isEntry = (element) =>
+    element.closest("nav, header, [role=tablist]") !== null &&
+    element.closest("main, [role=main]") === null;
+  const menuEntries = () =>
+    [...document.querySelectorAll(ENTRY)].filter((entry) => isEntry(entry) && isShown(entry));
   const isInSight = (rect) =>
     rect.right > 0 && rect.left < innerWidth && rect.bottom > 0 && rect.top < innerHeight;
   const isPinned = (element) => {
@@ -551,7 +559,7 @@
       .filter((one) => one.effect?.pseudoElement?.startsWith("::view-transition"))
       .map((one) => one.effect.getComputedTiming().endTime);
     const longest = Math.round(Math.max(0, ...ends));
-    if (longest >= 120 && menuLinks().some((link) => hitAt(link) === document.documentElement)) {
+    if (longest >= 120 && menuEntries().some((one) => hitAt(one) === document.documentElement)) {
       state.deaf = Math.max(state.deaf ?? 0, longest);
     }
   };
@@ -648,9 +656,11 @@
     const height = Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0);
     return Math.max(width, 0) * Math.max(height, 0);
   };
+  /** What began to move with the step. One that ended before it is still listed when it keeps its last frame. */
+  const begun = (state) => document.getAnimations().filter((one) => !state.moving.has(one));
   /** A large part of the content that starts see-through and takes long to show. */
   const notePale = (state) => {
-    for (const one of document.getAnimations()) {
+    for (const one of begun(state)) {
       const { target, pseudoElement } = one.effect ?? {};
       if (!target || pseudoElement || target.closest(`${POPUPS}, [role=alert], [role=status]`))
         continue;
@@ -669,6 +679,29 @@
       ) {
         state.entrance = { element: target, pale };
       }
+    }
+  };
+  /** A menu that stands fades too when the animated box holds all of the page. */
+  const noteFade = (state) => {
+    if (state.fade) return;
+    for (const { effect } of begun(state)) {
+      const { target, pseudoElement } = effect ?? {};
+      if (!target || pseudoElement || target.closest(POPUPS)) continue;
+      const { endTime } = effect.getComputedTiming();
+      if (
+        endTime >= 100 &&
+        endTime < Infinity &&
+        seenArea(target) >= 0.9 * innerWidth * innerHeight &&
+        parseFloat(effect.getKeyframes()[0]?.opacity) <= 0.3 &&
+        kept.bars.some(([old, name]) =>
+          [...target.querySelectorAll(old.localName)].some(
+            (bar) =>
+              (bar === old || (!old.isConnected && barName(bar) === name)) &&
+              bar.querySelector(ENTRY),
+          ),
+        )
+      )
+        state.fade = { element: target, time: Math.round(endTime) };
     }
   };
   /** Read only after a change, because the words of a long list take long to read. */
@@ -713,6 +746,7 @@
       open: new Set([...document.querySelectorAll(POPUPS)].filter(isShown)),
       popups: new Map(),
       stood: new Set(all()),
+      moving: new Set(document.getAnimations()),
       lists: rowsOf(),
     };
     const state = kept.watch;
@@ -884,6 +918,7 @@
     if (kept.toggle && isTabPress(kept.toggle))
       add(kept.target.place, "tabsNoRole", 1, kept.target.way);
     if (kept.watch.deaf) screen("tapLost", kept.watch.deaf);
+    if (kept.watch.fade) blame(kept.watch.fade.element, "wholeFade", kept.watch.fade.time);
     // A button under a list moves as the list grows or shrinks. A header or tab that moves when pressed is a fault.
     const target = kept.target;
     if (
