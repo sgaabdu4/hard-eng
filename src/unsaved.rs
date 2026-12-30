@@ -146,7 +146,7 @@ fn copy(top: &Path, left: &mut Left) -> Option<String> {
     let (at, to) = (git::shell_word(&folder), git::shell_word(top));
     let were = if kept == 1 { "file was" } else { "files were" };
     let mut line = format!(
-        "Before this command, {kept} unsaved {were} copied to {at}. To take one back: cp -P {at}/<path> {to}/<path> (make its folder first when it is gone). cp -RP {at}/. {to} takes all back and writes over newer work in these files. Files that Git ignores are not kept."
+        "Before this command, {kept} unsaved {were} copied to {at}. To take one back: cp -P {at}/<path> {to}/<path> (make its folder first when it is gone). cp -RP {at}/. {to} takes all back and writes over newer work in these files. Files that Git ignores are not kept, nor is a staged text that differs from its file."
     );
     if !missed.is_empty() {
         line += &format!(" Not kept: {names}.");

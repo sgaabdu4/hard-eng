@@ -33,7 +33,8 @@ pub(super) fn of(cwd: &Path, public: &str) -> BTreeSet<String> {
         // Bitbucket Server and Azure write a word of their own before the owner.
         let own = ["scm/", "v3/"]
             .iter()
-            .find_map(|word| path.strip_prefix(word));
+            .find_map(|word| path.strip_prefix(word))
+            .or_else(|| path.split_once("/scm/").map(|(_, rest)| rest));
         let path = own.unwrap_or(path);
         if path == public {
             return BTreeSet::new();

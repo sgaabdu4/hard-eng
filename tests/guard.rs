@@ -4441,6 +4441,7 @@ fn a_git_that_writes_behind_a_cd_that_fails_is_refused() -> Tested {
         format!("cd {gone} || true; git reset --hard"),
         format!("cd {gone} 2>/dev/null || echo no; git stash"),
         format!("cd {gone}; git -c user.name=x commit -m a"),
+        format!("cd {gone}; GIT_EDITOR=true git rebase --continue"),
     ];
     for command in &stopped {
         let said = answer(&claude(command, &cwd), None)?.unwrap_or_default();
