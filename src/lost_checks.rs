@@ -10,7 +10,7 @@ use crate::gone_parts::{Gone, Parts, holds};
 use crate::tool_output::is_generated;
 use crate::{added_places, foreign, work};
 use serde_json::Value;
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tree_sitter::Node;
@@ -200,7 +200,24 @@ pub(crate) fn findings(
         gone.is_test_of_it(&unit.uses, around)
             && !gone.asks_what_stays(&check.about, &unit.uses, around)
     };
-    let Found { lost, let_go } = lost(&texts, &is_gone, &is_free);
+    // The tests of the same file name that the change does not touch, for a removed Dart test whose copy stands there.
+    // Each is read once, as a file can lose many tests.
+    let twins: RefCell<BTreeMap<String, Option<Read>>> = RefCell::new(BTreeMap::new());
+    let has_copy = |file: &str, unit: &Unit| {
+        let name = file.rsplit('/').next();
+        let is_twin = |kept: &&String| {
+            kept.rsplit('/').next() == name && is_test(kept) && !tests.contains(&kept.as_str())
+        };
+        let mut twins = twins.borrow_mut();
+        listed.iter().filter(is_twin).any(|kept| {
+            let read = twins
+                .entry(kept.clone())
+                .or_insert_with(|| read(kept, &now(kept)));
+            read.as_ref()
+                .is_some_and(|read| read.units.iter().any(|other| is_copy(unit, other)))
+        })
+    };
+    let Found { lost, let_go } = lost(&texts, &is_gone, &is_free, &has_copy);
     if let Some(error) = failed.into_inner() {
         return Err(error);
     }
@@ -268,7 +285,13 @@ type IsPair<'a> = dyn Fn(&At, &At) -> bool + 'a;
 
 /// `is_gone`: whether a word stood in the changed code of the product and stands nowhere in it now.
 /// `is_free`: whether a check of a removed Dart test went with the part that it was about.
-fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool, is_free: &IsFree<'_>) -> Found {
+/// `has_copy`: whether a test file of the same name that the change does not touch has a test with the same title and every check of a removed Dart test.
+fn lost(
+    texts: &[Texts],
+    is_gone: &dyn Fn(&str) -> bool,
+    is_free: &IsFree<'_>,
+    has_copy: &dyn Fn(&str, &Unit) -> bool,
+) -> Found {
     let mut let_go = Vec::new();
     let mut names = Vec::new();
     let (mut olds, mut news) = (Vec::new(), Vec::new());
@@ -315,7 +338,7 @@ fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool, is_free: &IsFree<'_>) -
     for (file, read) in olds.iter().enumerate() {
         let units = read.units.iter().enumerate();
         for (number, unit) in units.filter(|_| names[file].ends_with(".dart")) {
-            if is_kept(&(file, number)) {
+            if is_kept(&(file, number)) || has_copy(names[file], unit) {
                 continue;
             }
             let mut gone: Vec<&Check> = unit.checks.iter().collect();
@@ -358,6 +381,23 @@ fn strong(checks: &[Check]) -> usize {
 fn values(checks: &[&Check], is_strong: bool) -> usize {
     let counted = checks.iter().filter(|check| !is_strong || !check.is_weak);
     counted.map(|check| check.weight).sum()
+}
+
+/// The same test in another file: its title, and each of its checks as often.
+fn is_copy(gone: &Unit, kept: &Unit) -> bool {
+    fn forms(unit: &Unit) -> BTreeMap<&str, usize> {
+        let mut counted: BTreeMap<&str, usize> = BTreeMap::new();
+        for check in &unit.checks {
+            *counted.entry(check.form.as_str()).or_default() += 1;
+        }
+        counted
+    }
+    let has = forms(kept);
+    !gone.checks.is_empty()
+        && gone.title == kept.title
+        && forms(gone)
+            .iter()
+            .all(|(form, count)| has.get(form).is_some_and(|kept| kept >= count))
 }
 
 fn first(gone: &[&Check]) -> String {
@@ -789,9 +829,12 @@ mod tests {
     }
 
     fn count(texts: &[Texts]) -> usize {
-        lost(texts, &|word| word == "gone", &|_, unit, around| {
-            unit.uses.names(around).contains("Gone")
-        })
+        lost(
+            texts,
+            &|word| word == "gone",
+            &|_, unit, around| unit.uses.names(around).contains("Gone"),
+            &|_, _| false,
+        )
         .lost
         .len()
     }

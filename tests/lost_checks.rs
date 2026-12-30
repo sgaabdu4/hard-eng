@@ -242,3 +242,54 @@ fn a_dart_check_of_a_part_that_stays_does_not_go_with_a_helper() -> Result<(), B
     assert!(said.contains(note), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_dart_test_file_can_go_when_an_untouched_file_of_its_name_has_the_same_test_with_each_check()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("lost-check-copy")?;
+    let address = "class Address {\n  Address(this.line);\n  final String line;\n  String get short => line.split(',').first;\n}\n";
+    let checks = "final a = Address('1 Road, Town'); expect(a.short, '1 Road'); expect(a.line, '1 Road, Town');";
+    let kept = dart_test("", &[("short line", checks), ("more", "expect(1, 1);")]);
+    let files = [
+        ("packages/kit/lib/address.dart", address),
+        ("packages/kit/test/address_test.dart", kept.as_str()),
+        ("functions/site/lib/address.dart", address),
+    ];
+    for (file, text) in files {
+        let path = repo.root.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, text)?;
+    }
+    let copy = "functions/site/test/address_test.dart";
+    for (body, title, stops) in [
+        (checks, "short line", false),
+        // One check less than the copy is still the copy.
+        (
+            "final a = Address('1 Road, Town'); expect(a.short, '1 Road');",
+            "short line",
+            false,
+        ),
+        // A check that the other test lacks, or another title, is no copy.
+        (
+            &*format!("{checks} expect(a.short.length, 6);"),
+            "short line",
+            true,
+        ),
+        (checks, "first part", true),
+    ] {
+        let path = repo.root.join(copy);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(&path, dart_test("", &[(title, body)]))?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "copies"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?.trim().to_owned();
+        fs::remove_file(&path)?;
+        let found = lost(&repo)?;
+        assert_eq!(
+            found.len(),
+            usize::from(stops),
+            "{title}: {body}: {found:?}"
+        );
+    }
+    Ok(())
+}
