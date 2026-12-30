@@ -229,8 +229,9 @@ pub(super) fn reached<'a>(
                 Ok(next) => {
                     clean.insert(next, read.life);
                 }
-                Err(Stopped::Conflict) => {}
-                Err(Stopped::Unknown) => return Ok(found),
+                // Without its answer an open round could reach a state that a clean one reaches too.
+                Err(Stopped::Unknown) if read.is_open => return Ok(found),
+                Err(Stopped::Conflict | Stopped::Unknown) => {}
             }
         }
         for (next, life) in clean {

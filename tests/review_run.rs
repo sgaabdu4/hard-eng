@@ -3223,6 +3223,40 @@ fn a_change_too_large_for_one_review_is_read_in_parts_that_count_together() -> T
 }
 
 #[test]
+fn an_older_review_that_needs_many_merges_does_not_hide_the_parts_that_were_read() -> Tested {
+    let lab = Lab::new("old-reads")?;
+    let rows = |early: &str, late: &str| -> Tested {
+        for i in 0..201 {
+            let text = format!("{early} {i}\n2\n3\n4\n5\n6\n7\n{late} {i}\n");
+            write(&lab.root, &format!("files/{i}.txt"), &text)?;
+        }
+        Ok(())
+    };
+    lab.git(&["switch", "-q", "main"])?;
+    rows("before", "before")?;
+    lab.commit("root.txt", "base\n")?;
+    lab.git(&["switch", "-q", "-c", "old"])?;
+    rows("early", "before")?;
+    lab.commit("a.txt", "first\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "main"])?;
+    rows("before", "late")?;
+    lab.commit("root.txt", "moved\n")?;
+    lab.git(&["switch", "-q", "-c", "fresh"])?;
+    lab.commit("a.txt", "first\n")?;
+    for file in ["one", "two", "three", "four"] {
+        lab.commit(&format!("src/{file}/a.ts"), &code(file, 150))?;
+    }
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 2);
+    for part in &found {
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
 fn each_part_gets_the_questions_of_the_landed_state_and_not_those_of_a_part_before_it() -> Tested {
     let lab = Lab::new("review-parts-questions")?;
     let own = ".agents/review.md";
