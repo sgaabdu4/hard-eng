@@ -40,7 +40,7 @@ guides! {
     "screens", 720, "before you build or change a page, a pop-up or a card";
     "ai-calls", 350, "when a change adds or edits a call to a model or another paid service";
     "ship", 1650, "before the review and the pull request";
-    "learn", 620, "when a failure came twice, a fault reached the base branch, or the person corrected you";
+    "learn", 620, "when a failure came twice, a fault passed all local jobs, Hard Eng was wrong, or the person corrected you";
     "helpers", 740, "before you start another agent";
 }
 
