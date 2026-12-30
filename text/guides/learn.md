@@ -1,7 +1,8 @@
 # Learn
 
-1. Remove the cause, or make a check catch it: a type, a rule or a test. Show that it fails on the old state. Text for agents comes last.
-2. A fault found on the base branch: `hard-eng learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule>`.
-3. A correction by the person that binds later work: `docs/adr/<number>-<name>.md` says what was decided, why, what was turned down, and ``Applies to: `src/pay/` ``.
+1. Remove the cause, or add a check that fails on the old state: a type, rule or test. Agent text comes last.
+2. A fault on the base branch: `hard-eng learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule>`.
+3. Hard Eng was wrong, or lacks a check: if the newest version does it too and the person allows it, an issue at github.com/sgaabdu4/hard-eng with made-up steps, nothing of this project.
+4. A correction that binds later work: `docs/adr/<number>-<name>.md`: what, why, what was turned down, ``Applies to: `src/pay/` ``.
 
-This project's own lines for a guide stand in `.agents/guides/<guide>.md`. `hard-eng read <guide>` prints them after its text, and no update touches them.
+Own lines: `.agents/guides/<guide>.md`.

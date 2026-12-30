@@ -8,7 +8,7 @@ Before a step, run `hard-eng read <guide>` one time (no `hard-eng` on the PATH? 
 
 - plan: more than documents that is over 3 files or 20 lines, has an added, deleted or renamed file, shortens a test file, or touches settings, a script, lock file, migration or agent instruction. Test files that only gain lines do not count, new ones too.
 - build: before the first edit. screens: a page, pop-up or card. web: a web page. makers: Supabase, Appwrite. ai-calls: a call to a model.
-- ship: before the review and the pull request. learn: a failure came twice or the person corrected you. helpers: before you start another agent.
+- ship: before the review and the pull request. learn: a failure came twice, a fault passed all local jobs, Hard Eng was wrong, or the person corrected you. helpers: before you start another agent.
 
 Checks (`<commit>` is `origin/<base branch>`):
 
