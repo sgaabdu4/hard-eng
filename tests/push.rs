@@ -1131,6 +1131,33 @@ fn more_than_100_commits_since_the_base_are_refused_with_the_count() -> Fine {
             "Only to save unfinished work: `git push origin ",
         ],
     );
+    let said = |out: &Output| out.stderr.escape_ascii().to_string().replace("\\\"", "\"");
+    assert!(!said(&out).contains("base_branch"), "{}", said(&out));
+
+    // A branch for the work that no file names: the answer names the setting, and with it the commits are counted from there.
+    git(
+        &project.root,
+        &["push", "-q", "origin", "HEAD~5:refs/heads/develop"],
+    )?;
+    git(&project.root, &["fetch", "-q", "origin"])?;
+    let name = "sets `\"base_branch\": \"develop\"` in hard-eng.json";
+    has(&project.push("feature")?, false, &["102 commits", name]);
+    git(
+        &project.root,
+        &["switch", "-q", "-c", "names-it", "origin/main"],
+    )?;
+    let file = format!("{{\"schema_version\": 1{ON_DEVELOP}, \"deploy_units\": []}}\n");
+    project.commit("hard-eng.json", &file)?;
+    git(&project.root, &["push", "-q", "origin", "HEAD:main"])?;
+    git(&project.root, &["switch", "-q", "feature"])?;
+    git(
+        &project.root,
+        &["merge", "-q", "-m", "take main", "origin/main"],
+    )?;
+    let out = project.push("feature")?;
+    let shared = git(&project.root, &["merge-base", "HEAD", "origin/develop"])?;
+    has(&out, false, &[&format!("hard-eng check --base {shared}")]);
+    assert!(!said(&out).contains("too many"), "{}", said(&out));
     Ok(())
 }
 
