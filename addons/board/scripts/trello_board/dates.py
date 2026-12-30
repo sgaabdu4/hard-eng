@@ -10,7 +10,7 @@ MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|(?-i:May)|June?|July?|Aug(?:ust)?"
     r"|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
 )
-MONTHS = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 
 def pattern(expression: str) -> re.Pattern[str]:
@@ -89,23 +89,41 @@ def dated(found: re.Match[str]) -> list[tuple[Day, ...]]:
     return [((year(years), month(name), int(day)),) for day in (first, last)]
 
 
-WEEKDAYS = "monday tuesday wednesday thursday friday saturday sunday".split()
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 DAY = "|".join(WEEKDAYS)
 SHORT_DAYS = {name[:3]: name for name in WEEKDAYS}
 # A short day name counts with its capital, or after a word that asks for a day.
 CAPITAL_DAY = re.compile(r"\b(?:Mon|Tues?|Thu(?:rs?)?|Fri)\b\.?")
-CUED_DAY = pattern(r"\b(by|on|this|next|until|till|last)\s+(mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\b\.?")
-PAST = pattern(rf"\b(?:day before yesterday|(?:week|month) before last|yesterday|(?:last|past|since)\s+(?:{DAY}|week|month))\b")
-COUNTS = {"a": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "ten": 10}
+CUED_DAY = pattern(
+    r"\b(by|on|this|next|until|till|last)\s+(mon|tues?|wed|thu(?:rs?)?|fri|sat|sun)\b\.?"
+)
+PAST = pattern(
+    rf"\b(?:day before yesterday|(?:week|month) before last|yesterday|(?:last|past|since)\s+(?:{DAY}|week|month))\b"
+)
+COUNTS = {
+    "a": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "ten": 10,
+}
 COUNT = rf"(\d{{1,3}}|{'|'.join(COUNTS)})"
 # After a count of days, these words count from another day than today.
-AWAY = "after|before|beforehand|from|following|past|later|earlier|sooner|early|prior|ahead|in advance"
+AWAY = (
+    "after|before|beforehand|from|following|past|later|earlier|sooner|early|prior|ahead|in advance"
+)
 AHEAD = pattern(
     rf"\b(?:(?:in|within)\s+{COUNT}\s+(day|week)s?(?!\s+(?:{AWAY}|of)\b)"
     rf"|{COUNT}\s+(day|week)s?\s+from\s+(?:now|today))\b"
 )
 OVERMORROW = pattern(r"\b(?:the\s+)?day after tomorrow\b")
-END_OF_MONTH = pattern(rf"\b(?:month[- ]end|end of (?:the |this )?month|end of ({MONTH})(?:\s+(\d{{4}}))?)\b")
+END_OF_MONTH = pattern(
+    rf"\b(?:month[- ]end|end of (?:the |this )?month|end of ({MONTH})(?:\s+(\d{{4}}))?)\b"
+)
 # Words that count from another day, which can stand in any sentence: no day that is named is surely the one meant.
 MOVED = pattern(
     r"\b(?:(?:hour|day|weekday|workday|night|morning|evening|week|weekend|month|year|fortnight)s?"
@@ -132,7 +150,9 @@ WEEKDAY = pattern(rf"\b(?:{DAY})s?\b")
 NEAR_DAY = pattern(r"\b(?:today|tonight|tomorrow)\b")
 WEEKS = pattern(r"(?<!this )\b(?:week|fortnight)s?\b")
 # Words that two people count in two ways.
-TWICE = pattern(r"\b(?:(?:next|following)\s+(?:week|month|year)|end of (?:the |this |next )?week)\b")
+TWICE = pattern(
+    r"\b(?:(?:next|following)\s+(?:week|month|year)|end of (?:the |this |next )?week)\b"
+)
 DAY_WORD = pattern(rf"\b(?:(this|next)\s+)?({DAY}|today|tonight|tomorrow)\b")
 # What may stand between a weekday and its own date.
 GAP = r"[ \t,(:–-]*(?:the\s+)?"
@@ -192,8 +212,8 @@ class Naming:
         self.moved += [found.group() for found in MOVED.finditer(words)]
         twice = [found.group() for found in TWICE.finditer(words)]
         words = DAY_WORD.sub(self.word, words)
-        for ordinal in map(int, ORDINAL.findall(words)):
-            self.counted.update(first_on_or_after(base, lambda d: d.day == ordinal))
+        for ordinal in ORDINAL.findall(words):
+            self.counted.update(self.next_of_month(int(ordinal)))
         self.unclear += [(phrase, sorted(self.counted)) for phrase in twice]
 
     @staticmethod
@@ -248,11 +268,18 @@ class Naming:
 
     def day_after_date(self, found: re.Match[str]) -> str:
         mark, name = found.groups()
-        own = any(day.weekday() == WEEKDAYS.index(name.lower()) for day in self.marked[ord(mark) - MARK])
+        own = any(
+            day.weekday() == WEEKDAYS.index(name.lower()) for day in self.marked[ord(mark) - MARK]
+        )
         return mark if own else found.group()
 
+    def next_of_month(self, day: int) -> list[date]:
+        return first_on_or_after(self.base, lambda d: d.day == day)
+
     def next_weekday(self, name: str) -> date:
-        return first_on_or_after(self.base, lambda d: d.weekday() == WEEKDAYS.index(name.lower()))[0]
+        return first_on_or_after(self.base, lambda d: d.weekday() == WEEKDAYS.index(name.lower()))[
+            0
+        ]
 
     def short(self, found: re.Match[str]) -> str:
         cue, first, slash, dot = found.groups()
@@ -280,8 +307,11 @@ def named_days(words: str, base: date) -> list[date]:
     named = Naming(words, base)
     if not named.moved and not named.unclear:
         return sorted(named.full | named.counted)
-    phrase, days = (named.moved[0], []) if named.moved else named.unclear[0]
-    readings = " or ".join(map(str, days)) or "more than one day"
+    if named.moved:
+        phrase, readings = named.moved[0], "more than one day"
+    else:
+        phrase, days = named.unclear[0]
+        readings = " or ".join(map(str, days)) or "more than one day"
     raise TrelloError(
         f"The owner's words '{phrase}' may mean {readings}: ask the owner for the day and month. "
         "When these words are not about the due date, give the whole sentence that is, "

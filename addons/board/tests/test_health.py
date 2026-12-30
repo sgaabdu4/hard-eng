@@ -9,10 +9,10 @@ import http.server
 import json
 import threading
 
-from trello_board import health
 from fakes import ADD_ON, KEY, Project, Result, TOKEN, ago, checklist, make_card, move_action, modules, write_lease
 from harness import Case, Patch, commit, git, origin_of, parametrize, serve_pulls
 
+health = modules().health
 TRACKER = {"url": "https://sentry.example", "organization": "acme", "project": "web"}
 
 
@@ -510,15 +510,17 @@ class Health(Case):
             refused = project.run(command, *arguments)
             assert refused.code == 1, command
             assert str(refused.payload["error"]) == want
+            assert project.fake.calls == [], command
         assert project.run("comment", "1", "note.md", "--run", "missing-lease").code == 1
         assert project.fake.calls == []
 
         assert project.run("check").code == 0
         run_id = project.run_id
+        calls = len(project.fake.calls)
         assert project.run("comment", "1", "note.md", "--run", "wrong-id").code == 1
+        assert len(project.fake.calls) == calls
 
         monkeypatch.chdir(worktree)
-        calls = len(project.fake.calls)
         in_wt = project.run("comment", "1", "note.md", "--run", run_id)
         assert in_wt.code == 1
         assert "live --run id from check" in str(in_wt.payload["error"])
@@ -537,11 +539,15 @@ class Health(Case):
         assert lease_reads[0] == 1
 
         write_lease(project, run_id, 31)
+        calls = len(project.fake.calls)
         assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
+        assert len(project.fake.calls) == calls
 
         write_lease(project, run_id, 1)
         assert project.finish().payload == {"finished": True}
+        calls = len(project.fake.calls)
         assert project.run("comment", "1", "note.md", "--run", run_id).code == 1
+        assert len(project.fake.calls) == calls
 
     def test_schedule_config_defaults_accepts_manual_and_refuses_invalid(self):
         project = self.project

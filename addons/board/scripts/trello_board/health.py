@@ -20,6 +20,7 @@ CARD_BRANCH = re.compile(r"(?:^|/)card(\d+)(?:[-/_.]|$)")
 NEXT_PAGE = re.compile(r'<([^>]+)>;\s*rel="next";\s*results="true"')
 PULL_FIELDS = "number,url,title,body,headRefName,mergedAt"
 OWNER_CARD = re.compile(r"\bcard\s+#?(\d+)\b", re.IGNORECASE)
+RESOLVED = re.compile(r"\bresolved?\b", re.IGNORECASE)
 SEEN = re.compile(r"\bseen\s+(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?)")
 PAGE_LIMIT = 100
 SECONDS = 120
@@ -263,7 +264,7 @@ def with_owners(issues: list[Json], handover: str, cards: set[str]) -> list[Json
         found_seen = SEEN.search(line)
         seen = known_time(found_seen.group(1)) if found_seen else None
         last = known_time(text(issue.get("lastSeen")))
-        waiting = issue.get("cameBack") is True or bool(re.search(r"\bresolved?\b", line, re.IGNORECASE))
+        waiting = issue.get("cameBack") is True or bool(RESOLVED.search(line))
         newer = seen is None or (last is not None and last > seen)
         found.append({**issue, "owner": owner, "reopen": bool(owner) and waiting and newer})
     return found

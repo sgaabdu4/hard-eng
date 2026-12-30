@@ -919,7 +919,9 @@ def check_due(session: Session, card_id: str, args: argparse.Namespace) -> str:
     if args.source_comment:
         words, said_at = owner_words(session, card_id, args.source_comment)
     if args.source_comment and args.said:
-        if not dates.stands_in(dates.squeeze(args.said).strip(dates.QUOTE_ENDS), dates.squeeze(words)):
+        if not dates.stands_in(
+            dates.squeeze(args.said).strip(dates.QUOTE_ENDS), dates.squeeze(words)
+        ):
             raise TrelloError(f"The words of --said are not in comment {args.source_comment}: copy them from it")
         words = args.said
     if not offset:

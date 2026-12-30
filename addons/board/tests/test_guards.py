@@ -2,10 +2,9 @@
 
 import shutil
 
-from trello_board import health
-
 from fakes import ADD_ON, ago, make_card, picture
 from harness import Case, commit, git, origin_of
+from trello_board import health
 
 
 class Guards(Case):
@@ -13,13 +12,8 @@ class Guards(Case):
         super().setUp()
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
 
-    def note(self, body, name="note.txt"):
-        path = self.tmp / name
-        path.write_text(body)
-        return str(path)
-
     def test_an_empty_run_id_is_no_live_run(self):
-        result = self.project.run("comment", "1", self.note("**On it.**"), "--run", "")
+        result = self.project.run("comment", "1", self.write_note("**On it.**"), "--run", "")
         self.assertEqual(result.code, 1, result.text)
         self.assertEqual(self.project.fake.writes, [])
 
@@ -32,7 +26,7 @@ class Guards(Case):
         done = project.write("move", "1", "done")
         self.assertEqual(done.code, 0, done.text)
         self.assertNotIn("slip", done.payload)
-        note = self.note("**Ready to try.**\n\n@sam please look.")
+        note = self.write_note("**Ready to try.**\n\n@sam please look.")
         tested = project.write("move", "2", "testing", "--comment", note, "--check", "Tap it.")
         self.assertEqual(tested.code, 0, tested.text)
         self.assertEqual(tested.payload["slip"], "due 2030-01-13, done 2030-01-15 (UTC)")
@@ -56,23 +50,23 @@ class Guards(Case):
         self.assertEqual(result.code, 0, result.text)
 
     def test_a_phone_number_is_never_posted(self):
-        result = self.project.write("comment", "1", self.note("Call +44 7700 900123 today."))
+        result = self.project.write("comment", "1", self.write_note("Call +44 7700 900123 today."))
         self.assertEqual(result.code, 1, result.text)
         self.assertIn("phone number", str(result.payload["error"]))
         self.assertEqual(self.project.fake.writes, [])
 
     def test_the_name_of_a_picture_is_no_phone_number(self):
         project = self.project
-        note = self.note("**Here it is.**\n\nPlease look.")
+        note = self.write_note("**Here it is.**\n\nPlease look.")
         for name in ("Screen Shot 2030-01-15 123045.png", "1736942400123.png"):
             shot = str(picture(self.tmp / name))
             for call in (("upload", "1", shot), ("comment", "1", note, "--image", shot), ("move", "1", "done", "--proof", shot)):
                 result = project.write(*call)
                 self.assertEqual(result.code, 0, (call, result.text))
-        table = self.note("a,b", "export-2030-01-15-1230.csv")
+        table = self.write_note("a,b", "export-2030-01-15-1230.csv")
         self.assertEqual(project.write("upload", "1", table).code, 0)
         writes = len(project.fake.writes)
-        mail = self.note("a,b", "sam@example.test.csv")
+        mail = self.write_note("a,b", "sam@example.test.csv")
         self.assertIn("email", str(project.write("upload", "1", mail).payload["error"]))
         shown = project.write("move", "1", "done", "--proof", shot, "--shows", "Call 07700 900123")
         self.assertIn("phone number", str(shown.payload["error"]))

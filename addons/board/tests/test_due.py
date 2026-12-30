@@ -24,11 +24,6 @@ class Due(Case):
         self.assertEqual(result.code, 0, result.text)
         self.assertEqual(self.project.fake.writes[-1].form, {"due": f"{day}T17:00:00{zone}"})
 
-    def assert_refused(self, result, reason):
-        self.assertEqual(result.code, 1, result.text)
-        self.assertIn(reason, str(result.payload["error"]))
-        self.assertEqual(self.project.fake.writes, [])
-
     @parametrize(
         "words, day",
         [
@@ -41,6 +36,9 @@ class Due(Case):
             ("By Friday please.", "2030-01-18"),
             ("By the 20th please.", "2030-01-20"),
             ("The launch is on 3 January.", "2031-01-03"),
+            ("Ship it by 30.01.2030", "2030-01-30"),
+            ("The launch is 28.02. at the latest", "2030-02-28"),
+            ("Planned: Wed Jan 30 10:00:00 2030", "2030-01-30"),
         ],
     )
     def test_the_due_date_is_the_date_in_the_owners_words(self, words, day):
@@ -78,6 +76,16 @@ class Due(Case):
             self.assert_set(result, "2030-01-15")
         else:
             self.assert_refused(result, "a1")
+
+    @parametrize("words", ["Ship it on 28 to 30 January.", "Ship it January 28 - 30."])
+    def test_each_end_of_a_range_is_named_and_no_other_day(self, words: str) -> None:
+        self.said(words)
+        self.assert_refused(self.due("2030-01-29", "--from", "a1"), "2030-01-28")
+        self.assert_refused(self.due("2030-01-29", "--from", "a1"), "2030-01-30")
+
+    def test_a_range_that_runs_backwards_names_only_its_own_date(self) -> None:
+        self.said("Ship it on 30 to 28 January.")
+        self.assert_refused(self.due("2030-01-30", "--from", "a1"), "2030-01-28")
 
     def test_our_own_comment_is_not_the_owners_date(self):
         ours(self.project, ("o1", 1, "It will be ready on 30 January.", 3))
@@ -152,6 +160,7 @@ class Due(Case):
             ("Friday fortnight.", ("2030-01-18",)),
             ("3 days after the launch on 30 January.", ("2030-01-30",)),
             ("On 30 January or the day after.", ("2030-01-30",)),
+            ("Ship it by 03/04/2030.", ("2030-04-03", "2030-03-04")),
             ("The Friday after the launch.", ("2030-01-18",)),
         ],
     )

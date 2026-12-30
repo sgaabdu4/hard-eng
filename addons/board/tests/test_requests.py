@@ -1,80 +1,108 @@
 """A request of a person is listed as theirs, once, for as long as it stands."""
 
 import shutil
+from collections.abc import Iterator
+from pathlib import Path
+from typing import override
 
-from fakes import ago, comment, create_action, edit_comment, make_action, make_card, move_action, refs
+from fakes import (
+    Data,
+    ago,
+    comment,
+    create_action,
+    edit_comment,
+    make_action,
+    make_card,
+    move_action,
+    refs,
+)
 from harness import Case, parametrize
 
 
-def excerpts(items):
+def no_change(*_args: object) -> None:
+    """A step of the board that changes nothing."""
+
+
+def no_rows(*_args: object) -> list[Data]:
+    return []
+
+
+def excerpts(items: list[dict[str, str]]) -> list[str]:
     return [item["excerpt"] for item in items]
 
 
 class Requests(Case):
-    def setUp(self):
+    @override
+    def setUp(self) -> None:
         super().setUp()
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing")]
         self.state = self.project.mods.state
 
-    def report(self):
+    def report(self) -> dict[str, list[dict[str, str]]]:
         found = self.project.report()
         self.state.end_lease(self.project.state, self.project.run_id)
         return found
 
-    def reply(self, ident, hours):
+    def reply(self, ident: str, hours: float) -> None:
         self.project.fake.actions.append(comment(ident, 1, "m-owner", "Ready", hours))
         self.state.log_posted(self.project.state, ident)
 
-    def since(self, **saved):
+    def since(self, **saved: object) -> None:
         self.state.save_state(self.project.state, saved)
 
-    def spoil(self, name):
+    def spoil(self, name: str, broken: str) -> tuple[Path, bytes]:
         path = self.project.state / name
         kept = path.read_bytes()
         if name == "posted.log":
             path.unlink()
             path.mkdir()
         else:
-            path.write_text("{")
+            path.write_text(broken)
         return path, kept
 
-    @parametrize("name", ["posted.log", "state.json"])
-    def test_unreadable_history_stops_every_step_and_is_not_rewritten(self, name):
+    @parametrize("name, broken", [("posted.log", ""), ("state.json", "{"), ("state.json", "[]")])
+    def test_unreadable_history_stops_every_step_and_is_not_rewritten(
+        self, name: str, broken: str
+    ) -> None:
         self.since(firstCheck=ago(10))
         self.reply("ours", 3)
         self.project.fake.actions.append(comment("manual", 1, "m-owner", "Please wait", 2))
         note = self.tmp / "note.txt"
         note.write_text("Noted.")
-        path, kept = self.spoil(name)
+        path, kept = self.spoil(name, broken)
         writes = len(self.project.fake.writes)
         for result in (self.project.run("check"), self.project.write("comment", "1", str(note))):
             self.assertEqual(result.code, 1, result.text)
-            self.assertIn(f"{name} in the state folder cannot be read", str(result.payload["error"]))
+            self.assertIn(
+                f"{name} in the state folder cannot be read", str(result.payload["error"])
+            )
         self.assertEqual(len(self.project.fake.writes), writes)
         if path.is_dir():
             self.assertEqual(list(path.iterdir()), [])
             shutil.rmtree(path)
         else:
-            self.assertEqual(path.read_text(), "{")
+            self.assertEqual(path.read_text(), broken)
         path.write_bytes(kept)
         self.state.end_lease(self.project.state, self.state.live_lease(self.project.state, 15))
         self.assertEqual(excerpts(self.report()["owner"]), ["Please wait"])
 
-    def test_an_edit_by_hand_from_the_shared_account_is_listed(self):
+    def test_an_edit_by_hand_from_the_shared_account_is_listed(self) -> None:
         self.since(firstCheck=ago(10))
-        self.project.fake.actions.append(edit_comment(comment("manual", 1, "m-owner", "Make it red", 4), 2))
+        self.project.fake.actions.append(
+            edit_comment(comment("manual", 1, "m-owner", "Make it red", 4), 2)
+        )
         self.reply("ours", 3)
         report = self.report()
         self.assertEqual(excerpts(report["owner"]), ["Make it red"])
 
-    def test_an_edit_of_our_reply_hides_no_later_request(self):
+    def test_an_edit_of_our_reply_hides_no_later_request(self) -> None:
         self.reply("ours", 3)
         edit_comment(self.project.fake.actions[-1], 1)
         self.project.fake.actions.append(comment("asked", 1, "m-sam", "Also fix Save", 2))
         self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
     @parametrize("data", [{"action": {"id": "gone"}}, {}])
-    def test_a_deleted_comment_leaves_the_requests(self, data):
+    def test_a_deleted_comment_leaves_the_requests(self, data: dict[str, object]) -> None:
         fake = self.project.fake
         fake.actions = [
             comment("gone", 1, "m-sam", "Fix the title", 3),
@@ -86,7 +114,7 @@ class Requests(Case):
         fake.actions.append(make_action("del", "deleteComment", 1, "m-sam", 0, **data))
         self.assertEqual(excerpts(self.report()["requests"]), ["Fix Save"])
 
-    def test_an_edit_just_before_the_last_check_is_read_once(self):
+    def test_an_edit_just_before_the_last_check_is_read_once(self) -> None:
         fake = self.project.fake
         at = 1 + 3 / 3600
         fake.cards = [
@@ -99,37 +127,39 @@ class Requests(Case):
         self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
         self.assertNotIn("/cards/card2/actions", [call.path for call in fake.calls])
 
-    def test_a_reorder_claims_no_earlier_change_as_ours(self):
+    def test_a_reorder_claims_no_earlier_change_as_ours(self) -> None:
         # A card that stays in its list gets no list change from the board.
-        self.patch.setattr(self.project.fake, "moved", lambda *_: None)
+        self.patch.setattr(self.project.fake, "moved", no_change)
         self.project.fake.actions = [create_action("by-hand", 1, "m-owner", 2)]
         result = self.project.write("move", "1", "doing")
         self.assertEqual(result.code, 0, result.text)
         self.assertEqual(self.state.posted_ids(self.project.state), set())
 
-    def test_a_move_records_its_own_action_and_no_other(self):
+    def test_a_move_records_its_own_action_and_no_other(self) -> None:
         self.project.fake.actions = [
             move_action("by-sam", 1, "l-testing", -1, who="m-sam"),
             move_action("other-list", 1, "l-done", -1),
         ]
-        result = self.project.write("move", "1", "testing", "--comment", self.note(), "--check", "Tap it.")
+        result = self.project.write(
+            "move", "1", "testing", "--comment", self.ready_note(), "--check", "Tap it."
+        )
         self.assertEqual(result.code, 0, result.text)
         ours = [a["id"] for a in self.project.fake.actions if a["type"] == "updateCard"][-1]
         posted = self.state.posted_ids(self.project.state)
         self.assertEqual(posted, {str(result.payload["comment"]), ours})
 
-    def test_an_earlier_move_to_the_same_list_is_not_claimed(self):
-        self.patch.setattr(self.project.fake, "moved", lambda *_: None)
+    def test_an_earlier_move_to_the_same_list_is_not_claimed(self) -> None:
+        self.patch.setattr(self.project.fake, "moved", no_change)
         lists = {"listBefore": {"id": "l-doing"}, "listAfter": {"id": "l-done"}}
         self.project.fake.actions = [make_action("by-hand", "updateCard", 1, "m-owner", 2, **lists)]
         result = self.project.write("move", "1", "done")
         self.assertEqual(result.code, 0, result.text)
         self.assertEqual(self.state.posted_ids(self.project.state), set())
 
-    def test_a_move_is_ours_when_the_card_left_another_list_than_read(self):
+    def test_a_move_is_ours_when_the_card_left_another_list_than_read(self) -> None:
         real = self.project.fake.moved
 
-        def moved(ident, list_id):
+        def moved(ident: str, list_id: str) -> None:
             # A person moved the card after this step read it.
             self.project.fake.cards[0]["idList"] = "l-todo"
             real(ident, list_id)
@@ -140,62 +170,72 @@ class Requests(Case):
         ours = {a["id"] for a in self.project.fake.actions if a["type"] == "updateCard"}
         self.assertEqual(self.state.posted_ids(self.project.state), ours)
 
-    def after_our_move(self, *later):
+    def after_our_move(self, *later: Data) -> None:
         real = self.project.fake.moved
 
-        def moved(ident, list_id):
+        def moved(ident: str, list_id: str) -> None:
             real(ident, list_id)
             self.project.fake.actions.extend(later)
 
         self.patch.setattr(self.project.fake, "moved", moved)
 
-    def move_done(self):
+    def move_done(self) -> tuple[set[str], list[str]]:
         result = self.project.write("move", "1", "done")
         self.assertEqual(result.code, 0, result.text)
-        reads = [c.query["limit"] for c in self.project.fake.calls if c.path == "/cards/card1/actions"]
+        reads = [
+            c.query["limit"] for c in self.project.fake.calls if c.path == "/cards/card1/actions"
+        ]
         return self.state.posted_ids(self.project.state), reads
 
-    def test_a_later_move_to_the_same_list_is_not_claimed_instead_of_ours(self):
+    def test_a_later_move_to_the_same_list_is_not_claimed_instead_of_ours(self) -> None:
         self.after_our_move(move_action("by-hand", 1, "l-done", -1))
         self.assertEqual(self.move_done(), ({"act-1"}, ["20", "20"]))
 
-    def test_our_move_is_found_behind_twenty_later_changes(self):
+    def test_our_move_is_found_behind_twenty_later_changes(self) -> None:
         self.after_our_move(*(move_action(f"later-{n}", 1, "l-todo", -1 - n) for n in range(20)))
         self.assertEqual(self.move_done(), ({"act-1"}, ["20", "20", "1000"]))
 
-    def test_an_old_move_behind_twenty_changes_is_not_claimed(self):
-        self.patch.setattr(self.project.fake, "moved", lambda *_: None)
+    def test_an_old_move_behind_twenty_changes_is_not_claimed(self) -> None:
+        self.patch.setattr(self.project.fake, "moved", no_change)
         self.project.fake.actions = [move_action("long-ago", 1, "l-done", 50)]
-        self.project.fake.actions += [move_action(f"old-{n}", 1, "l-todo", 1 + n) for n in range(20)]
+        self.project.fake.actions += [
+            move_action(f"old-{n}", 1, "l-todo", 1 + n) for n in range(20)
+        ]
         self.assertEqual(self.move_done(), (set(), ["20", "20", "1000"]))
 
-    def test_a_deletion_on_many_cards_reads_the_saved_events_once(self):
-        class Events(list):
+    def test_a_deletion_on_many_cards_reads_the_saved_events_once(self) -> None:
+        class Events(list[object]):
             reads = 0
 
-            def __iter__(self):
+            @override
+            def __iter__(self) -> Iterator[object]:
                 self.reads += 1
                 return super().__iter__()
 
         board = self.project.mods.board
-        self.patch.setattr(board, "paged", lambda *_: [])
+        self.patch.setattr(board, "paged", no_rows)
         cards = (1, 2, 3)
-        events = Events(board.Event(f"c{n}", f"card{n}", "comment", ago(1), "sam", "Fix") for n in cards)
+        events = Events(
+            board.Event(f"c{n}", f"card{n}", "comment", ago(1), "sam", "Fix") for n in cards
+        )
         deletions = [make_action(f"d{n}", "deleteComment", n, "m-sam", 0) for n in cards]
         self.assertEqual(board.deleted_comments(None, deletions, events), {"c1", "c2", "c3"})
         self.assertEqual(events.reads, 1)
 
-    def note(self):
+    def ready_note(self) -> str:
         path = self.tmp / "note.txt"
         path.write_text("**Ready to try.**\n\n@sam please look.")
         return str(path)
 
-    @parametrize("kind", ["createCard", "copyCard", "convertToCardFromCheckItem", "moveCardToBoard", "emailCard"])
-    def test_a_card_that_comes_onto_the_board_is_a_request(self, kind):
+    @parametrize(
+        "kind",
+        ["createCard", "copyCard", "convertToCardFromCheckItem", "moveCardToBoard", "emailCard"],
+    )
+    def test_a_card_that_comes_onto_the_board_is_a_request(self, kind: str) -> None:
         self.project.fake.actions = [make_action("in", kind, 1, "m-sam", 2)]
         report = self.report()
         self.assertEqual(excerpts(report["requests"]), ["[made the card]"])
 
-    def test_a_card_that_leaves_the_board_is_no_request(self):
+    def test_a_card_that_leaves_the_board_is_no_request(self) -> None:
         self.project.fake.actions = [make_action("out", "moveCardFromBoard", 1, "m-sam", 2)]
         self.assertEqual(refs(self.report()["requests"]), set())

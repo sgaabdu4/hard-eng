@@ -16,8 +16,22 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from fakes import CONFIG, KEY, NOW, TOKEN, FakeTrello, Project, comment, make_card, modules, refs
-from trello_board import api, health, state
+from fakes import (
+    CONFIG,
+    KEY,
+    NOW,
+    TOKEN,
+    FakeTrello,
+    Project,
+    Result,
+    comment,
+    make_card,
+    modules,
+    refs,
+)
+
+TRELLO = modules()
+api, health, state = TRELLO.api, TRELLO.health, TRELLO.state
 
 SEAL: Path | None = None
 
@@ -208,6 +222,16 @@ class Case(unittest.TestCase):
         if self._project is None:
             self._project = make_project(self)
         return self._project
+
+    def write_note(self, body: str, name: str = "note.txt") -> str:
+        path = self.tmp / name
+        path.write_text(body)
+        return str(path)
+
+    def assert_refused(self, result: Result, reason: str) -> None:
+        self.assertEqual(result.code, 1, result.text)
+        self.assertIn(reason, str(result.payload["error"]))
+        self.assertEqual(self.project.fake.writes, [])
 
     @contextlib.contextmanager
     def raises(self, error, match=""):
