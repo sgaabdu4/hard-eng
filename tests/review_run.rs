@@ -424,24 +424,66 @@ fn a_must_fix_point_blocks_and_a_second_one_in_the_same_file_changes_the_approac
     Ok(())
 }
 
-/// Points that move to another file each time never change the approach, and the rounds go on without an end.
+/// #2057: points that move to another file each time never change the approach, so the rounds end by their count, and
+/// no person is asked.
 #[test]
-fn the_third_round_with_a_must_fix_point_asks_the_person_how_to_go_on() -> Tested {
-    let lab = Lab::new("review-third")?;
-    let ask = "3 rounds found a must-fix point. Start no new round before the person has chosen";
-    let files = ["a.txt", "b.txt", "c.txt"];
+fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_read() -> Tested {
+    let lab = Lab::new("review-last")?;
+    let files = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
     for file in files {
         lab.commit(file, "one\n")?;
     }
-    for file in files {
+    for (file, word) in files
+        .iter()
+        .zip(["repair", "repair", "change approach", "no more rounds"])
+    {
         let said = lab.reply(&must_fix(file))?;
-        said.is(1, "repair");
-        assert_eq!(said.out.contains(ask), file == "c.txt", "{said:?}");
+        said.is(1, word);
+        assert_eq!(
+            said.out.contains("then repair the listed points"),
+            word == "repair"
+        );
+        assert!(!said.out.contains("person has chosen"), "{said:?}");
         lab.commit(file, "two\n")?;
     }
-    let said = lab.reply(NONE)?;
-    said.is(0, "clean");
-    assert!(!said.out.contains("must-fix point. Start"), "{said:?}");
+    let ended = "4 rounds found a must-fix point, and one is still open in d.txt";
+    lab.review(&[])?.refuses(ended);
+    // Another commit of the same branch opens no round, and neither does another name of the file.
+    lab.commit("d.txt", "three\n")?;
+    lab.review(&[])?.refuses(ended);
+    lab.git(&["mv", "d.txt", "d2.txt"])?;
+    lab.git(&["commit", "-qm", "rename d"])?;
+    lab.review(&[])?
+        .refuses("this branch now changes more: d2.txt");
+    lab.git(&["rm", "-q", "d2.txt"])?;
+    lab.git(&["commit", "-qm", "take d out"])?;
+    lab.review(&[])?.is_brief(5);
+    lab.reply(NONE)?.is(0, "clean");
+    // What was taken out comes back on a branch of its own.
+    lab.commit("d.txt", "four\n")?;
+    lab.review(&[])?
+        .refuses("this branch now changes more: d.txt");
+    Ok(())
+}
+
+/// The change breaks a file that it never edits, so the part that causes it goes.
+#[test]
+fn after_the_last_round_a_point_in_a_file_beside_the_change_ends_with_the_part_that_causes_it()
+-> Tested {
+    let lab = Lab::new("review-last-beside")?;
+    for file in ["b.txt", "c.txt"] {
+        lab.commit(file, "one\n")?;
+    }
+    for text in ["2\n", "3\n", "4\n", "5\n"] {
+        lab.reply(&must_fix("base.txt"))?;
+        lab.commit("c.txt", text)?;
+    }
+    lab.review(&[])?
+        .refuses("one is open, and no file was taken out of this branch");
+    lab.git(&["rm", "-q", "c.txt"])?;
+    lab.git(&["commit", "-qm", "take c out"])?;
+    lab.review(&[])?.is_brief(5);
+    lab.reply(NONE)?.is(0, "clean");
     Ok(())
 }
 
