@@ -32,7 +32,7 @@ use crate::model_calls;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
-    Point, Step, decide,
+    Point, Step, blocking_files, decide,
 };
 use crate::review_forms;
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
@@ -566,6 +566,46 @@ impl Life {
         points
     }
 
+    /// After the last round the change may only get smaller: no file more than the last round read, and while a must-fix
+    /// point is open, fewer files and none of that point. So the rounds end.
+    fn refuse_endless(&self, change: &Change) -> Result<(), Refusal> {
+        let found = self.history.blocked_rounds();
+        let Some(round) = self.rounds.last().filter(|_| found >= LAST_ROUND) else {
+            return Ok(());
+        };
+        let plain = |from: &str, to: &str| -> Result<BTreeSet<String>, GitError> {
+            let paths = git::paths_between(&change.top, from, to)?;
+            let plain = paths.iter().map(|path| git::plain_path(path.as_bytes()));
+            Ok(plain.collect())
+        };
+        let now = plain(&change.start, &change.head)?;
+        let read = plain(&round.start, &round.head)?;
+        let points = self.blocking();
+        let open = blocking_files(&points);
+        let named = |files: Vec<&String>| files.into_iter().cloned().collect::<Vec<_>>().join(", ");
+        let more: Vec<&String> = now.difference(&read).collect();
+        let left: Vec<&String> = now
+            .iter()
+            .filter(|file| open.contains(file.as_str()))
+            .collect();
+        let why = if !more.is_empty() {
+            format!("this branch now changes more: {}", named(more))
+        } else if !left.is_empty() {
+            format!("one is still open in {}", named(left))
+        } else if !points.is_empty() && now.len() == read.len() {
+            "one is open, and no file was taken out of this branch".into()
+        } else {
+            return Ok(());
+        };
+        refuse(
+            format!("{found} rounds found a must-fix point, and {why}"),
+            &format!(
+                "{PART_OUT} Or decline a wrong point with `{} --decline <point> --reason <text>`.",
+                change.again
+            ),
+        )
+    }
+
     fn decided(&self, change: &Change) -> Result<(Decision, Option<RoundLines>), Refusal> {
         let decided = self.files(change).and_then(|(files, lines)| {
             let history = self.history.clone();
@@ -767,6 +807,9 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             let whole = size::whole_of(&change);
             if is_open && whole.is_none() {
                 waits(find_first::look_before(root, asked, start, head))?;
+            }
+            if let Some(life) = &life {
+                life.refuse_endless(&change)?;
             }
             let mut life = life;
             if let Some(life) = &mut life
@@ -1066,8 +1109,11 @@ fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
     }
 }
 
-/// From this round with a must-fix point on, the person chooses how the work goes on.
-const ASKED_FROM: usize = 3;
+/// From this round with a must-fix point on, the answer says that the rounds end.
+const TOLD_FROM: usize = 3;
+/// After this many rounds with a must-fix point, no round reads a file with an open one again.
+const LAST_ROUND: usize = 4;
+const PART_OUT: &str = "take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run the same command again, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.";
 
 /// The answer for a HEAD that has only documents beside what a clean round read.
 fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> String {
@@ -1091,8 +1137,12 @@ fn decision(
     let again = &change.again;
     let (decided, lines) = life.decided(change)?;
     let is_read = life.has_read(change);
+    let found = life.history.blocked_rounds();
     let decline = format!("decline a wrong one with `{again} --decline <point> --reason <text>`");
     let (word, next) = match &decided.step {
+        Step::Repair | Step::ChangeApproach { .. } if found >= LAST_ROUND => {
+            ("no more rounds", format!("{PART_OUT} Or {decline}."))
+        }
         _ if !is_read => (
             "new round needed",
             format!(
@@ -1100,6 +1150,12 @@ fn decision(
             ),
         ),
         Step::Clean => ("clean", String::new()),
+        Step::Repair | Step::ChangeApproach { .. } if found >= TOLD_FROM => (
+            "change approach",
+            format!(
+                "write no further patch: take the failing part out, or choose another design that ends the cause of these points, commit, and then run `{again}`; or {decline}. When the next round finds a must-fix point too, only the change without its files is read."
+            ),
+        ),
         Step::Repair => (
             "repair",
             format!(
@@ -1146,14 +1202,8 @@ fn decision(
     if clean {
         out.push_str(left_out);
     }
-    let found = life.history.blocked_rounds();
-    if found >= ASKED_FROM && decided.step != Step::Clean {
-        line(
-            &mut out,
-            &format!(
-                "{found} rounds found a must-fix point. Start no new round before the person has chosen: show the open points and ask whether to ship the clean part and move the rest to a new branch, to take the failing part out, or to go on. A choice that the person already made counts."
-            ),
-        );
+    if decided.step != Step::Clean && found >= TOLD_FROM {
+        line(&mut out, &format!("{found} rounds found a must-fix point."));
     }
     if let Some(more) = more {
         line(&mut out, more);
