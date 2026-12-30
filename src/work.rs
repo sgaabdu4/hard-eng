@@ -1366,16 +1366,12 @@ fn keep_pass(dir: &Path, job: &str, text: &str) -> Result<(), CheckError> {
     }
 }
 
-/// Whether the last result of the job is a fault. It ends each kept pass, also when a version wrote it that knows none.
-fn has_fault(dir: &Path, job: &str) -> bool {
-    read_record(dir, job).is_some_and(|last| last.is_ok_and(|last| last.result == Verdict::Failure))
-}
-
 /// Removes what the new result ends: the kept pass over its base, and after a fault each one, because the fault can be theirs too.
+/// Another version can have found a fault since then and told nobody, so its results end each one as well.
 fn end_kept(dir: &Path, job: &str, new: &Record) -> Result<(), CheckError> {
-    let is_fault = new.result == Verdict::Failure || has_fault(dir, job);
+    let is_ended = new.result == Verdict::Failure || !is_of_this_build(dir, job);
     for (file, kept) in kept_files(dir, job) {
-        if is_fault || kept.is_none_or(|kept| kept.subject.base == new.subject.base) {
+        if is_ended || kept.is_none_or(|kept| kept.subject.base == new.subject.base) {
             remove(&file)?;
         }
     }
@@ -1399,8 +1395,9 @@ fn kept_files(dir: &Path, job: &str) -> Vec<(PathBuf, Option<Record>)> {
         .collect()
 }
 
+/// The kept passes, while the last result is one of this version, which ends them at a fault.
 pub(crate) fn kept_passes(dir: &Path, job: &str) -> impl Iterator<Item = Record> {
-    let kept = (!has_fault(dir, job)).then(|| kept_files(dir, job));
+    let kept = is_of_this_build(dir, job).then(|| kept_files(dir, job));
     kept.into_iter().flatten().filter_map(|(_, kept)| kept)
 }
 
@@ -1852,8 +1849,8 @@ mod prior_tests {
         write("later", Outcome::Pass, false, false)?;
         assert_eq!(
             prior("whole"),
-            passed("whole"),
-            "a result over another base that does not count"
+            passed("later"),
+            "a result that does not count"
         );
         assert!(!is_of_this_build(dir, crate::jobs::LINT));
         write("older", Outcome::Pass, false, true)?;
@@ -1866,7 +1863,7 @@ mod prior_tests {
             );
         }
         assert_eq!(prior("other"), passed("later"), "a pass of another base");
-        // A version that knows no kept passes finds a fault, and leaves them where they are.
+        // A version that knows no kept passes finds a fault, passes over one base, and leaves the kept ones where they are.
         let kept = kept_files(dir, crate::jobs::LINT);
         let texts: Vec<_> = kept
             .into_iter()
@@ -1877,10 +1874,16 @@ mod prior_tests {
         for (text, file) in texts {
             fs::write(file, text.map_err(io)?).map_err(io)?;
         }
+        let mark = dir.join(build_file(crate::jobs::LINT));
+        fs::write(&mark, "older").map_err(io)?;
         let failed = Some(("third".to_owned(), Verdict::Failure));
         assert_eq!((prior("older"), prior("later")), (failed.clone(), failed));
-        write("third", Outcome::Pass, false, true)?;
+        let last = dir.join(format!("{}.json", crate::jobs::LINT));
+        let text = fs::read_to_string(&last).map_err(io)?;
+        fs::write(&last, text.replace("failure", "success")).map_err(io)?;
         assert_eq!(prior("older"), passed("third"), "a pass from before it");
+        write("third", Outcome::Pass, false, true)?;
+        assert_eq!(prior("older"), passed("third"), "nor after the next one");
 
         write("older", Outcome::Pass, false, true)?;
         write("later", Outcome::Pass, false, true)?;

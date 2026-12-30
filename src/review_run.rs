@@ -566,13 +566,17 @@ impl Life {
         points
     }
 
-    /// After the last round the change may only get smaller: no file more than the last round read, and while a must-fix
-    /// point is open, fewer files and none of that point. So the rounds end.
+    /// After the last round, while a must-fix point is open, the change may only get smaller: fewer files than the last
+    /// round read, no new one, and none of that point. So the rounds end.
     fn refuse_endless(&self, change: &Change) -> Result<(), Refusal> {
         let found = self.history.blocked_rounds();
         let Some(round) = self.rounds.last().filter(|_| found >= LAST_ROUND) else {
             return Ok(());
         };
+        let points = self.blocking();
+        if points.is_empty() {
+            return Ok(());
+        }
         let plain = |from: &str, to: &str| -> Result<BTreeSet<String>, GitError> {
             let paths = git::paths_between(&change.top, from, to)?;
             let plain = paths.iter().map(|path| git::plain_path(path.as_bytes()));
@@ -580,7 +584,6 @@ impl Life {
         };
         let now = plain(&change.start, &change.head)?;
         let read = plain(&round.start, &round.head)?;
-        let points = self.blocking();
         let open = blocking_files(&points);
         let named = |files: Vec<&String>| files.into_iter().cloned().collect::<Vec<_>>().join(", ");
         let more: Vec<&String> = now.difference(&read).collect();
@@ -592,7 +595,7 @@ impl Life {
             format!("this branch now changes more: {}", named(more))
         } else if !left.is_empty() {
             format!("one is still open in {}", named(left))
-        } else if !points.is_empty() && now.len() == read.len() {
+        } else if now.len() == read.len() {
             "one is open, and no file was taken out of this branch".into()
         } else {
             return Ok(());

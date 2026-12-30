@@ -2,10 +2,12 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.35
 
+- **Reviews end:** after four rounds with a must-fix point, and while one is open, only a smaller change is read: the part with that point leaves the branch, so the rest can land. No person is asked. This counts for branches that are past four rounds already (#2057).
+- **Rules that nobody stated:** they stand in the plan as `Assumed: <the rule>`. The reviewer looks for them, and `hard-eng request write` shows them to the person (#2056).
 - **Two bases:** a check of one commit against a second base no longer takes the pass against the first one away, so the review finds it (#2096).
 - **Settings files:** a project that deploys already, with one backend and no error tracker, can write its settings files. The answer says what each file holds (#2015).
 - **Dart packages:** a change of versions only may bring or drop a package that only another one needs (#2018).
-- **Screens:** when the view changes and the page takes no tap, a menu of buttons is judged as one of links. A page that fades as a whole, together with a menu that stands, is a new fault. When `screen` or `verify` measured only the page before the sign-in, it says so, with the words that a sign-in needs in `hard-eng.json`.
+- **Screens:** when the view changes and the page takes no tap, a menu of buttons is judged as one of links. A page that fades as a whole, together with a menu that stands, is a new fault. When a measured page asks for a user name or an e-mail address and a password, and no `--sign-in` is given, `screen` and `verify` say that the pages behind it were not measured, with the words that a sign-in needs in `hard-eng.json`.
 - **Long branches:** the refusal of a push with more than 100 commits names `base_branch`, when a branch such as `develop` holds a part of the work.
 - **Guides:** `hard-eng read motion` finds the guide on motion. The guide `learn` also says what to do when local jobs missed a fault or Hard Eng was wrong (a part of #2048).
 

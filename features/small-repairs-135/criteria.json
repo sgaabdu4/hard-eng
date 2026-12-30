@@ -1,9 +1,36 @@
 {
   "schema_version": 1,
-  "outcome": "Three reported faults no longer stop right work, and three gaps in the check of screens are closed.",
-  "scope": "Stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, a page that fades with its menu, pages before a sign-in, the refusal of more than 100 commits, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
+  "outcome": "Reviews end after four rounds with a must-fix point, three reported faults no longer stop right work, and three gaps in the check of screens are closed.",
+  "scope": "The end of the review rounds, rules that nobody stated in plan and request, stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, a page that fades with its menu, pages before a sign-in, the refusal of more than 100 commits, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
+    {
+      "id": "rounds-end",
+      "text": "After four rounds with a must-fix point, and while one is open, the next review starts only when the change got smaller: no new file, and no file of the open point. No person is asked.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_read"
+      }
+    },
+    {
+      "id": "cause-beside",
+      "text": "When the open point is in a file that the change does not edit, the part that causes it leaves the change.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "after_the_last_round_a_point_in_a_file_beside_the_change_ends_with_the_part_that_causes_it"
+      }
+    },
+    {
+      "id": "assumed-rules",
+      "text": "A rule after Assumed: in the scope of a plan stands in the request that `request write` prints.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/request.rs",
+        "test": "write_names_each_rule_that_the_plan_assumes"
+      }
+    },
     {
       "id": "two-bases",
       "text": "A check of one commit against a second base leaves the pass against the first one, so its review starts.",
@@ -87,7 +114,7 @@
     },
     {
       "id": "before-sign-in",
-      "text": "A run of screen that measured only the page before the sign-in says so, with words that measure the pages behind it when they are filled in.",
+      "text": "When a measured page has a password beside a user name or an e-mail field and no --sign-in is given, screen says that the pages behind it were not measured, with words that measure them when they are filled in. A key field or a title alone does not count.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_browser.rs",
