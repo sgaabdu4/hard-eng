@@ -360,6 +360,9 @@ impl Loaded {
     /// One line for each cause that frees changed scripts from a test.
     pub(crate) fn freed(&self) -> impl Iterator<Item = String> {
         self.untested().iter().filter_map(|(why, files)| {
+            if [crate::covered::HELPERS, crate::covered::PLAYED].contains(why) {
+                return None;
+            }
             let shown = unjudged::places("changed", files)?;
             Some(format!("{}tests: {why}, {shown}", unjudged::START))
         })

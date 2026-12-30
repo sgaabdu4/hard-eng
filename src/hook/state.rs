@@ -91,6 +91,11 @@ impl Slot {
         Slot::of("turn-told-owed", session.as_bytes())
     }
 
+    /// Whether one session of Codex was told that no hook runs in it.
+    pub(super) fn unhooked(session: &str) -> Slot {
+        Slot::of("turn-unhooked", session.as_bytes())
+    }
+
     /// Whether one session, or one helper of it, changed a file of a repository.
     pub(super) fn edits(who: &str) -> Slot {
         Slot::of("turn-edits", who.as_bytes())

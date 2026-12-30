@@ -42,8 +42,9 @@ impl Said {
         assert_eq!(self.code, Some(code), "{self:?}");
         assert_eq!(self.first(), format!("hard-eng review: {word}"), "{self:?}");
         assert_eq!(self.err, "");
+        // Nothing is left to do after a clean review, and each other answer says what is.
         let last = self.out.lines().next_back().unwrap_or_default();
-        assert!(last.starts_with("Next step: "), "{self:?}");
+        assert_eq!(last.starts_with("Next step: "), word != "clean", "{self:?}");
     }
 
     fn is_brief(&self, round: u32) {

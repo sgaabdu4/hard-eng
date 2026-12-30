@@ -70,8 +70,6 @@ const WRITTEN: &str = "changed_files_of_a_tool";
 const UNBUILT: &str = "changed_files_of_an_unbuilt_package";
 /// The unused files that a text starts, each with that text.
 const STARTED: &str = "files_that_a_text_starts";
-/// How many files the tool was asked for, when the change cannot touch the other ones.
-const ASKED: &str = "asked_files";
 const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
@@ -391,9 +389,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             format!("{file} ({}: {entry})", graph::join(&folder, "package.json"))
         })
         .collect();
-    let is_present = |file: &&String| run.listed.contains(*file);
-    let count = asked.map(|asked| asked.iter().filter(is_present).count());
-    let body = json!({ UNBUILT: told, WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, ASKED: count, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
+    let body = json!({ UNBUILT: told, WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -483,18 +479,7 @@ fn old_note(name: &str, body: &Value) -> Option<String> {
             "{name}: the base could not be read, so it is not known if findings in files that did not change are old: {old}"
         ));
     }
-    let among = match body.get(ASKED).and_then(Value::as_u64) {
-        None => String::new(),
-        Some(1) => " in the 1 file that this change can touch".to_owned(),
-        Some(files) => format!(" in the {files} files that this change can touch"),
-    };
-    match old {
-        0 => None,
-        1 => Some(format!("{name}: 1 old finding{among}, the base has it too")),
-        old => Some(format!(
-            "{name}: {old} old findings{among}, the base has them too"
-        )),
-    }
+    None
 }
 
 /// The package lists and the Dart files that Git does not hold. An edit of a listed file changes none of them, so the answer for the base stays.

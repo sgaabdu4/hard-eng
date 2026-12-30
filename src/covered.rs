@@ -200,6 +200,10 @@ pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bo
             .any(|(_, files)| files.contains(path))
 }
 
+/// Two causes that no output names, because nothing is to do about them.
+pub(crate) const HELPERS: &str = "helpers of browser tests";
+pub(crate) const PLAYED: &str = "browser tests";
+
 pub(crate) type Untested = [(&'static str, BTreeSet<String>); 5];
 
 /// The changed scripts that need no test, by cause. A header that this change puts above old code frees nothing.
@@ -220,18 +224,12 @@ pub(crate) fn untested(loaded: &Loaded) -> Untested {
     let mut found = [
         ("written by a tool", BTreeSet::new()),
         ("stories of Storybook", BTreeSet::new()),
-        (
-            "browser tests use these helpers, and no report shows them",
-            BTreeSet::new(),
-        ),
+        (HELPERS, BTreeSet::new()),
         (
             "tests name these scripts by their path to start them, and no report shows them",
             BTreeSet::new(),
         ),
-        (
-            "these files are browser tests, and no report shows them",
-            BTreeSet::new(),
-        ),
+        (PLAYED, BTreeSet::new()),
     ];
     let [
         (_, generated),

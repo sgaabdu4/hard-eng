@@ -73,14 +73,14 @@ fn started(all: &str) -> bool {
 }
 
 #[test]
-fn a_new_fault_is_named_and_an_old_one_is_counted() -> Fine {
+fn a_new_fault_is_named_and_an_old_one_is_not() -> Fine {
     let base = [MANIFEST, ("src/a.tsx", KEYED), ("src/far.tsx", KEYED)];
     let moved = format!("{GOOD}\n{KEYED}");
     let edits = [("src/a.tsx", moved.as_str()), ("src/b.tsx", KEYED)];
     let project = project("react-new", &base, &edits)?;
     let all = project.check()?;
     assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
-    assert!(all.contains("react: 1 old finding"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     project.edit(&[("src/b.tsx", GOOD)])?;
     let all = project.check()?;
     assert!(places(&all).is_empty() && started(&all), "{all}");
@@ -237,7 +237,7 @@ fn settings_count_for_the_base_too_and_a_change_of_them_is_named() -> Fine {
     let all = project.check()?;
     assert!(all.contains(told), "{all}");
     assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
-    assert!(all.contains("react: 1 old finding"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     Ok(())
 }
 
@@ -341,11 +341,11 @@ fn the_answer_of_the_base_belongs_to_the_changed_files() -> Fine {
     let more = format!("{KEYED}\n{GOOD}");
     let project = project("react-base-files", &base, &[("src/a.tsx", &more)])?;
     let all = project.check()?;
-    assert!(all.contains("react: 1 old finding,"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     project.edit(&[("src/b.tsx", &more)])?;
     let all = project.check()?;
     assert!(places(&all).is_empty(), "{all}");
-    assert!(all.contains("react: 2 old findings"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     Ok(())
 }
 
@@ -394,7 +394,7 @@ fn an_old_fault_in_a_file_that_imports_the_changed_one_stops_nothing() -> Fine {
     let edit = format!("{GOOD}\nexport const more = 1;\n");
     let all = project("react-importer", &base, &[("src/name.tsx", &edit)])?.check()?;
     assert!(places(&all).is_empty(), "{all}");
-    assert!(all.contains("react: 1 old finding,"), "{all}");
+    assert!(!all.contains("old finding"), "{all}");
     Ok(())
 }
 

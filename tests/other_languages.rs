@@ -601,7 +601,8 @@ fn a_codex_session_whose_hooks_did_not_start_is_told_so() -> Tested {
         Ok(text(&out.stdout).contains("Codex started no hook of Hard Eng in this session"))
     };
     for command in ["check", "verify"] {
-        assert!(run(&with, command, Some("s1"))?, "{command}");
+        assert!(run(&with, command, Some(command))?, "{command}");
+        assert!(!run(&with, command, Some(command))?, "{command} again");
         assert!(!run(&with, command, None)?, "{command} without Codex");
         assert!(
             !run(&without, command, Some("s1"))?,
@@ -610,7 +611,6 @@ fn a_codex_session_whose_hooks_did_not_start_is_told_so() -> Tested {
     }
     // A long session can end a turn when its start is no longer kept.
     for (event, session) in [("SessionStart", "s1"), ("Stop", "s2")] {
-        assert!(run(&with, "check", Some(session))?, "{event}");
         let input = serde_json::json!({
             "hook_event_name": event, "source": "startup", "session_id": session,
             "turn_id": "t", "stop_hook_active": false, "cwd": with.root,
