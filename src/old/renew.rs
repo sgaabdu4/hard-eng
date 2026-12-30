@@ -6,7 +6,7 @@ use crate::debt::{self, Cohort};
 use crate::jobs;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Faults of the format, of the type settings and of the Dart analyzer are repaired in the request itself: `check` stops for them anyway.
+/// Faults of the format, of the type settings and of the Dart analyzer are repaired in the request itself.
 pub(crate) const REPAIRED: [&str; 3] = [jobs::FORMAT, jobs::TYPES, jobs::ANALYZE];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +52,9 @@ impl Judged {
 
     /// A repair can come before or after the count was written.
     fn may_be(&self) -> [Option<Cohort>; 2] {
-        let is_never = first::never(&self.rule).is_some() || is_repaired(&self.rule);
+        // Earlier programs wrote findings of the Dart analyzer, and a branch can still hold such an entry.
+        let is_written = self.rule.starts_with(jobs::ANALYZE);
+        let is_never = first::never(&self.rule).is_some() || is_repaired(&self.rule) && !is_written;
         let other = match self.fate {
             Fate::Cleared if !is_never => Some(self.restarted()),
             _ => self.wanted(),
