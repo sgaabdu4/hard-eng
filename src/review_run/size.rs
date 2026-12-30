@@ -4,6 +4,7 @@ use super::stored::{self, open_points};
 use super::{Args, Change, Life, Record, Refusal, Round, line, refuse, root_flag};
 use crate::find_first;
 use crate::git::{self, GitError, ObjectGit, shell_word};
+use crate::review::blocking_files;
 use crate::rules;
 use crate::small_change::is_code;
 use std::collections::{BTreeMap, BTreeSet};
@@ -145,7 +146,7 @@ pub(super) fn refuse_large(
             Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
             Some((branch, life)) => match life.rounds.last() {
                 Some(round) if git::resolve(top, &round.head).is_ok() => {
-                    open.insert(branch, round);
+                    open.insert(branch, life);
                 }
                 _ => left.push(part),
             },
@@ -177,8 +178,11 @@ pub(super) fn refuse_large(
     if !parts.is_empty() {
         steps.push_str("give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n");
     }
-    let place = place_of(change)?;
-    for (branch, round) in &open {
+    let trees = git::worktrees(top)?;
+    for (branch, life) in &open {
+        let Some(round) = life.rounds.last() else {
+            continue;
+        };
         let name = git::escaped(branch.as_bytes());
         let mut told = format!(
             "The review of the branch {name} has an open must-fix point. Finish it there first."
@@ -191,11 +195,14 @@ pub(super) fn refuse_large(
             ));
         }
         told.push_str(&format!(
-            " Its command there is `hard-eng review --base {}`. A repair that {} has already goes there with `git cherry-pick <commit>`.",
-            round.start,
+            " A repair that {} has already goes there with `git cherry-pick <commit>`. Its command:",
             git::escaped(change.branch.as_bytes())
         ));
         line(&mut steps, &told);
+        let flag = folder_steps(change, &mut steps, &trees, branch, None)?;
+        let command = format!("hard-eng review --base {}{flag}", round.start);
+        line(&mut steps, &format!("  `{command}`"));
+        decline_step(change, &mut steps, life, &command)?;
     }
     let mut number = 0;
     for part in &parts {
@@ -209,9 +216,6 @@ pub(super) fn refuse_large(
                 break (name, tip);
             }
         };
-        let mut folder = top.file_name().unwrap_or_default().to_owned();
-        folder.push(format!("-{}", name.replace('/', "-")));
-        let into = top.with_file_name(folder);
         let files = part.sizes.len();
         line(
             &mut steps,
@@ -222,23 +226,8 @@ pub(super) fn refuse_large(
                 folders(&part.sizes)
             ),
         );
-        if tip.is_none() {
-            line(
-                &mut steps,
-                &format!(
-                    "  `git -C {} worktree add -q -b {} {} {}`",
-                    shell_word(top),
-                    shell_word(Path::new(&name)),
-                    shell_word(&into),
-                    part.to
-                ),
-            );
-        }
-        let flag = root_flag(&Args {
-            root: Some(git::path_text(&into.join(&place))?.to_owned()),
-            base: String::new(),
-            act: super::Act::Show,
-        });
+        let new_at = tip.is_none().then_some(part.to.as_str());
+        let flag = folder_steps(change, &mut steps, &trees, &name, new_at)?;
         line(
             &mut steps,
             &format!("  `hard-eng review --base {}{flag}`", part.from),
@@ -275,12 +264,97 @@ pub(super) fn whole_of(change: &Change) -> Option<&str> {
     is_part.then_some(whole)
 }
 
+/// Prints the command for a folder of this branch when none holds it, and gives the root flag for it.
+fn folder_steps(
+    change: &Change,
+    steps: &mut String,
+    trees: &[git::Worktree],
+    name: &str,
+    new_at: Option<&str>,
+) -> Result<String, GitError> {
+    let top = &change.top;
+    let is_of = |tree: &&git::Worktree| tree.branch.as_deref() == Some(name);
+    // A folder with no `.git` is not the working tree any more.
+    let held = trees
+        .iter()
+        .find(|tree| is_of(tree) && tree.folder.join(".git").exists());
+    let into = if let Some(tree) = held {
+        tree.folder.clone()
+    } else {
+        let mut folder = top.file_name().unwrap_or_default().to_owned();
+        folder.push(format!("-{}", name.replace('/', "-")));
+        let mut into = top.with_file_name(&folder);
+        while into.symlink_metadata().is_ok() {
+            folder.push("-again");
+            into = top.with_file_name(&folder);
+        }
+        // Git takes back a folder that it still lists only with this flag, or two of them when it is locked.
+        let listed = trees
+            .iter()
+            .filter(|tree| tree.folder == into || is_of(tree));
+        let force = match listed.map(|tree| tree.is_locked).max() {
+            Some(true) => " -f -f",
+            Some(false) => " -f",
+            None => "",
+        };
+        let (top, word) = (shell_word(top), shell_word(&into));
+        let name = shell_word(Path::new(name));
+        let end = match new_at {
+            Some(head) => format!("-b {name} {word} {head}"),
+            None => format!("{word} {name}"),
+        };
+        line(
+            steps,
+            &format!("  `git -C {top} worktree add -q{force} {end}`"),
+        );
+        into
+    };
+    Ok(root_flag(&Args {
+        root: Some(git::path_text(&into.join(place_of(change)?))?.to_owned()),
+        base: String::new(),
+        act: super::Act::Show,
+    }))
+}
+
+/// A fault can leave the branch with its file, and only the person can tell, so the point stays.
+fn decline_step(
+    change: &Change,
+    steps: &mut String,
+    life: &Life,
+    command: &str,
+) -> Result<(), GitError> {
+    let points = life.blocking();
+    // A point names a file in the plain path form.
+    let now: BTreeSet<String> = git::objects_at(&change.top, &change.head)?
+        .into_keys()
+        .map(|path| git::plain_path(path.as_bytes()))
+        .collect();
+    if blocking_files(&points)
+        .iter()
+        .any(|file| now.contains(*file))
+    {
+        return Ok(());
+    }
+    line(
+        steps,
+        "No file that its open points name is at HEAD. Only when the fault left the branch with the file, decline each point. A point whose text moved to another file is repaired there first, as above.",
+    );
+    for point in &points {
+        let number = point.number;
+        line(
+            steps,
+            &format!("  `{command} --decline {number} --reason <text>`"),
+        );
+    }
+    Ok(())
+}
+
 /// The other branches with an open must-fix point in a commit that HEAD holds, also when the parts are cut in another
 /// way since then. Each one blocks the whole.
 fn open_in_head<'a>(
     change: &Change,
     records: &'a [Record],
-) -> Result<BTreeMap<&'a str, &'a Round>, Refusal> {
+) -> Result<BTreeMap<&'a str, &'a Life>, Refusal> {
     let own = git::commits_outside(&change.top, &change.start, &[&change.head])?;
     let mut open = BTreeMap::new();
     for record in records.iter().filter(|other| other.branch != change.branch) {
@@ -289,7 +363,7 @@ fn open_in_head<'a>(
                 && own.contains(&round.head)
                 && open_points(life).map_err(Refusal)? > 0
             {
-                open.insert(record.branch.as_str(), round);
+                open.insert(record.branch.as_str(), life);
             }
         }
     }

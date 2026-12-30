@@ -651,7 +651,7 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     })
 }
 
-fn blocking_files(points: &[Point]) -> BTreeSet<&str> {
+pub(crate) fn blocking_files(points: &[Point]) -> BTreeSet<&str> {
     let findings = points.iter().filter(|point| point.blocks());
     findings
         .flat_map(|Point { finding, .. }| {
