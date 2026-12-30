@@ -615,7 +615,7 @@ impl Push<'_> {
                 String::new()
             };
             return Ok(format!(
-                "when the work goes to {name} first, say so on the default branch, with a small pull request that sets `\"base_branch\": \"{name}\"` in {}; a new file needs `\"schema_version\": 1` too, and the host must still ask for a pull request there. Merge the default branch into this one, and it is counted from {name}{own}. Else ",
+                "when the work goes to {name} first, say so on the default branch, with a small pull request that sets `\"base_branch\": \"{name}\"` in {}; a new file needs `\"schema_version\": 1` too, and the host must still ask for a pull request there. Then run `git fetch origin`, and this branch is counted from {name}{own}. Else ",
                 project::FILE
             ));
         }
