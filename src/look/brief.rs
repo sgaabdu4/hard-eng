@@ -262,6 +262,7 @@ pub(super) fn answer(
     change: &Change,
     shelf: &Shelf,
     taken: &Taken,
+    unseen: Option<String>,
     review: impl FnOnce() -> String,
 ) -> (String, bool) {
     let mut out = String::new();
@@ -296,6 +297,13 @@ pub(super) fn answer(
             );
         }
         return (out, false);
+    }
+    if let Some(file) = unseen {
+        let _ = writeln!(
+            out,
+            "hard-eng look: no change seen\n{file} draws a part of a page, and no compared screen shows a change. When a person sees the change, add the state that shows it to the words of the app in hard-eng.json: --state <name> --click <element> --see <element>, or --route for another page. When nobody sees it, there is nothing to do."
+        );
+        return (out, true);
     }
     if owed.is_empty() {
         let count = taken.screens.len();

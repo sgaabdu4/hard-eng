@@ -11,7 +11,7 @@ use crate::project::{Project, ProjectError, ScreenApp};
 use crate::record::decimal;
 use crate::review_run::is_documents_since;
 use crate::screen_job;
-use crate::screen_owed::{Before, Owed, owed_between};
+use crate::screen_owed::{Before, Owed, drawing, format, owed_between};
 use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
@@ -491,8 +491,36 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
     }
     let (root, base) = (&args.root, &args.base);
     let review = || find_first::review_beside(root, base, &change.start, &change.head);
-    let (text, is_fine) = brief::answer(&change, &shelf, &taken, review);
+    let unseen = if taken.screens.is_empty() {
+        unseen(&change)?
+    } else {
+        None
+    };
+    let (text, is_fine) = brief::answer(&change, &shelf, &taken, unseen, review);
     Ok((who + &text, is_fine))
+}
+
+/// The first changed file that draws a part of a page, and how many more do, when an app is due.
+fn unseen(change: &Change) -> Result<Option<String>, CheckError> {
+    let loaded = load(&change.root, &change.base)?;
+    if screen_job::commands(&loaded)?.is_empty() {
+        return Ok(None);
+    }
+    let paths = loaded.changes.iter().map(|change| change.path.as_str());
+    let mut drawn = drawing(&change.root, &change.start, paths);
+    let is_script = |path: &&String| path.ends_with(".tsx") || path.ends_with(".jsx");
+    let scripts: Vec<String> = drawn.iter().filter(is_script).cloned().collect();
+    for (path, before) in git::texts_at(&change.root, &change.start, &scripts)? {
+        let now = git::read_project_file(&change.root, &path);
+        if now.is_some_and(|now| format::is_same_code(&path, &before, &now)) {
+            drawn.remove(&path);
+        }
+    }
+    let more = drawn.len().saturating_sub(1);
+    Ok(drawn.into_iter().next().map(|first| match more {
+        0 => first,
+        _ => format!("{first} (and {more} more)"),
+    }))
 }
 
 /// How one screen stands.
