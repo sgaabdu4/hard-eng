@@ -272,8 +272,6 @@ pub(crate) struct Ask {
 pub(crate) struct Unfixed {
     pub(crate) commit: String,
     pub(crate) files: BTreeSet<String>,
-    /// New files that only the test of the head brings with it. The old code gets them beside the test.
-    pub(crate) helpers: BTreeSet<String>,
 }
 
 /// `cause` says why a run gave no result.
@@ -305,8 +303,7 @@ impl Answer {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Tree<'a> {
     Plain(&'a str),
-    /// With the test of the head and its helpers.
-    WithTestOfHead(&'a str, Option<&'a BTreeSet<String>>),
+    WithTestOfHead(&'a str),
     /// The head, with the fix files of this commit.
     Unfixed(&'a str, &'a BTreeSet<String>),
 }
@@ -318,7 +315,7 @@ impl Ask {
 
     fn old(&self) -> Tree<'_> {
         if self.has_test_of_head() {
-            Tree::WithTestOfHead(&self.commit, self.unfixed.as_ref().map(|one| &one.helpers))
+            Tree::WithTestOfHead(&self.commit)
         } else {
             Tree::Plain(&self.commit)
         }
@@ -585,13 +582,7 @@ fn attempt(
         for (side, files) in wanted {
             let (commit, laid) = match side {
                 Tree::Plain(commit) => (commit, Vec::new()),
-                Tree::WithTestOfHead(commit, helpers) => {
-                    let mut laid = texts_at(root, head, &files)?;
-                    if let Some(helpers) = helpers {
-                        laid.extend(texts_at(root, head, helpers)?);
-                    }
-                    (commit, laid)
-                }
+                Tree::WithTestOfHead(commit) => (commit, texts_at(root, head, &files)?),
                 Tree::Unfixed(commit, fixes) => (head, texts_at(root, commit, fixes)?),
             };
             let program = runners.bun.map(Tool::fresh_path).transpose()?;

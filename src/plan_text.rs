@@ -379,21 +379,11 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
 /// Where a proved test failed.
 pub(crate) fn failed_at(ask: &Ask) -> String {
     let commit = &ask.commit;
-    match &ask.unfixed {
+    match ask.unfixed {
         None => format!("fails on the old code (commit {commit}) and"),
-        Some(unfixed) => format!(
-            "fails with its text of the head{} on the old code (commit {commit}) and on the head without the fix, and",
-            helped(&unfixed.helpers)
+        Some(_) => format!(
+            "fails with its text of the head on the old code (commit {commit}) and on the head without the fix, and"
         ),
-    }
-}
-
-fn helped(helpers: &BTreeSet<String>) -> String {
-    let names: Vec<&str> = helpers.iter().map(String::as_str).collect();
-    if names.is_empty() {
-        String::new()
-    } else {
-        format!(" and its new {}", names.join(", "))
     }
 }
 
