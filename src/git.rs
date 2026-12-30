@@ -4593,6 +4593,13 @@ impl Side {
     }
 }
 
+impl Side {
+    /// The object of a plain file.
+    pub(crate) fn file(&self) -> Option<&str> {
+        self.mode.starts_with("100").then_some(&self.object)
+    }
+}
+
 /// One changed path of a diff.
 #[derive(Debug, Clone)]
 pub(crate) struct Sides {

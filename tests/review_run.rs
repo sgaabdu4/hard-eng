@@ -3963,6 +3963,21 @@ fn an_open_point_counts_as_long_as_the_branch_has_its_text() -> Tested {
     work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &other)])?;
     let said = lab.review(&[])?;
     said.refuses("The review of the branch two has an open must-fix point");
+    // Nor does the same text in another file.
+    let named = two.lines().next().unwrap_or_default();
+    let line_moved = format!("{}{named}\n", code("moved", 200));
+    let rest: String = two.lines().skip(1).map(|row| format!("{row}\n")).collect();
+    read_apart(&lab, "line", "main", &[("src/b.ts", &rest)], NONE)?;
+    read_apart(&lab, "moved", "main", &[("src/a.ts", &line_moved)], NONE)?;
+    read_apart(&lab, "renamed", "main", &[("src/c.ts", &other)], NONE)?;
+    for files in [
+        vec![("src/a.ts", line_moved.as_str()), ("src/b.ts", &rest)],
+        vec![("src/a.ts", one.as_str()), ("src/c.ts", &other)],
+    ] {
+        work_with(&lab, &files)?;
+        let said = lab.review(&[])?;
+        said.refuses("The review of the branch two has an open must-fix point");
+    }
     // With the line of the point repaired in the branch, and read, the point is over.
     let mended = two.replace("two0 = 0;", "two0 = 70;");
     read_apart(&lab, "mended", "main", &[("src/b.ts", &mended)], NONE)?;
@@ -3973,6 +3988,251 @@ fn an_open_point_counts_as_long_as_the_branch_has_its_text() -> Tested {
     lab.commit("src/b.ts", &two.replace("two7 = 7;", "two7 = 70;"))?;
     lab.reply(NONE)?.is(0, "clean");
     work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &other)])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+/// A point can name only its file, and then each line that its round brought can be the one.
+#[test]
+fn an_open_point_without_a_line_counts_as_long_as_the_branch_has_its_text() -> Tested {
+    let lab = Lab::new("open-file")?;
+    let (one, two) = (code("one", 250), code("two", 250));
+    read_apart(&lab, "one", "main", &[("src/a.ts", &one)], NONE)?;
+    let point = finding("src/b.ts", "must_fix", None);
+    read_apart(&lab, "two", "main", &[("src/b.ts", &two)], &point)?;
+    let other = two.replace("two200 = 200;", "two200 = 2;");
+    for (name, file) in [("other", "src/b.ts"), ("renamed", "src/c.ts")] {
+        read_apart(&lab, name, "main", &[(file, &other)], NONE)?;
+        work_with(&lab, &[("src/a.ts", &one), (file, &other)])?;
+        let said = lab.review(&[])?;
+        said.refuses("The review of the branch two has an open must-fix point");
+    }
+    lab.git(&["switch", "-q", "two"])?;
+    lab.commit("src/b.ts", &other)?;
+    lab.reply(NONE)?.is(0, "clean");
+    work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &other)])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn an_open_point_beside_a_later_change_stays_open() -> Tested {
+    let lab = Lab::new("open-beside")?;
+    let rows = |text: &str| code("row", 20).replace("row10 = 10;", text);
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("src/f.ts", &rows("row10 = 10;"))?;
+    let one = code("one", 250);
+    read_apart(&lab, "one", "main", &[("src/a.ts", &one)], NONE)?;
+    let bad = rows("row10 = bad();");
+    let more = code("more", 200);
+    // A line that the round did not write names nothing of its text.
+    for (at, line) in [("no-line", None), ("old-line", Some(3))] {
+        let point = finding("src/f.ts", "must_fix", line);
+        let open = format!("open-{at}");
+        read_apart(
+            &lab,
+            &open,
+            "main",
+            &[("src/f.ts", &bad), ("src/m.ts", &more)],
+            &point,
+        )?;
+        let next = bad.replace("row11 = 11;", "row11 = 12;");
+        let files = [("src/f.ts", next.as_str()), ("src/m.ts", &more)];
+        read_apart(&lab, &format!("next-{at}"), "main", &files, NONE)?;
+        work_with(&lab, &[&files[..], &[("src/a.ts", &one)]].concat())?;
+        let said = lab.review(&[])?;
+        said.refuses(&format!(
+            "The review of the branch {open} has an open must-fix point"
+        ));
+        lab.git(&["switch", "-q", &open])?;
+        lab.commit("src/f.ts", &next.replace("bad()", "good()"))?;
+        lab.reply(NONE)?.is(0, "clean");
+    }
+    Ok(())
+}
+
+/// The line stood in another file before the change, and a later round of the branch did not show it.
+#[test]
+fn an_open_point_in_a_line_that_is_also_elsewhere_stays_open() -> Tested {
+    let lab = Lab::new("open-elsewhere")?;
+    let line = "gateway.charge(card, card.amount * 100);\n";
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("src/old.ts", line)?;
+    let (one, two) = (code("one", 250), format!("{line}{}", code("two", 250)));
+    let old = format!("{line}export const more = 1;\n");
+    let own = [("src/a.ts", one.as_str()), ("src/old.ts", &old)];
+    read_apart(&lab, "one", "main", &own, NONE)?;
+    read_apart(
+        &lab,
+        "two",
+        "main",
+        &[("src/b.ts", &two)],
+        &must_fix("src/b.ts"),
+    )?;
+    let tip = lab.head()?;
+    let more = format!("{two}export const last = 1;\n");
+    lab.commit("src/b.ts", &more)?;
+    lab.reply_on(&tip, NONE)?.is(0, "clean");
+    read_apart(&lab, "again", "main", &[("src/b.ts", &more)], NONE)?;
+    work_with(&lab, &[&own[..], &[("src/b.ts", &more)]].concat())?;
+    let said = lab.review(&[])?;
+    said.refuses("The review of the branch two has an open must-fix point");
+    Ok(())
+}
+
+/// The faulty part swaps two calls, so it brings no line and takes none out.
+#[test]
+fn an_open_point_in_the_order_of_lines_stays_open() -> Tested {
+    let lab = Lab::new("open-order")?;
+    let rows = code("row", 20);
+    let calls = |first: &str, last: &str| format!("{first}();\n{last}();\n{rows}");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("src/f.ts", &calls("allow", "drop"))?;
+    let (one, more) = (code("one", 250), code("more", 200));
+    let bad = calls("drop", "allow");
+    read_apart(&lab, "one", "main", &[("src/a.ts", &one)], NONE)?;
+    let point = must_fix("src/f.ts");
+    read_apart(
+        &lab,
+        "two",
+        "main",
+        &[("src/f.ts", &bad), ("src/m.ts", &more)],
+        &point,
+    )?;
+    let next = bad.replace("row9 = 9;", "row9 = 90;");
+    let files = [("src/f.ts", next.as_str()), ("src/m.ts", &more)];
+    read_apart(&lab, "next", "main", &files, NONE)?;
+    work_with(&lab, &[&files[..], &[("src/a.ts", &one)]].concat())?;
+    let said = lab.review(&[])?;
+    said.refuses("The review of the branch two has an open must-fix point");
+    Ok(())
+}
+
+/// Its repair stands in a renamed file, or took out a line that another part has too.
+#[test]
+fn a_branch_that_was_made_again_and_read_clean_has_no_open_point() -> Tested {
+    let line = "import { charge } from \"./charge\";\n";
+    let two = format!("{line}{}", code("two", 250));
+    let guarded = format!("{two}export const guard = 1;\n");
+    let without = two.replace(line, "");
+    for (name, file, text) in [
+        ("file", "src/c.ts", &guarded),
+        ("line", "src/b.ts", &without),
+    ] {
+        let lab = Lab::new(&format!("open-made-{name}"))?;
+        let one = format!("{line}{}", code("one", 250));
+        read_apart(&lab, "one", "main", &[("src/a.ts", &one)], NONE)?;
+        read_apart(
+            &lab,
+            "two",
+            "main",
+            &[("src/b.ts", &two)],
+            &must_fix("src/b.ts"),
+        )?;
+        lab.git(&["switch", "-q", "main"])?;
+        lab.git(&["branch", "-q", "-D", "two"])?;
+        lab.commit("later.txt", "later\n")?;
+        read_apart(&lab, "two", "main", &[(file, text)], NONE)?;
+        work_with(&lab, &[("src/a.ts", &one), (file, text)])?;
+        lab.review(&[])?.is(0, "clean");
+    }
+    Ok(())
+}
+
+/// Both branches add a function with the same common line to one file.
+#[test]
+fn an_open_point_of_another_text_stops_nothing() -> Tested {
+    let lab = Lab::new("open-common")?;
+    let rows = code("row", 40);
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("src/shared.ts", &rows)?;
+    let pay = "export function pay(x) {\n  if (!x) {\n    return null;\n  }\n  return x.sum;\n}\n";
+    let user =
+        "export function user(x) {\n  if (!x) {\n    return null;\n  }\n  return x.name;\n}\n";
+    let point = finding("src/shared.ts", "must_fix", Some(3));
+    read_apart(
+        &lab,
+        "other",
+        "main",
+        &[("src/shared.ts", &format!("{pay}{rows}"))],
+        &point,
+    )?;
+    let (own, one, two) = (format!("{rows}{user}"), code("one", 250), code("two", 250));
+    read_apart(
+        &lab,
+        "one",
+        "main",
+        &[("src/a.ts", &one), ("src/shared.ts", &own)],
+        NONE,
+    )?;
+    read_apart(&lab, "two", "main", &[("src/b.ts", &two)], NONE)?;
+    let files = [
+        ("src/a.ts", one.as_str()),
+        ("src/b.ts", &two),
+        ("src/shared.ts", &own),
+    ];
+    work_with(&lab, &files)?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_was_begun_again_and_read_clean_has_no_open_point() -> Tested {
+    let lab = Lab::new("open-again")?;
+    let (one, two) = (code("one", 250), code("two", 250));
+    read_apart(&lab, "one", "main", &[("src/a.ts", &one)], NONE)?;
+    read_apart(
+        &lab,
+        "two",
+        "main",
+        &[("src/b.ts", &two)],
+        &must_fix("src/b.ts"),
+    )?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("later.txt", "later\n")?;
+    let mended = format!("{two}export const guard = 1;\n");
+    lab.git(&["switch", "-q", "-C", "two", "main"])?;
+    lab.commit("src/b.ts", &mended)?;
+    lab.reply(NONE)?.is(0, "clean");
+    work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &mended)])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+/// The branch keeps the text of the first part, so only the shared file is left, and not the larger one beside it.
+#[test]
+fn a_clash_leaves_the_file_with_the_fewest_new_lines() -> Tested {
+    let lab = Lab::new("clash-least")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("src/f.ts", &code("row", 20))?;
+    let rows = |text: &str| code("row", 20).replace("row10 = 10;", text);
+    let (first, second) = (rows("row10 = 11;"), rows("row10 = 12;"));
+    let (one, two) = (code("one", 250), code("two", 300));
+    read_apart(
+        &lab,
+        "one",
+        "main",
+        &[("src/f.ts", &first), ("src/one.ts", &one)],
+        NONE,
+    )?;
+    read_apart(
+        &lab,
+        "two",
+        "main",
+        &[("src/f.ts", &second), ("src/two.ts", &two)],
+        NONE,
+    )?;
+    let files = [
+        ("src/f.ts", first.as_str()),
+        ("src/one.ts", &one),
+        ("src/two.ts", &two),
+    ];
+    work_with(&lab, &files)?;
+    let said = lab.review(&[])?;
+    let left = parts(&said)?;
+    assert_eq!(left.len(), 1, "{said:?}");
+    assert!(left[0].told.contains(", 1 new line"), "{}", left[0].told);
+    lab.reply_on_part(&left[0], NONE)?.is(0, "clean");
     lab.review(&[])?.is(0, "clean");
     Ok(())
 }
@@ -4130,6 +4390,13 @@ fn a_damaged_record_is_named_and_not_taken_for_no_review() -> Tested {
     let said = lab.review(&[])?;
     said.refuses("is damaged, so no stored review counts");
     assert!(!said.err.contains("Part 1"), "{said:?}");
+    // One that the system does not give can be whole, so nothing asks to remove it.
+    let file = records.first().ok_or("no record")?;
+    fs::remove_file(file)?;
+    fs::create_dir(file)?;
+    let said = lab.review(&[])?;
+    said.refuses("cannot be read: ");
+    assert!(!said.err.contains("`rm "), "{said:?}");
     Ok(())
 }
 

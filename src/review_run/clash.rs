@@ -32,6 +32,8 @@ pub(super) struct Clash<'j, 'a> {
     pub(super) goal: &'j State,
     /// What each round starts on, beside the start of the change.
     starts: BTreeMap<String, State>,
+    /// The new lines of each file of the change.
+    lines: BTreeMap<String, usize>,
 }
 
 impl<'j, 'a> Clash<'j, 'a> {
@@ -39,7 +41,7 @@ impl<'j, 'a> Clash<'j, 'a> {
         root: &'j Path,
         joins: Joins<'j>,
         reads: &'j [Read<'a>],
-        start: &'j str,
+        [start, head]: [&'j str; 2],
         goal: &'j State,
     ) -> Result<Self, GitError> {
         let mut starts = BTreeMap::new();
@@ -50,13 +52,26 @@ impl<'j, 'a> Clash<'j, 'a> {
                 starts.insert(from.clone(), state);
             }
         }
+        let edits = git::edits_between(root, start, head)?.into_iter();
+        let lines = edits.map(|edit| (edit.path, edit.lines.map_or(0, |(added, _)| added)));
         Ok(Clash {
+            lines: lines.collect(),
             root,
             joins,
             reads,
             goal,
             starts,
         })
+    }
+
+    /// The files that this state lacks, and their new lines.
+    pub(super) fn left(&self, state: &State) -> (usize, usize) {
+        let lacks = self
+            .goal
+            .iter()
+            .filter(|(path, side)| state.get(*path) != Some(side));
+        let lines = lacks.filter_map(|(path, _)| self.lines.get(&git::plain_path(path.as_bytes())));
+        (distance(state, self.goal), lines.sum())
     }
 
     pub(super) fn is_whole(&self, way: &Way) -> bool {
@@ -115,11 +130,11 @@ impl<'j, 'a> Clash<'j, 'a> {
     /// The nearest state to HEAD that clean rounds reach from here. Each step takes the round that helps most.
     pub(super) fn go_on(&mut self, mut way: Way<'a>) -> Way<'a> {
         loop {
-            let far = distance(&way.state, self.goal);
-            let mut best: Option<(usize, Way<'a>)> = None;
+            let far = self.left(&way.state);
+            let mut best: Option<((usize, usize), Way<'a>)> = None;
             for read in self.reads.iter().filter(|read| !read.is_open) {
                 if let Some(next) = self.with(&way, read) {
-                    let left = distance(&next.state, self.goal);
+                    let left = self.left(&next.state);
                     if left < best.as_ref().map_or(far, |(least, _)| *least) {
                         best = Some((left, next));
                     }
