@@ -333,9 +333,12 @@ fn must_fix(file: &str) -> String {
 #[test]
 fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_heard() -> Tested {
     const ASK: &str = "open your next message with what was wrong.";
+    const LOST: &str = "\nFor each changed line that writes stored data ask: can a change that somebody else makes between the read and this write be lost, and what does the person see then?\n";
     let kinds = [("must_fix", true), ("worth_fixing", false)];
     for (kind, is_asked) in kinds {
         let lab = Lab::new(&format!("review-correct-{kind}"))?;
+        let brief = lab.review(&[])?;
+        assert!(brief.out.contains(LOST), "{brief:?}");
         let said = lab.reply(&finding("a.txt", kind, Some(1)))?;
         assert!(!said.out.contains("This branch is a part of"), "{said:?}");
         assert_eq!(said.out.contains(ASK), is_asked, "{kind}: {said:?}");
