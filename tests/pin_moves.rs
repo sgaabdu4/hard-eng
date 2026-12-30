@@ -1035,6 +1035,33 @@ fn the_base_commit_is_judged_with_the_generated_files_and_the_python_packages_of
     Ok(())
 }
 
+/// The list of known faults grows with the days, so the program need not be the cause.
+#[test]
+fn a_newly_published_package_fault_is_not_called_new_with_this_version() -> Fine {
+    let world = World::new(
+        "pin-package-fault",
+        &[("requirements.txt", "attrs==25.4.0\n")],
+    )?;
+    let list = world.xdg.join("hard-eng/advisories");
+    let faults = "attrs@25.4.0 GHSA-late CWE-79\n";
+    let now = std::time::UNIX_EPOCH.elapsed()?.as_secs();
+    fs::create_dir_all(list.join("osv-scalibr/PyPI"))?;
+    fs::write(list.join("osv-scalibr/PyPI/all.zip"), faults)?;
+    let digest = sha256_hex(faults.as_bytes());
+    let record = format!("{{\"sha256\":\"{digest}\",\"confirmed\":{now}}}");
+    fs::write(list.join("pypi.json"), record)?;
+    world.put(LOCK, &newer()?)?;
+    let said = world.pin(&[])?;
+    said.ends(1);
+    let row = said
+        .text
+        .lines()
+        .find(|line| line.starts_with("packages attrs@25.4.0"));
+    let row = row.ok_or_else(|| said.text.clone())?;
+    assert!(row.ends_with(": not counted yet. The list of known faults grows each day, so this need not come from this version"), "{row}");
+    Ok(())
+}
+
 /// Its answers follow the files of the folder that it judges.
 const APP_SDK: &str = r#"if [ "$1" = pub ]; then
   ! grep -qs broken pubspec.lock || exit 65

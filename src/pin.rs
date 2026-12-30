@@ -747,6 +747,8 @@ fn row(one: &Judged) -> String {
     };
     let new = if one.fate == Fate::Kept {
         ""
+    } else if rule.split(' ').next() == Some(jobs::PACKAGES) {
+        ": not counted yet. The list of known faults grows each day, so this need not come from this version"
     } else {
         ": new with this version"
     };
