@@ -10,6 +10,8 @@ mod deno;
 mod faults;
 #[path = "version_only/forced.rs"]
 mod forced;
+#[path = "version_only/gone.rs"]
+mod gone;
 #[path = "version_only/hashes.rs"]
 mod hashes;
 #[path = "version_only/requirements.rs"]

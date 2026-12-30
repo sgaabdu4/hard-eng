@@ -500,7 +500,7 @@ fn a_lock_with_another_change_is_a_no() {
         no(
             "an entry that is needed and gone",
             &with((LOCKED, EPSILON, "")),
-            "bun.lock has no entry of epsilon, which beta needs",
+            "bun.lock epsilon is gone from its place in bun.lock, but beta still asks for it. Next step: run the install again so that the lock holds it",
         ),
         no(
             "a version outside the range that stands",
