@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "outcome": "Four reported faults no longer stop right work, and two gaps in the look at screens are closed.",
+  "scope": "Stored passes per base, settings files without an error tracker, indirect Dart packages in a change of versions, menus of buttons, a page that fades with its menu, pages before a sign-in, and lines of two guides. The larger wishes of #2048 stay open: a stored answer before the next push, and a command that drafts the issue.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "criteria": [
+    {
+      "id": "two-bases",
+      "text": "A check of one commit against a second base leaves the pass against the first one, so its review starts.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_check_over_another_base_leaves_the_pass_of_the_first_one"
+      }
+    },
+    {
+      "id": "no-tracker",
+      "text": "A project with one backend and no error tracker can write its settings files.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/environments.rs",
+        "test": "a_project_with_one_backend_and_no_tracker_can_write_its_settings"
+      }
+    },
+    {
+      "id": "no-cover",
+      "text": "That old reason covers no other fault of the file.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/environments.rs",
+        "test": "an_old_missing_tracker_covers_no_other_fault_of_the_file"
+      }
+    },
+    {
+      "id": "indirect-packages",
+      "text": "A change of versions only may bring or drop a Dart package that only another one needs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/version_only/dart.rs",
+        "test": "a_move_that_brings_or_drops_indirect_dart_packages_is_a_yes"
+      }
+    },
+    {
+      "id": "strange-packages",
+      "text": "Each other change of a Dart lock file still needs what any change needs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/version_only/dart.rs",
+        "test": "another_change_of_a_dart_lock_is_a_no"
+      }
+    },
+    {
+      "id": "menu-of-buttons",
+      "text": "A menu of buttons that takes no second tap while the view changes is a fault, as one of links is.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_menus.rs",
+        "test": "a_menu_that_takes_no_second_tap_while_the_view_changes_is_new"
+      }
+    },
+    {
+      "id": "whole-fade",
+      "text": "A page that fades as a whole together with its standing menu is a fault, and a fade of the part that changes is none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_menus.rs",
+        "test": "a_page_that_fades_with_its_menu_is_new"
+      }
+    },
+    {
+      "id": "before-sign-in",
+      "text": "A look that measured only the page before the sign-in says so and names the option, and stops nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_browser.rs",
+        "test": "a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all"
+      }
+    },
+    {
+      "id": "motion-guide",
+      "text": "The word motion finds the web guide on motion.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "a_guide_is_printed_as_it_is_and_the_same_each_time"
+      }
+    },
+    {
+      "id": "guide-commands",
+      "text": "Each command that a guide names, the guide learn too, is one that the program takes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "each_command_of_the_program_in_a_text_is_one_that_the_program_takes"
+      }
+    }
+  ]
+}
