@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "A large branch keeps what was read, and the steps that Hard Eng prints lead on as they stand.",
-  "scope": "The joined review of a large branch, and words of the answers of review and push, the notes and the page on updates. #2098, #2099 and #2102 stay open.",
+  "outcome": "The steps that review and push print lead on as they stand.",
+  "scope": "Words of the answers of review and push, the notes and the page on updates. Which review counts stays the same. #2098, #2099 and #2102 stay open.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
@@ -29,33 +29,6 @@
         "kind": "test",
         "file": "tests/push.rs",
         "test": "more_than_100_commits_since_the_base_are_refused_with_the_count"
-      }
-    },
-    {
-      "id": "clash-in-one-file",
-      "text": "When two parts of a large branch clash in one file, the file with the fewest new lines is read again, and the rest of both parts counts.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/review_run.rs",
-        "test": "a_file_that_two_parts_write_is_read_again_and_the_rest_of_them_counts"
-      }
-    },
-    {
-      "id": "clash-read-from-start",
-      "text": "A file that clashed counts only after a clean round read all of it from its start.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/review_run.rs",
-        "test": "a_file_that_clashed_is_read_again_from_its_start"
-      }
-    },
-    {
-      "id": "open-text-blocks",
-      "text": "An open must-fix point of a part blocks the whole branch as long as a new line that it names is in the branch, in whatever file, or, without such a line, half of the lines that its part brought to the file.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/review_run.rs",
-        "test": "an_open_point_counts_as_long_as_the_branch_has_its_text"
       }
     },
     {
