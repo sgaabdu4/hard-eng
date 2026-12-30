@@ -4070,9 +4070,10 @@ fn a_test_that_needs_the_moved_base_shows_no_point_on_the_code_that_was_read() -
     Ok(())
 }
 
-/// A new test file would be refused after the last round, so a point that left with its part asks for none.
+/// A new test file would be refused after the last round, so the answer names the words first for a point that left with
+/// its part. Each test still counts until then.
 #[test]
-fn a_part_that_is_taken_out_after_the_last_round_takes_the_demand_for_its_tests_along() -> Tested {
+fn a_point_that_left_with_its_part_after_the_last_round_is_closed_with_words() -> Tested {
     for (name, last) in [("review-out-all", SUM), ("review-out-one", "d.txt")] {
         let lab = project_with_point(name)?;
         for file in ["d.txt", "e.txt"] {
@@ -4089,12 +4090,42 @@ fn a_part_that_is_taken_out_after_the_last_round_takes_the_demand_for_its_tests_
         if last == SUM {
             lab.git(&["rm", "-q", SUM, SUM_TEST])?;
             lab.git(&["commit", "-qm", "take the sum out"])?;
+            for (point, words) in [
+                (
+                    "4",
+                    "must-fix point 4 is repaired. Next step: for a point whose fault left",
+                ),
+                (
+                    "1",
+                    "Point 1: its file has left the change. When its fault left with it, run",
+                ),
+            ] {
+                let said = lab.show()?;
+                said.refuses(words);
+                let first = said.err.split('`').nth(1).unwrap_or_default();
+                let asked = format!("hard-eng review --base main --case {point} --reason <text>");
+                assert_eq!(first, asked, "{said:?}");
+                let words = ["--case", point, "--reason", "The part is out."];
+                lab.start_once(&[&["review", "--base", "main"], &words[..]].concat())?;
+            }
         } else {
             lab.git(&["rm", "-q", last])?;
             lab.git(&["commit", "-qm", "take d out"])?;
             // The sum is still in the change, so its test still counts.
             lab.commit(SUM, &sum("*"))?;
-            lab.show()?.refuses("Point 1: ");
+            let said = lab.start_once(&[
+                "review",
+                "--base",
+                "main",
+                "--case",
+                "4",
+                "--reason",
+                "The part is out.",
+            ])?;
+            assert_eq!(said.code, Some(0), "{said:?}");
+            let said = lab.show()?;
+            said.refuses("Point 1: ");
+            assert!(!said.err.contains("its file has left"), "{said:?}");
             lab.commit(SUM, &sum("+"))?;
         }
         lab.show()?.is_brief(5);
