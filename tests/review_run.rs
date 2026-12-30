@@ -3273,6 +3273,8 @@ fn each_part_gets_the_questions_of_the_landed_state_and_not_those_of_a_part_befo
         let brief = lab.on_part(part, &[])?;
         assert!(brief.out.contains("> - 1: Is it slower?\n"), "{brief:?}");
         assert!(!brief.out.contains("> - 1: Is all fine?"), "{brief:?}");
+        let example = "run an example in a detached working tree of asked,";
+        assert!(brief.out.contains(example), "{brief:?}");
     }
     Ok(())
 }

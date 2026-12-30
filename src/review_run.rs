@@ -787,7 +787,7 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             if let Some(whole) = whole {
                 let (own, whole) = (data(&change.branch), git::escaped(whole.as_bytes()));
                 before.push_str(&format!(
-                    "The branch {own} is one part of the branch {whole}, and the checks run for the whole. What this part names and does not hold stands in another part: read it with `git show {whole}:<path>` before you report it as missing.\n\n"
+                    "The branch {own} is one part of the branch {whole}, and the checks run for the whole. What this part names and does not hold stands in another part: read it with `git show {whole}:<path>` before you report it as missing, and run an example in a detached working tree of {whole}, because this one can lack a file that it needs.\n\n"
                 ));
             }
             let text = brief(&change, &objects, life.as_ref(), &before, &left_out, &own)?;
