@@ -24,9 +24,9 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 /// hook, `merge` names `delivered` itself, `rows` and `live` are for live data, a refusal names `eval`,
 /// `tidy` runs after a merge, the plan check prints the line of `service`,
 /// and the finding of a project with no local backend names `stack`.
-/// `branch-rules` and `pipeline` are for a host, a refused push names `fold`, and the guard names `request write`.
+/// `branch-rules` and `pipeline` are for a host, and the guard names `request write`.
 /// The turn end names `learn` itself.
-pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | new [--root <dir>] [--name <repository>] [--owner <organization>] [--local] | branch-rules --repo <owner>/<name> [--base <branch>] [--gitlab <url>] | pipeline [--root <dir>] | fold --base <commit> [--preview] [--max <count>] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | live --script <path> --reads | live --script <path> --rows <count> --backup <file> | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
+pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | new [--root <dir>] [--name <repository>] [--owner <organization>] [--local] | branch-rules --repo <owner>/<name> [--base <branch>] [--gitlab <url>] | pipeline [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | live --script <path> --reads | live --script <path> --rows <count> --backup <file> | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 /// The usage of every command that an agent or a workflow calls.
 pub fn usages() -> [&'static str; 14] {
@@ -162,7 +162,6 @@ fn command(args: &[String]) -> ExitCode {
             eprintln!("usage: hard-eng {}", usage_of("pipeline"));
             ExitCode::from(2)
         }
-        ["fold", rest @ ..] => crate::fold::command(rest),
         ["tidy", rest @ ..] => crate::tidy::command(rest),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),

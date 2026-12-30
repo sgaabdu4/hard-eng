@@ -68,7 +68,6 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
         "Bring a change in",
         &[
             ("push", "what the Git hook asks before a push"),
-            ("fold", "joins neighbouring commits of a long branch"),
             ("request", "writes or checks the text of a pull request"),
             ("decide", "says what a merge still lacks"),
             ("merge", "merges when `decide` allows it"),
