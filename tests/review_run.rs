@@ -602,7 +602,7 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
         );
         assert_eq!(
             said.out
-                .contains("name the cause and look for it in two near cases"),
+                .contains("that fails through each way that reaches that place"),
             word == "repair"
         );
         assert!(!said.out.contains("person has chosen"), "{said:?}");
@@ -993,7 +993,7 @@ fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(brief.out.contains(shown), "{brief:?}");
-    assert!(!brief.out.contains("two near cases"), "{brief:?}");
+    assert!(!brief.out.contains("what other way reaches"), "{brief:?}");
     assert!(!brief.out.contains("Open points of the last round"));
     Ok(())
 }
@@ -3134,7 +3134,7 @@ fn a_repair_step_and_a_brief_say_what_belongs_to_them() -> Tested {
     let said = lab.reply(&must_fix("a.txt"))?;
     assert!(
         said.out
-            .contains("repair the listed points and nothing else"),
+            .contains("repair the listed points at that place and nothing else"),
         "{said:?}"
     );
     Ok(())
@@ -4466,7 +4466,7 @@ fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
     assert!(
         brief
             .out
-            .contains("find the cause and try two near cases of it"),
+            .contains("ask what other way reaches the same fault"),
         "{brief:?}"
     );
     assert!(
