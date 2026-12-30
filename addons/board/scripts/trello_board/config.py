@@ -5,6 +5,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 
 from .api import TrelloError
+from .phones import holds_phone
 from .shapes import Json, Obj, obj
 
 FIELDS = (
@@ -49,8 +50,7 @@ TIMING_HOURS = {
 }
 TIMING_FIELDS = tuple(TIMING_HOURS)
 SECRET = re.compile(r"\b(?:[0-9a-f]{32,}|ATTA[0-9A-Za-z]{20,})\b", re.IGNORECASE)
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PHONE = re.compile(r"(?<![\w#])\+?\d(?:[\s().-]?\d){8,}(?![\d:])")
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 SKIP_LINE = re.compile(r"^(?:!\[|```|https?://)")
 LINK = re.compile(r"https?://\S+")
 BOLD_LEAD = re.compile(r"^(?:#+\s+)?(?:@\w+\s+)*\*\*.+\*\*")
@@ -86,7 +86,7 @@ class Config:
         if EMAIL.search(body):
             raise TrelloError("The comment holds an email address")
         # The name of a screenshot holds its date and time.
-        if not file_name and PHONE.search(body):
+        if not file_name and holds_phone(body):
             raise TrelloError("The comment holds a phone number")
         if any(pattern.search(body) for pattern in self.privacy):
             raise TrelloError("The comment matches a privacy pattern in trello.json")

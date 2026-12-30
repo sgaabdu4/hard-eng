@@ -46,7 +46,10 @@ class Reply(NamedTuple):
 
 # Words that are a key or a token by their form, whoever's they are.
 SECRET_WORD = re.compile(
-    r"(?:sk|rk)_(?:live|test)_\w+|gh[pousr]_\w{10,}|github_pat_\w+|xox[abprs]-[\w-]{10,}"
+    r"(?<![A-Za-z0-9])(?:sk|rk)_(?:live|test)_\w+"
+    # A key glued to a word has digits or a long form, which a name such as task_test_plan has not.
+    r"|(?:sk|rk)_(?:live|test)_(?:(?=[A-Za-z]*\d)[A-Za-z0-9]{6,}|[A-Za-z0-9]{16,})"
+    r"|gh[pousr]_\w{10,}|github_pat_\w+|xox[abprs]-[\w-]{10,}"
     r"|AKIA[0-9A-Z]{16}|ATTA[0-9A-Za-z]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY"
 )
 

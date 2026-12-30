@@ -47,6 +47,10 @@ const PROOFS: &[&str] = &[
     "test_lost.Lost.test_the_same_words_are_posted_again_after_a_repeated_step_found_them",
     "test_lost.Lost.test_a_comment_that_only_check_found_stops_no_later_one",
     "test_facts.Posting.test_the_cents_of_a_comma_amount_are_no_amount",
+    "test_privacy.Privacy.test_a_phone_number_in_any_spelling_is_refused",
+    "test_privacy.Privacy.test_an_ordinary_text_is_no_phone_number",
+    "test_privacy.Privacy.test_a_word_that_holds_a_key_prefix_is_no_key",
+    "test_privacy.Privacy.test_a_long_run_of_digits_is_checked_fast",
 ];
 
 struct Run {
