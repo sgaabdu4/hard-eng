@@ -582,12 +582,36 @@ fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Test
     let project = Project::new("pin-below")?;
     let app = project.root.join("apps/one");
     write(&app, LOCK, &project.read(LOCK)?)?;
-    let out = project
-        .command(PROGRAM)
-        .arg("install")
-        .current_dir(&app)
-        .output()?;
+    let install = |words: &[&str]| {
+        let mut command = project.command(PROGRAM);
+        command
+            .current_dir(&app)
+            .arg("install")
+            .args(words)
+            .output()
+    };
+    // Nobody named the folder, so it can be a wrong place in the outer project.
+    let out = install(&[])?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("a folder inside the repository"),
+        "{}",
+        said(&out)
+    );
+    assert!(
+        said(&out).contains("`hard-eng install --root .`"),
+        "{}",
+        said(&out)
+    );
+    assert!(!app.join("AGENTS.md").exists());
+    assert!(!project.root.join(".git/hooks/pre-push").exists());
+
+    let out = install(&["--root", "."])?;
     assert!(out.status.success(), "{}", said(&out));
+    assert!(
+        install(&[])?.status.success(),
+        "it is a project of its own now"
+    );
     assert!(
         said(&out).contains("not the top of its Git repository"),
         "{}",

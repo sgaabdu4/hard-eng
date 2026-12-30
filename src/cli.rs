@@ -273,6 +273,14 @@ fn run_install(root: Option<&str>, replaces_old: bool) -> ExitCode {
         Some(dir) => format!("hard-eng install --root {}", shell_word(Path::new(dir))),
         None => "hard-eng install".into(),
     };
+    if let Some(why) = root
+        .is_none()
+        .then(|| install::unnamed_below(Path::new(".")))
+        .flatten()
+    {
+        eprintln!("hard-eng: {why}");
+        return ExitCode::FAILURE;
+    }
     match install::install(Path::new(root.unwrap_or(".")), &command, replaces_old) {
         Ok(outcome) => {
             println!("{outcome}");
