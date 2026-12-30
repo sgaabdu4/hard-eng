@@ -1,3 +1,4 @@
+use super::clash;
 use super::joined::reached;
 use super::{Change, Life, Loop, Record, Refusal, Round, decide, shelf_folder};
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
@@ -73,6 +74,9 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
             };
             if points > 0 { &mut open } else { &mut clean }.push(found);
         }
+    }
+    if !clean.is_empty() && clash::is_cut_at(root, start).map_err(fault)? {
+        clean.retain(|held| held.start == start);
     }
     let mut unsettled = Vec::new();
     for held in open {
@@ -317,6 +321,17 @@ pub(super) fn open_points(life: &Life) -> Result<usize, String> {
     let decided = decide(&Loop { history, files })
         .map_err(|fault| format!("a stored review round cannot be judged: {fault}"))?;
     Ok(decided.points.iter().filter(|point| point.blocks()).count())
+}
+
+/// With a damaged record nobody can say what was read, so the list of the parts would ask for all of it again.
+pub(super) fn damaged(files: &[PathBuf]) -> Refusal {
+    let words: Vec<String> = files.iter().map(|file| git::shell_word(file)).collect();
+    let names: Vec<String> = files.iter().map(|file| git::shown(file)).collect();
+    Refusal(format!(
+        "the stored review {} is damaged, so no stored review counts. Next step: run `rm {}`, and then the same command again.",
+        names.join(", "),
+        words.join(" ")
+    ))
 }
 
 /// The record of each branch, or each file that is not one.

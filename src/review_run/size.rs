@@ -1,3 +1,4 @@
+use super::clash;
 use super::joined::{Reached, reached, state};
 use super::part::{Read, read_on_start};
 use super::stored::{self, open_points};
@@ -20,7 +21,7 @@ const MOST_NEW: usize = 400;
 const NAMED: usize = 4;
 
 /// What stands between the name of a branch and the number of its part.
-const PART: &str = "-part-";
+pub(super) const PART: &str = "-part-";
 
 /// The new lines of code of each changed file.
 type Sizes = BTreeMap<String, usize>;
@@ -148,46 +149,53 @@ pub(super) fn refuse_large(
             Some(_) => git::unnamed_commit(top, &at, Some(start))?,
         };
     }
-    let records = stored::records(top)?.unwrap_or_default();
+    let records = match stored::records(top)? {
+        Ok(records) => records,
+        Err(damaged) => return Err(stored::damaged(&damaged)),
+    };
     let read = reached(top, &records, start, head)?;
     let unread = read.unread();
-    let mut parts = parts(change, objects, &from, &read)?;
-    let count = parts.len();
-    let mut left = Vec::new();
     let mut open = open_in_head(change, &records)?;
-    for part in parts {
-        if !part.sizes.keys().any(|path| unread.contains(path)) {
-            continue;
-        }
-        match reader_of(&records, &part) {
-            // Its own review would answer that it is read already, so a list with it would never end.
-            None if stored::stored(top, &part.from, &part.to)
-                .map_err(Refusal)?
-                .is_settled() => {}
-            None => left.push(part),
-            Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
-            Some((branch, life)) => match life.rounds.last() {
-                Some(round) if git::resolve(top, &round.head).is_ok() => {
-                    open.insert(branch, life);
-                }
-                _ => left.push(part),
-            },
+    for record in records.iter().filter(|other| other.branch != change.branch) {
+        let is_open = |life: &&Life| read.open.iter().any(|open| std::ptr::eq(*open, *life));
+        if let Some(life) = record.lives.iter().rfind(is_open) {
+            open.insert(record.branch.as_str(), life);
         }
     }
-    parts = left;
-    if parts.is_empty() && open.is_empty() {
-        // The clean parts do not join to HEAD, so the rest is what no join of them holds.
-        let tree = objects.tree_with(start, read.nearest().iter())?;
-        let from = git::unnamed_commit(top, &tree, Some(start))?;
-        parts = by_files(objects, top, &from, head)?;
-        parts.retain(|part| {
-            let is_read = |(_, life)| open_points(life) == Ok(0);
-            !part.sizes.is_empty() && !reader_of(&records, part).is_some_and(is_read)
-        });
-        if parts.is_empty() {
-            // Each part was read, so only a round of the branch itself can end what is open.
-            return Ok(());
+    let mut parts = parts(change, objects, &from, &read)?;
+    let count = parts.len();
+    parts.retain(|part| part.sizes.keys().any(|path| unread.contains(path)));
+    let lines = |parts: &[Part]| -> usize { parts.iter().map(|part| total(&part.sizes)).sum() };
+    let mut waits = false;
+    let mut rest = Vec::new();
+    if !read.nearest().is_empty() {
+        // Clean parts can hold more than this cut shows, and then the rest is what no join of them holds.
+        rest = rest_of(change, objects, &read)?;
+        if lines(&rest) >= lines(&parts) {
+            rest.clear();
+        } else if open.is_empty() {
+            rest = not_read(top, rest, &records, &mut open)?;
+        } else {
+            // The repair of an open point changes what is left.
+            waits = true;
+            parts.clear();
         }
+    }
+    if waits {
+        rest.clear();
+    } else if rest.is_empty() {
+        parts = not_read(top, parts, &records, &mut open)?;
+        if parts.is_empty() && open.is_empty() {
+            rest = rest_of(change, objects, &read)?;
+            rest = not_read(top, rest, &records, &mut open)?;
+        }
+    }
+    if !rest.is_empty() {
+        parts = rest;
+    }
+    if parts.is_empty() && open.is_empty() {
+        // Each part was read, so only a round of the branch itself can end what is open.
+        return Ok(());
     }
     refuse_another_version(change, &parts)?;
     let mut out = format!(
@@ -227,6 +235,9 @@ pub(super) fn refuse_large(
         line(&mut steps, &format!("  `{command}`"));
         decline_step(change, &mut steps, life, &command)?;
     }
+    if waits {
+        line(&mut steps, "What is left to read is listed after that.");
+    }
     let mut number = 0;
     for part in &parts {
         let (name, tip) = loop {
@@ -262,6 +273,46 @@ pub(super) fn refuse_large(
         super::again(args, &args.base)
     ));
     refuse(out, &steps)
+}
+
+/// What no join of the clean parts holds.
+fn rest_of(change: &Change, objects: &ObjectGit, read: &Reached) -> Result<Vec<Part>, Refusal> {
+    let Change {
+        top, start, head, ..
+    } = change;
+    let words = read.words();
+    let tree = objects.tree_with(start, read.nearest().iter())?;
+    let from = part_commit(top, &tree, start, words, 0)?;
+    let mut rest = by_files(objects, top, &from, head, words)?;
+    rest.retain(|part| !part.sizes.is_empty());
+    Ok(rest)
+}
+
+/// The parts that still need a reader. One with an open point goes to the others in `open`.
+fn not_read<'a>(
+    top: &Path,
+    parts: Vec<Part>,
+    records: &'a [Record],
+    open: &mut BTreeMap<&'a str, &'a Life>,
+) -> Result<Vec<Part>, Refusal> {
+    let mut left = Vec::new();
+    for part in parts {
+        match reader_of(records, &part) {
+            // Its own review would answer that it is read already, so a list with it would never end.
+            None if stored::stored(top, &part.from, &part.to)
+                .map_err(Refusal)?
+                .is_settled() => {}
+            None => left.push(part),
+            Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
+            Some((branch, life)) => match life.rounds.last() {
+                Some(round) if git::resolve(top, &round.head).is_ok() => {
+                    open.insert(branch, life);
+                }
+                _ => left.push(part),
+            },
+        }
+    }
+    Ok(left)
 }
 
 /// The commands of a part run the version of Hard Eng that its own lock names.
@@ -497,7 +548,7 @@ fn parts(
         follows
     });
     if !is_line {
-        return by_files(objects, top, &start, head);
+        return by_files(objects, top, &start, head, None);
     }
     let mut parts: Vec<Part> = Vec::new();
     let mut open: Option<Part> = None;
@@ -511,7 +562,7 @@ fn parts(
             own = sizes(top, objects, &start, commit, None)?;
         }
         if total(&own) > MOST_NEW {
-            parts.extend(by_files(objects, top, &start, commit)?);
+            parts.extend(by_files(objects, top, &start, commit, None)?);
             start.clone_from(commit);
         } else {
             open = Some(Part {
@@ -534,8 +585,30 @@ fn stem(path: &str) -> String {
     name.to_owned()
 }
 
+/// The commit that a part starts at. With `words` it says which clean rounds made it.
+fn part_commit(
+    top: &Path,
+    tree: &str,
+    parent: &str,
+    words: Option<&[Life]>,
+    part: usize,
+) -> Result<String, GitError> {
+    match words {
+        Some(lives) => {
+            git::unnamed_commit_with(top, tree, Some(parent), &clash::words(lives, part))
+        }
+        None => git::unnamed_commit(top, tree, Some(parent)),
+    }
+}
+
 /// Parts of whole files, each a commit of its own on the one before. The last one has the files of `to`.
-fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec<Part>, Refusal> {
+fn by_files(
+    objects: &ObjectGit,
+    top: &Path,
+    from: &str,
+    to: &str,
+    words: Option<&[Life]>,
+) -> Result<Vec<Part>, Refusal> {
     let all = sizes(top, objects, from, to, None)?;
     let mut groups: Vec<Sizes> = Vec::new();
     let mut open = Sizes::new();
@@ -576,7 +649,7 @@ fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec
             let files = files.iter().filter(|(path, _)| taken.contains(*path));
             objects.tree_with(from, files)?
         };
-        let commit = git::unnamed_commit(top, &tree, Some(&before))?;
+        let commit = part_commit(top, &tree, &before, words, place + 1)?;
         parts.push(Part {
             from: std::mem::replace(&mut before, commit.clone()),
             to: commit,

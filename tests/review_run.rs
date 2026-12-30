@@ -3775,6 +3775,320 @@ fn a_part_that_was_read_and_repaired_is_not_in_the_next_list() -> Tested {
     Ok(())
 }
 
+/// Two parts write the same line, and the first one is repaired there. The branch holds the text `last`.
+fn clashing(name: &str, last: &str) -> Result<(Lab, Vec<Printed>), Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    let line = "one5 = 5;";
+    let with = |text: &str| code("one", 150).replace(line, text);
+    lab.commit("src/one/a.ts", &code("one", 150))?;
+    lab.commit("src/two/a.ts", &code("two", 150))?;
+    write(&lab.root, "src/one/a.ts", &with("one5 = 50;"))?;
+    lab.commit("src/three/a.ts", &code("three", 150))?;
+    lab.commit("src/four/a.ts", &code("four", 150))?;
+    let found = parts(&lab.review(&[])?)?;
+    let [first, _] = &found[..] else {
+        return Err("not two parts".into());
+    };
+    lab.reply_on_part(first, &must_fix("src/one/a.ts"))?
+        .is(1, "repair");
+    write(&first.folder, "src/one/a.ts", &with("one5 = 6;"))?;
+    let folder = hard_eng::git::path_text(&first.folder)?;
+    lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    lab.commit("src/one/a.ts", &with(last))?;
+    Ok((lab, found))
+}
+
+#[test]
+fn a_file_that_two_parts_write_is_read_again_and_the_rest_of_them_counts() -> Tested {
+    // The branch can take the text of the repair as it is. Nobody read it beside the other part either.
+    for (name, last) in [("third", "one5 = 60;"), ("repair", "one5 = 6;")] {
+        let (lab, found) = clashing(&format!("clash-{name}"), last)?;
+        let [_, second] = &found[..] else {
+            return Err("not two parts".into());
+        };
+        lab.reply_on_part(second, NONE)?.is(0, "clean");
+        let said = lab.review(&[])?;
+        said.refuses("What is read already is left out below");
+        let left = parts(&said)?;
+        let [rest] = &left[..] else {
+            return Err(format!("{name}: not one part: {said:?}").into());
+        };
+        assert!(
+            rest.told
+                .contains(", 150 new lines of code in 1 file: src/one"),
+            "{name}: {}",
+            rest.told
+        );
+        let brief = lab.on_part(rest, &[])?;
+        assert!(
+            brief.out.contains(&format!("+export const {last}")),
+            "{name}: {brief:?}"
+        );
+        lab.reply_on_part(rest, NONE)?.is(0, "clean");
+        lab.review(&[])?.is(0, "clean");
+        still_asks_for_new_lines(&lab)?;
+    }
+    Ok(())
+}
+
+fn still_asks_for_new_lines(lab: &Lab) -> Tested {
+    let more = code("four", 150) + &code("late", 3);
+    lab.commit("src/four/a.ts", &more)?;
+    let said = lab.review(&[])?;
+    said.refuses("one review reads at most");
+    let left = parts(&said)?;
+    assert_eq!(left.len(), 1, "{said:?}");
+    assert!(left[0].told.contains(", 3 new lines"), "{}", left[0].told);
+    Ok(())
+}
+
+#[test]
+fn a_part_with_an_open_point_gives_no_file_when_another_file_of_it_clashes() -> Tested {
+    let (lab, found) = clashing("parts-clash-open", "one5 = 60;")?;
+    let [_, second] = &found[..] else {
+        return Err("not two parts".into());
+    };
+    lab.reply_on_part(second, &must_fix("src/four/a.ts"))?
+        .is(1, "repair");
+    // Another reader finds no point in the same lines, on a start of its own.
+    let folder = hard_eng::git::path_text(&second.folder)?;
+    let tip = lab.git(&["-C", folder, "rev-parse", "HEAD"])?;
+    lab.git(&["-C", folder, "switch", "-q", "-c", "again", &second.base])?;
+    lab.git(&["-C", folder, "commit", "-q", "--allow-empty", "-m", "start"])?;
+    let start = lab.git(&["-C", folder, "rev-parse", "HEAD"])?;
+    let range = format!("{}..{}", second.base, tip.trim());
+    lab.git(&["-C", folder, "cherry-pick", &range])?;
+    let again = Printed {
+        told: String::new(),
+        folder: second.folder.clone(),
+        base: start.trim().to_owned(),
+    };
+    lab.reply_on_part(&again, NONE)?.is(0, "clean");
+    let said = lab.review(&[])?;
+    said.refuses("The review of the branch work-part-2 has an open must-fix point");
+    Ok(())
+}
+
+/// Reads the work of a branch of its own on `main`, and leaves the lab on it.
+fn read_apart(lab: &Lab, name: &str, on: &str, files: &[(&str, &str)], json: &str) -> Tested {
+    lab.git(&["switch", "-q", "-c", name, on])?;
+    for (file, text) in files {
+        write(&lab.root, file, text)?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", name])?;
+    let code = i32::from(json != NONE);
+    let said = lab.reply_on(on, json)?;
+    assert_eq!(said.code, Some(code), "{said:?}");
+    Ok(())
+}
+
+fn work_with(lab: &Lab, files: &[(&str, &str)]) -> Tested {
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    for (file, text) in files {
+        write(&lab.root, file, text)?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "work"])?;
+    Ok(())
+}
+
+#[test]
+fn an_open_point_counts_as_long_as_the_branch_has_its_text() -> Tested {
+    let lab = Lab::new("open-text")?;
+    let (one, two) = (code("one", 250), code("two", 250));
+    read_apart(&lab, "one", "main", &[("src/a.ts", &one)], NONE)?;
+    read_apart(
+        &lab,
+        "two",
+        "main",
+        &[("src/b.ts", &two)],
+        &must_fix("src/b.ts"),
+    )?;
+    // Another reader finds no point in the same lines.
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("later.txt", "later\n")?;
+    read_apart(&lab, "again", "main", &[("src/b.ts", &two)], NONE)?;
+    work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &two)])?;
+    let said = lab.review(&[])?;
+    said.refuses("The review of the branch two has an open must-fix point");
+    // A change of another line does not answer the point.
+    let other = two.replace("two200 = 200;", "two200 = 2;");
+    read_apart(&lab, "other", "main", &[("src/b.ts", &other)], NONE)?;
+    work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &other)])?;
+    let said = lab.review(&[])?;
+    said.refuses("The review of the branch two has an open must-fix point");
+    // With the line of the point repaired in the branch, and read, the point is over.
+    let mended = two.replace("two0 = 0;", "two0 = 70;");
+    read_apart(&lab, "mended", "main", &[("src/b.ts", &mended)], NONE)?;
+    work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &mended)])?;
+    lab.review(&[])?.is(0, "clean");
+    // So it is with the repair on the branch of the point.
+    lab.git(&["switch", "-q", "two"])?;
+    lab.commit("src/b.ts", &two.replace("two7 = 7;", "two7 = 70;"))?;
+    lab.reply(NONE)?.is(0, "clean");
+    work_with(&lab, &[("src/a.ts", &one), ("src/b.ts", &other)])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+/// The reader of the last branch had the old text of the first line in the file, and its diff did not show that line.
+#[test]
+fn a_file_that_clashed_is_read_again_from_its_start() -> Tested {
+    let lab = Lab::new("clash-lines")?;
+    let text = |guard: &str, limit: u32| {
+        let rows: String = (0..20).map(|row| format!("// row {row}\n")).collect();
+        format!("export const needsGuard = {guard}\n{rows}export const limit = {limit};\n")
+    };
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, "src/guard.ts", "export const guard = 1;\n")?;
+    write(&lab.root, "src/step.ts", "export const step = 1;\n")?;
+    lab.commit("src/y.ts", &text("true;", 5))?;
+    let keeps = text("true; // keep", 5);
+    let (many, more) = (code("many", 250), code("more", 250));
+    // It brings the most files, so it is joined first.
+    let own = [1, 2, 3, 4, 5, 6, 7, 8].map(|file| format!("src/r{file}.ts"));
+    let mut kept = vec![("src/y.ts", keeps.as_str())];
+    kept.extend(own.iter().map(|file| (file.as_str(), "export {};\n")));
+    read_apart(&lab, "keeps", "main", &kept, NONE)?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.git(&["switch", "-q", "-c", "drops"])?;
+    lab.git(&["rm", "-q", "src/guard.ts"])?;
+    write(&lab.root, "src/many.ts", &many)?;
+    write(&lab.root, "src/step.ts", "export const step = 2;\n")?;
+    lab.commit("src/y.ts", &text("false;", 5))?;
+    lab.reply(NONE)?.is(0, "clean");
+    let step = "export const step = 3;\n";
+    let raised = text("false;", 6);
+    let last = [
+        ("src/y.ts", raised.as_str()),
+        ("src/more.ts", more.as_str()),
+        ("src/step.ts", step),
+    ];
+    read_apart(&lab, "raises", "drops", &last, NONE)?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.git(&["rm", "-q", "src/guard.ts"])?;
+    for (file, text) in [("many", &many), ("more", &more)] {
+        write(&lab.root, &format!("src/{file}.ts"), text)?;
+    }
+    write(&lab.root, "src/step.ts", step)?;
+    for file in &own {
+        write(&lab.root, file, "export {};\n")?;
+    }
+    lab.commit("src/y.ts", &text("true; // keep", 6))?;
+    let said = lab.review(&[])?;
+    said.refuses("one review reads at most");
+    for part in parts(&said)? {
+        let brief = lab.on_part(&part, &[])?;
+        // Either the line is read without the guard, or the end of the guard is read beside the line.
+        let line = "needsGuard = true; // keep";
+        let has_line = fs::read_to_string(part.folder.join("src/y.ts"))?.contains(line);
+        let is_told = [
+            "+export const needsGuard = true; // keep",
+            "-export const guard = 1;",
+        ]
+        .iter()
+        .any(|row| brief.out.contains(row));
+        if has_line && is_told && !part.folder.join("src/guard.ts").exists() {
+            return Ok(());
+        }
+    }
+    Err(format!("no part shows the line: {said:?}").into())
+}
+
+/// Each reader of the first line of the file had the guard beside it, and the branch has it no more.
+#[test]
+fn a_file_that_clashed_is_read_beside_each_file_that_counts() -> Tested {
+    let lab = Lab::new("clash-beside")?;
+    let rows: String = (0..20).map(|row| format!("// row {row}\n")).collect();
+    let text = |guard: &str, limit: u32| {
+        format!("export const needsGuard = {guard}\n{rows}export const limit = {limit};\n")
+    };
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, "src/guard.ts", "export const guard = 1;\n")?;
+    lab.commit("src/y.ts", &text("true;", 5))?;
+    let (keeps, last) = (text("true; // keep", 5), text("true; // keep", 6));
+    let (many, more) = (code("many", 250), code("more", 250));
+    let own = ("src/own.ts", "export {};\n");
+    let kept = [("src/y.ts", keeps.as_str()), own];
+    read_apart(&lab, "keeps", "main", &kept, NONE)?;
+    read_apart(&lab, "raises", "keeps", &[("src/y.ts", &last)], NONE)?;
+    read_apart(&lab, "many", "main", &[("src/many.ts", &many)], NONE)?;
+    read_apart(&lab, "more", "main", &[("src/more.ts", &more)], NONE)?;
+    lab.git(&["switch", "-q", "-c", "drops", "main"])?;
+    lab.git(&["rm", "-q", "src/guard.ts"])?;
+    lab.commit("src/y.ts", &text("false;", 5))?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.git(&["rm", "-q", "src/guard.ts"])?;
+    for (file, text) in [("src/many.ts", many.as_str()), ("src/more.ts", &more), own] {
+        write(&lab.root, file, text)?;
+    }
+    lab.commit("src/y.ts", &last)?;
+    lab.review(&[])?.refuses("one review reads at most");
+    Ok(())
+}
+
+#[test]
+fn a_part_that_landed_is_a_base_like_any_other() -> Tested {
+    let (lab, found) = clashing("clash-landed", "one5 = 60;")?;
+    let [_, second] = &found[..] else {
+        return Err("not two parts".into());
+    };
+    lab.reply_on_part(second, NONE)?.is(0, "clean");
+    let left = parts(&lab.review(&[])?)?;
+    let [rest] = &left[..] else {
+        return Err("not one part".into());
+    };
+    lab.reply_on_part(rest, NONE)?.is(0, "clean");
+    let folder = hard_eng::git::path_text(&rest.folder)?;
+    let tip = lab.git(&["-C", folder, "rev-parse", "HEAD"])?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.git(&["merge", "-q", "--ff-only", tip.trim()])?;
+    let (five, six) = (code("five", 250), code("six", 250));
+    read_apart(&lab, "five", "main", &[("src/five.ts", &five)], NONE)?;
+    read_apart(&lab, "six", "main", &[("src/six.ts", &six)], NONE)?;
+    work_with(&lab, &[("src/five.ts", &five), ("src/six.ts", &six)])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_commit_message_with_other_bytes_stops_no_review() -> Tested {
+    let (lab, _) = clashing("parts-bytes", "one5 = 60;")?;
+    let tree = lab.git(&["rev-parse", "main^{tree}"])?;
+    let mut raw = format!("tree {tree}\nauthor f <f@example.invalid> 1 +0000\ncommitter f <f@example.invalid> 1 +0000\n\ncaf").into_bytes();
+    raw.extend([0xe9, b'\n']);
+    fs::write(lab.replies.join("commit"), raw)?;
+    let file = lab.replies.join("commit");
+    let file = hard_eng::git::path_text(&file)?;
+    let commit = lab.git(&["hash-object", "-t", "commit", "-w", file])?;
+    lab.git(&["branch", "old", &commit])?;
+    read_apart(
+        &lab,
+        "from-old",
+        "old",
+        &[("src/one/b.ts", "export const b = 1;\n")],
+        NONE,
+    )?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.commit("src/one/b.ts", "export const b = 1;\n")?;
+    lab.review(&[])?.refuses("one review reads at most");
+    Ok(())
+}
+
+#[test]
+fn a_damaged_record_is_named_and_not_taken_for_no_review() -> Tested {
+    let (lab, _) = clashing("parts-damaged", "one5 = 60;")?;
+    let records = lab.stored()?;
+    fs::write(records.first().ok_or("no record")?, "{")?;
+    let said = lab.review(&[])?;
+    said.refuses("is damaged, so no stored review counts");
+    assert!(!said.err.contains("Part 1"), "{said:?}");
+    Ok(())
+}
+
 #[test]
 fn the_review_of_a_part_holds_after_the_part_before_it_landed() -> Tested {
     for way in ["merge", "squash"] {
