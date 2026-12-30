@@ -1228,7 +1228,8 @@ fn a_changed_screen_of_an_app_with_no_entry_stops_until_the_printed_entry_or_a_r
     project.commit(&[("web/style.css", ".box { width: 101px }\n")])?;
     let stopped = project.verify(&base, "a")?;
     let what = "web/style.css changes a screen of the app web, and no entry of hard-eng.json starts this app";
-    stopped.says(1, &[], &[what, "1 failed: screens"]);
+    let sign_in = "One with a sign-in starts with test data and gets more words, before the first";
+    stopped.says(1, &[], &[what, sign_in, "1 failed: screens"]);
     let entry = stopped
         .err
         .split_once("verify again: ")

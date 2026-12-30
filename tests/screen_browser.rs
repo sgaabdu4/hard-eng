@@ -981,6 +981,34 @@ fn a_page_behind_a_sign_in_is_measured_signed_in_or_not_at_all() -> Fine {
     let alone = String::from_utf8([out.stdout, out.stderr].concat())?;
     let behind = "not proved: the pages behind the sign-in were not measured: /in asks for one";
     assert!(alone.contains(behind), "{alone}");
+    // The words of that line, filled in, measure the page behind the sign-in.
+    let mut words: Vec<&str> = alone
+        .lines()
+        .find(|line| line.contains(behind))
+        .and_then(|line| line.split_once("the first \"--route\": \""))
+        .and_then(|(_, line)| line.split_once("; a page"))
+        .ok_or("the line gives no words")?
+        .0
+        .split('"')
+        .filter(|word| word.starts_with(['-', '<']) || ["member", "menu"].contains(word))
+        .collect();
+    let own = [
+        "/in", "#who", "ann", "#word", secret, "#b", "#hello", "/account", "#mine",
+    ];
+    let mut own = own.into_iter();
+    for word in words.iter_mut().filter(|word| word.starts_with('<')) {
+        *word = own.next().ok_or("more to fill in than the test knows")?;
+    }
+    assert_eq!(own.next(), None, "{words:?}");
+    let out = program()?
+        .env("XDG_DATA_HOME", &data)
+        .args(["screen", "--base", &base, "--head", &head])
+        .args(["--width", "390"])
+        .args(&words)
+        .args(browser()?)
+        .output()?;
+    let text = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert!(text.contains("new: /account at 390 px"), "{text}");
     let nobody = ["--as", "member", "--route", "/account", "--as", "none"];
     let (code, text) = told(secret, &nobody)?;
     assert_eq!(code, Some(0), "{text}");
