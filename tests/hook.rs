@@ -1559,6 +1559,23 @@ fn record_of(records: &Path, job: &str, base: &str, result: &str) -> Tested {
 }
 
 #[test]
+fn a_passed_turn_end_tells_once_what_verify_could_not_judge_in_the_database_calls() -> Tested {
+    let repo = workspace("hook-unproved-calls")?;
+    repo.append(LIST, "\nexport const fine = 1;\n")?;
+    let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    session.told()?;
+    let records = repo.xdg.join("hard-eng/records");
+    let tree = ws::single_entry(&records)?.ok_or("no records")?;
+    let line = "not judged by database-calls: src/orders.ts:4, src/orders.ts:10";
+    write(&tree, "database-calls.txt", &format!("{line}\n"))?;
+    session.id = "next".into();
+    let told = session.told()?;
+    assert!(told.contains(line), "{told}");
+    assert_eq!(session.turn_end()?, Value::Null, "told once in a session");
+    Ok(())
+}
+
+#[test]
 fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once() -> Tested {
     let repo = workspace("hook-stored-pass")?;
     repo.append(LIST, "\nexport const fine = 1;\n")?;

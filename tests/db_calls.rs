@@ -211,6 +211,36 @@ fn a_run_with_a_failed_test_judges_nothing_and_says_so() -> Fine {
 }
 
 #[test]
+fn a_base_that_cannot_be_counted_gets_the_places_named_and_no_stop() -> Fine {
+    let mut repo = project("db-calls-red-base", &orders(&[OWNER, TAKE]))?;
+    let sum = "\ntest(\"addition\", () => {\n\texpect(2 + 2).toBe(4);\n});\n";
+    let file = "packages/shared/src/orders.test.ts";
+    repo.append(file, &sum.replace("toBe(4)", "toBe(5)"))?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "a red test"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    write(&repo.root, file, &format!("{TEST}{sum}"))?;
+    let code = orders(&[OWNER_TWICE, TAKE]);
+    let (said, end) = judged(&repo, &code)?;
+    assert_eq!(end, Some(Outcome::Success), "{said}");
+    let places = "packages/shared/src/orders.ts:4, packages/shared/src/orders.ts:10";
+    let line = format!(
+        "not judged: database-calls: the project root: the code before the change cannot be counted: the tests do not pass with the counting in them. This change can have added a repeated question at: {places}. Next step: read them; when one is new, ask once."
+    );
+    assert!(said.contains(&line), "{said}");
+    let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
+    let evidence = fs::read_to_string(tree.join("database-calls.txt"))?;
+    let line = format!("not judged by database-calls: {places}\n");
+    assert!(evidence.contains(&line), "{evidence}");
+
+    let healthy = project("db-calls-healthy-base", &orders(&[OWNER, TAKE]))?;
+    write(&healthy.root, file, &format!("{TEST}{sum}"))?;
+    let (said, end) = judged(&healthy, &code)?;
+    assert_eq!(end, Some(Outcome::Failure), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_test_that_passed_on_its_second_try_is_no_fault_of_the_counting() -> Fine {
     let repo = project("db-calls-second-try", &orders(&[OWNER, TAKE]))?;
     let mark = repo.root.with_extension("tried");

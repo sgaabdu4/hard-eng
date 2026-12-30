@@ -946,7 +946,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             if let Some(line) = refused {
                 return Some(refusal(line, &base, &tree));
             }
-            let mut lines = state::unheard(&event.session, &summary.lines);
+            let unproved = [summary.lines.clone(), subject.unproved()].concat();
+            let mut lines = state::unheard(&event.session, &unproved);
             lines.extend(whole.and_then(|whole| narrowed(&event.session, whole)));
             let branch = found.branch.as_deref();
             lines.extend(branch.and_then(|branch| based(&event.session, &root, branch)));
