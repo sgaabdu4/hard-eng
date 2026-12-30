@@ -17,7 +17,7 @@ Tell the owner each `error` text once and record it in `handover.md`. A `check` 
 - A worktree: the owner starts the coordinator in the main checkout.
 - This skill is older than on the base branch: the owner switches the main checkout there and pulls. Never do it for them.
 - No base branch is known: the owner names it as `base` in `trello.json`.
-- `state.json` or `posted.log` cannot be read: repair or restore that file. Without them old comments of ours would read as the owner's orders, so never delete them.
+- `state.json` or `posted.log` cannot be read: repair or restore that file. With no copy, delete `state.json`, and the next check starts as a first one. Never delete `posted.log`: without it old comments of ours would read as the owner's orders.
 - `posting.json` or `settled.json` cannot be read: delete that file. It held our comments with a lost answer, so read the cards of the last steps before you repeat one, and take no such comment under `owner` as an order.
 - `errorTracker` without `SENTRY_ACCESS_TOKEN`: ask for a token that can read the project's issues, also after a `notChecked` line with `401` or `403`. Ask once, as below, with your own label and reason. Save it with `save-secret SENTRY_ACCESS_TOKEN <file>`. Ask again only after a new token fails too.
 
