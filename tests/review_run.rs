@@ -3410,6 +3410,141 @@ fn the_commands_of_a_part_fit_the_folder_that_it_has_now() -> Tested {
     Ok(())
 }
 
+/// #2083: a part with the old lock would run another version than the whole.
+#[test]
+fn no_part_is_printed_when_a_late_commit_moves_the_version() -> Tested {
+    let lock = ".he/hard-eng.lock";
+    let lab = large("review-parts-version")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(lock, "one\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit(lock, "two\n")?;
+    let said = lab.review(&[])?;
+    said.refuses("this branch moves Hard Eng to another version and is too large for one review. Next step: land the move of the version alone first");
+    assert!(parts(&said)?.is_empty(), "{said:?}");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(lock, "two\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "-m", "join", "main"])?;
+    assert_eq!(parts(&lab.review(&[])?)?.len(), 2);
+    Ok(())
+}
+
+/// A branch with a join is cut by files, and its first part brings the new version.
+#[test]
+fn the_first_part_brings_the_version_that_an_early_commit_moved() -> Tested {
+    let lock = ".he/hard-eng.lock";
+    let lab = Lab::new("review-parts-lock")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(lock, "one\n")?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.commit(lock, "two\n")?;
+    lab.commit("src/a.ts", &code("first", 300))?;
+    lab.commit("src/b.ts", &code("second", 300))?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("notes.md", "Notes.\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "-m", "join", "main"])?;
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 2);
+    for part in &found {
+        assert_eq!(fs::read_to_string(part.folder.join(lock))?, "two\n");
+    }
+    Ok(())
+}
+
+/// #2084: a line that moved between two parts counts once, in the cut and in the review of the part.
+#[test]
+fn a_part_counts_a_line_that_moved_from_another_part_as_moved() -> Tested {
+    let lab = Lab::new("review-parts-once")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("z.js", &code("moved", 3))?;
+    lab.git(&["switch", "-q", "-C", "work"])?;
+    write(&lab.root, "a.js", &(code("moved", 3) + &code("first", 374)))?;
+    write(&lab.root, "b.js", &code("second", 25))?;
+    lab.commit("z.js", &code("last", 5))?;
+    let found = parts(&lab.review(&[])?)?;
+    let part = found.first().ok_or("no part")?;
+    assert!(part.told.starts_with("1, 399 new lines"), "{}", part.told);
+    lab.on_part(part, &[])?.is_brief(1);
+
+    let lab = Lab::new("review-parts-far")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("z.js", &code("moved", 900))?;
+    lab.git(&["switch", "-q", "-C", "work"])?;
+    let moved: Vec<String> = code("moved", 900).lines().map(str::to_owned).collect();
+    let (one, two) = moved.split_at_checked(450).ok_or("short")?;
+    write(
+        &lab.root,
+        "a.js",
+        &(one.join("\n") + "\n" + &code("first", 190)),
+    )?;
+    write(
+        &lab.root,
+        "b.js",
+        &(two.join("\n") + "\n" + &code("second", 190)),
+    )?;
+    write(&lab.root, "c.js", &code("third", 300))?;
+    lab.commit("z.js", "")?;
+    let found = parts(&lab.review(&[])?)?;
+    let part = found.first().ok_or("no part")?;
+    assert!(part.told.starts_with("1, 380 new lines"), "{}", part.told);
+    lab.on_part(part, &[])?.is_brief(1);
+    Ok(())
+}
+
+/// #2084: a line that an earlier part adds and a later one moves is moved in the review of that later part.
+#[test]
+fn a_part_counts_a_line_that_moved_from_an_earlier_part_as_moved() -> Tested {
+    for name in ["moved", "renamed"] {
+        let lab = Lab::new(&format!("review-parts-earlier-{name}"))?;
+        lab.git(&["switch", "-q", "-C", "work", "main"])?;
+        lab.commit("a.js", &code("first", 381))?;
+        if name == "moved" {
+            let kept = code("first", 1);
+            let moved = code("first", 381).replacen(&kept, "", 1);
+            write(&lab.root, "a.js", &kept)?;
+            write(&lab.root, "b.js", &(moved + &code("second", 100)))?;
+        } else {
+            lab.git(&["mv", "a.js", "b.js"])?;
+            write(&lab.root, "d.js", &code("second", 100))?;
+        }
+        lab.commit("c.js", &code("third", 200))?;
+        let found = parts(&lab.review(&[])?)?;
+        // A renamed `a.js` is gone at the end, so no part is printed for the first commit.
+        let part = found.last().ok_or("no part")?;
+        assert!(part.told.contains(", 300 new lines"), "{}", part.told);
+        lab.on_part(part, &[])?.is_brief(1);
+    }
+    Ok(())
+}
+
+/// #2083: a first install is no move, and a part from before it has no lock that names another version.
+#[test]
+fn a_large_change_that_installs_hard_eng_late_is_cut_into_parts() -> Tested {
+    let lab = Lab::new("review-parts-install")?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.commit("a.js", &code("first", 300))?;
+    lab.commit("b.js", &code("second", 300))?;
+    lab.commit(".he/hard-eng.lock", "one\n")?;
+    assert_eq!(parts(&lab.review(&[])?)?.len(), 2);
+    Ok(())
+}
+
+/// A name like the one of a part gives no larger limit.
+#[test]
+fn a_branch_with_the_name_of_a_part_is_cut_above_the_limit_of_one_review() -> Tested {
+    let lab = Lab::new("review-parts-name")?;
+    let base = lab.git(&["rev-parse", "main"])?;
+    lab.git(&["switch", "-q", "-c", "work-part-1"])?;
+    write(&lab.root, "a.js", &code("first", 390))?;
+    lab.commit("b.js", &code("second", 390))?;
+    lab.review_on(&base, &[])?
+        .refuses("this change has 780 new lines of code, and one review reads at most 400,");
+    Ok(())
+}
+
 #[test]
 fn an_open_point_of_a_part_is_named_when_later_commits_cut_the_parts_in_another_way() -> Tested {
     for (name, file, is_gone) in [
