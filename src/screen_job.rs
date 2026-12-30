@@ -9,7 +9,7 @@ use crate::project::{FILE, Project, ScreenApp};
 use crate::report::{Location, Outcome};
 use crate::screen_frame::LEFT_OUT;
 use crate::screen_owed::{self, Before};
-use crate::screen_run::UNPROVED;
+use crate::screen_run::{SIGN_IN_WORDS, UNPROVED};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::unjudged::START;
@@ -385,7 +385,7 @@ impl<'a> Look<'a> {
                     ),
                 ));
                 found.lines.push(format!(
-                    "{START}screens: the app {app}. Add this to the list apps of screens in hard-eng.json, commit and run hard-eng verify again: {entry} An app that cannot start alone gets {{\"app\":\"{app}\",\"none\":\"<why>\"}} in its place"
+                    "{START}screens: the app {app}. Add this to the list apps of screens in hard-eng.json, commit and run hard-eng verify again: {entry} An app that cannot start alone gets {{\"app\":\"{app}\",\"none\":\"<why>\"}} in its place. One with a sign-in starts with test data and gets more words, {SIGN_IN_WORDS}"
                 ));
                 continue;
             }

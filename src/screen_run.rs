@@ -56,6 +56,8 @@ const NOT_JUDGED: &str =
 const ALSO_NEW: &str = "Not each screen was measured, so no screen passed. Fix each line above, also the new faults, and run the same command again.";
 /// The start of a line for screens that pass and may not show what they should.
 pub(crate) const UNPROVED: &str = "screen: not proved: ";
+/// What an entry of an app with a sign-in has more, as text for hard-eng.json.
+pub(crate) const SIGN_IN_WORDS: &str = r##"before the first "--route": "--sign-in","member","<path of the sign-in>","--fill","<e-mail field>","<made-up e-mail>","--fill","<password field>","<made-up password>","--click","<sign-in button>","--see","<element that only the signed-in view has>","--as","member" and at the end "--route","<page behind it>","--state","menu","--click","<menu entry>"; a page for people without an account gets "--as","none" behind its "--route""##;
 const MOST_NAMED: usize = 3;
 pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
@@ -2959,7 +2961,7 @@ fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> Ex
     let asking: Vec<&str> = outcome.sign_in_pages().into_iter().collect();
     if !asking.is_empty() && !plan.told.has_sign_in() {
         println!(
-            "{UNPROVED}the pages behind the sign-in were not measured: {} asks for one, and no --sign-in is given. Add --sign-in with an account of test data, and --as for its pages",
+            "{UNPROVED}the pages behind the sign-in were not measured: {} asks for one, and no --sign-in is given. Next step: start the app with test data and add to words of its entry in hard-eng.json {SIGN_IN_WORDS}",
             asking.join(", ")
         );
     }
