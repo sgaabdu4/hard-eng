@@ -676,7 +676,10 @@ fn each_live_process_is_counted_once_and_named_once() -> Test {
         }
         let one = 512 * 1024;
         let (used, holders) = table.occupied(&s.dir)?;
-        assert_eq!(used, one, "the whole process is compared with all its bookings");
+        assert_eq!(
+            used, one,
+            "the whole process is compared with all its bookings"
+        );
         assert_eq!(holders, [format!("first PID {pid} ({one} KiB)")]);
         for lease in table.leases.values_mut() {
             lease.booked = 1024 * 1024;
@@ -689,7 +692,11 @@ fn each_live_process_is_counted_once_and_named_once() -> Test {
             lease.booked = 7;
         }
         let (used, holders) = table.occupied(&s.dir)?;
-        assert_eq!(used, 2 * 1024 * 1024 + 7, "a finished one keeps its booking");
+        assert_eq!(
+            used,
+            2 * 1024 * 1024 + 7,
+            "a finished one keeps its booking"
+        );
         assert_eq!(holders.len(), 1);
         Ok(())
     })?;
@@ -743,7 +750,10 @@ fn a_waiting_job_leaves_the_table_as_it_is_while_it_polls() -> Test {
     let before = written()?;
     s.update(|_| Ok(()))?;
     assert_eq!(written()?, before);
-    assert!(s.dir.join(store::BACKUP).exists(), "a missing backup is made");
+    assert!(
+        s.dir.join(store::BACKUP).exists(),
+        "a missing backup is made"
+    );
     fs::remove_dir_all(s.dir)?;
     Ok(())
 }

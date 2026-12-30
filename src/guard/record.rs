@@ -313,7 +313,7 @@ impl Store {
     }
 
     /// The path that a word means, with no `.`, `..` or empty part.
-    fn path(&self, text: &str, at: usize) -> String {
+    pub(super) fn path(&self, text: &str, at: usize) -> String {
         let home = self.data.strip_suffix("/.local/share/hard-eng");
         let text = match (text.strip_prefix('~'), home) {
             (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
@@ -385,7 +385,7 @@ impl Store {
     }
 
     /// The text of a path that starts with a variable, with the value that the command gave it before.
-    fn given<'t>(&self, reading: &Reading, word: &'t Word, at: usize) -> Cow<'t, str> {
+    pub(super) fn given<'t>(&self, reading: &Reading, word: &'t Word, at: usize) -> Cow<'t, str> {
         let text = Cow::Borrowed(&*word.text);
         let source = word.source.trim_matches('"');
         let Some(rest) = source.strip_prefix('$') else {

@@ -24,6 +24,7 @@ use crate::service_call;
 use crate::signed;
 use crate::start;
 use crate::tools::sha256_hex;
+use crate::unsaved;
 use crate::versions::newest;
 use crate::work::{Branch, Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
@@ -136,7 +137,8 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 untried: &|bases, script| live_run::untried(&event.cwd, bases, script),
                 data: &|| approval::data().unwrap_or_default(),
             };
-            guard::refusal_in(command, &place, Some(&event.cwd))
+            let mut thrown = Vec::new();
+            guard::refusal_in(command, &place, Some(&event.cwd), &mut thrown)
                 .or_else(|| {
                     let folders = command
                         .contains("push")
@@ -145,6 +147,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                     folders.find_map(|folder| unchecked_push(&event, &folder))
                 })
                 .map(Reply::Deny)
+                .or_else(|| unsaved::keep(&thrown).map(|line| Reply::Context("PreToolUse", line)))
         }
         Kind::Start {
             is_new,

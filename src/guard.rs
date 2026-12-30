@@ -1,6 +1,7 @@
 mod braces;
 mod carried;
 mod deploy;
+mod discard;
 mod fed;
 mod git;
 mod host;
@@ -82,11 +83,17 @@ pub struct Place<'p> {
 
 /// The first refusal of a shell command.
 pub fn refusal(command: &str, place: &Place) -> Option<String> {
-    refusal_in(command, place, None)
+    refusal_in(command, place, None, &mut Vec::new())
 }
 
 /// The same, and with the folder where the command starts, so that the text of a request is judged.
-pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Option<String> {
+/// `thrown` gets the folders whose unsaved files the command can throw away.
+pub(crate) fn refusal_in(
+    command: &str,
+    place: &Place,
+    cwd: Option<&Path>,
+    thrown: &mut Vec<PathBuf>,
+) -> Option<String> {
     let asked = OnceCell::new();
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
@@ -152,6 +159,11 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                     live.see(carried);
                 }
                 live.see(&made);
+                if let Some(cwd) = cwd {
+                    let calls = std::iter::once(&made).chain(&carried);
+                    let found = calls.filter_map(|one| discard::folder(&store, &reading, one, cwd));
+                    thrown.extend(found);
+                }
                 // A value that the pipe itself does not show.
                 if let Some((first, words)) = made.words.split_first()
                     && ["echo", "printf"].contains(&program(&first.text))
