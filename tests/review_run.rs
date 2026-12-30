@@ -337,6 +337,7 @@ fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_hear
     for (kind, is_asked) in kinds {
         let lab = Lab::new(&format!("review-correct-{kind}"))?;
         let said = lab.reply(&finding("a.txt", kind, Some(1)))?;
+        assert!(!said.out.contains("This branch is a part of"), "{said:?}");
         assert_eq!(said.out.contains(ASK), is_asked, "{kind}: {said:?}");
         let again = lab.review(&[])?;
         assert!(
@@ -3388,9 +3389,13 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     let [first, second] = &found[..] else {
         return Err("not two parts".into());
     };
-    lab.reply_on_part(first, &must_fix("src/one/a.ts"))?
-        .is(1, "repair");
-    lab.reply_on_part(second, NONE)?.is(0, "clean");
+    let said = lab.reply_on_part(first, &must_fix("src/one/a.ts"))?;
+    said.is(1, "repair");
+    let whole = "This branch is a part of work: take each commit there too with `git cherry-pick <commit>`, and run `hard-eng check` there before the next reading.";
+    assert!(said.out.contains(whole), "{said:?}");
+    let said = lab.reply_on_part(second, NONE)?;
+    said.is(0, "clean");
+    assert!(!said.out.contains("This branch is a part of"), "{said:?}");
     let said = lab.review(&[])?;
     said.refuses("branch work-part-1 has an open must-fix point. Finish it there first.");
     assert!(parts(&said)?.is_empty(), "{said:?}");
