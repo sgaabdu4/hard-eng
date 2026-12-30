@@ -1,4 +1,4 @@
-use super::{Change, Life, Refusal, data, line, refuse, told};
+use super::{Change, LAST_ROUND, Life, Refusal, data, line, refuse, told};
 use crate::git;
 use crate::plan_text;
 use crate::regression::{Side, State};
@@ -57,45 +57,50 @@ pub(super) fn keep(life: &mut Life, case: Case) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Ends each case whose point and test left the change with the part that was taken out. `rest` holds the files that are left.
-pub(super) fn leave(
-    life: &mut Life,
-    change: &Change,
-    rest: &BTreeSet<String>,
-) -> Result<(), Refusal> {
-    let folder = git::prefix(&change.root)?;
+/// The must-fix points whose files a round read and the change no longer has. After the last round each open one is out.
+fn gone(life: &Life, change: &Change) -> Result<BTreeSet<NonZeroU32>, Refusal> {
+    let files = |from: &str, to: &str| -> Result<BTreeSet<String>, Refusal> {
+        let paths = git::paths_between(&change.top, from, to)?;
+        let plain = paths.iter().map(|path| git::plain_path(path.as_bytes()));
+        Ok(plain.collect())
+    };
+    let now = files(&change.start, &change.head)?;
+    let mut read = BTreeSet::new();
+    for round in &life.rounds {
+        read.extend(files(&round.start, &round.head)?);
+    }
+    let is_last = life.history.blocked_rounds() >= LAST_ROUND;
     let points = [life.history.repaired(), life.blocking()].concat();
-    life.cases.retain(|case| {
-        let ShownBy::Test { file, .. } = &case.shown_by else {
-            return true;
-        };
-        let test = git::plain_path(format!("{folder}{file}").as_bytes());
-        let Some(point) = points.iter().find(|point| point.number == case.point) else {
-            return true;
-        };
-        let finding = &point.finding;
-        let mut places = std::iter::once(finding.place()).chain(finding.other_places());
-        rest.contains(&test) || places.any(|place| rest.contains(place.file()))
+    let left = points.into_iter().filter(|Point { finding, open, .. }| {
+        let places = || std::iter::once(finding.place()).chain(finding.other_places());
+        !places().any(|place| now.contains(place.file()))
+            && (*open && is_last || places().any(|place| read.contains(place.file())))
     });
-    Ok(())
+    Ok(left.map(|point| point.number).collect())
 }
 
-/// Each open must-fix point needs a case, and the test of each case, also of a round before, passes on HEAD. A point whose
-/// part is out needs none: a new test file would be refused.
+/// Each open must-fix point needs a case, and the test of each case, also of a round before, passes on HEAD.
 pub(super) fn run(
     life: &mut Life,
     change: &Change,
-    is_part_out: bool,
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<(), Refusal> {
     let bare: Vec<Point> = life
         .blocking()
         .into_iter()
-        .filter(|point| !is_part_out && case_of(life, point.number).is_none())
+        .filter(|point| case_of(life, point.number).is_none())
         .collect();
     if let Some(first) = bare.first() {
         let named: Vec<String> = bare.iter().map(|point| point.number.to_string()).collect();
         let again = &change.again;
+        let gone = gone(life, change)?;
+        let out = bare.iter().find(|point| gone.contains(&point.number));
+        let out = out.map_or_else(String::new, |point| {
+            format!(
+                "for a point whose fault left the change with its part, run `{again} --case {} --reason <text>`, and say that. For each other point: ",
+                point.number
+            )
+        });
         return refuse(
             format!(
                 "nothing shows yet that the must-fix {} {} is repaired",
@@ -103,7 +108,7 @@ pub(super) fn run(
                 named.join(", ")
             ),
             &format!(
-                "for each one commit a test that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
+                "{out}for each one commit a test that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
                 first.number, first.number
             ),
         );
@@ -242,10 +247,20 @@ pub(super) fn run(
     faults.dedup();
     let mut out =
         String::from("the cases of the points do not all hold on HEAD, so no reviewer is asked:\n");
+    let again = &change.again;
+    let gone = gone(life, change)?;
+    let failed: BTreeSet<NonZeroU32> = faults.iter().map(|(point, _)| *point).collect();
+    for point in failed.intersection(&gone) {
+        line(
+            &mut out,
+            &format!(
+                "Point {point}: its file has left the change. When its fault left with it, run `{again} --case {point} --reason <text>`, and say that."
+            ),
+        );
+    }
     for (point, fault) in faults {
         line(&mut out, &format!("Point {point}: {fault}"));
     }
-    let again = &change.again;
     Err(Refusal(format!(
         "{out}When no test can show a point on the old code: run `{again} --case <point> --reason <text>`, and say how you saw the fault. Then commit, and run `{again}` again."
     )))

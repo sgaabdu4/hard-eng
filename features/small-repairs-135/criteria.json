@@ -23,12 +23,12 @@
       }
     },
     {
-      "id": "part-out-no-test",
-      "text": "Once the failing part is out after the last round, no test is asked for a point whose file left with it. A point whose file is still there keeps its test.",
+      "id": "part-out-words",
+      "text": "When review asks for a test of a point whose part has left the change, it names the words that close the point first. Each stored test counts until then.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
-        "test": "a_part_that_is_taken_out_after_the_last_round_takes_the_demand_for_its_tests_along"
+        "test": "a_point_that_left_with_its_part_after_the_last_round_is_closed_with_words"
       }
     },
     {
