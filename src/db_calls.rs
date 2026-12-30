@@ -12,6 +12,7 @@ use crate::git;
 use crate::jobs;
 use crate::report::{Location, Outcome};
 use crate::store::{Lookup, Store};
+use crate::unjudged;
 use crate::work::{self, CheckError, Job, Loaded, Tool, io};
 use count::{Package, Written};
 use doors::{Files, Read, Texts, at_once, read_all, words};
@@ -28,7 +29,7 @@ use std::path::Path;
 
 const TWICE: &str = "database-asked-twice";
 const ONE_BY_ONE: &str = "database-one-by-one";
-const EVIDENCE: &str = "database-calls.txt";
+pub(crate) const EVIDENCE: &str = "database-calls.txt";
 /// A function or an answer whose name holds one of these words is read again on purpose.
 const ON_PURPOSE: [&str; 4] = ["fresh", "again", "latest", "reread"];
 /// A function whose name holds this word asks for each row alone on purpose.
@@ -222,9 +223,35 @@ fn judge_package(
             new.retain(|(waste, shown)| !before.has(waste) && !code.was_there(base, sites, shown));
         }
         Err(why) => {
-            let line = format!(
+            new.retain(|(_, shown)| !code.was_there(base, sites, shown));
+            let mut places: Vec<String> = Vec::new();
+            let asked = new.iter().flat_map(|(_, one)| [one.first, one.again]);
+            for site in asked.filter_map(|at| sites.get(at)) {
+                let place = format!("{}:{}", site.file, site.line);
+                if !places.contains(&place) {
+                    places.push(place);
+                }
+            }
+            let mut line = format!(
                 "{shown}: the code before the change cannot be counted, so nothing is judged: {why}"
             );
+            if !places.is_empty() {
+                let more = places.len().saturating_sub(3);
+                places.truncate(3);
+                let mut named = places.join(", ");
+                if more > 0 {
+                    named.push_str(&format!(" and {more} more"));
+                }
+                line = format!(
+                    "{shown}: the code before the change cannot be counted: {why}. This change can have added a repeated question at: {named}. Next step: read them; when one is new, ask once."
+                );
+                // The turn end reads this line, as the record says success.
+                said.evidence.push(format!(
+                    "{}{}: {named}",
+                    unjudged::START,
+                    jobs::DATABASE_CALLS
+                ));
+            }
             said.notes
                 .push(format!("not judged: {}: {line}", jobs::DATABASE_CALLS));
             said.evidence.push(line);

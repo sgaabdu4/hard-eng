@@ -1,4 +1,5 @@
 use crate::analyzer;
+use crate::db_calls;
 use crate::git;
 use crate::jobs;
 use crate::key::{self, Disk};
@@ -360,6 +361,20 @@ impl Subject<'_> {
         let (jobs, commands) = (jobs.join(", "), commands.join(", then "));
         let line = format!("hard-eng check passes. Still owed: {jobs}. Next step: run {commands}.");
         (!jobs.is_empty()).then_some((jobs, line))
+    }
+
+    /// The places that `verify` could not judge in these files.
+    pub(super) fn unproved(&self) -> Vec<String> {
+        let records =
+            data_dir_from_env().map(|data| work::own_records(&data, self.root).join(self.tree));
+        let evidence = records
+            .ok()
+            .and_then(|dir| fs::read_to_string(dir.join(db_calls::EVIDENCE)).ok());
+        let lines = evidence.iter().flat_map(|text| text.lines());
+        lines
+            .filter(|line| line.starts_with(unjudged::START))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// The result of the last turn end when its inputs were the same, and else that of `check`.
