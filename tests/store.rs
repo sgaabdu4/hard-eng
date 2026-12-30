@@ -3769,3 +3769,19 @@ cat "$HOME/answer"
     assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 34);
     Ok(())
 }
+
+/// #1436
+#[test]
+fn a_run_that_was_too_slow_runs_again() -> Fine {
+    let repo = ready("store-slow")?;
+    let busy = repo.xdg.with_file_name("busy");
+    let test = format!(
+        "\nimport {{ existsSync, writeFileSync }} from 'node:fs';\ntest('busy once', async () => {{\n  if (existsSync({busy:?})) return;\n  writeFileSync({busy:?}, '');\n  await Bun.sleep(61_000);\n}}, 90_000);\n"
+    );
+    repo.append("packages/shared/src/money.test.ts", &test)?;
+    let first = failed(&repo)?;
+    assert!(first.contains("one test file may take 60 s"), "{first}");
+    let second = passed(&repo)?;
+    assert!(note(&second).starts_with("miss, stored"), "{second}");
+    Ok(())
+}
