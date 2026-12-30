@@ -1,5 +1,6 @@
 use super::host::{API, BEFORE, segments};
 use super::options::{Argument, Form, is_off, scan};
+use super::own_names;
 use super::shell::{self, Call, RUN_TIME, Word};
 use super::{starts_elsewhere, unwrap, values, wait};
 use crate::git;
@@ -359,6 +360,7 @@ fn is_written(name: &str, around: &Surroundings<'_>) -> bool {
 #[derive(Default)]
 struct Asked {
     bodies: Vec<Source>,
+    title: Option<Source>,
     base: Option<Word>,
     /// The branch that the request brings, when the command names one.
     head: Option<Word>,
@@ -419,7 +421,7 @@ pub(super) fn judge(
             .repo
             .as_deref()
             .is_some_and(is_hard_eng)
-            .then(|| of_hard_eng(&asked.bodies, given, around))
+            .then(|| of_hard_eng(&asked, given, around))
             .flatten();
     }
     // With no answer of Git the request is judged as one of this project.
@@ -474,12 +476,18 @@ pub(super) fn judge(
     None
 }
 
-/// Why an issue of Hard Eng waits when this project is not on its newest version. A text that cannot be read passes.
-fn of_hard_eng(bodies: &[Source], given: Given<'_>, around: &Surroundings<'_>) -> Option<String> {
-    let behind = newest::behind(&crate::hook::project_of(around.cwd).ok()??)?;
-    let texts: Result<Vec<String>, String> = bodies
-        .iter()
-        .map(|source| match (source, given) {
+/// Why an issue of Hard Eng, which everybody can read, waits: it names this project, or this project is not on the
+/// newest version.
+fn of_hard_eng(asked: &Asked, given: Given<'_>, around: &Surroundings<'_>) -> Option<String> {
+    let names = own_names::of(around.cwd, HARD_ENG);
+    let project = crate::hook::project_of(around.cwd).ok().flatten();
+    let behind = project.and_then(|root| newest::behind(&root));
+    if names.is_empty() && behind.is_none() {
+        return None;
+    }
+    let (mut text, mut unread) = (String::new(), None);
+    for source in asked.bodies.iter().chain(&asked.title) {
+        let read = match (source, given) {
             (Source::File(word), ([text], [])) if is_input(word) => {
                 body(&Source::Text(text.clone()), around)
             }
@@ -487,9 +495,43 @@ fn of_hard_eng(bodies: &[Source], given: Given<'_>, around: &Surroundings<'_>) -
                 body(&Source::File(around.filled(file)), around)
             }
             _ => body(source, around),
-        })
-        .collect();
-    behind.untried(&texts.ok()?.join("\n"))
+        };
+        match read {
+            Ok(read) => text = format!("{text}{}\n", spoken(read)),
+            Err(why) => unread = Some(why),
+        }
+    }
+    let public = "Everybody can read the issues of Hard Eng";
+    let named = match (own_names::found(&names, &text), &unread) {
+        (Some(name), _) => Some(format!(
+            "{public}, and this one holds the word `{name}`, which is also a name of this project or its owner. Next step: say it with another word, as `the project` or `a web app`, and look for names of clients and people too."
+        )),
+        (None, Some(why)) if !names.is_empty() => Some(format!(
+            "{public}, and the guard cannot see whether this one names your project: {why}. Next step: write the title out, write the text to a file with its own command, and give that file."
+        )),
+        _ => None,
+    };
+    let untried = behind
+        .filter(|_| unread.is_none())
+        .and_then(|behind| behind.untried(&text));
+    let why: Vec<String> = [named, untried].into_iter().flatten().collect();
+    (!why.is_empty()).then(|| why.join("\n"))
+}
+
+/// The text, or the title and the body of an issue in JSON.
+fn spoken(read: String) -> String {
+    let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(&read) else {
+        return read;
+    };
+    let text = |name: &str| fields.get(name).and_then(|text| text.as_str());
+    match (text("title"), text("body")) {
+        (None, None) => read,
+        (title, body) => format!(
+            "{}\n{}",
+            title.unwrap_or_default(),
+            body.unwrap_or_default()
+        ),
+    }
 }
 
 fn is_input(word: &Word) -> bool {
@@ -643,6 +685,7 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
                 (true, "-b" | "--body") | (false, "-d" | "--description") => {
                     asked.bodies.push(Source::Text(value));
                 }
+                (_, "-t" | "--title") => asked.title = Some(Source::Text(value)),
                 (true, "-F" | "--body-file") | (false, "--description-file") => {
                     asked.bodies.push(Source::File(value));
                 }
@@ -786,11 +829,17 @@ fn api(words: &[Word]) -> Option<Asked> {
                     };
                     let text = value.with(text.to_owned());
                     match key {
-                        "body" if reads_files && text.text.starts_with('@') => {
+                        "body" | "title" if reads_files && text.text.starts_with('@') => {
                             let file = text.text.get(1..).unwrap_or_default().to_owned();
-                            asked.bodies.push(Source::File(value.with(file)));
+                            let file = Source::File(value.with(file));
+                            if key == "body" {
+                                asked.bodies.push(file);
+                            } else {
+                                asked.title = Some(file);
+                            }
                         }
                         "body" => asked.bodies.push(Source::Text(text)),
+                        "title" => asked.title = Some(Source::Text(text)),
                         "base" => asked.base = Some(text),
                         "draft" => asked.draft = text.text != "false",
                         _ => {}

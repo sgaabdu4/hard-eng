@@ -399,3 +399,101 @@ fn an_issue_of_hard_eng_waits_for_a_try_on_the_newest_version() -> Fine {
     )?);
     Ok(())
 }
+
+#[test]
+fn an_issue_of_hard_eng_names_no_project() -> Fine {
+    let mut ground = project("newest-names")?;
+    let folder = ground.root.with_file_name("green-finch");
+    fs::rename(&ground.root, &folder)?;
+    ground.root = folder;
+    ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
+    ground.write("named.md", "It hangs in /home/me/blue-heron/src.\n")?;
+    ground.write(
+        "clean.md",
+        "It hangs in a web app, see sgaabdu4/hard-eng.\n",
+    )?;
+    ground.write(
+        "named.json",
+        r#"{"title": "Blue-Heron hangs", "body": "slow"}"#,
+    )?;
+    let lines = r#"{"title": "It hangs", "body": "Seen in:\nblue-heron\n"}"#;
+    ground.write("lines.json", lines)?;
+    ground.write("report.json", r#"{"command": "check", "at": "blue-heron"}"#)?;
+    let judged = |command: &str| -> Result<bool, Box<dyn Error>> {
+        let event = json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s",
+            "transcript_path": "/transcripts/s.jsonl",
+            "cwd": ground.root,
+            "tool_name": "Bash",
+            "tool_input": { "command": command },
+        });
+        let said = run(&ground, &["hook"], &event.to_string(), "")?;
+        let is_told = said.contains("Next step: say it with another word")
+            || said.contains("cannot see whether this one names your project");
+        assert_eq!(is_told, said.contains("deny"), "{said}");
+        Ok(is_told)
+    };
+    let to = "gh issue create -R sgaabdu4/hard-eng";
+    let api = "gh api repos/sgaabdu4/hard-eng/issues";
+    assert!(judged(&format!("{to} -t x -b 'It hangs in Green-Finch.'"))?);
+    ground.git(&[
+        "remote",
+        "add",
+        "origin",
+        "git@github.com:acme-inc/blue-heron.git",
+    ])?;
+    ground.git(&["remote", "add", "shared", "https://github.com/sgaabdu4/web"])?;
+    for (name, address) in [
+        ("group", "https://gitlab.com/big-corp/team/service"),
+        ("alias", "github-work:red-kite/hard-eng.git"),
+        ("part", "git@github.com:acme-inc/eng.git"),
+        ("notes", "git@github.com:acme-inc/notes.git"),
+        ("home", "git@github.com:acme-inc/home.git"),
+        ("check", "git@github.com:acme-inc/check.git"),
+    ] {
+        ground.git(&["remote", "add", name, address])?;
+    }
+    for (command, waits) in [
+        (format!("{to} -t x -F named.md"), true),
+        (format!("{to} -t 'BLUE-HERON hangs' -F clean.md"), true),
+        (format!("{to} -t x -b 'It hangs for acme-inc.'"), true),
+        (format!("{to} -t \"$T\" -F clean.md"), true),
+        (format!("{api} -f title=blue-heron -f body=slow"), true),
+        (format!("{api} --input named.json"), true),
+        (format!("{api} --input lines.json"), true),
+        (format!("{api} --input - <<'E'\n{lines}\nE"), true),
+        (format!("{api} -F title=@named.md -f body=slow"), true),
+        (format!("{to} -t x -b 'It hangs for big-corp.'"), true),
+        (format!("{to} -t x -b 'It hangs for red-kite.'"), true),
+        (format!("{to} -t 'hard-eng check hangs' -F clean.md"), false),
+        (format!("{to} -t 'An eng app hangs' -F clean.md"), true),
+        (
+            format!("{to} -t 'The check of my notes hangs' -b 'In my home folder.'"),
+            false,
+        ),
+        (format!("{to} -t x -F report.json"), true),
+        (
+            format!("{to} -t x -F - <<'E'\nIt hangs in blue-heron.\nE"),
+            true,
+        ),
+        (format!("{to} -t x -F - < named.md"), true),
+        (format!("{to} -t x -F - < \"$FILE\""), true),
+        (
+            format!("{to} -t x -F - <<'E'\nIt hangs in a web app.\nE"),
+            false,
+        ),
+        (format!("{to} -t x -F - < clean.md"), false),
+        (format!("{to} -t x -b \"$(cat clean.md)\""), false),
+        (format!("{to} -t x -F clean.md"), false),
+        (format!("{to} -t x -b 'It hangs in blue-herons.'"), false),
+        (format!("{to} -t x --web"), false),
+        ("gh issue create -t x -F named.md".to_owned(), false),
+    ] {
+        assert_eq!(judged(&command)?, waits, "{command}");
+    }
+    let own = "https://github.com/sgaabdu4/hard-eng.git";
+    ground.git(&["remote", "set-url", "shared", own])?;
+    assert!(!judged(&format!("{to} -t x -F named.md"))?);
+    Ok(())
+}
