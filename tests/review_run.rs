@@ -4070,6 +4070,39 @@ fn a_test_that_needs_the_moved_base_shows_no_point_on_the_code_that_was_read() -
     Ok(())
 }
 
+/// A new test file would be refused after the last round, so a point that left with its part asks for none.
+#[test]
+fn a_part_that_is_taken_out_after_the_last_round_takes_the_demand_for_its_tests_along() -> Tested {
+    for (name, last) in [("review-out-all", SUM), ("review-out-one", "d.txt")] {
+        let lab = project_with_point(name)?;
+        for file in ["d.txt", "e.txt"] {
+            lab.commit(file, "one\n")?;
+        }
+        lab.commit(SUM_TEST, &sum_test(TITLE, 5))?;
+        lab.commit(SUM, &sum("+"))?;
+        assert_eq!(lab.case("1", TITLE)?.code, Some(0));
+        for (file, text) in [("d.txt", "2\n"), ("d.txt", "3\n")] {
+            lab.reply(&must_fix(file))?;
+            lab.commit(file, text)?;
+        }
+        lab.reply(&must_fix(last))?.is(1, "no more rounds");
+        if last == SUM {
+            lab.git(&["rm", "-q", SUM, SUM_TEST])?;
+            lab.git(&["commit", "-qm", "take the sum out"])?;
+        } else {
+            lab.git(&["rm", "-q", last])?;
+            lab.git(&["commit", "-qm", "take d out"])?;
+            // The sum is still in the change, so its test still counts.
+            lab.commit(SUM, &sum("*"))?;
+            lab.show()?.refuses("Point 1: ");
+            lab.commit(SUM, &sum("+"))?;
+        }
+        lab.show()?.is_brief(5);
+        lab.reply(NONE)?.is(0, "clean");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
     let lab = project_with_point("review-case-late")?;

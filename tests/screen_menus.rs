@@ -241,6 +241,11 @@ fn an_entrance_that_plays_again_on_a_return_is_new() -> Fine {
         "${seen.has(tab.id) ? '' : 'enter'}",
     );
     let brief = entering(".enter { animation: in .15s }", "enter");
+    // One animation that the page keeps, and starts again on each tap.
+    let kept = entering(
+        "",
+        "${(window.kept ??= panel.animate([{opacity: .1}, {opacity: 1}], {duration: 500, fill: 'both'})).play() ?? ''}",
+    );
     let small = entering(".badge { display: inline-block; animation: in .4s }", "");
     let steps: &[&str] = &["--click", "#b", "--click", "#a"];
     assert_lines(
@@ -248,15 +253,20 @@ fn an_entrance_that_plays_again_on_a_return_is_new() -> Fine {
             ("/again", again),
             ("/once", once),
             ("/brief", brief),
+            ("/kept", kept),
             ("/small", small),
         ],
         &[
             ("/again", steps),
             ("/once", steps),
             ("/brief", steps),
+            ("/kept", steps),
             ("/small", steps),
         ],
-        &[("/again", "enters again on a return")],
+        &[
+            ("/again", "enters again on a return"),
+            ("/kept", "enters again on a return"),
+        ],
     )
 }
 
