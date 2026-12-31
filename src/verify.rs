@@ -885,18 +885,20 @@ fn moved_by_tests(
     ledger: &work::RunLedger,
 ) -> Result<Summary, CheckError> {
     let file = crate::git::first_change(&options.root, tree, &hasher.hash()?);
-    let file = file.map_or_else(String::new, |file| {
-        format!(" It is {}.", crate::plain::one_line(&file))
-    });
     Ok(Summary {
         passed: false,
-        lines: vec![
-            format!(
-                "hard-eng verify: a file changed while the tests ran, so nothing is recorded.{file} Next step: let the tests write only into temporary folders, then run hard-eng verify again."
-            ),
-            ledger.stopped_line(options),
-        ],
+        lines: vec![moved_line(file.as_deref()), ledger.stopped_line(options)],
     })
+}
+
+/// A build or another program beside the run changes files too, so the line names both ways out.
+fn moved_line(file: Option<&str>) -> String {
+    let file = file.map_or_else(String::new, |file| {
+        format!(" It is {}.", crate::plain::one_line(file))
+    });
+    format!(
+        "hard-eng verify: a file changed while the tests ran, so nothing is recorded.{file} Next step: when a build or another program wrote it, let that end before you run hard-eng verify, and start it again only after; when a test wrote it, let the tests write only into temporary folders. Then run hard-eng verify again."
+    )
 }
 
 fn next_step(is_settled: bool, dir: &Path) -> String {
@@ -2208,4 +2210,21 @@ fn evidence_of(dir: &Path, ran: &Ran) -> Result<PathBuf, CheckError> {
     }
     fs::write(&path, text).map_err(io)?;
     Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_file_that_changed_during_the_run_is_named_with_both_ways_out() {
+        let line = super::moved_line(Some("lib/gen.dart"));
+        assert!(line.contains("It is lib/gen.dart."), "{line}");
+        assert!(
+            line.contains("when a build or another program wrote it"),
+            "{line}"
+        );
+        assert!(line.contains("when a test wrote it"), "{line}");
+        let old = "hard-eng verify: a file changed while the tests ran, so nothing is recorded. Next step: let the tests write only into temporary folders, then run hard-eng verify again.";
+        assert!(!old.contains("when a build or another program wrote it"));
+        assert!(!super::moved_line(None).contains("It is"));
+    }
 }
