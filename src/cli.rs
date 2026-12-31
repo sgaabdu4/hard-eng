@@ -146,7 +146,7 @@ fn command(args: &[String]) -> ExitCode {
         ["whole", rest @ ..] => {
             let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
             run_job_command("whole", &words, true, Arc::clone, |asked| {
-                apart(asked, "whole", true, crate::whole::run)
+                apart(asked, "whole", true, crate::whole::command)
             })
         }
         ["setup", rest @ ..] => {
