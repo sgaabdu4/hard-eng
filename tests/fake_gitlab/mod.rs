@@ -66,7 +66,18 @@ pub fn job(id: u64, name: &str, head: &str, pipeline: u64, status: &str) -> Valu
     })
 }
 
+/// GitLab takes a login token only as a Bearer token, so the fake refuses one sent as PRIVATE-TOKEN.
+pub fn login_token_refused(seen: &Seen) -> Option<Reply> {
+    seen.header("private-token").map(|_| Reply {
+        status: 401,
+        ..Reply::missing()
+    })
+}
+
 pub fn route(world: &World, reads: &AtomicUsize, seen: &Seen, port: u16) -> Reply {
+    if let Some(refused) = login_token_refused(seen) {
+        return refused;
+    }
     let (path, query) = seen
         .target
         .split_once('?')

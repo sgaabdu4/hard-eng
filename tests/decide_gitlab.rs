@@ -242,12 +242,13 @@ fn a_subgroup_project_with_matching_records_is_allowed() -> Tested {
     let fake = start(standard(&case)?)?;
     allows(&ask(&case, &fake)?);
     for call in fake.targets() {
-        let token = call.header("private-token");
+        let token = call.header("authorization");
+        assert_eq!(call.header("private-token"), None, "{call:?}");
         if call.target.starts_with("/blob/") {
             assert_eq!(token, None, "{call:?}");
         } else {
             assert!(call.target.starts_with(fake_gitlab::PREFIX), "{call:?}");
-            assert_eq!(token.as_deref(), Some(TOKEN), "{call:?}");
+            assert_eq!(token, Some(format!("Bearer {TOKEN}")), "{call:?}");
         }
     }
     Ok(())
