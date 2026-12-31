@@ -3852,3 +3852,83 @@ fn the_answer_names_who_handed_the_review_in_and_stops_nothing() -> Result<(), B
     }
     Ok(())
 }
+
+/// A base that holds the limit, when one is given, and a request that changes `file`.
+fn limited(
+    name: &str,
+    limit: Option<u64>,
+    change: impl FnOnce(&Repo) -> Result<(), Box<dyn Error>>,
+) -> Result<Case, Box<dyn Error>> {
+    let mut repo = repo(name, false)?;
+    if let Some(limit) = limit {
+        set_limit(&repo, limit)?;
+        git(&repo.root, &["commit", "-q", "-a", "-m", "limit"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    }
+    let case = case_from(repo, "", change)?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    Ok(case)
+}
+
+fn set_limit(repo: &Repo, limit: u64) -> Result<(), Box<dyn Error>> {
+    let file = repo.root.join("hard-eng.json");
+    let mut project: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
+    project["ci_seconds"] = json!(limit);
+    Ok(fs::write(&file, project.to_string())?)
+}
+
+/// What `decide` says when the job `check` took this long, or gave no times.
+fn timed(case: &Case, took: Option<&str>) -> Result<Answer, Box<dyn Error>> {
+    let mut world = standard(case)?;
+    if let Some(end) = took {
+        world.jobs[0]["started_at"] = json!("2026-03-01T10:00:00Z");
+        world.jobs[0]["completed_at"] = json!(end);
+    }
+    ask(case, &start(world)?, &[])
+}
+
+#[test]
+fn a_job_slower_than_the_limit_of_the_project_stops_the_merge() -> Result<(), Box<dyn Error>> {
+    const SLOW: &str = "2026-03-01T10:16:40Z";
+    const FAST: &str = "2026-03-01T10:13:20Z";
+    let code = |repo: &Repo| repo.append("packages/shared/src/money.ts", ADDITION);
+    let limit = limited("decide-limit", Some(900), code)?;
+    let none = limited("decide-no-limit", None, code)?;
+    let own = limited("decide-own-limit", Some(900), |repo| {
+        code(repo)?;
+        set_limit(repo, 3600)
+    })?;
+    for (case, took, is_slow) in [
+        (&limit, Some(SLOW), true),
+        (&limit, Some(FAST), false),
+        (&limit, None, false),
+        (&none, Some(SLOW), false),
+        // A request does not raise the limit that judges its own code.
+        (&own, Some(SLOW), true),
+    ] {
+        let answer = timed(case, took)?;
+        if is_slow {
+            assert_eq!(
+                answer.line("ci-too-slow: ")?,
+                "ci-too-slow: job check took 16 min 40 s, the project's limit (ci_seconds in hard-eng.json) is 15 min. Make it faster, or raise the limit in its own request."
+            );
+        } else {
+            assert!(
+                !answer.err.contains("ci-too-slow"),
+                "{took:?} {}",
+                answer.err
+            );
+            assert_eq!(answer.code, Some(0), "{took:?} {}", answer.err);
+        }
+    }
+    // The request that only raises the limit is judged by the new one.
+    let raise = limited("decide-raise-limit", Some(900), |repo| {
+        set_limit(repo, 3600)
+    })?;
+    let answer = timed(&raise, Some(SLOW))?;
+    assert!(!answer.err.contains("ci-too-slow"), "{}", answer.err);
+    Ok(())
+}
