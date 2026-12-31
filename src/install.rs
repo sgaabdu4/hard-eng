@@ -1,4 +1,5 @@
 mod changed_by;
+mod codex_rules;
 pub(crate) mod gitlab;
 mod hooks;
 mod hosted_dart;
@@ -31,11 +32,12 @@ const CLAUDE_POINTERS: [(&str, &[&str]); 3] = [
 ];
 
 /// The files that install writes, from the project folder.
-pub(crate) const FILES: [&str; 5] = [
+pub(crate) const FILES: [&str; 6] = [
     "AGENTS.md",
     "AGENTS.override.md",
     hooks::CLAUDE,
     hooks::CODEX,
+    codex_rules::FILE,
     hooks::ANTIGRAVITY,
 ];
 
@@ -99,6 +101,7 @@ fn made(
         "AGENTS.md" => place(name, &marked_block(), text)?,
         "AGENTS.override.md" if text.is_none() => return Ok(None),
         "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
+        codex_rules::FILE => codex_rules::text(),
         _ => hooks::place(name, text, from_top)?,
     }))
 }
@@ -248,7 +251,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             ),
         ));
     }
-    for folder in [".claude", ".codex", ".agents"] {
+    for folder in [".claude", ".codex", ".codex/rules", ".agents"] {
         refuse_no_folder(root, folder)?;
     }
     for (name, pointer) in CLAUDE_POINTERS {
