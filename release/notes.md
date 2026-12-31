@@ -1,10 +1,15 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.40
+## New in 0.1.41
 
-- **Programs no job judges:** a changed program in a language that no job builds or tests, such as Rust or Go, is no pass in `check`, `verify` and the push until `hard-eng.json` names what judges it under `not_judged`.
+- **Review round one:** the first round works through four fixed questions on the whole change: rights, every way out, twice and at once, and the rules of the business.
+- **Repair at the cause:** a must-fix point is repaired at the place that causes it, with a test of each way there.
+- **Next reader:** the reader after a repair asks what other way reaches the same fault.
+- **Fresh branch:** a branch that starts again after the last round is told the open must-fix points of the old one on the same files.
+- **Faults of Hard Eng:** a turn end whose last message says Hard Eng was wrong, with no issue linked, asks once for the issue.
+- **Older branch:** a branch or helper on an older Hard Eng than its base branch is told to merge the base first, a helper through the main session.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.40/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.41/text/pages/update.md).
 
 ## What it does
 
@@ -43,7 +48,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.40-linux-x64.gz` and `hard-eng-0.1.40-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.41-linux-x64.gz` and `hard-eng-0.1.41-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
