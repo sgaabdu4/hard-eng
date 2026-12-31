@@ -140,6 +140,8 @@ class Board(Case):
         first = project.report()
         assert [item["excerpt"] for item in first["owner"]] == ["During the first read"]
         project.finish()
+        # The next read starts after the comment that came in during the first one.
+        self.patch.setattr(project.mods.state, "utc_now", lambda: NOW + timedelta(minutes=1))
         assert refs(project.report()["owner"]) == {"3"}
         note = tmp_path / "note.txt"
         note.write_text("Thanks, I added it to the list")
