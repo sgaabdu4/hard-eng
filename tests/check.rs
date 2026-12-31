@@ -1003,6 +1003,67 @@ fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result
     Ok(())
 }
 
+/// A skip that the run tells, with a set of the environment that a workflow makes, is honest. A test that returns at
+/// its start passes with no check, so it is a switch-off.
+#[test]
+fn a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_switch_off()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-honest-skip")?;
+    let folder = repo.root.join("packages/shared/src");
+    let workflow = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    env:\n      LOCAL_FAKE: \"1\"\n      EMPTY_FAKE: \"\"\n    steps:\n      - run: bunx playwright test\n";
+    fs::create_dir_all(repo.root.join(".github/workflows"))?;
+    fs::write(repo.root.join(".github/workflows/e2e.yml"), workflow)?;
+    let forms = [
+        "import { expect, test } from \"@playwright/test\";",
+        "test(\"pays\", async () => {",
+        "  test.skip(!process.env.LOCAL_FAKE, \"needs the local fake that LOCAL_FAKE starts\");",
+        "  test.skip(!process.env.OTHER_FAKE, \"needs the other fake that OTHER_FAKE starts\");",
+        "  test.skip(!process.env.LOCAL_FAKE, \"flaky for now, LOCAL_FAKE later\");",
+        "  test.skip(true, \"needs the local fake that LOCAL_FAKE starts\");",
+        "  test.skip(!process.env.LOCAL_FAKE || isLocal, \"needs the local fake that LOCAL_FAKE starts\");",
+        "  test.skip(process.env.LOCAL_FAKE === \"1\", \"needs no local fake that LOCAL_FAKE starts\");",
+        "  test.skip(!process.env.EMPTY_FAKE, \"needs the empty fake that EMPTY_FAKE starts\");",
+        "  expect(1).toBe(1);",
+        "});",
+        "test.skip(!process.env.LOCAL_FAKE, \"needs the local fake that LOCAL_FAKE starts\");",
+        "test(\"quiet\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) return;",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"guarded\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) {",
+        "    expect(process.env.CI).toBeUndefined();",
+        "    return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test.afterEach(async (_, testInfo) => {",
+        "  if (testInfo.status === \"passed\") return;",
+        "  expect(testInfo.status).toBeDefined();",
+        "});",
+        "function helper(value: number): number {",
+        "  if (value > 1) return;",
+        "  return value;",
+        "}",
+        "const isLocal = helper(1) === 1;",
+    ];
+    fs::write(folder.join("flows.spec.ts"), forms.join("\n") + "\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let mut found: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(" switch-off: "))
+        .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
+        .collect();
+    found.sort_by_key(|place| (place.len(), *place));
+    let wanted: Vec<String> = [4, 5, 6, 7, 8, 9, 12, 14]
+        .map(|line| format!("flows.spec.ts:{line}"))
+        .to_vec();
+    assert_eq!(found, wanted, "{errors}");
+    Ok(())
+}
+
 #[test]
 fn only_a_call_on_a_test_function_switches_a_test_off() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-product-words")?;
