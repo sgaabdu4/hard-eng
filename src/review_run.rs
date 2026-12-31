@@ -1548,6 +1548,7 @@ const WHOLE_QUESTIONS: &str = "Work through each of these for the whole change b
 - Late answers: a reply or job that arrives after the person left or opened another tab?
 - Changed underneath: data that changes while an outside form is open?
 - Old callers: callers of the old form during an undo or a rename?
+- Asked for: does each new thing a person can see or choose (a question, field, choice or page; not an error, wait or empty-list message) serve the request, an answer of the person, or the plan's outcome? One that none of them names is must_fix: take it out, or name it in the plan's scope as `Assumed: <it>` for the person.
 With no finding, add \"checked\":[\"<file>:<line>\"] to the reply: for each question, a changed line where you walked it.
 
 ";

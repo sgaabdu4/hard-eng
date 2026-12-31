@@ -591,6 +591,7 @@ fn the_first_round_works_through_four_fixed_questions_and_a_later_round_does_not
         "\n- Every way out: when a person leaves",
         "\n- Twice and at once: what happens on a double press",
         "\n- Rules of the business: does each amount",
+        "\n- Asked for: does each new thing a person can see or choose",
     ];
     let brief = lab.review(&[])?;
     brief.is_brief(1);
