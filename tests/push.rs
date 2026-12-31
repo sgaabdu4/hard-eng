@@ -1346,6 +1346,48 @@ fn a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it() -> Fine {
     Ok(())
 }
 
+/// A branch below that is rebased onto a newer default branch has not landed, and a line of the same commit pushed first
+/// under another name does not let this branch through.
+#[test]
+fn a_branch_below_rebased_onto_a_newer_default_branch_still_holds_this_one() -> Fine {
+    let mut project = plain("push-stack-rebased")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let run = |args: &[&str]| -> Fine {
+        git(&project.root, args)?;
+        Ok(())
+    };
+    run(&["switch", "-q", "-c", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n")?;
+    run(&["push", "-q", "origin", "lower"])?;
+    run(&["switch", "-q", "-c", "upper"])?;
+    project.commit("docs/upper.md", "# Upper\n")?;
+    run(&["config", "branch.upper.gh-merge-base", "lower"])?;
+    run(&["switch", "-q", "-C", "main", "origin/main"])?;
+    project.commit("docs/main.md", "# Main\n")?;
+    run(&["push", "-q", "origin", "main"])?;
+    run(&["switch", "-q", "lower"])?;
+    run(&["rebase", "-q", "origin/main"])?;
+    run(&["push", "-q", "--force", "origin", "lower"])?;
+    run(&["switch", "-q", "upper"])?;
+    let out = project.push("upper")?;
+    has(
+        &out,
+        false,
+        &["`git fetch origin` and `git rebase origin/lower`"],
+    );
+    assert!(!said(&out).contains("--unset"), "{}", said(&out));
+    let head = project.head()?;
+    let lines =
+        format!("{head} {head} refs/heads/backup {NONE}\nHEAD {head} refs/heads/upper {NONE}\n");
+    has(
+        &project.push_lines(&lines)?,
+        false,
+        &["backup: pass", "upper: refused"],
+    );
+    Ok(())
+}
+
 /// The command that a refused push names for unfinished work.
 fn save_command(out: &Output) -> Option<String> {
     let said = said(out);
