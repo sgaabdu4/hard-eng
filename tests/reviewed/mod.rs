@@ -3,11 +3,21 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-/// A reply that repeats the two texts of its brief.
-pub fn reply_to(diff: &str, findings: &str) -> String {
+#[path = "../walked/mod.rs"]
+mod walked;
+
+/// A reply that repeats the two texts of its brief. With no finding it names the first changed line it walked.
+pub fn reply_to(root: &Path, diff: &str, findings: &str) -> Result<String, Box<dyn Error>> {
     let end = hard_eng::tools::sha256_hex(format!("end of {diff}").as_bytes());
     let end = end.chars().take(12).collect::<String>();
-    format!(r#"{{"diff":"{diff}","end":"{end}","findings":{findings}}}"#)
+    let range = diff.split(' ').next().unwrap_or(diff);
+    let checked = match walked::line(root, range)? {
+        Some(at) if findings == "[]" => format!(r#","checked":["{at}"]"#),
+        _ => String::new(),
+    };
+    Ok(format!(
+        r#"{{"diff":"{diff}","end":"{end}","findings":{findings}{checked}}}"#
+    ))
 }
 
 /// Hands in the stored reply. A round after the one of another branch reads only what came since:
@@ -31,7 +41,7 @@ pub fn handed_in(
     let (diff, _) = asked
         .split_once(". Next step")
         .ok_or("no end of the diff")?;
-    fs::write(reply, reply_to(diff, findings))?;
+    fs::write(reply, reply_to(root, diff, findings)?)?;
     Ok(program.output()?)
 }
 
@@ -54,7 +64,10 @@ pub fn reviewed(
     git(&["checkout", "-q", "-B", &format!("reviewed-{head}"), head])?;
     let start = git(&["merge-base", base, head])?;
     let reply = Path::new(&git(&["rev-parse", "--absolute-git-dir"])?).join("reply.json");
-    fs::write(&reply, reply_to(&format!("{start}..{head}"), findings))?;
+    fs::write(
+        &reply,
+        reply_to(root, &format!("{start}..{head}"), findings)?,
+    )?;
     let out = handed_in(program, root, base, &reply, findings)?;
     assert!(out.stdout.starts_with(b"hard-eng review: "), "{out:?}");
     git(&["checkout", "-q", "--detach", &was])?;
