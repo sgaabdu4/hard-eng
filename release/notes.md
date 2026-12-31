@@ -1,11 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.36
+## New in 0.1.37
 
-- **Reviews:** each printed step fits the point that it names, also after a file got another name. The answer to the last round prints the whole command. A part of a large branch says what it owes the whole branch, with the program of the project. A stored review that is damaged or cannot be opened is named when a large branch is read. Each reviewer asks whether a change of somebody else can be lost where stored data is written.
-- **Long branches:** the advice on `base_branch` ends with `git fetch origin`. No merge is needed.
+- **Faults of the base:** a reader who runs the trigger of a finding on the base and sees the same fault there says so at the start of the claim. Such a fault holds no change: review asks to record it as an issue or a card before the next round. A line that the change copies is new code.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.36/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.37/text/pages/update.md).
 
 ## What it does
 
@@ -44,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.36-linux-x64.gz` and `hard-eng-0.1.36-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.37-linux-x64.gz` and `hard-eng-0.1.37-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
