@@ -2,6 +2,8 @@
 # Written by `hard-eng install`. The jobs `check` and `verify` of .he/gitlab-ci.yml start it with their name.
 set -euo pipefail
 COMMAND=$1
+# Hard Eng ends red, with the part that took the time, 3 minutes before the timeout of 1 hour in gitlab-ci.yml: GitLab would cancel it with no word.
+export HARD_ENG_UNTIL=$(($(date +%s) + 57 * 60))
 work=$(mktemp -d)
 data=${XDG_DATA_HOME:-$HOME/.local/share}/hard-eng
 cached=.hard-eng-cache
