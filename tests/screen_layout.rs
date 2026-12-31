@@ -740,6 +740,43 @@ fn text_that_stays_see_through_on_the_first_screen_is_new() -> Fine {
     )
 }
 
+/// A bottom bar of an app shell that a phone screen does not hold whole.
+#[test]
+fn a_bar_that_stands_past_the_edge_of_the_screen_is_new() -> Fine {
+    let links =
+        "<a href=/a style='padding:12px'>Home</a><a href=/b style='padding:12px'>Orders</a>";
+    let shell = |height: &str| {
+        format!(
+            "<div style='min-height:{height};display:flex;flex-direction:column'><main style='flex:1;padding:16px'><h1>Home</h1></main><nav style='height:56px;display:flex;background:#eee'>{links}</nav></div>"
+        )
+    };
+    let fixed = |bottom: &str| {
+        format!(
+            "<main style='padding:16px'><h1>Home</h1></main><nav style='position:fixed;left:0;right:0;bottom:{bottom};height:56px;display:flex;background:#eee'>{links}</nav>"
+        )
+    };
+    let words = "is a bar at the edge of the screen, and";
+    assert_planted(
+        &["390"],
+        &[
+            ("/shell", &shell("calc(100vh + 7px)"), words),
+            ("/fixed", &fixed("-7px"), words),
+        ],
+    )?;
+    let long = format!(
+        "<main style='padding:16px;height:2000px'><h1>Home</h1></main><nav style='height:56px;display:flex'>{links}</nav>"
+    );
+    assert_no_line(
+        &["390"],
+        &[
+            ("/shell", &shell("100vh")),
+            ("/fixed", &fixed("0")),
+            ("/long", &long),
+        ],
+        words,
+    )
+}
+
 #[test]
 fn an_open_menu_that_is_cut_off_is_new() -> Fine {
     let menu = |holder: &str, place: &str| {
