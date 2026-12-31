@@ -1151,6 +1151,30 @@ fn a_decision_of_the_project_is_named_when_the_change_touches_its_files() -> Tes
 }
 
 #[test]
+fn a_decision_superseded_as_part_of_other_work_is_not_named() -> Tested {
+    let lab = Lab::new("review-decision-over")?;
+    let page = |status: &str| {
+        format!(
+            "# Two people\n\nStatus: {status}\n\nApplies to: `src/pay/`\n\nA refund needs two people.\n"
+        )
+    };
+    let statuses = [
+        "Accepted; superseded by 0009 as part of the auth rework",
+        "Accepted; superseded by 12 (partner API)",
+        "Accepted; partly superseded by 6",
+    ];
+    for (at, status) in statuses.iter().enumerate() {
+        lab.commit(&format!("docs/adr/000{at}-pay.md"), &page(status))?;
+    }
+    lab.git(&["branch", "-f", "main"])?;
+    lab.commit("src/pay/refund.ts", "export const most = 500;\n")?;
+    let brief = lab.review(&[])?;
+    let told = "says that the decision ends:\n  docs/adr/0002-pay.md (for src/pay/)\n\n";
+    assert!(brief.out.contains(told), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_plan_that_is_older_than_the_change_is_not_told_as_its_goal() -> Tested {
     let lab = Lab::new("review-old-goal")?;
     let plan = |row: &str| format!(r#"{{"outcome":"Small faults are gone.","criteria":[{row}]}}"#);
