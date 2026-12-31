@@ -147,6 +147,8 @@ struct PipelineJob {
     status: String,
     commit: Option<Commit>,
     pipeline: Option<Listed>,
+    started_at: Option<String>,
+    finished_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -459,6 +461,8 @@ fn job_of(found: PipelineJob) -> Job {
         steps: None,
         run_id: None,
         head_branch: None,
+        started_at: found.started_at,
+        completed_at: found.finished_at,
     }
 }
 
