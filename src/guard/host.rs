@@ -378,11 +378,15 @@ pub(super) fn group_name(program: &str) -> &'static str {
     }
 }
 
+pub(crate) const GH_MERGE_STEP: &str = "Run `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`, which merges only what the checks judged.";
+
+pub(crate) const GLAB_MERGE_STEP: &str = "Leave the merge to the person.";
+
 pub(super) fn merge_refusal(program: &str, what: &str) -> Refusal {
     let step = if program == "gh" {
-        "Run `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`, which merges only what the checks judged."
+        GH_MERGE_STEP
     } else {
-        "Leave the merge to the person."
+        GLAB_MERGE_STEP
     };
     Refusal::Merge(format!("`{what}` merges directly. {step}"))
 }
