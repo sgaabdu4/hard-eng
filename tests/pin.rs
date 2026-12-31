@@ -2510,8 +2510,34 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
         .find(|step| step["id"] == "judged")
         .ok_or("no mark of judged heads")?;
     assert_eq!(judged["with"]["key"], "night-${{ steps.head.outputs.sha }}");
-    let output = |age: &str, hit: &str| -> Result<String, Box<dyn Error>> {
-        let repo = project.root.join(format!("night-{age}-{hit}"));
+    let uses = |step: &Value| step["uses"].as_str().unwrap_or_default().to_owned();
+    assert!(
+        uses(judged).starts_with("actions/cache/restore@"),
+        "{judged}"
+    );
+    // The mark is saved only after check and verify both passed on that head.
+    let done = written.pointer("/jobs/night-done").ok_or("no night-done")?;
+    assert_eq!(
+        done["needs"],
+        serde_json::json!(["night", "check", "verify"])
+    );
+    let when = done["if"].as_str().unwrap_or_default();
+    for part in [
+        "needs.night.outputs.head != ''",
+        "needs.check.result == 'success'",
+        "needs.verify.result == 'success'",
+    ] {
+        assert!(when.contains(part), "{when}");
+    }
+    let saves = done["steps"].as_array().ok_or("no steps")?;
+    let save = saves
+        .iter()
+        .find(|step| uses(step).starts_with("actions/cache/save@"))
+        .ok_or("no save")?;
+    assert_eq!(save["with"]["key"], "night-${{ needs.night.outputs.head }}");
+    assert_eq!(save["with"]["path"], judged["with"]["path"]);
+    let output = |age: &str, hit: &str, attempt: &str| -> Result<String, Box<dyn Error>> {
+        let repo = project.root.join(format!("night-{age}-{hit}-{attempt}"));
         fs::create_dir_all(&repo)?;
         let git = |args: &[&str]| {
             project
@@ -2541,6 +2567,7 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
             .env("GITHUB_OUTPUT", &out)
             .env("HEAD_SHA", NIGHT_HEAD)
             .env("JUDGED", hit)
+            .env("ATTEMPT", attempt)
             .output()?;
         assert!(ran.status.success(), "{}", said(&ran));
         Ok(fs::read_to_string(&out).unwrap_or_default())
@@ -2550,8 +2577,18 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
         .as_secs();
     for age in [now - 3600, now - 3 * 86_400] {
         let age = format!("@{age} +0000");
-        assert_eq!(output(&age, "")?, format!("head={NIGHT_HEAD}\n"), "{age}");
-        assert_eq!(output(&age, "true")?, "", "{age}");
+        assert_eq!(
+            output(&age, "", "1")?,
+            format!("head={NIGHT_HEAD}\n"),
+            "{age}"
+        );
+        assert_eq!(output(&age, "true", "1")?, "", "{age}");
+        // A run started again by hand judges again.
+        assert_eq!(
+            output(&age, "true", "2")?,
+            format!("head={NIGHT_HEAD}\n"),
+            "{age}"
+        );
     }
     Ok(())
 }
