@@ -47,6 +47,9 @@ pub struct Project {
     /// The fingerprints of keys of the Git history that are revoked, as `whole` prints them.
     #[serde(default)]
     pub revoked_keys: Vec<String>,
+    /// The files, and folders that end in `/`, that alone read environment variables.
+    #[serde(default)]
+    pub settings_owners: Vec<String>,
     /// What the settings and the code of a backend function do not tell.
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
@@ -507,6 +510,15 @@ impl Project {
             return Err(ProjectError(format!(
                 "entry {} of revoked_keys is not the 16 characters, 0-9 and a-f, that `hard-eng whole` prints after \"key\"",
                 at + 1
+            )));
+        }
+        let is_owner = |one: &&String| {
+            let path = one.strip_suffix('/').unwrap_or(one);
+            path == ROOT || is_outside(path) || path.contains(['*', '\\'])
+        };
+        if let Some(one) = project.settings_owners.iter().find(is_owner) {
+            return Err(ProjectError(format!(
+                "settings_owners holds {one:?}, and each entry is a file inside the project, such as src/settings.ts, or a folder that ends in /, with no *"
             )));
         }
         if let Some(minutes) = project.verify_minutes
