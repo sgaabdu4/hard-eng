@@ -221,6 +221,26 @@ fn a_deleted_vendored_or_tool_written_program_stops_nothing() -> Tested {
 }
 
 #[test]
+fn a_check_that_fails_already_names_no_unjudged_language_until_the_rest_passes() -> Tested {
+    let repo = project(
+        "other-quiet",
+        &[
+            ("web/package.json", "{}\n"),
+            ("web/bunfig.toml", "[test]\n"),
+        ],
+    )?;
+    write(&repo.root, "cmd/main.go", "package main\n")?;
+    write(&repo.root, "web/app.js", "export const   a = 1;\n")?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(heard.contains("web/app.js format"), "{heard}");
+    assert!(!heard.contains("Go changed, and no job"), "{heard}");
+    write(&repo.root, "web/app.js", "export const a = 1;\n")?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(heard.contains("\nGo changed, and no job"), "{heard}");
+    Ok(())
+}
+
+#[test]
 fn a_deleted_file_is_named_too() -> Tested {
     let repo = project("other-deleted", &[("test_app.py", GOOD)])?;
     fs::remove_file(repo.root.join("test_app.py"))?;
