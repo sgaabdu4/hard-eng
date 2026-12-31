@@ -2168,7 +2168,7 @@ fn a_regression_row_is_refused_until_its_run_is_stored() -> Result<(), Box<dyn E
     let line = answer.line("proof-missing: ")?;
     assert!(line.contains(CRITERIA), "{line}");
     let told = case.follow(line)?;
-    assert!(told.contains("verified 1 rows"), "{told}");
+    assert!(told.contains("pass for 1 rows"), "{told}");
     judged(&case)?.allows("Proof: 1 criteria file of this change is verified.");
     fs::write(case.repo.root.join("SUPPORT.md"), "late\n")?;
     let case = case.with_commit(&["-m", "late"])?;

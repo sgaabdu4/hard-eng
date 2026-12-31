@@ -334,7 +334,7 @@ fn a_clean_join_of_the_default_branch_judges_no_landed_row_again() -> Tested {
     lab.git(&["switch", "-q", "work"])?;
     lab.git(&["merge", "-q", "--no-ff", "-m", "join main", "main"])?;
     let said = verify(&lab)?;
-    said.says(0, &["total-is-kept", "verified 1 rows"]);
+    said.says(0, &["total-is-kept", "pass for 1 rows"]);
     assert!(!said.out.contains("proved"), "{said:?}");
     Ok(())
 }

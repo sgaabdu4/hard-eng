@@ -118,7 +118,7 @@ fn a_python_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -
     let project = Project::new("python-proved")?;
     let told = project.proved(NAME, TEST, FIXED)?;
     let line = "row 1 (total): proved; the test of tests/test_total.py fails on the old code";
-    says(&told, 0, &[line, "verified 1 rows"]);
+    says(&told, 0, &[line, "pass for 1 rows"]);
     says(&project.plan("verify")?, 0, &["This is the stored result"]);
     let raises = "import pytest\n\nfrom shop.total import add\n\n\n@pytest.mark.parametrize(\"b\", [0, 1])\ndef test_refuses(b: int) -> None:\n    if b == 0:\n        assert add(1, b) == 1\n        return\n    with pytest.raises(ValueError):\n        add(1, b)\n";
     let fix = "def add(a: int, b: int) -> int:\n    if b == 1:\n        raise ValueError\n    return a + b\n";
@@ -190,7 +190,7 @@ fn a_plan_reads_the_tests_of_a_python_file() -> Tested {
     project.write(&[("tests/test_total.py", TEST)])?;
     says(&project.plan("plan")?, 0, &["0 wait"]);
     project.commit(&[])?;
-    says(&project.plan("verify")?, 0, &["verified 1 rows"]);
+    says(&project.plan("verify")?, 0, &["pass for 1 rows"]);
     project.commit(&[(CRITERIA, &row("test", "test_subtracts"))])?;
     let none = "tests/test_total.py holds no test of this name";
     says(
