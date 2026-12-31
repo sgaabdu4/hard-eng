@@ -149,11 +149,11 @@ proved_notes() {
         fi
         printf '%s\n' "$proofs" | while IFS= read -r proof; do
             case $proof in
-            Gone:*)
+            (Gone:*)
                 name=${proof#Gone: }
                 grep -qxF -- "$name" "$lists/gone" || echo "$lead: no commit since $last says Gone: $name"
                 ;;
-            *)
+            (*)
                 if ! grep -qxF -- "$proof" "$lists/now"; then
                     echo "$lead: no test $proof"
                 elif grep -qxF -- "$proof" "$lists/before"; then
