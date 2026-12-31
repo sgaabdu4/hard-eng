@@ -375,7 +375,8 @@ fn went_with_its_code(
             return Ok(false);
         }
         let scripts: BTreeMap<String, String> = next.into_iter().zip(texts).collect();
-        let Some(named) = graph::named_by(manifests.path(), &files, &scripts) else {
+        let Some(named) = graph::named_by(manifests.path(), &files, &loaded.separate, &scripts)
+        else {
             return Ok(false);
         };
         if named.intersection(&stays).any(has_code) {
@@ -651,7 +652,7 @@ fn no_package(
         &left_out(options, &records),
     )
     .map(|disk| {
-        let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+        let judged = key::judge(&loaded.root, &loaded.separate, &loaded.pick, &disk);
         (disk, judged)
     });
     let refusal = read
@@ -1306,6 +1307,7 @@ impl<'a> Naming<'a> {
                 bun: &bun,
                 flags: &BUN_FLAGS,
                 packages: self.owners,
+                separate: &self.loaded.separate,
                 starts: self
                     .plans
                     .iter()
@@ -1550,7 +1552,7 @@ impl Reuse {
         })?;
         let loaded = naming.loaded;
         let disk = disk.map(|disk| {
-            let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+            let judged = key::judge(&loaded.root, &loaded.separate, &loaded.pick, &disk);
             (disk, judged)
         });
         Ok((

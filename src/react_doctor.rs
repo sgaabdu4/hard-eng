@@ -150,7 +150,12 @@ fn script_name(file: &str) -> Option<&str> {
 
 /// The files that a change can make faulty without a touch: the ones that import a changed file, and
 /// the pages below a changed layout. Only a package that the change touches has them.
-pub(crate) fn near(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -> BTreeSet<String> {
+pub(crate) fn near(
+    root: &Path,
+    separate: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
+    changes: &[Change],
+) -> BTreeSet<String> {
     let packages = packages(root, listed.iter());
     let changed: BTreeSet<&str> = changes.iter().map(|one| one.path.as_str()).collect();
     let touched: BTreeSet<&String> = changes
@@ -182,7 +187,7 @@ pub(crate) fn near(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -
                 .any(|folder| above(file).any(|one| one == *folder))
     };
     let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (from, to) in graph::script_imports_of(root, &files, &changed) {
+    for (from, to) in graph::script_imports_of(root, &files, separate, &changed) {
         importers.entry(to).or_default().insert(from);
     }
     let few = importers

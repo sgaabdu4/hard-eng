@@ -138,7 +138,8 @@ struct State {
 pub(crate) type OwnNames = Option<BTreeSet<String>>;
 
 pub fn pick(base: &Path, head: &Path, changed: &[String]) -> Pick {
-    pick_with(base, head, changed, Vec::new(), ByPath::new()).0
+    let listed = separate(head);
+    pick_with(base, head, changed, Vec::new(), ByPath::new(), &listed).0
 }
 
 pub(crate) fn pick_with(
@@ -147,20 +148,21 @@ pub(crate) fn pick_with(
     changed: &[String],
     forced: Vec<Cause>,
     by_path: ByPath,
+    listed: &BTreeSet<String>,
 ) -> (Pick, OwnNames) {
     let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
     let lock = installed::lock(head);
-    let listed = separate(head);
-    let states = [
-        load(base, &real_root, Side::Base, lock.as_ref(), &listed),
-        load(head, &real_root, Side::Head, lock.as_ref(), &listed),
+    let mut states = [
+        load(base, &real_root, Side::Base, lock.as_ref(), listed),
+        load(head, &real_root, Side::Head, lock.as_ref(), listed),
     ];
+    let unmatched = listed_locks(head, listed, &mut states);
     let names = states[1].names.clone();
     let mut causes: BTreeSet<Cause> = states
         .iter()
         .flat_map(|state| state.problems.iter().cloned())
         .chain(forced)
-        .chain(unmatched(head, &listed, &states[1].packages))
+        .chain(unmatched)
         .collect();
     let all: BTreeSet<String> = states
         .iter()
@@ -170,7 +172,7 @@ pub(crate) fn pick_with(
     let [was_one, is_one] = states
         .each_ref()
         .map(|state| state.packages.contains(ONE_PACKAGE));
-    if was_one != is_one || separate(base) != listed {
+    if was_one != is_one || separate(base) != *listed {
         causes.insert(Cause::OtherShape);
     }
 
@@ -250,32 +252,57 @@ pub(crate) fn separate(root: &Path) -> BTreeSet<String> {
         .collect()
 }
 
-/// Only a caller with the real root lock reads these, because a lock can be big.
-fn unmatched(root: &Path, listed: &BTreeSet<String>, packages: &BTreeSet<String>) -> Vec<Cause> {
-    let is_same = |folder: &String| {
+/// Judges the lock of each folder of `packages` and adds the folders that its packages come from by a path.
+/// Only a caller with the real root lock asks, because a lock can be big.
+fn listed_locks(root: &Path, listed: &BTreeSet<String>, states: &mut [State]) -> Vec<Cause> {
+    let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let head = states.last().map(|state| state.packages.clone());
+    let mut causes = Vec::new();
+    for folder in listed.intersection(&head.unwrap_or_default()) {
         let manifest = read_json(root, &join(folder, "package.json"));
         let lock = installed::lock(&root.join(folder));
-        manifest
+        let held = manifest
             .zip(lock)
-            .is_some_and(|(manifest, lock)| lock.differs(&[("", &manifest)]).is_none())
-    };
-    let own = listed.iter().filter(|folder| packages.contains(*folder));
-    own.filter(|folder| !is_same(folder))
-        .map(|folder| Cause::SeparateLock {
-            folder: folder.clone(),
-        })
-        .collect()
+            .filter(|(manifest, lock)| lock.differs(&[("", manifest)]).is_none());
+        let Some((_, lock)) = held else {
+            causes.push(Cause::SeparateLock {
+                folder: folder.clone(),
+            });
+            continue;
+        };
+        let paths = lock.placed.iter().filter_map(|one| path_in_spec(&one.spec));
+        let dirs: Vec<String> = paths
+            .filter_map(|rest| map_path(root, &real_root, folder, rest))
+            .collect();
+        for state in states.iter_mut() {
+            let owners = dirs
+                .iter()
+                .filter_map(|dir| owner(state.packages.iter(), dir));
+            let owners: Vec<String> = owners.cloned().collect();
+            if let Some(edges) = state.edges.get_mut(folder) {
+                edges.extend(owners);
+            }
+        }
+    }
+    causes
 }
 
 pub fn with_dependencies(
     root: &Path,
     dirs: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, Option<Cause>> {
+    with_listed(root, &separate(root), dirs)
+}
+
+pub(crate) fn with_listed(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    dirs: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, Option<Cause>> {
     let real_root = root.canonicalize().map_err(|_| None)?;
     let lock = installed::lock(root);
-    let listed = separate(root);
-    let state = load(root, &real_root, Side::Head, lock.as_ref(), &listed);
-    let unmatched = unmatched(root, &listed, &state.packages);
+    let mut state = load(root, &real_root, Side::Head, lock.as_ref(), listed);
+    let unmatched = listed_locks(root, listed, std::slice::from_mut(&mut state));
     if let Some(cause) = state.problems.into_iter().chain(unmatched).next() {
         return Err(Some(cause));
     }

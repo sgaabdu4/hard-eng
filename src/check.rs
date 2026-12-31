@@ -69,6 +69,7 @@ struct Context<'a> {
     format: Split,
     pick: Pick,
     head_packages: BTreeSet<String>,
+    separate: BTreeSet<String>,
     is_emptied: bool,
     untyped: BTreeSet<String>,
     has_package: bool,
@@ -137,6 +138,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         format: asked.format,
         pick: loaded.pick,
         head_packages: loaded.head_packages,
+        separate: loaded.separate,
         is_emptied,
         untyped: loaded.untyped.into_iter().map(|one| one.package).collect(),
         has_package: loaded.has_package,
@@ -510,6 +512,7 @@ fn attempt(
         base: context.base.clone(),
         tree: context.tree.clone(),
         added: added.clone(),
+        separate: context.separate.clone(),
         store: store.cloned(),
         key: secrets_key
             .as_deref()
@@ -564,6 +567,7 @@ fn attempt(
             tree: context.tree.clone(),
             changes: context.changes.clone(),
             packages: packages.clone(),
+            separate: context.separate.clone(),
             lints: dart.lints.clone(),
             sdk: (*language == Language::DartRules)
                 .then(|| crate::analyzer::dart_sdk(&context.root, context.store).ok())
@@ -1199,7 +1203,7 @@ impl Context<'_> {
 
     fn judged(&self, disk: &key::Disk) -> &Result<(), key::Unnamed> {
         self.judged
-            .get_or_init(|| key::judge(&self.root, &self.pick, disk))
+            .get_or_init(|| key::judge(&self.root, &self.separate, &self.pick, disk))
     }
 
     fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
@@ -2030,7 +2034,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
         Ok(disk) => disk,
         Err(cause) => return Ok(refused(tree, cause.0)),
     };
-    let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+    let judged = key::judge(&loaded.root, &loaded.separate, &loaded.pick, &disk);
     let files = work::lintable(&loaded.root, &loaded.changes);
     let format = Split::of(&loaded.root, &loaded.base, &files)?;
     let owner = Owner {

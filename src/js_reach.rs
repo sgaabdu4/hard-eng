@@ -200,13 +200,19 @@ impl<'a> Project<'a> {
             .filter(|(file, _)| file.ends_with(".json"));
         let settings = settings.map(|(file, text)| ((*file).clone(), Some(text.clone())));
         let own = loaded.own_names.clone().unwrap_or_default();
-        let mut edges = graph::named_edges(&loaded.root, &loaded.listed, &own, settings.collect());
+        let mut edges = graph::named_edges(
+            &loaded.root,
+            &loaded.listed,
+            &loaded.separate,
+            &own,
+            settings.collect(),
+        );
         for file in std::mem::take(&mut edges.unknown) {
             let text = loaded.text(&file).unwrap_or_default();
             let (text, folders) = folders(&file, &text);
             let scripts = BTreeMap::from([(file.clone(), text)]);
             let named = (!folders.is_empty())
-                .then(|| graph::named_by(&loaded.root, &loaded.listed, &scripts))
+                .then(|| graph::named_by(&loaded.root, &loaded.listed, &loaded.separate, &scripts))
                 .flatten();
             let Some(named) = named else {
                 edges.unknown.insert(file);

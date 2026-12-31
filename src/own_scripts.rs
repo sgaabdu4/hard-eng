@@ -19,10 +19,11 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     let loaded = work::load(root, &options.base)?;
     let picked = loaded.pick.packages();
     let picked: BTreeSet<String> = picked.into_iter().map(str::to_owned).collect();
-    let all = graph::packages(root);
+    let all = graph::packages_of(root, &loaded.separate);
     let mut touched = picked.clone();
     // A package can load what the build of another one makes.
-    let mut built = graph::with_dependencies(root, &picked).unwrap_or_else(|_| picked.clone());
+    let mut built =
+        graph::with_listed(root, &loaded.separate, &picked).unwrap_or_else(|_| picked.clone());
     let mut played = BTreeSet::new();
     // The graph leaves out the top folder of a project with workspaces, and its scripts can start anything.
     if !loaded.changes.is_empty() {
@@ -75,7 +76,7 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
                 failed.push(format!("{}: the browsers of Playwright", graph::shown(dir)));
             }
         }
-        for dir in in_order(root, &owners) {
+        for dir in in_order(root, &loaded.separate, &owners) {
             let name = format!("{}: {script}", graph::shown(dir));
             println!("hard-eng scripts: {name}");
             if start(root, bun, dir, &["run", script])? {
@@ -264,10 +265,10 @@ fn plays(programs: &[Vec<String>]) -> bool {
 }
 
 /// A package stands after those that it depends on.
-fn in_order<'a>(root: &Path, dirs: &[&'a String]) -> Vec<&'a String> {
+fn in_order<'a>(root: &Path, separate: &BTreeSet<String>, dirs: &[&'a String]) -> Vec<&'a String> {
     let below = |dir: &String| {
         let only = BTreeSet::from([dir.clone()]);
-        graph::with_dependencies(root, &only).map_or(0, |found| found.len())
+        graph::with_listed(root, separate, &only).map_or(0, |found| found.len())
     };
     let mut sorted = dirs.to_vec();
     sorted.sort_by_cached_key(|dir| (**dir == ONE_PACKAGE, below(dir)));

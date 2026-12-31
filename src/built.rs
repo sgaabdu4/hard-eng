@@ -11,11 +11,13 @@ use std::process::{Command, Output};
 
 /// The packages that `files` can load whose own entry file is not there and that have a script `build`.
 pub(crate) fn missing(root: &Path, files: &BTreeSet<&str>) -> BTreeSet<String> {
-    let all = graph::packages(root);
+    let separate = graph::separate(root);
+    let all = graph::packages_of(root, &separate);
     let owners = files
         .iter()
         .filter_map(|file| graph::owner(all.iter(), file));
-    let mut found = graph::with_dependencies(root, &owners.cloned().collect()).unwrap_or_default();
+    let mut found =
+        graph::with_listed(root, &separate, &owners.cloned().collect()).unwrap_or_default();
     found.retain(|package| {
         let manifest = git::read_project_file(root, &join(package, "package.json"));
         let manifest: Option<Value> = manifest.and_then(|text| serde_json::from_slice(&text).ok());
