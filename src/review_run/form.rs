@@ -29,7 +29,7 @@ pub(super) fn faults(text: &str) -> Vec<String> {
             continue;
         };
         let known = ["place", "kind", "claim", "trigger", "remedy"];
-        found.extend(fields(&name, finding, &known, &["point", "other_places"]));
+        found.extend(fields(&name, finding, &known, &["point", "again_of", "other_places"]));
         if let Some(kind) = finding.get("kind")
             && !KINDS.iter().any(|known| kind == known)
         {
@@ -47,10 +47,12 @@ pub(super) fn faults(text: &str) -> Vec<String> {
                 Some(_) => found.push(format!("the field {field} of {name} is not a text")),
             }
         }
-        if finding.get("point").is_some_and(|point| !is_number(point)) {
-            found.push(format!(
-                "the field point of {name} is not a whole number from 1"
-            ));
+        for field in ["point", "again_of"] {
+            if finding.get(field).is_some_and(|point| !is_number(point)) {
+                found.push(format!(
+                    "the field {field} of {name} is not a whole number from 1"
+                ));
+            }
         }
         if let Some(place) = finding.get("place") {
             found.extend(place_faults(&format!("the place of {name}"), place));

@@ -1208,10 +1208,11 @@ fn decision(
                 "for each must-fix point find the shared place that causes it and commit a test, its title a plain string, that fails through each way that reaches that place, such as another caller or another input, then repair the listed points at that place and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
-        Step::ChangeApproach { .. } => (
+        Step::ChangeApproach { files } => (
             "change approach",
             format!(
-                "do not patch these files again: choose another design for them, commit, and then run `{again}`; or {decline}."
+                "do not patch these files again. Points that share them: {}. First name in the commit the one cause these points share; the new design covers that cause and the part that holds it, not other parts. Then commit and run `{again}`; or {decline}.",
+                shared(life, files, &decided)
             ),
         ),
     };
@@ -1265,6 +1266,41 @@ fn decision(
         line(&mut out, &format!("Next step: {beside}{next}"));
     }
     Ok((out, clean))
+}
+
+fn shared(life: &Life, files: &BTreeSet<String>, decided: &Decision) -> String {
+    let held = life.history.must_fix_by_round();
+    let mut parts: Vec<String> = files
+        .iter()
+        .filter_map(|file| {
+            let mut rounds = BTreeMap::new();
+            for (number, round, finding) in &held {
+                if finding.files().any(|one| one == file) {
+                    rounds.insert(*number, *round);
+                }
+            }
+            let points: Vec<String> = rounds
+                .iter()
+                .map(|(number, round)| format!("point {number} (round {round})"))
+                .collect();
+            (!points.is_empty()).then(|| format!("{file}: {}", points.join(", ")))
+        })
+        .collect();
+    let round = life.rounds.len();
+    parts.extend(
+        decided
+            .points
+            .iter()
+            .filter(|point| point.blocks())
+            .filter_map(|point| {
+                let of = point.finding.again_of()?;
+                Some(format!(
+                    "point {} (round {round}) is the fault of point {of} again",
+                    point.number
+                ))
+            }),
+    );
+    parts.join("; ")
 }
 
 fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>) {
@@ -1572,7 +1608,7 @@ In another clone than the one that wrote the change, first run `git fetch` and `
 
 Reply with one JSON object and nothing else, in this form:
 {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[{EXAMPLE_FINDING}]}}
-With no defect, reply {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[]}}. `diff` is always this one text: it says which lines you read. Write for <end mark> the word that follows `End mark:` below the diff. It stands nowhere else. When you do not find it, you have only a part of this brief: say so, and give no reply in this form. When Git cannot run in your session, as inside another sandbox, say so, and give no reply in this form. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>.
+With no defect, reply {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[]}}. `diff` is always this one text: it says which lines you read. Write for <end mark> the word that follows `End mark:` below the diff. It stands nowhere else. When you do not find it, you have only a part of this brief: say so, and give no reply in this form. When Git cannot run in your session, as inside another sandbox, say so, and give no reply in this form. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>. When a finding is the fault of a repaired point again, by another way or in another place, give it \"again_of\":<number> and no \"point\".
 Write a file name from the top folder as in the list of changed files. In a name that is not in the list, write a byte outside A-Z a-z 0-9 / . _ - + @ ~ # = , ( ) [ ] {{ }} ! $ & ' and inner spaces as % and two upper-case hex digits.
 
 "
@@ -1776,7 +1812,7 @@ fn told_open(
     let left = life.left_since(change)?;
     let open: Vec<&Point> = decided.points.iter().filter(|point| point.open).collect();
     if !open.is_empty() {
-        out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired. For each repaired one ask what other way reaches the same fault, such as another caller or another input, and try it: one that still fails is a finding of its own.\n");
+        out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired. For each repaired one ask what other way reaches the same fault, such as another caller or another input, and try it: one that still fails is a finding of its own. Give it \"again_of\":<number of the repaired point>.\n");
         for point in &open {
             told_point(out, point);
             told_case(out, life, point.number);
