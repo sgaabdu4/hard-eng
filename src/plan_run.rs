@@ -506,7 +506,7 @@ impl Verifying<'_> {
                     plan_text::not_read(&test.file)
                 } else if test_calls::needs_a_device(&test.file) {
                     plan_text::needs_a_device(&test.file)
-                } else if self.is_of_deno(test) && !languages::is_of_deno(self.root, &test.file) {
+                } else if self.is_unrun_deno(test) {
                     plan_text::no_deno_settings(&test.file)
                 } else if played.contains(&test.file) {
                     plan_text::not_run(&test.file)
@@ -543,7 +543,7 @@ impl Verifying<'_> {
                 judged.faults.push(format!("{name}: {fault}"));
                 continue;
             }
-            if is_regression && self.is_of_deno(test) {
+            if is_regression && self.is_unrun_deno(test) {
                 let fault = plan_text::deno_regression(&test.file);
                 judged.faults.push(format!("{name}: {fault}"));
                 continue;
@@ -736,7 +736,7 @@ impl Verifying<'_> {
         if test_calls::needs_a_device(&test.file) {
             faults.push(plan_text::device_regression(&test.file));
         }
-        if self.is_of_deno(test) {
+        if self.is_unrun_deno(test) {
             faults.push(plan_text::deno_regression(&test.file));
         }
         Ok(faults)
@@ -745,6 +745,11 @@ impl Verifying<'_> {
     fn is_of_deno(&self, test: &NamedTest) -> bool {
         text_of(self.root, &test.file)
             .is_ok_and(|source| test_calls::is_of_deno(&test.file, &source, &test.name))
+    }
+
+    /// A test of Deno with no settings above it, which no command here starts.
+    fn is_unrun_deno(&self, test: &NamedTest) -> bool {
+        self.is_of_deno(test) && !languages::is_of_deno(self.root, &test.file)
     }
 
     /// The form checks that the base holds the file. The test must be there too.

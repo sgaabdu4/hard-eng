@@ -10,7 +10,8 @@ use crate::graph::{join, shown};
 use crate::jobs;
 use crate::plain;
 use crate::private::PrivateFolder;
-use crate::report::{self, CaseEnd, LcovError, Location};
+use crate::regression_run::{Seen, Stop};
+use crate::report::{self, CaseEnd, Ended, LcovError, Location};
 use crate::supply;
 use crate::test_rules::statement_lines;
 use crate::tsc;
@@ -20,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The rights of a test. A project that names some in its task `test` gets no others.
 const RIGHTS: [&str; 6] = [
@@ -148,6 +150,81 @@ fn start_of(text: &str) -> &str {
     lines.find(|line| !line.is_empty()).unwrap_or(text)
 }
 
+fn command(root: &Path, program: &Path, unit: &Unit) -> Command {
+    let mut command = deno::command(program, &root.join(&unit.folder));
+    command.envs(work::TEST_ENV);
+    // The packages of another program above are none of this code.
+    if !unit.has_own_packages() || !root.join(&unit.folder).join("package.json").is_file() {
+        command.env("DENO_NO_PACKAGE_JSON", "1");
+    }
+    command
+}
+
+/// One test file of Deno in `place`, a checkout of `commit`, started from the folder of its settings with the rights
+/// that they give. `root` is the project on the disk.
+pub(crate) fn replay(
+    root: &Path,
+    place: &Path,
+    commit: &str,
+    file: &str,
+    lease: &Booking<'_>,
+) -> Result<Seen, CheckError> {
+    let program = match supply::installed(deno::TOOL) {
+        Ok(program) => program,
+        Err(said) => {
+            let next = format!("Next step: run hard-eng tools install {}", deno::TOOL);
+            return Ok(Err(Stop::NotRun(format!("{said}. {next}"))));
+        }
+    };
+    let mut listed: BTreeSet<String> = git::files_at(root, commit, ".")?.into_iter().collect();
+    listed.insert(file.to_owned());
+    let read = |path: &str| git::read_project_file(place, path);
+    let view = View {
+        listed,
+        read: &read,
+    };
+    let units = view.units();
+    let Some(unit) = units
+        .iter()
+        .find(|unit| unit.files.iter().any(|one| one == file))
+    else {
+        return Ok(Err(Stop::NotRun(format!(
+            "the commit {commit} holds no deno.json above {file}, so Deno cannot run it there"
+        ))));
+    };
+    let settings = unit.settings.as_ref().and_then(|path| read(path));
+    let settings = settings.and_then(|bytes| String::from_utf8(bytes).ok());
+    let out = work::TempFolder::create("hard-eng-replay")?;
+    let junit = out.path().join("junit.xml");
+    let mut flag = OsString::from("--junit-path=");
+    flag.push(&junit);
+    let mut command = command(place, &program, unit);
+    command
+        .args(["test", "--no-check"])
+        .args(rights(settings.as_deref()))
+        .args(unit.flags(place))
+        .arg(flag)
+        .args(unit.inside(&[file.to_owned()]));
+    lease.output(command).map_err(io)?;
+    let Ok(text) = fs::read_to_string(&junit) else {
+        return Ok(Err(Stop::NoReport));
+    };
+    let Ok(cases) = report::junit_ended(&text) else {
+        return Ok(Err(Stop::NoReport));
+    };
+    Ok(Ok(cases.into_iter().map(ended).collect()))
+}
+
+/// Deno names no kind of failure, so only its message tells a failed assertion from an error before the check.
+fn ended(mut case: Ended) -> Ended {
+    if let CaseEnd::Failed(_) = case.end {
+        let said = case.said.as_deref().unwrap_or_default();
+        let is_check = said.starts_with("Uncaught AssertionError");
+        case.end = CaseEnd::Failed(is_check.then(|| "AssertionError".to_owned()));
+    }
+    case
+}
+
 struct Verify<'a> {
     loaded: &'a Loaded,
     dir: &'a Path,
@@ -155,15 +232,8 @@ struct Verify<'a> {
 }
 
 impl Verify<'_> {
-    fn command(&self, unit: &Unit) -> std::process::Command {
-        let root = &self.loaded.root;
-        let mut command = deno::command(&self.program, &root.join(&unit.folder));
-        command.envs(work::TEST_ENV);
-        // The packages of another program above are none of this code.
-        if !unit.has_own_packages() || !root.join(&unit.folder).join("package.json").is_file() {
-            command.env("DENO_NO_PACKAGE_JSON", "1");
-        }
-        command
+    fn command(&self, unit: &Unit) -> Command {
+        command(&self.loaded.root, &self.program, unit)
     }
 
     /// The findings, and the cover when a test ran.

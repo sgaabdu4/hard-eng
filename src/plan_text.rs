@@ -302,7 +302,7 @@ pub(crate) fn device_regression(file: &str) -> String {
 
 pub(crate) fn deno_regression(file: &str) -> String {
     format!(
-        "{file} holds a test of Deno, and a regression row needs a test that bun test runs on the old code. Next step: give this row the kind test."
+        "{file} holds a test of Deno, and no deno.json stands in a folder above it, so no command of hard-eng runs it on the old code. Next step: add that file."
     )
 }
 

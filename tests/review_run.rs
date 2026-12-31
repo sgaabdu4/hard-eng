@@ -4887,3 +4887,59 @@ fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
     );
     Ok(())
 }
+
+const TOTAL: &str = "functions/total.ts";
+const TOTAL_TEST: &str = "functions/total.test.ts";
+
+fn total(sign: &str) -> String {
+    format!("export const total = (a: number, b: number): number => a {sign} b;\n")
+}
+
+/// A test of Deno that throws `fault` when the sum is wrong.
+fn total_test(fault: &str) -> String {
+    format!(
+        "import {{ total }} from \"./total.ts\";\n\nclass AssertionError extends Error {{\n  constructor(message: string) {{\n    super(message);\n    this.name = \"AssertionError\";\n  }}\n}}\n\nDeno.test(\"adds\", () => {{\n  if (total(2, 3) !== 5) {{\n    throw new {fault}(\"expected 5\");\n  }}\n}});\n"
+    )
+}
+
+/// #2127: Deno runs the test from the folder of its settings, and only a failed assertion counts as the fault.
+#[test]
+fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
+    for (name, fault, settings) in [
+        ("review-case-deno", "AssertionError", "functions/deno.json"),
+        ("review-case-deno-error", "Error", "functions/deno.json"),
+        (
+            "review-case-deno-bare",
+            "AssertionError",
+            "functions/notes.json",
+        ),
+    ] {
+        let lab = Lab::new(name)?;
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit(settings, "{}\n")?;
+        lab.git(&["switch", "-q", "-C", "work", "main"])?;
+        lab.commit(TOTAL, &total("-"))?;
+        command::link_tools(&lab.data.join("hard-eng/tools"))?;
+        lab.reply(&must_fix(TOTAL))?.is(1, "repair");
+        lab.commit(TOTAL_TEST, &total_test(fault))?;
+        let words = ["--case", "1", "--test", TOTAL_TEST, "--title", "adds"];
+        let kept = lab.start_once(&[&["review", "--base", "main"], &words[..]].concat())?;
+        assert_eq!(kept.code, Some(0), "{kept:?}");
+        lab.commit(TOTAL, &total("+"))?;
+        let brief = lab.show()?;
+        if fault == "Error" {
+            brief.refuses("Point 1: ");
+            continue;
+        }
+        if !settings.ends_with("deno.json") {
+            brief.refuses(
+                "Point 1: not run: functions/total.test.ts holds a test of Deno, and no deno.json",
+            );
+            continue;
+        }
+        brief.is_brief(2);
+        let told = format!("\n  case: the test \"adds\" in {TOTAL_TEST} failed before the repair");
+        assert!(brief.out.contains(&told), "{brief:?}");
+    }
+    Ok(())
+}
