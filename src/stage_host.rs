@@ -85,7 +85,8 @@ const INPUTS: &str = "the definition or tool pin of the run tree cannot be read"
 const NO_HOST_JOB: &str = "no host job runs this job";
 /// The step of `text/ci.yml` that runs the command of the job.
 pub(crate) const RUN_STEP: &str = "Run the command";
-const SKIPPED_CACHE: &str = "Run actions/cache@";
+/// The cache step of `text/ci.yml`, by its full pin; a project's own cache step is not skipped.
+const SKIPPED_CACHE: &str = "Run actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
 const SKIPPED_STEPS: [&str; 2] = [
     "Install the pinned engine of Safari",
     "Install the system packages of that engine",
@@ -513,8 +514,7 @@ fn steps_fault(steps: &[Step]) -> Result<(), &'static str> {
     holds(!steps.is_empty(), "jobs.jobs[].steps")?;
     for step in steps {
         holds(step.status == "completed", "jobs.jobs[].steps[].status")?;
-        let may_skip =
-            step.name.starts_with(SKIPPED_CACHE) || SKIPPED_STEPS.contains(&step.name.as_str());
+        let may_skip = step.name == SKIPPED_CACHE || SKIPPED_STEPS.contains(&step.name.as_str());
         holds(
             match step.conclusion.as_deref() {
                 Some("success") => true,
