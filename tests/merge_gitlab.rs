@@ -248,6 +248,9 @@ fn start(merging: Merging) -> std::io::Result<Fake> {
             .split_once('?')
             .unwrap_or((seen.target.as_str(), ""));
         let rest = path.strip_prefix(PREFIX).unwrap_or_default();
+        if let Some(refused) = fake_gitlab::login_token_refused(seen) {
+            return refused;
+        }
         if is_put(seen) {
             if rest != "/merge_requests/7/merge" {
                 return Reply::missing();
@@ -368,7 +371,8 @@ fn each_method_is_sent_one_time_with_the_judged_head_and_read_back() -> Tested {
             return Err(format!("not one PUT: {:?}", answer.calls).into());
         };
         assert_eq!(put.target, format!("{PREFIX}/merge_requests/7/merge"));
-        assert_eq!(put.header("private-token").as_deref(), Some(TOKEN));
+        assert_eq!(put.header("private-token"), None);
+        assert_eq!(put.header("authorization"), Some(format!("Bearer {TOKEN}")));
         let (_, body) = put.request.split_once("\r\n\r\n").ok_or("no body")?;
         assert_eq!(
             serde_json::from_str::<Value>(body)?,
