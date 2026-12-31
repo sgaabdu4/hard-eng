@@ -41,6 +41,9 @@ pub struct Project {
     /// Commands that say which commit is live, started by `delivered`.
     #[serde(default)]
     pub delivery: Vec<Delivery>,
+    /// The longest that a job of CI may run before `decide` refuses the merge.
+    #[serde(default)]
+    pub ci_seconds: Option<u64>,
     /// What the settings and the code of a backend function do not tell.
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
