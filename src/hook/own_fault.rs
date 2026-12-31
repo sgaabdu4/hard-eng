@@ -83,10 +83,23 @@ fn tells(message: &str) -> bool {
         text.match_indices(name).any(|(at, _)| {
             let end = at + name.len();
             let rest = text.get(end..).unwrap_or_default();
+            // The name is a whole word: not "hard engine", not a file such as "hard-eng.json".
+            let starts = text
+                .get(..at)
+                .and_then(|head| head.chars().next_back())
+                .is_none_or(|last| !last.is_alphanumeric() && last != '-' && last != '_');
+            let is_file = rest
+                .strip_prefix('.')
+                .and_then(|more| more.chars().next())
+                .is_some_and(char::is_alphanumeric);
+            if !starts || !ends(&text, end) || is_file {
+                return false;
+            }
             // The owner form names a part of Hard Eng first: "hard eng's guard was wrong", or "hard eng's limitation".
-            let (rest, end) = match rest.strip_prefix("'s ") {
-                Some(part) => (part, end + 3),
-                None => (rest, end),
+            // Only there may one more word stand between the name and the words of a fault.
+            let (rest, end, is_owner) = match rest.strip_prefix("'s ") {
+                Some(part) => (part, end + 3, true),
+                None => (rest, end, false),
             };
             let after = |rest: &str, end: usize| {
                 AFTER_NAME.iter().any(|words| {
@@ -97,6 +110,7 @@ fn tells(message: &str) -> bool {
             };
             let next_word = rest
                 .split_once(' ')
+                .filter(|_| is_owner)
                 .map(|(word, more)| (more, end + word.len() + 1));
             let is_after =
                 after(rest, end) || next_word.is_some_and(|(more, end)| after(more, end));
@@ -139,6 +153,10 @@ mod tests {
             "This is no fault of Hard Eng.",
             "There is no need to work around Hard Eng.",
             "It is not that Hard Eng was wrong.",
+            "The not_judged entry in hard-eng.json was wrong, so I fixed it.",
+            "The hard engine was wrong about the load.",
+            "A hard engineering choice was wrong.",
+            "Hard Eng output was wrong here.",
         ] {
             let is_told = said.contains("issues/new");
             assert_eq!(tells(said), is_told, "{said}");
