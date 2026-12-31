@@ -361,7 +361,8 @@ fn environment_name<'t>(code: Code<'t>, condition: Node<'t>) -> Option<&'t str> 
     is_env.then(|| code.property(read)).flatten()
 }
 
-/// The names of the environment that a GitHub workflow sets for a job that runs Playwright, there or around it.
+/// The names of the environment that a GitHub workflow sets for the step that runs Playwright: in the workflow, the job
+/// or that step itself, never in another step.
 fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
     let top = git::repository(root).unwrap_or_else(|_| root.to_owned());
     let mut set = BTreeSet::new();
@@ -398,18 +399,21 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
                     .and_then(yaml_serde::Value::as_str)
                     .is_some_and(|run| run.contains("playwright test"))
             };
-            if steps.iter().any(runs) {
+            // The workflow's and the job's values reach every step; a step's own values reach only that step.
+            let playwright: Vec<&yaml_serde::Value> =
+                steps.iter().copied().filter(|step| runs(step)).collect();
+            if !playwright.is_empty() {
                 set.extend(keys(workflow.get("env")));
                 set.extend(keys(job.get("env")));
-                set.extend(steps.iter().flat_map(|step| keys(step.get("env"))));
+                set.extend(playwright.iter().flat_map(|step| keys(step.get("env"))));
             }
         }
     }
     set
 }
 
-/// Calls that run around tests and are no test themselves.
-const HOOKS: [&str; 4] = ["beforeEach", "afterEach", "beforeAll", "afterAll"];
+/// Calls that run around tests or inside one and are no test themselves: a step that returns early ends only that step.
+const HOOKS: [&str; 5] = ["beforeEach", "afterEach", "beforeAll", "afterAll", "step"];
 
 /// A test whose body starts with `if (<condition>) return;` passes with no check where the condition holds.
 fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
@@ -433,7 +437,8 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         let is_test = code::taker(function)
             .and_then(|call| field(call, "function"))
             .is_some_and(|called| {
-                code.is_test(called) && !HOOKS.iter().any(|hook| code.said(called).ends_with(hook))
+                let last = code.said(called).rsplit('.').next().unwrap_or_default();
+                code.is_test(called) && !HOOKS.contains(&last)
             });
         let first = field(function, "body")
             .filter(|body| is_test && body.kind() == "statement_block")
