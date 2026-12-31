@@ -775,7 +775,7 @@ impl Progress {
         let tree = self.tree.lock().unwrap_or_else(PoisonError::into_inner);
         let tree = tree.as_deref().filter(|_| !has_helper);
         format!(
-            "out of time {} {}",
+            "{OUT_OF_TIME}{} {}",
             self.command(),
             tree.unwrap_or_default()
         )
@@ -1124,13 +1124,17 @@ fn turn_end(
             };
             let unknown = ", so nothing is known about this turn end";
             let line = unfinished(&what, unknown, &found, &progress.command());
-            return unheard(progress.out_of_time(has_helper), line);
+            let state = progress.out_of_time(has_helper);
+            if fault == RecvTimeoutError::Disconnected {
+                return unheard(state, line);
+            }
+            return out_of_time(&blocks, state, line, has_helper);
         }
     };
     let first = failure.lines.first().map_or("", String::as_str);
     if failure.answer == Answer::TellEachTime {
         let state = progress.out_of_time(has_helper);
-        return unheard(state, failure.lines.join("\n"));
+        return out_of_time(&blocks, state, failure.lines.join("\n"), has_helper);
     }
     if has_helper && failure.answer == Answer::Block {
         let line = format!(
@@ -1160,6 +1164,31 @@ fn turn_end(
     }
     let reason = repeat::reason(progress, &failure);
     let reply = Reply::Block(format!("{reason}\n{WHOLE_ANSWER}"));
+    (Some(reply), Open::Heard)
+}
+
+/// A check that ran out of time holds the turn end once for these files, so that the agent runs it in full before it ends; then
+/// it only tells, so that a slow machine makes no loop. A helper of the session changes the files all the time, so it only tells.
+/// The start of the state of a turn end whose check ran out of time.
+const OUT_OF_TIME: &str = "out of time ";
+
+fn out_of_time(
+    blocks: &Slot,
+    state: String,
+    text: String,
+    has_helper: bool,
+) -> (Option<Reply>, Open) {
+    // A slow machine may not even read the base or the files before the limit: such a state does not say which files,
+    // so after a hold for running out of time it only tells.
+    let kept = blocks.read().unwrap_or_default();
+    let is_unknown = state.ends_with(' ') || state.contains("<commit>");
+    let is_same = kept == state || is_unknown && kept.starts_with(OUT_OF_TIME);
+    if has_helper || is_same || !blocks.keep(&state) {
+        return unheard(state, text);
+    }
+    let reply = Reply::Block(format!(
+        "{text} It has no time limit. Repair what it finds before you end the turn.\n{WHOLE_ANSWER}"
+    ));
     (Some(reply), Open::Heard)
 }
 
