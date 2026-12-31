@@ -26,10 +26,15 @@ rule:
             - kind: while_statement
             - kind: do_statement
             - kind: for_statement
-      - inside:
+      # Fake timers replace setTimeout, never Bun.sleep; setSystemTime sets only the date.
+      - not:
+          any:
+            - pattern: Bun.sleep($MS)
+            - pattern: Bun.sleepSync($MS)
+        inside:
           kind: program
           stopBy: end
-          regex: '\b(?:useFakeTimers|FakeTimers|setSystemTime|InstalledClock)\b'
+          regex: '\b(?:useFakeTimers|FakeTimers|InstalledClock)\b'
 constraints:
   MS: {regex: '^(?:[1-9][0-9]{3,}|[1-9][0-9]{0,2}(?:_[0-9]{3})+)$'}
 when:
@@ -47,6 +52,12 @@ bad:
       await new Promise((resolve) => setTimeout(resolve, 1500));
     path: tests/sample.test.ts
     lines: [1]
+  - source: |-
+      setSystemTime(new Date(0));
+      vi.useFakeTimers();
+      await Bun.sleep(2000);
+    path: tests/sample.test.ts
+    lines: [3]
 good:
   - source: 'await waitFor(() => expect(done).toBe(true))'
     path: tests/sample.test.ts

@@ -175,7 +175,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "real-second-waits",
-        "the test waits real seconds, so each run is slow. Give it a fake clock, such as vi.useFakeTimers, jest.useFakeTimers, freezegun or fakeAsync, or wait for the event that it needs",
+        "the test waits real seconds, so each run is slow. Wait for the event that it needs, or replace the wait itself: vi or jest useFakeTimers for setTimeout, fakeAsync for Future.delayed, a patch of time.sleep",
     ),
     (
         "rust-switch-off-guards",

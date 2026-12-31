@@ -19,7 +19,8 @@ rule:
       - inside:
           kind: module
           stopBy: end
-          regex: '\b(?:freezegun|freeze_time|time_machine|FakeClock)\b'
+          # freezegun and time_machine fake the date only: the wait stays real.
+          regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"][\w.]*\bsleep[''"]|(?:time|asyncio)\s*,\s*[''"]sleep[''"])'
 constraints:
   DELAY: {regex: '^(?:[1-9][0-9_]*(?:\.[0-9]+)?)$'}
 when:
@@ -32,6 +33,12 @@ bad:
           asyncio.sleep(2.5)
     path: tests/test_sample.py
     lines: [2, 3]
+  - source: |-
+      from freezegun import freeze_time
+      def test_ends():
+          time.sleep(3)
+    path: tests/test_sample.py
+    lines: [3]
 good:
   - source: 'wait_until(lambda: done)'
     path: tests/test_sample.py
@@ -43,8 +50,9 @@ near:
           time.sleep(1)
     path: tests/test_sample.py
   - source: |-
-      from freezegun import freeze_time
-      time.sleep(3)
+      @mock.patch("time.sleep")
+      def test_ends(sleep):
+          time.sleep(3)
     path: tests/test_sample.py
   - source: 'time.sleep(5)'
     path: app/sample.py
