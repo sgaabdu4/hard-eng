@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   night:
-    # A night with no new commit on the work branch, or a project that releases from it, judges nothing again.
+    # A night with no new head on the work branch, or a project that releases from it, judges nothing again.
     name: night
     if: github.event_name == 'schedule' && github.event.repository.default_branch != '@WORK@'
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
@@ -29,11 +29,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: "@WORK@"
-          fetch-depth: 0
           persist-credentials: false
-      - name: Say if the work branch has a commit of the last day
+      # A night marks the head that it judges, so each head is judged once, whatever the date of its commits or the start of the night.
+      - name: Name the head of the work branch
+        id: head
+        run: |
+          mkdir -p "$RUNNER_TEMP/night"
+          git rev-parse HEAD > "$RUNNER_TEMP/night/head"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: judged
+        with:
+          path: ${{ runner.temp }}/night
+          key: night-${{ steps.head.outputs.sha }}
+      - name: Say if a night judged this head before
         id: due
-        run: test -z "$(git log -1 --since='25 hours ago' --format=%H)" || echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          HEAD_SHA: ${{ steps.head.outputs.sha }}
+          JUDGED: ${{ steps.judged.outputs.cache-hit }}
+        run: test "$JUDGED" = true || echo "head=$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   stage:
     name: stage
