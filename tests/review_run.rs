@@ -466,6 +466,12 @@ fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_hear
         let lab = Lab::new(&format!("review-correct-{kind}"))?;
         let brief = lab.review(&[])?;
         assert!(brief.out.contains(LOST), "{brief:?}");
+        assert!(
+            brief
+                .out
+                .contains("\n- Every way out: when a person leaves"),
+            "{brief:?}"
+        );
         let said = lab.reply(&finding("a.txt", kind, Some(1)))?;
         assert!(!said.out.contains("This branch is a part of"), "{said:?}");
         assert_eq!(said.out.contains(ASK), is_asked, "{kind}: {said:?}");
@@ -506,7 +512,9 @@ fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     lab.reply(NONE)?.is(0, "clean");
     lab.review(&[])?.is(0, "clean");
     lab.commit("a.txt", "second\n")?;
-    lab.review(&[])?.is_brief(2);
+    let again = lab.review(&[])?;
+    again.is_brief(2);
+    assert!(!again.out.contains("\n- Every way out: "), "{again:?}");
     Ok(())
 }
 

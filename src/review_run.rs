@@ -1427,6 +1427,15 @@ fn own_questions(top: &Path, base: &str) -> Result<String, Refusal> {
     })
 }
 
+/// The kinds of fault that later rounds found most when the first one read the whole change without them.
+const WHOLE_QUESTIONS: &str = "Work through each of these for the whole change before you reply, so that no later round finds what this one could:
+- Rights: can a person read or change data of another account, team, home or tenant through a changed line?
+- Every way out: when a person leaves a changed page or form by back, close, reload or another link, what happens to what they typed or chose?
+- Twice and at once: what happens on a double press, a retry, or two people doing the same at the same time?
+- Rules of the business: does each amount, unit, rounding, date and word that the change shows or stores follow a stated rule?
+
+";
+
 fn brief(
     change: &Change,
     objects: &ObjectGit,
@@ -1485,6 +1494,10 @@ Write a file name from the top folder as in the list of changed files. In a name
     }
     let (Part::Whole { why } | Part::New { why, .. }) = &part;
     out.push_str(why);
+    // Later rounds read a repair, also when they read the whole change again, so the list stays with the first.
+    if round == 1 {
+        out.push_str(WHOLE_QUESTIONS);
+    }
     if !left_out.is_empty() {
         let _ = writeln!(
             out,
