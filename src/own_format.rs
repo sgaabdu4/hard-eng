@@ -81,7 +81,7 @@ impl Split {
 }
 
 /// The files that a mark in `.gitattributes` names by their folder or name. A mark that a made-up
-/// file of the same ending gets too is one for every file, and it leaves no file out.
+/// file of the same ending gets too, beside the folder of its `.gitattributes`, is one for every file, and it leaves no file out.
 fn marked(root: &Path, files: &[String]) -> Result<BTreeSet<String>, GitError> {
     // Most projects give no such mark, and then Git need not start.
     let folders: BTreeSet<&Path> = files
@@ -105,9 +105,12 @@ fn marked(root: &Path, files: &[String]) -> Result<BTreeSet<String>, GitError> {
         let above = folders
             .iter()
             .filter(|folder| Path::new(file).starts_with(folder));
+        // A mark of a folder's own `.gitattributes` is a folder mark, so its probe stands one folder up.
         above
             .map(|folder| {
                 folder
+                    .parent()
+                    .unwrap_or(folder)
                     .join(format!("hard-eng-probe-{}", std::process::id()))
                     .join(&name)
             })

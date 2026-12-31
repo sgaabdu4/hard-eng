@@ -258,34 +258,39 @@ fn a_mark_for_every_file_leaves_no_file_out_and_a_mark_on_a_folder_or_a_name_doe
     let long: String = (0..1_100)
         .map(|n| format!("export const  a{n} = {n};\n"))
         .collect();
+    let top = ".gitattributes";
+    let inside = "packages/app-one/lib/generated/.gitattributes";
     let rows = [
-        ("* linguist-vendored", own, true),
-        ("* linguist-generated", own, true),
-        ("*.ts linguist-generated", own, true),
-        ("**/*.ts linguist-vendored", own, true),
+        (top, "* linguist-vendored", own, true),
+        (top, "* linguist-generated", own, true),
+        (top, "*.ts linguist-generated", own, true),
+        (top, "**/*.ts linguist-vendored", own, true),
         (
+            top,
             "packages/app-one/lib/generated/** linguist-generated",
             made,
             false,
         ),
-        ("*.g.ts linguist-generated", suffixed, false),
+        (top, "*.g.ts linguist-generated", suffixed, false),
+        (inside, "* linguist-generated", made, false),
     ];
     let mut wrong = Vec::new();
-    for (mark, file, is_judged) in rows {
+    for (marks, mark, file, is_judged) in rows {
         let path = repo.root.join(file);
         fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         fs::write(&path, &long)?;
-        fs::write(repo.root.join(".gitattributes"), format!("{mark}\n"))?;
+        fs::write(repo.root.join(marks), format!("{mark}\n"))?;
         let (_, said) = run(&repo, "check")?;
         let found = findings(&said, file);
         let is_long = found.iter().any(|line| line.contains(" file-length: "));
         let is_untidy = jobs(&said, file).contains("js-format");
         if (is_long, is_untidy) != (is_judged, is_judged) {
             wrong.push(format!(
-                "{mark}: file-length {is_long}, js-format {is_untidy}, wanted {is_judged}"
+                "{marks} {mark}: file-length {is_long}, js-format {is_untidy}, wanted {is_judged}"
             ));
         }
         fs::remove_file(path)?;
+        fs::remove_file(repo.root.join(marks))?;
     }
     assert_eq!(wrong, Vec::<String>::new());
     Ok(())
