@@ -1,5 +1,5 @@
 //! The newest public version of Hard Eng: the release that its host names as the latest. A run beside a session start
-//! fetches it once a day, so no session and no command waits for the host.
+//! fetches it once an hour, so no session and no command waits for the host.
 use super::rule::{DAY, order};
 use crate::git;
 use crate::hook;
@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::time::UNIX_EPOCH;
 
 pub(crate) const JOB: &str = "ask-newest";
-/// In seconds. How long no session asks again when no answer came.
+/// In seconds. How long no session asks again when no answer came, and how long an answer holds.
 const PAUSE: u64 = 3600;
 /// After how many days without an answer a session says so.
 const SILENT: u64 = 30;
@@ -57,7 +57,7 @@ fn place(repo: &str) -> Option<PathBuf> {
     Some(data.join("newest").join(repo).join("hard-eng.lock"))
 }
 
-/// Starts a run of its own when the copy is a day old. Its answer is for the next session.
+/// Starts a run of its own when the copy is an hour old. Its answer is for the next message or session.
 pub(crate) fn ask(root: &Path) {
     let Some(file) = Pinned::here(root).and_then(|own| place(&own.repo)) else {
         return;
@@ -68,7 +68,7 @@ pub(crate) fn ask(root: &Path) {
     }
     let is_younger = |file: &Path, seconds: u64| age(file).is_some_and(|age| age < seconds);
     let asked = file.with_file_name("asked");
-    if is_younger(&file, DAY) || is_younger(&asked, PAUSE) {
+    if is_younger(&file, PAUSE) || is_younger(&asked, PAUSE) {
         return;
     }
     // The first question on this machine keeps its time, so that a host that never answers is seen.
@@ -89,11 +89,20 @@ fn first_asked(asked: &Path) -> Option<u64> {
     fs::read_to_string(asked).ok()?.parse().ok()
 }
 
-/// What a session hears of newer versions at its start.
-pub(crate) fn start_line(root: &Path) -> Option<String> {
-    if let Some(line) = behind(root).and_then(|behind| behind.line()) {
-        return Some(line);
-    }
+/// Where this machine keeps the newest version for the program that the project pins.
+pub(crate) fn copy(root: &Path) -> Option<PathBuf> {
+    place(&Pinned::here(root)?.repo)
+}
+
+/// The newest version, and what the main session has to do, when the project and its base branch are behind it.
+pub(crate) fn news(root: &Path) -> Option<(String, String)> {
+    let behind = behind(root)?;
+    let line = behind.line()?;
+    Some((behind.there.version, line))
+}
+
+/// What a session hears at its start when no answer came for long.
+pub(crate) fn silent(root: &Path) -> Option<String> {
     let own = Pinned::here(root)?;
     let file = place(&own.repo)?;
     let since = if file.exists() {

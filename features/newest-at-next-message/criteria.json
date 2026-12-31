@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "outcome": "A session in a project on an older Hard Eng hears that a newer version is out within an hour of its release, also on a new machine whose start could not know it yet.",
+  "scope": "The start line and the person's next message in the main session. The start still waits for no host, and a message only looks at the time of one file unless the copy of the newest version changed. Helpers hear nothing. The words of the line stay as they are.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  S[Start] --> A[Ask host<br/>once a day]\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]",
+    "flowchart LR\n  S[Start] --> A[Ask host<br/>once an hour]\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]\n  C --> M[Next message<br/>tells it once]"
+  ],
+  "criteria": [
+    {
+      "id": "next-message",
+      "text": "A session whose start came before the answer hears of the newer version at the next message of the person, one time for each version, and not again when its start told it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "a_session_on_a_new_machine_hears_of_the_newest_version_at_the_next_message"
+      }
+    },
+    {
+      "id": "hourly",
+      "text": "The host is asked again when the copy is an hour old, not a day, and a bad answer changes nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing"
+      }
+    },
+    {
+      "id": "start-waits-for-nothing",
+      "text": "The start still tells nothing it does not know yet and waits for no host.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/versions/newest.rs",
+        "test": "a_session_learns_of_the_newest_version_without_waiting_for_the_host"
+      }
+    },
+    {
+      "id": "silent-where-current",
+      "text": "Nothing is told where the project or its base branch has the version.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/versions/newest.rs",
+        "test": "nothing_is_told_where_the_project_or_its_base_has_the_version"
+      }
+    }
+  ]
+}

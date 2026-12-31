@@ -71,6 +71,11 @@ impl Slot {
         Slot::of("turn-own-fault", session.as_bytes())
     }
 
+    /// The newest version of Hard Eng that one session was told of.
+    pub(super) fn newest(session: &str) -> Slot {
+        Slot::of("turn-newest", session.as_bytes())
+    }
+
     /// What the last start of one session said.
     pub(super) fn greeted(session: &str) -> Slot {
         Slot::of("turn-greeted", session.as_bytes())

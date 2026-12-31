@@ -185,6 +185,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                         heard.message(words),
                         open,
                         long.filter(|_| project(&event).is_ok()),
+                        newest_line(&event).map(|line| line.trim_start().to_owned()),
                     ];
                     let lines: Vec<String> = lines.into_iter().flatten().collect();
                     let line = (!lines.is_empty()).then(|| lines.join("\n"));
@@ -335,6 +336,84 @@ fn beside(root: &Path, session: &str) -> Option<String> {
     })
 }
 
+/// What a start says of newer versions of Hard Eng. A resumed start says it again, as its start text did before.
+fn start_news(root: &Path, session: &str) -> Option<String> {
+    let copy = newest::copy(root)?;
+    let news = newest::news(root);
+    let told = news.as_ref().map(|(version, _)| version.as_str());
+    if let Some(text) = Seen::at(&copy, told).text() {
+        Slot::newest(session).keep(&text);
+    }
+    match news {
+        Some((_, line)) => Some(line),
+        None => newest::silent(root),
+    }
+}
+
+/// A newer version of Hard Eng, one time for each version in a session: a start on a new machine cannot know it yet,
+/// so the next message of the person tells it once the run beside the start has the answer. Each message looks only at
+/// the time of the copy, and at the project only when the copy changed.
+fn newest_line(event: &Event) -> Option<String> {
+    let slot = Slot::newest(&event.session);
+    let seen = Seen::read(&slot.read()?)?;
+    let now = Seen::at(&seen.copy, seen.told.as_deref());
+    if now.written == seen.written {
+        return None;
+    }
+    let root = project(event).ok()?;
+    let news = newest::news(&root);
+    let version = news.as_ref().map(|(version, _)| version.as_str());
+    let told = version.or(seen.told.as_deref());
+    slot.keep(&Seen::at(&seen.copy, told).text()?);
+    news.filter(|(version, _)| seen.told.as_ref() != Some(version))
+        .map(|(_, line)| line)
+}
+
+/// What one session knows of the copy of the newest version: where it is, when it was written, and which version it
+/// was told of.
+struct Seen {
+    copy: PathBuf,
+    written: String,
+    told: Option<String>,
+}
+
+impl Seen {
+    fn at(copy: &Path, told: Option<&str>) -> Seen {
+        let written = fs::metadata(copy).and_then(|found| found.modified()).ok();
+        let written = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
+        Seen {
+            copy: copy.to_owned(),
+            written: written
+                .map(|at| at.as_nanos().to_string())
+                .unwrap_or_default(),
+            told: told.map(str::to_owned),
+        }
+    }
+
+    /// None for a data folder whose name is no text: its session then hears of newer versions at its start only.
+    fn text(&self) -> Option<String> {
+        let copy = self.copy.to_str()?;
+        Some(format!(
+            "{}\n{}\n{copy}",
+            self.written,
+            self.told.as_deref().unwrap_or("")
+        ))
+    }
+
+    fn read(text: &str) -> Option<Seen> {
+        let mut lines = text.splitn(3, '\n');
+        let written = lines.next()?.to_owned();
+        let told = Some(lines.next()?)
+            .filter(|told| !told.is_empty())
+            .map(str::to_owned);
+        Some(Seen {
+            written,
+            told,
+            copy: PathBuf::from(lines.next()?),
+        })
+    }
+}
+
 /// A resumed session still holds what its last start said, so the same line is not said again, unless findings are open.
 fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool) -> Option<String> {
     let root = project(event).ok()?;
@@ -391,7 +470,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
         blocked_write::start_line(&root).unwrap_or_default(),
         drift.unwrap_or_default(),
         (!is_helper)
-            .then(|| newest::start_line(&root))
+            .then(|| start_news(&root, &event.session))
             .flatten()
             .unwrap_or_default()
     );

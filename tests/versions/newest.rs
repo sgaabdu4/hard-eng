@@ -157,16 +157,62 @@ fn a_session_learns_of_the_newest_version_without_waiting_for_the_host() -> Fine
     Ok(())
 }
 
+/// A message of the person to the session.
+fn says(ground: &Ground, helper: Option<&str>) -> Result<String, Box<dyn Error>> {
+    let mut event = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "s",
+        "transcript_path": "/transcripts/s.jsonl",
+        "cwd": ground.root,
+        "prompt": "go on",
+    });
+    if let Some(helper) = helper {
+        event["agent_id"] = json!(helper);
+    }
+    run(ground, &["hook"], &event.to_string(), "")
+}
+
 #[test]
-fn the_host_is_asked_one_time_a_day_and_a_bad_answer_changes_nothing() -> Fine {
-    let ground = project("newest-day")?;
+fn a_session_on_a_new_machine_hears_of_the_newest_version_at_the_next_message() -> Fine {
+    let ground = project("newest-message")?;
+    // A cloud machine: no copy yet, so the start cannot know, and the run beside it brings the answer later.
+    fs::remove_file(latest(&ground))?;
+    let made = std::process::Command::new("mkfifo")
+        .arg(latest(&ground))
+        .status()?;
+    assert!(made.success());
+    let first = start(&ground, "", None)?;
+    assert!(!first.contains(TOLD), "{first}");
+    assert!(!says(&ground, None)?.contains(TOLD));
+    answers(&latest(&ground), &of("1.2.0"))?;
+    comes(&copy(&ground), &of("1.2.0"))?;
+    assert!(!says(&ground, Some("helper-1"))?.contains(TOLD));
+    let told = says(&ground, None)?;
+    assert!(told.contains(TOLD), "{told}");
+    assert!(told.contains("hard-eng pin move "), "{told}");
+    let again = says(&ground, None)?;
+    assert!(!again.contains(TOLD), "one time a version: {again}");
+    keep(&ground, &of("1.3.0"))?;
+    let newer = says(&ground, None)?;
+    assert!(newer.contains("and 1.3.0 is out"), "{newer}");
+    // What the start said already is not said again at the message.
+    let other = project("newest-message-start")?;
+    keep(&other, &of("1.2.0"))?;
+    assert!(start(&other, "", None)?.contains(TOLD));
+    assert!(!says(&other, None)?.contains(TOLD));
+    Ok(())
+}
+
+#[test]
+fn the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing() -> Fine {
+    let ground = project("newest-hour")?;
     let own = of("1.1.0");
     keep(&ground, &own)?;
-    age(&copy(&ground), 2 * HOUR)?;
+    age(&copy(&ground), HOUR / 2)?;
     start(&ground, "", None)?;
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(fs::read_to_string(copy(&ground))?, own, "the copy is young");
-    age(&copy(&ground), 25 * HOUR)?;
+    age(&copy(&ground), 2 * HOUR)?;
     for bad in ["<html>", &of("1.2.0").replace("/o/he/", "/other/he/")] {
         fs::write(latest(&ground), bad)?;
         let told = run(&ground, &["hook", "ask-newest"], "", "")?;
