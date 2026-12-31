@@ -1,7 +1,8 @@
 //! A branch in a stack: the setting that `gh pr create` reads names the branch below it.
 
 use super::{AGAIN, Branch, Default, Push, Work, is_proto};
-use crate::git::{self, MergeBaseError, shell_word};
+use crate::git::{self, shell_word};
+use crate::stack_base;
 use crate::work::CheckError;
 use std::fs;
 use std::path::Path;
@@ -21,11 +22,7 @@ fn may_name_a_base(root: &Path) -> bool {
 
 /// Whether `commit` holds `older`.
 fn holds(root: &Path, commit: &str, older: &str) -> Result<bool, CheckError> {
-    match git::merge_base(root, older, commit) {
-        Ok(one) => Ok(one == older),
-        Err(MergeBaseError::Git(error)) => Err(error.into()),
-        Err(_) => Ok(false),
-    }
+    stack_base::holds(root, commit, older).map_err(CheckError)
 }
 
 impl Push<'_> {
@@ -105,14 +102,14 @@ impl Push<'_> {
                 word(&local)
             )));
         }
-        // A branch whose rebase left only landed commits shared with the branch below, as after that one landed by a squash,
-        // stands on the base branch now, and the setting is old.
+        // A branch that shares with the branch below no work that the base branch lacks, as after that one landed by a squash
+        // and this one was rebased onto the base branch, stands on the base branch now, and the setting is old.
         let landed = match (&self.work, &self.default) {
-            (Some(Work { tip: Some(tip), .. }), _) | (_, Default::Tip(tip)) => Some(tip),
+            (Some(Work { tip: Some(tip), .. }), _) | (_, Default::Tip(tip)) => Some(tip.as_str()),
             _ => None,
         };
-        if let (Some(landed), Ok(shared)) = (landed, git::merge_base(&self.full, commit, &tip))
-            && holds(&self.full, landed, &shared)?
+        if let Some(landed) = landed
+            && !stack_base::stands_on(&self.full, commit, &tip, &[landed]).map_err(CheckError)?
         {
             return Ok(Some(format!(
                 "{said}, and this branch shares with {shown} only commits that the base branch holds, as after {below} landed. Next step: run `git config --unset {}`, {AGAIN}",

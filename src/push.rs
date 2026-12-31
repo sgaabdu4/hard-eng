@@ -233,9 +233,15 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
                 .target_setting(&branch)?
                 .is_some_and(|(_, is_named)| is_named);
         let id = (update.commit, branch.is_proto(), own.then_some(name));
-        let judged = match clean.get(&id) {
-            Some(first) => branch.passed(&format!("the same commit as {first}")),
-            None => push.judge(&branch)?,
+        // The branch below of a stack is a setting of this name alone, so it is judged before a pass of the same commit counts.
+        let behind = match branch.is_proto() {
+            true => None,
+            false => push.behind_its_stack(&branch, update.commit)?,
+        };
+        let judged = match (behind, clean.get(&id)) {
+            (Some(why), _) => branch.refused(&why),
+            (None, Some(first)) => branch.passed(&format!("the same commit as {first}")),
+            (None, None) => push.judge(&branch)?,
         };
         if judged.passed {
             clean.entry(id).or_insert(name);
@@ -482,9 +488,6 @@ impl Push<'_> {
         if branch.is_proto() {
             let words = "a proto branch, so only the secret scan of its added lines ran";
             return self.scanned_alone(branch, &base, &commit, words);
-        }
-        if let Some(why) = self.behind_its_stack(branch, &commit)? {
-            return Ok(branch.refused(&why));
         }
         if !base.is_empty_remote
             && let Some(refusal) = self.too_long(branch, &base, &commit)?

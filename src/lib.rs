@@ -225,6 +225,7 @@ mod signed;
 pub mod small_change;
 mod small_faults;
 mod stack;
+mod stack_base;
 pub mod stage;
 pub mod stage_host;
 pub mod stage_passed;
