@@ -2,7 +2,8 @@
   const ROUNDS = 12;
   const FINISHING_ROUNDS = 6;
   const PARTS = [0, 0.25, 0.5, 0.75, 1];
-  const twoFrames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const twoFrames = () =>
+    new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   const roots = () => {
     const all = [document];
     for (const root of all) {
@@ -43,7 +44,9 @@
   };
   const clockTimes = (animation) => {
     const { delay, duration } = animation.effect.getComputedTiming();
-    return partsOf(animation.effect).map((part) => delay + Math.min(part, 0.999) * (Number(duration) || 0));
+    return partsOf(animation.effect).map(
+      (part) => delay + Math.min(part, 0.999) * (Number(duration) || 0),
+    );
   };
   const hold = (animation) => {
     const best = holdAtBest(animation, clockTimes(animation));
@@ -80,35 +83,85 @@
   const isAwaited = (image) => {
     if (image.loading !== "lazy" || image.complete) return true;
     const box = image.getBoundingClientRect();
-    return image.checkVisibility() && box.bottom > 0 && box.top < innerHeight && box.right > 0 && box.left < innerWidth;
+    return (
+      image.checkVisibility() &&
+      box.bottom > 0 &&
+      box.top < innerHeight &&
+      box.right > 0 &&
+      box.left < innerWidth
+    );
   };
-  const images = roots().flatMap((root) => [...root.querySelectorAll("img")]).filter(isAwaited);
+  const images = roots()
+    .flatMap((root) => [...root.querySelectorAll("img")])
+    .filter(isAwaited);
   // An image that cannot be shown is a failed request, which the page script tells.
-  const loaded = Promise.all([document.fonts.ready, ...images.map((image) => image.decode().catch(() => {}))]);
+  const loaded = Promise.all([
+    document.fonts.ready,
+    ...images.map((image) => image.decode().catch(() => {})),
+  ]);
   const late = new Promise((done) => setTimeout(done, LOAD_TIME, "late"));
   if ((await Promise.race([loaded, late])) === "late") return "loading";
   // A page can show the place of a video, so its start counts only when it is reached.
-  const started = roots().flatMap((root) => [...root.querySelectorAll("video, audio")]).map((media) => {
-    media.pause();
-    if (media.readyState === 0 || media.currentTime === 0) return undefined;
-    return new Promise((done) => {
-      media.addEventListener("seeked", done, { once: true });
-      media.currentTime = 0;
+  const started = roots()
+    .flatMap((root) => [...root.querySelectorAll("video, audio")])
+    .map((media) => {
+      media.pause();
+      if (media.readyState === 0 || media.currentTime === 0) return undefined;
+      return new Promise((done) => {
+        media.addEventListener("seeked", done, { once: true });
+        media.currentTime = 0;
+      });
     });
-  });
   await Promise.race([Promise.all(started), new Promise((done) => setTimeout(done, SEEK_TIME))]);
   await twoFrames();
+  // A first heading or main button that an intro holds back is timed once, before the intro is finished.
+  const kept = window[Symbol.for("hard-eng")];
+  if (kept && !kept.lateViews) {
+    kept.lateViews = new Map();
+    const isHidden = (frame) => frame?.opacity === "0" || frame?.visibility === "hidden";
+    const inFirstView = (element) => {
+      const box = element.getBoundingClientRect();
+      return element.checkVisibility() && box.width > 0 && box.height > 0 && box.top < innerHeight;
+    };
+    const first = ["h1", ":is(main, [role=main]) :is(button, a[href])"]
+      .map((selector) => [...document.querySelectorAll(selector)].find(inFirstView))
+      .filter(Boolean);
+    for (const { effect, timeline } of document.getAnimations()) {
+      if (!(timeline instanceof DocumentTimeline) || !effect?.target || effect.pseudoElement)
+        continue;
+      const { delay, duration, endTime, fill } = effect.getComputedTiming();
+      const frames = effect.getKeyframes();
+      const isHeld = delay <= 0 || fill === "backwards" || fill === "both";
+      if (endTime === Infinity || !isHeld || !isHidden(frames[0])) continue;
+      let last = 0;
+      while (isHidden(frames[last + 1])) last += 1;
+      const shownAt = delay + frames[last].computedOffset * duration;
+      if (shownAt <= 3000) continue;
+      for (const element of first.filter((one) => effect.target.contains(one)))
+        kept.lateViews.set(element, Math.max(shownAt, kept.lateViews.get(element) ?? 0));
+    }
+  }
   for (let round = 0; round < ROUNDS; round += 1) {
     const all = roots()
       .flatMap((root) => root.getAnimations())
       .filter((animation) => animation.effect?.target && animation.timeline);
-    const moving = new Set(all.filter((animation) => isClock(animation) && animation.playState === "running"));
-    const scrolled = new Set(
-      all.filter((animation) => !isClock(animation) && animation.playState !== "paused" && !asked.has(animation)),
+    const moving = new Set(
+      all.filter((animation) => isClock(animation) && animation.playState === "running"),
     );
-    const isEnded = (animation) => animation.playState === "finished" && animation.playbackRate !== 0;
+    const scrolled = new Set(
+      all.filter(
+        (animation) =>
+          !isClock(animation) && animation.playState !== "paused" && !asked.has(animation),
+      ),
+    );
+    const isEnded = (animation) =>
+      animation.playState === "finished" && animation.playbackRate !== 0;
     const ended = all.filter(
-      (animation) => isClock(animation) && isEnded(animation) && !asked.has(animation) && seen(animation.effect) === 0,
+      (animation) =>
+        isClock(animation) &&
+        isEnded(animation) &&
+        !asked.has(animation) &&
+        seen(animation.effect) === 0,
     );
     if (moving.size + scrolled.size + ended.length === 0) return "still";
     for (const animation of moving) stopClock(animation, round);
@@ -117,4 +170,4 @@
     await twoFrames();
   }
   return "moving";
-})()
+})();

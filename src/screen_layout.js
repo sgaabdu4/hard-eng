@@ -573,6 +573,11 @@
     }
     return false;
   };
+  /** What an intro of the page holds back, as the settle script timed it. */
+  const lateView = () => {
+    for (const [element, time] of window[Symbol.for("hard-eng")]?.lateViews ?? [])
+      if (places.has(element)) add(element, "lateView", time);
+  };
   const narrowColumn = () => {
     if (pageWidth < 1280 || document.documentElement.scrollHeight <= innerHeight * 1.5) return;
     const columns = ink
@@ -1626,6 +1631,7 @@
       bars,
       longLines,
       narrowColumn,
+      lateView,
       deadScroll,
       wayBack,
       signIn,

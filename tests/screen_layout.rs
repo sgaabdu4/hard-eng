@@ -1598,3 +1598,37 @@ fn a_page_with_no_step_is_never_clicked() -> Fine {
     assert_eq!(writes.load(Ordering::SeqCst), 0);
     Ok(())
 }
+
+/// #2038
+#[test]
+fn a_heading_or_main_button_that_an_intro_holds_back_is_new() -> Fine {
+    let intro = "<style>@keyframes in{from{opacity:0}}@keyframes wait{0%,80%{visibility:hidden}}@keyframes pulse{50%{opacity:.6}}</style>";
+    let shown = |style: &str, inside: &str| {
+        format!("{intro}<main style='padding:16px'><div style='{style}'>{inside}</div></main>")
+    };
+    let title = "<h1>Fresh bread</h1>";
+    let button = "<button style='height:44px;font-size:16px'>Order</button>";
+    let hero = shown("animation:in 1s 4s backwards", title);
+    let action = shown("animation:wait 5s", button);
+    let soon = shown("animation:in 1s .3s backwards", title);
+    let pulse = shown("", button).replace("height:44px", "animation:pulse 2s infinite;height:44px");
+    let toast = shown("", title) + "<p style='animation:in 1s 4s backwards'>Saved</p>";
+    let slide = shown("animation:pulse 1s 4s", title);
+    assert_planted(
+        &["1280"],
+        &[
+            ("/hero", &hero, "appears only after"),
+            ("/action", &action, "appears only after"),
+        ],
+    )?;
+    assert_no_line(
+        &["1280"],
+        &[
+            ("/soon", &soon),
+            ("/pulse", &pulse),
+            ("/toast", &toast),
+            ("/slide", &slide),
+        ],
+        "appears only after",
+    )
+}

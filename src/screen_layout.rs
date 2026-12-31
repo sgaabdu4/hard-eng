@@ -16,6 +16,7 @@ pub enum Rule {
     Gutter,
     Stretched,
     Narrow,
+    LateView,
     DeadScroll,
     NoWayBack,
     HiddenSize,
@@ -126,6 +127,9 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::Narrow => {
             format!("the page leaves {amount} px of a wide screen beside one narrow column")
         }
+        Rule::LateView => format!(
+            "{element} appears only after {amount} ms on the first screen, so a visitor waits for it"
+        ),
         Rule::DeadScroll => format!("the page scrolls {amount} px with nothing there"),
         Rule::NoWayBack => "the page of one item has no link back to its list".to_owned(),
         Rule::HiddenSize => format!(
