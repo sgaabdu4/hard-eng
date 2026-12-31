@@ -2413,3 +2413,92 @@ fn each_job_of_the_workflow_tells_hard_eng_its_end_three_minutes_before_the_limi
     }
     Ok(())
 }
+
+/// A fault that only a run against the release branch shows is red the night before, on the work branch, and a quiet night costs no run.
+#[test]
+fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branch() -> Tested {
+    let project = Project::new("pin-night")?;
+    project.installed()?;
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    assert!(
+        written.pointer("/on/schedule/0/cron").is_some(),
+        "no schedule"
+    );
+    let night = written.pointer("/jobs/night").ok_or("no night")?;
+    let condition = night["if"].as_str().ok_or("no if")?;
+    assert!(
+        condition.contains("default_branch != 'develop'"),
+        "{condition}"
+    );
+    let steps = night["steps"].as_array().ok_or("no steps")?;
+    assert_eq!(steps[0]["with"]["ref"], "develop");
+    let due = steps
+        .iter()
+        .find(|step| step["id"] == "due")
+        .ok_or("no due")?;
+    let script = due["run"].as_str().ok_or("no run")?;
+    for job in ["check", "verify"] {
+        let needs = written.pointer(&format!("/jobs/{job}/needs")).cloned();
+        assert!(
+            needs.is_some_and(|needs| needs.to_string().contains("night")),
+            "{job}"
+        );
+        let ran = written
+            .pointer(&format!("/jobs/{job}/if"))
+            .and_then(Value::as_str);
+        assert!(
+            ran.is_some_and(|ran| ran.contains("needs.night.outputs.head != ''")),
+            "{job}"
+        );
+        let base = written.pointer(&format!("/jobs/{job}/env/BASE_SHA"));
+        let base = base.or_else(|| written.pointer("/jobs/check/env/BASE_SHA"));
+        let base = base.and_then(Value::as_str).unwrap_or_default();
+        assert!(
+            base.contains("github.event.repository.default_branch"),
+            "{job}: {base}"
+        );
+    }
+    let output = |age: &str| -> Result<String, Box<dyn Error>> {
+        let repo = project.root.join(format!("night-{age}"));
+        fs::create_dir_all(&repo)?;
+        let git = |args: &[&str]| {
+            project
+                .command("git")
+                .args(args)
+                .current_dir(&repo)
+                .env("GIT_AUTHOR_DATE", age)
+                .env("GIT_COMMITTER_DATE", age)
+                .output()
+        };
+        git(&["init", "-q"])?;
+        git(&[
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@a",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "a",
+        ])?;
+        let out = repo.join("out");
+        let ran = Command::new("bash")
+            .args(["-eo", "pipefail", "-c", script])
+            .current_dir(&repo)
+            .env("GITHUB_OUTPUT", &out)
+            .output()?;
+        assert!(ran.status.success(), "{}", said(&ran));
+        Ok(fs::read_to_string(&out).unwrap_or_default())
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let fresh = output(&format!("@{} +0000", now - 3600))?;
+    assert!(
+        fresh.starts_with("head=") && fresh.trim().len() == 45,
+        "{fresh}"
+    );
+    assert_eq!(output(&format!("@{} +0000", now - 3 * 86_400))?, "");
+    Ok(())
+}
