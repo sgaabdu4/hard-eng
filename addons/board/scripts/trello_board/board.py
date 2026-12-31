@@ -571,7 +571,7 @@ def merge_threads(
     def kept(event: Event) -> bool:
         if event.kind == "comment" or event.author.lower() != own.lower():
             return True
-        return event.kind in ("move", "created") and event.id not in posted
+        return event.kind in ("move", "created", "image", "desc") and event.id not in posted
 
     reads = reads or {}
     by_card: dict[str, dict[str, Event]] = {}

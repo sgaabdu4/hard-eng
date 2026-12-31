@@ -258,7 +258,7 @@ class Coordinator(Case):
             c.path.endswith(("/attachments", "/cards/card1/actions/comments"))
             for c in project.fake.writes
         )
-        assert (project.state / "posted.log").read_text().split() == ["act-1", "act-2"]
+        assert (project.state / "posted.log").read_text().split() == ["rec-1", "act-1", "act-2"]
         before = len(project.fake.writes)
         for private in (
             "Mail me at jo.smith@example.com",
@@ -341,7 +341,7 @@ class Coordinator(Case):
         assert post.form["text"] == note.read_text() + "\n\n" + image_line
         assert put.form == {"idList": "l-testing", "pos": "top"}
         assert (label.form, member.form) == ({"value": "lb-sam"}, {"value": "m-sam"})
-        assert (project.state / "posted.log").read_text().split() == ["act-1", "act-2"]
+        assert (project.state / "posted.log").read_text().split() == ["rec-1", "act-1", "act-2"]
 
     def test_testing_move_takes_a_written_check_for_work_with_no_screen(self):
         tmp_path = self.tmp

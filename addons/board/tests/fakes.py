@@ -228,7 +228,9 @@ class FakeTrello:
             f"{board}/labels": self.labels,
             f"{board}/cards/open": [c for c in self.cards if not c.get("closed")],
             f"{board}/cards/all": [self.card_with_desc(c) for c in self.cards],
-            f"{board}/actions": self.page(self.actions, query),
+            f"{board}/actions": self.page(
+                [a for a in self.actions if query.get("filter", "all") in ("all", a["type"])], query
+            ),
         }
         if path in lookup:
             return lookup[path]
@@ -236,6 +238,9 @@ class FakeTrello:
             return self.create(form)
         if method == "POST" and path.endswith("/attachments"):
             ident = self.new_id("att")
+            self.record(
+                path.split("/")[2], "addAttachmentToCard", attachment={"id": ident, "name": "x"}
+            )
             return {"id": ident, "url": f"https://files.example.test/{ident}.png"}
         if method == "POST" and path.endswith("/actions/comments"):
             return self.reply(path, form["text"])
@@ -257,6 +262,7 @@ class FakeTrello:
             return self.card_with_desc(card)
         if method == "PUT" and detail and "desc" in form:
             self.descriptions[detail.group(1)] = form["desc"]
+            self.record(detail.group(1), "updateCard", old={"desc": ""})
         if method == "PUT" and detail:
             if "idList" in form:
                 self.moved(detail.group(1), form["idList"])
@@ -281,6 +287,13 @@ class FakeTrello:
             ]
             return self.page(own, query)
         return dict[str, object]()
+
+    def record(self, card: str, kind: str, **data: object) -> None:
+        action = make_action(self.new_id("rec"), kind, 0, "m-owner", -0.03, **data)
+        inner = action["data"]
+        assert isinstance(inner, dict)
+        inner["card"] = {"id": card, "name": "x", "desc": self.descriptions.get(card, "")}
+        self.actions.append(action)
 
     def create(self, form: dict[str, str]) -> Data:
         ident = self.new_id("card")
