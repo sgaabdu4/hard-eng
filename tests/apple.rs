@@ -617,8 +617,6 @@ fn swift_code_can_go_with_all_that_judges_it() -> Tested {
 
     let mut files = app(&[OWN]);
     files.push(("server/Own.swift", SCENE));
-    let named = r#"{"schema_version": 1, "not_judged": {"Swift": "swift test in CI"}}"#;
-    files.push(("hard-eng.json", named));
     let world = World::new("apple-last-other", &files)?;
     world.git(&["rm", "-rq", "ios"])?;
     write(&world.root, "server/Own.swift", "// another\n")?;

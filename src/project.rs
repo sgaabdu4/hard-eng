@@ -48,9 +48,6 @@ pub struct Project {
     /// The minutes that the hosted job `verify` may run, when 30 are too few.
     #[serde(default)]
     pub verify_minutes: Option<u16>,
-    /// Languages of programs that no job of Hard Eng judges, each with what judges it instead.
-    #[serde(default)]
-    pub not_judged: BTreeMap<String, String>,
 }
 
 /// What one backend function listens to and writes.
@@ -506,14 +503,6 @@ impl Project {
                 "it names both flutter and dart, and a Flutter SDK holds its own Dart, so name one"
                     .into(),
             ));
-        }
-        if let Some((name, _)) = project.not_judged.iter().find(|(name, why)| {
-            !crate::unjudged::PROGRAMS.contains(&name.as_str()) || why.trim().is_empty()
-        }) {
-            return Err(ProjectError(format!(
-                "not_judged names {name:?}, and each entry is one of {} with what judges it instead",
-                crate::unjudged::PROGRAMS.join(", ")
-            )));
         }
         let mut names = BTreeSet::new();
         let mut paths = BTreeSet::new();

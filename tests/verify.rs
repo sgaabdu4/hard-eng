@@ -873,8 +873,6 @@ fn a_repair_without_a_test_is_told_in_a_project_without_javascript() -> Result<(
     let source = "public let cents = 100\n";
     put(&root, "Package.swift", "// swift-tools-version:6.0\n")?;
     put(&root, "Sources/Money/Money.swift", source)?;
-    let named = r#"{"schema_version": 1, "not_judged": {"Swift": "swift test in CI"}}"#;
-    put(&root, "hard-eng.json", named)?;
     let commit = |words: &str| -> Result<String, Box<dyn Error>> {
         git(&root, &["add", "-A"])?;
         git(&root, &["commit", "-qm", words])?;
@@ -3951,16 +3949,15 @@ fn more_languages_are_told_and_a_change_of_only_generated_files_leaves_nothing_o
     )?;
     said_by(&repo, "check", 0)?;
     assert!(said_by(&repo, "verify", 0)?.contains(" 0 owed"));
-    // From R on, a program that no job builds is in the change, so the check is no pass.
-    for (file, name, code) in [
-        ("tools/a.tf", "Terraform", 0),
-        ("tools/a.R", "R", 1),
-        ("tools/a.m", "Objective-C", 1),
-        ("tools/a.TS", "Script with an ending in capital letters", 1),
+    for (file, name) in [
+        ("tools/a.tf", "Terraform"),
+        ("tools/a.R", "R"),
+        ("tools/a.m", "Objective-C"),
+        ("tools/a.TS", "Script with an ending in capital letters"),
     ] {
         put(&repo.root, file, "x = 1\n")?;
         let line = format!("not judged by any job: {name}, 1 changed file, first {file}");
-        let told = said_by(&repo, "check", code)?;
+        let told = said_by(&repo, "check", 0)?;
         assert!(told.contains(&line), "{told}");
     }
     Ok(())
