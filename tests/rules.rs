@@ -1241,6 +1241,8 @@ fn a_test_that_waits_real_seconds_is_reported_and_one_with_a_fake_clock_is_not()
         assert_eq!(reported(rule, file, dated)?, [2, 3], "{file}");
         let faked = "jest.useFakeTimers();\nawait Bun.sleep(2000);\nBun.sleepSync(1000);\n";
         assert_eq!(reported(rule, file, faked)?, [2, 3], "{file}");
+        let bun = "import { sleep } from \"bun\";\njest.useFakeTimers();\nawait sleep(2000);\n";
+        assert_eq!(reported(rule, file, bun)?, [3], "{file}");
         // Fake timers leave node:timers/promises real.
         let promised = "jest.useFakeTimers();\nawait setTimeout(2000);\n";
         assert_eq!(reported(rule, file, promised)?, [2], "{file}");
