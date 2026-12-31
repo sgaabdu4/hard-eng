@@ -146,7 +146,7 @@ mod tests {
             "Hard Eng found a bug in the login page.",
             "Hard Eng couldn't find any fault; all checks pass.",
             "I worked around hard-coded paths.",
-            "The log says `hard-eng was wrong` there.",
+            "The log says `hard eng was wrong` there.",
             "```\nhard eng is wrong\n```",
             "Hard Eng was wrong, filed `https://github.com/sgaabdu4/hard-eng/issues/2104`.",
             "Hard Eng has a bug-finding job.",
