@@ -112,6 +112,7 @@ fn each_own_rule_has_words_that_fit_on_a_line() -> Fine {
         "functions-in-a-circle",
         "self-starting-function",
         "skill-form",
+        "ui-colour-outside-design",
         "ui-faint-text",
         "ui-font-family",
         "switch-off",

@@ -182,6 +182,7 @@ pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
         && !foreign::is_foreign(root, path)
         && (rules::reading(path).is_some()
             || server_lists::is_list(path)
+            || style::holds_only_colours(path)
             || pin_files::is_one(path)
             || schema_step::is_schema(path))
 }
@@ -213,6 +214,7 @@ pub(crate) fn reads(project: &Project<'_>) -> bool {
             .iter()
             .any(|change| !change.deleted && file_length::is_sized(root, &change.path))
         || local_backend::reads(changes)
+        || changes.iter().any(|one| one.path == style::DESIGN)
         || python_lock::reads(changes)
         || environments::reads(changes)
         || changes.iter().any(|one| schema_step::may_read(&one.path))
@@ -798,7 +800,9 @@ fn read(
     let [mut marked, mut unknown] = [BTreeSet::new(), BTreeSet::new()];
     for path in ruled(run.root, run.changes) {
         let is_read = |context| engine.reads_file(path, context);
-        if !contexts().into_iter().any(is_read) {
+        let is_ruled = contexts().into_iter().any(is_read);
+        // A picture or a manifest is read for its colours only.
+        if !is_ruled && !style::holds_only_colours(path) {
             continue;
         }
         let text = if let Some(both) = run.texts.remove(path) {
@@ -808,6 +812,8 @@ fn read(
             Some(both.now)
         } else if git::is_project_file(run.root, path) {
             String::from_utf8(fs::read(run.root.join(path)).map_err(io)?).ok()
+        } else if !is_ruled {
+            continue;
         } else {
             let place = json!({ "file": path, "first": 1, "last": 1, "why": "no regular file" });
             judged.unread.push(place);
@@ -826,7 +832,8 @@ fn read(
         }
         match text {
             Some(text) => drop(texts.insert(path.to_owned(), text)),
-            None => drop(unknown.insert(path.to_owned())),
+            None if is_ruled => drop(unknown.insert(path.to_owned())),
+            None => {}
         }
     }
     for path in ByTool::of(run.root, run.base, marked)?.written {
@@ -955,6 +962,19 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         let key = (place.file.clone(), place.line.unwrap_or(1), rule);
         *judged.parts.entry(key).or_default() += 1;
     }
+    let worded: Vec<_> = found
+        .iter()
+        .filter_map(|place| {
+            let key = (place.file.clone(), place.line?, place.rule.clone()?);
+            Some((
+                key,
+                place
+                    .message
+                    .clone()
+                    .filter(|_| place.rule.as_deref() == Some(style::OUTSIDE))?,
+            ))
+        })
+        .collect();
     let groups = grouped(found, &texts);
     let mut asked: BTreeSet<String> = groups
         .iter()
@@ -985,6 +1005,14 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     judged.weigh(groups, &fresh, |file, rule, text| {
         count(&held, file, rule, text).max(count(&tidy_held, file, rule, text))
     });
+    for (key, said) in worded {
+        if judged.findings.contains(&key) {
+            judged.said.entry(key).or_default().insert(said);
+        }
+    }
+    for (file, line, said) in style::stale(run.root, run.base, run.changes)? {
+        judged.report(&file, line, style::OUTSIDE, said);
+    }
     judged.unread(&partial, &texts, &fresh, |file| {
         let base = from(file);
         bases.contains_key(&base) && !before.partial.contains_key(&base)
