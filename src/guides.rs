@@ -39,6 +39,7 @@ guides! {
     "build", 850, "before the first edit";
     "screens", 720, "before you build or change a page, a pop-up or a card";
     "ai-calls", 350, "when a change adds or edits a call to a model or another paid service";
+    "ci", 160, "when a change adds or edits a CI job";
     "ship", 1650, "before the review and the pull request";
     "learn", 620, "when a failure came twice, local jobs missed a fault, Hard Eng was wrong, or the person corrected you";
     "helpers", 740, "before you start another agent";
