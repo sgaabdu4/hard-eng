@@ -68,7 +68,7 @@ class Text(Case):
         """#1385: an update copies the whole folder, so a line in it is lost."""
         own = ".agents/trello-coordinator.md"
         self.assertIn(own, sections(SKILL.read_text())["Read"])
-        update = (ADD_ON / "README.md").read_text().split("To update, ")[1].split("## ")[0]
+        update = (ADD_ON / "README.md").read_text().split("## Use it\n")[1].split("## ")[0]
         self.assertIn(own, update)
         self.assertFalse(own.startswith(".agents/skills/trello-coordinator/"))
 
