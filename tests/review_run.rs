@@ -650,6 +650,48 @@ fn after_the_last_round_a_point_in_a_file_beside_the_change_ends_with_the_part_t
     Ok(())
 }
 
+/// A branch that starts again from the base after the last round keeps the open point in sight, also under the same
+/// name, until the base holds the read rounds.
+#[test]
+fn a_fresh_branch_after_the_last_round_is_told_the_open_point_of_the_old_one() -> Tested {
+    let lab = Lab::new("review-fresh")?;
+    lab.reply(&must_fix("a.txt"))?;
+    lab.commit("a.txt", "2\n")?;
+    let told = "The branch work ran out of rounds with an open must-fix point";
+    lab.git(&["switch", "-q", "-c", "early", "main"])?;
+    lab.commit("a.txt", "fresh\n")?;
+    assert!(!lab.review(&[])?.out.contains(told));
+    lab.git(&["switch", "-q", "work"])?;
+    for text in ["3\n", "4\n", "5\n"] {
+        lab.reply(&must_fix("a.txt"))?;
+        lab.commit("a.txt", text)?;
+    }
+    let read = lab.git(&["rev-parse", "work"])?;
+    let cases = [
+        ("other", "b.txt", false),
+        ("again", "a.txt", true),
+        ("work", "a.txt", true),
+    ];
+    for (branch, file, is_told) in cases {
+        lab.git(&["switch", "-q", "-C", branch, "main"])?;
+        lab.commit(file, "fresh\n")?;
+        let brief = lab.review(&[])?;
+        brief.is_brief(1);
+        assert_eq!(brief.out.contains(told), is_told, "{branch}: {brief:?}");
+        assert_eq!(
+            brief.out.contains("It is wrong."),
+            is_told,
+            "{branch}: {brief:?}"
+        );
+    }
+    lab.git(&["switch", "-q", "main"])?;
+    lab.git(&["merge", "-q", "--ff-only", &read])?;
+    lab.git(&["switch", "-q", "-c", "later", "main"])?;
+    lab.commit("a.txt", "later\n")?;
+    assert!(!lab.review(&[])?.out.contains(told));
+    Ok(())
+}
+
 #[test]
 fn a_later_brief_lists_the_repaired_points_and_no_declined_one() -> Tested {
     let lab = Lab::new("review-repaired")?;
