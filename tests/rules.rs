@@ -1206,12 +1206,35 @@ fn a_test_that_waits_real_seconds_is_reported_and_one_with_a_fake_clock_is_not()
     );
     let python = "def test_a():\n    time.sleep(1)\n    time.sleep(0.1)\n";
     assert_eq!(reported(rule, "tests/test_a.py", python)?, [2]);
-    let frozen = "from freezegun import freeze_time\ndef test_a():\n    time.sleep(3)\n";
-    assert_eq!(reported(rule, "tests/test_a.py", frozen)?, [0u32; 0]);
+    // A fake clock counts only where it replaces the wait itself.
+    for frozen in [
+        "from freezegun import freeze_time\ndef test_a():\n    time.sleep(3)\n",
+        "import time_machine\ndef test_a():\n    time.sleep(3)\n",
+    ] {
+        assert_eq!(reported(rule, "tests/test_a.py", frozen)?, [3], "{frozen}");
+    }
+    let patched = "@mock.patch(\"time.sleep\")\ndef test_a(sleep):\n    time.sleep(3)\n";
+    assert_eq!(reported(rule, "tests/test_a.py", patched)?, [0u32; 0]);
+    let set = "def test_a(monkeypatch):\n    monkeypatch.setattr(time, \"sleep\", lambda s: None)\n    time.sleep(3)\n";
+    assert_eq!(reported(rule, "tests/test_a.py", set)?, [0u32; 0]);
+    for file in ["tests/a.test.ts", "tests/a.test.js"] {
+        let dated = "setSystemTime(new Date(0));\nawait new Promise((r) => setTimeout(r, 5000));\nawait Bun.sleep(2000);\n";
+        assert_eq!(reported(rule, file, dated)?, [2, 3], "{file}");
+        let faked = "jest.useFakeTimers();\nawait Bun.sleep(2000);\nBun.sleepSync(1000);\n";
+        assert_eq!(reported(rule, file, faked)?, [2, 3], "{file}");
+    }
     let dart = "void main() {\n  test('a', () async {\n    await Future.delayed(const Duration(seconds: 2));\n  });\n}\n";
     assert_eq!(reported(rule, "test/a_test.dart", dart)?, [3]);
     let widget = dart.replace("test(", "testWidgets(");
     assert_eq!(reported(rule, "test/a_test.dart", &widget)?, [0u32; 0]);
+    // dart:io's sleep stops the thread itself: no fake clock of a test reaches it.
+    let blocked = widget.replace(
+        "await Future.delayed(const Duration(seconds: 2))",
+        "sleep(const Duration(seconds: 2))",
+    );
+    assert_eq!(reported(rule, "test/a_test.dart", &blocked)?, [3]);
+    let dated = dart.replace("void main() {", "void main() {\n  withClock(clock, () {});");
+    assert_eq!(reported(rule, "test/a_test.dart", &dated)?, [4]);
     Ok(())
 }
 

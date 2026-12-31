@@ -16,10 +16,12 @@ rule:
       - inside:
           stopBy: end
           any: [{kind: for_statement}, {kind: while_statement}]
-      - inside:
+      # Only a fake zone makes Future.delayed instant; dart:io's sleep stops the thread, and withClock sets only the date.
+      - regex: '^Future'
+        inside:
           kind: source_file
           stopBy: end
-          regex: '\b(?:testWidgets|fakeAsync|FakeAsync|withClock|patrolTest)\b'
+          regex: '\b(?:testWidgets|fakeAsync|FakeAsync)\b'
 when:
   WAIT: noUiTest
 ---
@@ -33,6 +35,14 @@ bad:
       }
     path: test/sample_test.dart
     lines: [3, 4]
+  - source: |-
+      void main() {
+        testWidgets('ends', (tester) async {
+          sleep(const Duration(seconds: 2));
+        });
+      }
+    path: test/sample_test.dart
+    lines: [3]
 good:
   - source: |-
       void main() {
