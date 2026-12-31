@@ -615,6 +615,129 @@ fn proved_at(old: &str) -> String {
     )
 }
 
+/// A proved test keeps its proof when a later commit gives it another title or a helper, beside a change of the fixed
+/// file that has nothing to do with the fault. A test that catches no fault stays refused.
+#[test]
+fn a_proved_test_that_is_tidied_later_stays_proved() -> Tested {
+    let later = |text: &str| format!("{text}export const later = 1;\n");
+    type Case = fn(&Project, &dyn Fn(&str) -> String) -> Result<Option<String>, Box<dyn Error>>;
+    let cases: [(&str, Case); 7] = [
+        // A fixture taken out of the test after its proof, and a change of the fixed file before the test.
+        ("helper", |project, _| {
+            project.commit(&[(FIX, &format!("{BROKEN}export const early = 1;\n"))])?;
+            let red =
+                project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+            project.commit(&[(FIX, &format!("{FIXED}export const early = 1;\n"))])?;
+            let check = "expect(sum(two, 3)).toBe(5);";
+            let test = format!(
+                "import {{ two }} from \"./two.ts\";\n{}",
+                test_text(NAME, check)
+            );
+            project.commit(&[
+                ("packages/app/two.ts", "export const two = 2;\n"),
+                (TEST, &test),
+            ])?;
+            Ok(Some(red))
+        }),
+        // Another title after the fix, then a change of the fixed file that has nothing to do with the fault.
+        ("title", |project, later| {
+            let old = plain_test().replace(NAME, "adds");
+            let row = criteria(&[regression_row("total-is-kept", TEST, "adds", FIX)]);
+            let red = project.commit(&[(CRITERIA, &row), (TEST, &old)])?;
+            project.commit(&[(FIX, FIXED)])?;
+            project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+            project.commit(&[(FIX, &later(FIXED))])?;
+            Ok(Some(red))
+        }),
+        // The same, and then the check of the renamed test gets weaker.
+        ("title-weaker", |project, later| {
+            let old = plain_test().replace(NAME, "adds");
+            let row = criteria(&[regression_row("total-is-kept", TEST, "adds", FIX)]);
+            project.commit(&[(CRITERIA, &row), (TEST, &old)])?;
+            project.commit(&[(FIX, FIXED)])?;
+            project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+            project.commit(&[(FIX, &later(FIXED))])?;
+            project.commit(&[(TEST, &test_text(NAME, "expect(sum(2, 3)).toBeDefined();"))])?;
+            Ok(None)
+        }),
+        // A helper that holds the answer.
+        ("helper-easy", |project, later| {
+            project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+            project.commit(&[(FIX, FIXED)])?;
+            let test = format!(
+                "import {{ two }} from \"./two.ts\";\n{}",
+                test_text(NAME, "expect(sum(two, 3)).toBe(sum(two, 3));")
+            );
+            project.commit(&[
+                ("packages/app/two.ts", "export const two = 2;\n"),
+                (TEST, &test),
+            ])?;
+            project.commit(&[(FIX, &later(FIXED))])?;
+            Ok(None)
+        }),
+        // Another form of the call is no fault, also when the fixed file changes once more after its test.
+        ("new-form", |project, later| {
+            let form = FIXED.replace("a: number, b: number", "{ a, b }: { a: number; b: number }");
+            project.commit(&[(FIX, FIXED)])?;
+            project.commit(&[(FIX, &form)])?;
+            let called = test_text(NAME, "expect(sum({ a: 2, b: 3 })).toBe(5);");
+            project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &called)])?;
+            project.commit(&[(FIX, &later(&form))])?;
+            Ok(None)
+        }),
+        // A copy under another title of a test that passed on the old code.
+        ("title-of-a-pass", |project, later| {
+            let form = FIXED.replace("a: number, b: number", "{ a, b }: { a: number; b: number }");
+            let old = test_text("adds", "expect(sum({ a: 2, b: 3 })).toBe(5);");
+            project.commit(&[(FIX, FIXED)])?;
+            project.commit(&[(FIX, &form), (TEST, &old)])?;
+            let called = test_text(NAME, "expect(sum({ a: 2, b: 3 })).toBe(5);");
+            project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &called)])?;
+            project.commit(&[(FIX, &later(&form))])?;
+            Ok(None)
+        }),
+        // New code that calls the fixed code was never faulty.
+        ("new-code", |project, _| {
+            let calls = "import { sum } from \"@t/sum\";\nexport const total = (a: number, b: number) => sum({ a, b });\n";
+            let with_total = test_text(NAME, "expect(total(2, 3)).toBe(5);");
+            project.commit(&[(FIX, FIXED)])?;
+            project.commit(&[
+                (CRITERIA, &criteria(&[total_row()])),
+                (
+                    FIX,
+                    &FIXED.replace("a: number, b: number", "{ a, b }: { a: number; b: number }"),
+                ),
+                ("packages/app/total.ts", calls),
+                (
+                    TEST,
+                    &format!("import {{ total }} from \"./total.ts\";\n{with_total}"),
+                ),
+            ])?;
+            Ok(None)
+        }),
+    ];
+    let mut wrong = Vec::new();
+    for (name, case) in cases {
+        let project = Project::new(&format!("plan-tidied-{name}"))?;
+        let red = case(&project, &later)?;
+        let told = project.plan("verify")?;
+        // A refused row may give either answer of the old code: it passes, or it stops before its check.
+        let is_right = match &red {
+            Some(red) => {
+                let said =
+                    format!("proved; the test of {TEST} fails on the old code (commit {red})");
+                told.code == Some(0) && told.out.contains(&said)
+            }
+            None => told.code == Some(1) && !told.out.contains("proved;"),
+        };
+        if !is_right {
+            wrong.push(format!("{name}: {}", told.out));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn a_test_in_the_commit_of_its_fix_or_after_it_is_run_on_the_code_before_the_fix() -> Tested {
     let row = criteria(&[total_row()]);

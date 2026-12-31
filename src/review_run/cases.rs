@@ -185,6 +185,8 @@ pub(super) fn run(
                     head_file: file.clone(),
                     unfixed: None,
                     is_known_old: false,
+                    head_name: title.clone(),
+                    is_then: false,
                 },
             )),
             None => faults.push((case.point, format!(
