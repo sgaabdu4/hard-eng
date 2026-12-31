@@ -138,6 +138,10 @@ const RULES: &[(&str, &str)] = &[
         "the query reads whole rows. Name only the columns that the caller reads",
     ),
     (
+        "journeys-share-data",
+        "these journeys run in order and use what an earlier one left, so one fault fails the rest and none can run alone. Give each journey its own data, made in a fixture or a beforeEach",
+    ),
+    (
         "no-local-backend",
         "no CI job starts this local backend. Add a step that runs `hard-eng stack -- <your test command>`. For Supabase `supabase start` counts too, and `supabase db start` does not",
     ),
@@ -168,6 +172,10 @@ const RULES: &[(&str, &str)] = &[
     (
         "real-clock-tests",
         "the test reads the real clock. Give it a fixed time",
+    ),
+    (
+        "real-second-waits",
+        "the test waits real seconds, so each run is slow. Give it a fake clock, such as vi.useFakeTimers, jest.useFakeTimers, freezegun or fakeAsync, or wait for the event that it needs",
     ),
     (
         "rust-switch-off-guards",
