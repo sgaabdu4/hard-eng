@@ -263,6 +263,81 @@ fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> T
 }
 
 #[test]
+fn a_request_carries_the_drawing_of_its_new_plan() -> Tested {
+    let drawn = format!("{GOOD}\nHow it works:\n\n```mermaid\nflowchart TD\n  a --> b\n```\n");
+    let flow =
+        |flow: &str| CRITERIA.replace(r#""criteria":"#, &format!(r#""flow": {flow}, "criteria":"#));
+    let plan = flow(r#"["flowchart TD\n  a --> b", "flowchart TD\n  a --> c --> b"]"#);
+    let root = project(
+        "request-draw-plan",
+        "Totals",
+        &[
+            ("src/total.ts", "export {};\n"),
+            ("features/total/criteria.json", &plan),
+        ],
+    )?;
+    refuses(
+        &root,
+        "main",
+        GOOD,
+        &["`features/total/criteria.json` draws", "draws nothing"],
+    )?;
+    passes(&root, "main", &drawn)?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert!(!ran.err.contains("draws nothing"), "{}", ran.err);
+    passes(
+        &root,
+        "main",
+        &ran.out.replace("FILL IN: what no check covers", "nothing."),
+    )?;
+    git(&root, &["branch", "plain", "main"])?;
+    support::write(&root, "good.md", GOOD)?;
+    support::write(&root, "drawn.md", &drawn)?;
+    judged(
+        &root,
+        &[
+            (
+                "gh pr create --title x --body-file good.md",
+                Some("draws nothing"),
+            ),
+            ("gh pr create --title x --body-file drawn.md", None),
+            (
+                "gh pr create --title x --head plain --body-file good.md",
+                None,
+            ),
+            ("gh pr edit 5 --body-file good.md", None),
+        ],
+    )?;
+
+    let others = [
+        ("request-draw-same", flow(r#""It works as before.""#)),
+        ("request-draw-none", CRITERIA.to_owned()),
+    ];
+    for (name, plan) in others {
+        let root = project(
+            name,
+            "Totals",
+            &[
+                ("src/total.ts", "export {};\n"),
+                ("features/total/criteria.json", &plan),
+            ],
+        )?;
+        passes(&root, "main", GOOD)?;
+    }
+    let old = project(
+        "request-draw-old",
+        "Totals",
+        &[("features/total/criteria.json", &plan)],
+    )?;
+    git(&old, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&old, &["checkout", "-q", "-b", "later"])?;
+    support::write(&old, "src/sum.ts", "export {};\n")?;
+    git(&old, &["add", "-A"])?;
+    git(&old, &["commit", "-q", "-m", "Sum"])?;
+    passes(&old, "main", GOOD)
+}
+
+#[test]
 fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
     let root = project(
         "request-write",

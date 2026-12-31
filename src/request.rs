@@ -639,6 +639,46 @@ pub(crate) fn faults(
     faults
 }
 
+/// The first criteria file that the branch adds over `base` up to `head` and that draws how the program works: the body
+/// carries that drawing. A plan is owed for each change that adds or takes away a file, and it draws the way or says
+/// why the way stays.
+pub(crate) fn drawing_owed(root: &Path, base: &str, head: &str) -> Option<String> {
+    let name = branch_name(base);
+    let start = git::resolve(root, &format!("refs/remotes/origin/{name}"))
+        .or_else(|_| git::resolve(root, base))
+        .ok()?;
+    let head = git::resolve(root, head).ok()?;
+    let from = git::merge_base(root, &start, &head).ok()?;
+    let changed = crate::regression_run::changed(root, &from, &head).ok()?;
+    changed.into_iter().find(|file| {
+        let read = |rev: &str| {
+            let name = git::name_of(file)?;
+            git::file_at(root, rev, &name).ok().flatten()
+        };
+        let (Some(body), None) = (read(&head), read(&from)) else {
+            return false;
+        };
+        let text = String::from_utf8(body.clone()).ok();
+        let reading = text
+            .filter(|_| crate::stored_proof::is_criteria(file, &body))
+            .map(|text| criteria::judge(&text, Moment::Plan, &Facts::default()));
+        let flow = reading
+            .as_ref()
+            .and_then(|one| one.header()?.flow().cloned());
+        matches!(flow, Some(Flow::Drawn { .. }))
+    })
+}
+
+/// The fault of a body that leaves out the drawing of the plan `file`.
+pub(crate) fn undrawn(body: &str, file: &str) -> Option<Fault> {
+    Scan::read(body).drawings.is_empty().then(|| Fault {
+        line: 1,
+        text: format!(
+            "the plan `{file}` draws how the program works, and the body draws nothing. Next step: put its drawings in `mermaid` blocks under `How it works:`, as `hard-eng request write` prints them."
+        ),
+    })
+}
+
 /// Why a closing word cannot work in a request into `base`; none when `base` is the default branch.
 pub(crate) fn not_default(root: &Path, base: Option<&str>) -> Option<String> {
     let Some(base) = base else {
@@ -709,7 +749,9 @@ fn check(root: &Path, base: &str, file: &str) -> Result<bool, String> {
     let body = std::fs::read_to_string(file).map_err(|error| {
         format!("{file}: {error}. Next step: give the file of the body as --file.")
     })?;
-    let faults = faults(&body, root, not_default(root, Some(base)).as_deref(), false);
+    let mut faults = faults(&body, root, not_default(root, Some(base)).as_deref(), false);
+    let owed = drawing_owed(root, base, "HEAD");
+    faults.extend(owed.and_then(|file| undrawn(&body, &file)));
     for fault in &faults {
         eprintln!("{fault}");
     }
@@ -800,7 +842,9 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         return Err(format!("the body cannot be printed: {error}"));
     }
     let not_default = not_default(root, Some(base));
-    for fault in faults(&body, root, not_default.as_deref(), false) {
+    let mut told = faults(&body, root, not_default.as_deref(), false);
+    told.extend(drawing_owed(root, base, "HEAD").and_then(|file| undrawn(&body, &file)));
+    for fault in told {
         if !fault.text.contains(FILL) {
             eprintln!("hard-eng request write: {fault}");
         }
