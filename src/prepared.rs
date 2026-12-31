@@ -1,4 +1,5 @@
 use crate::git::{self, DetachedCheckout};
+use crate::graph;
 use crate::languages::python_types::ENVIRONMENTS;
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder};
@@ -42,20 +43,28 @@ impl Prepared {
         root: &Path,
         commit: &str,
         bun: &Path,
-        start: impl FnOnce(Command) -> std::io::Result<Output>,
+        mut start: impl FnMut(Command) -> std::io::Result<Output>,
     ) -> Result<Prepared, CheckError> {
         let prepared = Prepared::without_packages(root, commit)?;
         if !git::is_project_file(&prepared.root, "package.json") {
             return Ok(prepared);
         }
-        let mut install = work::tool_command(bun, &prepared.root);
-        install.args(["install", "--frozen-lockfile", "--ignore-scripts"]);
-        prepared.leave_personal_settings(&mut install)?;
-        let output = start(install).map_err(work::bun_error)?;
-        if !output.status.success() {
-            return Err(CheckError(format!(
-                "the packages of the commit {commit} cannot be installed from its lock file. Next step: check out that commit in another folder with git worktree add, and run bun install --frozen-lockfile --ignore-scripts there to see the reason."
-            )));
+        let listed = graph::separate(&prepared.root);
+        let root = std::iter::once(String::new());
+        for folder in root.chain(listed) {
+            if !git::is_project_file(&prepared.root, &graph::join(&folder, "package.json")) {
+                continue;
+            }
+            let mut install = work::tool_command(bun, &prepared.root.join(&folder));
+            install.args(["install", "--frozen-lockfile", "--ignore-scripts"]);
+            prepared.leave_personal_settings(&mut install)?;
+            let output = start(install).map_err(work::bun_error)?;
+            if !output.status.success() {
+                let place = graph::shown(&folder);
+                return Err(CheckError(format!(
+                    "the packages of {place} at the commit {commit} cannot be installed from the lock file. Next step: check out that commit in another folder with git worktree add, and run bun install --frozen-lockfile --ignore-scripts in {place} there to see the reason."
+                )));
+            }
         }
         Ok(prepared)
     }
@@ -74,10 +83,15 @@ impl Prepared {
     /// A personal `.bunfig.toml` can leave packages out with exit 0. The files of `SIGN_IN` stay in use, `.npmrc` without such lines.
     fn leave_personal_settings(&self, install: &mut Command) -> Result<(), CheckError> {
         let home = self.folder.path().join("home");
-        std::fs::create_dir(&home).map_err(work::io)?;
+        let is_new = !home.is_dir();
+        if is_new {
+            std::fs::create_dir(&home).map_err(work::io)?;
+        }
         if let Some(own) = std::env::var_os("HOME").map(PathBuf::from) {
             install.env("BUN_INSTALL_CACHE_DIR", own.join(".bun/install/cache"));
-            link_sign_in(&own, &home)?;
+            if is_new {
+                link_sign_in(&own, &home)?;
+            }
         }
         install.env("HOME", home);
         Ok(())

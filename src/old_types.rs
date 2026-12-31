@@ -46,7 +46,7 @@ pub(crate) struct Run<'a> {
 pub(crate) fn leave_old(
     run: &Run<'_>,
     reports: &mut [&mut String],
-    install: impl FnOnce(Command) -> std::io::Result<Output>,
+    install: impl FnMut(Command) -> std::io::Result<Output>,
     compile: impl Fn(&Path, &str) -> Result<Option<String>, CheckError>,
 ) -> Result<Option<String>, CheckError> {
     let mut found: BTreeMap<String, Location> = BTreeMap::new();
@@ -89,7 +89,7 @@ pub(crate) fn leave_old(
 fn at_base(
     run: &Run<'_>,
     tidied: &Texts,
-    install: impl FnOnce(Command) -> std::io::Result<Output>,
+    install: impl FnMut(Command) -> std::io::Result<Output>,
     compile: impl Fn(&Path, &str) -> Result<Option<String>, CheckError>,
 ) -> Result<Option<Vec<Location>>, CheckError> {
     let place = git::prefix(run.root)?;

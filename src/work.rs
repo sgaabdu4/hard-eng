@@ -203,6 +203,8 @@ pub struct Loaded {
     /// The `.json` files that the pick read.
     pub(crate) texts: graph::Texts,
     pub head_packages: BTreeSet<String>,
+    /// The folders of `packages` in hard-eng.json.
+    pub(crate) separate: BTreeSet<String>,
     pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
     pub(crate) base_files: Vec<String>,
@@ -383,6 +385,11 @@ impl Loaded {
                 || picked.iter().any(is_judged))
     }
 
+    /// Whether the tests of this package start in its folder, with its own settings and packages.
+    pub(crate) fn starts_in(&self, package: &str) -> bool {
+        self.separate.contains(package) || self.bunfigs.contains(&format!("{package}/{BUNFIG}"))
+    }
+
     /// A test start in the root or in a package folder reads no other `bunfig.toml`.
     pub(crate) fn unread_bunfigs(&self) -> Option<String> {
         let mut unread = self.listed.iter().filter(|file| {
@@ -448,8 +455,9 @@ impl Loaded {
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
-    crate::project::Project::base_branch(&root)
+    let project = crate::project::Project::optional(&root)
         .map_err(|error| CheckError(format!("{error}. Next step: correct hard-eng.json.")))?;
+    let separate: BTreeSet<String> = project.into_iter().flat_map(|one| one.packages).collect();
     let git::Compared {
         asked: asked_base,
         from: base,
@@ -463,8 +471,9 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let (working, passed) = (working?, passed?);
     let (changes, diff_identity) = working.changes();
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
-    let head_packages = graph::packages(&root);
+    let head_packages = graph::packages_of(&root, &separate);
     let listed = working.listed.into_iter().collect();
+    refuse_listed(&root, &separate, &listed)?;
     let bunfigs = counted_bunfigs(&root, &head_packages, &listed)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
     let test_settings = supported_settings(&root, &bunfigs)?;
@@ -475,7 +484,13 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base_files,
         own_names,
         texts,
-    } = pick_packages(&root, &base, &paths, forced, (&head_packages, &listed))?;
+    } = pick_packages(
+        &root,
+        &base,
+        &paths,
+        forced,
+        (&head_packages, &listed, &separate),
+    )?;
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
     let dart = crate::dart_jobs::Scope::of(&crate::dart_jobs::Files {
         root: &root,
@@ -534,6 +549,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         own_names,
         texts,
         head_packages,
+        separate,
         listed,
         base_packages,
         base_files,
@@ -612,6 +628,39 @@ fn refuse_fixed_env_defines(file: &str, text: &str) -> Result<(), CheckError> {
             return Err(CheckError(format!(
                 "{file} defines {name}. The program fixes the environment of the test run, so a define entry may not be named process.env or process.env.<NAME>. Next step: remove {name} from the define table of {file}."
             )));
+        }
+    }
+    Ok(())
+}
+
+/// A folder of `packages` that cannot be judged is refused, so it is never passed over.
+fn refuse_listed(
+    root: &Path,
+    separate: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    if separate.is_empty() {
+        return Ok(());
+    }
+    let Some(manifest) = git::read_project_file(root, MANIFEST) else {
+        return Err(CheckError(
+            "hard-eng.json lists packages, but there is no package.json at the project root. Next step: add one, or remove packages from hard-eng.json.".into(),
+        ));
+    };
+    let manifest = serde_json::from_slice::<serde_json::Value>(&manifest);
+    if manifest.is_ok_and(|manifest| manifest.get("workspaces").is_some()) {
+        return Err(CheckError(
+            "package.json has workspaces and hard-eng.json has packages: use one of the two. Next step: remove packages from hard-eng.json, or add those folders to workspaces.".into(),
+        ));
+    }
+    for folder in separate {
+        for name in [MANIFEST, "bun.lock"] {
+            let file = graph::join(folder, name);
+            if !listed.contains(&file) {
+                return Err(CheckError(format!(
+                    "{file} is not a file of the project: it is missing, or Git ignores it. Next step: run bun install in {folder} and commit {folder}/bun.lock, or remove {folder} from packages in hard-eng.json."
+                )));
+            }
         }
     }
     Ok(())
@@ -791,6 +840,11 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
             Cause::OldLock { path } => {
                 return Err(CheckError(format!(
                     "bun.lock does not match {path}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
+                )));
+            }
+            Cause::SeparateLock { folder } => {
+                return Err(CheckError(format!(
+                    "{folder}/bun.lock does not match {folder}/package.json, or it cannot be read, so the packages that the tests depend on are not known. Next step: run bun install in {folder}."
                 )));
             }
             Cause::LinkedPackage { path } => {
@@ -1040,11 +1094,11 @@ fn pick_packages(
     base: &str,
     paths: &[String],
     forced: Vec<Cause>,
-    (packages, listed): (&BTreeSet<String>, &BTreeSet<String>),
+    (packages, listed, separate): (&BTreeSet<String>, &BTreeSet<String>, &BTreeSet<String>),
 ) -> Result<Picked, CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
     let files = git::write_base_manifests(root, base, folder.path())?;
-    let at_base = graph::packages(folder.path());
+    let at_base = graph::packages_of(folder.path(), separate);
     let (by_path, texts) = graph::by_path(root, &[packages, &at_base], listed);
     let paths = documents::as_read(root, paths, [packages, &at_base], listed);
     let (pick, own_names) = graph::pick_with(folder.path(), root, &paths, forced, by_path);

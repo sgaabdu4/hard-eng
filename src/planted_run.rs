@@ -507,10 +507,7 @@ pub(crate) fn starts<'a>(
     let mut starts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for file in tests {
         let inner = graph::owner(loaded.head_packages.iter(), file)
-            .filter(|package| {
-                let settings = format!("{package}/bunfig.toml");
-                loaded.bunfigs.contains(&settings)
-            })
+            .filter(|package| loaded.starts_in(package))
             .and_then(|package| {
                 let inner = file.strip_prefix(package.as_str())?.strip_prefix('/')?;
                 Some((package.as_str(), inner))
