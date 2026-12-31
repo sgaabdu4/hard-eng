@@ -2390,3 +2390,70 @@ fn a_listed_folder_that_the_written_jobs_cannot_hold_is_refused() -> Tested {
     }
     Ok(())
 }
+
+/// A job that GitHub cancels at its limit ends with no word. Hard Eng ends it first, red, with the part that took the time.
+#[test]
+fn each_job_of_the_workflow_tells_hard_eng_its_end_three_minutes_before_the_limit() -> Tested {
+    let project = Project::new("pin-job-end")?;
+    for setting in ["", ", \"verify_minutes\": 90"] {
+        write(&project.root, "hard-eng.json", &settings(setting))?;
+        project.installed()?;
+        let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+        let jobs = written["jobs"].as_object().ok_or("no jobs")?;
+        let mut told = 0;
+        for (name, job) in jobs {
+            let steps = job["steps"].as_array().cloned().unwrap_or_default();
+            let Some(step) = steps
+                .iter()
+                .find(|step| step["name"] == "Set the end of the job")
+            else {
+                continue;
+            };
+            let limit = job["timeout-minutes"].as_u64().ok_or("no limit")?;
+            // GitHub reads `github.job == 'verify' && <verify> || <other>`.
+            let given = step["env"]["MINUTES"].as_str().ok_or("no minutes")?;
+            let words: Vec<&str> = given
+                .trim_start_matches("${{")
+                .trim_end_matches("}}")
+                .split_whitespace()
+                .collect();
+            let ["github.job", "==", "'verify'", "&&", verify, "||", other] = words.as_slice()
+            else {
+                return Err(format!("unread: {given}").into());
+            };
+            let minutes = if name == "verify" { verify } else { other };
+            assert_eq!(minutes.parse::<u64>()?, limit, "{name} {setting}");
+            let env = project.root.join(format!("env-{name}"));
+            let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+            let ran = Command::new("bash")
+                .args([
+                    "-eo",
+                    "pipefail",
+                    "-c",
+                    step["run"].as_str().ok_or("no run")?,
+                ])
+                .env("GITHUB_ENV", &env)
+                .env("MINUTES", minutes)
+                .output()?;
+            assert!(ran.status.success(), "{name}: {}", said(&ran));
+            let line = fs::read_to_string(&env)?;
+            fs::remove_file(&env)?;
+            let until: u64 = line
+                .trim()
+                .strip_prefix("HARD_ENG_UNTIL=")
+                .ok_or("no end")?
+                .parse()?;
+            let left = until.saturating_sub(before.as_secs());
+            assert!(
+                (limit - 3) * 60 <= left && left <= (limit - 3) * 60 + 2,
+                "{name}: {left} s left of {limit} minutes"
+            );
+            told += 1;
+        }
+        for job in ["check", "verify"] {
+            assert!(jobs.contains_key(job), "{job}");
+        }
+        assert!(told >= 2, "{told} jobs tell their end");
+    }
+    Ok(())
+}
