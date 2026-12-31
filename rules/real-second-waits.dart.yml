@@ -1,0 +1,65 @@
+id: real-second-waits
+language: Dart
+scope: test
+rule:
+  any: [{kind: call_expression}, {kind: constructor_invocation}]
+  all:
+    - pattern: $WAIT
+    - any:
+        - has: {field: function, regex: '^sleep$'}
+        - regex: '^Future(?:<[^>]+>)?\.delayed\s*\('
+    - has:
+        kind: arguments
+        regex: '^\(\s*(?:const\s+)?Duration\s*\(\s*(?:seconds\s*:\s*[1-9]|minutes\s*:\s*[1-9]|milliseconds\s*:\s*[1-9][0-9]{3})'
+  not:
+    any:
+      - inside:
+          stopBy: end
+          any: [{kind: for_statement}, {kind: while_statement}]
+      - inside:
+          kind: source_file
+          stopBy: end
+          regex: '\b(?:testWidgets|fakeAsync|FakeAsync|withClock|patrolTest)\b'
+when:
+  WAIT: noUiTest
+---
+bad:
+  - source: |-
+      void main() {
+        test('ends', () async {
+          await Future.delayed(const Duration(seconds: 2));
+          sleep(Duration(milliseconds: 1500));
+        });
+      }
+    path: test/sample_test.dart
+    lines: [3, 4]
+good:
+  - source: |-
+      void main() {
+        test('ends', () async {
+          await done.future;
+        });
+      }
+    path: test/sample_test.dart
+near:
+  - source: |-
+      void main() {
+        test('ends', () async {
+          await Future.delayed(const Duration(milliseconds: 50));
+        });
+      }
+    path: test/sample_test.dart
+  - source: |-
+      void main() {
+        testWidgets('ends', (tester) async {
+          await Future.delayed(const Duration(seconds: 2));
+        });
+      }
+    path: test/sample_test.dart
+  - source: |-
+      void main() {
+        fakeAsync((async) {
+          Future.delayed(const Duration(seconds: 2));
+        });
+      }
+    path: test/sample_test.dart

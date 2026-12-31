@@ -7,6 +7,8 @@ pub(super) enum Condition {
     Folders(Vec<String>),
     ExceptStemSuffix(String),
     UiTest,
+    /// A test of no screen: the rules for screens judge the waits there.
+    NoUiTest,
     UiSelector,
 }
 
@@ -168,6 +170,7 @@ impl<'a> Facts<'a> {
                         .ends_with(&suffix.to_ascii_lowercase())
                 }),
             Condition::UiTest => self.ui_test(),
+            Condition::NoUiTest => !self.ui_test(),
             Condition::UiSelector => {
                 self.ui_test()
                     || self.file.contains(".cy.")
