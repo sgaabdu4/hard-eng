@@ -6,21 +6,27 @@ rule:
   all:
     - pattern: $WAIT
     - any:
+        # freezegun and time_machine fake the date only: the wait stays real. A patch counts only for the wait that it replaces,
+        # and a bare sleep was bound before any patch.
         - pattern: time.sleep($DELAY)
+          not:
+            inside:
+              kind: module
+              stopBy: end
+              regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]time\.sleep[''"]|[\w.]*\btime\s*,\s*[''"]sleep[''"])'
         - pattern: asyncio.sleep($DELAY)
+          not:
+            inside:
+              kind: module
+              stopBy: end
+              regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]asyncio\.sleep[''"]|[\w.]*\basyncio\s*,\s*[''"]sleep[''"])'
         - pattern: sleep($DELAY)
   not:
-    any:
-      - inside:
-          stopBy: end
-          any:
-            - kind: while_statement
-            - kind: for_statement
-      - inside:
-          kind: module
-          stopBy: end
-          # freezegun and time_machine fake the date only: the wait stays real.
-          regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"][\w.]*\bsleep[''"]|(?:time|asyncio)\s*,\s*[''"]sleep[''"])'
+    inside:
+      stopBy: end
+      any:
+        - kind: while_statement
+        - kind: for_statement
 constraints:
   DELAY: {regex: '^(?:[1-9][0-9_]*(?:\.[0-9]+)?)$'}
 when:
