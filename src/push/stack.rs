@@ -68,6 +68,11 @@ impl Push<'_> {
         {
             return Ok(None);
         }
+        // With no known base branch the push is refused for that, with its own step.
+        let landed = match (&self.work, &self.default) {
+            (Some(Work { tip: Some(tip), .. }), _) | (_, Default::Tip(tip)) => tip.as_str(),
+            _ => return Ok(None),
+        };
         let word = |text: &str| shell_word(Path::new(text));
         let setting = format!("branch.{local}.gh-merge-base");
         let shown = format!("origin/{below}");
@@ -102,17 +107,12 @@ impl Push<'_> {
                 word(&local)
             )));
         }
-        // A branch that shares with the branch below no work that the base branch lacks, as after that one landed by a squash
-        // and this one was rebased onto the base branch, stands on the base branch now, and the setting is old.
-        let landed = match (&self.work, &self.default) {
-            (Some(Work { tip: Some(tip), .. }), _) | (_, Default::Tip(tip)) => Some(tip.as_str()),
-            _ => None,
-        };
-        if let Some(landed) = landed
-            && !stack_base::stands_on(&self.full, commit, &tip, &[landed]).map_err(CheckError)?
-        {
+        // The branch below landed by a squash when the base branch holds all of its changes; this branch then stands on
+        // the base branch, and the setting is old. One rebased onto a newer base branch has not landed.
+        // A merge that cannot be made here, as in a clone without all objects, counts as no landing: the rebase step stays.
+        if stack_base::has_landed(&self.full, &tip, landed).unwrap_or(false) {
             return Ok(Some(format!(
-                "{said}, and this branch shares with {shown} only commits that the base branch holds, as after {below} landed. Next step: run `git config --unset {}`, {AGAIN}",
+                "{said}, and the base branch holds every change of {shown}, as after {below} landed. Next step: run `git config --unset {}`, {AGAIN}",
                 word(&setting)
             )));
         }
