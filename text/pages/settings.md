@@ -21,6 +21,7 @@ A wrong entry is named with what it takes. This example holds every setting but 
   "xcode_settings": ["CODE_SIGNING_ALLOWED=NO"],
   "ci_seconds": 900,
   "revoked_keys": ["0123456789abcdef"],
+  "settings_owners": ["apps/web/src/settings.ts", "packages/config/"],
   "delivery": [{ "name": "site", "command": ["bun", "run", "live-commit"], "branch": "main" }],
   "deploy_units": [{ "name": "site", "path": "apps/web" }],
   "functions": [{ "folder": "functions/feed", "events": ["databases.main.tables.posts.rows.*.update"], "writes": ["databases.main.tables.log"] }]
@@ -34,6 +35,7 @@ A wrong entry is named with what it takes. This example holds every setting but 
 - `flutter` or `dart`: the one SDK version of the hosted machine.
 - `ci_seconds`: `hard-eng decide` refuses a merge when a job of CI ran longer. The limit of the base counts, or of a request that changes only this file.
 - `revoked_keys`: the keys of the Git history that you revoked, each by the fingerprint that `hard-eng whole` prints, never the key. `whole` does not name them again; a key in a file is still named.
+- `settings_owners`: the settings files, and folders that end in `/`, that alone read environment variables. `check` names an added read elsewhere; tests, generated files and `*.config.*` files may read. The list of the base counts, so a change to it works from the next one.
 - `delivery`: a command that prints `{"status": "passed", "revision": "<full ID of the live commit>"}`, for `hard-eng delivered`.
 - `functions`: what no check can read of a backend function, so that one that starts itself is found. `events` when its settings are in another repository, `writes` when the ids of its tables come from outside the code; with more than one table there, a write that shows none is named and not judged.
 - `screens.apps`: `"none": "<why>"` in place of `words` for an app with no screen check. While its pages are measured, the browser calls only this machine; `"--open", "api.example.com"` in `words` lets the pages call that host too. The server of the app itself is not held back, so give it test settings.
