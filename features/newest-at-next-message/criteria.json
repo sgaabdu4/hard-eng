@@ -43,6 +43,24 @@
         "file": "tests/versions/newest.rs",
         "test": "nothing_is_told_where_the_project_or_its_base_has_the_version"
       }
+    },
+    {
+      "id": "written-while-read",
+      "text": "A copy that is written while a start or a message reads it is told at the next message.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "a_copy_written_while_it_is_read_is_told_at_the_next_message"
+      }
+    },
+    {
+      "id": "long-session",
+      "text": "A session that runs past an hour asks the host again at a message, so it hears of a later release too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "a_long_session_asks_the_host_again_when_the_copy_is_an_hour_old"
+      }
     }
   ]
 }

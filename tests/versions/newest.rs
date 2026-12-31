@@ -203,6 +203,92 @@ fn a_session_on_a_new_machine_hears_of_the_newest_version_at_the_next_message() 
     Ok(())
 }
 
+/// Lets the reader of the copy take `read`, and puts `after` in place of the copy before the reader is done.
+fn written_while_read(ground: &Ground, read: &str, after: &str) -> Fine {
+    use std::os::unix::fs::OpenOptionsExt;
+    let begun = Instant::now();
+    let mut pipe = loop {
+        let mut open = fs::File::options();
+        match open
+            .write(true)
+            .custom_flags(nix::libc::O_NONBLOCK)
+            .open(copy(ground))
+        {
+            Ok(pipe) => break pipe,
+            Err(why) if begun.elapsed() > Duration::from_secs(30) => return Err(why.into()),
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    pipe.write_all(read.as_bytes())?;
+    let next = copy(ground).with_file_name("next");
+    fs::write(&next, after)?;
+    fs::rename(&next, copy(ground))?;
+    drop(pipe);
+    Ok(())
+}
+
+fn pipe_as_copy(ground: &Ground) -> Fine {
+    let _ = fs::remove_file(copy(ground));
+    let made = std::process::Command::new("mkfifo")
+        .arg(copy(ground))
+        .status()?;
+    assert!(made.success());
+    Ok(())
+}
+
+#[test]
+fn a_copy_written_while_it_is_read_is_told_at_the_next_message() -> Fine {
+    // At the start.
+    let ground = project("newest-race-start")?;
+    keep(&ground, "")?;
+    pipe_as_copy(&ground)?;
+    let first = std::thread::scope(|scope| {
+        let first = scope.spawn(|| start(&ground, "", None).map_err(|why| why.to_string()));
+        written_while_read(&ground, &of("1.1.0"), &of("1.2.0"))?;
+        first
+            .join()
+            .map_err(|_| "the start panicked")?
+            .map_err(Into::into)
+    });
+    let first: String = first.map_err(|why: Box<dyn Error>| why)?;
+    assert!(!first.contains(TOLD), "{first}");
+    let told = says(&ground, None)?;
+    assert!(told.contains(TOLD), "at the start: {told}");
+    // At a message whose copy changed.
+    let ground = project("newest-race-message")?;
+    keep(&ground, &of("1.1.0"))?;
+    assert!(!start(&ground, "", None)?.contains(TOLD));
+    std::thread::sleep(Duration::from_millis(20));
+    pipe_as_copy(&ground)?;
+    let first = std::thread::scope(|scope| {
+        let first = scope.spawn(|| says(&ground, None).map_err(|why| why.to_string()));
+        written_while_read(&ground, &of("1.1.0"), &of("1.2.0"))?;
+        first
+            .join()
+            .map_err(|_| "the message panicked")?
+            .map_err(Into::into)
+    });
+    let first: String = first.map_err(|why: Box<dyn Error>| why)?;
+    assert!(!first.contains(TOLD), "{first}");
+    let told = says(&ground, None)?;
+    assert!(told.contains(TOLD), "at a message: {told}");
+    Ok(())
+}
+
+#[test]
+fn a_long_session_asks_the_host_again_when_the_copy_is_an_hour_old() -> Fine {
+    let ground = project("newest-long")?;
+    keep(&ground, &of("1.1.0"))?;
+    assert!(!start(&ground, "", None)?.contains(TOLD));
+    assert!(!says(&ground, None)?.contains(TOLD));
+    age(&copy(&ground), 2 * HOUR)?;
+    says(&ground, None)?;
+    comes(&copy(&ground), &of("1.2.0"))?;
+    let told = says(&ground, None)?;
+    assert!(told.contains(TOLD), "{told}");
+    Ok(())
+}
+
 #[test]
 fn the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing() -> Fine {
     let ground = project("newest-hour")?;
