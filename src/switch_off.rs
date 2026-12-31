@@ -415,6 +415,42 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
 /// Calls that run around tests or inside one and are no test themselves: a step that returns early ends only that step.
 const HOOKS: [&str; 5] = ["beforeEach", "afterEach", "beforeAll", "afterAll", "step"];
 
+/// The first statement of a block, comments left out.
+fn first_statement(block: Node<'_>) -> Option<Node<'_>> {
+    children(block)
+        .into_iter()
+        .find(|node| node.kind() != "comment")
+}
+
+/// Whether a function is the body of a test, or of a step that a test opens with: a test whose whole work is one step
+/// returns from that step as from the test. A hook, or a step after other work, is no start of a test.
+fn opens_a_test<'t>(code: Code<'t>, function: Node<'t>) -> bool {
+    let Some(called) = code::taker(function).and_then(|call| field(call, "function")) else {
+        return false;
+    };
+    if !code.is_test(called) {
+        return false;
+    }
+    let last = code.said(called).rsplit('.').next().unwrap_or_default();
+    if last != "step" {
+        return !HOOKS.contains(&last);
+    }
+    let statement = code::ancestors(called)
+        .find(|node| node.kind() == "expression_statement" || code::is_function(*node))
+        .filter(|node| node.kind() == "expression_statement");
+    let Some(statement) = statement else {
+        return false;
+    };
+    let block = statement
+        .parent()
+        .filter(|block| block.kind() == "statement_block");
+    let outer = block
+        .and_then(|block| block.parent())
+        .filter(|outer| code::is_function(*outer));
+    block.and_then(first_statement) == Some(statement)
+        && outer.is_some_and(|outer| opens_a_test(code, outer))
+}
+
 /// A test whose body starts with `if (<condition>) return;` passes with no check where the condition holds.
 fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
     let Some((text, tree)) = read(root, path) else {
@@ -434,19 +470,9 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         .into_iter()
         .filter(|node| code::is_function(*node))
     {
-        let is_test = code::taker(function)
-            .and_then(|call| field(call, "function"))
-            .is_some_and(|called| {
-                let last = code.said(called).rsplit('.').next().unwrap_or_default();
-                code.is_test(called) && !HOOKS.contains(&last)
-            });
         let first = field(function, "body")
-            .filter(|body| is_test && body.kind() == "statement_block")
-            .and_then(|body| {
-                children(body)
-                    .into_iter()
-                    .find(|node| node.kind() != "comment")
-            });
+            .filter(|body| opens_a_test(code, function) && body.kind() == "statement_block")
+            .and_then(first_statement);
         let Some(guard) = first
             .filter(|node| node.kind() == "if_statement" && field(*node, "alternative").is_none())
         else {
