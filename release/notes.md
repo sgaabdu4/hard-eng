@@ -3,6 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.42
 
 - **Proven parts:** each new line of these notes comes with a test that fails with the last public version and passes with this one, code that no line names is refused, and a version goes into main only with a passing column of the criteria table measured on its exact code.
+- **Programs no job judges:** a changed program in a language that no job builds or tests, such as Rust, Go or Swift outside a Flutter app, is no pass in `check`, `verify` and the push until `hard-eng.json` names what judges it under `not_judged`. The platform folders of a Flutter app count as built by Flutter; those of a Flutter plugin do not.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.42/text/pages/update.md).
 

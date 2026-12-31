@@ -351,9 +351,10 @@ fn a_work_folder_of_an_agent_in_the_project_stops_no_push_and_no_command() -> Fi
 
 /// The exact count of Git starts of a push whose results are stored, and the most the processor time
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
-/// The last ones added ask what a merge would still lack beside the jobs, and run beside the reading of the results.
+/// The last ones added ask what a merge would still lack beside the jobs, and run beside the reading of the results,
+/// and which changed files are programs that no job builds.
 #[cfg(target_os = "linux")]
-const MOST: (usize, u64) = (71, 30);
+const MOST: (usize, u64) = (72, 30);
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -1557,6 +1558,30 @@ fn a_checkout_without_the_shared_commit_is_told_to_fetch_it() -> Fine {
         base: project.base.clone(),
     });
     has(&shallow.push("feature")?, false, &["git fetch --unshallow"]);
+    Ok(())
+}
+
+#[test]
+fn a_changed_program_that_nothing_builds_stops_the_push_until_it_is_named() -> Fine {
+    let mut project = plain("push-unbuilt")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    project.commit("tool/main.rs", "fn main() {}\n")?;
+    project.0.run("check")?;
+    project.0.run("verify")?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["Rust changed, and no job of Hard Eng builds or tests it"],
+    );
+    project.commit(
+        "hard-eng.json",
+        r#"{"schema_version": 1, "not_judged": {"Rust": "cargo test in CI"}}"#,
+    )?;
+    project.passed("check")?;
+    project.passed("verify")?;
+    let out = project.push("feature")?;
+    assert!(!said(&out).contains("Rust changed"), "{}", said(&out));
     Ok(())
 }
 

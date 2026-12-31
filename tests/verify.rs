@@ -873,6 +873,8 @@ fn a_repair_without_a_test_is_told_in_a_project_without_javascript() -> Result<(
     let source = "public let cents = 100\n";
     put(&root, "Package.swift", "// swift-tools-version:6.0\n")?;
     put(&root, "Sources/Money/Money.swift", source)?;
+    let named = r#"{"schema_version": 1, "not_judged": {"Swift": "CI"}}"#;
+    put(&root, "hard-eng.json", named)?;
     let commit = |words: &str| -> Result<String, Box<dyn Error>> {
         git(&root, &["add", "-A"])?;
         git(&root, &["commit", "-qm", words])?;
@@ -3931,11 +3933,8 @@ fn more_languages_are_told_and_a_change_of_only_generated_files_leaves_nothing_o
 -> Result<(), Box<dyn Error>> {
     let mut repo = ready("verify-generated")?;
     let routes = "packages/shared/src/routes.gen.ts";
-    put(
-        &repo.root,
-        ".gitattributes",
-        "*.gen.ts linguist-generated\n",
-    )?;
+    let generated = "*.gen.ts linguist-generated\n";
+    put(&repo.root, ".gitattributes", generated)?;
     put(&repo.root, routes, "export const routes = [\"/a\"];\n")?;
     let test = "import { expect, test } from \"bun:test\";\nimport { routes } from \"./routes.gen\";\n\ntest(\"one\", () => {\n  expect(routes).toContain(\"/a\");\n});\n";
     put(&repo.root, "packages/shared/src/routes.test.ts", test)?;
@@ -3957,7 +3956,7 @@ fn more_languages_are_told_and_a_change_of_only_generated_files_leaves_nothing_o
     ] {
         put(&repo.root, file, "x = 1\n")?;
         let line = format!("not judged by any job: {name}, 1 changed file, first {file}");
-        let told = said_by(&repo, "check", 0)?;
+        let told = said_by(&repo, "check", i32::from(name != "Terraform"))?;
         assert!(told.contains(&line), "{told}");
     }
     Ok(())
