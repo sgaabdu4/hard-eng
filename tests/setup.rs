@@ -442,6 +442,36 @@ fn a_dart_app_has_nothing_for_setup_to_do() -> Fine {
 }
 
 #[test]
+fn setup_links_each_add_on_as_a_skill_of_the_user_and_keeps_a_folder_of_the_user() -> Fine {
+    let repo = bare_project(
+        "setup-add-ons",
+        &[
+            ("pubspec.yaml", "name: a\n"),
+            ("lib/a.dart", "void a() {}\n"),
+        ],
+    )?;
+    let home = repo.xdg.join("hard-eng/home");
+    let own = home.join(".agents/skills/he-diagrams");
+    fs::create_dir_all(&own)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    for skills in [".claude/skills", ".agents/skills"] {
+        for name in ["trello-coordinator", "he-security-review"] {
+            let skill = home.join(skills).join(name).join("SKILL.md");
+            assert!(
+                skill.is_file(),
+                "no {}: {said}",
+                hard_eng::git::shown(&skill)
+            );
+        }
+    }
+    assert!(home.join(".claude/skills/he-diagrams/SKILL.md").is_file());
+    assert!(own.is_dir() && fs::read_link(&own).is_err(), "{said}");
+    assert!(said.contains("is a skill of your own"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn with_no_packages_installed_setup_stops_before_the_commit() -> Fine {
     let repo = old_project("setup-bare")?;
     fs::remove_dir_all(repo.root.join("node_modules"))?;
