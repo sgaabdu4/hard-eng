@@ -39,6 +39,8 @@ echo "all $*" >> "$CALLS"
 case "$*" in
     *--list*) [ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || echo "GIT_DIR=$GIT_DIR" >> "$CALLS"; cat "$TESTS"; exit "${LISTED:-0}" ;;
     *screen_browser::*) exit "${BROWSER:-0}" ;;
+    *caught::script*) exec sh release/x.sh ;;
+    *caught::fresh*) exec sh release/new.sh ;;
     *caught::*) exec "$CARGO_TARGET_DIR/debug/hard-eng" "$@" ;;
     *) exit "${FILES:-0}" ;;
 esac
@@ -103,6 +105,8 @@ impl World {
             .env("CALLS", &calls)
             .env("TESTS", self.dir.join("tests"))
             .env_remove("GITHUB_ACTIONS")
+            .env_remove("GITHUB_BASE_REF")
+            .env_remove("GITHUB_REF")
             .env_remove("RUST_TEST_THREADS")
             .envs(more.iter().copied())
             .output()?;
@@ -1014,9 +1018,28 @@ fn part_one_refuses_a_notes_line_whose_tests_pass_with_the_last_public_program()
     let programs = hard_eng::git::path_text(&world.dir)?;
     let target_text = hard_eng::git::path_text(&target)?;
     let more = [("CARGO_TARGET_DIR", target_text)];
-    // Without the last public program, as on a machine that built nothing, nothing is compared.
-    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
-    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // A folder of programs that no build made, or a build on a machine of one's own, has no last public program, and nothing
+    // is compared; a build on GitHub fetches it, so there its folder without it stops.
+    let hosted = [more[0], ("GITHUB_ACTIONS", "true")];
+    for (built, code) in [(None, 0), (Some("here"), 0), (Some("hosted"), 1)] {
+        if let Some(built) = built {
+            fs::write(world.dir.join("built"), built)?;
+        }
+        let ran = world.gate_in(&root, &["tests", "1/1", programs], &hosted)?;
+        assert_eq!(ran.code, Some(code), "{built:?}: {}", ran.err);
+        assert_eq!(
+            ran.err.contains("no program of the last public version"),
+            code == 1,
+            "{}",
+            ran.err
+        );
+        assert_eq!(
+            ran.err.contains("on GitHub only"),
+            built == Some("here"),
+            "{}",
+            ran.err
+        );
+    }
     program(
         &world.dir.join("hard-eng-last"),
         "#!/bin/sh\ncase \"$*\" in *caught::same*) exit 0 ;; esac\nexit 1\n",
@@ -1038,6 +1061,205 @@ fn part_one_refuses_a_notes_line_whose_tests_pass_with_the_last_public_program()
     program(&world.dir.join("hard-eng-last"), "#!/bin/sh\nexit 1\n")?;
     let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // A line whose test is not in this program ran nothing, so it is not caught.
+    fs::write(
+        root.join("release/proof.tsv"),
+        "New\tcaught::gone\nSame\tcaught::same\n",
+    )?;
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("New: no test of it ran here"),
+        "{}",
+        ran.err
+    );
+    assert!(!ran.err.contains("Same:"), "{}", ran.err);
+    // An interrupt while the old program is in its place ends the gate and puts the new one back.
+    fs::write(
+        root.join("release/proof.tsv"),
+        "New\tcaught::new\nSame\tcaught::same\n",
+    )?;
+    let runs = world.dir.join("old.runs");
+    program(
+        &world.dir.join("hard-eng-last"),
+        &format!(
+            "#!/bin/sh\ntouch '{}'\nexec sleep 60\n",
+            hard_eng::git::path_text(&runs)?
+        ),
+    )?;
+    let path = std::env::var_os("PATH").ok_or("missing PATH")?;
+    let dirs = std::iter::once(world.dir.clone()).chain(std::env::split_paths(&path));
+    let mut gate = Command::new(root.join("gate.sh"))
+        .args(["tests", "1/1", programs])
+        .env("PATH", std::env::join_paths(dirs)?)
+        .env("CALLS", world.dir.join("calls"))
+        .env("TESTS", world.dir.join("tests"))
+        .env("CARGO_TARGET_DIR", target_text)
+        .env_remove("GITHUB_ACTIONS")
+        .stderr(std::process::Stdio::null())
+        .process_group(0)
+        .spawn()?;
+    while !runs.exists() {
+        assert!(gate.try_wait()?.is_none(), "the gate ended before");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let told = Command::new("kill")
+        .args(["-INT", "--", &format!("-{}", gate.id())])
+        .status()?;
+    assert!(told.success());
+    assert_eq!(gate.wait()?.code(), Some(130));
+    assert_eq!(
+        fs::read_to_string(&place)?,
+        new,
+        "the new program is back after an interrupt"
+    );
+    Ok(())
+}
+
+/// The scripts of the repository that the program does not hold are of the last public version too while its program runs,
+/// so a line about a script is caught the same way; a script that is new is not there then. Both come back after the run.
+#[test]
+fn part_one_judges_a_script_with_the_script_of_the_last_public_version() -> Tested {
+    let world = World::new(
+        "gate-caught-script",
+        &["one::works", "caught::script", "caught::fresh"],
+    )?;
+    let root = ruled(&world)?;
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::copy(own.join("tests/sweep.sh"), root.join("tests/sweep.sh"))?;
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("release/x.sh"), "exit 1\n")?;
+    commit_all(&root, "a script that fails")?;
+    git_in(&root, &["tag", "hard-eng-0.1.0"])?;
+    let script = "exit 0\n";
+    fs::write(root.join("release/x.sh"), script)?;
+    fs::write(root.join("release/new.sh"), script)?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
+    let notes = "## New in 0.2.0\n\n- **Script:** it works now.\n- **Fresh:** a new script.\n";
+    fs::write(root.join("release/notes.md"), notes)?;
+    fs::write(
+        root.join("release/proof.tsv"),
+        "Script\tcaught::script\nFresh\tcaught::fresh\n",
+    )?;
+    commit_all(&root, "0.2.0")?;
+    let target = world.dir.join("target");
+    fs::create_dir_all(target.join("debug"))?;
+    for program in [
+        target.join("debug/hard-eng"),
+        world.dir.join("hard-eng-last"),
+    ] {
+        fs::write(&program, "#!/bin/sh\nexit 0\n")?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    }
+    // The build names the version that it fetched; this one is not a tag of the repository.
+    fs::write(world.dir.join("hard-eng-last.version"), "hard-eng-0.0.9\n")?;
+    let programs = hard_eng::git::path_text(&world.dir)?;
+    let more = [("CARGO_TARGET_DIR", hard_eng::git::path_text(&target)?)];
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("hard-eng-0.0.9 cannot be read"),
+        "{}",
+        ran.err
+    );
+    fs::write(world.dir.join("hard-eng-last.version"), "hard-eng-0.1.0\n")?;
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert_eq!(fs::read_to_string(root.join("release/x.sh"))?, script);
+    assert_eq!(fs::read_to_string(root.join("release/new.sh"))?, script);
+    // Scripts that the last version had the same way prove nothing new.
+    git_in(&root, &["tag", "hard-eng-0.1.1"])?;
+    fs::write(world.dir.join("hard-eng-last.version"), "hard-eng-0.1.1\n")?;
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    for line in ["Script: caught::script", "Fresh: caught::fresh"] {
+        let said = format!("{line} passes with hard-eng-0.1.1 too");
+        assert!(ran.err.contains(&said), "{said}: {}", ran.err);
+    }
+    Ok(())
+}
+
+/// A version goes into main only with a column of the criteria table that passes against the last public version and was
+/// measured on its code; a branch of work may push before it is measured, but a column it holds must be of its code.
+#[test]
+fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -> Tested {
+    let world = World::new("gate-measured", &["one::works", "one::adds"])?;
+    let root = ruled(&world)?;
+    git_in(&root, &["tag", "hard-eng-0.1.0"])?;
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("src/sums.rs"), "pub fn sum() {}\n")?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
+    let notes = "## New in 0.2.0\n\n- **Sums:** they add up.\n";
+    fs::write(root.join("release/notes.md"), notes)?;
+    fs::write(root.join("release/proof.tsv"), "Sums\tone::adds\n")?;
+    let three = format!("{TWO_TESTS}\n#[test]\nfn adds() {{ run(); }}\n");
+    fs::write(root.join("tests/one.rs"), &three)?;
+    commit_all(&root, "Sums: they add up\n\nNotes: Sums")?;
+    let main = [("GITHUB_BASE_REF", "main")];
+    let pushed = [("GITHUB_REF", "refs/heads/main")];
+    assert_eq!(
+        world.gate_in(&root, &["lint"], &[])?.code,
+        Some(0),
+        "a branch of work"
+    );
+    for into in [&main, &pushed] {
+        let ran = world.gate_in(&root, &["lint"], into)?;
+        assert_eq!(ran.code, Some(1), "{}", ran.err);
+        assert!(
+            ran.err.contains("0.2.0 goes into main unmeasured"),
+            "{}",
+            ran.err
+        );
+    }
+    let column = root.join("release/column.txt");
+    let pass = "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nCOLUMN PASS: 0.2.0 against 0.1.0\n";
+    fs::write(&column, format!("code 0\n{pass}"))?;
+    commit_all(&root, "measured elsewhere")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "a column of other code: {}", ran.err);
+    let code = ran
+        .err
+        .split("not measured on this code (")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .ok_or_else(|| ran.err.clone())?
+        .to_owned();
+    assert_eq!(code.len(), 64, "{}", ran.err);
+    fs::write(&column, format!("code {code}\n{pass}"))?;
+    commit_all(&root, "measured")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &main)?.code, Some(0));
+    // Tests, plans and the texts of the release are no code of the program: they need no new column.
+    fs::write(root.join("tests/one.rs"), format!("{three}// more\n"))?;
+    commit_all(&root, "a test")?;
+    assert_eq!(world.gate_in(&root, &["lint"], &main)?.code, Some(0));
+    for (text, why) in [
+        (
+            format!("code {code}\n{pass}WORSE 0.2.0 than 0.1.0: tokens_all: 1 -> 2\n"),
+            "a row is worse",
+        ),
+        (
+            format!(
+                "code {code}\n{}",
+                pass.replace("against 0.1.0", "against 0.0.1")
+            ),
+            "no line COLUMN PASS: 0.2.0 against 0.1.0",
+        ),
+    ] {
+        fs::write(&column, text)?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(ran.code, Some(1), "{}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+    }
+    fs::write(&column, format!("code {code}\n{pass}"))?;
+    fs::write(root.join("src/sums.rs"), "pub fn sum() -> u8 { 1 }\n")?;
+    commit_all(&root, "Sums: one\n\nNotes: Sums")?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("it was not measured on this code"),
+        "{}",
+        ran.err
+    );
     Ok(())
 }
 
@@ -1110,6 +1332,17 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
         ],
     )?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    // A version on top of one that is not out yet keeps the lines of both: one release can hold them.
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.3.0\"\n")?;
+    fs::write(
+        root.join("release/notes.md"),
+        "## New in 0.3.0\n\n- **Next:** it adds more.\n",
+    )?;
+    fs::write(root.join("release/proof.tsv"), "Next\tone::adds\n")?;
+    commit_all(&root, "Version 0.3.0")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // After the release, code needs a new version.
     git_in(&root, &["tag", "hard-eng-0.2.0"])?;
     fs::write(root.join("src/late.rs"), "pub fn late() {}\n")?;
@@ -1117,7 +1350,7 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
-        ran.err.contains("src/ changed since hard-eng-0.2.0"),
+        ran.err.contains("changed since hard-eng-0.2.0"),
         "{}",
         ran.err
     );
