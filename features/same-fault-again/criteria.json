@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "outcome": "A reader who finds a repaired must-fix point failing again by another way names that point, and the writer is stopped from patching the files of both and asked for their one cause.",
+  "scope": "The review reply field again_of, the file-overlap stop that leads to change approach, its text and the brief. The overlap rule itself stays; a history without again_of is stored as before. Assumed: every machine that runs decide on such a history has this version.",
+  "undo": "Revert the commits of this request.",
+  "flow": [
+    "flowchart LR\n  F[Must-fix in<br/>another file] --> R[Repair<br/>again]",
+    "flowchart LR\n  F[Must-fix in<br/>another file] --> Q{again_of of<br/>a repaired<br/>point?}\n  Q -->|yes| C[Change<br/>approach:<br/>files of<br/>both, one<br/>cause]\n  Q -->|no| R[Repair]"
+  ],
+  "criteria": [
+    {
+      "id": "again-stops",
+      "text": "A must-fix finding with again_of in another file changes the approach, and without it the step stays repair.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_lines.rs",
+        "test": "a_repaired_point_that_fails_again_in_another_file_changes_the_approach"
+      }
+    },
+    {
+      "id": "again-of-refused",
+      "text": "again_of naming a point not in the history, a declined, open or non must-fix point, or given with point, is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_lines.rs",
+        "test": "again_of_names_a_repaired_point_only"
+      }
+    },
+    {
+      "id": "old-histories",
+      "text": "A finding without again_of is stored with no again_of key.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_lines.rs",
+        "test": "a_finding_without_again_of_is_stored_as_before"
+      }
+    },
+    {
+      "id": "shared-text",
+      "text": "The change of approach names which points of which rounds share each file and asks for their one cause, also when read again from the stored round.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_change_of_approach_names_the_points_that_share_each_file"
+      }
+    },
+    {
+      "id": "brief-asks",
+      "text": "The brief asks for again_of on a fault that comes back.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "the_brief_asks_for_again_of_on_a_fault_that_comes_back"
+      }
+    }
+  ]
+}
