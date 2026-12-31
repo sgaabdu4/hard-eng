@@ -114,9 +114,17 @@ pub(crate) fn lock_folders(root: &Path, changes: &[Change]) -> BTreeSet<String> 
         })
         .map(str::to_owned)
         .collect();
-    if changed().any(is_package_file) {
-        folders.insert(String::new());
-    }
+    // A folder of `packages` answers for its own manifest. Each other package file is one of the root.
+    let mut own = crate::graph::separate(root);
+    own.insert(String::new());
+    let files = changed().filter(|path| is_package_file(path));
+    folders.extend(files.map(|path| {
+        let is_manifest = path.rsplit('/').next() == Some("package.json");
+        let folder = is_manifest
+            .then(|| crate::graph::owner(own.iter(), path))
+            .flatten();
+        folder.cloned().unwrap_or_default()
+    }));
     folders
 }
 

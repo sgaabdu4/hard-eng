@@ -952,6 +952,7 @@ fn verify_changed(
             crate::git::shown(&loaded.root)
         )));
     }
+    work::refuse_uninstalled(loaded)?;
     let hasher = TreeHasher::new(&loaded.root);
     let records = work::absolute(&options.records)?;
     fs::create_dir_all(&records).map_err(io)?;
@@ -1358,7 +1359,9 @@ pub(crate) fn keys_of(
     }
     let refused = if loaded.changes.is_empty() {
         Some("no file changed, so verify writes no record")
-    } else if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
+    } else if !key::installed(&loaded.root, &git::repository(&loaded.root)?)
+        || work::uninstalled(&loaded).is_some()
+    {
         Some("nothing is installed")
     } else {
         None

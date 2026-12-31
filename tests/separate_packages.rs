@@ -1,5 +1,6 @@
 //! A folder with its own package.json and bun.lock, listed in `packages` of hard-eng.json.
 
+mod faults;
 mod scratch;
 mod ws;
 
@@ -8,7 +9,10 @@ use hard_eng::record::Outcome;
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
+use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::process::Stdio;
 use ws::{Repo, git, text};
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -385,5 +389,177 @@ fn a_copy_of_a_commit_installs_each_listed_folder() -> Tested {
         printed.contains(" killed, 0 survived, 0 not judged") && !printed.contains(" 0 planted"),
         "{printed}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_listed_folder_that_is_not_installed_is_refused_before_any_job() -> Tested {
+    let repo = project("separate-uninstalled", LISTED, &[])?;
+    change_both(&repo)?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("no packages are installed in web")
+                && heard.contains("run bun install in web"),
+            "{command}: {heard}"
+        );
+    }
+    let bare = "{\"name\": \"web\", \"private\": true, \"type\": \"module\"}\n";
+    let mut repo = project(
+        "separate-nothing-to-install",
+        LISTED,
+        &[
+            ("web/package.json", bare),
+            (
+                "web/bun.lock",
+                "{\"lockfileVersion\": 1, \"workspaces\": {\"\": {\"name\": \"web\"}}, \"packages\": {}}\n",
+            ),
+            ("web/tsconfig.json", "{\"files\": []}\n"),
+        ],
+    )?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    fs::remove_dir_all(repo.root.join("web/src"))?;
+    commit(&mut repo)?;
+    repo.edit("src/money.ts", |text| {
+        text.replace("value * 2", "value + value")
+    })?;
+    said(&repo, "verify", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_listed_folder_with_workspaces_of_its_own_is_refused() -> Tested {
+    let repo = project("separate-own-workspaces", LISTED, &[])?;
+    said(&repo, "check", 0)?;
+    let nested = manifest("web", "\"workspaces\": [\"libs/*\"], ");
+    write(&repo.root, "web/package.json", &nested)?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("web/package.json has workspaces") && !heard.contains("does not match"),
+            "{command}: {heard}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn dead_code_reads_a_listed_folder_with_its_own_manifest() -> Tested {
+    let repo = project("separate-dead-code", LISTED, &[])?;
+    let needs = manifest("web", "\"dependencies\": {\"left\": \"1.0.0\"}, ");
+    write(&repo.root, "web/package.json", &needs)?;
+    let locked = lock("web", Some(("left", "1.0.0")))?.replace(
+        "[\"left@1.0.0\", {}]",
+        "[\"left@1.0.0\", \"\", {}, \"sha512-left\"]",
+    );
+    write(&repo.root, "web/bun.lock", &locked)?;
+    let installed = "web/node_modules/left";
+    write(
+        &repo.root,
+        &format!("{installed}/package.json"),
+        "{\"name\": \"left\", \"version\": \"1.0.0\", \"main\": \"index.js\", \"types\": \"index.d.ts\"}\n",
+    )?;
+    write(
+        &repo.root,
+        &format!("{installed}/index.js"),
+        "export const pad = (text) => text;\n",
+    )?;
+    write(
+        &repo.root,
+        &format!("{installed}/index.d.ts"),
+        "export declare const pad: (text: string) => string;\n",
+    )?;
+    repo.edit("web/src/title.ts", |text| {
+        format!(
+            "import {{ pad }} from \"left\";\n\n{}\nexport const spare = 1;\n",
+            text.replace("`${name}!`", "pad(`${name}!`)")
+        )
+    })?;
+    ws::link_verify_tools(&repo.xdg)?;
+    let folder = repo.records.with_file_name("scanners");
+    fs::create_dir_all(&folder)?;
+    for name in ["bun", "kingfisher", "osv-scanner"] {
+        symlink(
+            Path::new(ws::command::SCANNERS.1).join(name),
+            folder.join(name),
+        )?;
+    }
+    let real = format!("hard-eng/tools/fallow/{}/fallow", hard_eng::fallow::VERSION);
+    symlink(repo.xdg.join(real), folder.join("fallow"))?;
+    let tools = [(ws::command::SCANNERS.0, hard_eng::git::path_text(&folder)?)];
+    let out = repo.run_with_env("check", &tools)?;
+    let heard = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(
+        heard.contains("web/src/title.ts:7 fallow/unused-export: Export 'spare'"),
+        "{heard}"
+    );
+    assert!(!heard.contains("'left'"), "{heard}");
+    let records = repo.records(&["dead-code"])?;
+    let record = records.get("dead-code").ok_or(heard.clone())?;
+    assert_eq!(record.result, Outcome::Failure, "{heard}");
+    Ok(())
+}
+
+/// A turn end reads only the locks that the change touches, so the count tells which one it read.
+#[test]
+fn a_changed_manifest_of_a_listed_folder_judges_the_lock_of_that_folder() -> Tested {
+    let entry = "    \"left-pad\": [\"left-pad@1.3.0\", \"\", {}, \"sha512-left-pad\"],\n\n    \"undici-types\":";
+    let more = lock("web", None)?.replacen("    \"undici-types\":", entry, 1);
+    let block = hard_eng::install::marked_block();
+    let repo = project(
+        "separate-packages-job",
+        LISTED,
+        &[("web/bun.lock", &more), ("AGENTS.md", &block)],
+    )?;
+    git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    )?;
+    let head = "refs/remotes/origin/HEAD";
+    git(
+        &repo.root,
+        &["symbolic-ref", head, "refs/remotes/origin/main"],
+    )?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let scanner = Path::new(ws::command::SCANNERS.1).join("kingfisher");
+    let rules = hard_eng::secrets::rules_folder(&repo.xdg.join("hard-eng"), &scanner);
+    write(&rules, "rules.vscdb", "")?;
+    repo.edit("web/package.json", |text| {
+        text.replacen('{', "{\"description\": \"the site\", ", 1)
+    })?;
+    let input = serde_json::json!({
+        "session_id": "one",
+        "transcript_path": "/transcripts/one.jsonl",
+        "cwd": repo.root,
+        "permission_mode": "default",
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "last_assistant_message": "Done.",
+        "background_tasks": [],
+        "session_crons": [],
+    });
+    let mut child = ws::program()?
+        .arg("hook")
+        .current_dir(&repo.root)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("CLAUDE_PROJECT_DIR", &repo.root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("stdin")?
+        .write_all(input.to_string().as_bytes())?;
+    let out = child.wait_with_output()?;
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    let records = ws::single_entry(&repo.xdg.join("hard-eng/records"))?.ok_or(said.clone())?;
+    let record = fs::read_to_string(records.join("packages.json"))?;
+    let record: serde_json::Value = serde_json::from_str(&record)?;
+    let report = record["evidence"]["path"].as_str().ok_or(said.clone())?;
+    let report: serde_json::Value = serde_json::from_slice(&fs::read(report)?)?;
+    assert_eq!(report["packages"], 5, "{report}: {said}");
     Ok(())
 }
