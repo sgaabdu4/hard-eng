@@ -5,6 +5,8 @@ use crate::old::{self, Found, Place, Set};
 use crate::own_rules;
 use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
+use crate::supply::SecretScanner;
+use crate::tools::Proof;
 use crate::unread::Unread;
 use crate::work::{self, CheckError, RunLedger, Summary, io};
 use crate::{jobs, missing, origin};
@@ -27,6 +29,15 @@ struct Seen {
 
 /// Every file counts as new against the empty tree, so each finding is told and none is old.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
+    judge(options, false)
+}
+
+/// The command `whole` also searches the Git history, which the runs inside `check` do not.
+pub(crate) fn command(options: &Options) -> Result<Summary, CheckError> {
+    judge(options, true)
+}
+
+fn judge(options: &Options, has_history: bool) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     refuse_records(&root, options)?;
     // The findings would be fewer than those of the whole history, and be kept as all of them.
@@ -106,6 +117,16 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         seen.add(job, outcome, &dir, &parts);
     }
     let set = Set::of(&root, std::mem::take(&mut seen.places));
+    // After the set, because a secret is never old.
+    if has_history {
+        match history(&root, &ledger)? {
+            Ok(Outcome::Findings { locations, .. }) => seen.in_history(&locations),
+            Ok(outcome) => seen.add(jobs::SECRETS, &outcome, &dir, &parts),
+            Err(owed) => seen
+                .stopped
+                .push(format!("the Git history is not searched: {owed}")),
+        }
+    }
     if let Some(file) = git::first_change(&root, &tree, &TreeHasher::new(&root).hash()?) {
         let file = crate::plain::one_line(&file);
         seen.stopped
@@ -124,6 +145,24 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let last = summary.lines.len().saturating_sub(1);
     summary.lines.splice(last..last, owed);
     Ok(summary)
+}
+
+fn history(root: &Path, ledger: &RunLedger) -> Result<Result<Outcome, String>, CheckError> {
+    let now: Vec<String> = ledger
+        .outcomes
+        .iter()
+        .filter(|(job, _)| *job == jobs::SECRETS)
+        .filter_map(|(_, outcome)| match outcome {
+            Outcome::Findings { locations, .. } => Some(locations),
+            _ => None,
+        })
+        .flatten()
+        .map(|place| place.file.clone())
+        .collect();
+    Ok(match SecretScanner::find(false, Proof::Content)? {
+        Ok(scanner) => Ok(scanner.history(root, &now)?),
+        Err(owed) => Err(format!("{}. Next step: {}", owed.said, owed.command)),
+    })
 }
 
 /// Why the jobs ended before their end, or why their results do not count. A run with findings tells it in one of its lines.
@@ -260,6 +299,21 @@ impl Seen {
                     ));
                 }
             }
+        }
+    }
+
+    /// Each rule here names its commit, so they are counted together.
+    fn in_history(&mut self, locations: &[Location]) {
+        for place in locations {
+            let rule = place.rule.as_deref().unwrap_or_default();
+            let line = place.line.unwrap_or(1);
+            let job = jobs::SECRETS;
+            self.findings
+                .push(format!("{}:{line} {job} {rule}", place.file));
+            *self
+                .counts
+                .entry(format!("{job} in the Git history"))
+                .or_default() += 1;
         }
     }
 
