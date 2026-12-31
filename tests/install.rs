@@ -205,7 +205,10 @@ const ANTIGRAVITY: &str = ".agents/hooks.json";
 /// The tree without the hook files, and without a folder that holds only its hook file.
 fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     let mut found = tree(root)?;
-    for name in HOOK_FILES.into_iter().chain([ANTIGRAVITY]) {
+    let written = [".codex/rules/hard-eng.rules"]
+        .into_iter()
+        .chain(HOOK_FILES);
+    for name in written.chain([ANTIGRAVITY]) {
         let path = Path::new(name);
         found.remove(path);
         let folder = path.parent().ok_or("a hook file has a folder")?;
@@ -342,7 +345,7 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
     assert_eq!(read(&root, "AGENTS.md")?, marked_block());
     assert_eq!(
         said,
-        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
+        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
     );
     let here = scratch::scratch("install-new-here")?;
     let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
@@ -382,6 +385,84 @@ fn install_replaces_an_old_block_in_place_and_keeps_the_project_lines() -> Teste
     assert_eq!(after.matches(START).count(), 1);
     assert_eq!(after.matches("<!-- hard-eng:end").count(), 1);
     assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
+    Ok(())
+}
+
+/// The choices at each place of a pattern, and the decision.
+type CodexRule = (Vec<Vec<String>>, String);
+
+fn codex_rules(text: &str) -> Result<Vec<CodexRule>, Box<dyn Error>> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(&tree_sitter_python::LANGUAGE.into())?;
+    let tree = parser.parse(text, None).ok_or("no tree")?;
+    assert!(!tree.root_node().has_error(), "{text}");
+    let mut rules = Vec::new();
+    for statement in tree.root_node().named_children(&mut tree.walk()) {
+        let call = statement.named_child(0).ok_or("no call")?;
+        let called = call.child_by_field_name("function").ok_or("no name")?;
+        assert_eq!(called.utf8_text(text.as_bytes())?, "prefix_rule");
+        let arguments = call.child_by_field_name("arguments").ok_or("no list")?;
+        let mut pattern = Vec::new();
+        let mut decision = String::new();
+        for argument in arguments.named_children(&mut arguments.walk()) {
+            let name = argument.child_by_field_name("name").ok_or("no key")?;
+            let value = argument.child_by_field_name("value").ok_or("no value")?;
+            let value: Value = serde_json::from_str(value.utf8_text(text.as_bytes())?)?;
+            match name.utf8_text(text.as_bytes())? {
+                "pattern" => {
+                    for token in value.as_array().ok_or("pattern is no list")? {
+                        let choices = token.as_array().cloned();
+                        let choices = choices.unwrap_or_else(|| vec![token.clone()]);
+                        let choices = choices.iter().map(|one| one.as_str().map(str::to_owned));
+                        pattern.push(choices.collect::<Option<_>>().ok_or("no word")?);
+                    }
+                }
+                "decision" => value.as_str().ok_or("no word")?.clone_into(&mut decision),
+                _ => {}
+            }
+        }
+        rules.push((pattern, decision));
+    }
+    Ok(rules)
+}
+
+#[test]
+fn install_makes_codex_refuse_the_ways_around_before_its_hooks_are_trusted() -> Tested {
+    let root = scratch::scratch("install-codex-rules")?;
+    installed(&root)?;
+    let rules = codex_rules(&read(&root, ".codex/rules/hard-eng.rules")?)?;
+    for (command, is_refused) in [
+        ("gh pr merge 12 --squash", true),
+        ("git push --no-verify origin x", true),
+        ("git commit --no-verify -m x", true),
+        ("git commit -n -m x", true),
+        ("git -c core.hooksPath=/dev/null push", true),
+        ("git -c core.hooksPath= push", true),
+        ("env git push --no-verify x", true),
+        ("command gh pr merge 1", true),
+        ("exec git commit -n -m x", true),
+        ("xargs git -c core.hooksPath=/dev/null push", true),
+        ("glab mr merge 3", true),
+        ("env glab mr accept 3", true),
+        ("env git push origin x", false),
+        ("glab mr view 3", false),
+        ("git push origin x", false),
+        ("git push -n origin x", false),
+        ("git commit -m x", false),
+        ("git -c core.pager=cat log", false),
+        ("gh pr view 12", false),
+    ] {
+        let words: Vec<&str> = command.split(' ').collect();
+        let is_found = rules.iter().any(|(pattern, decision)| {
+            decision == "forbidden"
+                && pattern.len() <= words.len()
+                && pattern
+                    .iter()
+                    .zip(&words)
+                    .all(|(choices, word)| choices.iter().any(|one| one == word))
+        });
+        assert_eq!(is_found, is_refused, "{command}");
+    }
     Ok(())
 }
 
@@ -430,13 +511,14 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
     for name in ["AGENTS.md", "AGENTS.override.md"]
         .iter()
         .chain(&HOOK_FILES)
-        .chain([&ANTIGRAVITY])
+        .chain([&ANTIGRAVITY, &".codex/rules/hard-eng.rules"])
     {
         assert_ne!(
             before.remove(Path::new(name)),
             after.remove(Path::new(name))
         );
     }
+    assert!(after.remove(Path::new(".codex/rules")).is_some());
     assert_eq!(after, before);
     Ok(())
 }
@@ -2980,7 +3062,7 @@ fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested 
         return Err(fault.into());
     }
     let left: Vec<PathBuf> = tree_beside_hooks(root)?.into_keys().collect();
-    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\n")
+    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json\n")
         && read(root, "AGENTS.md")? == format!("{}\nown line\n", marked_block())
         && read(root, OVERRIDE)? == format!("{}\n{large}", override_block())
         && left == [PathBuf::from("AGENTS.md"), PathBuf::from(OVERRIDE)];

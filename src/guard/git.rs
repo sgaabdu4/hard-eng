@@ -65,6 +65,13 @@ const NO_CHECK_HOOK: [&str; 42] = [
     "worktree",
 ];
 
+pub(crate) const HOOKS_PATH_STEP: &str =
+    "Run it without that setting, and fix what the hook reports.";
+
+pub(crate) fn skip_step(name: &str) -> String {
+    format!("Run it without {name}, and fix what the hook reports.")
+}
+
 pub(super) fn override_refusal(subcommand: &str) -> Refusal {
     let what = if subcommand.is_empty() {
         "This command".to_owned()
@@ -72,7 +79,7 @@ pub(super) fn override_refusal(subcommand: &str) -> Refusal {
         format!("This `git {subcommand}`")
     };
     Refusal::Named(format!(
-        "{what} turns off the Git hooks through core.hooksPath. Run it without that setting, and fix what the hook reports."
+        "{what} turns off the Git hooks through core.hooksPath. {HOOKS_PATH_STEP}"
     ))
 }
 
@@ -330,7 +337,8 @@ fn skip<'a>(subcommand: &str, arguments: &'a [Argument]) -> Option<&'a str> {
 fn skip_refusal(subcommand: &str, arguments: &[Argument]) -> Option<Refusal> {
     if let Some(name) = skip(subcommand, arguments) {
         return Some(Refusal::Named(format!(
-            "`git {subcommand} {name}` skips the Git hooks of this project. Run it without {name}, and fix what the hook reports."
+            "`git {subcommand} {name}` skips the Git hooks of this project. {}",
+            skip_step(name)
         )));
     }
     arguments

@@ -21,6 +21,8 @@ mod started_text;
 mod values;
 mod wait;
 
+pub(crate) use git::{HOOKS_PATH_STEP, skip_step};
+pub(crate) use host::{GH_MERGE_STEP, GLAB_MERGE_STEP};
 pub(crate) use request::is_foreign;
 
 pub(crate) use live::writes as writes_rows;
