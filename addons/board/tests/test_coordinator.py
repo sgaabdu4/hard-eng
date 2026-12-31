@@ -602,7 +602,7 @@ class Coordinator(Case):
         first = refused()
         assert first.code == 1
         assert first.payload == {
-            "error": "Trello refused the token: it is revoked or expired",
+            "error": "Trello refused the token: it is revoked or expired; make a new one",
             "tokenRefused": True,
             "firstReport": True,
         }

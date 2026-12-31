@@ -4,7 +4,7 @@ import http.client
 from pathlib import Path
 from typing import NoReturn, override
 
-from fakes import BOARD, make_card, modules
+from fakes import BOARD, KEY, make_card, modules
 from harness import Case, ours, parametrize
 
 TRELLO = modules()
@@ -30,6 +30,26 @@ class Faults(Case):
             f"Open https://trello.com/b/{BOARD} and https://trello.com/c/sl1 now."
         )
         self.assertEqual(self.project.write("comment", "1", own).code, 0)
+
+    @parametrize(
+        "body, kind, message",
+        [
+            ("invalid token", api.TokenRefused, "revoked or expired; make a new one"),
+            ("Expired token", api.TokenRefused, "revoked or expired; make a new one"),
+            ("invalid key", api.TokenRefused, "check the key in the secrets"),
+            (f"invalid key {KEY}", api.TokenRefused, "check the key in the secrets"),
+            ("unauthorized permission requested", api.TokenRefused, "no right to this board"),
+        ],
+    )
+    def test_a_401_names_what_trello_refused(
+        self, body: str, kind: type[Exception], message: str
+    ) -> None:
+        self.project.fake.rejections = [(401, dict[str, str](), body)]
+        with self.raises(api.Refused, match=message) as caught:
+            api.Client(api.Secrets(KEY, "t")).send("GET", "/boards/x", {}, [])
+        self.assertIs(type(caught.exception), kind)
+        self.assertNotIn(KEY, str(caught.exception))
+        self.assertNotIn(body, str(caught.exception))
 
     def test_a_new_card_keeps_its_description_when_the_comment_fails(self) -> None:
         def lost(*_args: object) -> NoReturn:

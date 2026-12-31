@@ -65,6 +65,19 @@ def redact(value: str, secrets: Secrets) -> str:
     return value
 
 
+def refusal(body: bytes) -> TokenRefused:
+    """What a 401 turned down, told to the person once. The body can hold the key, so none of it is repeated."""
+    said = body.lower()
+    if b"invalid token" in said or b"expired token" in said:
+        return TokenRefused("Trello refused the token: it is revoked or expired; make a new one")
+    if b"invalid key" in said:
+        return TokenRefused("Trello refused the API key; check the key in the secrets")
+    return TokenRefused(
+        "Trello refused this request (401): the account may have no right to this board, "
+        "or the token lacks a scope"
+    )
+
+
 class StripAuthRedirects(urllib.request.HTTPRedirectHandler):
     @override
     def redirect_request(
@@ -251,7 +264,7 @@ class Client:
                 pause(wait_seconds(reply.headers))
                 continue
             if reply.status == 401:
-                raise TokenRefused("Trello refused the token: it is revoked or expired")
+                raise refusal(reply.body)
             if reply.status >= 300:
                 snippet = reply.body[:100].decode(errors="replace")
                 kind = Refused if 400 <= reply.status < 500 else TrelloError
