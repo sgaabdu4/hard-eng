@@ -459,6 +459,13 @@ pub(super) fn judge(
     {
         return Some(why);
     }
+    if asked.creates
+        && let Some(why) = base
+            .as_deref()
+            .and_then(|base| super::stack::off_its_stack(&root, base, asked.head.as_ref()))
+    {
+        return Some(why);
+    }
     let not_default = crate::request::not_default(&root, base.as_deref());
     for source in &asked.bodies {
         let body = match body(source, around) {

@@ -2890,6 +2890,24 @@ pub(crate) fn setting(root: &Path, key: &str) -> Result<Option<String>, GitError
     Ok(Some(utf8(&succeeded(&args, output)?)?.trim().to_owned()))
 }
 
+/// Each branch that names the base of its request in the setting `gh pr create` reads, with that base.
+pub(crate) fn request_bases(root: &Path) -> Result<Vec<(String, String)>, GitError> {
+    let args = ["config", "--get-regexp", r"^branch\..*\.gh-merge-base$"];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) {
+        return Ok(Vec::new());
+    }
+    let listed = succeeded(&args, output)?;
+    let found = utf8(&listed)?.lines().filter_map(|line| {
+        let (key, base) = line.split_once(' ')?;
+        let name = key
+            .strip_prefix("branch.")?
+            .strip_suffix(".gh-merge-base")?;
+        Some((name.to_owned(), base.trim().to_owned()))
+    });
+    Ok(found.collect())
+}
+
 /// The address of each remote.
 pub(crate) fn remote_addresses(root: &Path) -> Result<Vec<String>, GitError> {
     let listed = git(root, &["remote", "-v"], None)?;
