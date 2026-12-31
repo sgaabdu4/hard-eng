@@ -64,7 +64,7 @@ fn each_guide_keeps_its_byte_limit() {
         .collect();
     assert_eq!(faults, Vec::<String>::new());
     let all: usize = GUIDES.iter().map(|guide| guide.limit).sum();
-    assert!(all <= 6_750, "the limits of all guides add up to {all}");
+    assert!(all <= 6_910, "the limits of all guides add up to {all}");
 }
 
 #[test]
@@ -580,5 +580,13 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
     }
     let flag = read(&["makers", "--all"], at)?;
     assert_eq!(flag.status.code(), Some(2));
+    Ok(())
+}
+
+#[test]
+fn a_change_to_a_ci_job_has_a_guide_that_says_to_join_small_jobs() -> Tested {
+    let said = passed(read(&["ci"], Path::new("."))?)?;
+    assert_eq!(said, include_str!("../text/guides/ci.md"));
+    assert!(said.contains("Join small jobs"), "{said}");
     Ok(())
 }
