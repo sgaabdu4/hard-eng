@@ -160,8 +160,9 @@ proved_notes() {
             git log -1 --format='%h %s' "$commit"
             continue
         fi
-        # A line that only tells of a removal is proven by nothing that runs, so its code may only take lines out.
-        printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$removals" | grep -qxF -- "$one" || exit 1; done || continue
+        # A line that only tells of a removal is proven by nothing that runs, so a commit that names it may only take lines
+        # out, whatever other line it names too.
+        printf '%s\n' "$named" | while IFS= read -r one; do ! printf '%s\n' "$removals" | grep -qxF -- "$one" || exit 1; done && continue
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then from=${joined:-$commit^1}; else from=$commit^; fi
         added=$(git diff --numstat "$from" "$commit" -- $program_paths | awk '$1 != "-" { n += $1 } END { print n + 0 }')
         [ "$added" = 0 ] || git log -1 --format="%h %s (adds $added lines for a line that only removes)" "$commit"
@@ -205,6 +206,8 @@ proved_notes() {
             (*)
                 if ! grep -qxF -- "$proof" "$lists/now"; then
                     echo "$lead: no test $proof"
+                elif [ -z "$(git ls-files -- "tests/${proof%%::*}.rs" "tests/${proof%%::*}/mod.rs" "tests/*/${proof%%::*}.rs" "tests/*/${proof%%::*}/mod.rs")" ]; then
+                    echo "$lead: $proof is a test inside the program, which part 1 cannot run with the last version; prove the line with a test under tests/"
                 elif grep -qxF -- "$proof" "$lists/before"; then
                     echo "$lead: $proof is in $last already, so it proves nothing new"
                 fi
@@ -657,16 +660,18 @@ caught_notes() (
             (guarded "$1/all" --exact "$name") >"$work/new" 2>&1 || new=$?
             # Only a check of the test's own file that failed proves the line: not a run that broke before any test, and not a
             # set-up step (a `?` that returned an error, or a helper of another file) that failed before the check was reached.
+            # A test of a module inside a file panics in that module's file: any file named by a part of its path counts.
             file=${name%%::*}
+            parts=$(printf '%s\n' "${name%::*}" | sed 's/::/|/g')
             if [ "$old" != 0 ] && [ "$new" = 0 ] && grep -q '^test result: FAILED' "$work/old" &&
-                grep -qE "panicked at tests/(all/\.\./)?$file\.rs:" "$work/old"; then
+                grep -qE "panicked at tests/(all/\.\./)?(($parts)/)*($parts)(/mod)?\.rs:" "$work/old"; then
                 said=caught
                 break
             fi
             if [ "$old" != 0 ] && [ "$new" = 0 ] && ! grep -q '^test result: FAILED' "$work/old"; then
                 said="$said$lead: $proof never ran a test with $last: $(tail -n 5 "$work/old" | tr '\n' ' '), "
             elif [ "$old" != 0 ] && [ "$new" = 0 ]; then
-                said="$said$lead: $proof fails with $last only in its set-up, before a check of tests/$file.rs: $(grep -E '^Error: |panicked at' "$work/old" | head -n 2 | tr '\n' ' '), "
+                said="$said$lead: $proof fails with $last only in its set-up, before a check of tests/$file.rs (a helper that checks is marked #[track_caller]): $(grep -E '^Error: |panicked at' "$work/old" | head -n 2 | tr '\n' ' '), "
             elif [ "$old" = 0 ]; then
                 said="$said$lead: $proof passes with $last too, "
             else
