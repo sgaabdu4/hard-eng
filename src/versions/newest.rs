@@ -110,6 +110,32 @@ pub(crate) fn start_line(root: &Path) -> Option<String> {
     })
 }
 
+/// A branch that pins an older version than its base branch: its checks are not those that its request will get. A
+/// helper hears it too, because helpers start from older commits most, but leaves the merge to the main session. A
+/// detached checkout, as a reader's, is left alone.
+pub(crate) fn drift(root: &Path, base: &str, is_helper: bool) -> Option<String> {
+    git::branch_on_disk(root)?;
+    let own = Pinned::here(root)?;
+    let there = format!("origin/{base}");
+    let newer = Pinned::at(root, &format!("refs/remotes/{there}"))?;
+    (newer.repo == own.repo && newer.order > own.order).then(|| {
+        let next = if is_helper {
+            "tell the main session, and merge nothing yourself".to_owned()
+        } else {
+            format!(
+                "merge {} into this branch before more work, so that its checks are the ones that its request gets",
+                git::shell_word(Path::new(&there))
+            )
+        };
+        format!(
+            " This branch is on Hard Eng {}, and the base branch {} is on {}. Next step: {next}.",
+            own.version,
+            one_line(&there),
+            newer.version
+        )
+    })
+}
+
 pub(crate) fn fill() -> ExitCode {
     match stored(Path::new(".")) {
         Ok(()) => ExitCode::SUCCESS,

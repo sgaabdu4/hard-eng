@@ -376,6 +376,9 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     } else if is_unknown && let Some(commit) = commit {
         start.keep(&format!("{RESUMED} {commit}"));
     }
+    let drift = branch
+        .as_deref()
+        .and_then(|branch| newest::drift(&root, branch, is_helper));
     let base = match branch {
         Some(branch) => format!("is `{branch}`"),
         None => "is not known".into(),
@@ -395,7 +398,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     });
     let has_open = open.is_some();
     let line = format!(
-        "Hard Eng: the base branch {base}.{}{}{}{}{}{}",
+        "Hard Eng: the base branch {base}.{}{}{}{}{}{}{}",
         open.unwrap_or_default(),
         gap.unwrap_or_default(),
         crate::addon_skills::copy_line(&root).unwrap_or_default(),
@@ -404,6 +407,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
             .flatten()
             .unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default(),
+        drift.unwrap_or_default(),
         (!is_helper)
             .then(|| newest::start_line(&root))
             .flatten()

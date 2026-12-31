@@ -198,14 +198,33 @@ fn nothing_is_told_where_the_project_or_its_base_has_the_version() -> Fine {
         let told = start(&ground, "", None)?;
         assert!(!told.contains("on Hard Eng"), "{own}: {told}");
     }
-    // An older branch, after the move is on the base.
+    // An older branch, after the move is on the base, is told to take the base in.
     keep(&ground, &of("1.2.0"))?;
     ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
     ground.commit("move")?;
     ground.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;
     ground.write(".he/hard-eng.lock", &of("1.1.0"))?;
     let told = start(&ground, "", None)?;
-    assert!(!told.contains("on Hard Eng"), "{told}");
+    let drift = "This branch is on Hard Eng 1.1.0, and the base branch origin/main is on 1.2.0. Next step: ";
+    assert!(
+        told.contains(&format!("{drift}merge origin/main into this branch")),
+        "{told}"
+    );
+    assert!(!told.contains("is out"), "{told}");
+    let helper = start(&ground, "", Some("helper"))?;
+    assert!(
+        helper.contains(&format!("{drift}tell the main session")),
+        "{helper}"
+    );
+    keep(&ground, &of("1.3.0"))?;
+    let both = start(&ground, "", None)?;
+    assert!(
+        both.contains(drift) && both.contains("and 1.3.0 is out"),
+        "{both}"
+    );
+    // A reader's detached checkout merges nothing.
+    ground.git(&["checkout", "-q", "--detach"])?;
+    assert!(!start(&ground, "", None)?.contains(drift));
     Ok(())
 }
 
