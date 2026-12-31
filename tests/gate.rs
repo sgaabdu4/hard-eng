@@ -966,6 +966,18 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
     commit_all(&root, "Gone: `old-part (Go)`, rule 13: nobody used it")?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    // A line that only tells of a removal is proven by nothing that runs, so its code only takes lines out.
+    fs::write(root.join("src/fast.rs"), "pub fn fast() {}\n")?;
+    commit_all(&root, "Faster\n\nNotes: Old part")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err
+            .contains("adds 1 lines for a line that only removes"),
+        "{}",
+        ran.err
+    );
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // A version that is not out has its lines.
     fs::write(
         root.join("release/notes.md"),
