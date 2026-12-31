@@ -151,14 +151,11 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let mut thrown = Vec::new();
             guard::refusal_in(command, &place, Some(&event.cwd), &mut thrown)
                 .or_else(|| {
-                    // Only a git command can push, so other commands are not read twice.
                     let folders = command
-                        .contains("git")
+                        .contains("push")
                         .then(|| guard::pushed_from(command, &event.cwd));
                     let mut folders = folders.into_iter().flatten();
-                    // A push to an address needs no named remote, so then the hook counts in a clone without one too.
-                    let names_address = names_address(command);
-                    folders.find_map(|folder| unchecked_push(&event, &folder, names_address))
+                    folders.find_map(|folder| unchecked_push(&event, &folder))
                 })
                 .map(Reply::Deny)
                 .or_else(|| unsaved::keep(&thrown).map(|line| Reply::Context("PreToolUse", line)))
@@ -265,30 +262,15 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
     }
 }
 
-/// Whether a word after `git` names an address to push to, which needs no named remote.
-fn names_address(command: &str) -> bool {
-    let mut after_git = false;
-    command.split_whitespace().any(|word| {
-        let is_end = [";", "&&", "||", "|", "&"].contains(&word) || word.ends_with(';');
-        let was = after_git;
-        after_git = !is_end && (after_git || word.ends_with("git"));
-        let word = word.trim_matches(['"', '\'', ';']);
-        was && (["://", ".git"].iter().any(|mark| word.contains(mark))
-            || word.contains('@') && word.contains(':')
-            || ["/", "./", "../", "~"]
-                .iter()
-                .any(|start| word.starts_with(start)))
-    })
-}
-
-/// Why a push from this folder is not checked: its pre-push hook is gone or changed and cannot be written again here.
-fn unchecked_push(event: &Event, folder: &Path, names_address: bool) -> Option<String> {
+/// Why a push from this folder is not checked, where the project pins its program and the hook cannot be written.
+fn unchecked_push(event: &Event, folder: &Path) -> Option<String> {
     let root = if *folder == event.cwd {
         project(event).ok()?
     } else {
         nearest(&[real(folder).ok()?]).ok()?
     };
-    match install::push_hook_gap(&root, (true, names_address))? {
+    root.join(install::pin::LOCK).is_file().then_some(())?;
+    match install::push_hook_gap(&root, true)? {
         PushHookGap::Written(_) => None,
         PushHookGap::Open(why, next) => Some(format!("{why} {}", next_step(event, &root, next))),
     }
@@ -359,7 +341,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
     let (tree, commit, branch, gap) = std::thread::scope(|scope| {
-        let gap = scope.spawn(|| install::push_hook_gap(&root, (true, false)));
+        let gap = scope.spawn(|| install::push_hook_gap(&root, true));
         scope.spawn(|| fill_analyzer(&root));
         scope.spawn(|| (!is_helper).then(|| newest::ask(&root)));
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());

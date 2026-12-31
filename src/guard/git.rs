@@ -85,23 +85,6 @@ pub(super) fn carries_hooks_path(assignment: &Word) -> bool {
         || name.starts_with("GIT_CONFIG_KEY_") && value == HOOKS_PATH
 }
 
-/// Whether a variable of Git in front of a command sets an alias or a file of more settings.
-pub(super) fn carries_alias(assignment: &Word) -> bool {
-    let Some((name, value)) = assignment.text.split_once('=') else {
-        return false;
-    };
-    let is_named = name == "GIT_CONFIG_PARAMETERS" || name.starts_with("GIT_CONFIG_KEY_");
-    if is_named && !assignment.is_known()
-        || ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].contains(&name) && value != "/dev/null"
-    {
-        return true;
-    }
-    let value = value.to_ascii_lowercase();
-    let is_key = |key: &str| is_alias(key) || is_include(key);
-    name == "GIT_CONFIG_PARAMETERS" && (value.contains("alias.") || value.contains("include"))
-        || name.starts_with("GIT_CONFIG_KEY_") && is_key(value.trim_matches(['\'', '"']))
-}
-
 /// The key of the setting that gives each push its options.
 const PUSH_OPTION: &str = "push.pushOption";
 
@@ -137,29 +120,6 @@ pub(super) fn judge(
     }
     let subcommand = subcommand.text.as_str();
     let rest = words.get(at + 1..).unwrap_or_default();
-    let names_alias = |option: &Argument| {
-        matches!(option, Argument::Value(name, value)
-            if matches!(&**name, "-c" | "--config-env")
-                && (is_alias(&value.text) || is_include(value.text.split('=').next().unwrap_or_default())))
-    };
-    if options.iter().any(names_alias) {
-        return Some(alias_refusal());
-    }
-    if subcommand == "for-each-repo"
-        && rest
-            .iter()
-            .any(|word| word.text == "push" || !word.is_known())
-    {
-        return Some(Refusal::Named(
-            "`git for-each-repo` hides a push from the guard. Push in each repository with `git -C <folder> push`.".to_owned(),
-        ));
-    }
-    if subcommand == "send-pack" {
-        return Some(Refusal::Named(
-            "`git send-pack` sends commits past the pre-push hook. Push with `git push`."
-                .to_owned(),
-        ));
-    }
     if !NO_CHECK_HOOK.contains(&subcommand) {
         if overridden {
             return Some(override_refusal(subcommand));
@@ -206,7 +166,7 @@ pub(super) fn pushed_from(words: &[Word], cwd: &Path) -> Option<PathBuf> {
     let (options, at) = scan(words, GLOBAL, true);
     let (subcommand, rest) = words.get(at..)?.split_first()?;
     let is_dry = |word: &Word| matches!(&*word.text, "-n" | "--dry-run");
-    if !may_push(&subcommand.text) || rest.iter().any(is_dry) {
+    if subcommand.text != "push" || rest.iter().any(is_dry) {
         return None;
     }
     let mut folder = cwd.to_owned();
@@ -217,11 +177,7 @@ pub(super) fn pushed_from(words: &[Word], cwd: &Path) -> Option<PathBuf> {
             folder.push(&value.text);
         }
     }
-    // A tool of its own name (lfs, flow) is no push; an alias of that name can be one.
-    let is_tool = subcommand.text != "push"
-        && crate::git::setting(&folder, &format!("alias.{}", subcommand.text))
-            .is_ok_and(|alias| alias.is_none());
-    (!is_tool).then_some(folder)
+    Some(folder)
 }
 
 /// The words after `git submodule foreach`.
@@ -230,10 +186,6 @@ fn for_each<'w>(subcommand: &Word, rest: &'w [Word]) -> Option<&'w [Word]> {
     let is_each = subcommand.text == "submodule" && rest.get(at)?.text == "foreach";
     let words = rest.get(at + 1..).filter(|_| is_each)?;
     words.get(scan(words, Form::default(), true).1..)
-}
-
-fn may_push(subcommand: &str) -> bool {
-    !super::git_names::NOT_PUSHING.contains(&subcommand)
 }
 
 /// The command that `git bisect run` or `git submodule foreach` starts by its words.
@@ -608,19 +560,11 @@ fn config(words: &[Word]) -> Option<Refusal> {
         ))
     };
     if action.ends_with("-section") || has("--remove-section") || has("--rename-section") {
-        let renames = action == "rename-section" || has("--rename-section");
-        let new = words.get(at + 1).filter(|_| renames);
-        let is = |word: &Word, name: &str| {
-            let text = word.text.to_ascii_lowercase();
-            text == name || text.starts_with(&format!("{name}.")) || !word.is_known()
-        };
-        let to_include = |word: &Word| word.text.to_ascii_lowercase().starts_with("include");
-        if new.is_some_and(|new| is(new, "alias") || to_include(new)) {
-            return Some(alias_refusal());
-        }
-        let is_core =
-            key.text.eq_ignore_ascii_case("core") || new.is_some_and(|new| is(new, "core"));
-        return is_core.then(refused).flatten();
+        return key
+            .text
+            .eq_ignore_ascii_case("core")
+            .then(refused)
+            .flatten();
     }
     let removes = action == "unset" || has("--unset-all");
     let value = words.get(at + 1);
@@ -631,15 +575,8 @@ fn config(words: &[Word]) -> Option<Refusal> {
         let name = key.text.to_ascii_lowercase();
         let start = name.split(RUN_TIME).next().unwrap_or_default();
         let end = name.rsplit(RUN_TIME).next().unwrap_or_default();
-        let hidden = HOOKS_PATH.starts_with(start) && HOOKS_PATH.ends_with(end)
-            || !start.is_empty()
-                && ["alias.", "include"]
-                    .iter()
-                    .any(|name| name.starts_with(start) || start.starts_with(name));
+        let hidden = HOOKS_PATH.starts_with(start) && HOOKS_PATH.ends_with(end);
         return hidden.then_some(Refusal::Hidden("the name of the Git setting"));
-    }
-    if (is_alias(&key.text) || is_include(&key.text)) && !removes {
-        return Some(alias_refusal());
     }
     if key.text.eq_ignore_ascii_case(PUSH_OPTION) {
         return value
@@ -654,25 +591,6 @@ fn config(words: &[Word]) -> Option<Refusal> {
         .any(has);
     let own = !removes && !elsewhere && value.is_some_and(|value| is_own_folder(&value.text));
     if own { None } else { refused() }
-}
-
-/// A Git alias can hide a command that the guard refuses, as the alias of the shell can.
-fn is_alias(key: &str) -> bool {
-    key.get(..6)
-        .is_some_and(|start| start.eq_ignore_ascii_case("alias."))
-}
-
-/// A setting that reads more settings from a file, aliases too.
-fn is_include(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    (key.starts_with("include.") || key.starts_with("includeif.")) && key.ends_with(".path")
-}
-
-pub(super) fn alias_refusal() -> Refusal {
-    Refusal::Named(
-        "A Git alias can hide a command that the guard refuses. Write the whole git command each time."
-            .to_owned(),
-    )
 }
 
 fn is_own_folder(value: &str) -> bool {

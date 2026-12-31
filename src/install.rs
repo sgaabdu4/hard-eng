@@ -367,8 +367,7 @@ pub(crate) enum PushHookGap {
 
 /// Looks for the pre-push hook of a clone that has a remote. Where the project pins its program,
 /// a hook that is not there is written: with `in_tree` also in a folder that Git tracks.
-/// Before a push the clone needs the hook also with no named remote, because a push can name its address.
-pub(crate) fn push_hook_gap(root: &Path, (in_tree, pushes): (bool, bool)) -> Option<PushHookGap> {
+pub(crate) fn push_hook_gap(root: &Path, in_tree: bool) -> Option<PushHookGap> {
     let remote = Cell::new(None);
     let planned = push_hook::plan(root, &|top| {
         let (has_remote, set) = git::remote_and_hooks_path(top)?;
@@ -383,11 +382,11 @@ pub(crate) fn push_hook_gap(root: &Path, (in_tree, pushes): (bool, bool)) -> Opt
         |error: InstallError| PushHookGap::Open(error.reason.replace('\n', " "), Some(error.next));
     let hooks = match planned {
         Ok(hooks) => hooks,
-        Err(error) => return (pushes || has_remote()?).then(|| open(error)),
+        Err(error) => return has_remote()?.then(|| open(error)),
     };
     let absent = hooks.into_iter().filter(|hook| hook.file.new.is_some());
     let mut absent: Vec<_> = absent.collect();
-    if absent.is_empty() || !pushes && !has_remote()? {
+    if absent.is_empty() || !has_remote()? {
         return None;
     }
     let is_pinned = [pin::LOCK, pin::PROGRAM]
@@ -425,7 +424,7 @@ pub(crate) fn keep_push_hook(root: &Path) {
     if std::env::var_os("CI").is_some() || !root.join(pin::LOCK).is_file() {
         return;
     }
-    match push_hook_gap(root, (false, false)) {
+    match push_hook_gap(root, false) {
         Some(PushHookGap::Written(told)) => eprintln!("hard-eng: {told}"),
         Some(PushHookGap::Open(why, next)) => {
             let install = || format!("run `{} install`", crate::start::program(root));

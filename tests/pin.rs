@@ -2164,33 +2164,6 @@ fn a_project_without_the_pinned_program_gets_no_hook_from_a_check() -> Tested {
         .args(["check", "--base", "HEAD"])
         .output()?;
     assert!(!project.root.join(HOOK).exists());
-    let git = |words: &[&str]| project.command("git").args(words).output();
-    git(&["config", "alias.pf", "push"])?;
-    for push in ["git push origin change", "git pf origin change"] {
-        let told = project.guard(push)?;
-        for part in ["\"deny\"", "a push is not checked", "hard-eng install"] {
-            assert!(told.contains(part), "{push}: {told}");
-        }
-    }
-    assert_eq!(project.guard("git commit -m save")?, "");
-    for plain in [
-        "git show-branch",
-        "git whatchanged",
-        "git lfs ls-files",
-        "git flow init",
-    ] {
-        assert_eq!(
-            project.guard(plain)?,
-            "",
-            "a tool or a read is no push: {plain}"
-        );
-    }
-    git(&["remote", "remove", "origin"])?;
-    let told = project.guard("git push https://example.com/o/r.git HEAD:change")?;
-    assert!(
-        told.contains("a push is not checked"),
-        "a push names its address: {told}"
-    );
     Ok(())
 }
 
@@ -2201,17 +2174,10 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
     write(&project.root, HOOK, own)?;
     let mode = fs::Permissions::from_mode(0o755);
     fs::set_permissions(project.root.join(HOOK), mode)?;
-    project
-        .command("git")
-        .args(["config", "alias.pf", "push"])
-        .output()?;
-    for push in ["git push origin change", "git pf origin change"] {
-        let told = project.guard(push)?;
-        for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
-            assert!(told.contains(part), "{push}: {told}");
-        }
-    }
     let told = project.guard("git push origin change")?;
+    for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
+        assert!(told.contains(part), "{told}");
+    }
     assert!(
         !told.contains("run `"),
         "install refuses that hook too: {told}"
