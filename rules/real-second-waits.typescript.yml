@@ -26,15 +26,22 @@ rule:
             - kind: while_statement
             - kind: do_statement
             - kind: for_statement
-      # Fake timers replace setTimeout, never Bun.sleep; setSystemTime sets only the date.
-      - not:
-          any:
-            - pattern: Bun.sleep($MS)
-            - pattern: Bun.sleepSync($MS)
-        inside:
-          kind: program
-          stopBy: end
-          regex: '\b(?:useFakeTimers|FakeTimers|InstalledClock)\b'
+      # Fake timers replace setTimeout, never Bun.sleep or node:timers/promises; setSystemTime sets only the date.
+      - all:
+          - not:
+              any:
+                - pattern: Bun.sleep($MS)
+                - pattern: Bun.sleepSync($MS)
+                - pattern: setTimeout($MS)
+          - inside:
+              kind: program
+              stopBy: end
+              regex: '\b(?:useFakeTimers|FakeTimers|InstalledClock)\b'
+          - not:
+              inside:
+                kind: program
+                stopBy: end
+                regex: 'timers/promises'
 constraints:
   MS: {regex: '^(?:[1-9][0-9]{3,}|[1-9][0-9]{0,2}(?:_[0-9]{3})+)$'}
 when:
