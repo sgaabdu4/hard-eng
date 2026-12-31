@@ -26,6 +26,8 @@ use std::process::{Command, ExitCode};
 use versions::{Pushed, Step, written};
 
 const MOST_COMMITS: usize = 100;
+/// Commits that may follow a pushed branch of the most commits, so that it can repair its own checks.
+const REPAIRS: usize = 10;
 const AGAIN: &str = "then push again.";
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
@@ -576,18 +578,32 @@ impl Push<'_> {
         let Some((last, _)) = commits.get(MOST_COMMITS - 1) else {
             return Ok(None);
         };
-        if commits.len() <= MOST_COMMITS {
+        if commits.len() <= MOST_COMMITS || self.repairs_pushed(branch, &commits)? {
             return Ok(None);
         }
         let part = shell_word(Path::new(&format!("{}-part-1", branch.name)));
         let mut refused = branch.refused(&format!(
-            "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request. Next step: {}split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
+            "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request (a pushed branch within the limit may take {REPAIRS} more). Next step: {}split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
             commits.len(),
             self.unnamed_work(branch, &commits, commit)?,
             short(last)
         ));
         refused.lines.extend(self.saved_alone(branch, commit)?);
         Ok(Some(refused))
+    }
+
+    /// Whether the commits over the limit only follow this branch as it was pushed within it, such as repairs of its own checks.
+    fn repairs_pushed(
+        &self,
+        branch: &Branch<'_>,
+        commits: &[(String, Vec<String>)],
+    ) -> Result<bool, CheckError> {
+        let pushed = format!("refs/remotes/{}/{}", self.remote, branch.name);
+        let Ok(tip) = git::resolve(&self.full, &pushed) else {
+            return Ok(false);
+        };
+        // A branch over the limit was only pushed with such repairs, so each later push may finish them.
+        Ok(commits.len() <= MOST_COMMITS + REPAIRS && commits.iter().any(|(one, _)| *one == tip))
     }
 
     /// A branch such as `develop` that already holds a part of these commits, when no file names it as the base branch.
