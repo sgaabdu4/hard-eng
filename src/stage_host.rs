@@ -83,6 +83,13 @@ const NOT_LOCAL: &str = "the run tree is not in the local store";
 const SCOPE: &str = "the changed files of the request cannot be read";
 const INPUTS: &str = "the definition or tool pin of the run tree cannot be read";
 const NO_HOST_JOB: &str = "no host job runs this job";
+/// The step of `text/ci.yml` that runs the command of the job.
+pub(crate) const RUN_STEP: &str = "Run the command";
+const SKIPPED_CACHE: &str = "Run actions/cache@";
+const SKIPPED_STEPS: [&str; 2] = [
+    "Install the pinned engine of Safari",
+    "Install the system packages of that engine",
+];
 
 struct Request {
     repo_id: Option<u64>,
@@ -475,19 +482,11 @@ fn job_facts(host_jobs: &[Job], host_job: &str, run: &Run) -> Result<Seen, &'sta
         _ => return Err("jobs.jobs[].conclusion"),
     };
     let steps = job.steps.as_deref().ok_or("jobs.jobs[].steps")?;
-    let ran_steps = !steps.is_empty()
-        && steps.iter().all(|step| {
-            step.status == "completed"
-                && step
-                    .conclusion
-                    .as_deref()
-                    .is_some_and(|word| word != "skipped")
-        });
     Ok(Seen::Facts(JobFacts {
         id: job.id,
         attempt,
         conclusion,
-        ran_steps,
+        ran_steps: steps_fault(steps).is_ok(),
         fault: job_fault(job, run, steps).err(),
     }))
 }
@@ -507,15 +506,26 @@ fn job_fault(job: &Job, run: &Run, steps: &[Step]) -> Result<(), &'static str> {
         job.conclusion.as_deref() == Some("success"),
         "jobs.jobs[].conclusion",
     )?;
+    steps_fault(steps)
+}
+
+fn steps_fault(steps: &[Step]) -> Result<(), &'static str> {
     holds(!steps.is_empty(), "jobs.jobs[].steps")?;
     for step in steps {
         holds(step.status == "completed", "jobs.jobs[].steps[].status")?;
+        let may_skip =
+            step.name.starts_with(SKIPPED_CACHE) || SKIPPED_STEPS.contains(&step.name.as_str());
         holds(
-            step.conclusion.as_deref() == Some("success"),
+            match step.conclusion.as_deref() {
+                Some("success") => true,
+                Some("skipped") => may_skip,
+                _ => false,
+            },
             "jobs.jobs[].steps[].conclusion",
         )?;
     }
-    Ok(())
+    let commands = steps.iter().filter(|step| step.name == RUN_STEP).count();
+    holds(commands == 1, "jobs.jobs[].steps[].name")
 }
 
 /// The merge of an earlier release is a commit that the base branch lacks. When its files are those of the newest commit
