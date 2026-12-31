@@ -185,7 +185,7 @@ impl Reason {
             Reason::JobNeutral => "the host says the job ended neutral, and only success counts".into(),
             Reason::JobFailed(result) => format!("the host says the job ended with {result}, and only success counts"),
             Reason::JobUnknownResult(result) => format!("the host gave the result {result:?}, which the program does not know"),
-            Reason::OlderAttempt { record, run } => format!("the record was written by attempt {record}, and the newest attempt is {run}"),
+            Reason::OlderAttempt { record, run } => format!("the record was written by attempt {record}, and the newest attempt is {run}. Next step: when only the failed jobs ran again, run all jobs of the run again: only records of its newest attempt count"),
             Reason::OtherRun { record, run } => format!("the record names run {record}, and it was downloaded from run {run}"),
             Reason::ForgedWriter => "the record does not name this run of the trusted workflow as its writer".into(),
             Reason::NoRecord => "the artifact of the host job that makes this record holds no record of this job".into(),
