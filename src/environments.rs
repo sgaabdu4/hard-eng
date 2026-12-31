@@ -2,11 +2,13 @@
 //! No message holds a value of a setting, only its name.
 mod compare;
 mod deploys;
+mod reads;
 mod text;
 mod tracker;
 mod typed;
 mod values;
 
+pub(crate) use reads::reads_outside;
 pub(crate) use typed::typed;
 
 use crate::git::{self, Change};
