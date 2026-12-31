@@ -1,6 +1,7 @@
 use super::before::leave_old;
 use super::{
-    Files, Run, Told, Tools, actions, agrees, report, started_files, switch_offs, text_of,
+    Files, Run, Told, Tools, actions, agrees, job_limits, report, started_files, switch_offs,
+    text_of,
 };
 use crate::git;
 use crate::report::Location;
@@ -117,13 +118,22 @@ pub(super) fn judge(
     if told.fault.is_some() {
         return Ok(told);
     }
+    let changed: Vec<String> = audited
+        .iter()
+        .filter(|path| is_workflow(path))
+        .cloned()
+        .collect();
+    told.findings
+        .extend(job_limits::missing(run.root, &changed));
     leave_old(run, &mut told, |run, before| {
         let known = |paths: &[String]| -> Vec<String> {
             let files = paths.iter().filter_map(|path| before.files.get(path));
             files.map(|was| was.path.clone()).collect()
         };
         let run = before.run(run);
-        Ok(programs(&run, tools, &known(&workflows), &known(&audited))?.findings)
+        let mut found = programs(&run, tools, &known(&workflows), &known(&audited))?.findings;
+        found.extend(job_limits::missing(run.root, &known(&changed)));
+        Ok(found)
     })?;
     told.findings
         .extend(switch_offs::added_in_steps(run, files)?);
