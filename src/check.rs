@@ -428,11 +428,9 @@ fn attempt(
     let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
     expected.extend(design::expected(screens.as_ref()));
     ledger.plan(&loaded.asked_base, expected.clone());
+    let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let mut unjudged = loaded.unjudged();
     unjudged.extend(scope.unjudged(&loaded.changes));
-    let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
-    let (unbuilt, named) = crate::unjudged::programs(&loaded);
-    unjudged.extend(named);
     let has_types = loaded.has_types();
     let diff_identity = loaded.diff_identity.clone();
     let commits = loaded.passed.clone();
@@ -963,11 +961,6 @@ fn attempt(
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
     };
-    let label = if passed && unbuilt.is_some() {
-        "fail"
-    } else {
-        label
-    };
     if passed {
         lines = vec![format!(
             "hard-eng check: {label} ({ran} jobs, {} changed files, {} packages). Records: {}",
@@ -977,10 +970,6 @@ fn attempt(
         )];
         lines.extend(notes);
         lines.extend(unjudged);
-        if let Some(why) = unbuilt {
-            lines.insert(1, why);
-            passed = false;
-        }
         if let Some(cause) = refusal {
             lines.insert(0, cause.unsettled("check"));
             passed = false;
@@ -990,7 +979,6 @@ fn attempt(
     } else {
         lines.extend(notes);
         lines.extend(unjudged);
-        // A check that fails already names no unjudged language: that costs words and stops nothing more. The next check names it.
         // The hook starts the check again by itself.
         let retry = if refusal.is_none() && !options.tools.is_turn_end {
             ", then run hard-eng check again"

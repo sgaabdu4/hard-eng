@@ -21,8 +21,7 @@ A wrong entry is named with what it takes. This example holds every setting but 
   "xcode_settings": ["CODE_SIGNING_ALLOWED=NO"],
   "delivery": [{ "name": "site", "command": ["bun", "run", "live-commit"], "branch": "main" }],
   "deploy_units": [{ "name": "site", "path": "apps/web" }],
-  "functions": [{ "folder": "functions/feed", "events": ["databases.main.tables.posts.rows.*.update"], "writes": ["databases.main.tables.log"] }],
-  "not_judged": { "Go": "go test ./... in the CI of the project" }
+  "functions": [{ "folder": "functions/feed", "events": ["databases.main.tables.posts.rows.*.update"], "writes": ["databases.main.tables.log"] }]
 }
 ```
 
@@ -34,4 +33,3 @@ A wrong entry is named with what it takes. This example holds every setting but 
 - `delivery`: a command that prints `{"status": "passed", "revision": "<full ID of the live commit>"}`, for `hard-eng delivered`.
 - `functions`: what no check can read of a backend function, so that one that starts itself is found. `events` when its settings are in another repository, `writes` when the ids of its tables come from outside the code; with more than one table there, a write that shows none is named and not judged.
 - `screens.apps`: `"none": "<why>"` in place of `words` for an app with no screen check. While its pages are measured, the browser calls only this machine; `"--open", "api.example.com"` in `words` lets the pages call that host too. The server of the app itself is not held back, so give it test settings.
-- `not_judged`: a language of programs that no job of Hard Eng builds or tests, such as Rust, Go or Java, with what does. Without it a change in that language is no pass.

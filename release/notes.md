@@ -15,7 +15,6 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Turn end:** a check that runs out of time holds the turn end once for those files. A second time-out of the same files only tells.
 - **Add-ons:** the board, security review and diagrams add-ons are linked as skills of the user and kept in step with the program. The session start names a project's own copy of an add-on that is not this version's.
 - **Verify:** a file that changed during the run is named, with both ways out.
-- **Programs no job judges:** a changed program in a language that no job builds or tests, such as Rust or Go, is no pass in `check`, `verify` and the push until `hard-eng.json` names what judges it under `not_judged`.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.41/text/pages/update.md).
 
