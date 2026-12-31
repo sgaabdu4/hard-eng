@@ -208,3 +208,13 @@ fn a_linked_bun_setting_still_has_its_preload_checked() -> Fine {
     }
     Ok(())
 }
+
+#[test]
+fn a_lock_of_a_listed_folder_that_does_not_match_names_the_next_step() -> Fine {
+    let cause = crate::graph::Cause::SeparateLock {
+        folder: "web".into(),
+    };
+    let told = super::graph_fault(Some(&cause)).0;
+    assert!(told.ends_with("so run bun install in web"), "{told}");
+    Ok(())
+}

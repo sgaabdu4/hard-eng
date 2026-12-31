@@ -1,5 +1,6 @@
 use crate::cli;
 use crate::git;
+use crate::graph;
 use crate::packages::{self, List, Lock, Package, Scanner, Stored};
 use crate::registry;
 use crate::supply;
@@ -67,11 +68,12 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let changes = git::changes(&root, &base).map_err(failed)?;
     let has_change = supply::has_package_file(&changes);
     let files = git::tree_files(&root, ".").map_err(failed)?;
-    let mut lists = supply::lists(&root, &changes, &files);
+    let separate = graph::separate(&root);
+    let mut lists = supply::lists(&root, &separate, &changes, &files);
     // The question about old findings can judge the base commit too.
     if crate::old::runs_whole(&root, &base).map_err(|error| error.to_string())? {
         let was = git::files_at(&root, &base, ".").map_err(failed)?;
-        lists.extend(supply::lists(&root, &[], &was));
+        lists.extend(supply::lists(&root, &separate, &[], &was));
     }
     if lists.is_empty() {
         return Ok(vec![
@@ -93,7 +95,7 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         return Ok(lines);
     }
     let (mut asked, mut faults) = (None, Vec::new());
-    for folder in supply::lock_folders(&root, &changes) {
+    for folder in supply::lock_folders(&root, &separate, &changes) {
         let told = |why: String| supply::in_folder(&folder, &why);
         let (count, found) =
             ask_for_lock(&supply::folder_at(&root, &folder), &base, &list).map_err(told)?;

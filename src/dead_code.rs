@@ -82,6 +82,7 @@ pub(crate) struct Run {
     pub(crate) tree: String,
     pub(crate) changes: Vec<Change>,
     pub(crate) packages: BTreeSet<String>,
+    pub(crate) separate: BTreeSet<String>,
     pub(crate) lints: dart_lints::Judged,
     /// The folder of the Dart SDK, for the rules alone.
     pub(crate) sdk: Option<PathBuf>,
@@ -188,7 +189,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
     let layers = layers::Layers::read(&run.root, of(Language::Script));
     let dart_layers = dart_layers::Layers::read(&run.root, of(Language::Dart));
     let near = match run.language {
-        Language::React => react_doctor::near(&run.root, &run.listed, &run.changes),
+        Language::React => react_doctor::near(&run.root, &run.separate, &run.listed, &run.changes),
         _ => BTreeSet::new(),
     };
     let too_large = RefCell::new(Vec::new());

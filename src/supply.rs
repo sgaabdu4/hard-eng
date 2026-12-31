@@ -40,6 +40,7 @@ pub(crate) struct Run<'a> {
     /// The state that is judged.
     pub(crate) tree: &'a str,
     pub(crate) added: &'a Added,
+    pub(crate) separate: &'a BTreeSet<String>,
     pub(crate) store: Option<&'a Store>,
     /// The key of the record of the secrets job, when it can be named before the job.
     pub(crate) key: Option<String>,
@@ -102,7 +103,11 @@ pub(crate) fn is_lock(path: &str) -> bool {
 }
 
 /// The folders whose lock answers for the change, from the root, which is the empty name.
-pub(crate) fn lock_folders(root: &Path, changes: &[Change]) -> BTreeSet<String> {
+pub(crate) fn lock_folders(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    changes: &[Change],
+) -> BTreeSet<String> {
     let changed = || changes.iter().map(|change| change.path.as_str());
     let inner = changed().filter(|path| is_lock(path));
     let mut folders: BTreeSet<String> = inner
@@ -115,7 +120,7 @@ pub(crate) fn lock_folders(root: &Path, changes: &[Change]) -> BTreeSet<String> 
         .map(str::to_owned)
         .collect();
     // A folder of `packages` answers for its own manifest. Each other package file is one of the root.
-    let mut own = crate::graph::separate(root);
+    let mut own = listed.clone();
     own.insert(String::new());
     let files = changed().filter(|path| is_package_file(path));
     folders.extend(files.map(|path| {
@@ -211,8 +216,10 @@ fn scanned_text(lock: &Lock) -> String {
 }
 
 /// The places that the change touches.
-fn changed_places(root: &Path, changes: &[Change]) -> BTreeSet<Place> {
-    let bun = lock_folders(root, changes).into_iter().map(Place::Bun);
+fn changed_places(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -> BTreeSet<Place> {
+    let bun = lock_folders(root, listed, changes)
+        .into_iter()
+        .map(Place::Bun);
     let others = changes.iter().filter(|change| !change.deleted);
     let others = others.filter_map(|change| match Place::at(root, &change.path) {
         Some(Place::Other(path)) => Some(Place::Other(path)),
@@ -232,8 +239,13 @@ fn all_places(root: &Path, files: &[String]) -> BTreeSet<Place> {
 }
 
 /// The lists that the check of this project can use.
-pub(crate) fn lists(root: &Path, changes: &[Change], files: &[String]) -> BTreeSet<List> {
-    let places = changed_places(root, changes).into_iter();
+pub(crate) fn lists(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    changes: &[Change],
+    files: &[String],
+) -> BTreeSet<List> {
+    let places = changed_places(root, listed, changes).into_iter();
     let places = places.chain(all_places(root, files));
     places.map(|place| place.list()).collect()
 }
@@ -411,6 +423,7 @@ pub(crate) struct Own {
     pub(crate) base: String,
     pub(crate) tree: String,
     pub(crate) added: Arc<Added>,
+    pub(crate) separate: BTreeSet<String>,
     pub(crate) store: Option<Store>,
     pub(crate) key: Option<String>,
     pub(crate) changes: Vec<Change>,
@@ -428,6 +441,7 @@ impl Own {
             base: &self.base,
             tree: &self.tree,
             added: &self.added,
+            separate: &self.separate,
             store: self.store.as_ref(),
             key: self.key.clone(),
             changes: &self.changes,
@@ -693,7 +707,7 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     let (mut hit, mut packages) = (true, 0);
     let (mut old_faults, mut findings) = (BTreeSet::new(), Vec::new());
     let start = Start::of(run.root);
-    let changed = changed_places(run.root, run.changes);
+    let changed = changed_places(run.root, run.separate, run.changes);
     let mut places = changed.clone();
     if !run.is_turn_end {
         // The other locks change nothing, so they need a list that is there, and a form that is known.

@@ -1499,6 +1499,7 @@ fn snapshot(repo: &ws::Repo) -> Result<hard_eng::key::Snapshot, hard_eng::key::U
         bun: "",
         flags: &[],
         packages: &BTreeSet::from(["packages/shared".into()]),
+        separate: &empty,
         starts: ["", "packages/shared"]
             .map(|folder| Start {
                 folder,
