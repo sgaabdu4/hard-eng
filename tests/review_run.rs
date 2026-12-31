@@ -4922,6 +4922,10 @@ fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
         command::link_tools(&lab.data.join("hard-eng/tools"))?;
         lab.reply(&must_fix(TOTAL))?.is(1, "repair");
         lab.commit(TOTAL_TEST, &total_test(fault))?;
+        let bare = lab.show()?;
+        bare.refuses("nothing shows yet that the must-fix point 1 is repaired");
+        let asked = "give the command that showed it and what it gave before and after the repair";
+        assert!(bare.err.contains(asked), "{bare:?}");
         let words = ["--case", "1", "--test", TOTAL_TEST, "--title", "adds"];
         let kept = lab.start_once(&[&["review", "--base", "main"], &words[..]].concat())?;
         assert_eq!(kept.code, Some(0), "{kept:?}");
@@ -4929,6 +4933,9 @@ fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
         let brief = lab.show()?;
         if fault == "Error" {
             brief.refuses("Point 1: ");
+            let asked =
+                "the command that showed the fault and what it gave before and after the repair";
+            assert!(brief.err.contains(asked), "{brief:?}");
             continue;
         }
         if !settings.ends_with("deno.json") {
