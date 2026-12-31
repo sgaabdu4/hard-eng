@@ -241,6 +241,28 @@ fn a_base_that_cannot_be_counted_gets_the_places_named_and_no_stop() -> Fine {
 }
 
 #[test]
+fn a_changed_file_that_asks_nothing_is_read_as_before_on_the_code_before_the_change() -> Fine {
+    let mut repo = project("db-calls-old-import", &orders(&[OWNER, TAKE]))?;
+    let view = "packages/shared/src/view.ts";
+    write(&repo.root, view, "export const title = \"Items\";\n")?;
+    let file = "packages/shared/src/orders.test.ts";
+    repo.append(file, "\nimport { title } from \"./view\";\ntest(\"title\", () => expect(title).toBe(\"Items\"));\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "a title"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    write(
+        &repo.root,
+        view,
+        "import { category } from \"./orders\";\nexport const title = category;\n",
+    )?;
+    let label = "\nexport const category = \"Items\";\n";
+    let (said, end) = judged(&repo, &orders(&[OWNER_TWICE, TAKE, label]))?;
+    assert_eq!(end, Some(Outcome::Failure), "{said}");
+    assert!(said.contains("database-asked-twice"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_test_that_passed_on_its_second_try_is_no_fault_of_the_counting() -> Fine {
     let repo = project("db-calls-second-try", &orders(&[OWNER, TAKE]))?;
     let mark = repo.root.with_extension("tried");
