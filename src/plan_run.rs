@@ -352,6 +352,7 @@ impl Verifying<'_> {
                             waits.extend(self.test_fault(test));
                             faults.extend(self.pin_fault(ready)?);
                             faults.extend(self.hopeless(ready, test)?);
+                            faults.extend(told_fixes(ready));
                         }
                     }
                 }
@@ -361,13 +362,11 @@ impl Verifying<'_> {
                     let is_regression = proof["kind"] == "regression";
                     let tests = missing.iter().filter(|one| one.field.name == "proof.file");
                     faults.extend(tests.filter_map(|one| language_fault(is_regression, &one.path)));
-                    if is_regression {
-                        let fixes = proof["fixes"].as_array().into_iter().flatten();
-                        let fixes: Vec<String> = fixes
-                            .filter_map(|one| one.as_str().map(str::to_owned))
-                            .collect();
-                        faults.extend(test_fixes(&fixes));
-                    }
+                    let fixes = proof["fixes"].as_array().into_iter().flatten();
+                    let fixes: Vec<String> = fixes
+                        .filter_map(|one| one.as_str().map(str::to_owned))
+                        .collect();
+                    faults.extend(test_fixes(&fixes));
                 }
             }
             waiting += usize::from(!waits.is_empty() && faults.is_empty());
@@ -559,12 +558,10 @@ impl Verifying<'_> {
                 }
             }
             let faults = [self.test_fault(test), self.pin_fault(row)?];
-            judged.faults.extend(
-                faults
-                    .iter()
-                    .flatten()
-                    .map(|fault| format!("{name}: {fault}")),
-            );
+            let faults = faults.into_iter().flatten().chain(told_fixes(row));
+            judged
+                .faults
+                .extend(faults.map(|fault| format!("{name}: {fault}")));
         }
         if !self.leaves_service {
             let landed: Vec<String> = self.landings.iter().map(|one| one.commit.clone()).collect();
@@ -922,6 +919,14 @@ fn language_fault(is_regression: bool, file: &str) -> Option<String> {
     } else {
         is_regression.then(|| plan_text::unread_regression(file))
     }
+}
+
+/// The fixes that a row of another kind than regression tells are judged as those of a regression row.
+fn told_fixes(row: &Row) -> Vec<String> {
+    if matches!(row.proof(), Proof::Regression { .. }) {
+        return Vec::new();
+    }
+    test_fixes(row.fixes())
 }
 
 fn test_fixes(fixes: &[String]) -> Vec<String> {
