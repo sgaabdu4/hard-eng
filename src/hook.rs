@@ -3,6 +3,7 @@ pub(crate) mod handed;
 mod long;
 mod mockup;
 mod open;
+mod own_fault;
 pub(crate) mod repeat;
 mod state;
 
@@ -235,6 +236,8 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             message,
         } => {
             long::keep(&event.session, message);
+            let said = message.clone();
+            let is_continued = event.is_continued;
             let (has_helper, transcript) = (*has_helper, transcript.clone());
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);
@@ -250,6 +253,12 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 if let Some(lines) = look_back_store::turn_end(&record, &root, may_tell) {
                     return Some(Reply::Block(came_back(&lines)));
                 }
+            }
+            if reply.is_none()
+                && !has_helper
+                && let Some(ask) = own_fault::reminder(&session, &said, is_continued)
+            {
+                return Some(Reply::Block(format!("{ask}\n{WHOLE_ANSWER}")));
             }
             reply
         }

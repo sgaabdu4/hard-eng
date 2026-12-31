@@ -288,6 +288,52 @@ fn a_failure_of_another_kind_on_the_same_tree_blocks_once_more() -> Tested {
     Ok(())
 }
 
+/// A fault of Hard Eng that stays in the chat is filed: the turn end asks once for the issue.
+#[test]
+fn a_last_message_that_tells_of_a_fault_of_hard_eng_asks_once_for_its_issue() -> Tested {
+    let top = scratch("hook-own-fault")?;
+    let root = top.join("project");
+    write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    git(&root, &["init", "-q", "-b", "work"])?;
+    git(&root, &["remote", "add", "origin", "../remote.git"])?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    name_the_base(&root)?;
+    ws::command::link_tools(&top.join("data/hard-eng/tools"))?;
+    write(&compiled_rules(&top.join("data")), "rules.vscdb", "")?;
+    for client in CLIENTS {
+        let session = Session::new(client, &root, &top.join("data"));
+        let ends = |message: &str| {
+            let mut input = session.stop(false);
+            input["last_assistant_message"] = json!(message);
+            session.reply(&input)
+        };
+        assert_eq!(ends("Done.")?, Value::Null);
+        let linked = "Hard Eng was wrong: https://github.com/sgaabdu4/hard-eng/issues/2104";
+        assert_eq!(ends(linked)?, Value::Null);
+        let said = "Done. Hard Eng was wrong about the answer, so I went on.";
+        // A turn that a block started never blocks for it, so it costs at most one turn.
+        let mut continued = session.stop(true);
+        continued["last_assistant_message"] = json!(said);
+        assert_eq!(session.reply(&continued)?, Value::Null);
+        // With no session to keep it in, it never blocks, so that it cannot block each turn.
+        let mut unknown = session.stop(false);
+        unknown["last_assistant_message"] = json!(said);
+        unknown["session_id"] = json!("");
+        assert_eq!(session.reply(&unknown)?, Value::Null);
+        let reason = ends(said)?["reason"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(
+            reason.contains("Run `hard-eng read learn` and file the issue"),
+            "{reason}"
+        );
+        assert_eq!(ends(said)?, Value::Null, "asked twice");
+    }
+    Ok(())
+}
+
 /// It is told with the next words of the person, so that no turn goes on for it.
 #[test]
 fn a_very_long_last_message_is_told_once_with_the_next_message_of_the_person() -> Tested {
