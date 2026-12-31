@@ -6337,3 +6337,59 @@ fn run_words(
     let connect = || Err::<Host, String>("no host".into());
     run(words, &get, read, &|_, _| true, &connect, no_owner())
 }
+
+#[test]
+fn a_push_through_the_binary_reads_a_request_job_whose_cache_step_was_skipped_and_whose_record_stands_three_times()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-binary-skipped")?;
+    let dir = scratch::scratch("stage-run-binary-skipped-files")?;
+    let jobs = ["switch-offs-added", "secrets"];
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default();
+    for place in [
+        String::new(),
+        "whole/".to_owned(),
+        format!("whole/pin/{}/", repo.before),
+    ] {
+        for job in jobs {
+            writer.start_file(format!("{place}{}/{job}.json", repo.tree), options)?;
+            writer.write_all(
+                earlier_record(&repo, job, &RECORDS_PATHS)?
+                    .to_json()?
+                    .as_bytes(),
+            )?;
+        }
+    }
+    let job = |name: &str| {
+        json!({
+            "name": name, "run_id": 200, "head_sha": repo.head, "head_branch": "task",
+            "run_attempt": 1, "status": "completed", "conclusion": "success",
+            "steps": [
+                {"name": "Run actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9", "status": "completed", "conclusion": "skipped", "number": 1},
+                {"name": "Run the command", "status": "completed", "conclusion": "success", "number": 2}
+            ]
+        })
+    };
+    let mut world = whole_world(&repo)?;
+    world.jobs = Some(json!({"total_count": 2, "jobs": [job("check"), job("verify")]}));
+    let owner = json!({
+        "id": 200, "head_sha": repo.head, "head_branch": "task",
+        "repository_id": 1, "head_repository_id": 1
+    });
+    world.artifacts = Some(json!({"total_count": 2, "artifacts": [
+        {"id": 11, "name": "records-check-1", "expired": false, "workflow_run": owner},
+        {"id": 12, "name": "records-verify-1", "expired": true, "workflow_run": owner}
+    ]}));
+    world.blob = Some(writer.finish()?.into_inner());
+    let (code, out, err) = stage_binary(&repo, world, &dir, "keep")?;
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    println!("{out}");
+    let refused: Vec<&str> = out
+        .lines()
+        .filter(|line| {
+            line.starts_with("gap ") || line.contains("no record") || line.contains("ambiguous")
+        })
+        .collect();
+    assert_eq!(refused, Vec::<&str>::new(), "{out}");
+    Ok(())
+}
