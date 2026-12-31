@@ -1489,6 +1489,18 @@ fn a_request_in_a_stack_waits_for_the_newest_base_and_the_setting() -> Tested {
         &root,
         &[(create, behind), ("gh pr create -F good.md", behind)],
     )?;
+    // The branch below is rebased onto a newer default branch: it has not landed, and this branch lacks its newest commit.
+    git(
+        &root,
+        &["checkout", "-q", "--detach", "refs/remotes/origin/main"],
+    )?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "newer"])?;
+    git(&root, &["cherry-pick", "task"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD~1"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/lower", "HEAD"])?;
+    git(&root, &["checkout", "-q", "task"])?;
+    judged(&root, &[(create, behind)])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "task~1"])?;
     // A release branch cut from the branch for work shares only commits of that branch.
     git(
         &root,
