@@ -1717,7 +1717,7 @@ fn is_running(pid: &str) -> Result<bool, Box<dyn Error>> {
 /// `limit`: the seconds that this turn end waits.
 fn stops_in_time(session: &Session, pids: &Path, limit: u64) -> Result<String, Box<dyn Error>> {
     let started = std::time::Instant::now();
-    let told = session.told()?;
+    let told = session.blocked()?;
     let took = started.elapsed();
     assert!(took >= Duration::from_secs(limit), "{took:?}");
     assert!(took < Duration::from_secs(limit + 30), "{took:?}");
@@ -1730,7 +1730,7 @@ fn stops_in_time(session: &Session, pids: &Path, limit: u64) -> Result<String, B
     for pid in named.lines() {
         assert!(!is_running(pid)?, "{pid} still runs");
     }
-    assert_eq!(session.kept(), 0);
+    assert_eq!(session.kept(), 1, "the held turn end");
     Ok(told)
 }
 
@@ -1831,7 +1831,7 @@ fn a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has() -> Tested {
         "exec sleep 60",
     )?;
     session.env = vec![("PATH", bin)];
-    let told = session.told()?;
+    let told = session.blocked()?;
     assert!(
         told.starts_with("hard-eng check did not finish in 10 seconds. This is not a pass."),
         "{told}"
@@ -1845,15 +1845,31 @@ fn a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has() -> Tested {
         told.contains("Next step: run `hard-eng check --base "),
         "{told}"
     );
-    let heard = hears(&session, "all fine?")?.unwrap_or_default();
-    assert!(
-        heard.contains("did not finish in 10 seconds") && heard.contains("list.ts"),
-        "with the first finding: {heard}"
+    assert_eq!(
+        hears(&session, "all fine?")?,
+        None,
+        "the held turn end was heard"
     );
-    assert!(
-        heard.ends_with(CORRECT) && !heard.contains("Next step"),
-        "{heard}"
-    );
+    Ok(())
+}
+
+#[test]
+fn a_turn_end_out_of_time_holds_once_and_the_same_files_out_of_time_again_only_tell() -> Tested {
+    let repo = workspace("hook-partial-again")?;
+    repo.append(LIST, FAULTS)?;
+    let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    let records = repo.xdg.join("hard-eng/records");
+    let bin = git_after(
+        &repo.xdg,
+        &records,
+        "js-lint.evidence.json",
+        "exec sleep 60",
+    )?;
+    session.env = vec![("PATH", bin)];
+    let first = session.blocked()?;
+    assert!(first.contains("did not finish in 10 seconds"), "{first}");
+    let again = session.told()?;
+    assert!(again.contains("did not finish in 10 seconds"), "{again}");
     Ok(())
 }
 
@@ -1904,15 +1920,29 @@ fn starts(ran: &Path) -> usize {
 #[test]
 fn a_check_that_was_out_of_time_is_started_again_only_for_changed_files() -> Tested {
     let (root, mut session, ran, flag) = slow_app("hook-again")?;
-    let told = session.told()?;
+    let told = session.blocked()?;
     assert!(told.starts_with(OUT_OF_TIME), "{told}");
     assert_eq!(starts(&ran), 1);
-    assert!(hears(&session, "done?")?.is_some());
+    assert_eq!(
+        hears(&session, "done?")?,
+        None,
+        "the held turn end was heard"
+    );
     assert!(session.told()?.starts_with(NOT_AGAIN));
-    assert_eq!(hears(&session, "ok")?, None, "one time for one stop");
-    for id in [session.id.clone(), "another session".into()] {
+    assert!(
+        hears(&session, "ok")?.is_some(),
+        "a told stop is named once"
+    );
+    for (id, is_held) in [
+        (session.id.clone(), false),
+        ("another session".into(), true),
+    ] {
         session.id = id;
-        let told = session.told()?;
+        let told = if is_held {
+            session.blocked()?
+        } else {
+            session.told()?
+        };
         assert!(told.starts_with(NOT_AGAIN), "{told}");
         assert!(told.contains("run `hard-eng check --base "), "{told}");
     }
@@ -1926,7 +1956,10 @@ fn a_check_that_was_out_of_time_is_started_again_only_for_changed_files() -> Tes
     assert!(session.told()?.starts_with(ONLY_OWED));
     assert_eq!(starts(&ran), 2, "a changed file starts it");
     fs::write(&file, old)?;
-    assert!(session.told()?.starts_with(NOT_AGAIN));
+    assert!(
+        session.blocked()?.starts_with(NOT_AGAIN),
+        "held again after a pass"
+    );
     let base = git(&root, &["rev-parse", "HEAD"])?;
     let path = session.env.first().ok_or("no PATH")?.1.clone();
     let checked = program()?
@@ -1958,7 +1991,7 @@ fn a_check_that_only_waited_for_memory_is_tried_again() -> Tested {
     write(&bookings, "table.json", &held.to_string())?;
     let guard = fs::File::create(bookings.join(hard_eng::tools::sha256_hex(b"other")))?;
     guard.lock_shared()?;
-    let told = session.told()?;
+    let told = session.blocked()?;
     let waited = "hard-eng check did not finish in 20 seconds, and a job of it had to wait for memory, so nothing is known about this turn end.";
     assert!(told.starts_with(waited), "{told}");
     assert_eq!(starts(&ran), 0);
