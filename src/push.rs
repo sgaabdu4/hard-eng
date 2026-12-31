@@ -583,7 +583,7 @@ impl Push<'_> {
         }
         let part = shell_word(Path::new(&format!("{}-part-1", branch.name)));
         let mut refused = branch.refused(&format!(
-            "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request (a pushed branch within the limit may take {REPAIRS} more). Next step: {}split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
+            "{} commits since the base, and more than {MOST_COMMITS} are too many for one pull request (a branch pushed at the limit may take {REPAIRS} more). Next step: {}split the branch. Run `git switch -c {part} {}`, check and push that part, and merge it first.",
             commits.len(),
             self.unnamed_work(branch, &commits, commit)?,
             short(last)

@@ -3519,7 +3519,10 @@ fn a_pushed_branch_of_100_commits_takes_the_repairs_of_its_own_checks() -> Fine 
     has(
         &project.push("feature")?,
         false,
-        &["111 commits", "10 more"],
+        &[
+            "111 commits",
+            "a branch pushed at the limit may take 10 more",
+        ],
     );
     Ok(())
 }
@@ -3543,6 +3546,13 @@ fn a_branch_pushed_well_within_the_limit_takes_no_more_than_the_limit() -> Fine 
         readme.push_str(&format!("\nLine {number}.\n"));
         project.commit("README.md", &readme)?;
     }
-    has(&project.push("feature")?, false, &["105 commits"]);
+    has(
+        &project.push("feature")?,
+        false,
+        &[
+            "105 commits",
+            "a branch pushed at the limit may take 10 more",
+        ],
+    );
     Ok(())
 }
