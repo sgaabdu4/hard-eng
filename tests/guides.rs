@@ -586,11 +586,23 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
 /// The old skills for journeys and agent texts came back as guides, because agents with them did better on the same tasks.
 #[test]
 fn the_guides_for_journeys_and_agent_texts_are_read_by_name() -> Tested {
-    let journeys = passed(read(&["journeys"], Path::new("/"))?)?;
+    let out = read(&["journeys"], Path::new("/"))?;
+    assert!(out.status.success(), "{out:?}");
+    let journeys = String::from_utf8(out.stdout)?;
+    assert_eq!(journeys, include_str!("../text/guides/journeys.md"));
     assert!(journeys.contains("A, B, C, back to A"), "{journeys}");
-    let texts = passed(read(&["agent-texts"], Path::new("/"))?)?;
-    assert!(texts.contains("can a check, a type or a test hold it?"), "{texts}");
+    let out = read(&["agent-texts"], Path::new("/"))?;
+    assert!(out.status.success(), "{out:?}");
+    let texts = String::from_utf8(out.stdout)?;
+    assert_eq!(texts, include_str!("../text/guides/agent-texts.md"));
+    assert!(
+        texts.contains("can a check, a type or a test hold it?"),
+        "{texts}"
+    );
     let block = marked_block();
-    assert!(block.contains("journeys: e2e tests.") && block.contains("agent-texts: an agent instruction."));
+    assert!(
+        block.contains("journeys: e2e tests.")
+            && block.contains("agent-texts: an agent instruction.")
+    );
     Ok(())
 }
