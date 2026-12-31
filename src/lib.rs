@@ -148,6 +148,7 @@ mod own_rules;
 mod own_scripts;
 pub mod packages;
 mod patch;
+mod picture_marks;
 mod pin;
 mod pin_arrive;
 mod pin_files;
