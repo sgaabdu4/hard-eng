@@ -44,6 +44,15 @@ class Coordinator(Case):
         missing = project.run("probe")
         assert "TRELLO_TOKEN" in str(missing.payload["error"])
 
+    def test_a_project_with_no_board_file_asks_once_for_the_board(self):
+        project = self.project
+        (project.main / "trello.json").unlink()
+        missing = project.run("probe")
+        assert missing.code == 1
+        error = str(missing.payload["error"])
+        assert "trello.json is missing" in error and "ask the person once" in error
+        assert project.fake.calls == []
+
     def test_key_and_token_never_printed(self):
         project = self.project
         pasted = f"I pasted {KEY} and {TOKEN} by mistake"

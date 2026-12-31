@@ -351,7 +351,10 @@ def inspect_trigger(main: Path) -> Obj:
 
 def read_json(path: Path) -> Obj:
     if not path.is_file():
-        raise TrelloError("trello.json is missing at the repository root")
+        raise TrelloError(
+            "trello.json is missing at the repository root. Next step: ask the person once for the board link, "
+            'and hand a worker the task to add {"board": "<board link>"} there through a pull request'
+        )
     try:
         data = json.loads(path.read_text())
     except ValueError as error:
