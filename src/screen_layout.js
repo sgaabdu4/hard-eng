@@ -1182,6 +1182,29 @@
     }
   };
 
+  /** A bar that belongs on the screen, at its edge, and stands past it: fixed, or the last part of a page that scrolls by no more than it. */
+  const barCut = () => {
+    const BARS =
+      "nav, [role=navigation], [role=tablist], [role=toolbar], footer, [role=contentinfo]";
+    const scrolls = document.documentElement.scrollHeight - innerHeight;
+    for (const element of shown) {
+      const rect = box(element);
+      const own = style(element);
+      const isFixed = own.position === "fixed";
+      if (
+        (!isFixed && !element.matches(BARS)) ||
+        rect.width < pageWidth * 0.9 ||
+        rect.height > innerHeight / 4 ||
+        rect.top + (isFixed ? 0 : scrollY) >= innerHeight
+      )
+        continue;
+      const over = Math.round(rect.bottom + (isFixed ? 0 : scrollY) - innerHeight);
+      const isEnd =
+        isFixed || (over >= scrolls - 1 && rect.bottom + scrollY >= innerHeight + scrolls - 1);
+      if (over > 4 && over < rect.height && isEnd) add(element, "barCut", over);
+    }
+  };
+
   const edgeText = () => {
     for (const { element, rect, kind } of ink) {
       const isAtEdge =
@@ -1637,6 +1660,7 @@
       covered,
       stuckHidden,
       openMenus,
+      barCut,
       edgeText,
       noImages,
       cutControls,
