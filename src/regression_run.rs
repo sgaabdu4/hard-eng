@@ -794,7 +794,7 @@ fn run_files<'a>(
             CheckError(format!("{file} is not a file name that the program wrote"))
         })?;
         let own_settings = graph::owner(loaded.head_packages.iter(), &name)
-            .filter(|package| loaded.bunfigs.contains(&format!("{package}/bunfig.toml")));
+            .filter(|package| loaded.starts_in(package));
         let (folder, inner) = match own_settings {
             Some(package) => (
                 loaded.root.join(package),

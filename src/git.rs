@@ -1376,7 +1376,7 @@ pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<
     let mut paths = Vec::new();
     let mut manifests = Vec::new();
     for (_, id, path) in tree_records(root, &[base, "--"])? {
-        if path.rsplit('/').next() == Some("package.json") {
+        if path.rsplit('/').next() == Some("package.json") || path == crate::project::FILE {
             manifests.push((id, path.clone()));
         }
         paths.push(path);

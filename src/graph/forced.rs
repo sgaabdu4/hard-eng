@@ -1,6 +1,6 @@
 use super::{
     Dependency, Lock, ONE_PACKAGE, Side, alias_in_spec, catalog_tables, catalog_values,
-    collect_deps, impact, map_path, path_in_spec, texts,
+    collect_deps, impact, map_path, owner, path_in_spec, texts,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -47,10 +47,10 @@ impl Reader<'_> {
         (found, is_unmapped)
     }
 
-    /// The one package holds each folder of the project.
+    /// With no workspaces, each folder of the project is in the root or in a listed folder.
     fn package_at(&self, dir: String) -> Option<String> {
         if self.dependencies.contains_key(ONE_PACKAGE) {
-            return Some(ONE_PACKAGE.to_owned());
+            return owner(self.dependencies.keys(), &dir).cloned();
         }
         self.dependencies.contains_key(&dir).then_some(dir)
     }
