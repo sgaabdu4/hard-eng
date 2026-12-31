@@ -119,7 +119,14 @@ named_commands() {
 proved_notes() {
     [ -f release/notes.md ] && [ -f Cargo.toml ] || return 0
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-    ! git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null || return 0
+    if git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null; then
+        # Code that changed after the last version comes with a new version, whose notes say what it is for.
+        if ! git diff --quiet "refs/tags/hard-eng-$version" HEAD -- src; then
+            echo "gate: src/ changed since hard-eng-$version, and $version is out. Give the change a new version: its line in release/notes.md, a new test of it in release/proof.tsv, and Notes: <bold words of the line> in each commit that changes src/." >&2
+            exit 1
+        fi
+        return 0
+    fi
     lines=$(awk -v head="## New in $version" '$0 == head { on = 1; next } on && /^(## |\*\*Do )/ { exit } on && /^[-*+] /' release/notes.md)
     if [ -z "$lines" ]; then
         echo "gate: release/notes.md has no line under ## New in $version, and that version is not out yet." >&2
@@ -127,6 +134,18 @@ proved_notes() {
     fi
     if ! last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD 2>/dev/null); then
         echo "gate: no tag of an earlier version is here, so nothing tells what the notes of $version may claim." >&2
+        exit 1
+    fi
+    # Each commit that changes src/ names the line of the notes that it is for: code that no line names is a part nobody asked for.
+    leads=$(printf '%s\n' "$lines" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//')
+    unasked=$(git log --no-merges --format=%H "$last..HEAD" -- src | while IFS= read -r commit; do
+        named=$(git log -1 --format=%B "$commit" | sed -n 's/^Notes: *//p' | sed 's/ *$//')
+        if [ -z "$named" ] || ! printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$leads" | grep -qxF -- "$one" || exit 1; done; then
+            git log -1 --format='%h %s' "$commit"
+        fi
+    done)
+    if [ -n "$unasked" ]; then
+        printf '%s\ngate: these commits change src/ and name no line of the notes of %s. Add Notes: <bold words of its line> to each, or take the change out.\n' "$unasked" "$version" >&2
         exit 1
     fi
     lists=$(mktemp -d)
@@ -433,6 +452,63 @@ build() {
     made=$(program_of --test all) || exit 1
     mkdir -p "$1"
     cp "$made" "$1/all"
+    last_program "$1"
+}
+
+# For a version that is not out: the program of the last public version, from the lock file of its release, so that part 1
+# can run the tests of each new notes line with it.
+last_program() {
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+    ! git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null || return 0
+    last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD) || {
+        echo "gate: no tag of an earlier version is here, so the last public program is not known." >&2
+        exit 1
+    }
+    lock=$(mktemp)
+    curl -q --fail --silent --show-error --location --proto '=https' --retry 3 --output "$lock" \
+        "https://github.com/sgaabdu4/hard-eng/releases/download/$last/hard-eng.lock" || {
+        echo "gate: the lock file of $last cannot be fetched." >&2
+        exit 1
+    }
+    sh release/fetch.sh "$lock" "$1/hard-eng-last"
+    rm -f -- "$lock"
+}
+
+# Each notes line of a version that is not out is caught: one of its tests fails with the last public program in the place of
+# the program and passes with the new one. A line whose tests pass with the old program too claims nothing new.
+caught_notes() {
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+    last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD)
+    place=${CARGO_TARGET_DIR:-$PWD/target}/debug/hard-eng
+    kept=$(mktemp)
+    cp -p -- "$place" "$kept"
+    lines=$(awk -v head="## New in $version" '$0 == head { on = 1; next } on && /^(## |\*\*Do )/ { exit } on && /^[-*+] /' release/notes.md)
+    found=$(printf '%s\n' "$lines" | while IFS= read -r line; do
+        lead=$(printf '%s\n' "$line" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//')
+        proofs=$(awk -F '\t' -v lead="$lead" '$1 == lead { print $2 }' release/proof.tsv | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$' | grep -v '^Gone:') || continue
+        said=
+        for proof in $proofs; do
+            name=$(grep -m 1 -x -- "\(.*::\)\{0,1\}$proof" "$listing") || continue
+            cp -p -- "$1/hard-eng-last" "$place"
+            old=0
+            (guarded "$1/all" --exact "$name") >/dev/null 2>&1 || old=$?
+            cp -p -- "$kept" "$place"
+            new=0
+            (guarded "$1/all" --exact "$name") >/dev/null 2>&1 || new=$?
+            if [ "$old" != 0 ] && [ "$new" = 0 ]; then
+                said=caught
+                break
+            fi
+            said="$said$lead: $proof $([ "$old" = 0 ] && echo "passes with $last too" || echo "fails with this version too"), "
+        done
+        [ "$said" = caught ] || echo "${said%, }"
+    done)
+    cp -p -- "$kept" "$place"
+    rm -f -- "$kept"
+    if [ -n "$found" ]; then
+        printf '%s\ngate: a line of the notes of %s is not caught: none of its tests fails with the program of %s and passes with this one. Write a test of what the line claims, through the program, or take the line and its part out.\n' "$found" "$version" "$last" >&2
+        exit 1
+    fi
 }
 
 run_named() {
@@ -494,7 +570,16 @@ tests() {
     find_part "$@"
     # GitHub throws the machine of a part away, so nothing waits there up to 30 seconds for a removal.
     keep=${GITHUB_ACTIONS:-}
-    guarded run_named "$3/all"
+    # The tests run in a shell of their own, which ends with their status; an interrupt ends this one too, with its own status.
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    (guarded run_named "$3/all") || exit
+    if [ "$1" = 1 ] && [ -f "$3/hard-eng-last" ]; then
+        listing=$(mktemp)
+        printf '%s\n' "$listed" | sed -n 's/: test$//p' >"$listing"
+        caught_notes "$3"
+        rm -f -- "$listing"
+    fi
 }
 
 case "$#:${1:-}:${2:-}" in
