@@ -27,7 +27,7 @@ const OTHERS: [&str; 8] = [
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 22] = [
+const SOURCES: [(&str, &str); 23] = [
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_boxes.js", BOXES_SCRIPT),
@@ -42,6 +42,7 @@ const SOURCES: [(&str, &str); 22] = [
     ("screen_layout.rs", include_str!("screen_layout.rs")),
     ("screen_page.js", PAGE_SCRIPT),
     ("screen_page.rs", include_str!("screen_page.rs")),
+    ("screen_paint.rs", include_str!("screen_paint.rs")),
     ("screen_run.rs", include_str!("screen_run.rs")),
     ("screen_saved.js", SAVED_SCRIPT),
     ("screen_settle.js", SETTLE_SCRIPT),
@@ -82,6 +83,25 @@ impl<'a> Kept<'a> {
         all.iter()
             .all(|digest| is_digest(digest))
             .then_some(Self { store, sources })
+    }
+
+    /// The stored times to the first content of a page at the base and at the head, which were measured together.
+    pub(crate) fn read_white(&self, route: &str) -> Option<[Option<u32>; 2]> {
+        let Lookup::Report(bytes) = self.store.lookup(&self.white(route)) else {
+            return None;
+        };
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub(crate) fn save_white(&self, route: &str, times: [Option<u32>; 2]) {
+        if let Ok(bytes) = serde_json::to_vec(&times) {
+            let _ = self.store.save_report(&self.white(route), &bytes);
+        }
+    }
+
+    fn white(&self, route: &str) -> String {
+        let pair = format!("{route} {}", self.sources.base);
+        self.of(crate::screen_run::App::Head).white(&pair)
     }
 
     pub(crate) fn of(&self, app: crate::screen_run::App) -> KeptApp<'_> {
@@ -167,6 +187,19 @@ impl KeptApp<'_> {
             }
         }
         sha256_hex(text.as_bytes())
+    }
+
+    /// Width 0 keeps the key apart from that of each capture.
+    fn white(&self, route: &str) -> String {
+        let shown = Shown {
+            route,
+            state: None,
+            width: 0,
+            sign_in: None,
+            see: &[],
+            ends: &[],
+        };
+        self.key(&shown, true)
     }
 
     /// An entry that is not there, is damaged or is of another screen is a miss.

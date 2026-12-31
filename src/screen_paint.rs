@@ -1,0 +1,360 @@
+//! How long a page stays white before its first content, at the speed of a phone, in a browser with no script of ours.
+use crate::screen_run::{App, NO_PACKETS, NOWHERE, OWN, SITES_APART, is_given_up, screen_text};
+use crate::work::{TempFolder, tool_command};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// A page that shows nothing for longer than this looks broken to a person.
+pub(crate) const LIMIT: u32 = 1000;
+/// Less than this more than at the base is the noise of the machine, also above the limit.
+const MARGIN: u32 = 250;
+/// The page waits this long for its first content, at most.
+const WAIT: Duration = Duration::from_secs(5);
+const ANSWER_TIME: Duration = Duration::from_secs(20);
+const POLL_TIME: Duration = Duration::from_millis(50);
+const PAINT_POLL: Duration = Duration::from_millis(10);
+pub(crate) const PHONE: u32 = 390;
+const HEIGHT: u32 = 844;
+/// The time of `BENCH` on a 4-processor cloud machine such as a GitHub runner, where pages are not slowed. A faster
+/// machine is slowed to it, so a page white for 1 s there is white for 1 s here too.
+const TARGET: f64 = 13.0;
+const BENCH: &str = "(() => { const start = performance.now(); let sum = 0; for (let at = 0; at < 1e7; at += 1) sum += at % 7; return sum > 0 ? performance.now() - start : 0; })()";
+const BENCH_RUNS: usize = 5;
+const FIRST: &str = "performance.getEntriesByName(\"first-contentful-paint\")[0]?.startTime ?? -1";
+const STATUS: &str = "performance.getEntriesByType(\"navigation\")[0]?.responseStatus ?? 0";
+/// Each page is loaded this often in each app, base and head in turns; the faster time counts.
+const TAKES: usize = 2;
+
+/// One page to measure in one app.
+pub(crate) struct Asked<'a> {
+    pub app: App,
+    pub route: &'a str,
+    pub address: String,
+}
+
+/// The milliseconds to the first content of each page, or `None` where none came in time. A page that did not load
+/// has no entry.
+pub(crate) type Times = BTreeMap<(App, String), Option<u32>>;
+
+/// What one load of a page showed.
+enum Load {
+    First(u32),
+    Blank,
+    /// The browser did not get the page, or the server answered with an error, so the page is not there.
+    Missing,
+}
+
+/// The browser over its pipe: it reads orders from the file 3 and writes answers to the file 4.
+struct Chrome {
+    child: Child,
+    input: ChildStdin,
+    told: mpsc::Receiver<Value>,
+    last: u64,
+    session: Option<String>,
+    _folder: TempFolder,
+}
+
+impl Chrome {
+    fn start(program: &Path, open: &str) -> Result<Self, String> {
+        let folder = TempFolder::create("paint").map_err(|error| error.0)?;
+        let mut command = tool_command(Path::new("sh"), folder.path());
+        let mut words = vec![
+            "--headless".to_owned(),
+            "--remote-debugging-pipe".to_owned(),
+            "--no-first-run".to_owned(),
+            "--no-default-browser-check".to_owned(),
+            "--disable-background-networking".to_owned(),
+            "--disable-component-update".to_owned(),
+            "--disable-dev-shm-usage".to_owned(),
+            "--mute-audio".to_owned(),
+            format!("--proxy-server={NOWHERE}"),
+            format!(
+                "--proxy-bypass-list={}",
+                format!("{OWN}{open}").trim_end_matches(',')
+            ),
+            SITES_APART.to_owned(),
+            NO_PACKETS.to_owned(),
+        ];
+        // As root the browser starts only without its sandbox, as with the tool of the other passes.
+        if nix::unistd::geteuid().is_root() {
+            words.push("--no-sandbox".to_owned());
+        }
+        words.push("about:blank".to_owned());
+        let mut data = std::ffi::OsString::from("--user-data-dir=");
+        data.push(folder.path().join("data"));
+        command
+            .args([
+                "-c",
+                "exec \"$0\" \"$@\" 3<&0 4>&1 </dev/null >/dev/null 2>/dev/null",
+            ])
+            .arg(program)
+            .arg(data)
+            .args(&words)
+            .env("HOME", folder.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let mut child = command.spawn().map_err(|error| error.to_string())?;
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("the browser has no pipe".into());
+        };
+        let (send, told) = mpsc::channel();
+        std::thread::spawn(move || {
+            for message in BufReader::new(output).split(0).map_while(Result::ok) {
+                let Ok(message) = serde_json::from_slice(&message) else {
+                    return;
+                };
+                if send.send(message).is_err() {
+                    return;
+                }
+            }
+        });
+        let mut chrome = Self {
+            child,
+            input,
+            told,
+            last: 0,
+            session: None,
+            _folder: folder,
+        };
+        let targets = chrome.ask("Target.getTargets", &json!({}))?;
+        let targets = targets["targetInfos"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let page = targets.iter().find(|one| one["type"] == "page");
+        let target = page
+            .and_then(|one| one["targetId"].as_str())
+            .map(str::to_owned);
+        let target = target.ok_or("the browser has no page")?;
+        let attached = chrome.ask(
+            "Target.attachToTarget",
+            &json!({"targetId": target, "flatten": true}),
+        )?;
+        let session = attached["sessionId"]
+            .as_str()
+            .ok_or("the page took no order")?;
+        chrome.session = Some(session.to_owned());
+        let size =
+            json!({"width": PHONE, "height": HEIGHT, "deviceScaleFactor": 1, "mobile": true});
+        chrome.ask("Emulation.setDeviceMetricsOverride", &size)?;
+        chrome.ask("Network.enable", &json!({}))?;
+        chrome.ask("Network.setCacheDisabled", &json!({"cacheDisabled": true}))?;
+        chrome.ask("Network.setBypassServiceWorker", &json!({"bypass": true}))?;
+        chrome.ask("Page.enable", &json!({}))?;
+        Ok(chrome)
+    }
+
+    fn ask(&mut self, method: &str, given: &Value) -> Result<Value, String> {
+        self.last += 1;
+        let id = self.last;
+        let mut message = json!({"id": id, "method": method, "params": given});
+        if let Some(session) = &self.session {
+            message["sessionId"] = session.clone().into();
+        }
+        let mut bytes = message.to_string().into_bytes();
+        bytes.push(0);
+        self.input
+            .write_all(&bytes)
+            .and_then(|()| self.input.flush())
+            .map_err(|_| "the browser stopped".to_owned())?;
+        let until = Instant::now() + ANSWER_TIME;
+        loop {
+            if is_given_up() {
+                return Err("stopped".into());
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(format!("the browser did not answer {method}"));
+            }
+            match self.told.recv_timeout(left.min(POLL_TIME)) {
+                Ok(answer) if answer["id"] == id => {
+                    return if answer["error"].is_null() {
+                        Ok(answer["result"].clone())
+                    } else {
+                        Err(format!("the browser refused {method}"))
+                    };
+                }
+                Ok(_) | Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err("the browser stopped".into());
+                }
+            }
+        }
+    }
+
+    fn evaluate(&mut self, script: &str) -> Result<Value, String> {
+        let answer = self.ask(
+            "Runtime.evaluate",
+            &json!({"expression": script, "returnByValue": true}),
+        )?;
+        Ok(answer["result"]["value"].clone())
+    }
+
+    /// Slows the processor of the page to the speed of `TARGET`, and gives the rate.
+    fn slow_down(&mut self) -> Result<f64, String> {
+        let mut times = Vec::new();
+        for _ in 0..BENCH_RUNS {
+            times.push(self.evaluate(BENCH)?.as_f64().unwrap_or_default());
+        }
+        times.sort_unstable_by(f64::total_cmp);
+        let rate = rate(times[BENCH_RUNS / 2]);
+        self.ask("Emulation.setCPUThrottlingRate", &json!({"rate": rate}))?;
+        Ok(rate)
+    }
+
+    /// The milliseconds from the start of the load to the first content.
+    fn first(&mut self, address: &str) -> Result<Load, String> {
+        let gone = self.ask("Page.navigate", &json!({"url": address}))?;
+        if gone["errorText"]
+            .as_str()
+            .is_some_and(|text| !text.is_empty())
+        {
+            return Ok(Load::Missing);
+        }
+        let until = Instant::now() + WAIT;
+        while Instant::now() < until {
+            let time = self.evaluate(FIRST).ok().and_then(|time| time.as_f64());
+            if let Some(time) = time.filter(|time| *time >= 0.0) {
+                let status = self
+                    .evaluate(STATUS)
+                    .ok()
+                    .and_then(|status| status.as_u64());
+                return Ok(match status {
+                    Some(400..) => Load::Missing,
+                    _ => Load::First(time.round() as u32),
+                });
+            }
+            std::thread::sleep(PAINT_POLL);
+        }
+        Ok(Load::Blank)
+    }
+}
+
+impl Drop for Chrome {
+    fn drop(&mut self) {
+        self.session = None;
+        let _ = self.ask("Browser.close", &json!({}));
+        let until = Instant::now() + Duration::from_secs(2);
+        while matches!(self.child.try_wait(), Ok(None)) && Instant::now() < until {
+            std::thread::sleep(POLL_TIME);
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// How much slower the page must run, in steps of a half, so that the benchmark takes `TARGET`.
+fn rate(bench: f64) -> f64 {
+    if !bench.is_finite() || bench <= 0.0 {
+        return 1.0;
+    }
+    ((TARGET / bench) * 2.0).round().max(2.0) / 2.0
+}
+
+/// Loads the head of each page, and only where it is over the limit the base too, both again in turns; the faster
+/// time counts.
+pub(crate) fn measure(program: &Path, open: &str, pages: &[Asked<'_>]) -> Result<Times, String> {
+    let mut chrome = Chrome::start(program, open)?;
+    chrome.slow_down()?;
+    let mut times = Times::new();
+    let mut missing = Vec::new();
+    for take in 0..=TAKES {
+        let is_slow = |route: &str| {
+            let head = times.get(&(App::Head, route.to_owned())).copied().flatten();
+            head.is_none_or(|time| time > LIMIT)
+        };
+        let again: Vec<&Asked<'_>> = pages
+            .iter()
+            .filter(|page| match take {
+                0 => page.app == App::Head,
+                _ => is_slow(page.route),
+            })
+            .collect();
+        for page in again {
+            let key = (page.app, page.route.to_owned());
+            let time = match chrome.first(&page.address)? {
+                Load::First(time) => Some(time),
+                Load::Blank => None,
+                Load::Missing => {
+                    missing.push(key);
+                    continue;
+                }
+            };
+            let kept = times.entry(key).or_insert(time);
+            *kept = match (*kept, time) {
+                (Some(one), Some(other)) => Some(one.min(other)),
+                (one, other) => one.or(other),
+            };
+        }
+    }
+    for key in missing {
+        times.remove(&key);
+    }
+    Ok(times)
+}
+
+fn seconds(time: u32) -> String {
+    format!("{:.1} s", f64::from(time) / 1000.0)
+}
+
+/// The new fault of a page that stays white too long, at the head against the base.
+pub(crate) fn judge(route: &str, base: Option<u32>, head: Option<u32>) -> Option<String> {
+    let screen = screen_text(route, None, PHONE);
+    let at_base = |base: Option<u32>| match base {
+        Some(time) => format!("the base takes {}", seconds(time)),
+        None => "the base has no such page, or it shows nothing in 5 s either".to_owned(),
+    };
+    let wait = u32::try_from(WAIT.as_millis()).unwrap_or(u32::MAX);
+    match (base, head) {
+        (Some(base), None) if base + MARGIN.max(base / 4) < wait => Some(format!(
+            "{screen}: the page stays white for more than 5 s at the speed of a phone, so a person sees no content; {}",
+            at_base(Some(base))
+        )),
+        (base, Some(head))
+            if head > LIMIT && base.is_none_or(|base| head >= base + MARGIN.max(base / 4)) =>
+        {
+            Some(format!(
+                "{screen}: the page stays white for {} before its first content at the speed of a phone, over the limit of 1 s; {}. Show content first and load the rest after",
+                seconds(head),
+                at_base(base)
+            ))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{judge, rate};
+
+    #[test]
+    fn a_faster_machine_is_slowed_to_the_same_speed() {
+        assert!((rate(13.0) - 1.0).abs() < f64::EPSILON);
+        assert!((rate(3.25) - 4.0).abs() < f64::EPSILON);
+        assert!((rate(5.5) - 2.5).abs() < f64::EPSILON);
+        assert!((rate(26.0) - 1.0).abs() < f64::EPSILON);
+        assert!((rate(f64::NAN) - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn only_a_page_that_turned_slow_is_new() {
+        assert!(judge("/", Some(300), Some(1400)).is_some());
+        assert!(judge("/", None, Some(1400)).is_some());
+        assert!(judge("/", Some(300), None).is_some());
+        assert!(judge("/", Some(300), Some(900)).is_none());
+        assert!(judge("/", Some(950), Some(1100)).is_none());
+        assert!(judge("/", Some(1500), Some(1600)).is_none());
+        assert!(judge("/", Some(1500), None).is_some());
+        assert!(judge("/", Some(4900), None).is_none());
+        assert!(judge("/", None, None).is_none());
+        assert!(judge("/", Some(1000), Some(1400)).is_some());
+    }
+}

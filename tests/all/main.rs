@@ -290,6 +290,8 @@ mod screen_net;
 mod screen_owed;
 #[path = "../screen_page.rs"]
 mod screen_page;
+#[path = "../screen_paint.rs"]
+mod screen_paint;
 #[path = "../screen_rows.rs"]
 mod screen_rows;
 #[path = "../screen_run.rs"]
