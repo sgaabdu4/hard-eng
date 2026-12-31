@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "outcome": "A project whose app folders have their own package.json and bun.lock, with no workspaces, is judged and tested folder by folder again, as the older version did; and a move from the older version keeps a skill the project made its own whole.",
+  "scope": "The `packages` setting of hard-eng.json, the hosted install of each listed folder, and the skill folders that a move from the older version takes out.",
+  "undo": "Revert the commits of this request; a project then lists no `packages` and is judged as one root package.",
+  "criteria": [
+    { "id": "own-settings", "text": "Each job runs in a listed folder with that folder's tsconfig, bunfig preload and installed packages.",
+      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "each_job_runs_in_a_listed_folder_with_its_own_settings" } },
+    { "id": "beside-the-root", "text": "A listed folder is a package beside the root, so the root does not judge its files.",
+      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "a_listed_folder_is_a_package_beside_the_root" } },
+    { "id": "own-lock", "text": "Each listed lock answers for its own manifest, also for known faults and overrides.",
+      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "each_listed_lock_answers_for_its_own_manifest" } },
+    { "id": "refused-listing", "text": "A listing that the program cannot judge, a folder that is not installed or one with workspaces of its own is refused before any job.",
+      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "a_listing_that_the_program_cannot_judge_is_refused" } },
+    { "id": "hosted-install", "text": "A copy of a commit, and the hosted job, install each listed folder.",
+      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "a_copy_of_a_commit_installs_each_listed_folder" } },
+    { "id": "own-skill-whole", "text": "A skill whose guide the project changed stays whole at a move from the older version.",
+      "proof": { "kind": "test", "file": "tests/old_version.rs", "test": "a_skill_whose_guide_the_project_changed_stays_whole" } }
+  ]
+}
