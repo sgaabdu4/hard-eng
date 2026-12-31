@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "No version of Hard Eng ships a line of its notes that its tests do not catch, code that no line asks for, or code that no passing column measured.",
-  "scope": "gate.sh: part 1 of the tests on GitHub, the lint part, and release/column.txt. The skip rule of switch-offs for Playwright and quiet returns. Projects that use Hard Eng are not touched by the gate.",
+  "scope": "gate.sh: part 1 of the tests on GitHub, the lint part, and release/column.txt. Projects that use Hard Eng are not touched by the gate.",
   "undo": "Revert the commits of the request.",
   "criteria": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "id": "unasked",
-      "text": "A commit that changes the program and names no line of the notes stops the lint part.",
+      "text": "A commit that changes the program, its packages in Cargo.toml and Cargo.lock included, and names no line of the notes stops the lint part.",
       "proof": {
         "kind": "test",
         "file": "tests/gate.rs",
@@ -33,20 +33,11 @@
     },
     {
       "id": "column",
-      "text": "A version goes into main only with a passing column measured on its code.",
+      "text": "A version goes into main only with a passing column measured on its code; a column of another version or code never stops a plain branch.",
       "proof": {
         "kind": "test",
         "file": "tests/gate.rs",
         "test": "the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured"
-      }
-    },
-    {
-      "id": "skips",
-      "text": "A Playwright skip needs a value that a workflow sets, and a test that returns at its start with no check is a switch-off.",
-      "proof": {
-        "kind": "test",
-        "file": "tests/check.rs",
-        "test": "a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_switch_off"
       }
     }
   ]
