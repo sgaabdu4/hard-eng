@@ -352,6 +352,17 @@ fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_hear
 }
 
 #[test]
+fn the_brief_asks_what_the_change_does_not_need_and_such_a_point_stops_nothing() -> Tested {
+    const NOT_NEEDED: &str = "\n- Also worth_fixing: what the change does not need. A part nobody would miss, a second way to do what the repository already does (name the file of the first), a repair where a fault showed and not at its cause (name the cause and its other callers). Such a remedy only deletes, shrinks or reuses, never adds. A guard, a backup or a test that can catch a real fault is not extra.\n";
+    let lab = Lab::new("review-not-needed")?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains(NOT_NEEDED), "{brief:?}");
+    let said = lab.reply(&finding("a.txt", "worth_fixing", Some(1)))?;
+    assert!(said.out.starts_with("hard-eng review: clean\n"), "{said:?}");
+    Ok(())
+}
+
+#[test]
 fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     let lab = Lab::new("review-loop")?;
     let brief = lab.review(&[])?;
