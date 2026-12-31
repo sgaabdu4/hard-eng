@@ -4,8 +4,10 @@ set -euo pipefail
 COMMAND=$1
 # Hard Eng ends red, with the part that took the time, 3 minutes before the job's own limit: GitLab would cancel it with no word.
 # GitLab gives that limit, the smaller of the job's timeout and the runner's, in seconds from the job's start. Else the hour of gitlab-ci.yml.
-started=$(date -d "${CI_JOB_STARTED_AT:-now}" +%s 2>/dev/null || date +%s)
-case ${CI_JOB_TIMEOUT:-} in '' | *[!0-9]*) limit=3600 ;; *) limit=$CI_JOB_TIMEOUT ;; esac
+# GNU date first, then the date of busybox images; else the start of this script.
+started=$(date -d "${CI_JOB_STARTED_AT:-now}" +%s 2>/dev/null ||
+    date -u -D '%Y-%m-%dT%H:%M:%SZ' -d "${CI_JOB_STARTED_AT:-}" +%s 2>/dev/null || date +%s)
+case ${CI_JOB_TIMEOUT:-} in '' | *[!0-9]*) limit=3600 ;; *) limit=$((10#$CI_JOB_TIMEOUT)) ;; esac
 export HARD_ENG_UNTIL=$((started + limit - 180))
 work=$(mktemp -d)
 data=${XDG_DATA_HOME:-$HOME/.local/share}/hard-eng
