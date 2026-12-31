@@ -35,7 +35,7 @@ const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 /// The jobs of a project with iPhone or Mac code.
 const APPLE_TEXT: &str = include_str!("../../text/apple.yml");
 const APPLE_ENV: &str = "
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || format('origin/{0}', github.event.repository.default_branch) }}
       HARD_ENG_APPLE: ${{ needs.apple.result }}";
 const PACKAGES: &str =
     r#""$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts"#;
@@ -660,11 +660,11 @@ fn hosted_text(
     scripts: &str,
     (has_screens, minutes): (bool, Option<u16>),
 ) -> String {
-    let apple = on_mac.map(|steps| APPLE_TEXT.replace("@MAC_PACKAGES@", steps));
+    let apple = on_mac.map(|steps| APPLE_TEXT.replace("      # @MAC_PACKAGES@\n", steps));
     // A workflow with a name that nothing uses is refused by the job `workflows`.
     let (needs, shared, env) = match &apple {
-        Some(_) => ("[stage, apple]", "", APPLE_ENV),
-        None => ("stage", " &env", " *env"),
+        Some(_) => ("[stage, night, apple]", "", APPLE_ENV),
+        None => ("[stage, night]", " &env", " *env"),
     };
     // A cache from before the project had screens holds no browser, and one of an own machine holds a browser that a hosted one cannot start.
     // The job `tools` only names a store that is there, so it needs no browser then.
@@ -679,6 +679,10 @@ fn hosted_text(
     };
     let limit = verify_limit(minutes.unwrap_or(project::VERIFY_MINUTES));
     let end = verify_end(minutes.unwrap_or(project::VERIFY_MINUTES));
+    let work = serde_json::from_str::<Vec<String>>(branches)
+        .ok()
+        .and_then(|all| all.into_iter().next())
+        .unwrap_or_default();
     WORKFLOW_TEXT
         .replace(&verify_limit(project::VERIFY_MINUTES), &limit)
         .replace(&verify_end(project::VERIFY_MINUTES), &end)
@@ -693,6 +697,7 @@ fn hosted_text(
         .replace("\"@BASE@\"", "${{ github.ref_name }}")
         .replace("      # @PACKAGES@\n", steps)
         .replace("      # @SCRIPTS@\n", scripts)
+        .replace("@WORK@", &work)
 }
 
 /// The time limit of the job `verify`, the only one before its settings.
