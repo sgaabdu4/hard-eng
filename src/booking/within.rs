@@ -55,7 +55,7 @@ pub(crate) fn stopped_by_limit(error: &io::Error) -> Option<String> {
     let reached = error.get_ref()?.downcast_ref::<Reached>()?;
     let such_as = match reached.limit {
         Limit::Silence => ", for Git such as a hook, a filter or an included settings file",
-        Limit::Work | Limit::Whole => "",
+        Limit::Work | Limit::Whole | Limit::Job => "",
     };
     Some(format!("{reached}{such_as}"))
 }
