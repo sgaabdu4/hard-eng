@@ -3485,3 +3485,41 @@ fn each_branch_is_pushed_through_the_version_that_it_pins() -> Fine {
     has(&out, true, &["two judges"]);
     Ok(())
 }
+
+#[test]
+fn a_pushed_branch_of_100_commits_takes_the_repairs_of_its_own_checks() -> Fine {
+    let mut project = plain("push-repairs")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let mut readme = String::from("# Shop\n");
+    for number in 0..100 {
+        readme.push_str(&format!("\nLine {number}.\n"));
+        project.commit("README.md", &readme)?;
+    }
+    git(
+        &project.root,
+        &["push", "-q", "origin", "HEAD:refs/heads/feature"],
+    )?;
+    git(&project.root, &["fetch", "-q", "origin"])?;
+    for round in 0..2 {
+        for number in 0..5 {
+            project.commit(
+                "README.md",
+                &format!("{readme}\nRepair {round} {number}.\n"),
+            )?;
+        }
+        has(&project.push("feature")?, true, &[]);
+        git(
+            &project.root,
+            &["push", "-q", "origin", "HEAD:refs/heads/feature"],
+        )?;
+        git(&project.root, &["fetch", "-q", "origin"])?;
+    }
+    project.commit("README.md", "# Shop\n")?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["111 commits", "10 more"],
+    );
+    Ok(())
+}
