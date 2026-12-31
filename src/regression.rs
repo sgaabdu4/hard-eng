@@ -106,6 +106,7 @@ pub fn choose(row: &Facts) -> Choice {
         Walk {
             stop: Stop::NotInHead,
             replay: None,
+            file: &row.test.file,
         }
     };
     let faults = proved_by_every_reading(row, &walk.stop);
@@ -129,6 +130,15 @@ pub(crate) fn before_fix(row: &Facts) -> Option<&str> {
         .map(|step| step.parent)
 }
 
+/// The place of the commit that brought the test, and the file that held it there.
+pub(crate) fn start(row: &Facts) -> Option<(usize, &str)> {
+    let walk = walk(row, &row.test.file, row.commits.len());
+    let Stop::Start(at) = walk.stop else {
+        return None;
+    };
+    Some((at, walk.file))
+}
+
 /// The commit before the test and its fix, when one commit brought both. A later change of the same files then says
 /// nothing about the fault.
 pub(crate) fn before_early_fix(row: &Facts) -> Option<&str> {
@@ -148,6 +158,8 @@ fn is_unchanged(row: &Facts, file: &str) -> bool {
 struct Walk<'a> {
     stop: Stop<'a>,
     replay: Option<Choice>,
+    /// The file that holds the test where the walk stopped.
+    file: &'a str,
 }
 
 enum Stop<'a> {
@@ -196,6 +208,7 @@ fn walk<'a>(row: &'a Facts, file: &'a str, commits: usize) -> Walk<'a> {
     Walk {
         stop: stop.unwrap_or(Stop::AtBase(file)),
         replay,
+        file,
     }
 }
 

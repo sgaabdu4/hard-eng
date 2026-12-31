@@ -384,6 +384,11 @@ pub(crate) fn run_lines(state: &State, ask: &Ask, copies: &Digests) -> Vec<Strin
 /// Where a proved test failed.
 pub(crate) fn failed_at(ask: &Ask) -> String {
     let commit = &ask.commit;
+    if ask.is_then {
+        return format!(
+            "fails on the old code (commit {commit}), with its text of the head on the head without the fix, and"
+        );
+    }
     match ask.unfixed {
         None => format!("fails on the old code (commit {commit}) and"),
         Some(_) => format!(

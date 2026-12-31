@@ -1,4 +1,5 @@
 mod landed;
+mod tidied;
 
 use crate::cli;
 use crate::criteria::{self, Moment, NamedTest, Proof, Reading, Row, RowResult, Verdict};
@@ -623,6 +624,8 @@ impl Verifying<'_> {
                             files: facts.fixes.clone(),
                         }),
                         is_known_old: false,
+                        head_name: test.name.clone(),
+                        is_then: false,
                     };
                     let early = regression::before_early_fix(facts).filter(|_| !from_head);
                     let early = early.map(|commit| Ask {
@@ -635,11 +638,14 @@ impl Verifying<'_> {
                             files: facts.fixes.clone(),
                         }),
                         is_known_old: false,
+                        head_name: test.name.clone(),
+                        is_then: false,
                     });
                     judged.asks.push(Asked {
                         name: name.clone(),
                         ask,
                         early,
+                        facts: facts.clone(),
                     });
                 }
                 Choice::Settled => {
@@ -792,19 +798,48 @@ impl Verifying<'_> {
         };
         // The packages of the project stand on the disk, and a checkout of the head has none.
         let answers = regression_run::run(self.disk, head, bun.as_ref(), &wanted)?;
-        let mut told: Vec<(&str, &Ask, Answer)> = Vec::new();
+        let mut told: Vec<(&Asked, &Ask, Answer)> = Vec::new();
         let mut again = Vec::new();
         for (one, answer) in asks.iter().zip(answers) {
             match &one.early {
                 Some(early) if answer.passes_before() => again.push((one, early)),
-                _ => told.push((&one.name, &one.ask, answer)),
+                _ => told.push((one, &one.ask, answer)),
             }
         }
         if !again.is_empty() {
             let wanted: Vec<Ask> = again.iter().map(|(_, early)| (*early).clone()).collect();
             let answers = regression_run::run(self.disk, head, bun.as_ref(), &wanted)?;
             let answers = again.into_iter().zip(answers);
-            told.extend(answers.map(|((one, early), answer)| (&*one.name, early, answer)));
+            told.extend(answers.map(|((one, early), answer)| (one, early, answer)));
+        }
+        // A test that caught the fault in its own form then keeps that proof after a later title, helper or change.
+        let mut thens = Vec::new();
+        for (at, (one, ask, answer)) in told.iter().enumerate() {
+            if !answer.passes_before() && !answer.stops_before() {
+                continue;
+            }
+            if let Some(then) = self.then_ask(head, &one.facts)?
+                && (then.commit != ask.commit || ask.has_test_of_head())
+            {
+                thens.push((at, then));
+            }
+        }
+        let wanted: Vec<Ask> = thens.iter().map(|(_, then)| then.clone()).collect();
+        let answers = if wanted.is_empty() {
+            Vec::new()
+        } else {
+            regression_run::run(self.disk, head, bun.as_ref(), &wanted)?
+        };
+        let mut told: Vec<(&str, &Ask, Answer)> = told
+            .into_iter()
+            .map(|(one, ask, answer)| (one.name.as_str(), ask, answer))
+            .collect();
+        for ((at, then), answer) in thens.iter().zip(answers) {
+            if let Some(slot) = told.get_mut(*at)
+                && answer.state == State::Proved
+            {
+                *slot = (slot.0, then, answer);
+            }
         }
         let mut proved = 0;
         for (name, ask, answer) in told {
@@ -841,6 +876,7 @@ struct Asked {
     ask: Ask,
     /// What to run when the test passes before a later change of the files of its fix.
     early: Option<Ask>,
+    facts: Facts,
 }
 
 /// One line for each test that several rows name, as each row claims another behaviour.

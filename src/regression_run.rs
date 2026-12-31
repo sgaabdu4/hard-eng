@@ -265,6 +265,11 @@ pub(crate) struct Ask {
     pub(crate) unfixed: Option<Unfixed>,
     /// The old code is known to have the fault, and gets the test file of the head.
     pub(crate) is_known_old: bool,
+    /// The name of the test on the head.
+    pub(crate) head_name: String,
+    /// The old code runs whole, with the test as it was then under `name`; the head without the fix runs the test of
+    /// the head under `head_name`.
+    pub(crate) is_then: bool,
 }
 
 /// The base, not the commit before the fix: a merge can bring a repair that the base already has.
@@ -314,7 +319,7 @@ impl Ask {
     }
 
     fn old(&self) -> Tree<'_> {
-        if self.has_test_of_head() {
+        if self.has_test_of_head() && !self.is_then {
             Tree::WithTestOfHead(&self.commit)
         } else {
             Tree::Plain(&self.commit)
@@ -324,6 +329,15 @@ impl Ask {
     fn unfixed(&self) -> Option<Tree<'_>> {
         let unfixed = self.unfixed.as_ref()?;
         Some(Tree::Unfixed(&unfixed.commit, &unfixed.files))
+    }
+
+    /// The file and the name of the test that runs on the head without the fix.
+    fn unfixed_test(&self) -> (&str, &str) {
+        if self.is_then {
+            (&self.head_file, &self.head_name)
+        } else {
+            (&self.replay_file, &self.name)
+        }
     }
 
     pub(crate) fn needs_bun(&self) -> bool {
@@ -578,9 +592,12 @@ fn attempt(
         lease.partial();
         let mut wanted: BTreeMap<Tree<'_>, BTreeSet<&str>> = BTreeMap::new();
         for ask in asks {
-            let old = [Some(ask.old()), ask.unfixed()];
-            for side in old.into_iter().flatten() {
-                wanted.entry(side).or_default().insert(&ask.replay_file);
+            wanted
+                .entry(ask.old())
+                .or_default()
+                .insert(&ask.replay_file);
+            if let Some(side) = ask.unfixed() {
+                wanted.entry(side).or_default().insert(ask.unfixed_test().0);
             }
             let head = wanted.entry(Tree::Plain(head)).or_default();
             head.insert(&ask.head_file);
@@ -665,22 +682,29 @@ fn attempt(
         let answers = asks
             .iter()
             .map(|ask| {
-                let seen = |side, file: &String| runs.get(&side)?.get(file.as_str());
-                let is_steady = |side| {
-                    let seen = again.get(&side).and_then(|seen: &BTreeMap<_, _>| seen.get(ask.replay_file.as_str()));
-                    matches!(seen, Some(Ok(cases)) if run_of(&ask.name, cases) == Ok(Run::FailedByTest))
+                let seen = |side, file: &str| runs.get(&side)?.get(file);
+                let is_steady = |side, (file, name): (&str, &str)| {
+                    let seen = again
+                        .get(&side)
+                        .and_then(|seen: &BTreeMap<_, _>| seen.get(file));
+                    matches!(seen, Some(Ok(cases)) if run_of(name, cases) == Ok(Run::FailedByTest))
                 };
-                let head = seen(Tree::Plain(head), &ask.head_file);
-                let sides = [(Side::Replay, Some(ask.old())), (Side::Unfixed, ask.unfixed())];
-                let mut answer = answer(&ask.name, seen(ask.old(), &ask.replay_file), head);
-                for (side, tree) in sides {
+                let head = (&*ask.head_name, seen(Tree::Plain(head), &ask.head_file));
+                let old = (ask.replay_file.as_str(), ask.name.as_str());
+                let sides = [
+                    (Side::Replay, Some(ask.old()), old),
+                    (Side::Unfixed, ask.unfixed(), ask.unfixed_test()),
+                ];
+                let mut answer = answer((&ask.name, seen(ask.old(), &ask.replay_file)), head);
+                for (side, tree, test) in sides {
                     let Some(tree) = tree.filter(|_| answer.state == State::Proved) else {
                         continue;
                     };
-                    let one = self::answer(&ask.name, seen(tree, &ask.replay_file), head);
+                    let (file, name) = test;
+                    let one = self::answer((name, seen(tree, file)), head);
                     answer.causes.extend(one.causes);
                     answer.state = match one.state {
-                        State::Proved if !is_steady(tree) => {
+                        State::Proved if !is_steady(tree, test) => {
                             State::Failed(vec![(side, Run::NotSteady)])
                         }
                         State::Proved => State::Proved,
@@ -690,7 +714,9 @@ fn attempt(
                         State::Owed(_) => State::Owed(vec![side]),
                     };
                 }
-                answer.copies = second.map(|(copies, _)| copies.digests()).unwrap_or_default();
+                answer.copies = second
+                    .map(|(copies, _)| copies.digests())
+                    .unwrap_or_default();
                 if second.is_some() {
                     answer.built.clone_from(&unbuilt);
                 }
@@ -703,9 +729,9 @@ fn attempt(
     })
 }
 
-fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
+fn answer((name, replay): (&str, Option<&Seen>), head: (&str, Option<&Seen>)) -> Answer {
     let mut causes = Vec::new();
-    let mut read = |seen: Option<&Seen>| match seen {
+    let mut read = |name: &str, seen: Option<&Seen>| match seen {
         None => Run::NotRun,
         Some(Err(Stop::NoReport)) => Run::DidNotStart,
         Some(Err(Stop::NotRun(cause))) => {
@@ -718,8 +744,8 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
         }),
     };
     let state = prove(Runs {
-        replay: read(replay),
-        head: read(head),
+        replay: read(name, replay),
+        head: read(head.0, head.1),
     });
     Answer {
         state,

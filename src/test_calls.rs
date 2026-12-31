@@ -3,6 +3,7 @@ mod python;
 use crate::code;
 use crate::design_parts;
 use crate::verify;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use tree_sitter::{Node, Parser, Tree};
 
@@ -219,6 +220,39 @@ pub(crate) fn untitled(file: &str, source: &str, name: &str) -> Option<String> {
     };
     let after = call.text.get(call.title.end..)?;
     Some(format!("{}{after}", call.text.get(..call.title.start)?))
+}
+
+/// The name of the one test of `then` whose text, without its title, is that of the test `name` of `now`, when that
+/// test has another title there.
+pub(crate) fn earlier_title(file: &str, then: &str, now: &str, name: &str) -> Option<String> {
+    let calls = found(file, now, name).ok()?;
+    let [call] = calls.as_slice() else {
+        return None;
+    };
+    let (before, after) = (
+        call.text.get(..call.title.start)?,
+        call.text.get(call.title.end..)?,
+    );
+    let body = format!("{before}{after}");
+    let groups = name.strip_suffix(own_title(name)).unwrap_or_default();
+    let mut titles = BTreeSet::new();
+    for (at, _) in then.match_indices(before) {
+        let rest = then.get(at + before.len()..)?;
+        let Some(end) = rest.find(after) else {
+            continue;
+        };
+        let title = rest.get(..end)?;
+        let title = title.trim_matches(|one| ['"', '\'', '`'].contains(&one));
+        if title.is_empty() || title.contains('\n') || title == own_title(name) {
+            continue;
+        }
+        let old = format!("{groups}{title}");
+        if untitled(file, then, &old).as_deref() == Some(body.as_str()) {
+            titles.insert(old);
+        }
+    }
+    let mut titles = titles.into_iter();
+    titles.next().filter(|_| titles.next().is_none())
 }
 
 /// The one test that a name means in a file, as the titles of its groups and its own.
