@@ -169,8 +169,12 @@ fn clean_review(lab: &Lab) -> Tested {
     let brief = review(lab)?.out;
     let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
     let end = end.lines().next().ok_or("no word of the end mark")?;
+    let (_, file) = brief
+        .split_once("\nChanged files:\n  ")
+        .ok_or("no changed file")?;
+    let file = file.lines().next().ok_or("no name")?;
     let reply = format!(
-        "{{\"diff\":\"{start}..{}\",\"end\":\"{end}\",\"findings\":[]}}",
+        "{{\"diff\":\"{start}..{}\",\"end\":\"{end}\",\"findings\":[],\"checked\":[\"{file}:1\"]}}",
         lab.head()?
     );
     let file = lab.top.join("reply.json");

@@ -1725,7 +1725,10 @@ fn review(project: &Project, base: &str, findings: &str) -> Result<Told, Box<dyn
     let diff = after("{\"diff\":\"", '"').ok_or("no diff in the brief")?;
     let end = after("\nEnd mark: ", '\n').ok_or("no end mark in the brief")?;
     let reply = project.top.path().join("review.json");
-    let text = format!(r#"{{"diff":"{diff}","end":"{end}","findings":{findings}}}"#);
+    let file = after("\nChanged files:\n  ", '\n').ok_or("no changed file in the brief")?;
+    let text = format!(
+        r#"{{"diff":"{diff}","end":"{end}","findings":{findings},"checked":["{file}:1"]}}"#
+    );
     fs::write(&reply, text)?;
     let file = reply.to_str().ok_or("no name")?;
     project.command(&["review", "--base", base, "--reply", file])

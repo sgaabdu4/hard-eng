@@ -173,7 +173,7 @@ impl Lab {
             Some(key) => key,
             None => self.whole_key(base)?,
         };
-        Ok(with_key(&key, json))
+        Ok(with_key(&key, &walked(&brief, json)))
     }
 
     fn whole_key(&self, base: &str) -> Result<String, Box<dyn Error>> {
@@ -262,6 +262,21 @@ fn with_key(key: &str, json: &str) -> String {
     )
 }
 
+/// A clean reply names the first changed file of a first brief as the line it walked.
+fn walked(brief: &str, json: &str) -> String {
+    let first = brief
+        .split_once("\nChanged files:\n  ")
+        .and_then(|(_, rest)| rest.lines().next())
+        .map(|file| file.split(" (").next().unwrap_or(file));
+    match first {
+        Some(file) if brief.starts_with("Review brief: round 1 ") => json.replace(
+            "\"findings\":[]}",
+            &format!("\"findings\":[],\"checked\":[\"{file}:1\"]}}"),
+        ),
+        _ => json.to_owned(),
+    }
+}
+
 fn end_mark(key: &str) -> String {
     let mark = sha256_hex(format!("end of {key}").as_bytes());
     mark.chars().take(12).collect()
@@ -293,7 +308,9 @@ fn a_session_in_another_clone_reviews_with_two_files() -> Tested {
     assert_eq!(other.git(&["diff", "--name-only", &diff])?, "a.txt");
     let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
     let end = end.lines().next().ok_or("no word of the end mark")?;
-    let answer = format!("{{\"diff\":\"{diff}\",\"end\":\"{end}\",\"findings\":[]}}");
+    let answer = format!(
+        "{{\"diff\":\"{diff}\",\"end\":\"{end}\",\"findings\":[],\"checked\":[\"a.txt:1\"]}}"
+    );
 
     // A file that arrives in part, and a checkout that moved on, record nothing.
     let part = answer.get(..answer.len() - 2).ok_or("no part")?;
@@ -569,7 +586,8 @@ fn the_example_of_the_brief_is_a_reply_that_the_program_reads() -> Tested {
         .split_once("With no defect, reply ")
         .and_then(|(_, rest)| rest.split_once(". "))
         .ok_or("no empty form")?;
-    lab.hand_in("main", empty.0)?.is(0, "clean");
+    lab.hand_in("main", &empty.0.replace("<file>:<line>", "a.txt:1"))?
+        .is(0, "clean");
     Ok(())
 }
 
@@ -791,6 +809,117 @@ fn the_first_round_works_through_four_fixed_questions_and_a_later_round_does_not
     for question in questions {
         assert!(!again.out.contains(question), "{question}: {again:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_clean_first_reply_names_a_changed_line_for_each_question_it_walked() -> Tested {
+    let lab = Lab::new("review-checked")?;
+    let brief = lab.review(&[])?;
+    for question in [
+        "\n- Late answers: a reply or job that arrives after the person left or opened another tab?",
+        "\n- Changed underneath: data that changes while an outside form is open?",
+        "\n- Old callers: callers of the old form during an undo or a rename?",
+        "\nWith no finding, add \"checked\":[\"<file>:<line>\"]",
+        "\"findings\":[],\"checked\":[\"<file>:<line>\"]}",
+    ] {
+        assert!(brief.out.contains(question), "{question}: {brief:?}");
+    }
+    lab.commit("b.txt", "one\ntwo\n")?;
+    lab.commit("empty.txt", "")?;
+    let key = lab.whole_key("main")?;
+    let clean = |checked: &str| with_key(&key, &format!("{{\"findings\":[]{checked}}}"));
+    let why = "names no changed line it walked";
+    lab.hand_in("main", &clean(""))?.refuses(why);
+    lab.hand_in("main", &clean(",\"checked\":[]"))?.refuses(why);
+    let untouched = clean(",\"checked\":[\"a.txt:1\",\"base.txt:1\"]");
+    lab.hand_in("main", &untouched)?.refuses("base.txt:1");
+    lab.hand_in("main", &clean(",\"checked\":[\"b.txt:3\"]"))?
+        .refuses("b.txt:3");
+    lab.hand_in("main", &clean(",\"checked\":[\"b.txt\"]"))?
+        .refuses("b.txt");
+    lab.hand_in("main", &clean(",\"checked\":[\"empty.txt:0\"]"))?
+        .refuses("empty.txt:0");
+    let walked = ",\"checked\":[\"a.txt:1\",\"b.txt:2\",\"empty.txt:1\"]";
+    lab.hand_in("main", &clean(walked))?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_clean_first_reply_names_a_line_that_the_change_added_or_removed() -> Tested {
+    let lab = Lab::new("review-checked-lines")?;
+    lab.rebase_on("gone.txt", "one\ntwo\n")?;
+    lab.commit("base.txt", "one\ntwo\nthree\n")?;
+    lab.git(&["rm", "-q", "gone.txt"])?;
+    lab.git(&["commit", "-q", "-m", "gone"])?;
+    let key = lab.whole_key("main")?;
+    let clean = |at: &str| with_key(&key, &format!("{{\"findings\":[],\"checked\":[\"{at}\"]}}"));
+    for kept in ["base.txt:1", "gone.txt:0", "base.txt:4"] {
+        lab.hand_in("main", &clean(kept))?
+            .refuses("which is no changed line");
+    }
+    lab.hand_in("main", &clean("base.txt:3"))?.is(0, "clean");
+    let lab = Lab::new("review-checked-gone")?;
+    lab.rebase_on("gone.txt", "one\ntwo\n")?;
+    lab.git(&["rm", "-q", "gone.txt"])?;
+    lab.git(&["commit", "-q", "-m", "gone"])?;
+    let key = lab.whole_key("main")?;
+    let clean = with_key(&key, r#"{"findings":[],"checked":["gone.txt:2"]}"#);
+    lab.hand_in("main", &clean)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_clean_first_reply_walks_a_submodule_at_its_line_one_and_hears_of_each_wrong_line() -> Tested {
+    let lab = Lab::new("review-checked-module")?;
+    use std::os::unix::ffi::OsStrExt;
+    lab.git(&["switch", "-q", "main"])?;
+    let odd = std::ffi::OsStr::from_bytes(b"odd-\xff.txt");
+    fs::write(lab.root.join(odd), "kept\n")?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "odd"])?;
+    lab.git(&["switch", "-q", "-c", "bump"])?;
+    let module = "160000,0123456789abcdef0123456789abcdef01234567,sub";
+    lab.git(&["update-index", "--add", "--cacheinfo", module])?;
+    lab.git(&["commit", "-q", "-m", "sub"])?;
+    let key = lab.whole_key("main")?;
+    let clean = |at: &str| with_key(&key, &format!("{{\"findings\":[],\"checked\":[\"{at}\"]}}"));
+    lab.hand_in("main", &clean("sub:0"))?.refuses("sub:0");
+    lab.hand_in("main", &clean("sub:1"))?.is(0, "clean");
+    let lab = Lab::new("review-checked-accent")?;
+    lab.rebase_on("caf\u{e9}.md", "one\ntwo\n")?;
+    lab.git(&["rm", "-q", "caf\u{e9}.md"])?;
+    lab.git(&["commit", "-q", "-m", "gone"])?;
+    let key = lab.whole_key("main")?;
+    let gone = r#"{"findings":[],"checked":["caf%C3%A9.md:2"]}"#;
+    lab.hand_in("main", &with_key(&key, gone))?.is(0, "clean");
+    let lab = Lab::new("review-checked-each")?;
+    let key = lab.whole_key("main")?;
+    let both = r#"{"findings":[],"checked":["a.txt:2","nope.txt:9"]}"#;
+    let said = lab.hand_in("main", &with_key(&key, both))?;
+    said.refuses("a.txt:2");
+    assert!(said.err.contains("nope.txt:9"), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn a_first_reply_with_a_finding_and_a_later_clean_round_name_no_line_walked() -> Tested {
+    let lab = Lab::new("review-checked-later")?;
+    let key = lab.whole_key("main")?;
+    lab.hand_in("main", &with_key(&key, NONE))?
+        .refuses("names no changed line it walked");
+    lab.hand_in("main", &with_key(&key, &must_fix("a.txt")))?
+        .is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(!brief.out.contains("\"checked\""), "{brief:?}");
+    let (_, key) = brief
+        .out
+        .split_once("in this form:\n{\"diff\":\"")
+        .ok_or("no key")?;
+    let key = key.split_once('"').ok_or("no end of the key")?.0;
+    lab.hand_in("main", &with_key(key, NONE))?.is(0, "clean");
     Ok(())
 }
 
@@ -2437,7 +2566,8 @@ fn a_clone_that_lacks_objects_of_the_diff_is_refused_and_nothing_is_fetched() ->
         let before = lacks()?;
         assert!(before.contains("\n?"), "{before}");
         let base = own.git(&["rev-parse", "origin/main"])?;
-        let reply = own.keyed("origin/main", NONE)?;
+        let walked = r#"{"findings":[],"checked":["base.txt:1"]}"#;
+        let reply = own.keyed("origin/main", walked)?;
         let brief = own.review_on(&base, &[])?;
         brief.refuses(&format!("this clone lacks {what} of the diff"));
         own.hand_in(&base, &reply)?.refuses("this clone lacks");
@@ -2761,7 +2891,8 @@ fn a_reply_to_the_new_lines_counts_only_beside_the_round_that_read_the_rest() ->
     lab.commit("c.ts", "right\n")?;
     let small = lab.keyed("main", NONE)?;
     assert!(small.contains(" after "), "{small}");
-    let whole = with_key(&lab.whole_key("main")?, NONE);
+    let walked = r#"{"findings":[],"checked":["c.ts:1"]}"#;
+    let whole = with_key(&lab.whole_key("main")?, walked);
     lab.hand_in("main", &whole)?.refuses("another diff");
     lab.git(&["reflog", "expire", "--expire=now", "--all"])?;
     lab.hand_in("main", &small)?.refuses("another diff");
@@ -3022,6 +3153,18 @@ fn a_reply_with_faults_in_its_form_names_all_of_them_at_once() -> Tested {
         assert!(said.err.contains(part), "{part}: {said:?}");
     }
     assert!(!said.err.contains("finding 1"), "{said:?}");
+    let again = good.replace("\"remedy\"", "\"again_of\":\"one\",\"remedy\"");
+    let bad = format!(r#"{{"findings":[{again}],"checked":"a.txt:1","note":"x"}}"#);
+    let said = lab.hand_in("main", &bad)?;
+    for part in [
+        "the reply has the unknown field \"note\"",
+        "the field checked of the reply is not a list of texts",
+        "the field again_of of finding 1 is not a whole number from 1",
+    ] {
+        assert!(said.err.contains(part), "{part}: {said:?}");
+    }
+    assert!(!said.err.contains("field \"checked\""), "{said:?}");
+    assert!(!said.err.contains("field \"again_of\""), "{said:?}");
     let said = lab.hand_in("main", &must_fix("../a.txt"))?;
     said.refuses(
         "the file of the place of finding 1 is not a name as the brief writes it: \"../a.txt\"",
@@ -3615,7 +3758,11 @@ impl Lab {
             .split_once("in this form:\n{\"diff\":\"")
             .ok_or("no form")?;
         let key = rest.split('"').next().unwrap_or_default();
-        write(&self.replies, "part.json", &with_key(key, json))?;
+        write(
+            &self.replies,
+            "part.json",
+            &with_key(key, &walked(&brief.out, json)),
+        )?;
         let file = self.replies.join("part.json");
         self.on_part(part, &["--reply", hard_eng::git::path_text(&file)?])
     }
