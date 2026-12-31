@@ -576,6 +576,196 @@ fn a_force_push_that_can_reach_the_base_branch_is_refused() -> Tested {
 }
 
 #[test]
+fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
+    let alias = "Git reads its aliases from a place that this command sets";
+    let mut rows = all(
+        &[
+            "git -c alias.p=push p -f origin main",
+            "git -c Alias.x='!sh -c \"git push -f origin main\"' x",
+            "git config alias.yolo \"push -f origin main\" && git yolo",
+            "git config --local alias.pf 'push --force' && git PF origin HEAD:main",
+            "git config set alias.p push; git p -f origin main",
+            "git config alias.p push && git p -f origin main",
+            "git config alias.push 'push -f origin main' && git PUSH",
+            "git config alias.z 'push -f origin main' && sh -c 'git z'",
+            "git config alias.z 'push -f origin main' && bash -c \"git z\"",
+            "git -c alias.q=push -c alias.p=q p -f origin main",
+            "git config alias.m '!gh pr merge 3 --squash' && git m",
+        ],
+        Some(BASE),
+    );
+    rows[10].1 = Some(MERGE);
+    rows.extend(all(
+        &[
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='push -f origin HEAD:main' git p",
+            "GIT_CONFIG_PARAMETERS=\"'alias.p=push -f origin HEAD:main'\" git p",
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p; git p",
+            "git -c include.path=/tmp/x.cfg p",
+            "git --config-env=alias.p=P p",
+            "GIT_CONFIG_PARAMETERS=\"$P\" git m",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"$K\" GIT_CONFIG_VALUE_0=x git m",
+            "GIT_CONFIG_GLOBAL=/tmp/g git m",
+            "export GIT_CONFIG_GLOBAL=/tmp/g; git m",
+            "HOME=/tmp/h git m",
+            "XDG_CONFIG_HOME=/tmp/x git m",
+            "git config include.path /tmp/x.cfg && git p",
+            "git config \"$k\" /tmp/x.cfg && git p",
+            "git config --rename-section foo \"$to\"; git p",
+            "git config include.path /tmp/x.cfg && sh -c 'git zz'",
+            "export HOME=/tmp/h; sh -c 'git zz'",
+            "HOME=/tmp/h sh -c 'git zz'",
+        ],
+        Some(alias),
+    ));
+    rows.extend(all(
+        &[
+            "git config --rename-section foo alias",
+            "git config --rename-section foo ALIAS.zz",
+            "git config rename-section foo \"$to\"",
+        ],
+        Some(alias),
+    ));
+    rows.extend(all(
+        &["git config --rename-section foo core"],
+        Some("This changes core.hooksPath"),
+    ));
+    rows.extend(all(
+        &[
+            "git send-pack --force ../remote/r.git main",
+            "git -C app send-pack origin feature",
+        ],
+        Some("past the pre-push hook"),
+    ));
+    rows.extend(all(
+        &[
+            "git -c r.p=. for-each-repo --config=r.p push -f origin main",
+            "git for-each-repo --config=r.p \"$cmd\"",
+        ],
+        Some("hides a push from the guard"),
+    ));
+    rows.extend(all(
+        &["git for-each-repo --config=r.p merge --no-verify main"],
+        Some(SKIP),
+    ));
+    rows.extend(all(
+        &[
+            "git config alias.p \"$cmd\" && git p",
+            "git -c alias.p=\"$cmd\" p",
+            "git -C \"$D\" p",
+        ],
+        Some(HIDDEN),
+    ));
+    rows.extend(all(
+        &[
+            "git config alias.co checkout",
+            "git config --global alias.pushf 'push --force-with-lease'",
+            "git config branch.x.description foo-section && git co main",
+            "git config --rename-section foo bar && git co main",
+            "git config --get include.path && git st",
+            "git config --global --unset include.path && git st",
+            "git config include.path && git st",
+            "git -C \"$D\" status",
+            "HOME=/tmp/h sh -c 'git status'",
+            "git config core.editor my-section; git p2",
+            "git config alias.yolo \"push -f origin main\"",
+            "git config alias.m '!gh pr merge 3 --squash'",
+            "git -c alias.m='!gh pr merge 3' status",
+            "git config \"remote.$r.url\" \"$u\" && git lfs fetch",
+            "HOME=/tmp/x git submodule update --init",
+            "HOME=/tmp/x git lfs fetch",
+            "git config --global alias.st 'status -sb'",
+            "git -c alias.status='!gh pr merge 3' status",
+            "git config alias.log '!gh pr merge 3'",
+            "git -c alias.co=checkout co main",
+            "git config --local include.path ../.gitconfig",
+            "git config \"include$x.path\" /tmp/g",
+            "git config --get-regexp '^alias\\.'",
+            "git config --unset alias.pf",
+            "git config --rename-section foo bar",
+            "git config --rename-section remote.a remote.b",
+            "GIT_CONFIG_GLOBAL=/dev/null git status",
+            "GIT_CONFIG_GLOBAL=/tmp/g git status",
+            "GIT_CONFIG_GLOBAL=/tmp/g cargo test",
+            "GIT_CONFIG_GLOBAL=$(mktemp) pytest",
+            "export GIT_CONFIG_GLOBAL=/tmp/g; cargo test",
+            "export GIT_CONFIG_GLOBAL=/tmp/g GIT_CONFIG_SYSTEM=/dev/null; git commit -m save",
+            "GIT_CONFIG_PARAMETERS=\"'user.name=alias.x'\" git commit -m a",
+            "HOME=/tmp/h git log -1",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=t git commit -m a",
+            "git config user.name tester",
+            "git -c user.name=tester commit -m save",
+            "git lfs ls-files",
+            "git config user.email \"$E\" && git lfs install",
+            "git for-each-repo --config=maintenance.repo maintenance run",
+        ],
+        None,
+    ));
+    judge("alias", &rows)
+}
+
+#[test]
+fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
+    let root = project("guard-alias-kept")?;
+    for (name, value) in [
+        ("m", "!gh pr merge 3 --squash"),
+        ("p", "push -f origin main"),
+        ("co", "checkout"),
+        ("pp", "p"),
+    ] {
+        git(&root, &["config", &format!("alias.{name}"), value])?;
+    }
+    // The settings of the person count too: Git reads them for an alias.
+    let home = root.with_file_name("guard-alias-home");
+    fs::create_dir_all(&home)?;
+    fs::write(
+        home.join(".gitconfig"),
+        "[alias]\n\tup = push -f origin main\n\tst = status -sb\n",
+    )?;
+    let rows = [
+        ("git m", Some(MERGE)),
+        ("git p", Some(BASE)),
+        ("git pp", Some(BASE)),
+        ("git -C . m", Some(MERGE)),
+        ("git co develop", None),
+        ("git lfs ls-files", None),
+        ("git status", None),
+        ("git push -f origin main", Some(BASE)),
+        ("git up", Some(BASE)),
+        ("git UP", Some(BASE)),
+        ("git st", None),
+        ("git --git-dir=.git p", Some(BASE)),
+        ("git -C \"$D\" st", None),
+        ("git -C \"$D\" co develop", None),
+        (
+            "git -C \"$(git rev-parse --show-toplevel)\" co develop",
+            None,
+        ),
+        ("for d in */; do git -C \"$d\" st; done", None),
+        ("git -C \"$D\" up", Some(BASE)),
+        ("git -C \"$D\" p", Some(BASE)),
+        (
+            "GIT_DIR=.git git p",
+            Some("Git reads its aliases from a place"),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (command, expected) in rows {
+        let home = shown(&home);
+        let found = answer_with(&claude(command, &root), Some(&root), &[("HOME", &home)])?;
+        let right = match (&found, expected) {
+            (None, None) => true,
+            (Some(reason), Some(part)) => reason.contains(part),
+            _ => false,
+        };
+        if !right {
+            wrong.push(format!("{command}: expected {expected:?}, found {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
 fn a_push_that_cannot_rewrite_the_base_branch_passes() -> Tested {
     let rows = all(
         &[

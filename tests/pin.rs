@@ -2196,6 +2196,79 @@ fn a_project_without_the_pinned_program_gets_no_hook_from_a_check() -> Tested {
         .args(["check", "--base", "HEAD"])
         .output()?;
     assert!(!project.root.join(HOOK).exists());
+    let git = |words: &[&str]| project.command("git").args(words).output();
+    git(&["config", "alias.pf", "push"])?;
+    git(&["config", "alias.st", "status"])?;
+    git(&["config", "alias.lg", "log --oneline"])?;
+    git(&["config", "alias.up", "!git pf origin change"])?;
+    for push in [
+        "git push origin change",
+        "git pf origin change",
+        "git up",
+        "git -c alias.p=push p origin change",
+        "git -c alias.s='!git push origin change' s",
+        "git config alias.q push && git q origin change",
+    ] {
+        let told = project.guard(push)?;
+        for part in ["\"deny\"", "a push is not checked", "hard-eng install"] {
+            assert!(told.contains(part), "{push}: {told}");
+        }
+    }
+    assert_eq!(project.guard("git commit -m save")?, "");
+    for plain in [
+        "git show-branch",
+        "git whatchanged",
+        "git lfs ls-files",
+        "git flow init",
+        "git st",
+        "git -c core.pager=cat st",
+        "git lg -3",
+    ] {
+        assert_eq!(
+            project.guard(plain)?,
+            "",
+            "a tool or a read is no push: {plain}"
+        );
+    }
+    git(&["remote", "remove", "origin"])?;
+    for push in [
+        "git push https://example.com/o/r.git HEAD:change",
+        "git push \"$U\" HEAD:change",
+        "git push sibling HEAD:change",
+        "git push myhost:repo HEAD:change",
+    ] {
+        let told = project.guard(push)?;
+        assert!(
+            told.contains("a push is not checked"),
+            "a push names its address: {push}: {told}"
+        );
+    }
+    assert!(!project.root.join(HOOK).exists(), "a read wrote no hook");
+    Ok(())
+}
+
+#[test]
+fn a_push_passes_in_a_project_that_does_not_pin_the_program() -> Tested {
+    let project = Project::cloned("pin-clone-unpinned")?;
+    fs::remove_file(project.root.join(LAUNCHER))?;
+    fs::remove_file(project.root.join(LOCK))?;
+    project
+        .command("git")
+        .args(["config", "alias.pf", "push"])
+        .output()?;
+    for push in [
+        "git push origin change",
+        "git push -u origin HEAD",
+        "git pf origin change",
+        "git push https://example.com/o/r.git HEAD:change",
+    ] {
+        assert_eq!(
+            project.guard(push)?,
+            "",
+            "Hard Eng writes no hook here: {push}"
+        );
+    }
+    assert!(!project.root.join(HOOK).exists());
     Ok(())
 }
 
@@ -2206,10 +2279,17 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
     write(&project.root, HOOK, own)?;
     let mode = fs::Permissions::from_mode(0o755);
     fs::set_permissions(project.root.join(HOOK), mode)?;
-    let told = project.guard("git push origin change")?;
-    for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
-        assert!(told.contains(part), "{told}");
+    project
+        .command("git")
+        .args(["config", "alias.pf", "push"])
+        .output()?;
+    for push in ["git push origin change", "git pf origin change"] {
+        let told = project.guard(push)?;
+        for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
+            assert!(told.contains(part), "{push}: {told}");
+        }
     }
+    let told = project.guard("git push origin change")?;
     assert!(
         !told.contains("run `"),
         "install refuses that hook too: {told}"

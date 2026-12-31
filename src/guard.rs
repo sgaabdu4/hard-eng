@@ -4,7 +4,9 @@ mod deploy;
 mod discard;
 mod fed;
 mod git;
+mod git_names;
 mod host;
+mod installed;
 mod kill;
 mod live;
 mod lost_cd;
@@ -103,6 +105,8 @@ pub(crate) fn refusal_in(
     let start = request::Before::default();
     let mut texts = vec![(command.to_owned(), false, Starter::Shell, start)];
     let mut seen = HashSet::new();
+    let mut all_set = Vec::new();
+    let mut moved_before = false;
     while let Some((text, is_temporary, starter, before)) = texts.pop() {
         if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
             continue;
@@ -119,6 +123,36 @@ pub(crate) fn refusal_in(
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
         }
+        let is_git = |call: &&shell::Call| {
+            call.words
+                .first()
+                .is_some_and(|first| program(&first.text) == "git")
+        };
+        let mut gits = reading.calls.iter().filter(is_git);
+        let uses_alias = gits
+            .clone()
+            .any(|call| git::alias_used(call.words.get(1..).unwrap_or_default()).is_some());
+        let moves = reading.kept.iter().any(git::moves_settings)
+            || gits.any(|call| git::adds_settings(call.words.get(1..).unwrap_or_default()));
+        if uses_alias && (moves || moved_before) {
+            return Some(git::alias_refusal().text());
+        }
+        // Settings moved by a part of the command, or for a shell that it starts, count in its inner shells too.
+        moved_before |= moves
+            || reading.calls.iter().any(|call| {
+                let first = call.words.first().map(|first| program(&first.text));
+                first.is_some_and(|name| SHELLS.contains(&name))
+                    && call.assignments.iter().any(git::moves_settings)
+            });
+        // An alias that a part of the command sets counts in its inner shells too.
+        all_set.extend(git::set_aliases(
+            reading
+                .calls
+                .iter()
+                .filter(is_git)
+                .map(|call| call.words.get(1..).unwrap_or_default()),
+        ));
+        let set = all_set.clone();
         let effects = request::Effects::of(&reading);
         let whole = before.at(&effects, usize::MAX, cwd);
         let place_before = (starter == Starter::Text).then(|| live.place());
@@ -190,11 +224,12 @@ pub(crate) fn refusal_in(
                     .chain(&carried)
                     .flat_map(started_by)
                     .collect();
-                let mut found = judge(made, base, around.as_ref(), &mut inner);
+                let mut found = judge(made, base, around.as_ref(), &mut inner, &set);
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
                     found = found.or_else(|| {
-                        judge(carried, base, around.as_ref(), &mut inner_carried).filter(is_read)
+                        judge(carried, base, around.as_ref(), &mut inner_carried, &set)
+                            .filter(is_read)
                     });
                 }
                 if starter == Starter::Text {
@@ -299,9 +334,29 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
 pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut texts = vec![(command.to_owned(), cwd.to_owned())];
+    // An alias may name itself; Git stops that, the reading stops after so many texts.
+    let mut left = 64_u8;
+    let mut all_set = Vec::new();
     while let Some((text, mut here)) = texts.pop() {
+        let Some(less) = left.checked_sub(1) else {
+            break;
+        };
+        left = less;
         let calls = shell::read(&text).map(|reading| reading.calls);
-        for mut call in calls.unwrap_or_default() {
+        let calls = calls.unwrap_or_default();
+        let is_git = |call: &&Call| {
+            call.words
+                .first()
+                .is_some_and(|first| program(&first.text) == "git")
+        };
+        all_set.extend(git::set_aliases(
+            calls
+                .iter()
+                .filter(is_git)
+                .map(|call| call.words.get(1..).unwrap_or_default()),
+        ));
+        let set = all_set.clone();
+        for mut call in calls {
             let mut inner = Vec::new();
             let mut start = here.clone();
             for option in unwrap(&mut call, &mut inner) {
@@ -316,7 +371,11 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
             };
             match program(&first.text) {
                 "cd" | "pushd" => here.extend(rest.last().map(|word| &word.text)),
-                "git" => found.extend(git::pushed_from(rest, &start)),
+                "git" => {
+                    let (pushed, runs, folder) = git::pushed_from(rest, &start, &set);
+                    found.extend(pushed);
+                    texts.extend(runs.into_iter().map(|text| (text, folder.clone())));
+                }
                 name if SHELLS.contains(&name) => inner.extend(shell_text(rest, &call.input)),
                 _ => {}
             }
@@ -366,6 +425,7 @@ fn judge(
     base: &dyn Fn() -> Vec<String>,
     around: Option<&request::Surroundings<'_>>,
     texts: &mut Vec<String>,
+    set: &[(String, Word)],
 ) -> Option<Refusal> {
     unwrap(&mut call, texts);
     let overridden = call.assignments.iter().any(git::carries_hooks_path);
@@ -379,6 +439,15 @@ fn judge(
     let found = match name {
         "git" => {
             texts.extend(git::texts(words));
+            let moved = call.assignments.iter().any(git::moves_settings);
+            if moved && git::alias_used(words).is_some() {
+                return Some(git::alias_refusal());
+            }
+            let folder = around.and_then(request::Surroundings::folder);
+            match git::alias_texts(words, folder, set) {
+                Ok(aliased) => texts.extend(aliased),
+                Err(refusal) => return Some(refusal),
+            }
             return git::carried_option(words, &call.assignments)
                 .or_else(|| git::judge(words, overridden, base));
         }

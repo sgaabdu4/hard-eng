@@ -51,7 +51,7 @@ fn is_executable(metadata: &fs::Metadata) -> bool {
     metadata.permissions().mode() & 0o111 != 0
 }
 
-fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
+pub(crate) fn trusted_git(root: &Path) -> Result<PathBuf, GitError> {
     if !root.is_dir() {
         return Err(GitError(format!("there is no folder {}", shown(root))));
     }
@@ -445,7 +445,7 @@ fn git_failed(args: &[&str], output: &Output) -> GitError {
 }
 
 /// Git in `folder`, with no setting from outside its repository.
-fn closed_git(program: &Path, folder: &Path) -> Command {
+pub(crate) fn closed_git(program: &Path, folder: &Path) -> Command {
     let mut command = Command::new(program);
     command
         .current_dir(folder)
