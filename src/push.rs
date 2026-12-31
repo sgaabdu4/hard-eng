@@ -839,6 +839,9 @@ impl Push<'_> {
                 (found, target, judged) = (usual, None, &base.id);
             }
         }
+        if let Some(why) = self.unbuilt(judged, &tree)? {
+            return Ok(branch.refused(&why));
+        }
         if found.lines.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
@@ -918,6 +921,34 @@ impl Push<'_> {
         } else {
             self.scanned(branch, base, commit, words)
         }
+    }
+
+    /// A changed program that no job builds or tests and that hard-eng.json does not name.
+    fn unbuilt(&self, judged: &str, tree: &str) -> Result<Option<String>, CheckError> {
+        let paths = git::paths_between(&self.full, judged, tree)?;
+        let root = self.full.join(self.root);
+        let inside = |path: &String| {
+            let path = Path::new(path)
+                .strip_prefix(self.root)
+                .unwrap_or(Path::new(path));
+            path.to_str().map(str::to_owned)
+        };
+        let changes: Vec<git::Change> = paths
+            .iter()
+            .filter(|path| self.root == Path::new(".") || Path::new(path).starts_with(self.root))
+            .filter_map(inside)
+            .map(|path| git::Change {
+                deleted: std::fs::symlink_metadata(root.join(&path)).is_err(),
+                path,
+            })
+            .collect();
+        let on_mac = || {
+            let loaded = crate::work::load(&root, judged);
+            loaded
+                .map(|loaded| crate::apple::judged(&loaded))
+                .unwrap_or_default()
+        };
+        Ok(crate::unjudged::programs_in(&root, judged, &changes, &on_mac).0)
     }
 
     /// The setting that names the target of a request from this branch, the default branch with its shared commit, and

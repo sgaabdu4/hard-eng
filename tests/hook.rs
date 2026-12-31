@@ -1250,6 +1250,8 @@ fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
         let root = top.join("project");
         write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
         write(&root, manifest, text)?;
+        let named = r#"{"schema_version": 1, "not_judged": {"Rust": "cargo test in CI", "Go": "go test in CI", "Ruby": "rake in CI"}}"#;
+        write(&root, "hard-eng.json", named)?;
         git(&root, &["init", "-q", "-b", "work"])?;
         git(&root, &["remote", "add", "origin", "../remote.git"])?;
         git(&root, &["add", "-A"])?;
@@ -1282,6 +1284,36 @@ fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_turn_end_holds_a_changed_program_that_nothing_builds_until_it_is_named() -> Tested {
+    let top = scratch("hook-unbuilt")?;
+    let root = top.join("project");
+    write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    write(&root, "Cargo.toml", "")?;
+    git(&root, &["init", "-q", "-b", "work"])?;
+    git(&root, &["remote", "add", "origin", "../remote.git"])?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    name_the_base(&root)?;
+    ws::command::link_tools(&top.join("data/hard-eng/tools"))?;
+    write(&compiled_rules(&top.join("data")), "rules.vscdb", "")?;
+    let session = Session::new(Client::Claude, &root, &top.join("data"));
+    assert_eq!(session.turn_end()?, Value::Null);
+    write(&root, "src/main.rs", "fn main() {}\n")?;
+    let reason = session.blocked()?;
+    assert!(
+        reason.contains("Rust changed, and no job of Hard Eng builds or tests it"),
+        "{reason}"
+    );
+    let named = r#"{"schema_version": 1, "not_judged": {"Rust": "cargo test in CI"}}"#;
+    write(&root, "hard-eng.json", named)?;
+    let told = session.told()?;
+    let named =
+        "\nnot judged by Hard Eng, newly named in hard-eng.json: Rust, judged by cargo test in CI";
+    assert!(told.contains(named), "{told}");
     Ok(())
 }
 
