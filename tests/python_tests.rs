@@ -443,15 +443,31 @@ fn a_python_test_that_changes_a_file_of_the_project_leaves_no_record() -> Tested
     write(&repo.root, "test_writes.py", writes)?;
     has(
         &verify(&repo, 1)?,
+        &["a file changed while the tests ran, so nothing is recorded"],
+    );
+    let folder = ws::single_entry(&repo.records)?.ok_or("no folder of the state")?;
+    assert!(!folder.join("py-test.json").exists());
+    Ok(())
+}
+
+#[test]
+fn a_file_that_changed_during_the_run_is_named_with_both_ways_out() -> Tested {
+    let writes = "from pathlib import Path\n\n\ndef test_writes() -> None:\n    Path(\"money.py\").write_text(\"\")\n";
+    let repo = project("py-both-ways", &[])?;
+    write(&repo.root, "test_writes.py", writes)?;
+    let told = verify(&repo, 1)?;
+    has(
+        &told,
         &[
-            "a file changed while the tests ran, so nothing is recorded",
             "It is money.py.",
             "when a build or another program wrote it",
             "when a test wrote it",
         ],
     );
-    let folder = ws::single_entry(&repo.records)?.ok_or("no folder of the state")?;
-    assert!(!folder.join("py-test.json").exists());
+    assert!(
+        !told.contains("Next step: let the tests write only into temporary folders"),
+        "{told}"
+    );
     Ok(())
 }
 
