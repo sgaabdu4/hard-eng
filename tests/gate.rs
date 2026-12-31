@@ -39,6 +39,7 @@ echo "all $*" >> "$CALLS"
 case "$*" in
     *--list*) [ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || echo "GIT_DIR=$GIT_DIR" >> "$CALLS"; cat "$TESTS"; exit "${LISTED:-0}" ;;
     *screen_browser::*) exit "${BROWSER:-0}" ;;
+    *caught::*) exec "$CARGO_TARGET_DIR/debug/hard-eng" "$@" ;;
     *) exit "${FILES:-0}" ;;
 esac
 "#,
@@ -976,6 +977,150 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     commit_all(&root, "no rows")?;
     git_in(&root, &["tag", "hard-eng-0.2.0"])?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    Ok(())
+}
+
+/// A notes line of a version that is not out is caught: one of its tests fails with the last public program in the place
+/// of the program, and passes with the new one. Part 1 runs this when the build brought the last public program.
+#[test]
+fn part_one_refuses_a_notes_line_whose_tests_pass_with_the_last_public_program() -> Tested {
+    let world = World::new(
+        "gate-caught",
+        &["one::works", "caught::new", "caught::same"],
+    )?;
+    let root = ruled(&world)?;
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::copy(own.join("tests/sweep.sh"), root.join("tests/sweep.sh"))?;
+    git_in(&root, &["tag", "hard-eng-0.1.0"])?;
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
+    let notes = "## New in 0.2.0\n\n- **New:** it is new.\n- **Same:** it was there.\n";
+    fs::write(root.join("release/notes.md"), notes)?;
+    fs::write(
+        root.join("release/proof.tsv"),
+        "New\tcaught::new\nSame\tcaught::same\n",
+    )?;
+    commit_all(&root, "0.2.0")?;
+    let target = world.dir.join("target");
+    fs::create_dir_all(target.join("debug"))?;
+    let place = target.join("debug/hard-eng");
+    let program = |file: &Path, text: &str| -> Tested {
+        fs::write(file, text)?;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755))?;
+        Ok(())
+    };
+    let new = "#!/bin/sh\nexit 0\n";
+    program(&place, new)?;
+    let programs = hard_eng::git::path_text(&world.dir)?;
+    let target_text = hard_eng::git::path_text(&target)?;
+    let more = [("CARGO_TARGET_DIR", target_text)];
+    // Without the last public program, as on a machine that built nothing, nothing is compared.
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    program(
+        &world.dir.join("hard-eng-last"),
+        "#!/bin/sh\ncase \"$*\" in *caught::same*) exit 0 ;; esac\nexit 1\n",
+    )?;
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err
+            .contains("Same: caught::same passes with hard-eng-0.1.0 too"),
+        "{}",
+        ran.err
+    );
+    assert!(!ran.err.contains("New:"), "{}", ran.err);
+    assert_eq!(
+        fs::read_to_string(&place)?,
+        new,
+        "the new program is back in its place"
+    );
+    program(&world.dir.join("hard-eng-last"), "#!/bin/sh\nexit 1\n")?;
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    Ok(())
+}
+
+/// Code comes only with a line of the notes that a new test proves: each commit of a new version that changes src/ names its
+/// line, and code that changed after the last version with no new version is refused.
+#[test]
+fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
+    let world = World::new("gate-asked", &["one::works", "one::adds"])?;
+    let root = ruled(&world)?;
+    git_in(&root, &["tag", "hard-eng-0.1.0"])?;
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("src/sums.rs"), "pub fn sum() {}\n")?;
+    commit_all(&root, "Sums: they add up\n\nNotes: Sums")?;
+    fs::write(root.join("src/more.rs"), "pub fn more() {}\n")?;
+    commit_all(&root, "More: a part nobody asked for")?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
+    fs::write(
+        root.join("release/notes.md"),
+        "## New in 0.2.0\n\n- **Sums:** they add up.\n",
+    )?;
+    fs::write(root.join("release/proof.tsv"), "Sums\tone::adds\n")?;
+    let three = format!("{TWO_TESTS}\n#[test]\nfn adds() {{ run(); }}\n");
+    fs::write(root.join("tests/one.rs"), &three)?;
+    commit_all(&root, "Version 0.2.0")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("More: a part nobody asked for"),
+        "{}",
+        ran.err
+    );
+    assert!(!ran.err.contains("Sums: they add up"), "{}", ran.err);
+    commit_all(
+        &root,
+        "amend! More: a part nobody asked for\n\nMore: a part nobody asked for\n\nNotes: Other",
+    )?;
+    git_in(
+        &root,
+        &[
+            "-c",
+            "sequence.editor=true",
+            "rebase",
+            "-q",
+            "-i",
+            "--autosquash",
+            "hard-eng-0.1.0",
+        ],
+    )?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(
+        ran.code,
+        Some(1),
+        "a line that the notes do not hold: {}",
+        ran.err
+    );
+    commit_all(
+        &root,
+        "amend! More: a part nobody asked for\n\nMore: a part nobody asked for\n\nNotes: Sums",
+    )?;
+    git_in(
+        &root,
+        &[
+            "-c",
+            "sequence.editor=true",
+            "rebase",
+            "-q",
+            "-i",
+            "--autosquash",
+            "hard-eng-0.1.0",
+        ],
+    )?;
+    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    // After the release, code needs a new version.
+    git_in(&root, &["tag", "hard-eng-0.2.0"])?;
+    fs::write(root.join("src/late.rs"), "pub fn late() {}\n")?;
+    commit_all(&root, "Late: no version\n\nNotes: Sums")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("src/ changed since hard-eng-0.2.0"),
+        "{}",
+        ran.err
+    );
     Ok(())
 }
 
