@@ -1,10 +1,12 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.37
+## New in 0.1.38
 
-- **Faults of the base:** a reader who runs the trigger of a finding on the base and sees the same fault there says so at the start of the claim. Such a fault holds no change: review asks to record it as an issue or a card before the next round. A line that the change copies is new code.
+- **Fewer commands:** `hard-eng fold` is gone, because nothing used it. Its review and verify join tests stay.
+- **Gate:** the lint part fails on a command that nothing names, and on a line of these notes that no new test proves.
+- **Lost checks:** a Dart test file can go when an untouched file of its name already holds each of its tests with every check.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.37/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.38/text/pages/update.md).
 
 ## What it does
 
@@ -43,7 +45,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.37-linux-x64.gz` and `hard-eng-0.1.37-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.38-linux-x64.gz` and `hard-eng-0.1.38-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
