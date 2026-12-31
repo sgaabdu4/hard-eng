@@ -399,6 +399,16 @@ impl Run<'_> {
                 rewrite::test(file, &text_of(loaded, file, base)?)?,
             ))
         }));
+        // Each changed script, also one that asks nothing: the folder holds its text of the head.
+        if let Some(base) = base {
+            for file in base.files.keys().filter(|file| is_script(file)) {
+                if !texts.contains_key(file)
+                    && let Some(text) = base.text(file)
+                {
+                    texts.insert(file.clone(), text);
+                }
+            }
+        }
         texts
     }
 
