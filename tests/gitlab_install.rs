@@ -353,7 +353,7 @@ case "$1 $2" in
     "tools install") mkdir -p "$TOOLS/bun/1"; printf '#!/bin/sh\necho "bun $*" >>"$CALLS"\n' >"$TOOLS/bun/1/bun"; chmod +x "$TOOLS/bun/1/bun" ;;
     "stage --last-passed") if [ "${PASSED-none}" = silent ]; then exit 1; fi; echo "${PASSED-none}" ;;
     "stage "*) echo "${SAID:-parts: check run, verify run}"; exit "${STAGE:-0}" ;;
-    "check "* | "verify "*) mkdir -p "$5/one"; echo {} >"$5/one/a.json"; echo x >"$5/one/a.log"; exit "${CODE:-0}" ;;
+    "check "* | "verify "*) echo "${HARD_ENG_UNTIL-}" >"$CALLS.until"; mkdir -p "$5/one"; echo {} >"$5/one/a.json"; echo x >"$5/one/a.log"; exit "${CODE:-0}" ;;
 esac
 "#;
 
@@ -439,6 +439,39 @@ fn a_job_of_a_request_prepares_the_project_and_keeps_only_the_records() -> Teste
     let ran = project.job("verify", &[("CODE", "1")])?;
     assert_eq!(ran.code, Some(1), "{}", ran.said);
     assert!(!project.root.join("hard-eng-records").exists());
+    Ok(())
+}
+
+/// GitLab gives each job its own limit, the smaller of its `timeout` and the runner's, counted from the job's start.
+#[test]
+fn a_gitlab_job_ends_three_minutes_before_its_own_time_limit() -> Tested {
+    let project = Project::with_job("job-end", "")?;
+    let until = project.root.with_file_name("calls.until");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let started = now - 60;
+    let iso = project
+        .command("date")
+        .args(["-u", "-d", &format!("@{started}"), "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()?;
+    let iso = String::from_utf8(iso.stdout)?.trim().to_owned();
+    for limit in [7200, 1200] {
+        let given = limit.to_string();
+        let env = [
+            ("CI_JOB_TIMEOUT", given.as_str()),
+            ("CI_JOB_STARTED_AT", iso.as_str()),
+        ];
+        let ran = project.job("verify", &env)?;
+        assert_eq!(ran.code, Some(0), "{}", ran.said);
+        let end: u64 = fs::read_to_string(&until)?.trim().parse()?;
+        assert_eq!(end, started + limit - 180, "{limit}");
+    }
+    // An older GitLab names no limit: the hour that the written jobs set.
+    let ran = project.job("verify", &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.said);
+    let end: u64 = fs::read_to_string(&until)?.trim().parse()?;
+    assert!((now + 3420..now + 3430).contains(&end), "{end}");
     Ok(())
 }
 

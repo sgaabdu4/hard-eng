@@ -2,8 +2,11 @@
 # Written by `hard-eng install`. The jobs `check` and `verify` of .he/gitlab-ci.yml start it with their name.
 set -euo pipefail
 COMMAND=$1
-# Hard Eng ends red, with the part that took the time, 3 minutes before the timeout of 1 hour in gitlab-ci.yml: GitLab would cancel it with no word.
-export HARD_ENG_UNTIL=$(($(date +%s) + 57 * 60))
+# Hard Eng ends red, with the part that took the time, 3 minutes before the job's own limit: GitLab would cancel it with no word.
+# GitLab gives that limit, the smaller of the job's timeout and the runner's, in seconds from the job's start. Else the hour of gitlab-ci.yml.
+started=$(date -d "${CI_JOB_STARTED_AT:-now}" +%s 2>/dev/null || date +%s)
+case ${CI_JOB_TIMEOUT:-} in '' | *[!0-9]*) limit=3600 ;; *) limit=$CI_JOB_TIMEOUT ;; esac
+export HARD_ENG_UNTIL=$((started + limit - 180))
 work=$(mktemp -d)
 data=${XDG_DATA_HOME:-$HOME/.local/share}/hard-eng
 cached=.hard-eng-cache
