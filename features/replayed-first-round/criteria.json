@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "outcome": "After a rebase or a join of the base, the review's counts by line still tell repair lines apart from lines of the first change, and must-fix points on old lines of an edited file are told to check new callers.",
+  "scope": "The words of the review after round 1 (told_origins) and the line classes in src/review_lines.rs. The step, the blocking points and the files that left the change stay the same. Assumed: Git's merge-tree replays round 1's change; where it cannot, every changed line counts as a repair, as before.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  R[Rebase<br/>after round 1] --> A[Each changed<br/>line is<br/>a repair]",
+    "flowchart LR\n  R[Rebase<br/>after round 1] --> J{Git replays<br/>round 1}\n  J -->|clean| C[Repairs from<br/>the replay]\n  J -->|conflict| A[Each changed<br/>line is<br/>a repair]"
+  ],
+  "criteria": [
+    {
+      "id": "replayed-or-unknown",
+      "text": "A rebase or join with a conflict in round 1's change leaves the origin unknown, and a clean one is replayed.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_lines.rs",
+        "test": "a_rebase_with_a_conflict_in_round_ones_change_leaves_the_origin_unknown"
+      }
+    },
+    {
+      "id": "no-stop-changes",
+      "text": "The step, the points and the files that left the change are the same with the replay and with every line counted as a repair.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_lines.rs",
+        "test": "the_classes_of_the_lines_change_no_step_and_no_stop"
+      }
+    },
+    {
+      "id": "conflict-told",
+      "text": "A rebase that Git cannot replay counts each changed line as a repair and says so.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_rebase_that_git_cannot_replay_counts_each_changed_line_as_a_repair"
+      }
+    },
+    {
+      "id": "new-callers",
+      "text": "Must-fix points on an old line of a file that the change edits, also by deleting lines only, are told once per round to check whether the change reaches them.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_point_on_an_old_line_of_an_edited_file_is_told_to_check_its_new_callers"
+      }
+    },
+    {
+      "id": "rebased-rounds-kept",
+      "text": "A rebased or amended branch keeps its rounds and says that round 1 was replayed.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/review_run.rs",
+        "test": "a_rebased_or_amended_branch_keeps_its_rounds_and_says_so"
+      }
+    }
+  ]
+}
