@@ -100,13 +100,20 @@ pub(super) fn is_answer(words: &str) -> bool {
     number(&words).is_some() || agrees(&words) || REFUSE.contains(&&*words)
 }
 
-/// The answer, or none when the words are not clearly one.
-pub(super) fn read(question: &Question, words: &str) -> Option<Verdict> {
+/// The option whose label the words are, and nothing else.
+pub(super) fn by_label(question: &Question, words: &str) -> Option<Verdict> {
     let words = plain(words);
     let mut options = question.options.iter();
-    if let Some(at) = options.position(|option| plain(&option.label) == words) {
-        return Some(Verdict::Option(at + 1));
+    let at = options.position(|option| plain(&option.label) == words)?;
+    Some(Verdict::Option(at + 1))
+}
+
+/// The answer, or none when the words are not clearly one.
+pub(super) fn read(question: &Question, words: &str) -> Option<Verdict> {
+    if let Some(verdict) = by_label(question, words) {
+        return Some(verdict);
     }
+    let words = plain(words);
     if let Some(number) = number(&words) {
         return question.option(number).map(|_| Verdict::Option(number));
     }

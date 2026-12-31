@@ -453,13 +453,13 @@ fn left(open: &[(Shelf, Asked)], is_left: impl Fn(&str) -> bool) -> Option<Strin
         .filter(|(shelf, asked)| shelf.ended(&asked.question).is_none());
     let ids = live.map(|(_, asked)| asked.question.id());
     let ids: Vec<String> = ids.filter(|id| is_left(id)).collect();
-    let first = ids.first()?;
+    ids.first()?;
     let count = match ids.len() {
         1 => "1 question is".to_owned(),
         many => format!("{many} questions are"),
     };
     Some(format!(
-        "Hard Eng: {count} still open ({}). If you still need an answer, ask the person to answer with the id, such as `{first} <number>`.",
+        "Hard Eng: {count} still open ({}). If you still need an answer, show the person only the one you need now with `hard-eng ask --id <id>`, and the next answer counts for it.",
         ids.join(", ")
     ))
 }
@@ -489,7 +489,8 @@ impl Heard<'_> {
             }
             let line = if named.iter().flatten().filter(same).count() > 1 {
                 Err(format!(
-                    "the message answers question {id} more than once. Next step: ask the person to answer with one `{id} <number>`."
+                    "the message answers question {id} more than once. Next step: {}",
+                    again(id)
                 ))
             } else {
                 self.by_id(&open, id, rest, words)
@@ -504,7 +505,7 @@ impl Heard<'_> {
         for id in self.mentioned(words)? {
             if !open.iter().any(|(_, asked)| asked.question.id() == id) {
                 told.push(format!(
-                    "Hard Eng: the person's message names question {id} and is no clear answer to it, so its state stays. Follow the message. If the person meant an answer, ask for `{id} <number>`."
+                    "Hard Eng: the person's message names question {id} and is no clear answer to it, so its state stays. Follow the message. If the person meant an answer, they write `{id} <number>`."
                 ));
             }
         }
@@ -519,9 +520,20 @@ impl Heard<'_> {
             }
             return self.store(shelf, asked, verdict, words);
         }
+        // A bare yes, no or number fits each question alike.
+        let is_bare = reader::is_answer(words);
+        let mut labelled = open
+            .iter()
+            .filter(|_| !is_bare)
+            .filter_map(|(shelf, asked)| {
+                Some((shelf, asked, reader::by_label(&asked.question, words)?))
+            });
+        if let (Some((shelf, asked, verdict)), None) = (labelled.next(), labelled.next()) {
+            return self.store(shelf, asked, Some(verdict), words);
+        }
         Ok(left(&open, |_| true).map(|line| {
             format!(
-                "{line} The person's message answers none of them by its id. Follow the message."
+                "{line} The person's message is the label of no single one of them. Follow the message."
             )
         }))
     }
@@ -590,7 +602,8 @@ impl Heard<'_> {
             .is_some_and(|path| reader::is_scheduled(path, words))
         {
             return Err(format!(
-                "a tool call of this session gave the same words as a prompt, so question {id} is still open. Next step: ask the person to answer with `{id} <number>`."
+                "a tool call of this session gave the same words as a prompt, so question {id} is still open. Next step: {}",
+                again(&id)
             ));
         }
         if matches!(shelf.state(asked)?, State::Replaced) {

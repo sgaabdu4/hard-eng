@@ -217,7 +217,7 @@ fn a_question_is_printed_with_numbers_and_the_mark_of_the_program() -> Tested {
     assert_eq!(
         person,
         format!(
-            "Which layout? (question {id})\n1. Grid: Four items in a row.\n2. List (recommended): One item in a row.\n3. Later: The page stays as it is.\nIt covers: layout, for the start page.\nAnswer with the number of an option, or with `{id} <number>`.\n"
+            "Which layout? (question {id})\n1. Grid: Four items in a row.\n2. List (recommended): One item in a row.\n3. Later: The page stays as it is.\nIt covers: layout, for the start page.\nAnswer with the number or the words of an option.\n"
         )
     );
     desk.holds(id, "open")?;
@@ -571,15 +571,10 @@ fn with_two_open_questions_only_the_named_one_is_answered() -> Tested {
     desk.holds(&first, "open")?;
     desk.holds(&second, "open")?;
     assert_eq!(desk.say("Fix the footer too")?, "");
-    let step = line.split('`').nth(1).ok_or("no step")?;
-    desk.say(&step.replace("<number>", "1"))?;
-    let named = if step.starts_with(&first) {
-        (&first, &second)
-    } else {
-        (&second, &first)
-    };
-    assert!(desk.state(named.0)?.1);
-    desk.holds(named.1, "open")
+    assert!(line.contains("`hard-eng ask --id "), "{line}");
+    desk.say(&format!("{first} 1"))?;
+    assert!(desk.state(&first)?.1);
+    desk.holds(&second, "open")
 }
 
 #[test]
@@ -787,12 +782,8 @@ fn a_message_that_no_person_typed_answers_nothing() -> Tested {
         "{line}"
     );
     desk.holds(&id, "open")?;
-    let step = line
-        .split('`')
-        .nth(1)
-        .ok_or("no step")?
-        .replace("<number>", "1");
-    desk.say(&step)?;
+    assert!(line.contains("`hard-eng ask --id "), "{line}");
+    desk.say(&format!("{id} 1"))?;
     desk.holds(&id, "yes")
 }
 
@@ -1413,5 +1404,36 @@ fn a_question_of_a_branch_or_project_that_is_gone_is_not_named_as_open() -> Test
     assert!(out.status.success(), "{}", text(&out.stderr)?);
     fs::remove_dir_all(&other)?;
     assert_eq!(desk.event(&desk.message("s2", "Fix the footer"))?, "");
+    Ok(())
+}
+
+/// The label of an option answers the one open question that offers it, and no line asks the person for an id.
+#[test]
+fn a_label_answers_the_one_open_question_that_offers_it() -> Tested {
+    let desk = Desk::new("labels")?;
+    let layout = desk.ask(&choice())?;
+    let skip = desk.ask(&act())?;
+    desk.say("Grid")?;
+    desk.holds(&layout, "chosen")?;
+    desk.holds(&skip, "open")?;
+    let layout = desk.ask(&with(choice(), "scope", &json!("the end page")))?;
+    let skip = desk.ask(&with(act(), "scope", &json!("branch b")))?;
+    let line = desk.say("yes")?;
+    desk.holds(&layout, "open")?;
+    desk.holds(&skip, "open")?;
+    let step = line.split('`').nth(1).ok_or("no step")?;
+    assert!(
+        step.starts_with("hard-eng ask --id ") && !line.contains("<number>"),
+        "{line}"
+    );
+    desk.run(&["ask", "--id", &skip], "")?;
+    desk.say("no")?;
+    desk.holds(&skip, "no")?;
+    desk.holds(&layout, "open")?;
+    let other = desk.ask(&with(choice(), "scope", &json!("the help page")))?;
+    let layout = desk.ask(&with(choice(), "scope", &json!("the last page")))?;
+    desk.say("Grid")?;
+    desk.holds(&other, "open")?;
+    desk.holds(&layout, "open")?;
     Ok(())
 }
