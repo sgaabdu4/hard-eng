@@ -18,6 +18,15 @@
       }
     },
     {
+      "id": "push-stack-rebased-below",
+      "text": "A branch below rebased onto a newer default branch has not landed: the push names the rebase step, and a line of the same commit pushed first under another name lets no branch behind its branch below through.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_branch_below_rebased_onto_a_newer_default_branch_still_holds_this_one"
+      }
+    },
+    {
       "id": "request-stack",
       "text": "A request into a branch below waits for its newest commit and for the setting; a promotion or a fix for a release branch passes.",
       "proof": {

@@ -1,17 +1,9 @@
 //! A request into a branch of a stack, as `gh pr create --base <branch below>`.
 
 use super::shell::Word;
-use crate::git::{self, MergeBaseError};
+use crate::git;
+use crate::stack_base::{holds, stands_on};
 use std::path::Path;
-
-/// Whether `commit` holds `older`.
-fn holds(root: &Path, commit: &str, older: &str) -> Result<bool, git::GitError> {
-    match git::merge_base(root, older, commit) {
-        Ok(one) => Ok(one == older),
-        Err(MergeBaseError::Git(error)) => Err(error),
-        Err(_) => Ok(false),
-    }
-}
 
 /// Why a request into a branch that is neither the default branch nor the branch for work, as one in a stack, waits:
 /// the branch lacks the newest commit of that base, or the setting that each push reads does not name it yet.
@@ -37,11 +29,16 @@ pub(super) fn off_its_stack(root: &Path, base: &str, head: Option<&Word>) -> Opt
         "refs/remotes/origin/{}",
         named.as_deref().unwrap_or(WORK)
     ));
-    // Only a branch built on work of the base that the default branch lacks stands on it in a stack. A promotion, or a
-    // fix for a release branch cut from the default branch or the branch for work, shares only landed commits with its base.
-    let shared = git::merge_base(root, &commit, &tip).ok()?;
-    let landed_in = |tip: &str| holds(root, tip, &shared).unwrap_or(true);
-    if landed_in(&landed) || work.as_deref().is_some_and(landed_in) {
+    let setting = format!("branch.{branch}.gh-merge-base");
+    let is_named = git::setting(root, &setting).ok()?.as_deref() == Some(base);
+    // Only a branch built on work of the base that the default branch lacks stands on it in a stack, unless the setting
+    // says so. A promotion, or a fix for a release branch cut from the default branch or the branch for work, shares only
+    // landed commits with its base.
+    let landed: Vec<&str> = [Some(landed.as_str()), work.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if !is_named && !stands_on(root, &commit, &tip, &landed).ok()? {
         return None;
     }
     let quoted = |text: &str| git::shell_word(Path::new(text));
@@ -51,8 +48,7 @@ pub(super) fn off_its_stack(root: &Path, base: &str, head: Option<&Word>) -> Opt
             quoted(&format!("origin/{base}"))
         ));
     }
-    let setting = format!("branch.{branch}.gh-merge-base");
-    (git::setting(root, &setting).ok()?.as_deref() != Some(base)).then(|| {
+    (!is_named).then(|| {
         format!(
             "This request stands on `{base}` in a stack. Next step: run `git config {} {}`, so that each push of `{branch}` checks that it holds the newest `{base}`, then run the command again.",
             quoted(&setting),
