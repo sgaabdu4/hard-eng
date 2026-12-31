@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "Review rounds end sooner: a fault of the base is recorded instead of holding the change.",
+  "scope": "Review.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "criteria": [
+    {
+      "id": "base-words-in-a-claim",
+      "text": "Only the start of a claim says that a fault is of the base; a base class or the common base in its middle is an ordinary finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_base_class_or_the_common_base_in_a_claim_is_no_fault_of_the_base"
+      }
+    },
+    {
+      "id": "base-fault-recorded",
+      "text": "A must-fix point whose trigger the reader ran on the base too holds no change; review asks to record it as an issue or a card before the next round.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_fault_that_the_base_has_too_blocks_until_it_is_recorded"
+      }
+    },
+    {
+      "id": "branch-below-is-no-base",
+      "text": "A fault of the branch below a branch is no fault of the base.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_fault_of_the_branch_below_is_no_fault_of_the_base"
+      }
+    },
+    {
+      "id": "copied-line-is-new",
+      "text": "A line that the change copies from old code is new code; only a moved line stands on the base.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_moved_line_stands_on_the_base_and_a_copied_line_is_written_by_the_change"
+      }
+    },
+    {
+      "id": "record-form",
+      "text": "The record of a fault of the base is an address or a number.",
+      "proof": {
+        "kind": "test",
+        "file": "src/review_run/of_base.rs",
+        "test": "a_record_is_an_address_or_a_number"
+      }
+    }
+  ]
+}
