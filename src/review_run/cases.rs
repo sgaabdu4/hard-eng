@@ -134,7 +134,7 @@ pub(super) fn run(
                 named.join(", ")
             ),
             &format!(
-                "{steps} commit a test{place} that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
+                "{steps} commit a test{place} that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and give the command that showed it and what it gave before and after the repair. Then run `{again}`.",
                 first, first
             ),
         );
@@ -291,7 +291,7 @@ pub(super) fn run(
         line(&mut out, &format!("Point {point}: {fault}"));
     }
     Err(Refusal(format!(
-        "{out}When no test can show a point on the old code: run `{again} --case <point> --reason <text>`, and say how you saw the fault. Then commit, and run `{again}` again."
+        "{out}When no test can show a point on the old code: run `{again} --case <point> --reason <text>`, and give the command that showed the fault and what it gave before and after the repair. Then commit, and run `{again}` again."
     )))
 }
 
