@@ -2458,6 +2458,8 @@ fn each_job_of_the_workflow_tells_hard_eng_its_end_three_minutes_before_the_limi
     Ok(())
 }
 
+const NIGHT_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
 /// A fault that only a run against the release branch shows is red the night before, on the work branch, and a quiet night costs no run.
 #[test]
 fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branch() -> Tested {
@@ -2502,8 +2504,14 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
             "{job}: {base}"
         );
     }
-    let output = |age: &str| -> Result<String, Box<dyn Error>> {
-        let repo = project.root.join(format!("night-{age}"));
+    // Each head is judged once, whatever the date of its commits or the start of the night.
+    let judged = steps
+        .iter()
+        .find(|step| step["id"] == "judged")
+        .ok_or("no mark of judged heads")?;
+    assert_eq!(judged["with"]["key"], "night-${{ steps.head.outputs.sha }}");
+    let output = |age: &str, hit: &str| -> Result<String, Box<dyn Error>> {
+        let repo = project.root.join(format!("night-{age}-{hit}"));
         fs::create_dir_all(&repo)?;
         let git = |args: &[&str]| {
             project
@@ -2531,6 +2539,8 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
             .args(["-eo", "pipefail", "-c", script])
             .current_dir(&repo)
             .env("GITHUB_OUTPUT", &out)
+            .env("HEAD_SHA", NIGHT_HEAD)
+            .env("JUDGED", hit)
             .output()?;
         assert!(ran.status.success(), "{}", said(&ran));
         Ok(fs::read_to_string(&out).unwrap_or_default())
@@ -2538,11 +2548,10 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs();
-    let fresh = output(&format!("@{} +0000", now - 3600))?;
-    assert!(
-        fresh.starts_with("head=") && fresh.trim().len() == 45,
-        "{fresh}"
-    );
-    assert_eq!(output(&format!("@{} +0000", now - 3 * 86_400))?, "");
+    for age in [now - 3600, now - 3 * 86_400] {
+        let age = format!("@{age} +0000");
+        assert_eq!(output(&age, "")?, format!("head={NIGHT_HEAD}\n"), "{age}");
+        assert_eq!(output(&age, "true")?, "", "{age}");
+    }
     Ok(())
 }
