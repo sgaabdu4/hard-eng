@@ -1100,6 +1100,7 @@ fn turn_end(
     progress: &Progress,
 ) -> (Option<Reply>, Open) {
     let blocks = Slot::block(&event.session);
+    let session = event.session.clone();
     let is_continued = event.is_continued;
     let (done, result) = mpsc::channel();
     let seen = progress.clone();
@@ -1114,6 +1115,7 @@ fn turn_end(
         Ok(Some(failure)) => failure,
         Ok(None) => {
             blocks.forget();
+            Slot::held_out_of_time(&session).forget();
             return (None, progress.owed());
         }
         Err(fault) => {
@@ -1142,13 +1144,13 @@ fn turn_end(
             if fault == RecvTimeoutError::Disconnected {
                 return unheard(state, line);
             }
-            return out_of_time(&blocks, state, line, has_helper);
+            return out_of_time(&session, state, line, has_helper);
         }
     };
     let first = failure.lines.first().map_or("", String::as_str);
     if failure.answer == Answer::TellEachTime {
         let state = progress.out_of_time(has_helper);
-        return out_of_time(&blocks, state, failure.lines.join("\n"), has_helper);
+        return out_of_time(&session, state, failure.lines.join("\n"), has_helper);
     }
     if has_helper && failure.answer == Answer::Block {
         let line = format!(
@@ -1160,6 +1162,8 @@ fn turn_end(
     let repeated = blocks.read().as_ref() == Some(&failure.state);
     let kept = repeated || blocks.keep(&failure.state);
     if [Answer::TellOnce, Answer::TellUnjudged].contains(&failure.answer) {
+        // A check that finished with no fault ends the hold for running out of time: a later one may hold again.
+        Slot::held_out_of_time(&session).forget();
         let open = match failure.answer {
             Answer::TellUnjudged => Open::Unjudged,
             _ => progress.owed(),
@@ -1187,17 +1191,24 @@ fn turn_end(
 const OUT_OF_TIME: &str = "out of time ";
 
 fn out_of_time(
-    blocks: &Slot,
+    session: &str,
     state: String,
     text: String,
     has_helper: bool,
 ) -> (Option<Reply>, Open) {
-    // A slow machine may not even read the base or the files before the limit: such a state does not say which files,
-    // so after a hold for running out of time it only tells.
-    let kept = blocks.read().unwrap_or_default();
+    // The holds for running out of time have a slot of their own, so that they never make a held failure new again. A slow
+    // machine may not even read the base or the files before the limit: such a state does not say which files, so after a
+    // hold for running out of time it only tells.
+    let held = Slot::held_out_of_time(session);
+    let kept = held.read().unwrap_or_default();
     let is_unknown = state.ends_with(' ') || state.contains("<commit>");
-    let is_same = kept == state || is_unknown && kept.starts_with(OUT_OF_TIME);
-    if has_helper || is_same || !blocks.keep(&state) {
+    let is_same = kept.lines().any(|one| one == state) || is_unknown && !kept.is_empty();
+    let all = if kept.is_empty() {
+        state.clone()
+    } else {
+        format!("{kept}\n{state}")
+    };
+    if has_helper || is_same || state.contains('\n') || !held.keep(&all) {
         return unheard(state, text);
     }
     let reply = Reply::Block(format!(
