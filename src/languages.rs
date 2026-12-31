@@ -5,6 +5,7 @@ mod before;
 pub(crate) mod deno;
 pub(crate) use deno::{is_of_deno, is_only_for_deno};
 mod deno_tests;
+pub(crate) use deno_tests::replay as deno_replay;
 mod python;
 mod python_circles;
 mod python_code;

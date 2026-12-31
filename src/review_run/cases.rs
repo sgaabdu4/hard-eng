@@ -1,9 +1,11 @@
 use super::{Change, LAST_ROUND, Life, Refusal, data, line, refuse, told};
 use crate::git;
+use crate::languages;
 use crate::plan_text;
 use crate::regression::{Side, State};
 use crate::regression_run::{self, Ask, History};
 use crate::review::Point;
+use crate::test_calls;
 use crate::work::Tool;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -165,6 +167,14 @@ pub(super) fn run(
             continue;
         };
         if *has_failed && passed.as_ref() == Some(&change.head) {
+            continue;
+        }
+        let source = git::read_project_file(&change.root, file).unwrap_or_default();
+        let source = String::from_utf8(source).unwrap_or_default();
+        if test_calls::is_of_deno(file, &source, title)
+            && !languages::is_of_deno(&change.root, file)
+        {
+            faults.push((case.point, plan_text::no_deno_settings(file)));
             continue;
         }
         let commit = if *has_failed {

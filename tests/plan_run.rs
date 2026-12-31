@@ -321,12 +321,46 @@ fn a_test_of_deno_proves_a_row_and_no_regression() -> Tested {
     project.commit(&[(CRITERIA, &criteria(&[row("one", "adds three")]))])?;
     let gone = "row 1 (one): functions/total.test.ts holds no test of this name";
     project.plan("verify")?.says(1, &[gone]);
-    let fault = regression_row("red", file, "adds a price", FIX);
-    project.commit(&[(CRITERIA, &criteria(&[fault]))])?;
-    let told =
-        "row 1 (red): functions/total.test.ts holds a test of Deno, and a regression row needs";
-    project.plan("plan")?.says(1, &[told]);
-    project.plan("verify")?.says(1, &[told]);
+    Ok(())
+}
+
+const DENO_FIX: &str = "functions/total.ts";
+const DENO_TEST: &str = "functions/total.test.ts";
+
+fn deno_test(fault: &str) -> String {
+    format!(
+        "import {{ total }} from \"./total.ts\";\n\nclass AssertionError extends Error {{\n  constructor(message: string) {{\n    super(message);\n    this.name = \"AssertionError\";\n  }}\n}}\n\nDeno.test(\"adds\", () => {{\n  if (total(2, 3) !== 5) {{\n    throw new {fault}(\"expected 5\");\n  }}\n}});\n"
+    )
+}
+
+/// #2127: the test runs from the folder of its `deno.json`, and with no such file no command starts it.
+#[test]
+fn a_regression_row_may_name_a_deno_test_with_settings() -> Tested {
+    for (name, settings) in [("plan-deno-replay", true), ("plan-deno-bare", false)] {
+        let project = Project::new(name)?;
+        let broken = BROKEN.replace("sum", "total");
+        let mut files = vec![(DENO_FIX, broken.as_str())];
+        if settings {
+            files.push(("functions/deno.json", "{}\n"));
+        }
+        project.commit(&files)?;
+        let row = regression_row("red", DENO_TEST, "adds", DENO_FIX);
+        let test = deno_test("AssertionError");
+        project.commit(&[(CRITERIA, &criteria(&[row])), (DENO_TEST, &test)])?;
+        project.commit(&[(DENO_FIX, &FIXED.replace("sum", "total"))])?;
+        let told = project.plan("verify")?;
+        if settings {
+            told.says(
+                0,
+                &["row 1 (red): proved; the test of functions/total.test.ts fails on the old code"],
+            );
+        } else {
+            let refused =
+                "row 1 (red): functions/total.test.ts holds a test of Deno, and no deno.json";
+            told.says(1, &[refused]);
+            told.lacks(&["proved;"]);
+        }
+    }
     Ok(())
 }
 
