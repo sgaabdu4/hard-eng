@@ -142,12 +142,13 @@ fn a_ci_job_near_its_end_stops_red_with_the_part_named_before_the_host_cancels_i
         "import { test } from \"bun:test\";\ntest(\"waits\", async () => { await Bun.sleep(120_000); }, 200_000);\n",
     )?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-    let until = (now.as_secs() + 20).to_string();
+    // The end is already reached, so the first start stops at once; without the limit the slow test runs for two minutes.
+    let until = (now.as_secs() - 1).to_string();
     let begun = std::time::Instant::now();
     let out = repo.run_with_env("verify", &[("HARD_ENG_UNTIL", until.as_str())])?;
     let told = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(1), "{told}");
-    assert!(begun.elapsed().as_secs() < 90, "{told}");
+    assert!(begun.elapsed().as_secs() < 30, "{told}");
     for part in [
         "was stopped by the time limit of this CI job",
         "Next step: make this part faster or split it",
