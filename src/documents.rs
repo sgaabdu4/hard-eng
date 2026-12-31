@@ -31,7 +31,7 @@ pub(crate) fn is_code(file: &str) -> bool {
 }
 
 /// The name of a plan, `features/<name>/criteria.json` in any folder.
-fn plan_name(path: &str) -> Option<&str> {
+pub(crate) fn plan_name(path: &str) -> Option<&str> {
     let (folder, name) = path.strip_suffix("/criteria.json")?.rsplit_once('/')?;
     (folder == "features" || folder.ends_with("/features")).then_some(name)
 }

@@ -137,6 +137,54 @@ fn a_test_whose_faults_another_test_catches_can_be_removed() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_test_that_reverses_what_an_unchanged_criterion_names_cannot_go() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let offer = |how: &str| format!("export const qualifies = (n: number) => n {how} 0;\n");
+    let case = |body: &str| {
+        let head = "import { qualifies } from \"./offer\";\n";
+        format!("{HEAD}{head}test(\"zero qualifies\", {body});\n")
+    };
+    let rows = |text: &str, more: &str| {
+        format!(
+            r#"{{"schema_version":1,"outcome":"Zero counts","scope":"Zero unit orders","undo":"Revert","criteria":[{{"id":"empty","text":"{text}","proof":{{"kind":"test","file":"offer.test.ts","test":"zero qualifies"}}}}{more}]}}"#
+        )
+    };
+    let row = |text: &str| rows(text, "");
+    let plan = "features/total/criteria.json";
+    let first = "Zero units qualify for a free sample";
+    let was = case("() => expect(qualifies(0)).toBe(true)");
+    let project = Project::new(
+        "removed-promise",
+        &[
+            ("offer.ts", &offer(">=")),
+            ("offer.test.ts", &was),
+            (plan, &row(first)),
+        ],
+    )?;
+    project.write(
+        "offer.test.ts",
+        &case("() => {\n  expect(qualifies(0)).toEqual(true);\n}"),
+    )?;
+    assert_eq!(judged(&project)?, []);
+    project.write("offer.ts", &offer(">"))?;
+    project.write(
+        "offer.test.ts",
+        &case("() => expect(qualifies(0)).toBe(false)"),
+    )?;
+    let message = "zero qualifies: criterion empty promised zero qualifies; the old test fails on the new code: change the criterion's text with it, or restore the rule";
+    assert_eq!(judged(&project)?, [finding("offer.test.ts", 3, message)]);
+    // Another row of the same plan changes; this one stays as it was.
+    let other = r#",{"id":"other","text":"Two units cost the same","proof":{"kind":"test","file":"offer.test.ts","test":"two"}}"#;
+    project.write(plan, &rows(first, other))?;
+    assert_eq!(judged(&project)?, [finding("offer.test.ts", 3, message)]);
+    project.write(plan, &row("Zero units do not qualify"))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 /// Many small functions, each with one fault, and two equal tests of all of them that take a second.
 #[test]
 fn a_removed_test_that_runs_much_code_is_judged_in_bounded_time() -> Fine {

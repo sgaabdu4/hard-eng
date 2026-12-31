@@ -418,6 +418,7 @@ impl<'a> Judge<'a> {
                 });
             }
         }
+        self.keep_promised(&mut failing);
         if let Some(why) = self.still_run(failing, bun)? {
             return Ok(Some(why));
         }
