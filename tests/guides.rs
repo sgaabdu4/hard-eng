@@ -587,10 +587,18 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
 #[test]
 fn the_guides_for_journeys_and_agent_texts_are_read_by_name() -> Tested {
     let journeys = passed(read(&["journeys"], Path::new("/"))?)?;
+    assert_eq!(journeys, include_str!("../text/guides/journeys.md"));
     assert!(journeys.contains("A, B, C, back to A"), "{journeys}");
     let texts = passed(read(&["agent-texts"], Path::new("/"))?)?;
-    assert!(texts.contains("can a check, a type or a test hold it?"), "{texts}");
+    assert_eq!(texts, include_str!("../text/guides/agent-texts.md"));
+    assert!(
+        texts.contains("can a check, a type or a test hold it?"),
+        "{texts}"
+    );
     let block = marked_block();
-    assert!(block.contains("journeys: e2e tests.") && block.contains("agent-texts: an agent instruction."));
+    assert!(
+        block.contains("journeys: e2e tests.")
+            && block.contains("agent-texts: an agent instruction.")
+    );
     Ok(())
 }

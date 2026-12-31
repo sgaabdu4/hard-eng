@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "Two guides come back from the old skills: journeys before an end-to-end test, agent-texts before a skill or agent text.",
+  "scope": "The guides that `hard-eng read` gives, and the start block that names them.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "criteria": [
+    {
+      "id": "read-by-name",
+      "text": "Each guide is read by its name, and the start block names both.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "the_guides_for_journeys_and_agent_texts_are_read_by_name"
+      }
+    },
+    {
+      "id": "block-not-longer",
+      "text": "The start block in a project's agent file does not grow.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "the_text_in_agents_md_never_grows"
+      }
+    }
+  ]
+}
