@@ -262,6 +262,38 @@ fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> T
     Ok(())
 }
 
+/// `gh` attaches no file twice, so two screens that look alike still get a file each.
+#[test]
+fn write_attaches_each_picture_once_when_two_screens_look_alike() -> Tested {
+    let root = project("request-alike", "Alike", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    let white = picture(800, 600, [0; 4])?;
+    let block = picture(800, 600, [300, 200, 420, 280])?;
+    for name in ["one", "two"] {
+        let file = root.join(format!("test/goldens/{name}.png"));
+        std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        std::fs::write(&file, &white)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "white"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    for name in ["one", "two", "three", "four"] {
+        std::fs::write(root.join(format!("test/goldens/{name}.png")), &block)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "blocks"])?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let files: Vec<String> = attached(&ran.err)
+        .into_iter()
+        .map(|(file, _)| file)
+        .collect();
+    let unique: std::collections::BTreeSet<&String> = files.iter().collect();
+    assert_eq!((files.len(), unique.len()), (6, 6), "{}", ran.err);
+    Ok(())
+}
+
 #[test]
 fn a_request_carries_the_drawing_of_its_new_plan() -> Tested {
     let drawn = format!("{GOOD}\nHow it works:\n\n```mermaid\nflowchart TD\n  a --> b\n```\n");
