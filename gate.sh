@@ -655,13 +655,18 @@ caught_notes() (
             scripts_of now
             new=0
             (guarded "$1/all" --exact "$name") >"$work/new" 2>&1 || new=$?
-            # Only a test that ran and failed proves the line, not a run that broke before any test.
-            if [ "$old" != 0 ] && [ "$new" = 0 ] && grep -q '^test result: FAILED' "$work/old"; then
+            # Only a check of the test's own file that failed proves the line: not a run that broke before any test, and not a
+            # set-up step (a `?` that returned an error, or a helper of another file) that failed before the check was reached.
+            file=${name%%::*}
+            if [ "$old" != 0 ] && [ "$new" = 0 ] && grep -q '^test result: FAILED' "$work/old" &&
+                grep -qE "panicked at tests/(all/\.\./)?$file\.rs:" "$work/old"; then
                 said=caught
                 break
             fi
-            if [ "$old" != 0 ] && [ "$new" = 0 ]; then
+            if [ "$old" != 0 ] && [ "$new" = 0 ] && ! grep -q '^test result: FAILED' "$work/old"; then
                 said="$said$lead: $proof never ran a test with $last: $(tail -n 5 "$work/old" | tr '\n' ' '), "
+            elif [ "$old" != 0 ] && [ "$new" = 0 ]; then
+                said="$said$lead: $proof fails with $last only in its set-up, before a check of tests/$file.rs: $(grep -E '^Error: |panicked at' "$work/old" | head -n 2 | tr '\n' ' '), "
             elif [ "$old" = 0 ]; then
                 said="$said$lead: $proof passes with $last too, "
             else

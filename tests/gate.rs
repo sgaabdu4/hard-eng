@@ -39,9 +39,17 @@ echo "all $*" >> "$CALLS"
 case "$*" in
     *--list*) [ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || echo "GIT_DIR=$GIT_DIR" >> "$CALLS"; cat "$TESTS"; exit "${LISTED:-0}" ;;
     *screen_browser::*) exit "${BROWSER:-0}" ;;
-    *caught::script*) sh release/x.sh || { echo "test result: FAILED"; exit 101; } ;;
-    *caught::fresh*) sh release/new.sh || { echo "test result: FAILED"; exit 101; } ;;
-    *caught::*) "$CARGO_TARGET_DIR/debug/hard-eng" "$@" || { [ -n "${BROKE:-}" ] || echo "test result: FAILED"; exit 101; } ;;
+    *caught::script*) sh release/x.sh || { echo "thread 'caught::script' panicked at tests/all/../caught.rs:9:5:"; echo "test result: FAILED"; exit 101; } ;;
+    *caught::fresh*) sh release/new.sh || { echo "thread 'caught::fresh' panicked at tests/all/../caught.rs:19:5:"; echo "test result: FAILED"; exit 101; } ;;
+    *caught::*) "$CARGO_TARGET_DIR/debug/hard-eng" "$@" || {
+        case ${BROKE:-} in
+        "") echo "thread 'caught::new' panicked at tests/all/../caught.rs:29:5:" ;;
+        setup) echo "Error: the program refused --new-flag" ;;
+        helper) echo "thread 'caught::new' panicked at tests/all/../scratch.rs:4:9:" ;;
+        esac
+        [ "${BROKE:-}" = start ] || echo "test result: FAILED"
+        exit 101
+    } ;;
     *) exit "${FILES:-0}" ;;
 esac
 "#,
@@ -1076,15 +1084,24 @@ fn part_one_refuses_a_notes_line_whose_tests_pass_with_the_last_public_program()
     program(&world.dir.join("hard-eng-last"), "#!/bin/sh\nexit 1\n")?;
     let ran = world.gate_in(&root, &["tests", "1/1", programs], &more)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    // A run that broke before any test failed proves nothing.
-    let broke = [more[0], ("BROKE", "1")];
-    let ran = world.gate_in(&root, &["tests", "1/1", programs], &broke)?;
-    assert_eq!(ran.code, Some(1), "{}", ran.err);
-    assert!(
-        ran.err.contains("New: caught::new never ran a test with"),
-        "{}",
-        ran.err
-    );
+    // A run that broke before any test failed proves nothing, and neither does a test that failed in its set-up (a step
+    // with `?`, or a helper of another file) instead of in a check of its own file.
+    for (how, said) in [
+        ("start", "New: caught::new never ran a test with"),
+        (
+            "setup",
+            "New: caught::new fails with hard-eng-0.1.0 only in its set-up",
+        ),
+        (
+            "helper",
+            "New: caught::new fails with hard-eng-0.1.0 only in its set-up",
+        ),
+    ] {
+        let broke = [more[0], ("BROKE", how)];
+        let ran = world.gate_in(&root, &["tests", "1/1", programs], &broke)?;
+        assert_eq!(ran.code, Some(1), "{how}: {}", ran.err);
+        assert!(ran.err.contains(said), "{how}: {}", ran.err);
+    }
     // A line whose test is not in this program ran nothing, so it is not caught.
     fs::write(
         root.join("release/proof.tsv"),
