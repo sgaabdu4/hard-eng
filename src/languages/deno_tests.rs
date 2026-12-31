@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 /// The rights of a test. A project that names some in its task `test` gets no others.
 const RIGHTS: [&str; 6] = [
@@ -192,20 +192,26 @@ pub(crate) fn replay(
             "the commit {commit} holds no deno.json above {file}, so Deno cannot run it there"
         ))));
     };
-    let settings = unit.settings.as_ref().and_then(|path| read(path));
-    let settings = settings.and_then(|bytes| String::from_utf8(bytes).ok());
+    let settings = unit.settings.as_ref().and_then(|path| {
+        fs::read(root.join(path))
+            .ok()
+            .or_else(|| read(path))
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+    });
     let out = work::TempFolder::create("hard-eng-replay")?;
     let junit = out.path().join("junit.xml");
     let mut flag = OsString::from("--junit-path=");
     flag.push(&junit);
-    let mut command = command(place, &program, unit);
-    command
-        .args(["test", "--no-check"])
-        .args(rights(settings.as_deref()))
-        .args(unit.flags(place))
-        .arg(flag)
-        .args(unit.inside(&[file.to_owned()]));
-    lease.output(command).map_err(io)?;
+    started(unit, |unit| {
+        let mut command = command(place, &program, unit);
+        command
+            .args(["test", "--no-check"])
+            .args(rights(settings.as_deref()))
+            .args(unit.flags(place))
+            .arg(&flag)
+            .args(unit.inside(&[file.to_owned()]));
+        lease.output(command).map_err(io)
+    })?;
     let Ok(text) = fs::read_to_string(&junit) else {
         return Ok(Err(Stop::NoReport));
     };
@@ -213,6 +219,19 @@ pub(crate) fn replay(
         return Ok(Err(Stop::NoReport));
     };
     Ok(Ok(cases.into_iter().map(ended).collect()))
+}
+
+/// The output of a run of Deno's tests, started once more with no lock when the lock names other packages than the code
+/// asks for: `deno-types` tells that fault of the lock file.
+fn started(
+    unit: &Unit,
+    start: impl Fn(&Unit) -> Result<Output, CheckError>,
+) -> Result<Output, CheckError> {
+    let output = start(unit)?;
+    if wrong_lock(unit, &deno::text_of(&output)).is_some() {
+        return start(&unit.unlocked());
+    }
+    Ok(output)
 }
 
 /// Deno names no kind of failure, so only its message tells a failed assertion from an error before the check.
@@ -273,11 +292,7 @@ impl Verify<'_> {
                 .args(unit.inside(&project.tests));
             lease.output(command).map_err(io)
         };
-        let mut output = start(unit)?;
-        // `deno-types` tells the fault of the lock file.
-        if wrong_lock(unit, &deno::text_of(&output)).is_some() {
-            output = start(&unit.unlocked())?;
-        }
+        let output = started(unit, start)?;
         let said = deno::text_of(&output);
         fs::write(dir.join("output.txt"), &said).map_err(io)?;
         let mut told = Told::default();
