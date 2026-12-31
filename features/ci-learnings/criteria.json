@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "outcome": "Five lessons from slow and silent CI runs become checks, a guide and a night run.",
+  "scope": "Workflow jobs, test rules, the ci guide and the pinned workflow of a project.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "criteria": [
+    {
+      "id": "time-limit",
+      "text": "Each CI job tells Hard Eng its end, and a tool started near it stops red with the part named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/work_counts.rs",
+        "test": "a_ci_job_near_its_end_stops_red_with_the_part_named_before_the_host_cancels_it"
+      }
+    },
+    {
+      "id": "job-time-limit",
+      "text": "A new or changed workflow job with no time limit is a finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/language_faults.rs",
+        "test": "a_new_job_with_no_time_limit_stops_and_an_old_one_or_a_called_workflow_does_not"
+      }
+    },
+    {
+      "id": "real-second-waits",
+      "text": "A test that waits real seconds is a finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/rules.rs",
+        "test": "a_test_that_waits_real_seconds_is_reported_and_one_with_a_fake_clock_is_not"
+      }
+    },
+    {
+      "id": "left-over-data",
+      "text": "Journeys that run in order on data an earlier one left are a finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/rules.rs",
+        "test": "journeys_that_run_in_order_on_data_an_earlier_one_left_are_reported"
+      }
+    },
+    {
+      "id": "guide-ci",
+      "text": "A guide says to join small jobs that each start a machine.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "a_change_to_a_ci_job_has_a_guide_that_says_to_join_small_jobs"
+      }
+    },
+    {
+      "id": "night-run",
+      "text": "A work branch with a new commit is judged each night against the release branch.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/pin.rs",
+        "test": "each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branch"
+      }
+    }
+  ]
+}
