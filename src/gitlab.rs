@@ -188,10 +188,18 @@ impl Gitlab {
         Ok(Gitlab {
             address,
             token,
-            header: "PRIVATE-TOKEN",
+            header: "Authorization",
             agent: config.build().into(),
             project: OnceLock::new(),
         })
+    }
+
+    fn sent(&self) -> String {
+        if self.header == "Authorization" {
+            format!("Bearer {}", self.token)
+        } else {
+            self.token.clone()
+        }
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -212,7 +220,7 @@ impl Gitlab {
             |why: String| CheckError(format!("GET {shown}: no whole answer was read ({why})."));
         let mut request = self.agent.get(url);
         if token {
-            request = request.header(self.header, &self.token);
+            request = request.header(self.header, self.sent());
         }
         let mut response = request.call().map_err(|error| failed(error.to_string()))?;
         let headers = response.headers();
