@@ -283,6 +283,16 @@ impl Asked {
                 }
             }
         }
+        if let Some(file) = owed
+            .layout
+            .as_ref()
+            .filter(|_| !given.is_empty() && given.iter().all(|route| named(route) == "/"))
+        {
+            self.is_stuck = true;
+            self.problems.push(format!(
+                "{file} wraps other pages, and the program cannot read the router of this app, so it cannot tell which pages those are; only / is measured, at the width of a phone too. Next step: add a --route of a page that {file} wraps."
+            ));
+        }
         if owed.pages.is_empty()
             && let Some(reason) = &owed.all
         {
