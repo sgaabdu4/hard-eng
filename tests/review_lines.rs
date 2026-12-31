@@ -1262,3 +1262,105 @@ fn a_file_that_only_the_base_changed_starts_no_read_of_its_text() -> Result<(), 
     }
     Ok(())
 }
+
+fn again_of(file: &str, line: u32, number: u32) -> Result<Finding, Box<dyn Error>> {
+    Ok(finding(file, line, Kind::MustFix)?.with_again_of(NonZeroU32::new(number)))
+}
+
+fn step_of(rounds: Vec<Vec<Finding>>) -> Result<Step, Box<dyn Error>> {
+    let mut history = History::default();
+    for round in rounds {
+        history.add(Entry::Read(Reply::new(round)))?;
+    }
+    let files = ["a.ts", "b.ts"].map(|file| (file.to_string(), changed(&[3, 5], &[3, 5])));
+    let files = BTreeMap::from(files);
+    Ok(decide(&Loop { history, files })?.step)
+}
+
+#[test]
+fn a_repaired_point_that_fails_again_in_another_file_changes_the_approach()
+-> Result<(), Box<dyn Error>> {
+    let first = || finding("a.ts", 3, Kind::MustFix);
+    let came_back = step_of(vec![vec![first()?], vec![again_of("b.ts", 5, 1)?]])?;
+    let files = BTreeSet::from(["a.ts".to_string(), "b.ts".to_string()]);
+    assert_eq!(came_back, Step::ChangeApproach { files });
+    let new_fault = step_of(vec![
+        vec![first()?],
+        vec![finding("b.ts", 5, Kind::MustFix)?],
+    ])?;
+    assert_eq!(new_fault, Step::Repair);
+    Ok(())
+}
+
+#[test]
+fn again_of_names_a_repaired_point_only() -> Result<(), Box<dyn Error>> {
+    use hard_eng::review::Fault as Refused;
+    let one = NonZeroU32::MIN;
+    let refused = |round: Vec<Finding>| -> Result<Result<(), Refused>, Box<dyn Error>> {
+        let mut history = History::default();
+        history.add(Entry::Read(Reply::new(vec![finding(
+            "a.ts",
+            3,
+            Kind::MustFix,
+        )?])))?;
+        Ok(history.add(Entry::Read(Reply::new(round))))
+    };
+    let nine = NonZeroU32::new(9).ok_or("nine")?;
+    assert_eq!(
+        refused(vec![again_of("b.ts", 5, 9)?])?,
+        Err(Refused::UnknownPoint(nine))
+    );
+    let still_open = finding("a.ts", 3, Kind::MustFix)?;
+    let still_open = Finding::new(
+        Some(one),
+        still_open.place().clone(),
+        vec![],
+        Kind::MustFix,
+        "c".into(),
+        "t".into(),
+        "r".into(),
+    )?;
+    assert_eq!(
+        refused(vec![still_open.clone(), again_of("b.ts", 5, 1)?])?,
+        Err(Refused::AgainOfOpenPoint(one))
+    );
+    assert_eq!(
+        refused(vec![still_open.with_again_of(Some(one))])?,
+        Err(Refused::PointAndAgainOf(one))
+    );
+    let mut history = History::default();
+    history.add(Entry::Read(Reply::new(vec![finding(
+        "a.ts",
+        3,
+        Kind::MustFix,
+    )?])))?;
+    history.add(Entry::Declined(hard_eng::review::Decline::new(
+        one,
+        "no".into(),
+    )?))?;
+    assert_eq!(
+        history.add(Entry::Read(Reply::new(vec![again_of("b.ts", 5, 1)?]))),
+        Err(Refused::DeclinedPoint(one))
+    );
+    assert_eq!(refused(vec![again_of("b.ts", 5, 1)?])?, Ok(()));
+    let mut history = History::default();
+    history.add(Entry::Read(Reply::new(vec![finding(
+        "a.ts",
+        3,
+        Kind::WorthFixing,
+    )?])))?;
+    assert_eq!(
+        history.add(Entry::Read(Reply::new(vec![again_of("b.ts", 5, 1)?]))),
+        Err(Refused::AgainOfNoMustFix(one))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_finding_without_again_of_is_stored_as_before() -> Result<(), Box<dyn Error>> {
+    let plain = serde_json::to_string(&finding("a.ts", 3, Kind::MustFix)?)?;
+    assert!(!plain.contains("again_of"), "{plain}");
+    let again = serde_json::to_string(&again_of("a.ts", 3, 1)?)?;
+    assert!(again.contains("\"again_of\":1"), "{again}");
+    Ok(())
+}
