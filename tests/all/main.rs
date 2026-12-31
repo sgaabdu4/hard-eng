@@ -306,6 +306,8 @@ mod screen_waits;
 mod secrets;
 #[path = "../self_start.rs"]
 mod self_start;
+#[path = "../separate_packages.rs"]
+mod separate_packages;
 #[path = "../service.rs"]
 mod service;
 #[path = "../settled.rs"]
