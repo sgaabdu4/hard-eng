@@ -467,6 +467,19 @@ pub(super) fn judge(
         return Some(why);
     }
     let not_default = crate::request::not_default(&root, base.as_deref());
+    let head = match &asked.head {
+        Some(word) => word.is_known().then(|| {
+            let of = |name: String| git::resolve(&root, &name).ok();
+            of(format!("refs/heads/{}", word.text))
+                .or_else(|| of(format!("refs/remotes/origin/{}", word.text)))
+        }),
+        None => Some(git::resolve(&root, "HEAD").ok()),
+    };
+    let owed = base
+        .as_deref()
+        .filter(|_| asked.creates)
+        .zip(head.flatten())
+        .and_then(|(base, head)| crate::request::drawing_owed(&root, base, &head));
     for source in &asked.bodies {
         let body = match body(source, around) {
             Ok(body) => body,
@@ -480,8 +493,12 @@ pub(super) fn judge(
                 "{NO_PICTURES}. Open the request with the `--attach` options that `hard-eng request write` printed, or take the part out."
             ));
         }
-        let faults =
+        let mut faults =
             crate::request::faults(&body, &root, not_default.as_deref(), program == "glab");
+        let undrawn = owed
+            .as_deref()
+            .and_then(|file| crate::request::undrawn(&body, file));
+        faults.extend(undrawn);
         if !faults.is_empty() {
             let lines: Vec<String> = faults.iter().map(ToString::to_string).collect();
             return Some(format!(
