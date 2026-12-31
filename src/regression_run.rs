@@ -5,7 +5,7 @@ use crate::dart_replay;
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::languages::python_replay;
+use crate::languages::{self, python_replay};
 use crate::prepared::{Copies, Digests, Prepared};
 use crate::regression::{
     self, BaseFacts, Choice, CommitFacts, Facts, Run, Runs, Side, State, TestFacts, prove,
@@ -356,11 +356,17 @@ impl Runners<'_> {
         refused: &BTreeMap<&str, String>,
     ) -> Result<BTreeMap<&'a str, Seen>, CheckError> {
         let root = prepared.root();
-        let scripts = of_runner(files, Runner::Bun);
+        let (denos, scripts): (BTreeSet<&str>, BTreeSet<&str>) = of_runner(files, Runner::Bun)
+            .into_iter()
+            .partition(|file| languages::is_of_deno(root, file));
         let mut seen = match self.bun {
             Some(bun) if !scripts.is_empty() => run_files(root, commit, bun, lease, &scripts)?,
             _ => BTreeMap::new(),
         };
+        for file in denos {
+            let end = languages::deno_replay(self.root, root, commit, file, lease)?;
+            seen.insert(file, end);
+        }
         for file in of_runner(files, Runner::Pytest) {
             let end = python_replay::run_file(self.root, prepared, commit, file, lease)?;
             seen.insert(file, end);
