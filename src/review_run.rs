@@ -1284,16 +1284,22 @@ fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>
             counts.repair, counts.first_change, counts.base, counts.no_place
         ),
     );
-    if lines.rebased {
-        out.push_str("The branch moved to another place on the base since round 1, so each line that it changes counts as a line of a repair.\n");
+    if lines.origin_unknown {
+        out.push_str("The branch moved to another place on the base since round 1, and Git cannot replay round 1's change there, so the origin of each line is unknown and each line that it changes counts as a line of a repair.\n");
+    } else if lines.rebased {
+        out.push_str("The branch moved to another place on the base since round 1; round 1's change was replayed there, so the counts above still tell repair lines apart from lines of the first change.\n");
     }
+    let mut on_old_lines = vec![];
     for point in decided
         .points
         .iter()
         .filter(|point| point.blocks() && !point.finding.is_of_base())
     {
         let place = point.finding.place();
-        if place.line().is_some() && lines.unknown.contains(place.file()) {
+        let Some(number) = place.line() else {
+            continue;
+        };
+        if lines.unknown.contains(place.file()) {
             line(
                 out,
                 &format!(
@@ -1302,7 +1308,22 @@ fn told_origins(out: &mut String, decided: &Decision, lines: Option<&RoundLines>
                     point.number
                 ),
             );
+        } else if let Some(FileState::Changed(changed)) = lines.files.get(place.file())
+            && !changed.branch.contains(&number)
+            && !changed.repair.contains(&number)
+        {
+            on_old_lines.push(point.number.to_string());
         }
+    }
+    if !on_old_lines.is_empty() {
+        line(
+            out,
+            &format!(
+                "Must-fix points on a line of the base in a file that the change edits: {} (points {}). A new caller can make such a line reachable, so check whether the change reaches it before you record it as a fault of the base.",
+                on_old_lines.len(),
+                on_old_lines.join(", ")
+            ),
+        );
     }
 }
 
