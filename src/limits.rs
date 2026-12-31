@@ -1,6 +1,6 @@
 use std::fmt;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// What one job may use, with all its starts of a tool together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,12 +19,16 @@ pub const LIMITS: Limits = Limits {
 };
 
 const STILL: Duration = Duration::from_secs(1);
+/// The time, in seconds since 1970, by which the CI job must end. The template sets it a little before the host's own limit.
+pub const UNTIL: &str = "HARD_ENG_UNTIL";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Limit {
     Work,
     Silence,
     Whole,
+    /// The end of the CI job draws near: a red with a message comes before the host cancels with none.
+    Job,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +72,11 @@ impl fmt::Display for Reached {
                 ),
                 "look for a test or a tool that never ends; on a very busy machine, run it again when the machine is free",
             ),
+            Limit::Job => (
+                "the time limit of this CI job, before the host would cancel it with no word"
+                    .to_owned(),
+                "make this part faster or split it, for example with fake clocks in place of real waits; never raise the limit to pass",
+            ),
         };
         write!(
             out,
@@ -81,6 +90,8 @@ pub(crate) struct Meter {
     pub(crate) job: String,
     limits: Limits,
     begun: Instant,
+    /// When the CI job must end, counted from `begun`.
+    until: Option<Duration>,
     state: Mutex<State>,
 }
 
@@ -102,6 +113,7 @@ impl Meter {
             job: job.to_owned(),
             limits,
             begun: Instant::now(),
+            until: until(std::env::var(UNTIL).ok().as_deref(), SystemTime::now()),
             state: Mutex::default(),
         }
     }
@@ -161,7 +173,9 @@ impl Meter {
             Some((part, from)) => (format!("{} of {part}", self.job), at.saturating_sub(*from)),
             None => (self.job.clone(), at),
         };
-        let limit = if total >= self.limits.work {
+        let limit = if self.until.is_some_and(|until| at >= until) {
+            Limit::Job
+        } else if total >= self.limits.work {
             Limit::Work
         } else if passed >= self.limits.whole {
             Limit::Whole
@@ -178,6 +192,12 @@ impl Meter {
             passed,
         })
     }
+}
+
+/// The time left from `now` to the end that the CI job names. A value that is not a whole number of seconds is no end.
+fn until(given: Option<&str>, now: SystemTime) -> Option<Duration> {
+    let end = UNIX_EPOCH + Duration::from_secs(given?.trim().parse().ok()?);
+    Some(end.duration_since(now).unwrap_or_default())
 }
 
 pub(crate) fn limits() -> Limits {
@@ -292,6 +312,33 @@ mod tests {
         }
         job.begin_part_at(S(1600), "packages/api");
         assert_eq!(limit(&job, 1601, Some(1)), None);
+    }
+
+    #[test]
+    fn a_ci_job_near_its_end_is_stopped_red_with_a_message_before_the_host_cancels_it() {
+        let mut job = meter();
+        job.until = until(Some("1100"), UNIX_EPOCH + S(1000));
+        job.begin_part_at(S(0), "packages/web");
+        job.start_at(S(0));
+        assert_eq!(limit(&job, 99, Some(1)), None);
+        let reached = job.reached_at(S(100), Some(S(2)));
+        assert_eq!(
+            reached.as_ref().map(|reached| reached.limit),
+            Some(Limit::Job)
+        );
+        let told = reached
+            .map(|reached| reached.to_string())
+            .unwrap_or_default();
+        for text in [
+            "js-test of packages/web was stopped by the time limit of this CI job",
+            "Next step: make this part faster or split it",
+        ] {
+            assert!(told.contains(text), "{told}");
+        }
+        assert_eq!(until(Some("900"), UNIX_EPOCH + S(1000)), Some(S(0)));
+        for unread in [None, Some(""), Some("soon"), Some("-5")] {
+            assert_eq!(until(unread, UNIX_EPOCH + S(1000)), None, "{unread:?}");
+        }
     }
 
     #[test]

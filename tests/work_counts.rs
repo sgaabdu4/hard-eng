@@ -126,3 +126,33 @@ fn check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_ch
     assert!(repo.run("verify")?.status.success());
     Ok(())
 }
+
+/// GitHub cancels a job at its limit with no word. Hard Eng stops the part first, red, and names it.
+#[test]
+fn a_ci_job_near_its_end_stops_red_with_the_part_named_before_the_host_cancels_it()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("limit-job-end")?;
+    repo.append(
+        "packages/shared/src/clock.ts",
+        "\nexport const touched = 1;\n",
+    )?;
+    let file = "packages/shared/src/slow.test.ts";
+    fs::write(
+        repo.root.join(file),
+        "import { test } from \"bun:test\";\ntest(\"waits\", async () => { await Bun.sleep(120_000); }, 200_000);\n",
+    )?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let until = (now.as_secs() + 20).to_string();
+    let begun = std::time::Instant::now();
+    let out = repo.run_with_env("verify", &[("HARD_ENG_UNTIL", until.as_str())])?;
+    let told = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    assert!(begun.elapsed().as_secs() < 90, "{told}");
+    for part in [
+        "was stopped by the time limit of this CI job",
+        "Next step: make this part faster or split it",
+    ] {
+        assert!(told.contains(part), "no {part:?} in {told}");
+    }
+    Ok(())
+}
