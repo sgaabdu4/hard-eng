@@ -654,6 +654,13 @@ fn refuse_listed(
         ));
     }
     for folder in separate {
+        let own = git::read_project_file(root, &graph::join(folder, MANIFEST));
+        let own = own.and_then(|own| serde_json::from_slice::<serde_json::Value>(&own).ok());
+        if own.is_some_and(|own| own.get("workspaces").is_some()) {
+            return Err(CheckError(format!(
+                "{folder}/package.json has workspaces, and a folder of packages in hard-eng.json is one package. Next step: remove workspaces from {folder}/package.json, or list those folders in packages instead of {folder}."
+            )));
+        }
         for name in [MANIFEST, "bun.lock"] {
             let file = graph::join(folder, name);
             if !listed.contains(&file) {
@@ -664,6 +671,22 @@ fn refuse_listed(
         }
     }
     Ok(())
+}
+
+/// The install of the root does not count for a folder of `packages`.
+pub(crate) fn uninstalled(loaded: &Loaded) -> Option<&String> {
+    loaded.separate.iter().find(|folder| {
+        let place = loaded.root.join(folder);
+        !place.join("node_modules").is_dir() && !crate::key::installs_nothing(&place)
+    })
+}
+
+pub(crate) fn refuse_uninstalled(loaded: &Loaded) -> Result<(), CheckError> {
+    uninstalled(loaded).map_or(Ok(()), |folder| {
+        Err(CheckError(format!(
+            "no packages are installed in {folder}, so it cannot be judged. Next step: run bun install in {folder}."
+        )))
+    })
 }
 
 fn refuse_nested_settings(

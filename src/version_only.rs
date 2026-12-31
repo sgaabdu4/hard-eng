@@ -431,7 +431,8 @@ pub(crate) fn between(
 }
 
 /// If the job `packages` of this project judges each package that the files can bring: it reads
-/// the lock at the top of the project, and each package file belongs to that lock.
+/// the lock at the top of the project and that of each folder of `packages`, and each package file
+/// belongs to one of those.
 pub(crate) fn is_judged_by_packages(
     root: &Path,
     edits: &[Edit],
@@ -441,15 +442,22 @@ pub(crate) fn is_judged_by_packages(
     if !edits.iter().all(is_named) {
         return Ok(false);
     }
-    let own = format!("{}{LOCK}", git::prefix(root)?);
+    let prefix = git::prefix(root)?;
+    let own = format!("{prefix}{LOCK}");
+    let listed = crate::graph::separate(root).into_iter();
+    let judged: BTreeSet<String> = listed
+        .map(|folder| format!("{prefix}{folder}/{LOCK}"))
+        .chain([own.clone()])
+        .collect();
     let there: BTreeSet<String> = git::files_at(&git::repository(root)?, to, ".")?
         .into_iter()
         .collect();
     let has_manifest = there.contains(&joined(split(&own).0, MANIFEST));
     let is_judged = |edit: &Edit| {
         let lock = above(&edit.path, LOCK, |lock| there.contains(lock));
-        edit.path == own
-            || split(&edit.path).1 == MANIFEST && lock.is_some_and(|(lock, _)| lock == own)
+        lock.is_some_and(|(lock, _)| {
+            judged.contains(&lock) && (edit.path == lock || split(&edit.path).1 == MANIFEST)
+        })
     };
     Ok(has_manifest && there.contains(&own) && edits.iter().all(is_judged))
 }
