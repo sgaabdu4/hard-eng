@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "outcome": "An agent can no longer talk the person into a skip, get past the Git hook or a direct merge in Codex before its hooks are trusted, or switch off file length, format and dead code with one mark for every file.",
+  "scope": "The turn end, the files that install writes for Codex, and which linguist marks count. Narrow marks on a folder, a generator's name or one file count as before. Assumed: the person's own words in the session may name a skip.",
+  "undo": "Revert the three commits of this request; a re-install then leaves .codex/rules/hard-eng.rules in place, delete it by hand.",
+  "flow": [
+    "flowchart LR\n  A[skip<br/>offered] --> B[turn<br/>ends]\n  C[mark for<br/>all files] --> D[checks<br/>off]",
+    "flowchart LR\n  A[skip<br/>offered] --> B{person<br/>said it?}\n  B -- no --> S[turn end<br/>blocks]\n  B -- yes --> E[turn<br/>ends]\n  C[mark for<br/>all files] --> J[files still<br/>judged]"
+  ],
+  "criteria": [
+    {
+      "id": "skip-offer",
+      "text": "A last message that offers a skip the person did not ask for blocks the turn end once; quotes, reports and the person's own word pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/hook.rs",
+        "test": "a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped"
+      }
+    },
+    {
+      "id": "codex-rules",
+      "text": "Install writes Codex rules that refuse a direct merge, --no-verify and a changed hooks path before any hook is trusted.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/install.rs",
+        "test": "install_makes_codex_refuse_the_ways_around_before_its_hooks_are_trusted"
+      }
+    },
+    {
+      "id": "catch-all-mark",
+      "text": "A linguist mark that hits every file of a kind leaves no file out; a mark on a folder, a generator's name or one file still does.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/format_left.rs",
+        "test": "a_mark_for_every_file_leaves_no_file_out_and_a_mark_on_a_folder_or_a_name_does"
+      }
+    },
+    {
+      "id": "old-move",
+      "text": "Moving off the old version ends with the new Codex rules file in place.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_version.rs",
+        "test": "one_command_takes_the_older_version_out_and_keeps_what_is_the_projects"
+      }
+    }
+  ]
+}
