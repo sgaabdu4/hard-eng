@@ -273,8 +273,11 @@ impl Old {
             }
             self.files.push(path);
         }
-        let stays = |link: &String| {
-            let skill = link.strip_prefix(SKILL_LINKS);
+        // A skill whose guide the project changed is its own now: all of its files stay, so it still runs.
+        let stays = |path: &String| {
+            let skill = [SKILL_LINKS, SKILLS]
+                .iter()
+                .find_map(|folder| path.strip_prefix(folder)?.split('/').next());
             let text = skill.map(|skill| format!("{SKILLS}{skill}/SKILL.md"));
             text.is_some_and(|text| self.changed.contains(&text))
         };
