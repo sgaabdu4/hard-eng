@@ -4905,23 +4905,60 @@ fn total_test(fault: &str) -> String {
 /// #2127: Deno runs the test from the folder of its settings, and only a failed assertion counts as the fault.
 #[test]
 fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
-    for (name, fault, settings) in [
-        ("review-case-deno", "AssertionError", "functions/deno.json"),
-        ("review-case-deno-error", "Error", "functions/deno.json"),
+    let narrow = "{\"tasks\": {\"test\": \"deno test --allow-read\"}}\n";
+    for (name, fault, settings, head) in [
+        (
+            "review-case-deno",
+            "AssertionError",
+            "functions/deno.json",
+            None,
+        ),
+        (
+            "review-case-deno-error",
+            "Error",
+            "functions/deno.json",
+            None,
+        ),
         (
             "review-case-deno-bare",
             "AssertionError",
             "functions/notes.json",
+            None,
+        ),
+        (
+            "review-case-deno-lock",
+            "AssertionError",
+            "functions/deno.json",
+            None,
+        ),
+        (
+            "review-case-deno-rights",
+            "AssertionError",
+            "functions/deno.json",
+            Some(narrow),
         ),
     ] {
         let lab = Lab::new(name)?;
         lab.git(&["switch", "-q", "main"])?;
         lab.commit(settings, "{}\n")?;
+        if name.ends_with("lock") {
+            let stale =
+                "{\"version\":\"5\",\"workspace\":{\"dependencies\":[\"jsr:@std/assert@1\"]}}\n";
+            lab.commit("functions/deno.lock", stale)?;
+        }
         lab.git(&["switch", "-q", "-C", "work", "main"])?;
         lab.commit(TOTAL, &total("-"))?;
         command::link_tools(&lab.data.join("hard-eng/tools"))?;
         lab.reply(&must_fix(TOTAL))?.is(1, "repair");
-        lab.commit(TOTAL_TEST, &total_test(fault))?;
+        let test = total_test(fault);
+        let test = match head {
+            Some(text) => {
+                lab.commit(settings, text)?;
+                test.replace("    throw", "    Deno.env.get(\"HOME\");\n    throw")
+            }
+            None => test,
+        };
+        lab.commit(TOTAL_TEST, &test)?;
         let bare = lab.show()?;
         bare.refuses("nothing shows yet that the must-fix point 1 is repaired");
         let asked = "give the command that showed it and what it gave before and after the repair";
@@ -4931,8 +4968,15 @@ fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
         assert_eq!(kept.code, Some(0), "{kept:?}");
         lab.commit(TOTAL, &total("+"))?;
         let brief = lab.show()?;
-        if fault == "Error" {
-            brief.refuses("Point 1: ");
+        if fault == "Error" || head.is_some() {
+            brief.refuses("Point 1: on the old code");
+            assert!(
+                brief
+                    .err
+                    .contains("the test stops on an error before its own check fails"),
+                "{brief:?}"
+            );
+            assert!(!brief.out.contains("failed before the repair"), "{brief:?}");
             let asked =
                 "the command that showed the fault and what it gave before and after the repair";
             assert!(brief.err.contains(asked), "{brief:?}");
