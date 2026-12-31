@@ -3,10 +3,6 @@
   "outcome": "A request shows each changed screen before and after, and the way it works before and after.",
   "scope": "The pictures that `look` took, and the pictures that tests keep in Git. At most four screens are shown, more are counted. On GitLab nothing is shown. No check asks for the pictures. A new plan draws the way before and the new way in Mermaid, or says in a sentence why it stays; a plan of repairs only needs none.",
   "undo": "Revert the commit.",
-  "flow": [
-    "flowchart TD\n  plan[plan] --> request[request]",
-    "flowchart TD\n  plan[plan with<br/>its drawings] --> request[request]\n  look[pictures] --> request"
-  ],
   "criteria": [
     {
       "id": "pages",

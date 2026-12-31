@@ -3,10 +3,6 @@
   "outcome": "A changed program in a language that no job builds or tests is no pass until hard-eng.json names what judges it.",
   "scope": "check, verify, the turn end and the push gate.",
   "undo": "Revert the commits of this request. No step outside Git.",
-  "flow": [
-    "flowchart TD\n  change[changed<br/>program<br/>in Rust] --> check[check:<br/>no job<br/>judges it]\n  check --> pass[pass]",
-    "flowchart TD\n  change[changed<br/>program<br/>in Rust] --> named{named in<br/>hard-eng<br/>.json?}\n  named -- no --> stop[no pass]\n  named -- yes --> pass[pass]"
-  ],
   "criteria": [
     {
       "id": "named-only-with-a-judge",
