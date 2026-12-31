@@ -1,0 +1,127 @@
+//! A branch in a stack: the setting that `gh pr create` reads names the branch below it.
+
+use super::{AGAIN, Branch, Default, Push, Work, is_proto};
+use crate::git::{self, MergeBaseError, shell_word};
+use crate::work::CheckError;
+use std::fs;
+use std::path::Path;
+
+/// Whether the settings of the clone may name the base of a request. Git reads them only then, so a push of no stack
+/// starts no more Git than before; a file that takes in others counts as one that may.
+fn may_name_a_base(root: &Path) -> bool {
+    let text = git::common_dir(root).map(|common| fs::read(common.join("config")));
+    let Ok(Ok(text)) = text else {
+        return true;
+    };
+    let text = text.to_ascii_lowercase();
+    [&b"gh-merge-base"[..], b"[include"]
+        .iter()
+        .any(|word| text.windows(word.len()).any(|part| part == *word))
+}
+
+/// Whether `commit` holds `older`.
+fn holds(root: &Path, commit: &str, older: &str) -> Result<bool, CheckError> {
+    match git::merge_base(root, older, commit) {
+        Ok(one) => Ok(one == older),
+        Err(MergeBaseError::Git(error)) => Err(error.into()),
+        Err(_) => Ok(false),
+    }
+}
+
+impl Push<'_> {
+    /// Why a branch that stands on another one in a stack is not pushed: the setting that `gh pr create` reads names that
+    /// branch as the base of its request, and this branch lacks its newest commit, as this push or the last fetch has it.
+    pub(super) fn behind_its_stack(
+        &self,
+        branch: &Branch<'_>,
+        commit: &str,
+    ) -> Result<Option<String>, CheckError> {
+        // The branch below is one of `origin`, as are the default branch and the branch for work.
+        if self.remote != "origin" {
+            return Ok(None);
+        }
+        if !may_name_a_base(&self.full) {
+            return Ok(None);
+        }
+        let notes = git::request_bases(&self.full)?;
+        if notes.is_empty() {
+            return Ok(None);
+        }
+        let local = match branch.update.local.strip_prefix("refs/heads/") {
+            Some(name) => Some(name.to_owned()),
+            None if branch.update.local == "HEAD" => git::branch(&self.full)?,
+            // A commit pushed by its id is of no branch here, so no setting is its own.
+            None => None,
+        };
+        let Some((local, below)) = local.and_then(|local| {
+            let (_, below) = notes.into_iter().find(|(name, _)| *name == local)?;
+            Some((local, below))
+        }) else {
+            return Ok(None);
+        };
+        let default = match &self.work {
+            Some(work) => Some(work.default.clone()),
+            None => git::remote_default(&self.full, self.remote)?,
+        };
+        let is_landing = |name: &str| {
+            Some(name) == default.as_deref()
+                || self.work.as_ref().is_some_and(|work| work.named == name)
+        };
+        if below == branch.name || is_landing(&below) || is_landing(branch.name) || is_proto(&below)
+        {
+            return Ok(None);
+        }
+        let word = |text: &str| shell_word(Path::new(text));
+        let setting = format!("branch.{local}.gh-merge-base");
+        let shown = format!("origin/{below}");
+        let said = format!(
+            "this branch stands on {below} in a stack (`git config {}` names it as the base of the request)",
+            word(&setting)
+        );
+        // The same push may bring the branch below too, as `gh stack push` does after a rebase of the whole stack.
+        let tip = match self.pushed.get(&below) {
+            Some(tip) => tip.clone(),
+            None => match git::resolve(&self.full, &format!("refs/remotes/{shown}")) {
+                Ok(tip) => tip,
+                Err(_) => {
+                    return Ok(Some(format!(
+                        "{said}, and {shown} is not known here. Next step: run `git fetch origin {}`. When {below} has landed and is gone, run `git rebase --onto origin/<the branch it went into> <the last commit of {below}>` and `git config --unset {}`, {AGAIN}",
+                        word(&below),
+                        word(&setting)
+                    )));
+                }
+            },
+        };
+        if holds(&self.full, commit, &tip)? {
+            return Ok(None);
+        }
+        let own = git::resolve(&self.full, &format!("refs/heads/{below}")).ok();
+        if let Some(own) = own.filter(|own| *own != tip)
+            && holds(&self.full, commit, &own)?
+        {
+            return Ok(Some(format!(
+                "{said}, and the {below} of this clone has commits that {shown} lacks. Next step: push {below} first, or both in one push: `git push origin {} {}`.",
+                word(&below),
+                word(&local)
+            )));
+        }
+        // A branch whose rebase left only landed commits shared with the branch below, as after that one landed by a squash,
+        // stands on the base branch now, and the setting is old.
+        let landed = match (&self.work, &self.default) {
+            (Some(Work { tip: Some(tip), .. }), _) | (_, Default::Tip(tip)) => Some(tip),
+            _ => None,
+        };
+        if let (Some(landed), Ok(shared)) = (landed, git::merge_base(&self.full, commit, &tip))
+            && holds(&self.full, landed, &shared)?
+        {
+            return Ok(Some(format!(
+                "{said}, and this branch shares with {shown} only commits that the base branch holds, as after {below} landed. Next step: run `git config --unset {}`, {AGAIN}",
+                word(&setting)
+            )));
+        }
+        Ok(Some(format!(
+            "{said}, and {shown} has commits that this branch lacks, so its request would be judged and merged on an old {below}. Next step: run `git fetch origin` and `git rebase {}` (in a stack of `gh stack`: `gh stack rebase`), check again, {AGAIN}",
+            word(&shown)
+        )))
+    }
+}
