@@ -323,8 +323,11 @@ const FILLER: [&str; 11] = [
 /// The name of the environment variable in `test.skip(<check of process.env.NAME>, "<reason>")` inside a test, when the
 /// check reads nothing else and the reason names NAME in at least four words with no filler. The run tells such a skip.
 fn honest_skip<'t>(code: Code<'t>, member: Node<'t>) -> Option<&'t str> {
+    // Only a skip is told as skipped by the run; fixme and the others stay switch-offs.
     let call = member.parent().filter(|call| {
-        call.kind() == "call_expression" && field(*call, "function") == Some(member)
+        call.kind() == "call_expression"
+            && field(*call, "function") == Some(member)
+            && code.property(member) == Some("skip")
     })?;
     let [condition, reason] = code::arguments(call)[..] else {
         return None;
@@ -337,9 +340,11 @@ fn honest_skip<'t>(code: Code<'t>, member: Node<'t>) -> Option<&'t str> {
     });
     let name = environment_name(code, condition)?;
     let words = code.said(reason);
-    let words = words
-        .strip_prefix('"')
-        .and_then(|rest| rest.strip_suffix('"'))?;
+    let words = ['"', '\''].iter().find_map(|quote| {
+        words
+            .strip_prefix(*quote)
+            .and_then(|rest| rest.strip_suffix(*quote))
+    })?;
     let parts: Vec<String> = words
         .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
         .filter(|part| !part.is_empty())
@@ -383,13 +388,22 @@ fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
             .filter_map(|(key, _)| key.as_str().map(str::to_owned))
             .collect()
     };
+    // GitHub runs only the .yml and .yaml files of the folder itself.
     for entry in entries.flatten() {
-        let Ok(text) = std::fs::read(entry.path()) else {
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| crate::work::is_yaml(name)) else {
             continue;
         };
-        let Ok(workflow) = yaml_serde::from_slice::<yaml_serde::Value>(&text) else {
+        let path = format!(".github/workflows/{name}");
+        let Some(text) = git::read_project_file(&top, &path) else {
             continue;
         };
+        let Ok(mut workflow) = yaml_serde::from_slice::<yaml_serde::Value>(&text) else {
+            continue;
+        };
+        if workflow.apply_merge().is_err() {
+            continue;
+        }
         let jobs = workflow.get("jobs").and_then(yaml_serde::Value::as_mapping);
         for (_, job) in jobs.into_iter().flatten() {
             let steps = job.get("steps").and_then(yaml_serde::Value::as_sequence);
@@ -422,8 +436,8 @@ fn first_statement(block: Node<'_>) -> Option<Node<'_>> {
         .find(|node| node.kind() != "comment")
 }
 
-/// Whether a function is the body of a test, or of a step that a test opens with: a test whose whole work is one step
-/// returns from that step as from the test. A hook, or a step after other work, is no start of a test.
+/// Whether a function is the body of a test, or of the one step that is a test's whole work: such a test returns from that
+/// step as from the test. A hook, or a step beside other work, is no start of a test.
 fn opens_a_test<'t>(code: Code<'t>, function: Node<'t>) -> bool {
     let Some(called) = code::taker(function).and_then(|call| field(call, "function")) else {
         return false;
@@ -447,11 +461,11 @@ fn opens_a_test<'t>(code: Code<'t>, function: Node<'t>) -> bool {
     let outer = block
         .and_then(|block| block.parent())
         .filter(|outer| code::is_function(*outer));
-    block.and_then(first_statement) == Some(statement)
+    block.map(children) == Some(vec![statement])
         && outer.is_some_and(|outer| opens_a_test(code, outer))
 }
 
-/// A test whose body starts with `if (<condition>) return;` passes with no check where the condition holds.
+/// A test whose body starts with `if (<condition>) { ...; return; }` passes with no check where the condition holds.
 fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
     let Some((text, tree)) = read(root, path) else {
         return Vec::new();
@@ -463,8 +477,16 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         text: &text,
         index: &index,
     };
-    let is_bare =
-        |node: Node<'_>| node.kind() == "return_statement" && node.named_child_count() == 0;
+    // A check of the test is a call of expect or assert, in any form.
+    let checks = |node: Node<'_>| {
+        below(node).into_iter().any(|call| {
+            call.kind() == "call_expression"
+                && field(call, "function").is_some_and(|called| {
+                    let said = code.said(called);
+                    said.starts_with("expect") || said.starts_with("assert")
+                })
+        })
+    };
     let mut rows = BTreeSet::new();
     for function in below(top)
         .into_iter()
@@ -481,15 +503,12 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         let Some(then) = field(guard, "consequence") else {
             continue;
         };
-        let inner: Vec<Node<'_>> = children(then)
-            .into_iter()
-            .filter(|node| node.kind() != "comment")
-            .collect();
-        let quiet = match inner.as_slice() {
-            _ if is_bare(then) => Some(then),
-            [only] if then.kind() == "statement_block" && is_bare(*only) => Some(*only),
-            _ => None,
+        // The guard ends the test with a return, with or without a value, and checks nothing on its way.
+        let last = match then.kind() {
+            "statement_block" => children(then).last().copied(),
+            _ => Some(then),
         };
+        let quiet = last.filter(|last| last.kind() == "return_statement" && !checks(then));
         if let Some(quiet) = quiet {
             rows.insert(quiet.start_position().row);
         }
