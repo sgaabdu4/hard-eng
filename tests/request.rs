@@ -131,7 +131,7 @@ fn write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture() ->
 
     let ran = request(&root, &["write", "--base", "main"])?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
-    let list = "before and then after:\n\n1. test/goldens/late.png (new, so one picture)\n2. test/goldens/orders.png\n";
+    let list = "marks what changed:\n\n1. test/goldens/late.png (new, so one picture)\n2. test/goldens/orders.png\n";
     assert!(ran.out.ends_with(list), "{}", ran.out);
     let mut seen = Vec::new();
     for (file, words) in attached(&ran.err) {
@@ -170,6 +170,95 @@ fn write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture() ->
         "{}",
         ran.err
     );
+    Ok(())
+}
+
+/// A PNG of `width` by `height` points, white but for a black block at `[left, top, right, bottom]`.
+fn picture(width: u32, height: u32, block: [u32; 4]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let [left, top, right, bottom] = block;
+    let mut points = Vec::new();
+    for y in 0..height {
+        for x in 0..width {
+            let is_block = (left..right).contains(&x) && (top..bottom).contains(&y);
+            points.extend(if is_block { [0, 0, 0, 255] } else { [255; 4] });
+        }
+    }
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&points)?;
+    writer.finish()?;
+    Ok(file)
+}
+
+/// The colour of the point at `x`, `y` of a PNG file.
+fn colour(file: &str, x: usize, y: usize) -> Result<[u8; 4], Box<dyn Error>> {
+    let mut reader =
+        png::Decoder::new(std::io::BufReader::new(std::fs::File::open(file)?)).read_info()?;
+    let mut points = vec![0; reader.output_buffer_size().ok_or("no size")?];
+    let frame = reader.next_frame(&mut points)?;
+    let at = (y * usize::try_from(frame.width)? + x) * 4;
+    Ok(points.get(at..at + 4).ok_or("outside")?.try_into()?)
+}
+
+#[test]
+fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> Tested {
+    let root = project("request-marks", "Home", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    let none = [0; 4];
+    support::write(&root, "test/widget/card_test.dart", "void main() {}\n")?;
+    for name in ["goldens/home", "goldens/tiny", "widget/card"] {
+        let file = root.join(format!("test/{name}.png"));
+        std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        std::fs::write(file, picture(800, 600, none)?)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "the first pictures"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    let block = [300, 200, 420, 280];
+    std::fs::write(
+        root.join("test/goldens/home.png"),
+        picture(800, 600, block)?,
+    )?;
+    std::fs::write(
+        root.join("test/widget/card.png"),
+        picture(800, 600, [0, 0, 400, 300])?,
+    )?;
+    std::fs::write(
+        root.join("test/goldens/tiny.png"),
+        picture(800, 600, [5, 5, 7, 7])?,
+    )?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "A block on the home screen"])?;
+
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let list = "A red box marks what changed:\n\n1. test/widget/card.png\n2. test/goldens/home.png\n\nScreens with only a small change, not shown: 1\n";
+    assert!(ran.out.ends_with(list), "{}", ran.out);
+    let files = attached(&ran.err);
+    let words: Vec<&str> = files.iter().map(|(_, words)| words.as_str()).collect();
+    assert_eq!(
+        words,
+        [
+            "test/widget/card.png before",
+            "test/widget/card.png after",
+            "test/goldens/home.png before",
+            "test/goldens/home.png after"
+        ]
+    );
+    let files = files.get(2..).ok_or("no home pictures")?;
+    let red = [230, 0, 0, 255];
+    for (file, words) in files {
+        assert_eq!(colour(file, 284, 240)?, red, "{words}: left edge");
+        assert_eq!(colour(file, 360, 188)?, red, "{words}: top edge");
+        assert_eq!(colour(file, 100, 100)?, [255; 4], "{words}: far away");
+    }
+    let inside = |file: &str| colour(file, 360, 240);
+    assert_eq!(inside(&files[0].0)?, [255; 4]);
+    assert_eq!(inside(&files[1].0)?, [0, 0, 0, 255]);
     Ok(())
 }
 

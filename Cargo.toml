@@ -32,6 +32,7 @@ globset = { version = "0.4.22", default-features = false }
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 nix = { version = "0.32.0", features = ["fs", "poll", "process", "signal", "user"] }
 percent-encoding = "2.3.2"
+png = { version = "0.18.1", features = ["zlib-rs"] }
 process-wrap = { version = "11.1.0", default-features = false, features = ["std", "propagate-thread-death"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = "0.42.0"
