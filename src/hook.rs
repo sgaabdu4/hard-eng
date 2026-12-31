@@ -181,6 +181,15 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let (name, line) = match words {
                 Words::Message(words) => {
                     skip::heard(&event.session, words);
+                    let prompted = Slot::prompted(&event.session);
+                    // Only the first words after a turn end, and no notice of a helper, whose work the turn must judge.
+                    if prompted.read().is_none()
+                        && !approval::is_notice(words)
+                        && let Ok(root) = project(&event)
+                        && let Some(now) = within_limit(root)
+                    {
+                        prompted.keep(&now);
+                    }
                     let long = long::told(&event.session, words);
                     let open = open::told(&event.session, words);
                     let lines = [
@@ -231,6 +240,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         }
         Kind::TurnEnd {
             has_helper,
+            is_busy,
             transcript,
             message,
         } => {
@@ -239,11 +249,17 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let is_continued = event.is_continued;
             let offered = skip::offered(&event.session, message, "the last message")
                 .filter(|_| !is_continued);
-            let (has_helper, transcript) = (*has_helper, transcript.clone());
+            let (has_helper, is_busy, transcript) = (*has_helper, *is_busy, transcript.clone());
+            if has_helper {
+                Slot::prompted(&event.session).forget();
+            }
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);
             let session = event.session.clone();
             let (reply, open) = turn_end(event, has_helper, check, &progress);
+            if is_busy {
+                Slot::prompted(&session).keep(BUSY);
+            }
             let (reply, open) = match (offered, reply) {
                 (None, reply) => (reply, open),
                 (Some(line), Some(Reply::Block(text) | Reply::Tell(text))) => {
@@ -874,6 +890,24 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         .unwrap_or_else(PoisonError::into_inner)
         .clone_from(&tree);
     Slot::turned(&event.session).keep("");
+    // A turn that changed nothing after a clean end judges nothing: what changed before it was not its work. A turn end held
+    // because its check ran out of time is no clean end.
+    let session = &event.session;
+    let left = [
+        Slot::block(session),
+        Slot::open(session),
+        Slot::told_failed(session),
+        Slot::held_out_of_time(session),
+    ];
+    let prompted = Slot::prompted(session);
+    let at_prompt = prompted.read();
+    prompted.forget();
+    if at_prompt.is_some()
+        && left.iter().all(|slot| slot.read().is_none())
+        && at_prompt == tree.as_ref().and_then(|tree| with_head(&root, tree))
+    {
+        return None;
+    }
     let start = Slot::start(&event.session);
     let began = start.read().unwrap_or_default();
     let (began_tree, began_commit) = match began.split_once(' ') {
@@ -1230,6 +1264,26 @@ fn out_of_time(
         "{text} It has no time limit. Repair what it finds before you end the turn.\n{WHOLE_ANSWER}"
     ));
     (Some(reply), Open::Heard)
+}
+
+/// The files and the commit at the person's words, or nothing when reading them takes longer than a check may.
+fn within_limit(root: PathBuf) -> Option<String> {
+    let (sent, got) = mpsc::channel();
+    std::thread::spawn(move || sent.send(tree_and_head(&root)));
+    got.recv_timeout(LIMIT).ok().flatten()
+}
+
+/// Kept in place of a tree while a task of the session that can write runs on after a turn end: no tree equals it.
+const BUSY: &str = "busy";
+
+/// The files and the commit of a checkout, which a turn that changed nothing leaves as they were.
+fn tree_and_head(root: &Path) -> Option<String> {
+    with_head(root, &git::TreeHasher::new(root).hash().ok()?)
+}
+
+fn with_head(root: &Path, tree: &str) -> Option<String> {
+    let head = git::resolve(root, "HEAD").ok()?;
+    Some(format!("{tree} {head}"))
 }
 
 fn unheard(state: String, text: String) -> (Option<Reply>, Open) {

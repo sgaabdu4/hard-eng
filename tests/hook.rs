@@ -2927,6 +2927,111 @@ fn a_session_start_names_an_old_copy_of_an_add_on_in_the_project() -> Tested {
 }
 
 #[test]
+fn a_turn_that_changes_nothing_after_a_clean_end_is_quiet_though_another_session_wrote_before_it()
+-> Tested {
+    let repo = workspace("hook-read-only-turn")?;
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    session.start("startup")?;
+    let long: String = (0..1200)
+        .map(|at| format!("export const v{at} = {at};\n"))
+        .collect();
+    write(&repo.root, "packages/shared/src/made/big.ts", &long)?;
+    hears(&session, "look at the page")?;
+    assert_eq!(session.turn_end()?, Value::Null, "a read-only turn");
+    hears(&session, "now change the list")?;
+    repo.append(LIST, "\nexport const more = 1;\n")?;
+    let found = session.blocked()?;
+    assert!(found.contains("made/big.ts"), "{found}");
+    hears(&session, "only look again")?;
+    assert_ne!(
+        session.turn_end()?,
+        Value::Null,
+        "an open block is told again"
+    );
+
+    let fresh = |name: &str| -> Result<(Repo, Session), Box<dyn Error>> {
+        let repo = workspace(name)?;
+        let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+        session.start("startup")?;
+        hears(&session, "first")?;
+        assert_eq!(session.turn_end()?, Value::Null);
+        Ok((repo, session))
+    };
+    let dirty = "\nexport const   dirty = 1;\n";
+    // A helper of the session wrote while no turn ran, and its end comes as a notice.
+    let (repo, session) = fresh("hook-quiet-notice")?;
+    repo.append(LIST, dirty)?;
+    hears(&session, "<task-notification>done</task-notification>")?;
+    assert_ne!(session.turn_end()?, Value::Null, "the work of a helper");
+    // A turn that the person stopped has no turn end, so the next words keep no tree.
+    let (repo, session) = fresh("hook-quiet-stopped")?;
+    hears(&session, "change it")?;
+    repo.append(LIST, dirty)?;
+    hears(&session, "stop, only look")?;
+    assert_ne!(
+        session.turn_end()?,
+        Value::Null,
+        "the edits of a stopped turn"
+    );
+    // A commit changes no file, but its commits are judged.
+    let (repo, session) = fresh("hook-quiet-commit")?;
+    repo.append(LIST, dirty)?;
+    hears(&session, "commit it")?;
+    git(&repo.root, &["commit", "-qam", "dirty"])?;
+    assert_ne!(session.turn_end()?, Value::Null, "a commit of the turn");
+    // A turn end held because its check ran out of time is no clean end: the check it owes still runs.
+    let (repo, mut session) = fresh("hook-quiet-slow")?;
+    hears(&session, "change it")?;
+    repo.append(LIST, FAULTS)?;
+    let records = repo.xdg.join("hard-eng/records");
+    let bin = git_after(
+        &repo.xdg,
+        &records,
+        "js-lint.evidence.json",
+        "exec sleep 60",
+    )?;
+    session.env = vec![("PATH", bin)];
+    let slow = session.blocked()?;
+    assert!(slow.contains("did not finish in 10 seconds"), "{slow}");
+    session.env = Vec::new();
+    hears(&session, "stop, only look")?;
+    let owed = session.blocked()?;
+    assert!(!owed.contains("did not finish"), "{owed}");
+    // A helper or a shell still running at a clean turn end can write after it: the next turn judges what it wrote.
+    for kind in ["subagent", "local_bash"] {
+        let (repo, session) = fresh(&format!("hook-quiet-running-{kind}"))?;
+        hears(&session, "start the tests")?;
+        let mut running = session.stop(false);
+        running["background_tasks"] = json!([{ "type": kind }]);
+        session.reply(&running)?;
+        repo.append(LIST, dirty)?;
+        hears(&session, "status?")?;
+        assert_ne!(session.turn_end()?, Value::Null, "the work of a {kind}");
+        let (repo, session) = fresh(&format!("hook-quiet-ended-{kind}"))?;
+        hears(&session, "start the tests")?;
+        let mut running = session.stop(false);
+        running["background_tasks"] = json!([{ "type": kind }]);
+        session.reply(&running)?;
+        hears(&session, "status?")?;
+        let ended = session.turn_end()?;
+        assert!(
+            ended.is_null() || ended.to_string().contains("so it checked nothing"),
+            "the {kind} ended: {ended}"
+        );
+        hears(&session, "next")?;
+        assert_eq!(session.turn_end()?, Value::Null, "told once");
+        repo.append(LIST, dirty)?;
+        hears(&session, "only look")?;
+        assert_eq!(
+            session.turn_end()?,
+            Value::Null,
+            "nothing ran at the last end"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check() -> Tested {
     let repo = workspace("hook-start-line")?;
     let root = &repo.root;

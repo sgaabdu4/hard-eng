@@ -27,6 +27,8 @@ pub(super) enum Kind {
     },
     TurnEnd {
         has_helper: bool,
+        /// A task of the session still runs and can write after the turn end.
+        is_busy: bool,
         transcript: Option<PathBuf>,
         /// The last message of the turn.
         message: String,
@@ -294,6 +296,7 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
                 .iter()
                 .flatten()
                 .any(|task| ["subagent", "workflow", "teammate"].contains(&task.kind.as_str())),
+            is_busy: input.background_tasks.iter().flatten().next().is_some(),
             transcript: input.transcript_path,
             message: input.last_assistant_message,
         },
@@ -340,6 +343,7 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
         },
         "Stop" if is_main && is_own_end => Kind::TurnEnd {
             has_helper: false,
+            is_busy: false,
             transcript: None,
             message: String::new(),
         },

@@ -71,6 +71,11 @@ impl Slot {
         Slot::of("turn-own-fault", session.as_bytes())
     }
 
+    /// The tree when the person last wrote to one session.
+    pub(super) fn prompted(session: &str) -> Slot {
+        Slot::of("turn-prompted", session.as_bytes())
+    }
+
     /// What the last start of one session said.
     pub(super) fn greeted(session: &str) -> Slot {
         Slot::of("turn-greeted", session.as_bytes())
