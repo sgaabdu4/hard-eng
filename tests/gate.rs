@@ -932,17 +932,17 @@ fn the_lint_part_refuses_a_command_that_nothing_names_and_a_new_door_for_tests()
 fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Tested {
     let world = World::new("gate-notes", &["one::works"])?;
     let root = ruled(&world)?;
-    fs::write(root.join("old.txt"), "the old part\n")?;
+    fs::write(root.join("rules/c.yml"), "id: old-part\nlanguage: Go\n")?;
     commit_all(&root, "the old part")?;
     git_in(&root, &["tag", "hard-eng-0.1.0"])?;
-    fs::remove_file(root.join("old.txt"))?;
+    fs::remove_file(root.join("rules/c.yml"))?;
     fs::create_dir_all(root.join("release"))?;
     fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
     let notes = "Intro.\n\n## New in 0.2.0\n\n- **Sums:** they add up.\n* **Old part:** it is gone.\n\n**Do you have an earlier version?**\n- not a claim\n";
     fs::write(root.join("release/notes.md"), notes)?;
     let three = format!("{TWO_TESTS}\n#[test]\nfn adds() {{ run(); }}\n");
     fs::write(root.join("tests/one.rs"), &three)?;
-    commit_all(&root, "0.2.0")?;
+    commit_all(&root, "0.2.0\n\nNotes: Old part")?;
     for (rows, why) in [
         ("", "Sums: no row in release/proof.tsv"),
         (
@@ -951,8 +951,8 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
         ),
         ("Sums\tone::nothing\n", "Sums: no test one::nothing"),
         (
-            "Sums\tone::adds\nOld part\tGone: the old part\n",
-            "no commit since hard-eng-0.1.0 says Gone: the old part",
+            "Sums\tone::adds\nOld part\tGone: old-part (Go)\n",
+            "no commit since hard-eng-0.1.0 says Gone: old-part (Go)",
         ),
     ] {
         fs::write(root.join("release/proof.tsv"), rows)?;
@@ -962,9 +962,9 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
         assert!(ran.err.contains(why), "{rows}: {}", ran.err);
         assert!(!ran.err.contains("not a claim"), "{}", ran.err);
     }
-    commit_all(&root, "Gone: the old part's twin, rule 13: a longer name")?;
+    commit_all(&root, "Gone: old-part (Go)'s twin, rule 13: a longer name")?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(1));
-    commit_all(&root, "Gone: `the old part`, rule 13: nobody used it")?;
+    commit_all(&root, "Gone: `old-part (Go)`, rule 13: nobody used it")?;
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
     // A version that is not out has its lines.
     fs::write(
@@ -1370,25 +1370,54 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     // A version on top of one that is not out yet keeps the lines of both: one release can hold them. A line that the notes
     // no longer hold takes the right of its code with it.
     fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.3.0\"\n")?;
-    fs::write(root.join("release/proof.tsv"), "Next\tone::adds\n")?;
+    fs::write(
+        root.join("release/proof.tsv"),
+        "Next\tone::adds\nSums\tone::adds\n",
+    )?;
     for (notes, code) in [
         ("## New in 0.3.0\n\n- **Next:** it adds more.\n", 1),
+        // A second section is no place for them: only the lines of this version are proven.
         (
             "## New in 0.3.0\n\n- **Next:** it adds more.\n\n## New in 0.2.0\n\n- **Sums:** they add up.\n",
+            1,
+        ),
+        (
+            "## New in 0.3.0\n\n- **Next:** it adds more.\n- **Sums:** they add up.\n",
             0,
         ),
     ] {
+        fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.3.0\"\n")?;
+        fs::write(
+            root.join("release/proof.tsv"),
+            "Next\tone::adds\nSums\tone::adds\n",
+        )?;
         fs::write(root.join("release/notes.md"), notes)?;
         commit_all(&root, "Version 0.3.0")?;
         let ran = world.gate_in(&root, &["lint"], &[])?;
         assert_eq!(ran.code, Some(code), "{notes}: {}", ran.err);
         git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     }
-    // A merge counts for the code that it changes itself.
+    // A merge counts for the code that it changes itself, not for a clean join of both sides.
     git_in(&root, &["checkout", "-q", "-b", "side"])?;
-    fs::write(root.join("README.md"), "side\n")?;
-    commit_all(&root, "a side")?;
+    fs::write(
+        root.join("src/sums.rs"),
+        "pub fn sum() {}\npub fn side() {}\n",
+    )?;
+    commit_all(&root, "a side\n\nNotes: Sums")?;
     git_in(&root, &["checkout", "-q", "-"])?;
+    fs::write(
+        root.join("src/sums.rs"),
+        "pub fn top() {}\n\n\npub fn sum() {}\n",
+    )?;
+    commit_all(&root, "a top\n\nNotes: Sums")?;
+    git_in(
+        &root,
+        &["merge", "-q", "--no-ff", "-m", "Merge a side", "side"],
+    )?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     git_in(&root, &["merge", "-q", "--no-ff", "--no-commit", "side"])?;
     fs::write(root.join("src/merged.rs"), "pub fn merged() {}\n")?;
     commit_all(&root, "Merge side")?;
@@ -1409,7 +1438,8 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
-        ran.err.contains("Gone: quux names nothing that a change"),
+        ran.err
+            .contains("Gone: quux names no test, check, rule or command"),
         "{}",
         ran.err
     );
