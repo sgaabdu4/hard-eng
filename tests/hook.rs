@@ -2793,6 +2793,20 @@ fn a_start_older_than_a_week_is_removed_by_the_next_start() -> Tested {
 }
 
 #[test]
+fn a_session_start_names_an_old_copy_of_an_add_on_in_the_project() -> Tested {
+    let (root, data) = plain("hook-old-add-on")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let copy = "keeps its own copy of an add-on that is not the one of this version";
+    let first = session.context("startup")?;
+    assert!(!first.contains(copy), "{first}");
+    write(&root, ".agents/skills/trello-coordinator/SKILL.md", "old")?;
+    let told = session.context("startup")?;
+    assert!(told.contains(copy), "{told}");
+    assert!(told.contains(".agents/skills/trello-coordinator"), "{told}");
+    Ok(())
+}
+
+#[test]
 fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check() -> Tested {
     let repo = workspace("hook-start-line")?;
     let root = &repo.root;
