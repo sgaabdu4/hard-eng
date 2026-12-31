@@ -490,6 +490,39 @@ fn the_brief_asks_what_the_change_does_not_need_and_such_a_point_stops_nothing()
 }
 
 #[test]
+fn a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch() -> Tested {
+    let lab = Lab::new("review-detached")?;
+    let brief = lab.review(&[])?.out;
+    let other = "A reply from another clone goes as a file to the writer, who stores it with `--reply` in its own checkout: one stored in another clone does not reach the change.";
+    assert!(brief.contains(other), "{brief}");
+    let answer = lab.keyed("main", NONE)?;
+    let folder = lab.top().join("reader");
+    let to = hard_eng::git::path_text(&folder)?;
+    lab.git(&["worktree", "add", "-q", "--detach", to, "HEAD"])?;
+    let reader = Lab {
+        root: folder,
+        data: lab.data.clone(),
+        replies: lab.replies.clone(),
+        person: lab.person.clone(),
+    };
+    lab.git(&["branch", "twin"])?;
+    reader
+        .hand_in("main", &answer)?
+        .refuses("HEAD is detached and is not the tip of exactly one branch");
+    lab.git(&["branch", "-q", "-D", "twin"])?;
+    reader.hand_in("main", &answer)?.is(0, "clean");
+    lab.review(&[])?.is(0, "clean");
+    // A tag of the same name leaves the reader on the branch of the writer.
+    lab.commit("a.txt", "second\n")?;
+    lab.git(&["tag", "work", "main"])?;
+    let head = lab.head()?;
+    reader.git(&["switch", "-q", "--detach", &head])?;
+    reader.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.review(&[])?.is(1, "repair");
+    Ok(())
+}
+
+#[test]
 fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     let lab = Lab::new("review-loop")?;
     let brief = lab.review(&[])?;
@@ -2267,9 +2300,13 @@ fn a_place_with_no_change_to_review_is_refused_with_its_reason() -> Tested {
     lab.git(&["switch", "-q", "--orphan", "alone"])?;
     lab.commit("c.txt", "c\n")?;
     lab.review(&[])?.refuses("share no commit");
+    lab.git(&["branch", "twin", "work"])?;
     lab.git(&["switch", "-q", "--detach", "work"])?;
-    lab.review(&[])?.refuses("HEAD is detached, and");
+    lab.review(&[])?
+        .refuses("HEAD is detached and is not the tip of exactly one branch");
     lab.review(&[])?.refuses("`git switch -c <name>`");
+    lab.git(&["branch", "-q", "-D", "twin"])?;
+    lab.review(&[])?.is_brief(1);
     lab.git(&["switch", "-q", "work"])?;
     lab.review(&[])?.is_brief(1);
     Ok(())

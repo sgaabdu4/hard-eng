@@ -3434,6 +3434,13 @@ pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
         .map(str::to_owned))
 }
 
+/// The local branches whose tip is HEAD.
+pub(crate) fn branches_at_head(root: &Path) -> Result<Vec<String>, GitError> {
+    let args = "for-each-ref --points-at HEAD --format=%(refname:lstrip=2) refs/heads";
+    let out = git(root, &args.split(' ').collect::<Vec<_>>(), None)?;
+    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
+}
+
 /// The branch of a repository that no remote knows yet, when its name is one that Git gives to a first branch.
 pub(crate) fn first_branch(root: &Path) -> Result<Option<String>, GitError> {
     if !git(root, &["remote"], None)?.is_empty() {
