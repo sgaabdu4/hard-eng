@@ -1352,6 +1352,7 @@ fn each_named_value_changes_the_key() -> Fine {
                 bun,
                 flags,
                 packages: &packages,
+                separate: &std::collections::BTreeSet::new(),
                 starts: vec![Start {
                     folder,
                     paths,

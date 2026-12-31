@@ -262,7 +262,7 @@ impl Bench<'_> {
     }
 
     pub(crate) fn edges(&self) -> graph::Edges {
-        graph::script_edges(&self.root, &self.loaded.listed)
+        graph::script_edges(&self.root, &self.loaded.listed, &self.loaded.separate)
     }
 
     pub(crate) fn run(

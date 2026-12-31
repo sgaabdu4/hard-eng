@@ -340,16 +340,16 @@ fn a_listing_that_the_program_cannot_judge_is_refused() -> Tested {
     Ok(())
 }
 
-#[test]
-fn a_copy_of_a_commit_installs_each_listed_folder() -> Tested {
+/// `faults` runs the tests of `web`, which need a package of `web`, in a copy of the commit.
+fn faults_of_a_web_package(name: &str, settings: &str) -> Result<String, Box<dyn Error>> {
     let needs = manifest(
         "web",
         "\"dependencies\": {\"tiny\": \"file:../vendor/tiny\"}, ",
     );
     let locked = lock("web", Some(("tiny", "file:../vendor/tiny")))?;
     let repo = project(
-        "separate-copy",
-        LISTED,
+        name,
+        settings,
         &[
             ("web/package.json", &needs),
             ("web/bun.lock", &locked),
@@ -385,8 +385,19 @@ fn a_copy_of_a_commit_installs_each_listed_folder() -> Tested {
         .output()?;
     let printed = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert_eq!(out.status.code(), Some(0), "{printed}");
+    Ok(printed)
+}
+
+#[test]
+fn a_copy_of_a_commit_installs_each_listed_folder() -> Tested {
+    let printed = faults_of_a_web_package("separate-copy", LISTED)?;
     assert!(
         printed.contains(" killed, 0 survived, 0 not judged") && !printed.contains(" 0 planted"),
+        "{printed}"
+    );
+    let printed = faults_of_a_web_package("separate-copy-root-only", UNLISTED)?;
+    assert!(
+        printed.contains("the tests do not pass without a fault"),
         "{printed}"
     );
     Ok(())
@@ -405,6 +416,7 @@ fn a_listed_folder_that_is_not_installed_is_refused_before_any_job() -> Tested {
             "{command}: {heard}"
         );
     }
+    assert!(!repo.records.exists(), "a job ran");
     let bare = "{\"name\": \"web\", \"private\": true, \"type\": \"module\"}\n";
     let mut repo = project(
         "separate-nothing-to-install",
@@ -501,16 +513,27 @@ fn dead_code_reads_a_listed_folder_with_its_own_manifest() -> Tested {
     Ok(())
 }
 
-/// A turn end reads only the locks that the change touches, so the count tells which one it read.
-#[test]
-fn a_changed_manifest_of_a_listed_folder_judges_the_lock_of_that_folder() -> Tested {
-    let entry = "    \"left-pad\": [\"left-pad@1.3.0\", \"\", {}, \"sha512-left-pad\"],\n\n    \"undici-types\":";
-    let more = lock("web", None)?.replacen("    \"undici-types\":", entry, 1);
+/// A turn end reads only the locks that the change touches, so the count tells which one it read:
+/// the root lock holds 6 packages and that of `web` holds 5.
+fn packages_read_at_a_turn_end(name: &str, settings: &str) -> Result<u64, Box<dyn Error>> {
+    let with = |name: &str, extra: &[&str]| -> Result<String, Box<dyn Error>> {
+        let entry = |one: &&str| {
+            format!("    \"{one}\": [\"{one}@1.0.0\", \"\", {{}}, \"sha512-{one}\"],\n\n")
+        };
+        let entries: String = extra.iter().map(entry).collect();
+        let next = "    \"undici-types\":";
+        Ok(lock(name, None)?.replacen(next, &(entries + next), 1))
+    };
+    let (root, web) = (with("site", &["one", "two"])?, with("web", &["three"])?);
     let block = hard_eng::install::marked_block();
     let repo = project(
-        "separate-packages-job",
-        LISTED,
-        &[("web/bun.lock", &more), ("AGENTS.md", &block)],
+        name,
+        settings,
+        &[
+            ("bun.lock", &root),
+            ("web/bun.lock", &web),
+            ("AGENTS.md", &block),
+        ],
     )?;
     git(
         &repo.root,
@@ -560,6 +583,49 @@ fn a_changed_manifest_of_a_listed_folder_judges_the_lock_of_that_folder() -> Tes
     let record: serde_json::Value = serde_json::from_str(&record)?;
     let report = record["evidence"]["path"].as_str().ok_or(said.clone())?;
     let report: serde_json::Value = serde_json::from_slice(&fs::read(report)?)?;
-    assert_eq!(report["packages"], 5, "{report}: {said}");
+    Ok(report["packages"].as_u64().ok_or(said)?)
+}
+
+#[test]
+fn a_changed_manifest_of_a_listed_folder_judges_the_lock_of_that_folder() -> Tested {
+    assert_eq!(
+        packages_read_at_a_turn_end("separate-packages-job", LISTED)?,
+        5
+    );
+    assert_eq!(
+        packages_read_at_a_turn_end("separate-packages-job-unlisted", UNLISTED)?,
+        6
+    );
+    Ok(())
+}
+
+#[test]
+fn an_override_of_a_listed_folder_reaches_the_folder_that_it_names() -> Tested {
+    let needs = manifest(
+        "web",
+        "\"dependencies\": {\"c\": \"1.0.0\"}, \"overrides\": {\"c\": \"file:../vendor/c\"}, ",
+    );
+    let locked = lock("web", Some(("c", "1.0.0")))?
+        .replace("[\"c@1.0.0\", {}]", "[\"c@file:../vendor/c\", {}]");
+    let plain = lock("web", Some(("c", "1.0.0")))?;
+    let changed = ["vendor/c/value.json".to_owned()];
+    for (name, held, wanted) in [
+        ("separate-override", &locked, vec![ONE_PACKAGE, "web"]),
+        ("separate-no-override", &plain, vec![ONE_PACKAGE]),
+    ] {
+        let repo = project(
+            name,
+            LISTED,
+            &[
+                ("web/package.json", &needs),
+                ("web/bun.lock", held),
+                ("vendor/c/package.json", "{\"name\": \"c\"}\n"),
+                ("vendor/c/value.json", "{}\n"),
+            ],
+        )?;
+        let picked = graph::pick(&repo.root, &repo.root, &changed);
+        assert!(!picked.is_all(), "{picked:?}");
+        assert_eq!(picked.packages(), BTreeSet::from_iter(wanted), "{name}");
+    }
     Ok(())
 }

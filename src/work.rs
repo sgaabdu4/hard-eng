@@ -1124,7 +1124,8 @@ fn pick_packages(
     let at_base = graph::packages_of(folder.path(), separate);
     let (by_path, texts) = graph::by_path(root, &[packages, &at_base], listed);
     let paths = documents::as_read(root, paths, [packages, &at_base], listed);
-    let (pick, own_names) = graph::pick_with(folder.path(), root, &paths, forced, by_path);
+    let (pick, own_names) =
+        graph::pick_with(folder.path(), root, &paths, forced, by_path, separate);
     Ok(Picked {
         pick,
         base_packages: at_base,

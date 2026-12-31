@@ -501,8 +501,12 @@ fn hosted(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>),
     };
     let has_packages = is_there("package.json");
     if has_packages {
-        steps.push(Step::packages());
-        on_mac.push(Step::packages());
+        let listed = own.iter().flat_map(|project| &project.packages);
+        let folders = listed.map(|folder| Step::packages_of(folder));
+        for step in std::iter::once(Step::packages()).chain(folders) {
+            steps.push(step.clone());
+            on_mac.push(step);
+        }
     }
     let python = crate::languages::hosted_installs(root);
     if !python.is_empty() {
@@ -615,6 +619,13 @@ impl Step {
             is_plain: true,
             ..Step::new(name, [PACKAGES.to_owned()].into_iter())
         }
+    }
+
+    /// A folder of `packages` has an install of its own.
+    fn packages_of(folder: &str) -> Step {
+        let name = format!("Install the locked packages of {folder} without lifecycle scripts");
+        let line = format!("{PACKAGES} --cwd {}", shell_word(Path::new(folder)));
+        Step::new(name, [line].into_iter())
     }
 
     fn yaml(&self) -> String {

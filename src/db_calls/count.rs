@@ -357,7 +357,11 @@ impl Run<'_> {
         if let Some(asked) = asked.filter(|asked| asked.is_subset(self.tests)) {
             tests.retain(|file| asked.contains(file));
         } else if !self.package.is_dart {
-            let edges = graph::script_edges(&self.loaded.root, &self.loaded.listed);
+            let edges = graph::script_edges(
+                &self.loaded.root,
+                &self.loaded.listed,
+                &self.loaded.separate,
+            );
             let mut from = edges.unknown.clone();
             from.extend(written.asking());
             tests = tests

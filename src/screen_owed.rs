@@ -6,6 +6,7 @@ mod test_only;
 use crate::added_places::has;
 use crate::design_parts;
 use crate::git::{self, DetachedCheckout};
+use crate::graph;
 use crate::graph::{
     Resolver, join, literal, local, relative, script_grammar, script_spec, visit, walk,
 };
@@ -672,7 +673,7 @@ struct Used {
 
 impl<'a> Tree<'a> {
     fn new(root: &'a Path, app: &'a str, framework: Framework, files: &'a Paths) -> Self {
-        let mut resolver = Resolver::new(root, files);
+        let mut resolver = Resolver::new(root, files, &graph::separate(root));
         let manifest = |dir: &str| {
             json(git::read_project_file(root, &join(dir, "package.json")))
                 .map(|held| dependencies(&held))

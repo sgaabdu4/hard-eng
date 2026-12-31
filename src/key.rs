@@ -198,6 +198,7 @@ pub struct Inputs<'a> {
     pub bun: &'a str,
     pub flags: &'a [&'a str],
     pub packages: &'a BTreeSet<String>,
+    pub separate: &'a BTreeSet<String>,
     pub starts: Vec<Start<'a>>,
     pub left_out: &'a [PathBuf],
     /// The other programs of this machine that a test can start. A run in CI names none.
@@ -275,7 +276,8 @@ impl Disk {
 pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, Unnamed> {
     let mut text = Text::default();
     header(inputs, &mut text);
-    let closure = dependencies(inputs.root, inputs.packages).map_err(Unnamed::in_settings)?;
+    let closure = dependencies(inputs.root, inputs.separate, inputs.packages)
+        .map_err(Unnamed::in_settings)?;
     let disk = Disk::read(inputs.root, true, store, inputs.left_out)?;
     text.disk(&disk);
     settings(
@@ -629,8 +631,12 @@ fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
     Ok((sha256_hex(&bytes), mode))
 }
 
-fn dependencies(root: &Path, packages: &BTreeSet<String>) -> Result<BTreeSet<String>, Unnamed> {
-    graph::with_dependencies(root, packages).map_err(|cause| graph_fault(cause.as_ref()))
+fn dependencies(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    packages: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, Unnamed> {
+    graph::with_listed(root, listed, packages).map_err(|cause| graph_fault(cause.as_ref()))
 }
 
 fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
@@ -650,6 +656,12 @@ fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
             ),
             Repair::Graph,
         ),
+        Some(graph::Cause::SeparateLock { folder }) => (
+            format!(
+                ": {folder}/bun.lock does not match {folder}/package.json, so run bun install in {folder}"
+            ),
+            Repair::Graph,
+        ),
         Some(graph::Cause::DuplicateName { name, .. }) => (
             format!(": two packages have the name {name}"),
             Repair::Graph,
@@ -661,7 +673,12 @@ fn graph_fault(cause: Option<&graph::Cause>) -> Unnamed {
     ))
 }
 
-pub(crate) fn judge(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), Unnamed> {
+pub(crate) fn judge(
+    root: &Path,
+    separate: &BTreeSet<String>,
+    pick: &graph::Pick,
+    disk: &Disk,
+) -> Result<(), Unnamed> {
     let is_head = |cause: &&graph::Cause| {
         matches!(
             cause,
@@ -677,7 +694,7 @@ pub(crate) fn judge(root: &Path, pick: &graph::Pick, disk: &Disk) -> Result<(), 
         return Ok(());
     }
     let picked = pick.packages().into_iter().map(str::to_owned).collect();
-    let closure = dependencies(root, &picked).map_err(Unnamed::in_settings)?;
+    let closure = dependencies(root, separate, &picked).map_err(Unnamed::in_settings)?;
     let packages = Packages {
         picked: &picked,
         closure: &closure,
@@ -691,7 +708,7 @@ pub(crate) fn test_settings<'a>(
     packages: &BTreeSet<String>,
     starts: impl Iterator<Item = &'a str>,
 ) -> Result<(), Unnamed> {
-    dependencies(&loaded.root, packages)
+    dependencies(&loaded.root, &loaded.separate, packages)
         .and_then(|closure| {
             let mut text = Text::default();
             settings(&loaded.root, starts, &closure)?;
