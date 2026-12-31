@@ -478,8 +478,8 @@ fn world(
         "status": "completed",
         "conclusion": facts.conclusion_word,
         "steps": [
-            {"name": "Set up", "status": "completed", "conclusion": step, "number": 1},
-            {"name": "Check", "status": "completed", "conclusion": step, "number": 2}
+            {"name": "Run the command", "status": "completed", "conclusion": step, "number": 1},
+            {"name": "Keep the records", "status": "completed", "conclusion": step, "number": 2}
         ]
     });
     let verify = json!({
@@ -490,7 +490,7 @@ fn world(
         "run_attempt": facts.newest,
         "status": "completed",
         "conclusion": facts.conclusion_word,
-        "steps": [{"name": "Verify", "status": "completed", "conclusion": step, "number": 1}]
+        "steps": [{"name": "Run the command", "status": "completed", "conclusion": step, "number": 1}]
     });
     let jobs_reply = match shape {
         Shape::MissingJob => json!({"total_count": 0, "jobs": []}),
@@ -2018,6 +2018,7 @@ fn field_rows() -> Vec<FieldRow> {
         row("jobs.jobs[].status", |_| json!("in_progress"), SELF),
         row("jobs.jobs[].conclusion", |_| json!("failure"), SELF),
         row("jobs.jobs[].steps", |_| json!([]), SELF),
+        row("jobs.jobs[].steps[].name", |_| json!("other"), SELF),
         row("jobs.jobs[].steps[].status", |_| json!("in_progress"), SELF),
         row("jobs.jobs[].steps[].conclusion", |_| json!("skipped"), SELF),
         row("jobs.jobs[].run_id", |_| json!(RUN - 1), SELF),
@@ -2323,7 +2324,7 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
         }
     }
     assert!(wrong.is_empty(), "{} wrong: {wrong:#?}", wrong.len());
-    assert_eq!((rows.len(), worlds), (59, 205));
+    assert_eq!((rows.len(), worlds), (60, 209));
     Ok(())
 }
 
@@ -2356,7 +2357,7 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 84);
+    assert_eq!(declared.len(), 85);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
@@ -2918,7 +2919,7 @@ fn compare_item(
 
 const THREADS: usize = 4;
 
-const AFTER_ROUND_ONE: [&str; 1] = ["compare.behind_by"];
+const AFTER_ROUND_ONE: [&str; 2] = ["compare.behind_by", "jobs.jobs[].steps[].name"];
 
 fn comparison(commits: &Commits) -> Result<Vec<Compared>, Box<dyn Error>> {
     let values = Values {
@@ -3426,6 +3427,65 @@ fn a_step_that_is_not_good_at_any_position_ends_in_run() -> Result<(), Box<dyn E
                     "step {position} {field} {value}: got {got:?} {gaps:?}, want run {want_gaps:?}"
                 ));
             }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn only_the_steps_that_the_template_skips_on_purpose_leave_a_job_covered()
+-> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-skipped")?;
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let cache = "Run actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
+    let engine = "Install the pinned engine of Safari";
+    let packages = "Install the system packages of that engine";
+    let run = ("Run the command", "success");
+    let covered = vec![format!("{LINT}: covered by {RUN} attempt 1")];
+    let refused = |reason: &str| vec![format!("{LINT}: run {reason}")];
+    let conclusion = "jobs.jobs[].steps[].conclusion";
+    let name = "jobs.jobs[].steps[].name";
+    let rows = [
+        (vec![(cache, "skipped"), run], None),
+        (vec![(engine, "skipped"), run], None),
+        (vec![(packages, "skipped"), run], None),
+        (vec![("Run the command", "skipped")], Some(conclusion)),
+        (vec![("Deploy on push", "skipped"), run], Some(conclusion)),
+        (vec![(cache, "failure"), run], Some(conclusion)),
+        (vec![("Set up", "success")], Some(name)),
+        (vec![run, run], Some(name)),
+    ];
+    let mut wrong = Vec::new();
+    for (steps, fact) in rows {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        changed.jobs["jobs"][0]["steps"] = steps
+            .iter()
+            .map(|(name, word)| json!({"name": name, "status": "completed", "conclusion": word}))
+            .collect();
+        let (got, gaps) = decide_beside(&commits, changed, &now, &specs)?;
+        let want = fact.map_or_else(|| covered.clone(), |_| refused("no-work"));
+        let want_gaps: Vec<Gap> = fact
+            .map(|fact| gap_of(&commits.head, Some(LINT), fact))
+            .into_iter()
+            .collect();
+        if got != want || gaps != want_gaps {
+            wrong.push(format!(
+                "{steps:?}: got {got:?} {gaps:?}, want {want:?} {want_gaps:?}"
+            ));
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");

@@ -340,6 +340,7 @@ pub struct Job {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Step {
+    pub name: String,
     pub status: String,
     pub conclusion: Option<String>,
 }
