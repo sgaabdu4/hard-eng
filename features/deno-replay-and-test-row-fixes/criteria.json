@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "outcome": "A Deno test in a folder with a deno.json can prove a repaired fault, a test row can name the files it repairs, and the step for a reason asks for the command and its results.",
+  "scope": "The replay of Deno tests on the old code, the fields fixes and same_cause on test, journey and pin rows, and the words of the --reason step. A failure that is not the test's own assertion still counts as a test that did not start; fixes never prove a row. Assumed: the rights of the head's deno.json are those that verify gives.",
+  "undo": "Revert the four commits of this request.",
+  "flow": [
+    "flowchart LR\n  A[Deno test<br/>in a case<br/>or a row] --> B[Refused:<br/>not run]",
+    "flowchart LR\n  A[Deno test<br/>in a case<br/>or a row] --> C{deno.json<br/>above it}\n  C -->|no| B[Refused:<br/>add one]\n  C -->|yes| D[Old code,<br/>rights of<br/>the head]\n  D -->|assertion| F[Fault shown<br/>before the<br/>repair]\n  D -->|other error| G[Did not<br/>start]"
+  ],
+  "criteria": [
+    {
+      "id": "deno-case",
+      "text": "A review case on a Deno test with a deno.json runs on the old code with the head's rights; only an assertion failure there proves it, and a plain error or a missing right is a test that did not start.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case"
+      }
+    },
+    {
+      "id": "deno-row",
+      "text": "A regression row may name a Deno test that has a deno.json above it, and one with none is refused with the step to add one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_regression_row_may_name_a_deno_test_with_settings"
+      }
+    },
+    {
+      "id": "test-row-fixes",
+      "text": "A test row keeps fixes and same_cause with the checks of a regression row, and is still proved by its test alone.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_test_row_keeps_its_fixes_and_same_cause"
+      }
+    }
+  ]
+}
