@@ -1,7 +1,8 @@
 use super::form::form;
 use crate::git;
 use crate::graph;
-use crate::test_calls::{MODIFIERS, literal, parsed};
+use crate::plan_run;
+use crate::test_calls::{self, Calls, MODIFIERS, literal, parsed};
 use crate::verify::{self, is_test_file};
 use crate::work::{self, CheckError};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +27,8 @@ pub(super) struct Case {
     is_guarded: bool,
     /// What each imported name that it uses means: the module and the name there.
     links: BTreeMap<String, (String, String)>,
+    /// The id of a criterion, in a plan that the change leaves as it is, whose proof is this case of the base.
+    pub(super) promise: Option<String>,
 }
 
 /// The lines of the cases that the run of the tests reports, for each test file that ran.
@@ -75,10 +78,17 @@ pub(super) fn removed(
     let (mut before, mut now) = (Vec::new(), Vec::new());
     let mut unread = Vec::new();
     let old_files: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
+    let rows = kept_rows(loaded);
     for (file, bytes) in olds.into_iter().zip(texts) {
         let source = String::from_utf8(bytes).ok();
-        match source.and_then(|source| linked(file, &source, &old_files)) {
-            Some(cases) => before.extend(cases),
+        let read = source
+            .as_deref()
+            .and_then(|source| Some((source, linked(file, source, &old_files)?)));
+        match read {
+            Some((source, mut cases)) => {
+                promised(file, source, &rows, &mut cases);
+                before.extend(cases);
+            }
             None => unread.push(file.to_owned()),
         }
     }
@@ -122,6 +132,52 @@ pub(super) fn removed(
     })
 }
 
+/// The rows of the plans that the change leaves as they were, also in a plan whose other rows change.
+fn kept_rows(loaded: &work::Loaded) -> Vec<serde_json::Value> {
+    let changed: BTreeSet<&str> = loaded.changes.iter().map(|one| one.path.as_str()).collect();
+    let plans = loaded
+        .base_files
+        .iter()
+        .filter(|file| crate::documents::plan_name(file).is_some());
+    let mut kept = Vec::new();
+    for file in plans {
+        let now = loaded
+            .text(file)
+            .map(|text| plan_run::rows_of(&text))
+            .unwrap_or_default();
+        if !changed.contains(file.as_str()) {
+            kept.extend(now);
+            continue;
+        }
+        let before = loaded
+            .base_text(file)
+            .map(|text| plan_run::rows_of(&text))
+            .unwrap_or_default();
+        kept.extend(before.into_iter().filter(|row| now.contains(row)));
+    }
+    kept
+}
+
+/// Marks each case of the base that a row names as its proof.
+fn promised(file: &str, source: &str, rows: &[serde_json::Value], cases: &mut [Case]) {
+    for row in rows {
+        let proof = &row["proof"];
+        let (Some(id), Some(name)) = (row["id"].as_str(), proof["test"].as_str()) else {
+            continue;
+        };
+        if proof["file"].as_str() == Some(file)
+            && let Ok(Calls::One(text)) = test_calls::named(file, source, name)
+        {
+            let named = cases
+                .iter_mut()
+                .filter(|case| source.get(case.range.clone()) == Some(text));
+            for case in named {
+                case.promise = Some(id.to_owned());
+            }
+        }
+    }
+}
+
 fn unmatched(
     loaded: &work::Loaded,
     mut before: Vec<Case>,
@@ -130,6 +186,8 @@ fn unmatched(
     let mut used = vec![false; now.len()];
     let same_file = |old: &Case, new: &Case| old.file == new.file && old.key == new.key;
     let unchanged = |old: &Case, new: &Case| same_file(old, new) && old.body == new.body;
+    // A case that a criterion names runs against the new code when its body changed.
+    let renewed = |old: &Case, new: &Case| old.promise.is_none() && same_file(old, new);
     let untouched = |old: &Case, new: &Case| unchanged(old, new) && old.groups == new.groups;
     let mut take = |before: &mut Vec<Case>, matches: &dyn Fn(&Case, &Case) -> bool| {
         before.retain(|old| {
@@ -149,7 +207,7 @@ fn unmatched(
     for matches in [
         &untouched as &dyn Fn(&Case, &Case) -> bool,
         &unchanged,
-        &same_file,
+        &renewed,
     ] {
         take(&mut before, matches);
     }
@@ -268,6 +326,7 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         uses,
         is_guarded: is_guarded(node),
         links: BTreeMap::new(),
+        promise: None,
     })
 }
 
@@ -354,4 +413,20 @@ pub(super) fn only(file: &str, source: &str, lines: &BTreeSet<u32>) -> String {
         .map(|case| (case.range, "void 0".to_owned()))
         .collect();
     replaced(source, cut)
+}
+
+impl super::Judge<'_> {
+    /// The words of its criterion did not change, so no other test can take its place.
+    pub(super) fn keep_promised(&mut self, failing: &mut Vec<super::Failing>) {
+        for one in failing.iter_mut() {
+            one.cases.retain(|case| {
+                let Some(id) = &case.promise else {
+                    return true;
+                };
+                self.find(case, &format!("criterion {id} promised {}; the old test fails on the new code: change the criterion's text with it, or restore the rule", case.title));
+                false
+            });
+        }
+        failing.retain(|one| !one.cases.is_empty());
+    }
 }
