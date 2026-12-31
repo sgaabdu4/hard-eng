@@ -44,7 +44,7 @@ class Coordinator(Case):
         missing = project.run("probe")
         assert "TRELLO_TOKEN" in str(missing.payload["error"])
 
-    def test_a_project_with_no_board_file_asks_once_for_the_board(self):
+    def test_a_project_with_no_board_file_asks_once_for_the_board(self) -> None:
         project = self.project
         (project.main / "trello.json").unlink()
         missing = project.run("probe")
