@@ -22,6 +22,7 @@ impl Walk<'_> {
             "proof",
             "proof.",
             &names,
+            &[],
             entries.iter(),
             |walk, field, value| match field.name {
                 "proof.kind" => {}
