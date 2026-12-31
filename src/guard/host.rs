@@ -469,6 +469,203 @@ fn asked_by(header: &str) -> Option<&str> {
     (names.contains(&&*name) || is_open).then_some(value)
 }
 
+/// Short options of curl that take a value.
+const CURL_VALUES: &str = "AbcCdDeEFhHKmoPQrtTuUwxXyYz";
+
+/// Short options of wget that take a value; none of them sets the method or the body.
+const WGET_VALUES: &str = "aABDeiIlOoPQRtTUwXY";
+
+/// Long options of curl that it also takes cut short, as curl does.
+const LONG_NAMES: [&str; 9] = [
+    "request",
+    "upload-file",
+    "header",
+    "url",
+    "config",
+    "json",
+    "form",
+    "get",
+    "next",
+];
+
+/// Paths of the API of a host that merge, move a branch or change its rules.
+const DELICATE_PATHS: [&str; 6] = [
+    "github",
+    "/api/v",
+    "/pulls/",
+    "/merge",
+    "/git/refs",
+    "/branches/",
+];
+
+/// A call to the API of the host through curl or wget, judged as `gh api` and `glab api` judge it.
+/// Each part of a curl call after `--next` has options of its own.
+pub(super) fn web(
+    program: &str,
+    words: &[Word],
+    input: &[Word],
+    base: &dyn Fn() -> Vec<String>,
+) -> Option<Refusal> {
+    let is_next = |word: &Word| {
+        program == "curl" && matches!(&*word.text, "--next" | "-:" | "--nex" | "--ne")
+    };
+    words
+        .split(is_next)
+        .find_map(|part| web_part(program, part, input, base))
+}
+
+fn web_part(
+    program: &str,
+    words: &[Word],
+    input: &[Word],
+    base: &dyn Fn() -> Vec<String>,
+) -> Option<Refusal> {
+    let is_curl = program == "curl";
+    let mut method: Option<Word> = None;
+    let mut asked = Vec::new();
+    let mut places = Vec::new();
+    let mut is_get = false;
+    let mut iter = words.iter();
+    while let Some(word) = iter.next() {
+        let text = word.text.as_str();
+        let mut take = |name: &str, value: Word| match name {
+            "X" if is_curl => method = Some(value),
+            "request" | "method" => method = Some(value),
+            "T" if is_curl => method = Some(Word::plain("PUT")),
+            "upload-file" => method = Some(Word::plain("PUT")),
+            "H" if is_curl => asked.extend([Word::plain("-H"), value]),
+            "header" => asked.extend([Word::plain("-H"), value]),
+            "url" => places.push(value),
+            "K" if is_curl => places.push(Word::plain(CONFIG_FILE)),
+            "config" if is_curl => places.push(Word::plain(CONFIG_FILE)),
+            "d" | "F" if is_curl => asked.extend([Word::plain("-f"), value]),
+            name if name == "json"
+                || name.starts_with("data")
+                || name.starts_with("form")
+                || name.starts_with("post-")
+                || name.starts_with("body-") =>
+            {
+                asked.extend([Word::plain("-f"), value]);
+            }
+            _ => {}
+        };
+        if let Some(long) = text.strip_prefix("--") {
+            let (name, value) = long
+                .split_once('=')
+                .map_or((long, None), |(n, v)| (n, Some(v)));
+            let cut = |one: &&str| name.len() >= 3 && one.starts_with(name);
+            let name = LONG_NAMES
+                .iter()
+                .find(|one| is_curl && cut(one))
+                .map_or(name, |one| *one);
+            let wants = name != "get" && name != "next" && LONG_NAMES.contains(&name)
+                || ["method", "data", "form", "post-", "body-"]
+                    .iter()
+                    .any(|start| name.starts_with(start));
+            is_get |= is_curl && name == "get";
+            if wants {
+                let value = value.map(Word::plain).or_else(|| iter.next().cloned());
+                take(name, value.unwrap_or_default());
+            }
+            continue;
+        }
+        if let Some(short) = text.strip_prefix('-').filter(|short| !short.is_empty()) {
+            let values = if is_curl { CURL_VALUES } else { WGET_VALUES };
+            for (at, flag) in short.char_indices() {
+                is_get |= is_curl && flag == 'G';
+                if values.contains(flag) {
+                    let rest = short.get(at + flag.len_utf8()..).unwrap_or_default();
+                    let value = if rest.is_empty() {
+                        iter.next().cloned()
+                    } else {
+                        Some(Word::plain(rest))
+                    };
+                    take(&flag.to_string(), value.unwrap_or_default());
+                    break;
+                }
+            }
+            continue;
+        }
+        places.push(word.clone());
+    }
+    // `-G` sends the body in the address, but a method that is named wins.
+    if is_get && method.is_none() {
+        method = Some(Word::plain("GET"));
+        asked.retain(|word| word.text != "-f");
+    }
+    let mut found = None;
+    for place in &places {
+        if place.text == CONFIG_FILE {
+            return Some(Refusal::Named(
+                "curl reads its options from a file here, so the guard cannot see what it sends. Give the options in the command."
+                    .to_owned(),
+            ));
+        }
+        if !place.is_known() {
+            let known = place.text.to_ascii_lowercase();
+            if DELICATE_PATHS.iter().any(|mark| known.contains(mark)) {
+                return Some(Refusal::Hidden("the address of this call to the host"));
+            }
+            continue;
+        }
+        let Some((program, path)) = host_path(&place.text) else {
+            continue;
+        };
+        let mut one = vec![Word::plain(&path)];
+        if let Some(method) = &method {
+            one.extend([Word::plain("-X"), method.clone()]);
+        }
+        one.extend(asked.iter().cloned());
+        found = found.or_else(|| api(program, &one, input, base));
+    }
+    found
+}
+
+/// Stands for a file of curl options, whose address and method the guard cannot read.
+const CONFIG_FILE: &str = "\u{0}config";
+
+/// The program whose API an address reaches, and the path under it: only the hosts of GitHub and GitLab.
+fn host_path(address: &str) -> Option<(&'static str, String)> {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let host = host
+        .rsplit('@')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let host = host
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('.');
+    let lower = path.to_ascii_lowercase();
+    let under = |mark: &str| {
+        lower
+            .strip_prefix(mark)
+            .map(|_| path.get(mark.len()..).unwrap_or_default().to_owned())
+    };
+    let is_own = host == "localhost"
+        || host.starts_with("127.")
+        || host.starts_with('[')
+        || host == "0.0.0.0"
+        || host.ends_with(".localhost");
+    if is_own {
+        return None;
+    }
+    if host == "api.github.com" || host.starts_with("api.") && host.ends_with(".ghe.com") {
+        return Some(("gh", path.to_owned()));
+    }
+    if let Some(path) =
+        under("api/v3/").filter(|path| path.to_ascii_lowercase().starts_with("repos/"))
+    {
+        return Some(("gh", path));
+    }
+    if host == "gitlab.com" || under("api/v4/projects/").is_some() {
+        return under("api/v4/").map(|path| ("glab", path));
+    }
+    None
+}
+
 fn api(
     program: &str,
     words: &[Word],

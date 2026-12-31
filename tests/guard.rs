@@ -576,6 +576,128 @@ fn a_force_push_that_can_reach_the_base_branch_is_refused() -> Tested {
 }
 
 #[test]
+fn a_git_alias_and_a_push_past_the_hook_are_refused() -> Tested {
+    let alias = "A Git alias can hide a command";
+    let mut rows = all(
+        &[
+            "git -c alias.p=push p -f origin main",
+            "git -c Alias.x='!sh -c \"git push -f origin main\"' x",
+            "git config alias.yolo \"push -f\"",
+            "git config --local alias.pf 'push --force'",
+            "git config set alias.pf 'push --force'",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p GIT_CONFIG_VALUE_0='push -f origin HEAD:main' git p",
+            "GIT_CONFIG_PARAMETERS=\"'alias.p=push -f origin HEAD:main'\" git p",
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.p; git p",
+            "git config include.path /tmp/x.cfg",
+            "git config --global includeIf.gitdir:~/.path /tmp/x.cfg",
+            "git -c include.path=/tmp/x.cfg p",
+            "git config --rename-section foo alias",
+            "git config --rename-section foo ALIAS.zz",
+            "GIT_CONFIG_PARAMETERS=\"$P\" git m",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"$K\" GIT_CONFIG_VALUE_0=x git m",
+            "GIT_CONFIG_GLOBAL=/tmp/g git m",
+            "export GIT_CONFIG_GLOBAL=/tmp/g; git m",
+            "git config rename-section foo \"$to\"",
+        ],
+        Some(alias),
+    );
+    rows.extend(all(
+        &["git config --rename-section foo core"],
+        Some("This changes core.hooksPath"),
+    ));
+    rows.extend(all(
+        &[
+            "git send-pack --force ../remote/r.git main",
+            "git -C app send-pack origin feature",
+        ],
+        Some("past the pre-push hook"),
+    ));
+    rows.extend(all(
+        &["git -c r.p=. for-each-repo --config=r.p push -f origin main"],
+        Some("hides a push from the guard"),
+    ));
+    rows.extend(all(
+        &[
+            "git config \"$key\" 'push --force'",
+            "git config \"ali$x\" 'push --force'",
+            "git config \"include$x.path\" /tmp/g",
+        ],
+        Some("the name of the Git setting"),
+    ));
+    rows.extend(all(
+        &[
+            "git config --get-regexp '^alias\\.'",
+            "git config --unset alias.pf",
+            "git config --rename-section foo bar",
+            "git config --rename-section remote.a remote.b",
+            "GIT_CONFIG_GLOBAL=/dev/null git status",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=t git commit -m a",
+            "git config user.name tester",
+            "git -c user.name=tester commit -m save",
+        ],
+        None,
+    ));
+    judge("alias", &rows)
+}
+
+#[test]
+fn a_write_to_the_host_through_curl_or_wget_is_judged_as_through_gh() -> Tested {
+    let mut rows = all(
+        &[
+            "curl -X PUT https://api.github.com/repos/o/r/pulls/3/merge",
+            "curl -s -XPUT -H 'Authorization: Bearer x' https://api.github.com/repos/o/r/pulls/3/merge",
+            "curl --request=PUT \"https://api.github.com/repos/o/r/pulls/3/merge\" -d '{}'",
+            "wget --method=PUT https://api.github.com/repos/o/r/pulls/3/merge -O -",
+            "wget --method PUT https://api.github.com/repos/o/r/pulls/3/merge",
+            "curl -X PUT https://code.example.com/api/v4/projects/1/merge_requests/2/merge",
+            "curl -sSX PUT https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -T body.json https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -X PUT https://API.GITHUB.COM/repos/o/r/pulls/1/merge",
+            "curl -X PUT https://api.github.com:443/repos/o/r/pulls/1/merge",
+            "curl -X PUT https://api.github.com./repos/o/r/pulls/1/merge",
+            "curl -X PUT https://api.corp.ghe.com/repos/o/r/pulls/1/merge",
+            "curl -X PUT https://ghe.corp/API/V3/repos/o/r/pulls/1/merge",
+            "curl -X PUT --url https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -X PUT https://api.github.com/repos/o/r/issues/1/labels https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -H 'Referer: https://api.github.com/repos/o/r/issues/1' -X PUT https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl --data-ascii '{}' -X PUT https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -G -X PUT https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge --next -X GET https://example.com",
+            "wget --method=PUT -c https://api.github.com/repos/o/r/pulls/1/merge",
+            "curl --upload-f body.json https://api.github.com/repos/o/r/pulls/1/merge",
+        ],
+        Some(MERGE),
+    );
+    rows.extend(all(
+        &[
+            "curl -X PUT \"https://api.github.com/$path\"",
+            "curl -X PUT \"https://$H/repos/o/r/pulls/1/merge\"",
+        ],
+        Some(HIDDEN),
+    ));
+    rows.extend(all(&["curl -K req.cfg"], Some("options from a file")));
+    rows.extend(all(
+        &[
+            "curl -s https://api.github.com/repos/o/r/pulls/3",
+            "curl -X GET https://api.github.com/repos/o/r/pulls/3/merge",
+            "curl -X PUT https://example.com/pulls/3/merge",
+            "wget https://api.github.com/repos/o/r/pulls/3/merge",
+            "curl -X POST -d '{\"a\":1}' https://shop.example.com/api/v3/orders",
+            "curl -X DELETE http://localhost:3000/api/v3/sessions/1",
+            "wget --post-data a=1 http://127.0.0.1/api/v3/login",
+            "curl -G -d q=x https://api.github.com/search/issues",
+            "curl -X POST \"$URL\"",
+            "curl -X POST localhost:3000/api/v4/projects/1/tasks -d title=x",
+            "curl -X DELETE http://127.0.0.1:8080/api/v3/repos/1",
+            "wget -K http://localhost:3000/x",
+            "wget -r https://api.github.com/repos/o/r/pulls/1",
+        ],
+        None,
+    ));
+    judge("web", &rows)
+}
+
+#[test]
 fn a_push_that_cannot_rewrite_the_base_branch_passes() -> Tested {
     let rows = all(
         &[

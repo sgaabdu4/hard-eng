@@ -2759,8 +2759,8 @@ fn each_hook_starts_a_fixed_number_of_git_programs_in_a_clone_and_in_a_worktree(
                 started(&|| guard("ls && git status"))?,
             ),
             (
-                "a push",
-                2,
+                "a push, with the read of its pre-push hook",
+                3,
                 started(&|| guard("git push --force origin x"))?,
             ),
             ("a turn end", 5, started(&|| session.turn_end())?),
