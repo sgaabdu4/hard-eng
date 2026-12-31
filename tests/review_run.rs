@@ -1416,9 +1416,72 @@ fn a_rebased_or_amended_branch_keeps_its_rounds_and_says_so() -> Tested {
     assert!(brief.out.contains("\nPoint 1 (must fix) a.txt:1\n"));
     let said = lab.reply(&must_fix("a.txt"))?;
     said.is(1, "change approach");
+    let moved = "The branch moved to another place on the base since round 1";
+    assert!(said.out.contains(moved), "{said:?}");
+    assert!(said.out.contains("round 1's change was replayed there"));
+    assert!(!said.out.contains("cannot replay"), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn a_rebase_that_git_cannot_replay_counts_each_changed_line_as_a_repair() -> Tested {
+    let lab = Lab::new("review-not-replayed")?;
+    lab.commit("base.txt", "one\nmine\n")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "one\ntheirs\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "-s", "ours", "-m", "join", "main"])?;
+    let said = lab.reply(&must_fix("a.txt"))?;
+    said.is(1, "change approach");
+    let unknown = "Git cannot replay round 1's change there, so the origin of each line is unknown";
+    assert!(said.out.contains(unknown), "{said:?}");
     assert!(
-        said.out
-            .contains("The branch moved to another place on the base")
+        said.out.contains("by line: 1 of a repair, 0 of"),
+        "{said:?}"
+    );
+    assert!(!said.out.contains("was replayed there"), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn a_point_on_an_old_line_of_an_edited_file_is_told_to_check_its_new_callers() -> Tested {
+    let lab = Lab::new("review-new-callers")?;
+    lab.commit("base.txt", "one\ntwo\nthree\n")?;
+    let on = |places: &[(&str, u32)]| {
+        let findings: Vec<String> = places
+            .iter()
+            .map(|(file, line)| {
+                let one = finding(file, "must_fix", Some(*line));
+                let inner = one.strip_prefix("{\"findings\":[").unwrap_or(&one);
+                inner.strip_suffix("]}").unwrap_or(inner).to_owned()
+            })
+            .collect();
+        format!("{{\"findings\":[{}]}}", findings.join(","))
+    };
+    let note = "Must-fix points on a line of the base in a file that the change edits:";
+    let said = lab.reply(&on(&[("a.txt", 1), ("base.txt", 3)]))?;
+    said.is(1, "repair");
+    assert!(!said.out.contains(note), "{said:?}");
+    lab.commit("a.txt", "again\n")?;
+    let said = lab.reply(&on(&[("base.txt", 1), ("base.txt", 2), ("a.txt", 1)]))?;
+    assert_eq!(said.out.matches(note).count(), 1, "{said:?}");
+    assert!(
+        said.out.contains(&format!("{note} 2 (points 3, 4).")),
+        "{said:?}"
+    );
+    assert!(said.out.contains("check whether the change reaches it"));
+
+    let lab = Lab::new("review-new-callers-cut")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("old.txt", "guard\nwork\nend\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("old.txt", "work\nend\n")?;
+    let said = lab.reply(&on(&[("old.txt", 1)]))?;
+    assert!(
+        said.out.contains(&format!("{note} 1 (points 1).")),
+        "{said:?}"
     );
     Ok(())
 }
