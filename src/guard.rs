@@ -15,6 +15,7 @@ mod record;
 mod request;
 mod settings;
 mod shell;
+mod stack;
 mod staging;
 mod started;
 mod started_text;
