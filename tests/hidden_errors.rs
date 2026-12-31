@@ -3,6 +3,7 @@ mod review_forms;
 mod scratch;
 mod sealed;
 mod support;
+mod walked;
 
 use scratch::scratch;
 use sealed::own_git;
@@ -16,7 +17,7 @@ type Tested = Result<(), Box<dyn Error>>;
 const QUESTION: &str = "Can the caller tell this failure from a normal answer? If not, what does the user or operator see during an outage?";
 /// The last words of the brief before the list of changed files, when nothing stands between them: the end of the fixed
 /// questions of round one.
-const BEFORE: &str = " follow a stated rule?\n\n";
+const BEFORE: &str = " a changed line where you walked it.\n\n";
 
 const ROW: &str = "export async function findInvite(id: string) {
   try {
@@ -96,8 +97,15 @@ impl Lab {
         let (reply, _) = rest.split_once(". `diff` is").ok_or("no end of the form")?;
         let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
         let end = end.lines().next().ok_or("no word of the end mark")?;
+        let mut reply = reply.replace("<end mark>", end);
+        if reply.contains("<file>:<line>") {
+            let (_, range) = reply.split_once(r#""diff":""#).ok_or("no diff")?;
+            let range = range.split(['"', ' ']).next().ok_or("no end of the diff")?;
+            let walked = walked::line(&self.root, range)?.ok_or("no changed line")?;
+            reply = reply.replace("<file>:<line>", &walked);
+        }
         let file = self.top.join("reply.json");
-        fs::write(&file, reply.replace("<end mark>", end))?;
+        fs::write(&file, reply)?;
         let said = self.review(&["--reply", hard_eng::git::path_text(&file)?])?;
         assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
         Ok(())

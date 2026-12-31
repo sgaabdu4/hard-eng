@@ -8,7 +8,19 @@ pub(super) fn faults(text: &str) -> Vec<String> {
     let Ok(Value::Object(reply)) = serde_json::from_str(text) else {
         return vec!["it is not one JSON object".to_owned()];
     };
-    let mut found = fields("the reply", &reply, &["findings"], &["diff", "end"]);
+    let mut found = fields(
+        "the reply",
+        &reply,
+        &["findings"],
+        &["diff", "end", "checked"],
+    );
+    let is_texts = |list: &Value| {
+        list.as_array()
+            .is_some_and(|all| all.iter().all(Value::is_string))
+    };
+    if reply.get("checked").is_some_and(|list| !is_texts(list)) {
+        found.push("the field checked of the reply is not a list of texts".to_owned());
+    }
     for field in ["diff", "end"] {
         let is_text = |text: &Value| text.is_string() || text.is_null();
         if reply.get(field).is_some_and(|text| !is_text(text)) {
@@ -29,7 +41,12 @@ pub(super) fn faults(text: &str) -> Vec<String> {
             continue;
         };
         let known = ["place", "kind", "claim", "trigger", "remedy"];
-        found.extend(fields(&name, finding, &known, &["point", "again_of", "other_places"]));
+        found.extend(fields(
+            &name,
+            finding,
+            &known,
+            &["point", "again_of", "other_places"],
+        ));
         if let Some(kind) = finding.get("kind")
             && !KINDS.iter().any(|known| kind == known)
         {

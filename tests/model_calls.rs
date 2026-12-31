@@ -728,7 +728,9 @@ fn a_later_round_asks_only_about_its_own_lines() -> Tested {
     let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
     let end = end.lines().next().ok_or("no word of the end mark")?;
     let file = lab.top.join("reply.json");
-    fs::write(&file, reply.replace("<end mark>", end))?;
+    let reply = reply.replace("<end mark>", end);
+    let reply = reply.replace("<file>:<line>", "src/a.ts:1");
+    fs::write(&file, reply)?;
     let file = hard_eng::git::path_text(&file)?.to_owned();
     let said = lab.review(&["--reply", &file])?;
     assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
