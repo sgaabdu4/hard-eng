@@ -40,7 +40,6 @@ use std::path::{Path, PathBuf};
 const JUNIT: &str = "js-test.junit.xml";
 const COVERAGE: &str = "js-test.coverage";
 const LCOV: &str = "lcov.info";
-const BUNFIG: &str = "bunfig.toml";
 const STRAY: &str = "this test file lies in no package, so nothing runs it. Next step: give its folder a package.json with a name, add the folder to `workspaces` of the root package.json, and run bun install";
 const LOST: &str = "this package had test files at the base and has none now";
 pub(crate) const BUN_TEST_EXTENSIONS: [&str; 8] =
@@ -1992,20 +1991,25 @@ fn ignored(played: &BTreeSet<String>, folder: &str) -> Vec<String> {
         graph::ONE_PACKAGE => Some(file.clone()),
         _ => Some(file.strip_prefix(folder)?.strip_prefix('/')?.to_owned()),
     };
-    let escaped = |path: String| {
-        path.chars().fold(String::new(), |mut all, one| {
-            if matches!(
-                one,
-                '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '!' | '\\'
-            ) {
-                all.push('\\');
-            }
-            all.push(one);
-            all
-        })
-    };
-    let flag = |path| format!("--path-ignore-patterns={}", escaped(path));
-    played.iter().filter_map(inside).map(flag).collect()
+    played
+        .iter()
+        .filter_map(inside)
+        .map(|path| ignore_flag(&path, ""))
+        .collect()
+}
+
+fn ignore_flag(path: &str, below: &str) -> String {
+    let escaped = path.chars().fold(String::new(), |mut all, one| {
+        if matches!(
+            one,
+            '*' | '?' | '[' | ']' | '{' | '}' | '(' | ')' | '!' | '\\'
+        ) {
+            all.push('\\');
+        }
+        all.push(one);
+        all
+    });
+    format!("--path-ignore-patterns={escaped}{below}")
 }
 
 fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<String>) {
@@ -2021,14 +2025,13 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
     let left = scope.played.union(&scope.of_deno).cloned().collect();
     for (package, files) in owned {
         owners.insert(package.clone());
-        let own_file = format!("{package}/{BUNFIG}");
         let named = |inside: &str| -> Vec<String> {
             let named = files.iter().filter_map(|file| file.strip_prefix(inside));
             named
                 .map(|file| format!("./{}", file.trim_start_matches('/')))
                 .collect()
         };
-        if loaded.bunfigs.contains(&own_file) {
+        if loaded.starts_in(package) {
             plans.push(Plan {
                 folder: package.clone(),
                 paths: if scope.is_part {
@@ -2049,12 +2052,15 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
         }
     }
     if !shared.0.is_empty() {
+        let mut left_out = ignored(&left, graph::ONE_PACKAGE);
+        let apart = loaded.separate.iter();
+        left_out.extend(apart.map(|folder| ignore_flag(folder, "/**")));
         plans.insert(
             0,
             Plan {
                 folder: String::new(),
                 paths: shared.0,
-                left_to_playwright: ignored(&left, graph::ONE_PACKAGE),
+                left_to_playwright: left_out,
                 expected: shared.1,
             },
         );

@@ -6,6 +6,7 @@ mod impact;
 mod installed;
 mod loaders;
 mod played;
+use crate::project::Project;
 pub(crate) use by_path::{ByPath, Names, Texts, by_path, parted, quoted};
 pub(crate) use closure::{closure, is_built_in};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
@@ -61,6 +62,10 @@ pub enum Cause {
     },
     OldLock {
         path: String,
+    },
+    /// The bun.lock of a folder of `packages` does not match its package.json, or cannot be read.
+    SeparateLock {
+        folder: String,
     },
     LinkedPackage {
         path: String,
@@ -145,15 +150,17 @@ pub(crate) fn pick_with(
 ) -> (Pick, OwnNames) {
     let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
     let lock = installed::lock(head);
+    let listed = separate(head);
     let states = [
-        load(base, &real_root, Side::Base, lock.as_ref()),
-        load(head, &real_root, Side::Head, lock.as_ref()),
+        load(base, &real_root, Side::Base, lock.as_ref(), &listed),
+        load(head, &real_root, Side::Head, lock.as_ref(), &listed),
     ];
     let names = states[1].names.clone();
     let mut causes: BTreeSet<Cause> = states
         .iter()
         .flat_map(|state| state.problems.iter().cloned())
         .chain(forced)
+        .chain(unmatched(head, &listed, &states[1].packages))
         .collect();
     let all: BTreeSet<String> = states
         .iter()
@@ -163,7 +170,7 @@ pub(crate) fn pick_with(
     let [was_one, is_one] = states
         .each_ref()
         .map(|state| state.packages.contains(ONE_PACKAGE));
-    if was_one != is_one {
+    if was_one != is_one || separate(base) != listed {
         causes.insert(Cause::OtherShape);
     }
 
@@ -225,8 +232,39 @@ pub(crate) fn pick_with(
 }
 
 pub fn packages(root: &Path) -> BTreeSet<String> {
+    packages_of(root, &separate(root))
+}
+
+pub(crate) fn packages_of(root: &Path, listed: &BTreeSet<String>) -> BTreeSet<String> {
     let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    load(root, &real_root, Side::Head, Some(&Lock::default())).packages
+    let lock = Lock::default();
+    load(root, &real_root, Side::Head, Some(&lock), listed).packages
+}
+
+/// The list `packages` of hard-eng.json. A file that cannot be read lists none, and `work::load` refuses it.
+pub(crate) fn separate(root: &Path) -> BTreeSet<String> {
+    let project = Project::optional(root).ok().flatten();
+    project
+        .into_iter()
+        .flat_map(|project| project.packages)
+        .collect()
+}
+
+/// Only a caller with the real root lock reads these, because a lock can be big.
+fn unmatched(root: &Path, listed: &BTreeSet<String>, packages: &BTreeSet<String>) -> Vec<Cause> {
+    let is_same = |folder: &String| {
+        let manifest = read_json(root, &join(folder, "package.json"));
+        let lock = installed::lock(&root.join(folder));
+        manifest
+            .zip(lock)
+            .is_some_and(|(manifest, lock)| lock.differs(&[("", &manifest)]).is_none())
+    };
+    let own = listed.iter().filter(|folder| packages.contains(*folder));
+    own.filter(|folder| !is_same(folder))
+        .map(|folder| Cause::SeparateLock {
+            folder: folder.clone(),
+        })
+        .collect()
 }
 
 pub fn with_dependencies(
@@ -235,8 +273,10 @@ pub fn with_dependencies(
 ) -> Result<BTreeSet<String>, Option<Cause>> {
     let real_root = root.canonicalize().map_err(|_| None)?;
     let lock = installed::lock(root);
-    let state = load(root, &real_root, Side::Head, lock.as_ref());
-    if let Some(cause) = state.problems.into_iter().next() {
+    let listed = separate(root);
+    let state = load(root, &real_root, Side::Head, lock.as_ref(), &listed);
+    let unmatched = unmatched(root, &listed, &state.packages);
+    if let Some(cause) = state.problems.into_iter().chain(unmatched).next() {
         return Err(Some(cause));
     }
     let mut found = BTreeSet::new();
@@ -329,7 +369,13 @@ pub(crate) fn stem(file: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
-fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State {
+fn load(
+    root: &Path,
+    real_root: &Path,
+    side: Side,
+    lock: Option<&Lock>,
+    separate: &BTreeSet<String>,
+) -> State {
     let mut state = State {
         packages: BTreeSet::new(),
         edges: BTreeMap::new(),
@@ -348,6 +394,8 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
     let mut dirs: BTreeSet<String> = BTreeSet::new();
     if manifest.get("workspaces").is_none() {
         dirs.insert(ONE_PACKAGE.to_owned());
+        let is_there = |dir: &&String| root.join(dir).join("package.json").is_file();
+        dirs.extend(separate.iter().filter(is_there).cloned());
     }
     for pattern in patterns {
         match expand(root, &pattern) {
@@ -369,13 +417,16 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         let held = read_json(root, &manifest_path);
         let (name, deps) = match held.as_ref().and_then(stated) {
             Some((Some(name), deps)) => (name, deps),
-            Some((None, deps)) if dir == ONE_PACKAGE => (dir.clone(), deps),
+            Some((None, deps)) if dir == ONE_PACKAGE || separate.contains(&dir) => {
+                (dir.clone(), deps)
+            }
             _ => {
                 state.problems.push(unreadable(side, &manifest_path));
                 (dir.clone(), Vec::new())
             }
         };
-        if by_name.insert(name.clone(), dir.clone()).is_some() {
+        // A folder with an install of its own is taken by its path only, so it may share a name.
+        if !separate.contains(&dir) && by_name.insert(name.clone(), dir.clone()).is_some() {
             state.problems.push(Cause::DuplicateName { side, name });
         }
         dependencies.insert(dir.clone(), deps);
@@ -396,7 +447,12 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
     forced.extend(reader.reached(lock));
     let is_read = state.problems.is_empty();
     for (dir, deps) in &dependencies {
-        let mut targets = forced.clone();
+        // An override and the lock of the root do not reach a folder with an install of its own.
+        let mut targets = if separate.contains(dir) {
+            BTreeSet::new()
+        } else {
+            forced.clone()
+        };
         for dependency in deps {
             let (links, is_unmapped) = reader.links(dir, dependency);
             if !links.is_empty() || is_unmapped {
@@ -417,7 +473,10 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
     }
     state.names = names;
     if side == Side::Head && is_read {
-        let own = manifests.iter().map(|(dir, held)| (dir.as_str(), held));
+        let own = manifests
+            .iter()
+            .filter(|(dir, _)| !separate.contains(*dir))
+            .map(|(dir, held)| (dir.as_str(), held));
         let every: Vec<_> = [("", &manifest)].into_iter().chain(own).collect();
         let dir = lock.and_then(|lock| lock.differs(&every));
         state.problems.extend(dir.map(|dir| {

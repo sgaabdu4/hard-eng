@@ -44,6 +44,9 @@ pub struct Project {
     /// What the settings and the code of a backend function do not tell.
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
+    /// Folders with their own package.json and bun.lock, in a project with no `workspaces`.
+    #[serde(default, deserialize_with = "packages")]
+    pub packages: Vec<String>,
     pub deploy_units: Vec<DeployUnit>,
     /// The minutes that the hosted job `verify` may run, when 30 are too few.
     #[serde(default)]
@@ -183,6 +186,25 @@ fn alone(listed: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, S
         )),
         None => Ok(listed),
     }
+}
+
+fn packages<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    let listed = Vec::<String>::deserialize(from)?;
+    for (at, folder) in listed.iter().enumerate() {
+        let is_part = |part: &str| {
+            !matches!(part, "" | "." | ".." | "node_modules")
+                && !part.contains(['\\', '*', '?', '[', ']', '{', '}'])
+        };
+        let is_taken = listed.iter().take(at).any(|other| {
+            graph::within(other, folder).is_some() || graph::within(folder, other).is_some()
+        });
+        if !folder.split('/').all(is_part) || is_taken {
+            return Err(serde::de::Error::custom(format!(
+                "packages holds {folder:?}, and each entry is a folder inside the project, such as web, named once and in no other entry"
+            )));
+        }
+    }
+    Ok(listed)
 }
 
 fn folders(name: &str, listed: Vec<String>) -> Result<Vec<String>, String> {

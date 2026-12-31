@@ -19,6 +19,7 @@ A wrong entry is named with what it takes. This example holds every setting but 
   "verify_minutes": 60,
   "flutter": "3.47.9",
   "xcode_settings": ["CODE_SIGNING_ALLOWED=NO"],
+  "packages": ["web", "app"],
   "delivery": [{ "name": "site", "command": ["bun", "run", "live-commit"], "branch": "main" }],
   "deploy_units": [{ "name": "site", "path": "apps/web" }],
   "functions": [{ "folder": "functions/feed", "events": ["databases.main.tables.posts.rows.*.update"], "writes": ["databases.main.tables.log"] }]
@@ -29,6 +30,7 @@ A wrong entry is named with what it takes. This example holds every setting but 
 - `environments`: each has its settings that are not secret in `environments/<name>.json`.
 - `prepare`: runs on the hosted machine after the packages are installed. `prepare_variables` are repository variables of the host that it gets, never secrets.
 - `verify_minutes`: the time limit of the hosted job `verify`, 30 to 360 minutes; 30 without it. Install writes it into the workflow.
+- `packages`: folders with their own `package.json` and `bun.lock`, in a project with no `workspaces`. Each is judged and tested by itself, with its own `tsconfig.json`, `bunfig.toml` and installed packages; the root `tsconfig.json` should exclude them. The hosted machine installs the root only, so add to `prepare`: `"bun install --frozen-lockfile --ignore-scripts --cwd web"`.
 - `flutter` or `dart`: the one SDK version of the hosted machine.
 - `delivery`: a command that prints `{"status": "passed", "revision": "<full ID of the live commit>"}`, for `hard-eng delivered`.
 - `functions`: what no check can read of a backend function, so that one that starts itself is found. `events` when its settings are in another repository, `writes` when the ids of its tables come from outside the code; with more than one table there, a write that shows none is named and not judged.
