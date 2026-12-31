@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "outcome": "No version of Hard Eng ships a line of its notes that its tests do not catch, code that no line asks for, or code that no passing column measured.",
+  "scope": "gate.sh: part 1 of the tests on GitHub, the lint part, and release/column.txt. The skip rule of switch-offs for Playwright and quiet returns. Projects that use Hard Eng are not touched by the gate.",
+  "undo": "Revert the commits of the request.",
+  "criteria": [
+    {
+      "id": "caught",
+      "text": "A notes line whose tests pass with the last public program too stops part 1.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "part_one_refuses_a_notes_line_whose_tests_pass_with_the_last_public_program"
+      }
+    },
+    {
+      "id": "scripts",
+      "text": "A line about a script of the repository is judged with the script of the last public version.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "part_one_judges_a_script_with_the_script_of_the_last_public_version"
+      }
+    },
+    {
+      "id": "unasked",
+      "text": "A commit that changes the program and names no line of the notes stops the lint part.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_lint_part_refuses_code_that_no_line_of_the_notes_names"
+      }
+    },
+    {
+      "id": "column",
+      "text": "A version goes into main only with a passing column measured on its code.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured"
+      }
+    },
+    {
+      "id": "skips",
+      "text": "A Playwright skip needs a value that a workflow sets, and a test that returns at its start with no check is a switch-off.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/check.rs",
+        "test": "a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_switch_off"
+      }
+    }
+  ]
+}
