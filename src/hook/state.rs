@@ -61,6 +61,11 @@ impl Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
 
+    /// The states of the turn ends of one session that were held because a check ran out of time, one on each line.
+    pub(super) fn held_out_of_time(session: &str) -> Slot {
+        Slot::of("turn-out-of-time", session.as_bytes())
+    }
+
     /// Whether one session was asked for the issue of a fault of Hard Eng that it told of.
     pub(super) fn own_fault(session: &str) -> Slot {
         Slot::of("turn-own-fault", session.as_bytes())

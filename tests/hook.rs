@@ -163,8 +163,14 @@ impl Session {
         Ok(message)
     }
 
+    /// The held turn ends: a failure, or a check that ran out of time, which has a slot of its own.
     fn kept(&self) -> usize {
-        fs::read_dir(self.data.join("hard-eng/turn-ends")).map_or(0, Iterator::count)
+        ["turn-ends", "turn-out-of-time"]
+            .iter()
+            .map(|folder| {
+                fs::read_dir(self.data.join("hard-eng").join(folder)).map_or(0, Iterator::count)
+            })
+            .sum()
     }
 }
 
@@ -1916,6 +1922,29 @@ fn a_turn_end_out_of_time_holds_once_and_the_same_files_out_of_time_again_only_t
     assert!(first.contains("did not finish in 10 seconds"), "{first}");
     let again = session.told()?;
     assert!(again.contains("did not finish in 10 seconds"), "{again}");
+    Ok(())
+}
+
+#[test]
+fn a_hold_for_running_out_of_time_does_not_hold_a_failure_again_that_was_held_before() -> Tested {
+    let repo = workspace("hook-held-then-slow")?;
+    repo.append(LIST, FAULTS)?;
+    let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    let first = session.blocked()?;
+    assert!(!first.contains("did not finish"), "{first}");
+    let records = repo.xdg.join("hard-eng/records");
+    let bin = git_after(
+        &repo.xdg,
+        &records,
+        "js-lint.evidence.json",
+        "exec sleep 60",
+    )?;
+    session.env = vec![("PATH", bin)];
+    let slow = session.blocked()?;
+    assert!(slow.contains("did not finish in 10 seconds"), "{slow}");
+    session.env = Vec::new();
+    let again = session.told()?;
+    assert!(!again.contains("did not finish"), "{again}");
     Ok(())
 }
 
