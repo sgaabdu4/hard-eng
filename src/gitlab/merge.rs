@@ -195,7 +195,7 @@ impl Landing<'_> {
             .host
             .agent
             .put(url)
-            .header("PRIVATE-TOKEN", &self.host.token)
+            .header(self.host.header, self.host.sent())
             .header("Content-Type", "application/json")
             .send(body.to_string());
         let mut response = match answer {
