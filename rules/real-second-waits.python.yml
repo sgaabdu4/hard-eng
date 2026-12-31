@@ -1,0 +1,50 @@
+id: real-second-waits
+language: Python
+scope: test
+rule:
+  kind: call
+  all:
+    - pattern: $WAIT
+    - any:
+        - pattern: time.sleep($DELAY)
+        - pattern: asyncio.sleep($DELAY)
+        - pattern: sleep($DELAY)
+  not:
+    any:
+      - inside:
+          stopBy: end
+          any:
+            - kind: while_statement
+            - kind: for_statement
+      - inside:
+          kind: module
+          stopBy: end
+          regex: '\b(?:freezegun|freeze_time|time_machine|FakeClock)\b'
+constraints:
+  DELAY: {regex: '^(?:[1-9][0-9_]*(?:\.[0-9]+)?)$'}
+when:
+  WAIT: noUiTest
+---
+bad:
+  - source: |-
+      def test_ends():
+          time.sleep(1)
+          asyncio.sleep(2.5)
+    path: tests/test_sample.py
+    lines: [2, 3]
+good:
+  - source: 'wait_until(lambda: done)'
+    path: tests/test_sample.py
+near:
+  - source: 'time.sleep(0.2)'
+    path: tests/test_sample.py
+  - source: |-
+      while not ready():
+          time.sleep(1)
+    path: tests/test_sample.py
+  - source: |-
+      from freezegun import freeze_time
+      time.sleep(3)
+    path: tests/test_sample.py
+  - source: 'time.sleep(5)'
+    path: app/sample.py
