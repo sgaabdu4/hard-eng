@@ -55,6 +55,7 @@
 12 clean_run
 12 deploy_change
 12 pin_moves
+12 screen_paint
 11 approval
 11 merge
 11 screen_axe
