@@ -213,7 +213,7 @@ fn plain_count(bytes: &[u8]) -> Option<usize> {
 pub(crate) const WHOLE: &str = "whole";
 
 /// The folder that the jobs of GitLab keep. A pipeline can also keep what stands in it, a folder for each tree.
-const KEPT: &str = "hard-eng-records/";
+pub(crate) const KEPT: &str = "hard-eng-records/";
 
 /// Whose archive it is. GitLab packs every file that a job keeps into one, and GitHub only what the step names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

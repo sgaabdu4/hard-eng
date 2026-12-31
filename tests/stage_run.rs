@@ -1644,7 +1644,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     for job in BOTH {
-        writer.start_file(format!("records/{job}.json"), options)?;
+        writer.start_file(format!("{}/{job}.json", repo.tree), options)?;
         writer.write_all(earlier_record(repo, job, paths)?.to_json()?.as_bytes())?;
     }
     let job = |name: &str| {
@@ -1708,7 +1708,7 @@ fn padded_archive(repo: &Repo, pads: usize, filler: u64) -> Result<Vec<u8>, Box<
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().compression_level(Some(1));
     for job in BOTH {
-        writer.start_file(format!("records/{job}.json"), options)?;
+        writer.start_file(format!("{}/{job}.json", repo.tree), options)?;
         writer.write_all(
             earlier_record(repo, job, &RECORDS_PATHS)?
                 .to_json()?
@@ -1741,7 +1741,7 @@ fn an_archive_is_read_up_to_512_entries_and_64_mib_unpacked() -> Result<(), Box<
     for job in BOTH {
         let record = earlier_record(&repo, job, &RECORDS_PATHS)?;
         good.push((
-            format!("records/{job}.json"),
+            format!("{}/{job}.json", repo.tree),
             record.to_json()?.into_bytes(),
         ));
     }
@@ -2054,7 +2054,8 @@ fn each_job_of_the_list_prints_one_key_line_for_its_record_side() -> Result<(), 
     world.blob = Some(b"not a zip".to_vec());
     rows.push(("the archive is not read", world, "record not read"));
     let mut world = covering()?;
-    world.blob = Some(records_archive(&repo, &["one", "two"])?);
+    let kept = format!("hard-eng-records/{}", repo.tree);
+    world.blob = Some(records_archive(&repo, &[&repo.tree, &kept])?);
     rows.push((
         "the archive holds two records of the job",
         world,
@@ -2082,7 +2083,7 @@ fn one_record_world(repo: &Repo, job: &str, record: &Record) -> Result<World, Bo
     let mut world = covering_world(repo, &repo.head, &RECORDS_PATHS)?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer.start_file(
-        format!("records/{job}.json"),
+        format!("{}/{job}.json", repo.tree),
         zip::write::SimpleFileOptions::default(),
     )?;
     writer.write_all(record.to_json()?.as_bytes())?;
@@ -2280,7 +2281,7 @@ fn no_owner_is_asked_when_no_job_has_a_record_and_each_is_asked_once_for_all_its
     for job in jobs {
         let record = earlier_record(&repo, job, &RECORDS_PATHS)?;
         let options = zip::write::SimpleFileOptions::default();
-        writer.start_file(format!("records/{job}.json"), options)?;
+        writer.start_file(format!("{}/{job}.json", repo.tree), options)?;
         writer.write_all(record.to_json()?.as_bytes())?;
     }
     full.blob = Some(writer.finish()?.into_inner());
@@ -5594,7 +5595,7 @@ fn all_jobs_world(repo: &Repo, left_out: &[&str]) -> Result<World, Box<dyn Error
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for job in PROJECT_JOBS.iter().filter(|job| !left_out.contains(job)) {
         writer.start_file(
-            format!("records/{job}.json"),
+            format!("{}/{job}.json", repo.tree),
             zip::write::SimpleFileOptions::default(),
         )?;
         let record = earlier_record(repo, job, &RECORDS_PATHS)?;
