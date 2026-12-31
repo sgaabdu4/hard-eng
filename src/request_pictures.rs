@@ -1,6 +1,8 @@
-//! The changed screens of a request, each before and after: those that `look` took, and the pictures that tests keep in Git.
+//! The changed screens of a request, each before and after with a red box around the change: those that `look` took,
+//! and the pictures that tests keep in Git. A screen whose change is too small to see at a glance is only counted.
 use crate::git::{self, shell_word};
 use crate::look;
+use crate::picture_marks;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +17,7 @@ const KEPT: [&str; 4] = [
 ];
 
 /// One screen that looks different. A new screen has no picture before.
+#[derive(Clone)]
 pub(crate) struct Pair {
     pub name: String,
     pub before: Option<PathBuf>,
@@ -30,8 +33,21 @@ pub(crate) fn part(root: &Path, from: &str) -> Result<(String, String), String> 
     }
     let mut pairs = look::pairs(root, from).map_err(|error| error.to_string())?;
     pairs.extend(kept(root, from)?);
+    let marks = look::folder(root)
+        .map_err(|error| error.to_string())?
+        .join("marked");
+    let mut shown = Vec::new();
+    let mut small = 0;
+    for pair in pairs {
+        match marked(&pair, &marks)? {
+            Some(one) => shown.push(one),
+            None => small += 1,
+        }
+    }
+    // The largest change first; a new screen, or one that cannot be read, keeps its place in front.
+    shown.sort_by_key(|(share, _)| std::cmp::Reverse(*share));
     let (mut names, mut options) = (String::new(), String::new());
-    for (at, pair) in pairs.iter().take(SHOWN).enumerate() {
+    for (at, (_, pair)) in shown.iter().take(SHOWN).enumerate() {
         let note = match &pair.before {
             Some(_) => "",
             None => " (new, so one picture)",
@@ -48,22 +64,79 @@ pub(crate) fn part(root: &Path, from: &str) -> Result<(String, String), String> 
             }
         }
     }
-    if let Some(more @ 1..) = pairs.len().checked_sub(SHOWN) {
+    if let Some(more @ 1..) = shown.len().checked_sub(SHOWN) {
         names.push_str(&format!("\nMore screens that look different: {more}\n"));
+    }
+    if small > 0 && !names.is_empty() {
+        names.push_str(&format!(
+            "\nScreens with only a small change, not shown: {small}\n"
+        ));
     }
     if !names.is_empty() {
         names.insert_str(
             0,
-            "\n## Screens\n\nThe pictures below show each screen before and then after:\n\n",
+            "\n## Screens\n\nThe pictures below show each screen before and then after. A red box marks what changed:\n\n",
         );
     }
     Ok((names, options))
 }
 
-fn is_kept(file: &str) -> bool {
+/// The pair with a red box around each change in both pictures, and the part of the picture that changed. None when the
+/// change is too small to show. A new picture, or one that is no PNG, stays as it is.
+fn marked(pair: &Pair, folder: &Path) -> Result<Option<(usize, Pair)>, String> {
+    let unmarked = || Some((usize::MAX, pair.clone()));
+    let Some(before) = &pair.before else {
+        return Ok(unmarked());
+    };
+    let read = |file: &Path| {
+        fs::read(file)
+            .ok()
+            .and_then(|bytes| picture_marks::read(&bytes))
+    };
+    let (Some(old), Some(new)) = (read(before), read(&pair.after)) else {
+        return Ok(unmarked());
+    };
+    let changed = picture_marks::changed(&old, &new);
+    if !changed.is_shown() {
+        return Ok(None);
+    }
+    let write = |picture: &picture_marks::Picture| -> Result<PathBuf, String> {
+        let bytes = picture_marks::written(&picture_marks::marked(picture, &changed.boxes))
+            .ok_or_else(|| format!("{}: the marked picture cannot be written", pair.name))?;
+        let path = folder.join(format!("{}.png", crate::tools::sha256_hex(&bytes)));
+        fs::create_dir_all(folder)
+            .and_then(|()| fs::write(&path, bytes))
+            .map_err(|error| format!("{}: {error}", git::shown(&path)))?;
+        Ok(path)
+    };
+    let (before, after) = (write(&old)?, write(&new)?);
+    Ok(Some((
+        changed.share,
+        Pair {
+            name: pair.name.clone(),
+            before: Some(before),
+            after,
+        },
+    )))
+}
+
+/// A picture that a test compares: in a folder of the test tools, or beside a Flutter test, where `matchesGoldenFile` keeps
+/// it when the test names no folder.
+fn is_kept(root: &Path, head: &str, file: &str) -> bool {
     let mut folders = file.split('/').rev().skip(1);
-    file.ends_with(".png")
-        && folders.any(|folder| KEPT.contains(&folder) || folder.ends_with("-snapshots"))
+    let in_folder = folders.any(|folder| KEPT.contains(&folder) || folder.ends_with("-snapshots"));
+    let beside_test = || {
+        let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let files = git::files_at(root, head, if folder.is_empty() { "." } else { folder });
+        files.unwrap_or_default().iter().any(|one| {
+            let name = one
+                .strip_prefix(folder)
+                .unwrap_or(one)
+                .trim_start_matches('/');
+            !name.contains('/') && name.ends_with("_test.dart")
+        })
+    };
+    file.ends_with(".png") && (in_folder || beside_test())
 }
 
 /// The pictures of tests that the branch changes or adds, written out of Git.
@@ -76,7 +149,7 @@ fn kept(root: &Path, from: &str) -> Result<Vec<Pair>, String> {
         .map_err(|error| error.to_string())?
         .join("kept");
     let mut pairs = Vec::new();
-    for file in changed.iter().filter(|file| is_kept(file)) {
+    for file in changed.iter().filter(|file| is_kept(root, &head, file)) {
         let name = git::name_of(file).unwrap_or_default();
         let write = |rev: &str| -> Result<Option<PathBuf>, String> {
             let Some(bytes) = git::file_at(root, rev, &name).map_err(told)? else {
