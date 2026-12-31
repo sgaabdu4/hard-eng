@@ -290,7 +290,7 @@ fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
     let old = "name: Old\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
     let repo = project("faults-workflow", &[(".github/workflows/old.yml", old)])?;
     let file = ".github/workflows/new.yml";
-    let head = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-latest\n";
+    let head = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n";
     for rest in [
         "    strategy:\n      matrix:\n        python: [\"3.12\", \"3.13\"]\n    steps:\n      - run: echo \"Python ${{ matrix.python }}\"\n",
         "    permissions:\n      contents: write\n    steps:\n      - run: echo hi\n",
@@ -308,7 +308,7 @@ fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
         &repo,
         file,
         &format!("{head}{step}"),
-        "new.yml:8 template-injection",
+        "new.yml:9 template-injection",
     )?;
     write(
         &repo.root,
@@ -877,5 +877,41 @@ fn a_script_that_finds_its_source_from_a_folder_above_is_right() -> Tested {
     let heard = said(&repo, "check", 1)?;
     has(&heard, &["caller.sh:2 SC1091"]);
     assert!(!heard.contains("run.sh:"), "{heard}");
+    Ok(())
+}
+
+/// GitHub lets a job with no limit run for 6 hours, then cancels it with no word.
+#[test]
+fn a_new_job_with_no_time_limit_stops_and_an_old_one_or_a_called_workflow_does_not() -> Tested {
+    let old = "name: Old\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo a\n";
+    let repo = project("faults-job-limit", &[(".github/workflows/old.yml", old)])?;
+    let file = ".github/workflows/new.yml";
+    let head = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-latest\n";
+    let run = "    steps:\n      - run: echo hi\n";
+    stops(
+        &repo,
+        file,
+        &format!("{head}{run}"),
+        "new.yml:5 job-time-limit: this job has no `timeout-minutes`",
+    )?;
+    passes(&repo, file, &format!("{head}    timeout-minutes: 5\n{run}"))?;
+    let other = "name: C\non: workflow_call\npermissions: {}\njobs:\n  c:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo c\n";
+    write(&repo.root, ".github/workflows/called.yml", other)?;
+    let called = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    uses: ./.github/workflows/called.yml\n";
+    passes(&repo, file, called)?;
+    write(
+        &repo.root,
+        ".github/workflows/old.yml",
+        &format!("{old}      - run: echo b\n"),
+    )?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(!heard.contains("new.yml"), "{heard}");
+    let second = "  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo b\n";
+    write(
+        &repo.root,
+        ".github/workflows/old.yml",
+        &format!("{old}{second}"),
+    )?;
+    has(&said(&repo, "check", 1)?, &["old.yml:9 job-time-limit: "]);
     Ok(())
 }
