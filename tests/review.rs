@@ -580,6 +580,18 @@ fn sentence_and_next(fault: &Fault) -> (&'static str, Option<Fault>) {
         ),
         Fault::DeclineOfUnknownPoint(_) => (
             "a decline names a point that does not exist",
+            Some(Fault::AgainOfOpenPoint(point)),
+        ),
+        Fault::AgainOfOpenPoint(_) => (
+            "a finding gives again_of for a point that the same reply reports as open",
+            Some(Fault::PointAndAgainOf(point)),
+        ),
+        Fault::PointAndAgainOf(_) => (
+            "a finding gives both point and again_of",
+            Some(Fault::AgainOfNoMustFix(point)),
+        ),
+        Fault::AgainOfNoMustFix(_) => (
+            "a finding gives again_of for a point that was no must-fix point",
             Some(Fault::HistoryDamaged),
         ),
         Fault::HistoryDamaged => (DAMAGED, None),
@@ -598,7 +610,7 @@ fn each_fault_prints_one_plain_sentence_that_repeats_no_input() {
         next = after;
         rows += 1;
     }
-    assert_eq!(rows, 10);
+    assert_eq!(rows, 13);
 }
 
 #[test]
