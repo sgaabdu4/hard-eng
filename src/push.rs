@@ -602,8 +602,10 @@ impl Push<'_> {
         let Ok(tip) = git::resolve(&self.full, &pushed) else {
             return Ok(false);
         };
-        // A branch over the limit was only pushed with such repairs, so each later push may finish them.
-        Ok(commits.len() <= MOST_COMMITS + REPAIRS && commits.iter().any(|(one, _)| *one == tip))
+        // Only a branch pushed at the limit or over it takes the repairs; one pushed well within it keeps the limit. A branch over
+        // the limit was only pushed with such repairs, so each later push may finish them.
+        let at = commits.iter().position(|(one, _)| *one == tip);
+        Ok(commits.len() <= MOST_COMMITS + REPAIRS && at.is_some_and(|at| at + 1 >= MOST_COMMITS))
     }
 
     /// A branch such as `develop` that already holds a part of these commits, when no file names it as the base branch.
