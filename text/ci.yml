@@ -33,14 +33,11 @@ jobs:
       # A head that check and verify passed is marked, so each head is judged once, whatever the date of its commits or the start of the night.
       - name: Name the head of the work branch
         id: head
-        run: |
-          mkdir -p "$RUNNER_TEMP/night"
-          git rev-parse HEAD > "$RUNNER_TEMP/night/head"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: judged
         with:
-          path: ${{ runner.temp }}/night
+          path: .hard-eng-night
           key: night-${{ steps.head.outputs.sha }}
           lookup-only: true
       - name: Say if a night judged this head before
@@ -227,15 +224,15 @@ jobs:
     # The mark comes only after both passed: a red or cancelled night is judged again the next night.
     name: night-done
     needs: [night, check, verify]
-    if: needs.night.outputs.head != '' && needs.check.result == 'success' && needs.verify.result == 'success'
+    if: ${{ !cancelled() && needs.night.outputs.head != '' && needs.check.result == 'success' && needs.verify.result == 'success' }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Write the mark
         env:
           HEAD_SHA: ${{ needs.night.outputs.head }}
-        run: mkdir -p "$RUNNER_TEMP/night" && echo "$HEAD_SHA" > "$RUNNER_TEMP/night/head"
+        run: mkdir -p .hard-eng-night && echo "$HEAD_SHA" > .hard-eng-night/head
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ${{ runner.temp }}/night
+          path: .hard-eng-night
           key: night-${{ needs.night.outputs.head }}
