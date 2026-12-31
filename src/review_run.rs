@@ -1433,6 +1433,7 @@ const WHOLE_QUESTIONS: &str = "Work through each of these for the whole change b
 - Every way out: when a person leaves a changed page or form by back, close, reload or another link, what happens to what they typed or chose?
 - Twice and at once: what happens on a double press, a retry, or two people doing the same at the same time?
 - Rules of the business: does each amount, unit, rounding, date and word that the change shows or stores follow a stated rule?
+- Asked for: does each new thing a person can see or choose (a question, field, choice or page; not an error, wait or empty-list message) serve the request, an answer of the person, or the plan's outcome? One that none of them names is must_fix: take it out, or name it in the plan's scope as `Assumed: <it>` for the person.
 
 ";
 

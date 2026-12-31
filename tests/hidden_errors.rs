@@ -16,7 +16,7 @@ type Tested = Result<(), Box<dyn Error>>;
 const QUESTION: &str = "Can the caller tell this failure from a normal answer? If not, what does the user or operator see during an outage?";
 /// The last words of the brief before the list of changed files, when nothing stands between them: the end of the fixed
 /// questions of round one.
-const BEFORE: &str = " follow a stated rule?\n\n";
+const BEFORE: &str = " as `Assumed: <it>` for the person.\n\n";
 
 const ROW: &str = "export async function findInvite(id: string) {
   try {
