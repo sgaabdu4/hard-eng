@@ -1,10 +1,10 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.42
+## New in 0.1.43
 
-- **Proven parts:** each new line of these notes comes with a test that fails with the last public version and passes with this one, code that no line names is refused, and a version goes into main only with a passing column of the criteria table measured on its exact code.
+- **Journeys and agent texts:** two guides come back from the old skills, `hard-eng read journeys` before an end-to-end test and `hard-eng read agent-texts` before a skill or agent text. The start block gets 7 bytes shorter.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.42/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.43/text/pages/update.md).
 
 ## What it does
 
@@ -43,7 +43,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.42-linux-x64.gz` and `hard-eng-0.1.42-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.43-linux-x64.gz` and `hard-eng-0.1.43-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
