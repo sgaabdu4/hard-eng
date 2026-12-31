@@ -29,6 +29,10 @@ Bun.serve({
     const path = new URL(request.url).pathname;
     if (path === "/end") process.exit(4);
     if (mark && path === "/a.html") await Bun.write(mark, "asked");
+    if (path === "/late.js") {
+      await Bun.sleep(1600);
+      return new Response("", { headers: { "content-type": "text/javascript" } });
+    }
     if (path === "/slow") {
       if (mark) await Bun.write(mark, "slow");
       await Bun.sleep(600_000);
@@ -646,6 +650,54 @@ fn a_changed_layout_of_pages_that_cannot_be_named_needs_a_page_inside_it() -> Te
     project
         .run(&inside)?
         .says(0, &["4 screens measured now"], &[]);
+    Ok(())
+}
+
+#[test]
+fn a_page_changed_to_stay_white_over_a_second_is_new() -> Tested {
+    let project = Project::new(
+        "sa-white",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            ("server.ts", SERVER),
+            ("index.html", &page("", "home")),
+        ],
+    )?;
+    let base = project.head()?;
+    let held = page("<script src=/late.js></script>", "home");
+    project.commit(&[("index.html", &held)])?;
+    let browser = project.browser()?;
+    let words = form(
+        &base,
+        &["--route", "/", "--width", "390", "--browser", &browser],
+    );
+    project
+        .run(&words)?
+        .says(1, &[], &["/ at 390 px: the page stays white for 1."]);
+    Ok(())
+}
+
+#[test]
+fn a_page_changed_so_that_its_bar_stands_past_the_screen_is_new() -> Tested {
+    let bar = |bottom: i32| {
+        let style =
+            format!("position:fixed;left:0;right:0;bottom:{bottom}px;height:56px;background:#eee");
+        page("", &format!("home<nav style='{style}'>bar</nav>"))
+    };
+    let project = Project::new(
+        "sa-bar",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            ("server.ts", SERVER),
+            ("index.html", &bar(0)),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[("index.html", &bar(-7))])?;
+    let words = form(&base, &["--route", "/", "--width", "390"]);
+    project
+        .run(&words)?
+        .says(1, &[], &["is a bar at the edge of the screen, and 7 px"]);
     Ok(())
 }
 
