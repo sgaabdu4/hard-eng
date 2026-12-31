@@ -1651,7 +1651,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
         json!({
             "name": name, "run_id": 200, "head_sha": head, "head_branch": "task",
             "run_attempt": 1, "status": "completed", "conclusion": "success",
-            "steps": [{"name": "Run", "status": "completed", "conclusion": "success", "number": 1}]
+            "steps": [{"name": "Run the command", "status": "completed", "conclusion": "success", "number": 1}]
         })
     };
     let owner = json!({

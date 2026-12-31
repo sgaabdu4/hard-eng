@@ -10,6 +10,7 @@ use crate::host::{
 use crate::install::gitlab::PIPELINE;
 use crate::own_git;
 use crate::record::Packed;
+use crate::stage_host::RUN_STEP;
 use crate::work::CheckError;
 use serde::Deserialize;
 use std::cell::OnceCell;
@@ -279,6 +280,7 @@ impl Source for GitlabJobs<'_> {
             let conclusion = conclusion(&job.status);
             let ran = job.duration.is_some_and(|seconds| seconds > 0.0);
             let step = Step {
+                name: RUN_STEP.into(),
                 status: status(conclusion.as_ref()),
                 conclusion: conclusion.clone(),
             };
