@@ -23,6 +23,10 @@ settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
 # What the program is built from: a change here is a change of the program, which a line of the notes asks for.
 program_paths='src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh'
+# Runs a Git command on the files that the program is built from.
+in_program() {
+    "$@" -- src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh
+}
 # The parts use a small build of the browser. One machine looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
 screen_browser::a_planted_fault_of_each_kind_is_a_new_finding'
@@ -124,7 +128,7 @@ proved_notes() {
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
     if git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null; then
         # Code that changed after the last version comes with a new version, whose notes say what it is for.
-        if ! git diff --quiet "refs/tags/hard-eng-$version" HEAD -- $program_paths; then
+        if ! in_program git diff --quiet "refs/tags/hard-eng-$version" HEAD; then
             echo "gate: the program ($program_paths) changed since hard-eng-$version, and $version is out. Give the change a new version: its line in release/notes.md, a new test of it in release/proof.tsv, and Notes: <bold words of the line> in each commit that changes the program." >&2
             exit 1
         fi
@@ -151,9 +155,9 @@ proved_notes() {
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then
             joined=$(git merge-tree --write-tree "$commit^1" "$commit^2" 2>/dev/null | head -n 1) || :
             # A merge that settled a conflict in program files names its line, as other code does.
-            [ -z "$joined" ] || ! git diff --quiet "$joined" "$commit" -- $program_paths || continue
+            [ -z "$joined" ] || ! in_program git diff --quiet "$joined" "$commit" || continue
         else
-            [ -n "$(git diff-tree --no-commit-id --name-only -r "$commit" -- $program_paths)" ] || continue
+            [ -n "$(in_program git diff-tree --no-commit-id --name-only -r "$commit")" ] || continue
         fi
         named=$(git log -1 --format=%B "$commit" | sed -n 's/^Notes: *//p' | sed 's/ *$//')
         if [ -z "$named" ] || ! printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$leads" | grep -qxF -- "$one" || exit 1; done; then
@@ -164,7 +168,7 @@ proved_notes() {
         # out, whatever other line it names too.
         printf '%s\n' "$named" | while IFS= read -r one; do ! printf '%s\n' "$removals" | grep -qxF -- "$one" || exit 1; done && continue
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then from=${joined:-$commit^1}; else from=$commit^; fi
-        added=$(git diff --numstat "$from" "$commit" -- $program_paths | awk '$1 != "-" { n += $1 } END { print n + 0 }')
+        added=$(in_program git diff --numstat "$from" "$commit" | awk '$1 != "-" { n += $1 } END { print n + 0 }')
         [ "$added" = 0 ] || git log -1 --format="%h %s (adds $added lines for a line that only removes)" "$commit"
     done)
     if [ -n "$unasked" ]; then
@@ -595,7 +599,7 @@ caught_notes() (
     }
     place=${CARGO_TARGET_DIR:-$PWD/target}/debug/hard-eng
     # Once the old files may be in place, the trap puts the new ones back; a second interrupt does not cut that short.
-    scripts= work=
+    scripts='' work=''
     trap 'trap "" INT TERM; [ ! -f "$work/swapped" ] || { place_program "$work/kept" "$place"; scripts_of now; }; rm -rf -- "$work"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -640,7 +644,7 @@ caught_notes() (
         if [ -n "$rows" ] && [ -z "$proofs" ]; then
             continue
         fi
-        said= ran=0
+        said='' ran=0
         for proof in $proofs; do
             name=$(grep -x -- "\(.*::\)\{0,1\}$proof" "$listing") || continue
             [ "$(printf '%s\n' "$name" | wc -l)" -eq 1 ] || {
@@ -650,7 +654,7 @@ caught_notes() (
             ran=$((ran + 1))
             : >"$work/swapped"
             place_program "$1/hard-eng-last" "$place"
-            scripts_of then
+            scripts_of "then"
             old=0
             (guarded "$1/all" --exact "$name") >"$work/old" 2>&1 || old=$?
             rm -rf -- "$scratch"
@@ -782,7 +786,7 @@ case "$#:${1:-}:${2:-}" in
     1:lint:) lint ;;
     1:code:)
         # A column is of committed code: the hash is of HEAD.
-        if [ -n "$(git status --porcelain --untracked-files=no)$(git status --porcelain --untracked-files=all -- $program_paths)" ]; then
+        if [ -n "$(git status --porcelain --untracked-files=no)$(in_program git status --porcelain --untracked-files=all)" ]; then
             echo "gate: the checkout has changes that are not committed, so no code of a commit names what is measured. Commit them first." >&2
             exit 1
         fi
