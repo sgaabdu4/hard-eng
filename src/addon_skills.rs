@@ -1,19 +1,43 @@
-//! The board add-on as a skill of the user, so that each project on the machine finds it, kept in step with this program.
+//! The add-ons as skills of the user, so that each project on the machine finds them, kept in step with this program.
 use crate::tools::{data_dir_from_env, sha256_hex};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const NAME: &str = "trello-coordinator";
 /// The folders of skills of the user, for Claude Code and for the other agents.
 const SKILLS: [&str; 2] = [".claude/skills", ".agents/skills"];
 
 macro_rules! files {
-    ($($path:literal),* $(,)?) => {
-        [$(($path, include_bytes!(concat!("../addons/board/", $path)) as &[u8])),*]
+    ($folder:literal: $($path:literal),* $(,)?) => {
+        &[$(($path, include_bytes!(concat!("../addons/", $folder, "/", $path)) as &[u8])),*]
     };
 }
 
-const FILES: [(&str, &[u8]); 24] = files!(
+/// One add-on: the name of its skill, its folder under `addons/`, and its files.
+struct AddOn {
+    name: &'static str,
+    folder: &'static str,
+    files: &'static [(&'static str, &'static [u8])],
+}
+
+const ADD_ONS: [AddOn; 3] = [
+    AddOn {
+        name: "trello-coordinator",
+        folder: "board",
+        files: BOARD,
+    },
+    AddOn {
+        name: "he-security-review",
+        folder: "he-security-review",
+        files: files!("he-security-review": "SKILL.md"),
+    },
+    AddOn {
+        name: "he-diagrams",
+        folder: "he-diagrams",
+        files: files!("he-diagrams": "SKILL.md"),
+    },
+];
+
+const BOARD: &[(&str, &[u8])] = files!("board":
     "SKILL.md",
     "references/commands.md",
     "references/due-dates.md",
@@ -40,38 +64,51 @@ const FILES: [(&str, &[u8]); 24] = files!(
     "scripts/trello_board/state.py",
 );
 
-/// The home folder whose skills are linked. A test of the program gets one of its own.
+/// The home folder whose skills are linked. A build for tests with a data folder of its own gets a home of its own,
+/// so that no test links into the real home.
 fn home(data: &Path) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
     #[cfg(debug_assertions)]
-    if std::env::var_os("HARD_ENG_TEST_GUARD").is_some() {
+    if *data != home.join(".local/share/hard-eng") {
         return Some(data.join("home"));
     }
     let _ = data;
-    let home = PathBuf::from(std::env::var_os("HOME")?);
     home.is_absolute().then_some(home)
 }
 
-/// Writes the add-on of this build once and links each skill folder of the user to it. A folder or link of the user's own
+/// Writes each add-on of this build once and links each skill folder of the user to it. A folder or link of the user's own
 /// stays as it is, and the line says so.
-pub(crate) fn link() -> Option<String> {
-    let data = data_dir_from_env().ok().filter(|data| data.is_absolute())?;
-    let home = home(&data)?;
-    link_in(&data.join("addons"), &home).err()
+pub(crate) fn link() -> Vec<String> {
+    let Some(data) = data_dir_from_env().ok().filter(|data| data.is_absolute()) else {
+        return Vec::new();
+    };
+    let Some(home) = home(&data) else {
+        return Vec::new();
+    };
+    ADD_ONS
+        .iter()
+        .filter_map(|add_on| link_in(add_on, &data.join("addons"), &home).err())
+        .collect()
 }
 
-fn link_in(addons: &Path, home: &Path) -> Result<(), String> {
+fn link_in(add_on: &AddOn, addons: &Path, home: &Path) -> Result<(), String> {
+    let AddOn {
+        name,
+        folder,
+        files,
+    } = add_on;
     let mut all = Vec::new();
-    for (path, bytes) in FILES {
+    for (path, bytes) in *files {
         all.extend_from_slice(path.as_bytes());
         all.extend_from_slice(bytes);
     }
     let digest = sha256_hex(&all);
-    let made = addons.join(format!("board-{}", digest.get(..12).unwrap_or(&digest)));
-    let failed = |error: std::io::Error| format!("the board add-on was not linked: {error}");
+    let made = addons.join(format!("{folder}-{}", digest.get(..12).unwrap_or(&digest)));
+    let failed = |error: std::io::Error| format!("the add-on {name} was not linked: {error}");
     if !made.join("SKILL.md").is_file() {
         let draft = addons.join(format!(".draft-{}", std::process::id()));
         let _ = fs::remove_dir_all(&draft);
-        for (path, bytes) in FILES {
+        for (path, bytes) in *files {
             let file = draft.join(path);
             fs::create_dir_all(file.parent().unwrap_or(&draft)).map_err(failed)?;
             fs::write(&file, bytes).map_err(failed)?;
@@ -81,7 +118,7 @@ fn link_in(addons: &Path, home: &Path) -> Result<(), String> {
             let _ = fs::remove_dir_all(&draft);
             if !made.join("SKILL.md").is_file() {
                 return Err(format!(
-                    "the board add-on was not linked: {} cannot be written",
+                    "the add-on {name} was not linked: {} cannot be written",
                     crate::git::shown(&made)
                 ));
             }
@@ -89,7 +126,7 @@ fn link_in(addons: &Path, home: &Path) -> Result<(), String> {
     }
     let mut own = Vec::new();
     for skills in SKILLS {
-        let place = home.join(skills).join(NAME);
+        let place = home.join(skills).join(name);
         match fs::read_link(&place) {
             Ok(target) if target == made => continue,
             Ok(target) if target.starts_with(addons) => fs::remove_file(&place).map_err(failed)?,
@@ -107,20 +144,40 @@ fn link_in(addons: &Path, home: &Path) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "{} is a skill of your own, so the board add-on of this version is not linked there. Next step: to use the add-on that comes with Hard Eng, remove it and run setup again.",
+        "{} is a skill of your own, so the add-on {name} of this version is not linked there. Next step: to use the add-on that comes with Hard Eng, remove it and run setup again.",
         own.join(" and ")
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FILES, NAME, SKILLS, link_in};
+    use super::{ADD_ONS, SKILLS, link_in};
     use std::fs;
     use std::path::Path;
 
     #[test]
-    fn each_file_of_the_add_on_is_in_the_program() {
-        let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("addons/board");
+    fn each_file_of_each_add_on_is_in_the_program() {
+        let folders: Vec<&str> = ADD_ONS.iter().map(|add_on| add_on.folder).collect();
+        let mut on_disk: Vec<String> =
+            fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("addons"))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect();
+        on_disk.sort();
+        let mut named = folders.clone();
+        named.sort_unstable();
+        assert_eq!(on_disk, named, "each folder of addons/ is linked");
+        for add_on in &ADD_ONS {
+            each_file_is_in_the_program(add_on.folder, add_on.files);
+        }
+    }
+
+    fn each_file_is_in_the_program(folder: &str, files: &[(&str, &[u8])]) {
+        let top = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("addons")
+            .join(folder);
         let mut found = Vec::new();
         let mut folders = vec![top.clone()];
         while let Some(folder) = folders.pop() {
@@ -142,8 +199,8 @@ mod tests {
             }
         }
         found.sort();
-        let named: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
-        assert_eq!(found, named);
+        let named: Vec<String> = files.iter().map(|(path, _)| (*path).to_owned()).collect();
+        assert_eq!(found, named, "{folder}");
     }
 
     #[test]
@@ -151,27 +208,30 @@ mod tests {
         let top = crate::git::temp_dir().join(format!("board-skill-{}", std::process::id()));
         let _ = fs::remove_dir_all(&top);
         let (addons, home) = (top.join("addons"), top.join("home"));
-        assert_eq!(link_in(&addons, &home), Ok(()));
-        for skills in SKILLS {
-            let skill = home.join(skills).join(NAME).join("SKILL.md");
-            assert_eq!(fs::read(&skill).ok().as_deref(), Some(FILES[0].1));
+        for add_on in &ADD_ONS {
+            assert_eq!(link_in(add_on, &addons, &home), Ok(()));
+            for skills in SKILLS {
+                let skill = home.join(skills).join(add_on.name).join("SKILL.md");
+                assert_eq!(fs::read(&skill).ok().as_deref(), Some(add_on.files[0].1));
+            }
         }
-        let place = home.join(SKILLS[0]).join(NAME);
+        let board = &ADD_ONS[0];
+        let place = home.join(SKILLS[0]).join(board.name);
         let first = fs::read_link(&place).ok();
         let old = addons.join("board-older");
         fs::create_dir_all(&old).ok();
         fs::remove_file(&place).ok();
         std::os::unix::fs::symlink(&old, &place).ok();
-        assert_eq!(link_in(&addons, &home), Ok(()));
+        assert_eq!(link_in(board, &addons, &home), Ok(()));
         assert_eq!(
             fs::read_link(&place).ok(),
             first,
             "an older add-on of the program is replaced"
         );
-        let own = home.join(SKILLS[1]).join(NAME);
+        let own = home.join(SKILLS[1]).join(board.name);
         fs::remove_file(&own).ok();
         fs::create_dir_all(&own).ok();
-        let told = link_in(&addons, &home).err().unwrap_or_default();
+        let told = link_in(board, &addons, &home).err().unwrap_or_default();
         assert!(told.contains("a skill of your own"), "{told}");
         assert!(own.is_dir() && fs::read_link(&own).is_err());
         let _ = fs::remove_dir_all(&top);
