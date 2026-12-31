@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "A turn that changes no file after a clean turn end ends quietly, also when another session wrote files before it.",
+  "scope": "The turn end of the hook. Edits of the turn, a commit of the turn, the work of a helper or of a background task that ran on after the last turn end, an open block or failure, and a hold for a check that ran out of time are judged as before. Cost: the first message after a turn end reads the tree once, bounded by the 10 s limit of a check (nothing kept when it runs out): debug build, 36 files +11 ms (18 against 7 ms), 1422 files +129 ms (136 against 7 ms). Assumed: Codex and Antigravity name no background tasks at a turn end, so there a background shell of the last turn that writes before the next message is not seen.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  A[person<br/>writes] --> B[turn end] --> C[check the<br/>changed files]",
+    "flowchart LR\n  A[person<br/>writes:<br/>keep tree] --> B[turn end]\n  B -->|same tree,<br/>nothing open| Q[quiet]\n  B -->|else| C[check the<br/>changed files]"
+  ],
+  "criteria": [
+    {
+      "id": "quiet-read-only",
+      "text": "A read-only turn after a clean end is quiet, and each case that still owes a check is judged.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/hook.rs",
+        "test": "a_turn_that_changes_nothing_after_a_clean_end_is_quiet_though_another_session_wrote_before_it"
+      }
+    }
+  ]
+}
