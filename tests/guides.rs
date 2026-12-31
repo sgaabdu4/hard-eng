@@ -64,7 +64,7 @@ fn each_guide_keeps_its_byte_limit() {
         .collect();
     assert_eq!(faults, Vec::<String>::new());
     let all: usize = GUIDES.iter().map(|guide| guide.limit).sum();
-    assert!(all <= 8_350, "the limits of all guides add up to {all}");
+    assert!(all <= 8_510, "the limits of all guides add up to {all}");
 }
 
 #[test]
@@ -600,5 +600,13 @@ fn the_guides_for_journeys_and_agent_texts_are_read_by_name() -> Tested {
         block.contains("journeys: e2e tests.")
             && block.contains("agent-texts: an agent instruction.")
     );
+    Ok(())
+}
+
+#[test]
+fn a_change_to_a_ci_job_has_a_guide_that_says_to_join_small_jobs() -> Tested {
+    let said = passed(read(&["ci"], Path::new("."))?)?;
+    assert_eq!(said, include_str!("../text/guides/ci.md"));
+    assert!(said.contains("Join small jobs"), "{said}");
     Ok(())
 }
