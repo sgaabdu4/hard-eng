@@ -1194,6 +1194,158 @@ fn a_proto_branch_needs_no_result_and_its_added_secrets_are_still_refused() -> F
     Ok(())
 }
 
+/// One step of a stack of two branches, and what the push of the upper one says after it.
+type StackStep<'a> = (&'a str, &'a dyn Fn(&Project) -> Fine, bool, &'a str);
+
+/// A branch in a stack goes only while it holds the newest commit of the branch below, and names the step when not.
+#[test]
+fn a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it() -> Fine {
+    let mut project = plain("push-stack")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let root = project.root.clone();
+    let run = move |args: &[&str]| -> Fine {
+        git(&root, args)?;
+        Ok(())
+    };
+    run(&["switch", "-q", "-c", "lower"])?;
+    project.commit("docs/lower.md", "# Lower\n")?;
+    run(&["push", "-q", "origin", "lower"])?;
+    run(&["switch", "-q", "-c", "upper"])?;
+    project.commit("docs/upper.md", "# Upper\n")?;
+    let note = |base: &'static str| {
+        let run = run.clone();
+        move |_: &Project| run(&["config", "branch.upper.gh-merge-base", base])
+    };
+    let (on_lower, on_main) = (note("lower"), note("main"));
+    let moved = |project: &Project| -> Fine {
+        run(&["switch", "-q", "lower"])?;
+        project.commit("docs/lower.md", "# Lower\n\nMore.\n")?;
+        run(&["push", "-q", "origin", "lower"])?;
+        run(&["switch", "-q", "upper"])
+    };
+    let rebased = |_: &Project| run(&["rebase", "-q", "origin/lower"]);
+    let gone = |_: &Project| run(&["update-ref", "-d", "refs/remotes/origin/lower"]);
+    let fetched = |_: &Project| run(&["fetch", "-q", "origin"]);
+    let landed = |_: &Project| -> Fine {
+        run(&["push", "-q", "origin", "origin/lower:refs/heads/main"])?;
+        run(&["fetch", "-q", "origin"])
+    };
+    let deleted = |_: &Project| -> Fine {
+        run(&["push", "-q", "origin", ":lower"])?;
+        run(&["fetch", "-q", "--prune", "origin"])
+    };
+    let unset = |_: &Project| run(&["config", "--unset", "branch.upper.gh-merge-base"]);
+    let none = |_: &Project| Ok(());
+    let steps: [StackStep<'_>; 11] = [
+        ("no setting names a base", &none, true, "upper: pass"),
+        (
+            "the setting names the branch below",
+            &on_lower,
+            true,
+            "upper: pass",
+        ),
+        (
+            "the branch below moves",
+            &moved,
+            false,
+            "`git fetch origin` and `git rebase origin/lower`",
+        ),
+        (
+            "the setting names the default branch",
+            &on_main,
+            true,
+            "upper: pass",
+        ),
+        (
+            "the setting names the branch below again",
+            &on_lower,
+            false,
+            "stands on lower in a stack",
+        ),
+        (
+            "this branch takes the newest of it",
+            &rebased,
+            true,
+            "upper: pass",
+        ),
+        (
+            "the branch below is not known here",
+            &gone,
+            false,
+            "run `git fetch origin lower`",
+        ),
+        ("it is known again", &fetched, true, "upper: pass"),
+        (
+            "the branch below landed and stays",
+            &landed,
+            true,
+            "upper: pass",
+        ),
+        (
+            "the branch below is gone after it landed",
+            &deleted,
+            false,
+            "When lower has landed and is gone",
+        ),
+        ("the setting is gone", &unset, true, "upper: pass"),
+    ];
+    for (step, change, passes, needle) in steps {
+        change(&project)?;
+        let out = project.push("upper")?;
+        assert_eq!(out.status.success(), passes, "{step}: {}", said(&out));
+        assert!(
+            said(&out).contains(needle),
+            "{step}: no {needle} in {}",
+            said(&out)
+        );
+    }
+    // A whole stack after a rebase: the branch below of this clone is newer than the remote's, and comes in the same push.
+    run(&["config", "branch.upper.gh-merge-base", "lower"])?;
+    run(&["switch", "-q", "-C", "lower", "origin/main"])?;
+    project.commit("docs/lower.md", "# Lower again\n")?;
+    run(&["push", "-q", "origin", "lower"])?;
+    write(
+        &project.root,
+        "docs/lower.md",
+        "# Lower again\n\nRebased.\n",
+    )?;
+    run(&["commit", "-q", "-a", "--amend", "--no-edit"])?;
+    let lower = project.head()?;
+    run(&["switch", "-q", "upper"])?;
+    run(&["rebase", "-q", "lower"])?;
+    let first = "push lower first, or both in one push: `git push origin lower upper`";
+    has(&project.push("upper")?, false, &[first]);
+    let upper = project.head()?;
+    let line =
+        |name: &str, commit: &str| format!("refs/heads/{name} {commit} refs/heads/{name} {NONE}\n");
+    let both = format!("{}{}", line("lower", &lower), line("upper", &upper));
+    has(
+        &project.push_lines(&both)?,
+        true,
+        &["lower: pass", "upper: pass"],
+    );
+    // The branch below lands by a squash, this one is rebased onto the default branch, and the setting is old.
+    run(&["switch", "-q", "-C", "main", "origin/main"])?;
+    project.commit("docs/lower.md", "# Lower again\n\nSquashed.\n")?;
+    run(&["push", "-q", "origin", "main"])?;
+    run(&["switch", "-q", "upper"])?;
+    run(&["rebase", "-q", "--onto", "origin/main", "lower"])?;
+    let old = "shares with origin/lower only commits that the base branch holds";
+    has(
+        &project.push("upper")?,
+        false,
+        &[old, "git config --unset branch.upper.gh-merge-base"],
+    );
+    unset(&project)?;
+    has(&project.push("upper")?, true, &["upper: pass"]);
+    // A commit pushed by its id is of no branch, so the setting of the checked-out one does not judge it.
+    let main = git(&project.root, &["rev-parse", "origin/main"])?;
+    let by_id = format!("{main} {main} refs/heads/elsewhere {NONE}\n");
+    has(&project.push_lines(&by_id)?, true, &["elsewhere: pass"]);
+    Ok(())
+}
+
 /// The command that a refused push names for unfinished work.
 fn save_command(out: &Output) -> Option<String> {
     let said = said(out);
