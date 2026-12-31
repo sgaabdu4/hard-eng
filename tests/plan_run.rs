@@ -245,7 +245,7 @@ fn a_rule_that_check_prints_proves_a_row_and_a_wrong_name_lists_them() -> Tested
     project.write(&[(CRITERIA, &rows(&held))])?;
     project.plan("plan")?.says(0, &["3 rows, 0 wait"]);
     project.commit(&[(CRITERIA, &rows(&["secrets"]))])?;
-    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
     project.commit(&[(CRITERIA, &rows(&["doc-link"]))])?;
     let unread = "names the rule doc-link, which no check reads";
     project.plan("verify")?.says(1, &[unread]);
@@ -254,7 +254,7 @@ fn a_rule_that_check_prints_proves_a_row_and_a_wrong_name_lists_them() -> Tested
     project.commit(&[])?;
     project.plan("verify")?.says(1, &[unread]);
     project.commit(&[("README.md", "# App\n")])?;
-    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
     project.write(&[(CRITERIA, &rows(&["own-rules", "no-such-rule"]))])?;
     let told = project.plan("plan")?;
     told.says(
@@ -265,6 +265,40 @@ fn a_rule_that_check_prints_proves_a_row_and_a_wrong_name_lists_them() -> Tested
             "doc-not-named",
         ],
     );
+    Ok(())
+}
+
+#[test]
+fn verify_counts_apart_the_rows_that_only_name_a_test_and_names_a_test_of_many_rows() -> Tested {
+    let project = Project::new("plan-counts")?;
+    let file = "functions/total.test.ts";
+    let code = "Deno.test(\"adds a price\", () => {});\nDeno.test(\"adds two\", () => {});\n";
+    let row = |id: &str, name: &str| test_row(id, "test", file, name);
+    let rows = criteria(&[row("one", "adds a price"), row("two", "adds two")]);
+    project.commit(&[
+        (file, code),
+        ("functions/deno.json", "{}\n"),
+        (CRITERIA, &rows),
+    ])?;
+    let told = project.plan("verify")?;
+    told.says(
+        0,
+        &[
+            "pass for 2 rows",
+            "0 backed by a run, now or before, and 2 only name",
+            "2 only name a test or a rule",
+        ],
+    );
+    assert!(!told.out.contains("verified"), "{}", told.out);
+    assert!(!told.out.contains("stands for"), "{}", told.out);
+    let shared = [
+        row("one", "adds a price"),
+        row("two", "adds a price"),
+        row("three", "adds two"),
+    ];
+    project.commit(&[(CRITERIA, &criteria(&shared))])?;
+    let line = "functions/total.test.ts \"adds a price\" stands for 2 rows (one, two): check that it shows each";
+    project.plan("verify")?.says(0, &["pass for 3 rows", line]);
     Ok(())
 }
 
@@ -281,7 +315,7 @@ fn a_test_of_deno_proves_a_row_and_no_regression() -> Tested {
     project.plan("verify")?.says(0, &[untold]);
     project.commit(&[("functions/deno.json", "{}\n")])?;
     let told = project.plan("verify")?;
-    told.says(0, &["verified 2 rows"]);
+    told.says(0, &["pass for 2 rows"]);
     assert!(!told.out.contains("not run"), "{}", told.out);
 
     project.commit(&[(CRITERIA, &criteria(&[row("one", "adds three")]))])?;
@@ -404,7 +438,7 @@ fn a_pin_needs_its_test_at_the_base_and_not_only_the_file() -> Tested {
     let landed = project.commit(&[])?;
     project
         .plan_from(&landed, "verify")?
-        .says(0, &["verified 2 rows"]);
+        .says(0, &["pass for 2 rows"]);
     let renamed = [
         test_row("old", "pin", old, "is older"),
         test_row("late", "pin", old, "is late"),
@@ -415,7 +449,7 @@ fn a_pin_needs_its_test_at_the_base_and_not_only_the_file() -> Tested {
     ])?;
     project
         .plan_from(&landed, "verify")?
-        .says(0, &["verified 2 rows"]);
+        .says(0, &["pass for 2 rows"]);
     Ok(())
 }
 
@@ -431,7 +465,16 @@ fn a_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -> Teste
             &format!(
                 "row 1 (total-is-kept): proved; the test of {TEST} fails on the old code (commit {old}) and passes on the head"
             ),
-            "verified 1 rows of features/total/criteria.json",
+            "pass for 1 rows of features/total/criteria.json",
+            "1 backed by a run, now or before, and 0 only name",
+        ],
+    );
+    let again = project.plan("verify")?;
+    again.says(
+        0,
+        &[
+            "pass for 1 rows",
+            "1 backed by a run, now or before, and 0 only name",
         ],
     );
     told.lacks(&["secret-words", NAME]);
@@ -1320,12 +1363,18 @@ fn a_settled_row_whose_test_text_changed_says_that_no_run_shows_it() -> Tested {
     project.commit(&[(TEST, &format!("{}// more\n", plain_test()))])?;
     project.plan_from(&landed, "verify")?.says(
         0,
-        &["settled; the base holds the same row and the same test"],
+        &[
+            "settled; the base holds the same row and the same test",
+            "1 backed by a run, now or before, and 0 only name",
+        ],
     );
     project.commit(&[(TEST, &test_text(NAME, "expect(1).toBe(1);"))])?;
     project.plan_from(&landed, "verify")?.says(
         0,
-        &["The text of the test changed since the base, and no run shows that it still catches the fault"],
+        &[
+            "The text of the test changed since the base, and no run shows that it still catches the fault",
+            "0 backed by a run, now or before, and 1 only name",
+        ],
     );
     Ok(())
 }
@@ -1598,7 +1647,7 @@ fn an_unchanged_commit_is_answered_from_the_stored_proof_and_starts_no_test() ->
         0,
         &[
             "row 1 (total-is-kept): proved",
-            "verified 1 rows",
+            "pass for 1 rows",
             "This is the stored result; no test ran.",
         ],
     );
@@ -1629,7 +1678,7 @@ fn a_stored_proof_does_not_hold_for_another_byte() -> Tested {
     let project = Project::new("plan-stored-byte")?;
     project
         .proved_in(&plain_test(), FIXED)?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
     project.commit(&[(
         FIX,
         "export const sum = (a: number, b: number): number => a * b;\n",
@@ -1692,7 +1741,7 @@ fn a_landed_row_with_a_new_title_and_another_text_is_not_settled_and_its_step_wo
     )])?;
     project
         .plan_from(&stale, "verify")?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -2040,7 +2089,7 @@ fn a_rule_that_only_a_later_release_holds_is_refused_and_a_test_can_name_it() ->
     );
     let row = test_row("later-rule", "test", TEST, NAME);
     project.commit(&[(CRITERIA, &criteria(&[row]))])?;
-    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -2079,10 +2128,10 @@ fn a_commit_that_a_rebase_replaced_is_no_word_for_a_criteria_file() -> Tested {
     );
     project.commit(&[(CRITERIA, &with(&held))])?;
     project.plan("plan")?.says(0, &["is in form"]);
-    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
     // The same files and the same base, but the named commit is gone.
     let kept = project.commit(&[(CRITERIA, &with(&format!("revert {now}")))])?;
-    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
     let tree = git(&project.top, &["rev-parse", "HEAD^{tree}"])?;
     let joined = git(
         &project.top,
@@ -2114,14 +2163,14 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
     project.commit(&[(CRITERIA, &with(&format!("revert {later}")))])?;
     project
         .plan_from(&later, "verify")?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
     project
         .plan_from(&start, "verify")?
         .says(1, &["neither HEAD nor the base holds"]);
     git(&["update-ref", "refs/remotes/origin/develop", &later])?;
     project
         .plan_from(&start, "verify")?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
 
     // The name of a branch is no commit ID, also when it looks like one.
     git(&["branch", "facade0", &project.commit(&[("lost.txt", "")])?])?;
@@ -2129,7 +2178,7 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
     project.commit(&[(CRITERIA, &with("the colour facade0"))])?;
     project
         .plan_from(&start, "verify")?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
 
     // A number is a count or a date, also when a lost commit starts with it.
     let tree = git(&["rev-parse", "HEAD^{tree}"])?;
@@ -2146,7 +2195,7 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
     project.commit(&[(CRITERIA, &with(&format!("{number} rows")))])?;
     project
         .plan_from(&start, "verify")?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
 
     // A commit of the branch itself lands by a squash, and a release and a later edit follow.
     git(&["checkout", "-q", "--detach", &start])?;
@@ -2164,13 +2213,13 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
         .says(1, &["neither HEAD nor the base holds"]);
     git(&["update-ref", "refs/remotes/origin/develop", &landed])?;
     let release = project.plan_from(&start, "verify")?;
-    release.says(0, &["verified 1 rows"]);
+    release.says(0, &["pass for 1 rows"]);
     release.lacks(&["only this branch holds"]);
     let edited = with(&format!("revert {own}")).replace("The total is right", "It is right");
     project.commit(&[(CRITERIA, &edited)])?;
     project
         .plan_from(&landed, "verify")?
-        .says(0, &["verified 1 rows"]);
+        .says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -2214,7 +2263,7 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
         (CRITERIA, &with("production-deploy-by-branch")),
         (".gitlab-ci.yml", "ship:\n  script: [make]\n"),
     ])?;
-    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
     let deploy = "on:\n  push:\n    branches: [main]\njobs:\n  ship: { runs-on: ubuntu-latest, steps: [{ run: ./deploy.sh }] }\n";
     project.commit(&[
         (".github/workflows/deploy.yml", deploy),
@@ -2230,7 +2279,7 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
         "shellcheckrc-guard",
     ] {
         project.commit(&[(CRITERIA, &with(rule))])?;
-        project.plan("verify")?.says(0, &["verified 1 rows"]);
+        project.plan("verify")?.says(0, &["pass for 1 rows"]);
     }
     Ok(())
 }
@@ -2263,7 +2312,7 @@ fn a_test_that_stands_under_a_condition_or_in_a_function_is_told() -> Tested {
         let row = test_row("kept", "test", file, "keeps it");
         project.commit(&[(CRITERIA, &criteria(&[row])), (file, &source)])?;
         let answer = project.plan("verify")?;
-        answer.says(0, &["verified 1 rows"]);
+        answer.says(0, &["pass for 1 rows"]);
         if is_told {
             answer.says(0, &[&told]);
         } else {
@@ -2309,7 +2358,7 @@ fn a_browser_test_that_no_command_starts_is_told_as_not_run() -> Tested {
         0,
         &[
             &format!("row 1 (paid): not run: Playwright runs {file}, and no command of hard-eng starts it. Next step: run it yourself, and tell the reviewer the result."),
-            "hard-eng verify and hard-eng check run them, but not the rows that are told as not run",
+            "hard-eng verify and hard-eng check run, but not the rows that are told as not run",
         ],
     );
     told.lacks(&["row 2"]);

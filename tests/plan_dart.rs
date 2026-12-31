@@ -209,7 +209,7 @@ fn a_dart_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -> 
         0,
         &[
             "row 1 (total): proved; the test of test/sum_test.dart fails on the old code",
-            "verified 1 rows",
+            "pass for 1 rows",
         ],
     );
     let starts = project.starts()?;

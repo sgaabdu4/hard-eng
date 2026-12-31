@@ -303,6 +303,8 @@ struct Judged {
     faults: Vec<String>,
     settled: Vec<String>,
     asks: Vec<Asked>,
+    /// Settled rows whose test changed since the base, which no run backs.
+    unbacked: usize,
 }
 
 /// What a landed row and its test at the head have in common with the landing.
@@ -422,6 +424,7 @@ impl Verifying<'_> {
             mut faults,
             settled,
             mut asks,
+            unbacked,
         } = self.judge(&reading, &head)?;
         let mut lines = self.faults(&reading);
         lines.append(&mut faults);
@@ -456,11 +459,19 @@ impl Verifying<'_> {
         };
         lines.extend(not_run);
         lines.extend(self.own_commits());
+        lines.extend(shared_tests(&reading));
         lines.push(if passed {
+            let rows = reading.rows();
+            let is_proved = |result: &&RowResult| {
+                matches!(result, RowResult::Ready(row)
+                    if matches!(row.proof(), Proof::Regression { .. } | Proof::Service { .. }))
+            };
+            let proved = rows.iter().filter(is_proved).count() - unbacked;
             format!(
-                "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression and service names a test or a rule that is there; hard-eng verify and hard-eng check run them{but}.",
-                reading.rows().len(),
-                self.file
+                "hard-eng plan: pass for {} rows of {} at the commit {head}: {proved} backed by a run, now or before, and {} only name a test or a rule that is there, which hard-eng verify and hard-eng check run{but}.",
+                rows.len(),
+                self.file,
+                rows.len() - proved
             )
         } else {
             "hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into()
@@ -516,6 +527,7 @@ impl Verifying<'_> {
             faults: Vec::new(),
             settled: Vec::new(),
             asks: Vec::new(),
+            unbacked: 0,
         };
         let mut regressions = Vec::new();
         for (at, result) in reading.rows().iter().enumerate() {
@@ -539,6 +551,7 @@ impl Verifying<'_> {
             if let Proof::Regression { fixes, .. } = row.proof() {
                 match self.kept(row.id(), test, fixes)? {
                     Some(kept) => {
+                        judged.unbacked += usize::from(matches!(kept, Kept::OtherText));
                         let line = plan_text::settled(&kept);
                         judged.settled.push(format!("{name}: {line}"));
                     }
@@ -648,6 +661,7 @@ impl Verifying<'_> {
                         )?,
                         None => false,
                     };
+                    judged.unbacked += usize::from(!is_same);
                     let line =
                         plan_text::settled(&if is_same { Kept::Same } else { Kept::OtherText });
                     judged.settled.push(format!("{name}: {line}"));
@@ -861,6 +875,29 @@ struct Asked {
     /// What to run when the test passes before a later change of the files of its fix.
     early: Option<Ask>,
     facts: Facts,
+}
+
+/// One line for each test that several rows name, as each row claims another behaviour.
+fn shared_tests(reading: &Reading) -> Vec<String> {
+    let mut by_test: BTreeMap<(&str, &str), Vec<&str>> = BTreeMap::new();
+    for result in reading.rows() {
+        if let RowResult::Ready(row) = result
+            && let Some(test) = test_of(row.proof())
+        {
+            let key = (test.file.as_str(), test.name.as_str());
+            by_test.entry(key).or_default().push(row.id());
+        }
+    }
+    let shared = by_test.into_iter().filter(|(_, ids)| ids.len() > 1);
+    shared
+        .map(|((file, name), ids)| {
+            format!(
+                "{file} {name:?} stands for {} rows ({}): check that it shows each",
+                ids.len(),
+                ids.join(", ")
+            )
+        })
+        .collect()
 }
 
 fn test_of(proof: &Proof) -> Option<&NamedTest> {

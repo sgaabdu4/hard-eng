@@ -343,7 +343,7 @@ fn a_row_with_no_run_is_refused_and_the_printed_command_proves_it() -> Tested {
         &[
             "row 1 (pay): proved",
             "payments (staging)",
-            "verified 1 rows",
+            "pass for 1 rows",
         ],
     );
     let records = project.records()?;
@@ -366,7 +366,7 @@ fn a_row_with_no_run_is_refused_and_the_printed_command_proves_it() -> Tested {
 fn a_later_failed_run_is_never_hidden_by_a_stored_result() -> Tested {
     let project = Project::new("service-failed-later", &[script_row("pay")])?;
     project.service("pay")?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     project.service.status.store(500, Ordering::SeqCst);
     project
         .service("pay")?
@@ -382,7 +382,7 @@ fn a_later_failed_run_is_never_hidden_by_a_stored_result() -> Tested {
     );
     project.service.status.store(201, Ordering::SeqCst);
     project.service("pay")?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -433,7 +433,7 @@ fn only_a_report_with_calls_that_are_all_ok_and_exit_zero_passes() -> Tested {
     }
     project.commit(&[(SCRIPT, &write(good))])?;
     project.service("pay")?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -464,7 +464,7 @@ fn a_record_holds_for_a_later_commit_only_while_what_the_script_reads_is_the_sam
         &["is stale", "live/lib.ts changed", "`hard-eng service "],
     );
     project.follow(stale.command()?)?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
 
     project.commit(&[(SCRIPT, &format!("{RUNS}// another order\n"))])?;
     project
@@ -640,7 +640,7 @@ fn a_due_date_changes_only_the_words_and_check_asks_for_no_record() -> Tested {
     check.lacks(&["payments", "hard-eng service"]);
     project.service("later")?.says(0, &["passed"]);
     project.service("late")?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 2 rows"]);
+    project.verify()?.says(0, &["pass for 2 rows"]);
     Ok(())
 }
 
@@ -678,7 +678,7 @@ fn a_record_written_by_hand_for_another_row_or_digest_does_not_count() -> Tested
     project.service("pay")?.says(0, &["passed"]);
     let of_pay = project.records()?.remove(0);
     project.service("refund")?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 2 rows"]);
+    project.verify()?.says(0, &["pass for 2 rows"]);
     let of_refund = project
         .records()?
         .into_iter()
@@ -709,7 +709,7 @@ fn a_record_written_by_hand_for_another_row_or_digest_does_not_count() -> Tested
         .verify()?
         .says(1, &["row 2 (refund)", "cannot be read"]);
     fs::write(&of_refund.0, &of_refund.1)?;
-    project.verify()?.says(0, &["verified 2 rows"]);
+    project.verify()?.says(0, &["pass for 2 rows"]);
     Ok(())
 }
 
@@ -794,14 +794,14 @@ fn only_a_finished_call_of_the_tool_with_the_input_of_the_row_is_a_record() -> T
         .says(0, &["PostToolUse", "recorded for row orders"]);
     project
         .verify()?
-        .says(0, &["row 1 (orders): proved", TOOL, "verified 1 rows"]);
+        .says(0, &["row 1 (orders): proved", TOOL, "pass for 1 rows"]);
     let records = project.records()?;
     assert_eq!(records.len(), 1, "{records:?}");
     for never in ["private-row-of-a-customer", "select id"] {
         assert!(!records[0].1.contains(never), "{}", records[0].1);
     }
     project.commit(&[("notes/unrelated.md", "late\n")])?;
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -816,7 +816,7 @@ fn a_call_from_codex_counts_and_a_row_of_the_base_takes_no_record() -> Tested {
     call["turn_id"] = json!("turn-1");
     call["model"] = json!("gpt-5");
     project.hook(&call)?.says(0, &["recorded for row orders"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
 
     let rows = criteria(&[tool_row("orders")]);
     let settled = Project::at_base("service-codex-base", &[(CRITERIA, &rows)])?;
@@ -843,7 +843,7 @@ fn a_project_in_a_folder_of_the_repository_is_proved_from_its_own_folder() -> Te
     project
         .hook(&project.called(TOOL, &sent(), &answered()))?
         .says(0, &["recorded for row orders"]);
-    project.verify()?.says(0, &["verified 2 rows"]);
+    project.verify()?.says(0, &["pass for 2 rows"]);
     let other = json!({"project": "another-ref"});
     let told = project.hook(&project.called(TOOL, &other, &answered()))?;
     told.says(0, &[]);
@@ -861,12 +861,12 @@ fn a_later_failed_call_takes_back_the_record_of_an_earlier_one() -> Tested {
     let done = project.called(TOOL, &sent(), &answered());
     let error = json!({"content": [], "isError": true});
     project.hook(&done)?.says(0, &["recorded for row orders"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     let other = json!({"project": "another-ref", "options": {"read_only": true}});
     let told = project.hook(&project.called(TOOL, &other, &error))?;
     told.says(0, &[]);
     assert_eq!(told.out, "");
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
 
     project
         .hook(&project.called(TOOL, &sent(), &error))?
@@ -881,7 +881,7 @@ fn a_later_failed_call_takes_back_the_record_of_an_earlier_one() -> Tested {
         ],
     );
     project.hook(&done)?.says(0, &["recorded for row orders"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
 
     let mut failure = project.called(TOOL, &sent(), &Value::Null);
     failure["hook_event_name"] = json!("PostToolUseFailure");
@@ -912,7 +912,7 @@ fn a_failed_run_takes_the_place_of_a_pass_also_when_it_writes_a_file_or_spoils_t
     for status in [500, 502] {
         project.service.status.store(201, Ordering::SeqCst);
         project.service("pay")?.says(0, &["passed"]);
-        project.verify()?.says(0, &["verified 1 rows"]);
+        project.verify()?.says(0, &["pass for 1 rows"]);
         project.service.status.store(status, Ordering::SeqCst);
         project.service("pay")?.says(1, &["failed"]);
         project.git(&["checkout", "-q", "--", "."])?;
@@ -938,21 +938,21 @@ fn a_change_of_an_imported_file_that_git_ignores_makes_the_record_stale() -> Tes
         (LIB, CALLS),
     ])?;
     project.service("pay")?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     project.verify()?.says(0, &["stored result"]);
 
     project.write(&[(GENERATED, "export const version = 2;\n")])?;
     let stale = project.verify()?;
     stale.says(1, &["is stale", "live/generated/client.ts changed"]);
     project.follow(stale.command()?)?.says(0, &["passed"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
 
     fs::remove_file(project.root.join(GENERATED))?;
     project
         .verify()?
         .says(1, &["is stale", "live/generated/client.ts changed"]);
     project.write(&[(GENERATED, "export const version = 2;\n")])?;
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -1006,7 +1006,7 @@ fn after_a_change_of_the_loaded_file(name: &str, load: &str) -> Result<Told, Box
         ("live/other.cjs", "module.exports = { value: 1 };\n"),
     ])?;
     project.service("pay")?.says(0, &["passed", "value 1"]);
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     project.commit(&[("live/other.cjs", "module.exports = { value: 2 };\n")])?;
     project.verify()
 }
@@ -1065,7 +1065,7 @@ fn a_require_that_loads_nothing_else_is_followed_to_its_file() -> Tested {
     ])?;
     project.service("pay")?.says(0, &["passed"]);
     project.commit(&[("notes/unrelated.md", "late\n")])?;
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -1075,14 +1075,14 @@ fn a_new_ignored_file_that_an_import_can_mean_makes_the_record_stale() -> Tested
     project.commit(&[(".gitignore", "*.tsx\nnotes/\n")])?;
     project.service("pay")?.says(0, &["passed"]);
     project.write(&[("notes/later.ts", "export const n = 1;\n")])?;
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
 
     let other = "export async function createOrder() { return { call: \"other file\", status: 500, ok: false }; }\n";
     project.write(&[("live/lib.tsx", other)])?;
     let stale = project.verify()?;
     stale.says(1, &["is stale", "live/lib.tsx changed"]);
     fs::remove_file(project.root.join("live/lib.tsx"))?;
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     Ok(())
 }
 
@@ -1098,7 +1098,7 @@ fn an_import_of_a_folder_follows_the_file_that_its_manifest_names() -> Tested {
     ])?;
     project.service("pay")?.says(0, &["passed"]);
     project.commit(&[("notes/unrelated.md", "late\n")])?;
-    project.verify()?.says(0, &["verified 1 rows"]);
+    project.verify()?.says(0, &["pass for 1 rows"]);
     project.commit(&[("live/money/real.ts", "export const cents = 2;\n")])?;
     project
         .verify()?
