@@ -338,10 +338,11 @@ fn beside(root: &Path, session: &str) -> Option<String> {
 
 /// What a start says of newer versions of Hard Eng. A resumed start says it again, as its start text did before.
 fn start_news(root: &Path, session: &str) -> Option<String> {
-    let copy = newest::copy(root)?;
+    // The time comes before the read, so that a copy written in between is a change at the next message.
+    let mut seen = Seen::at(&newest::copy(root)?, None);
     let news = newest::news(root);
-    let told = news.as_ref().map(|(version, _)| version.as_str());
-    if let Some(text) = Seen::at(&copy, told).text() {
+    seen.told = news.as_ref().map(|(version, _)| version.clone());
+    if let Some(text) = seen.text() {
         Slot::newest(session).keep(&text);
     }
     match news {
@@ -352,19 +353,25 @@ fn start_news(root: &Path, session: &str) -> Option<String> {
 
 /// A newer version of Hard Eng, one time for each version in a session: a start on a new machine cannot know it yet,
 /// so the next message of the person tells it once the run beside the start has the answer. Each message looks only at
-/// the time of the copy, and at the project only when the copy changed.
+/// the time of the copy, and at the project only when the copy changed or is an hour old, so that a long session asks
+/// the host too.
 fn newest_line(event: &Event) -> Option<String> {
     let slot = Slot::newest(&event.session);
     let seen = Seen::read(&slot.read()?)?;
-    let now = Seen::at(&seen.copy, seen.told.as_deref());
+    if newest::is_due(&seen.copy) {
+        newest::ask(&project(event).ok()?);
+    }
+    // The time comes before the read, so that a copy written in between is a change at the next message.
+    let mut now = Seen::at(&seen.copy, seen.told.as_deref());
     if now.written == seen.written {
         return None;
     }
     let root = project(event).ok()?;
     let news = newest::news(&root);
-    let version = news.as_ref().map(|(version, _)| version.as_str());
-    let told = version.or(seen.told.as_deref());
-    slot.keep(&Seen::at(&seen.copy, told).text()?);
+    if let Some((version, _)) = &news {
+        now.told = Some(version.clone());
+    }
+    slot.keep(&now.text()?);
     news.filter(|(version, _)| seen.told.as_ref() != Some(version))
         .map(|(_, line)| line)
 }

@@ -66,17 +66,22 @@ pub(crate) fn ask(root: &Path) {
     if std::env::var_os("HARD_ENG_TEST_NEWEST").is_none() {
         return;
     }
-    let is_younger = |file: &Path, seconds: u64| age(file).is_some_and(|age| age < seconds);
-    let asked = file.with_file_name("asked");
-    if is_younger(&file, PAUSE) || is_younger(&asked, PAUSE) {
+    if !is_due(&file) {
         return;
     }
+    let asked = file.with_file_name("asked");
     // The first question on this machine keeps its time, so that a host that never answers is seen.
     let first = first_asked(&asked).or_else(|| Some(UNIX_EPOCH.elapsed().ok()?.as_secs()));
     let first = first.map(|at| at.to_string()).unwrap_or_default();
     if Store::save_stats(&asked, first.as_bytes()).is_ok() {
         hook::outlive(root, JOB);
     }
+}
+
+/// Whether the copy is an hour old, and no question went out in that hour: two looks at file times, no more.
+pub(crate) fn is_due(copy: &Path) -> bool {
+    let is_younger = |file: &Path| age(file).is_some_and(|age| age < PAUSE);
+    !is_younger(copy) && !is_younger(&copy.with_file_name("asked"))
 }
 
 /// In seconds.
