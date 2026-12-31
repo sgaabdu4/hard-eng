@@ -1,0 +1,61 @@
+id: real-second-waits
+language: JavaScript
+scope: test
+rule:
+  kind: call_expression
+  all:
+    - pattern: $WAIT
+    - any:
+        - pattern: sleep($MS)
+        - pattern: Bun.sleep($MS)
+        - pattern: Bun.sleepSync($MS)
+        - pattern: setTimeout($MS)
+          inside: {kind: await_expression}
+        - any:
+            - pattern: setTimeout($RESOLVE, $MS)
+            - pattern: globalThis.setTimeout($RESOLVE, $MS)
+          inside:
+            stopBy: end
+            kind: new_expression
+            has: {field: constructor, regex: '^Promise$'}
+  not:
+    any:
+      - inside:
+          stopBy: end
+          any:
+            - kind: while_statement
+            - kind: do_statement
+            - kind: for_statement
+      - inside:
+          kind: program
+          stopBy: end
+          regex: '\b(?:useFakeTimers|FakeTimers|setSystemTime|InstalledClock)\b'
+constraints:
+  MS: {regex: '^(?:[1-9][0-9]{3,}|[1-9][0-9]{0,2}(?:_[0-9]{3})+)$'}
+when:
+  WAIT: noUiTest
+---
+bad:
+  - source: |-
+      test("ends", async () => {
+        await sleep(1000);
+        await Bun.sleep(2_000);
+      });
+    path: tests/sample.test.js
+    lines: [2, 3]
+  - source: |-
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    path: tests/sample.test.js
+    lines: [1]
+good:
+  - source: 'await waitFor(() => expect(done).toBe(true))'
+    path: tests/sample.test.js
+near:
+  - source: 'await sleep(10)'
+    path: tests/sample.test.js
+  - source: 'vi.useFakeTimers(); await new Promise((r) => setTimeout(r, 5000))'
+    path: tests/sample.test.js
+  - source: 'while (!ready()) { await sleep(1000) }'
+    path: tests/sample.test.js
+  - source: 'await sleep(5000)'
+    path: src/sample.js

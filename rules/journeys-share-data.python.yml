@@ -1,0 +1,29 @@
+id: journeys-share-data
+language: Python
+scope: test-or-e2e
+rule:
+  kind: call
+  pattern: pytest.mark.dependency($$$)
+  has:
+    field: arguments
+    has: {kind: keyword_argument, regex: '^depends\s*='}
+---
+bad:
+  - source: |-
+      @pytest.mark.dependency(depends=["test_sign_up"])
+      def test_buy(page):
+          pass
+    path: tests/test_shop.py
+    lines: [1]
+good:
+  - source: |-
+      @pytest.mark.parametrize("n", [1, 2])
+      def test_buy(page, n):
+          pass
+    path: tests/test_shop.py
+near:
+  - source: |-
+      @pytest.mark.dependency()
+      def test_sign_up(page):
+          pass
+    path: tests/test_shop.py
