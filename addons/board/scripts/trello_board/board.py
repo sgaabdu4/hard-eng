@@ -540,12 +540,26 @@ def threads_to(threads: dict[str, list[Event]]) -> Obj:
     }
 
 
+def unread_by(
+    earlier: list[Event], reply: Event, reads: dict[str, str], ours: Callable[[Event], bool]
+) -> list[Event]:
+    """The comments before our reply that came after the read which it answers."""
+    if not (read := reads.get(reply.id)):
+        return []
+    return [
+        e
+        for e in earlier
+        if e.kind == "comment" and not ours(e) and parse_time(e.date) > parse_time(read)
+    ]
+
+
 def merge_threads(
     saved: dict[str, list[Event]],
     fresh: list[Event],
     own: str,
     posted: set[str],
     members: frozenset[str],
+    reads: dict[str, str] | None = None,
 ) -> dict[str, list[Event]]:
     def ours(event: Event) -> bool:
         return (
@@ -559,6 +573,7 @@ def merge_threads(
             return True
         return event.kind in ("move", "created") and event.id not in posted
 
+    reads = reads or {}
     by_card: dict[str, dict[str, Event]] = {}
     for event in [e for events in saved.values() for e in events] + fresh:
         if kept(event):
@@ -569,7 +584,9 @@ def merge_threads(
         last = max((i for i, e in enumerate(ordered) if ours(e)), default=0)
         tagged = questions_in(ordered, members, posted)
         oldest = min((i for i, _, _ in tagged), default=last)
-        merged[card] = ordered[min(last, oldest) :]
+        start = min(last, oldest)
+        unread = unread_by(ordered[:start], ordered[last], reads, ours)
+        merged[card] = unread + ordered[start:]
     return merged
 
 
@@ -617,7 +634,12 @@ def own_change(rows: list[Obj], own: str, after: str, seen: Collection[str]) -> 
 
 
 def fetch(
-    client: Client, config: Config, own: str, posted_now: Callable[[], set[str]], saved: Obj
+    client: Client,
+    config: Config,
+    own: str,
+    posted_now: Callable[[], set[str]],
+    saved: Obj,
+    reads_now: Callable[[], dict[str, str]],
 ) -> Snapshot:
     board = config.board
     members = fetch_names(client, board, "members", "username")
@@ -647,6 +669,7 @@ def fetch(
         own,
         posted,
         people,
+        reads_now(),
     )
     return Snapshot(
         cards,

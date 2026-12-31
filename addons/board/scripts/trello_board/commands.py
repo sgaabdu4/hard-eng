@@ -361,14 +361,21 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
         settle(session)
         return state.posted_ids(directory)
 
-    snapshot = board.fetch(session.client, session.config, session.own, posted_now, saved)
-    posted = state.posted_ids(directory)
+    snapshot = board.fetch(
+        session.client,
+        session.config,
+        session.own,
+        posted_now,
+        saved,
+        lambda: state.posted_reads(directory),
+    )
+    posted, reads = state.posted_ids(directory), state.posted_reads(directory)
     first = (
         text(saved.get("firstCheck")) or text(saved.get("checkedAt")) or stamp(started)
     )
     zones = obj(saved.get("zones"))
     context = report.Context(
-        session.config, snapshot, posted, session.own, started, parse_time(first), zones
+        session.config, snapshot, posted, session.own, started, parse_time(first), zones, reads
     )
     result: Obj = {field: list(items) for field, items in report.build(context).items()}
     result["runId"] = session.run_id
@@ -434,7 +441,13 @@ def post_comment(
     if sent := sent_before(session, card, full):
         return sent
     directory = session.place.state
-    intent: Obj = {"card": card, "text": full, "at": stamp(state.utc_now()), "run": session.run_id}
+    intent: Obj = {
+        "card": card,
+        "text": full,
+        "at": stamp(state.utc_now()),
+        "run": session.run_id,
+        "read": text(state.load_state(directory).get("checkedAt")),
+    }
     if not session.client.dry_run:
         state.save_intents(directory, [*state.intents(directory), intent])
     try:

@@ -95,6 +95,37 @@ class Requests(Case):
         report = self.report()
         self.assertEqual(excerpts(report["owner"]), ["Make it red"])
 
+    @parametrize(
+        "at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])]
+    )
+    def test_our_reply_hides_no_request_that_came_after_the_read(
+        self, at: float, listed: list[str]
+    ) -> None:
+        fake = self.project.fake
+        fake.actions = [comment("old", 1, "m-sam", "Make the title blue", 4)]
+        self.assertEqual(excerpts(self.report()["requests"]), ["Make the title blue"])
+        fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", at))
+        result = self.project.write("comment", "1", self.write_note("The title is blue."))
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+        self.assertEqual(excerpts(self.report()["requests"]), listed)
+        self.assertEqual(excerpts(self.report()["requests"]), listed)
+
+    def test_a_question_asked_after_a_late_request_stays_open(self) -> None:
+        self.project.fake.cards = [make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])]
+        self.project.fake.actions = [comment("new", 1, "m-sam", "Also fix Save", 90)]
+        self.project.fake.actions.append(comment("ours", 1, "m-owner", "Which blue?", 80))
+        self.state.log_posted(self.project.state, "ours", ago(100))
+        report = self.report()
+        self.assertEqual(excerpts(report["requests"]), ["Also fix Save"])
+        self.assertEqual(excerpts(report["silent"]), ["Which blue?"])
+
+    def test_a_log_line_with_no_read_time_still_counts(self) -> None:
+        self.state.log_posted(self.project.state, "first")
+        self.state.log_posted(self.project.state, "second", ago(1))
+        self.assertEqual(self.state.posted_ids(self.project.state), {"first", "second"})
+        self.assertEqual(self.state.posted_reads(self.project.state), {"second": ago(1)})
+
     def test_an_edit_of_our_reply_hides_no_later_request(self) -> None:
         self.reply("ours", 3)
         edit_comment(self.project.fake.actions[-1], 1)

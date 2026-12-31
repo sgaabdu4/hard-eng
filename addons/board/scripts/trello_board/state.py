@@ -59,13 +59,23 @@ def save_state(directory: Path, state: Obj) -> None:
     write_atomic(directory / STATE_FILE, json.dumps(state, indent=2))
 
 
-def posted_ids(directory: Path) -> set[str]:
+def posted_rows(directory: Path) -> list[list[str]]:
+    """Each line of the log: an id, and for a comment the time of the read that it answers."""
     try:
-        return set((directory / POSTED_FILE).read_text().split())
+        lines = (directory / POSTED_FILE).read_text().splitlines()
     except FileNotFoundError:
-        return set()
+        return []
     except (OSError, ValueError) as error:
         raise unreadable(POSTED_FILE) from error
+    return [words for line in lines if (words := line.split())]
+
+
+def posted_ids(directory: Path) -> set[str]:
+    return {words[0] for words in posted_rows(directory)}
+
+
+def posted_reads(directory: Path) -> dict[str, str]:
+    return {words[0]: words[1] for words in posted_rows(directory) if len(words) > 1}
 
 
 def require_history(directory: Path) -> None:
@@ -73,10 +83,10 @@ def require_history(directory: Path) -> None:
     posted_ids(directory)
 
 
-def log_posted(directory: Path, action_id: str) -> None:
+def log_posted(directory: Path, action_id: str, read_at: str = "") -> None:
     directory.mkdir(parents=True, exist_ok=True)
     with (directory / POSTED_FILE).open("a") as log:
-        log.write(action_id + "\n")
+        log.write(f"{action_id} {read_at}".rstrip() + "\n")
 
 
 def read_rows(directory: Path, name: str) -> list[Obj]:
@@ -127,7 +137,7 @@ def keep_posted(directory: Path, row: Obj, action_id: str) -> None:
     """The record comes before the log: a stop between the two leaves the comment to be found again."""
     rows = [kept for kept in settled(directory) if text(kept.get("id")) != action_id]
     save_settled(directory, [*rows, {**row, "id": action_id}])
-    log_posted(directory, action_id)
+    log_posted(directory, action_id, text(row.get("read")))
 
 
 def note_refusal(directory: Path) -> bool:

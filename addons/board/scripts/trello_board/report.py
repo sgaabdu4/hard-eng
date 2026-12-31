@@ -1,6 +1,6 @@
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from .board import CARD_NUMBER as NUMBER
@@ -52,6 +52,8 @@ class Context:
     now: datetime
     first_check: datetime
     zones: Obj
+    # The time of the read that each of our replies answers.
+    reads: dict[str, str] = field(default_factory=dict[str, str])
 
 
 def due_zone(zones: Obj, card_id: str, due: datetime) -> tuple[tzinfo, str]:
@@ -213,8 +215,12 @@ def label_people(ctx: Context, view: View) -> set[str]:
 
 
 def answered(view: View, person: str) -> bool:
+    asked = view.last_ours
     return any(
-        event.kind == "comment" and event.author.lower() == person
+        event.kind == "comment"
+        and event.author.lower() == person
+        # A request from before our question is listed beside it and answers nothing.
+        and (asked is None or parse_time(event.date) >= parse_time(asked.date))
         for event in view.after
     )
 
@@ -467,6 +473,15 @@ def view_of(ctx: Context, card: Obj) -> View:
         i for i, e in enumerate(events) if e.kind == "comment" and e.id in ctx.posted
     ]
     last = marks[-1] if marks else -1
+    late: list[Event] = []
+    if last >= 0 and (read := ctx.reads.get(events[last].id)):
+        late = [
+            e
+            for e in events[:last]
+            if e.kind == "comment"
+            and e.id not in ctx.posted
+            and parse_time(e.date) > parse_time(read)
+        ]
     name = text(card.get("name"))
     number = NUMBER.match(name)
     label_ids = card.get("idLabels")
@@ -485,7 +500,7 @@ def view_of(ctx: Context, card: Obj) -> View:
         roles.get(list_name, ""),
         frozenset(names),
         events[last] if last >= 0 else None,
-        tuple(events[last + 1 :]),
+        (*late, *events[last + 1 :]),
         tuple((e, p) for _, e, p in found if asks(e.text)),
         frozenset(p for _, e, p in found if e.id in ctx.posted),
     )
