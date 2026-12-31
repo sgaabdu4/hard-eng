@@ -32,7 +32,7 @@ const HOST_RULES: &str = "hard-eng setup: not checked here: if GitHub itself tak
 /// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
-    let board = crate::board_skill::link();
+    let board = crate::addon_skills::link();
     if git::is_project_file(&root, "pubspec.yaml") && !root.join("package.json").exists() {
         return Ok(Summary {
             passed: true,

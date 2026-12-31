@@ -14,6 +14,7 @@ macro_rules! eprint {
 }
 
 mod added_places;
+mod addon_skills;
 mod address;
 mod analyzer;
 mod apple;
@@ -24,7 +25,6 @@ mod beside;
 pub mod blocked;
 pub mod blocked_tell;
 mod blocked_write;
-mod board_skill;
 pub mod booking;
 mod branch_rules;
 mod browser_helpers;
