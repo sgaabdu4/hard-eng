@@ -18,7 +18,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-pub const VERSION: &str = "4.0.1";
+pub const VERSION: &str = "4.1.0";
 /// A function over one of these is a finding. A project cannot move them.
 pub const MOST_BRANCHES: u32 = 20;
 pub const MOST_COGNITIVE: u32 = 15;
