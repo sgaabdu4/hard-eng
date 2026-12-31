@@ -20,6 +20,7 @@ use crate::screen_page::{
     done, elements, elements_script, is_filled, is_shown, is_still, look, look_script, place_key,
     resized_script, said, sent, start_script,
 };
+use crate::screen_paint;
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
 use crate::store::{self, Store};
@@ -85,7 +86,7 @@ const QUIET_TIME: Duration = Duration::from_millis(500);
 const TIMER_TIME: Duration = Duration::from_millis(2500);
 const POLL_TIME: Duration = Duration::from_millis(100);
 /// The whole Chrome gives each site a process of its own. The small one does so only when it is told, and else a frame of another site counts as part of the page.
-const SITES_APART: &str = "--site-per-process";
+pub(crate) const SITES_APART: &str = "--site-per-process";
 const SETTINGS_FILE: &str = "settings.json";
 const START_FILE: &str = "start.js";
 const HOLD_FILE: &str = "hold.js";
@@ -508,6 +509,80 @@ impl Plan {
             .filter(|route| self.beside.as_ref() != Some(route));
         asked.map(page).collect()
     }
+
+    /// The new faults of pages that stay white too long at the width of a phone. A page behind a sign-in is not loaded alone.
+    fn white_pages(&self, kept: Option<&Kept<'_>>) -> Vec<String> {
+        if !self.widths.contains(&screen_paint::PHONE) {
+            return Vec::new();
+        }
+        let Some(program) = &self.browser else {
+            println!(
+                "screen: not judged: how long each page stays white, because no browser was named; add --browser <file> or run hard-eng tools install chrome-headless-shell"
+            );
+            return Vec::new();
+        };
+        let routes = self
+            .routes
+            .iter()
+            .filter(|route| self.beside.as_ref() != Some(route));
+        let (signed, routes): (Vec<&String>, Vec<&String>) =
+            routes.partition(|route| self.told.sign_in(route).is_some());
+        if !signed.is_empty() {
+            let names: Vec<&str> = signed.iter().map(|route| route.as_str()).collect();
+            println!(
+                "screen: not judged: how long {} stays white, because it needs a sign-in",
+                names.join(", ")
+            );
+        }
+        let mut times = screen_paint::Times::new();
+        let mut asked = Vec::new();
+        for route in routes {
+            if let Some([base, head]) = kept.and_then(|kept| kept.read_white(route)) {
+                times.insert((App::Base, route.clone()), base);
+                times.insert((App::Head, route.clone()), head);
+                continue;
+            }
+            for (app, origin) in [(App::Base, &self.base), (App::Head, &self.head)] {
+                let address = format!("{origin}{}", browser_path(origin, route));
+                asked.push(screen_paint::Asked {
+                    app,
+                    route,
+                    address,
+                });
+            }
+        }
+        if !asked.is_empty() {
+            match screen_paint::measure(program, &self.open_hosts(), &asked) {
+                Ok(measured) => {
+                    let time = |app, route: &str| measured.get(&(app, route.to_owned())).copied();
+                    for page in asked.iter().filter(|page| page.app == App::Head) {
+                        let pair = [time(App::Base, page.route), time(App::Head, page.route)];
+                        let base = match pair {
+                            [Some(Some(base)), Some(Some(_))] => Some(base),
+                            [None, Some(Some(head))] if head <= screen_paint::LIMIT => None,
+                            _ => continue,
+                        };
+                        if let (Some(kept), [_, Some(head)]) = (kept, pair) {
+                            kept.save_white(page.route, [base, head]);
+                        }
+                    }
+                    times.extend(measured);
+                }
+                Err(_) if is_given_up() => return Vec::new(),
+                Err(why) => {
+                    println!("screen: not judged: how long each page stays white, because {why}");
+                    return Vec::new();
+                }
+            }
+        }
+        let time = |app: App, route: &String| times.get(&(app, route.clone())).copied().flatten();
+        let routes = times.keys().filter(|(app, _)| *app == App::Head);
+        routes
+            .filter_map(|(_, route)| {
+                screen_paint::judge(route, time(App::Base, route), time(App::Head, route))
+            })
+            .collect()
+    }
 }
 
 type MakeStep = fn(String) -> Step;
@@ -572,9 +647,9 @@ fn is_open_host(text: &str) -> bool {
 /// Nothing listens there. The browser asks this proxy for each address outside this machine, so no such call leaves it.
 pub(crate) const NOWHERE: &str = "http://127.0.0.1:9";
 /// The addresses of this machine, which need no proxy. The first word takes away the list of the browser itself, which also lets the addresses of the nearest network out, and there the settings of a cloud machine can stand.
-const OWN: &str = "<-loopback>,localhost,*.localhost,127.0.0.0/8,[::1],";
+pub(crate) const OWN: &str = "<-loopback>,localhost,*.localhost,127.0.0.0/8,[::1],";
 /// A page can send the packets of a video call, which no proxy carries.
-const NO_PACKETS: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
+pub(crate) const NO_PACKETS: &str = "--force-webrtc-ip-handling-policy=disable_non_proxied_udp";
 const MOST_HOSTS: usize = 10;
 
 /// The one line that names the hosts whose calls were blocked.
@@ -1582,6 +1657,8 @@ pub struct Outcome {
     pub blocked: BTreeSet<String>,
     /// The new faults that only the engine of Safari shows.
     pub in_safari: Vec<String>,
+    /// The pages of the head that stay white too long at the speed of a phone.
+    pub white: Vec<String>,
 }
 
 impl Outcome {
@@ -1876,6 +1953,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
     if let Some(why) = &safari.silent {
         println!("{}", safari::silent_line(why));
     }
+    let white = plan.white_pages(kept);
     let changed: Vec<Place> = head
         .looks
         .iter()
@@ -1914,6 +1992,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         unchecked: &(&base.unchecked | &head.unchecked) | &safari.unchecked,
         blocked,
         in_safari: safari.new,
+        white,
     })
 }
 
@@ -2990,7 +3069,13 @@ fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> Ex
         "{} screens measured now, {} taken from the store",
         outcome.measured, outcome.stored
     );
-    let new = [outcome.new_lines(), outcome.in_safari.clone(), frame.new].concat();
+    let new = [
+        outcome.new_lines(),
+        outcome.in_safari.clone(),
+        outcome.white.clone(),
+        frame.new,
+    ]
+    .concat();
     if new.is_empty() {
         println!("screen: {counts}, no new fault, {old} old");
         return ExitCode::SUCCESS;
