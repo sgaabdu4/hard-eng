@@ -98,21 +98,21 @@
       }
     },
     "fallow": {
-      "version": "4.0.1",
+      "version": "4.1.0",
       "platforms": {
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@fallow-cli/linux-x64-gnu/-/linux-x64-gnu-4.0.1.tgz",
-          "sha256": "46f80bd139d2a681a1a0e580917a15d3e530a2f369cdebd9c8b3d6d733713a51",
+          "url": "https://registry.npmjs.org/@fallow-cli/linux-x64-gnu/-/linux-x64-gnu-4.1.0.tgz",
+          "sha256": "0f5507a15070c4e3fe95e57de6dc505d53768b1ddc330b0b8f7bbe193d2ac233",
           "root": "package/",
           "binary": "fallow",
-          "content_sha256": "cf2d4a88051d84cd2bae787edafaa9892879b1a39c3784de2c8b1f55807f21d3"
+          "content_sha256": "d0c4e05425edda3c60b5a143e5e637301d524c6905b269e91e2407faee561889"
         },
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@fallow-cli/darwin-arm64/-/darwin-arm64-4.0.1.tgz",
-          "sha256": "1020847ed045b65ab812c7de455dc2c8b01430e670ea9ede2d58da324833741e",
+          "url": "https://registry.npmjs.org/@fallow-cli/darwin-arm64/-/darwin-arm64-4.1.0.tgz",
+          "sha256": "60558cf6606110095e2dc35e2c723ca9b8654160281cf213fc5ed8df0a43c69a",
           "root": "package/",
           "binary": "fallow",
-          "content_sha256": "6f3bd1f07d3741e814e7ba879fd706602c7d59ecc8b8d126f0e85136e7ef50a9"
+          "content_sha256": "5114dbe2060826008745b1b8edec138f201cc6251df530fb4ce6dddf769b3d47"
         }
       }
     },

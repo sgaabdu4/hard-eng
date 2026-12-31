@@ -633,7 +633,7 @@ fn with_no_fallow_the_job_is_owed_only_when_a_function_changed() -> Fine {
     let out = function.run_with_env("verify", &env)?;
     let lines = said(&out);
     assert_eq!(out.status.code(), Some(1), "{lines}");
-    let step = format!("{JOB}: not run, fallow 4.0.1 is not installed. Next step: run {NEXT}");
+    let step = format!("{JOB}: not run, fallow 4.1.0 is not installed. Next step: run {NEXT}");
     assert!(lines.contains(&step), "{lines}");
     let owed = format!("{JOB} (no-tool) run {NEXT}");
     assert!(lines.contains(&owed), "{lines}");

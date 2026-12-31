@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng installs and runs Fallow 4.1.0, the release that is due, in place of 4.0.1.",
+  "scope": "The fallow entry of tools.lock.json, the version that check asks the report for, and the test stand-ins that name it. No other tool moves: fallow 4.2.0 is offered only from 2027-01-03, and dart-decimate, jscpd and zizmor are not due yet.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "owed-by-version", "text": "A project without the tool is told that fallow 4.1.0 is not installed, with the command that installs it.",
+      "proof": { "kind": "test", "file": "tests/test_rules.rs", "test": "with_no_fallow_the_job_is_owed_only_when_a_function_changed" } },
+    { "id": "report-read", "text": "check reads the report of the installed 4.1.0 and names dead code, copies and complexity with file, line and rule.",
+      "proof": { "kind": "pin", "file": "tests/fallow.rs", "test": "dead_code_copies_and_complexity_are_named_with_file_line_and_rule" } },
+    { "id": "settings-sealed", "text": "No file of the project hides a finding of the installed 4.1.0 in silence.",
+      "proof": { "kind": "pin", "file": "tests/fallow.rs", "test": "no_file_of_the_project_hides_a_finding_in_silence" } }
+  ]
+}

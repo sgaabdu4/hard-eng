@@ -17,5 +17,5 @@ if [ "$kind" = list ]; then
     exit
 fi
 count=$(printf '%s\n' "$files" | grep -c .)
-printf '{"kind":"combined","version":"4.0.1","dead_code":{"total_findings":0},"architecture":{"total_findings":0},"duplication":{"stats":{"clone_instances":0},"findings":[]},"health":{"summary":{"files_analyzed":%s},"findings":[]},"workspace_diagnostics":[]}' "$count" > "$facts"
-printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"fallow","version":"4.0.1"}},"results":[]}]}'
+printf '{"kind":"combined","version":"4.1.0","dead_code":{"total_findings":0},"architecture":{"total_findings":0},"duplication":{"stats":{"clone_instances":0},"findings":[]},"health":{"summary":{"files_analyzed":%s},"findings":[]},"workspace_diagnostics":[]}' "$count" > "$facts"
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"fallow","version":"4.1.0"}},"results":[]}]}'
