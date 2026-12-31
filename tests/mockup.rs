@@ -75,7 +75,8 @@ fn event(cwd: &Path, tool: &str, tool_input: Value, transcript: Option<&Path>) -
 fn is_rule(reply: &Reply) -> bool {
     matches!(reply, Reply::Note(note)
         if note.contains("do not publish a hand-made mock")
-            && note.contains("`<!-- redesign: \"their words\" -->`"))
+            && note.contains("`<!-- redesign: \"their words\" -->`")
+            && note.contains("run `hard-eng screen` on that page"))
 }
 
 fn is_free(reply: &Reply) -> bool {
