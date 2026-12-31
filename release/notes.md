@@ -1,22 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.41
+## New in 0.1.42
 
-- **Review round one:** the first round works through four fixed questions on the whole change: rights, every way out, twice and at once, and the rules of the business.
-- **Repair at the cause:** a must-fix point is repaired at the place that causes it, with a test of each way there.
-- **Next reader:** the reader after a repair asks what other way reaches the same fault.
-- **Fresh branch:** a branch that starts again after the last round is told the open must-fix points of the old one on the same files.
-- **Faults of Hard Eng:** a turn end whose last message says Hard Eng was wrong, with no issue linked, asks once for the issue.
-- **Older branch:** a branch or helper on an older Hard Eng than its base branch is told to merge the base first, a helper through the main session.
-- **Pictures in requests:** `request write` shows each changed screen before and after. A new plan draws how the way changes, and the request shows it under "How it works". Pictures that cannot be read leave the screens out and keep the body.
-- **Time limit of verify:** the time limit of the hosted job verify is a setting, and a hand edit of it names the setting.
-- **Questions:** with two questions open, the words of an option that only one of them offers answer it.
-- **Push:** a pushed branch of the most commits takes up to ten more, so it can repair its own checks.
-- **Turn end:** a check that runs out of time holds the turn end once for those files. A second time-out of the same files only tells.
-- **Add-ons:** the board, security review and diagrams add-ons are linked as skills of the user and kept in step with the program. The session start names a project's own copy of an add-on that is not this version's.
-- **Verify:** a file that changed during the run is named, with both ways out.
+- **Proven parts:** each new line of these notes comes with a test that fails with the last public version and passes with this one, code that no line names is refused, and a version goes into main only with a passing column of the criteria table measured on its exact code.
+- **Skips with a reason:** a Playwright test may skip only when a value that a workflow running Playwright sets is missing, and the reason names that value; a test that returns at its start with no check is a switch-off.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.41/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.42/text/pages/update.md).
 
 ## What it does
 
@@ -55,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.41-linux-x64.gz` and `hard-eng-0.1.41-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.42-linux-x64.gz` and `hard-eng-0.1.42-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
