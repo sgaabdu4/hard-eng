@@ -198,7 +198,12 @@ fn nothing_is_told_where_the_project_or_its_base_has_the_version() -> Fine {
         let told = start(&ground, "", None)?;
         assert!(!told.contains("on Hard Eng"), "{own}: {told}");
     }
-    // An older branch, after the move is on the base, is told to take the base in.
+    Ok(())
+}
+
+#[test]
+fn an_older_branch_is_told_to_merge_the_base_a_helper_to_tell_the_main_session() -> Fine {
+    let ground = project("newest-drift")?;
     keep(&ground, &of("1.2.0"))?;
     ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
     ground.commit("move")?;
