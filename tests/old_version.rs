@@ -87,6 +87,7 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         write(folder, ".agents/skills/e2e/SKILL.md", guide)?;
         write(folder, ".agents/skills/e2e/run.py", "print('run')\n")?;
         write(folder, "AGENTS.md", OLD_BLOCK)?;
+        write(folder, ".codex/rules/hard-eng.rules", "# older\n")?;
         write(folder, ".github/workflows/pr-text.yml", PR_TEXT)?;
     }
     commit(&source, "The older version")?;
@@ -178,6 +179,11 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
         assert!(!root.join(gone).exists(), "{gone} is there: {told}");
     }
     assert!(fs::symlink_metadata(root.join(".claude/skills/he")).is_err());
+    let rules = fs::read_to_string(root.join(".codex/rules/hard-eng.rules"))?;
+    assert!(
+        rules.contains(r#"["gh","pr","merge"]"#) && !rules.contains("# older"),
+        "{rules}"
+    );
     for (kept, text) in [
         (".hooks/edited.py", "print('mine')\n"),
         (".agents/skills/mine/SKILL.md", "Mine.\n"),
