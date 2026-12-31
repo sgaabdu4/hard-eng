@@ -2478,6 +2478,10 @@ fn each_night_with_a_new_commit_judges_the_work_branch_against_the_release_branc
         serde_json::json!(["night", "check", "verify"])
     );
     let when = done["if"].as_str().unwrap_or_default();
+    // Without a status word GitHub asks every job above to pass, and stage is skipped at night.
+    assert!(when.starts_with("${{ !cancelled() && "), "{when}");
+    // A path in the runner's own folder differs between two private runners, and the cache with it.
+    assert_eq!(judged["with"]["path"], ".hard-eng-night");
     for part in [
         "needs.night.outputs.head != ''",
         "needs.check.result == 'success'",
