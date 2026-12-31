@@ -5,7 +5,7 @@ description: Run a repository's Trello board as its coordinator. It answers ever
 
 # Trello coordinator
 
-The script is `scripts/trello.py` in this folder. Setup is a tracked `trello.json` without secrets (`{"board": "<board link>"}` is enough) and `.env.trello.local` with the key and the token.
+The script is `scripts/trello.py` in this folder. Setup is a tracked `trello.json` without secrets (`{"board": "<board link>"}` is enough) and `.env.trello.local` with the key and the token. When the project has no `trello.json`, ask the person once for the board link and hand a worker the task to add `{"board": "<board link>"}` at the repository root through a pull request.
 
 - One coordinator runs a board, on one machine. Its memory stays on that machine. Ordinary coding threads never load this skill.
 - Take as little of people's attention as you can. Each message changes what someone does or answers what they asked. A clean run sends no message.
