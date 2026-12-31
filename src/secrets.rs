@@ -193,6 +193,31 @@ struct Finding {
 #[serde(rename_all = "camelCase")]
 struct Place {
     physical_location: Physical,
+    #[serde(default)]
+    properties: Extra,
+}
+
+/// Where Git holds the text, which the scanner tells only for the history.
+#[derive(Deserialize, Default)]
+struct Extra {
+    git_metadata: Option<InGit>,
+}
+
+#[derive(Deserialize)]
+struct InGit {
+    commit: Commit,
+    file: InCommit,
+}
+
+#[derive(Deserialize)]
+struct Commit {
+    id: String,
+    date: String,
+}
+
+#[derive(Deserialize)]
+struct InCommit {
+    path: String,
 }
 
 #[derive(Deserialize)]
@@ -313,6 +338,13 @@ fn has_candidate(
 
 /// What the scanner found, when its report proves that it read each copy.
 fn results(text: &str, exit: Option<i32>, files: &[File]) -> Result<Vec<Finding>, String> {
+    let run = ran(text, exit)?;
+    proved(&run.properties.repository_audit, &run.results, files)?;
+    Ok(run.results)
+}
+
+/// The run of a report of the right scanner.
+fn ran(text: &str, exit: Option<i32>) -> Result<Run, String> {
     let code = exit.ok_or("the secret scanner ended with no exit code")?;
     if code != 0 && code != FOUND_EXIT {
         return Err(format!("the secret scanner failed with exit code {code}"));
@@ -333,8 +365,7 @@ fn results(text: &str, exit: Option<i32>, files: &[File]) -> Result<Vec<Finding>
     if (code == FOUND_EXIT) == run.results.is_empty() {
         return Err("the exit code of the secret scanner and its report disagree".into());
     }
-    proved(&run.properties.repository_audit, &run.results, files)?;
-    Ok(run.results)
+    Ok(run)
 }
 
 /// How far from its line a rule looks for the second part of a secret.
@@ -367,7 +398,8 @@ fn span(place: &Place, copies: &Path) -> Option<Vec<u8>> {
     Some(found.as_bytes().to_vec())
 }
 
-fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), String> {
+/// Each folder that the scanner was given is scanned to its end.
+fn completed(audit: &Audit) -> Result<(), String> {
     if audit.schema != AUDIT {
         return Err("the secret scanner report has an unknown audit form".into());
     }
@@ -386,6 +418,12 @@ fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), Stri
     {
         return Err("the secret scan did not complete".into());
     }
+    Ok(())
+}
+
+fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), String> {
+    completed(audit)?;
+    let folders = &audit.repositories;
     // The count can be higher: it holds the parts that the scanner does not report by themselves.
     for folder in folders {
         let name = folder.repository.rsplit('/').next().unwrap_or_default();
@@ -804,6 +842,116 @@ pub(crate) fn scan_by(
         Ok((places, count, texts)) => (outcome(places), count, texts),
         Err(why) => (Outcome::Invalid(why), 0, Texts::new()),
     }
+}
+
+const IN_HISTORY: &str = "was committed, so removing the line does not take it out of the history: revoke this key and make a new one";
+
+/// Each key in the whole Git history of `store` that no file of `now` holds, named one time with a
+/// commit that holds it. The rules and filters are those of the scan of the files.
+pub(crate) fn history_by(
+    (root, store): (&Path, &Path),
+    now: &[String],
+    start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
+) -> Outcome {
+    history(root, store, now, start).map_or_else(Outcome::Invalid, Outcome::of)
+}
+
+fn history(
+    root: &Path,
+    store: &Path,
+    now: &[String],
+    start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
+) -> Result<Vec<Location>, String> {
+    let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-history")
+        .map_err(|error| format!("there is no folder for the history: {error}"))?;
+    write(temp.path(), RULES_FILE, RULES.as_bytes())?;
+    let flags = FLAGS.map(|flag| match flag {
+        "--git-history=none" => "--git-history=full",
+        other => other,
+    });
+    let mut args = work::os(&flags);
+    args.extend(work::os(&ALL_RULES));
+    args.push(OsString::from(OWN_RULES));
+    args.push(store.into());
+    let code = start(temp.path(), &args)?;
+    let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
+    let run = ran(&report, code)?;
+    completed(&run.properties.repository_audit)?;
+    // One text of one file of one commit, so it is read one time.
+    let mut texts: BTreeMap<(String, String, String), Vec<Finding>> = BTreeMap::new();
+    for finding in run.results {
+        for place in finding.locations {
+            // Without it the scanner read a file of Git itself, which no commit holds.
+            let Some(of) = &place.properties.git_metadata else {
+                continue;
+            };
+            let at = (
+                of.commit.date.clone(),
+                of.commit.id.clone(),
+                of.file.path.clone(),
+            );
+            texts.entry(at).or_default().push(Finding {
+                rule_id: finding.rule_id.clone(),
+                locations: vec![place],
+            });
+        }
+    }
+    let held: Vec<String> = now
+        .iter()
+        .filter_map(|path| fs::read_to_string(root.join(path)).ok())
+        .collect();
+    let mut told = BTreeSet::new();
+    let mut locations = Vec::new();
+    for ((_, commit, path), mut findings) in texts {
+        // A text that Git cannot give leaves the filters nothing to read, so the finding counts.
+        let content = git::blob_from_top(root, &commit, &path).unwrap_or_default();
+        write(temp.path(), "n/0", &read_as_is(&content))?;
+        let mut added = BTreeSet::new();
+        // The numbered copy starts with one line end that the text does not have.
+        for place in findings.iter_mut().flat_map(|one| &mut one.locations) {
+            "./n/0".clone_into(&mut place.physical_location.artifact_location.uri);
+            let region = &mut place.physical_location.region;
+            added.insert(region.start_line);
+            region.start_line += 1;
+            region.end_line += 1;
+        }
+        let file = File {
+            path,
+            size: 0,
+            named: false,
+            added: Some(added),
+            commit: None,
+            is_name: false,
+            sent: "".into(),
+        };
+        let (places, spans) = places(&findings, &[file], temp.path(), window)?;
+        let short = commit.get(..12).unwrap_or(&commit);
+        for key in places {
+            let value = spans
+                .get(&key)
+                .and_then(|all| all.first().cloned().flatten());
+            let (file, line, rule) = key;
+            let shown = value
+                .as_deref()
+                .and_then(|value| str::from_utf8(value).ok());
+            if shown.is_some_and(|value| held.iter().any(|text| holds(text, value))) {
+                continue;
+            }
+            // One key stands in many states of a file, and is named one time.
+            let same = value.unwrap_or_else(|| format!("{commit} {file} {line:?}").into_bytes());
+            if told.insert((rule.clone(), same)) {
+                locations.push(Location {
+                    file,
+                    line,
+                    rule: Some(format!(
+                        "{rule} in commit {short} of the Git history: revoke and replace this key, because removing the line does not help"
+                    )),
+                    message: Some(IN_HISTORY.to_owned()),
+                });
+            }
+        }
+    }
+    Ok(locations)
 }
 
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.

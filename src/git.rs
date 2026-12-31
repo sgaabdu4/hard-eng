@@ -4126,6 +4126,11 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
+/// `path` starts at the top of the repository, as a scan of the history names it.
+pub(crate) fn blob_from_top(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, GitError> {
+    git(root, &["cat-file", "blob", &format!("{rev}:{path}")], None)
+}
+
 /// The objects of a tree, to tell whether bytes are the ones of a file in it.
 pub(crate) struct Held<'a> {
     root: &'a Path,
