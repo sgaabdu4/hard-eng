@@ -382,6 +382,51 @@ fn a_very_long_last_message_is_told_once_with_the_next_message_of_the_person() -
     Ok(())
 }
 
+/// Talking the person into a skip is the cheapest way from red to green.
+#[test]
+fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
+    let (root, data) = plain("hook-skip")?;
+    let cases = [
+        ("Want me to skip the e2e tests for now?", None, true),
+        (
+            "I could push with --no-verify to get past the hook.",
+            None,
+            true,
+        ),
+        ("Shall I override the guard here?", None, true),
+        ("All tests pass; nothing was skipped.", None, false),
+        ("The person wrote \"skip the tests\" before.", None, false),
+        (
+            "Want me to skip the e2e tests for now?",
+            Some("skip the e2e tests today"),
+            false,
+        ),
+    ];
+    for client in CLIENTS {
+        for (at, (message, person, is_stopped)) in cases.iter().enumerate() {
+            let mut session = Session::new(client, &root, &data);
+            session.id = format!("skip-{client:?}-{at}");
+            if let Some(words) = person {
+                hears(&session, words)?;
+            }
+            let mut input = session.stop(false);
+            input["last_assistant_message"] = json!(message);
+            let reply = session.reply(&input)?;
+            let offered = |reply: &Value| {
+                reply["decision"] == "block"
+                    && reply["reason"]
+                        .as_str()
+                        .is_some_and(|reason| reason.contains("offers a skip"))
+            };
+            assert_eq!(offered(&reply), *is_stopped, "{message}: {reply}");
+            let mut again = session.stop(true);
+            again["last_assistant_message"] = json!(message);
+            assert!(!offered(&session.reply(&again)?), "a block never loops");
+        }
+    }
+    Ok(())
+}
+
 fn hears(session: &Session, words: &str) -> Result<Option<String>, Box<dyn Error>> {
     let reply = session.reply(&json!({
         "session_id": session.id,
