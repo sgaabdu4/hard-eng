@@ -364,6 +364,30 @@ fn a_regression_row_may_name_a_deno_test_with_settings() -> Tested {
     Ok(())
 }
 
+/// #2127: a row of the kind test keeps what its fix was, checked as on a regression row, and it proves no regression.
+#[test]
+fn a_test_row_keeps_its_fixes_and_same_cause() -> Tested {
+    let project = Project::new("plan-test-fixes")?;
+    let row = |fixes: &str| {
+        format!(
+            r#"{{"id":"kept","text":"The total is shown","proof":{{"kind":"test","file":"{TEST}","test":"{NAME}","fixes":["{fixes}"],"same_cause":["secret-words"]}}}}"#
+        )
+    };
+    project.commit(&[(CRITERIA, &criteria(&[row(FIX)])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, FIXED)])?;
+    let told = project.plan("verify")?;
+    told.says(0, &["pass for 1 rows"]);
+    told.lacks(&["proved;", "old code"]);
+    project.commit(&[(CRITERIA, &criteria(&[row(TEST)]))])?;
+    let wanted = format!("row 1 (kept): proof.fixes names the test file {TEST}");
+    project.plan("verify")?.says(1, &[&wanted]);
+    project.commit(&[(CRITERIA, &criteria(&[row("packages/sum/gone.ts")]))])?;
+    project
+        .plan("verify")?
+        .says(1, &["row 1: proof.fixes item 1 names packages/sum/gone.ts"]);
+    Ok(())
+}
+
 #[test]
 fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
     let project = Project::new("plan-test-waits")?;
