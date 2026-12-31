@@ -199,7 +199,6 @@ impl Question {
 
     /// The text for the person.
     pub(super) fn text(&self) -> String {
-        let id = self.id();
         let mut lines = vec![self.heading()];
         for (option, number) in self.options.iter().zip(1..) {
             let mark = if number == self.recommended {
@@ -213,9 +212,7 @@ impl Question {
             ));
         }
         lines.push(format!("It covers: {}, for {}.", self.act, self.scope));
-        lines.push(format!(
-            "Answer with the number of an option, or with `{id} <number>`."
-        ));
+        lines.push("Answer with the number or the words of an option.".to_owned());
         lines.join("\n")
     }
 }
