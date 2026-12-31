@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "outcome": "The person reads how many rows of a plan a run backs and how many only name a test or a rule, and which test stands for several rows.",
+  "scope": "The pass line of plan --moment verify. Pass and fail stay the same.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  A[pass] --> B[verified<br/>N rows]",
+    "flowchart LR\n  A[pass] --> B[K rows<br/>backed by<br/>a run]\n  A --> C[M rows only<br/>name a test]\n  A --> D[a test of<br/>many rows<br/>is named]"
+  ],
+  "criteria": [
+    {
+      "id": "count-apart",
+      "text": "Verify counts the rows that a run backs apart from those that only name a test, and names a test that stands for several rows.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "verify_counts_apart_the_rows_that_only_name_a_test_and_names_a_test_of_many_rows"
+      }
+    },
+    {
+      "id": "stored-proof",
+      "text": "A row proved by a run before is counted as backed by a run.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved"
+      }
+    }
+  ]
+}
