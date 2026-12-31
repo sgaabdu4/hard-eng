@@ -4,7 +4,10 @@ mod compare;
 mod deploys;
 mod text;
 mod tracker;
+mod typed;
 mod values;
+
+pub(crate) use typed::typed;
 
 use crate::git::{self, Change};
 use crate::project;

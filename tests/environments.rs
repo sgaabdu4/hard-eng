@@ -538,3 +538,77 @@ fn an_old_missing_tracker_covers_no_other_fault_of_the_file() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_live_value_typed_into_code_is_named() -> Tested {
+    let url = "https://app.example.com";
+    let dsn = "https://abc456@o1.ingest.sentry.io/12";
+    let old = format!("export const API = \"{url}\";\n");
+    let local = LOCAL_TEXT.replacen('{', r#"{"only": "https://dev.example.net", "#, 1);
+    let live = LIVE_TEXT.replacen(
+        '{',
+        r#"{"host": "db.example.org", "word": "production-only", "#,
+        1,
+    );
+    let project = Project::new(
+        "settings-typed",
+        &[
+            (LOCAL, &local),
+            (STAGING, STAGING_TEXT),
+            (LIVE, &live),
+            ("src/old.ts", &old),
+        ],
+    )?;
+    let named = |line: u32, key: &str, file: &str| {
+        Some(format!(
+            "src/bad.ts:{line} live-value: types the live value {key} of {file}; read it from the settings instead."
+        ))
+    };
+    for (path, text, wanted) in [
+        ("src/bad.ts", old.clone(), named(1, "apiUrl", LIVE)),
+        (
+            "src/bad.ts",
+            format!("\nfetch(`{dsn}`);\n"),
+            named(2, "sentry.dsn", LIVE),
+        ),
+        (
+            "src/bad.ts",
+            "const h = 'db.example.org';\n".to_owned(),
+            named(1, "host", LIVE),
+        ),
+        (
+            "src/bad.ts",
+            "const s = \"https://staging.example.com\";\n".to_owned(),
+            named(1, "apiUrl", STAGING),
+        ),
+        (
+            "src/bad.ts",
+            format!("// was \"{url}\"\nconst a = \"{url}/v1\";\n"),
+            None,
+        ),
+        (
+            "src/bad.ts",
+            "const w = \"production-only\";\n".to_owned(),
+            None,
+        ),
+        (
+            "src/bad.ts",
+            "const d = \"https://dev.example.net\";\n".to_owned(),
+            None,
+        ),
+        ("tests/bad.ts", old.clone(), None),
+        ("src/bad.test.ts", old.clone(), None),
+        ("src/bad.ts", format!("// @generated\n{old}"), None),
+        ("src/old.ts", format!("{old}export const B = 1;\n"), None),
+    ] {
+        project.clean()?;
+        project.write(path, &text)?;
+        let said = project.check()?;
+        match wanted {
+            Some(wanted) => assert!(said.contains(&wanted), "{path} {text}\n{said}"),
+            None => assert!(!said.contains("live-value"), "{path} {text}\n{said}"),
+        }
+        assert!(!said.contains("abc456"), "{said}");
+    }
+    Ok(())
+}
