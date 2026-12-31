@@ -304,6 +304,7 @@ pub(super) fn answer(
             out,
             "hard-eng look: no change seen\n{file} draws a part of a page, and no compared screen shows a change. When a person sees the change, add the state that shows it to the words of the app in hard-eng.json: --state <name> --click <element> --see <element>, or --route for another page. When nobody sees it, there is nothing to do."
         );
+        not_looked_at(&mut out, not_looked);
         return (out, true);
     }
     if owed.is_empty() {
@@ -320,13 +321,18 @@ pub(super) fn answer(
                 ),
             }
         );
-        if let Some(unseen) = not_looked {
-            let _ = writeln!(out, "Not looked at: {unseen}.");
-        }
+        not_looked_at(&mut out, not_looked);
         return (out, true);
     }
     brief(&mut out, change, shelf, taken, &owed);
+    not_looked_at(&mut out, not_looked);
     (out, true)
+}
+
+fn not_looked_at(out: &mut String, not_looked: Option<&str>) {
+    if let Some(unseen) = not_looked {
+        let _ = writeln!(out, "Not looked at: {unseen}.");
+    }
 }
 
 fn brief(out: &mut String, change: &Change, shelf: &Shelf, taken: &Taken, owed: &[Owed<'_>]) {
