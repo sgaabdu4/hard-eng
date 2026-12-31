@@ -23,7 +23,33 @@ pub(super) fn text() -> String {
             guard::skip_step("--no-verify"),
         ),
         (
-            json!(["git", "commit", ["--no-verify", "-n"]]),
+            json!([
+                "git",
+                "push",
+                ["origin", "--force-with-lease", "--force", "-f"],
+                "--no-verify"
+            ]),
+            guard::skip_step("--no-verify"),
+        ),
+        (
+            json!(["git", "push", "-u", "origin", "--no-verify"]),
+            guard::skip_step("--no-verify"),
+        ),
+        (
+            json!([
+                "git",
+                "commit",
+                ["--no-verify", "-n", "-nm", "-anm", "-an", "-na", "-nam"]
+            ]),
+            guard::skip_step("that option"),
+        ),
+        (
+            json!([
+                "git",
+                "commit",
+                ["--amend", "-a", "--all"],
+                ["--no-verify", "-n"]
+            ]),
             guard::skip_step("that option"),
         ),
         (
