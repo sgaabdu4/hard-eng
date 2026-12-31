@@ -3,8 +3,25 @@
   "outcome": "`hard-eng look` never says that nothing looks different when a changed phone screen was not looked at.",
   "scope": "The words of `look`. What it compares stays the same.",
   "undo": "Revert the commits of this request.",
+  "flow": "The way stays the same, and look now also names the phone screens that it did not see.",
   "criteria": [
-    { "id": "native", "text": "A changed native screen is named with the next step.",
-      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed" } }
+    {
+      "id": "native",
+      "text": "A changed native screen is named with the next step.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_clean_look_names_a_changed_phone_screen_that_no_browser_shows"
+      }
+    },
+    {
+      "id": "native-unseen",
+      "text": "A look with no change seen names a changed native screen too.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_look_with_no_change_seen_names_a_changed_phone_screen_too"
+      }
+    }
   ]
 }
