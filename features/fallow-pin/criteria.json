@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Hard Eng installs and runs Fallow 4.1.0, the release that is due, in place of 4.0.1.",
-  "scope": "The fallow entry of tools.lock.json, the version that check asks the report for, and the test stand-ins that name it. No other tool moves: fallow 4.2.0 is offered only from 2027-01-03, and dart-decimate, jscpd and zizmor are not due yet.",
+  "scope": "The fallow entry of tools.lock.json, the version that check asks the report for, and the test stand-ins that name it. No other tool moves: fallow 4.2.0 is offered only from 2027-01-03, and dart-decimate, jscpd and zizmor are not due yet. Assumed: what counts as a copy is what Fallow 4.1.0 calls one. Its exact mode now also compares `?.`, `!`, `#private`, modifiers, JSX text and type operators, so code that differs only there is no copy any more. On a planted sample 4.0.1 named 7 places and 4.1.0 names 3, those of the identical functions.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     { "id": "owed-by-version", "text": "A project without the tool is told that fallow 4.1.0 is not installed, with the command that installs it.",
