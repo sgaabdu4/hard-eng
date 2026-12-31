@@ -1,4 +1,4 @@
-use super::{Change, Life, Refusal, data, line, stored, told_blocking};
+use super::{Change, LAST_ROUND, Life, Refusal, data, line, stored, told_blocking};
 use crate::git;
 
 /// What the rounds of other branches give to a branch that has none.
@@ -26,8 +26,86 @@ impl Life {
     }
 }
 
-/// The rounds of the one other branch whose last read head HEAD holds, for a diff with the same start.
+/// The rounds of the one other branch whose last read head HEAD holds, for a diff with the same start, and the
+/// open must-fix points of each other branch that ran out of rounds on files that this change writes too.
 pub(super) fn other(change: &Change) -> Result<Other, Refusal> {
+    let mut other = goes_on(change)?;
+    other.open.push_str(&ran_out(change)?);
+    Ok(other)
+}
+
+/// A branch that starts again after the last round, under another name or the same, keeps the open points of the old
+/// one in sight, until the base holds what the old rounds read.
+fn ran_out(change: &Change) -> Result<String, Refusal> {
+    let Change {
+        top,
+        branch,
+        base,
+        head,
+        start,
+        ..
+    } = change;
+    if is_part(branch) {
+        return Ok(String::new());
+    }
+    let records = stored::records(top)?.unwrap_or_default();
+    let candidates: Vec<(&str, &Life, Vec<String>)> = records
+        .iter()
+        .flat_map(|record| {
+            record
+                .lives
+                .iter()
+                .map(move |life| (record.branch.as_str(), life))
+        })
+        .filter(|(_, life)| life.history.blocked_rounds() >= LAST_ROUND)
+        .map(|(name, life)| {
+            let points = life.blocking();
+            let files = crate::review::blocking_files(&points);
+            (
+                name,
+                life,
+                files.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+            )
+        })
+        .filter(|(_, _, files)| !files.is_empty())
+        .collect();
+    if candidates.is_empty() {
+        return Ok(String::new());
+    }
+    let paths: Vec<String> = git::paths_between(top, start, head)?
+        .iter()
+        .map(|path| git::plain_path(path.as_bytes()))
+        .collect();
+    let own = git::commits_outside(top, start, &[head])?;
+    let mut open = String::new();
+    for (name, life, files) in candidates {
+        let Some(round) = life.rounds.last() else {
+            continue;
+        };
+        if !files
+            .iter()
+            .any(|file| paths.iter().any(|path| path == file))
+        {
+            continue;
+        }
+        let read = &round.head;
+        // A read head that Git no longer has can never land, so its points end with it.
+        let is_landed = git::commits_outside(top, base, &[read])
+            .map_or(true, |outside| !outside.contains(read));
+        if is_landed || own.contains(read) {
+            continue;
+        }
+        let text = format!(
+            "The branch {} ran out of rounds with an open must-fix point in a file that this change writes too.",
+            data(name)
+        );
+        line(&mut open, &text);
+        told_blocking(&mut open, life);
+    }
+    Ok(open)
+}
+
+fn goes_on(change: &Change) -> Result<Other, Refusal> {
     let Change {
         top,
         branch,
