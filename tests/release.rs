@@ -472,3 +472,65 @@ fn each_package_of_the_program_brings_its_license_text() -> Tested {
     assert!(!all.contains("own"), "{all}");
     Ok(())
 }
+
+/// The shell that a tracked file names in its first line, or `sh` for a `.sh` file that names none. On a Mac `sh` and
+/// `/bin/bash` are an old bash, and a newer one may stand first in the path.
+fn shell_of(name: &str, bytes: &[u8]) -> Option<&'static str> {
+    let first = bytes
+        .split(|byte| *byte == b'\n')
+        .next()
+        .unwrap_or_default();
+    let Some(line) = first.strip_prefix(b"#!") else {
+        return name.ends_with(".sh").then_some("sh");
+    };
+    let line = std::str::from_utf8(line).ok()?;
+    let mut words = line.split_whitespace();
+    let mut program = words.next()?.rsplit('/').next()?;
+    if program == "env" {
+        program = words.next()?;
+    }
+    match program {
+        "sh" => Some("sh"),
+        "bash" if cfg!(target_os = "macos") => Some("/bin/bash"),
+        "bash" => Some("bash"),
+        _ => None,
+    }
+}
+
+/// Each shell script of the repository parses with the shell that its first line names. On a Mac that is an old bash,
+/// which reads a `case` inside `$(...)` only when each pattern starts with `(`.
+#[test]
+fn every_shell_script_parses_with_the_shell_of_this_machine() -> Tested {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let listed = hard_eng::work::tool_command(Path::new("git"), root)
+        .args(["ls-files", "-z"])
+        .output()?;
+    assert!(listed.status.success(), "{listed:?}");
+    let listed = String::from_utf8(listed.stdout)?;
+    let mut read = Vec::new();
+    let mut broken = Vec::new();
+    for name in listed.split('\0').filter(|name| !name.is_empty()) {
+        let path = root.join(name);
+        if !path.is_file() {
+            continue;
+        }
+        let Some(shell) = shell_of(name, &fs::read(&path)?) else {
+            continue;
+        };
+        read.push(name);
+        let parsed = Command::new(shell)
+            .arg("-n")
+            .arg(name)
+            .current_dir(root)
+            .output()?;
+        if !parsed.status.success() {
+            broken.push(format!("{name}: {parsed:?}"));
+        }
+    }
+    assert!(
+        read.contains(&"gate.sh") && read.contains(&"tests/scanners/dart-decimate"),
+        "{read:?}"
+    );
+    assert!(broken.is_empty(), "{broken:#?}");
+    Ok(())
+}
