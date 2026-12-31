@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "outcome": "A changed page that stays white for over a second on a phone, a changed layout that wraps pages Hard Eng cannot name, and a bar that stands past the edge of a phone screen are caught before the request, not after release.",
+  "scope": "Only the page checks of screen at 390 px. Pages as slow at the base, and faults already on the base, stay old.",
+  "undo": "Revert the commits of this request. The stored white times are kept apart from the captures and are simply not read.",
+  "criteria": [
+    { "id": "white-page-is-new", "text": "A page that now stays white for over 1 s at the speed of a phone is a new finding; one as slow at the base, or quick in both, is not.",
+      "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_page_that_now_stays_white_over_a_second_is_new" } },
+    { "id": "white-page-held-to-its-base", "text": "A page as slow at the base, or quick in both, is not new.",
+      "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_page_as_slow_at_the_base_or_quick_in_both_is_not_new" } },
+    { "id": "new-white-page-and-no-phone", "text": "A new page that stays white is new, and a run with no phone width measures no white time.",
+      "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_new_page_that_stays_white_is_new_and_no_phone_width_measures_none" } },
+    { "id": "layout-is-named", "text": "A changed file that wraps the pages of a router Hard Eng cannot read is named as owed.",
+      "proof": { "kind": "test", "file": "tests/screen_owed.rs", "test": "a_changed_layout_of_an_unread_router_is_named" } },
+    { "id": "layout-needs-a-page", "text": "Such a layout stops the run while only / is named, and passes once a page inside it is named.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_changed_layout_of_pages_that_cannot_be_named_needs_a_page_inside_it" } },
+    { "id": "program-tells-white-page", "text": "The program itself tells a page that a commit made stay white over a second, where the last version said no new fault.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_page_changed_to_stay_white_over_a_second_is_new" } },
+    { "id": "program-tells-bar", "text": "The program itself tells a bar that a commit moved past the screen, where the last version said no new fault.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_page_changed_so_that_its_bar_stands_past_the_screen_is_new" } },
+    { "id": "bar-past-the-screen", "text": "A bar at the edge of a phone screen that stands past it is a finding; a bar that fits, or a long page, is not.",
+      "proof": { "kind": "test", "file": "tests/screen_layout.rs", "test": "a_bar_that_stands_past_the_edge_of_the_screen_is_new" } }
+  ]
+}
