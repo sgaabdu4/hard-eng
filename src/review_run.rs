@@ -1434,6 +1434,7 @@ For each changed line that writes stored data ask: can a change that somebody el
 In another clone than the one that wrote the change, first run `git fetch` and `git switch --detach {head}`. When `git rev-parse HEAD` then prints another commit, or `git status --short` prints a line, say so and give no reply.
 - must_fix: a wrong result, lost data, a security fault, or a broken promise of the change. `git log {diff}` shows the promises.
 - worth_fixing: every other real defect, and each rule of the business that the change decides, that no request, answer or document states, and that the scope of its plan does not name; the remedy is to name it there as `Assumed: <the rule>`.
+- Also worth_fixing: what the change does not need. A part nobody would miss, a second way to do what the repository already does (name the file of the first), a repair where a fault showed and not at its cause (name the cause and its other callers). Such a remedy only deletes, shrinks or reuses, never adds. A guard, a backup or a test that can catch a real fault is not extra.
 
 Reply with one JSON object and nothing else, in this form:
 {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[{EXAMPLE_FINDING}]}}
