@@ -61,6 +61,42 @@ fn whole_with(repo: &Repo, env: &[(&str, &str)]) -> Result<Told, Box<dyn Error>>
 }
 
 #[test]
+fn a_key_that_only_the_history_holds_is_told_and_one_in_a_file_only_once() -> Fine {
+    let repo = ready("whole-history")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let gone = repo.root.join("packages/shared/src/gone.ts");
+    let kept = repo.root.join("packages/shared/src/kept.ts");
+    fs::write(&gone, "export const gone = \"PLANTED-gone-key\";\n")?;
+    fs::write(&kept, "export const kept = \"PLANTED-kept-key\";\n")?;
+    commit(&repo)?;
+    let added = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::remove_file(&gone)?;
+    commit(&repo)?;
+    let told = whole(&repo)?;
+    assert_eq!(told.code, Some(1), "{}", told.said);
+    let found: Vec<&str> = told
+        .said
+        .lines()
+        .filter(|line| line.contains(" secrets test.planted"))
+        .filter(|line| !line.starts_with("count: "))
+        .collect();
+    let removed = format!(
+        "packages/shared/src/gone.ts:1 secrets test.planted in commit {} of the Git history: revoke and replace this key, because removing the line does not help",
+        added.get(..12).ok_or("commit")?
+    );
+    assert_eq!(
+        found,
+        [
+            "packages/shared/src/kept.ts:1 secrets test.planted",
+            &removed
+        ],
+        "{}",
+        told.said
+    );
+    Ok(())
+}
+
+#[test]
 fn a_clone_with_a_cut_history_is_refused() -> Fine {
     let repo = ready("whole-cut")?;
     let base = git(&repo.root, &["rev-parse", "HEAD"])?;

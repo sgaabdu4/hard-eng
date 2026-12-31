@@ -3,6 +3,33 @@
 if [ "$1" = rules ]; then
     exec printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'
 fi
+# For the history the argument with a whole path is the Git folder, and each finding names its commit.
+case " $* " in
+*" --git-history=full "*)
+    for arg in "$@"; do
+        case "$arg" in
+        /*) store=$arg ;;
+        --rule-cache-dir=*) mkdir -p "${arg#*=}" && : > "${arg#*=}/rules.vscdb" ;;
+        esac
+    done
+    results=
+    for commit in $(git --git-dir="$store" rev-list --all --reverse); do
+        date=$(git --git-dir="$store" show -s --format=%cs "$commit")
+        for path in $(git --git-dir="$store" diff-tree --root -r --no-commit-id --name-only --diff-filter=AM "$commit"); do
+            found=$(git --git-dir="$store" cat-file blob "$commit:$path" | grep -n PLANTED- | LC_ALL=C awk -v commit="$commit" -v date="$date" -v path="$path" '{
+                number = $0; sub(/:.*/, "", number); line = substr($0, length(number) + 2)
+                if (match(line, /PLANTED-[A-Za-z0-9-]*/))
+                    printf ",{\"ruleId\":\"test.planted\",\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"%s\"},\"region\":{\"startLine\":%d,\"startColumn\":%d,\"endLine\":%d,\"endColumn\":%d}},\"properties\":{\"git_metadata\":{\"commit\":{\"id\":\"%s\",\"date\":\"%s\"},\"file\":{\"path\":\"%s\"}}}}]}", path, number, RSTART, number, RSTART + RLENGTH, commit, date, path
+            }')
+            results=$results$found
+        done
+    done
+    code=0
+    [ -z "$results" ] || code=200
+    printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"semanticVersion":"2.25.0"}},"results":[%s],"properties":{"repository_audit":{"schema":"kingfisher.repository-audit.v1","summary":{"discovered":1,"scan_succeeded":1,"scan_partial":0,"scan_failed":0,"pending":0},"repositories":[{"repository":"%s","scan":{"status":"completed"},"stats":{"findings":0,"blobs_scanned":1,"bytes_scanned":1}}]}}}]}' "${results#,}" "$store" > report.sarif
+    exit $code
+    ;;
+esac
 output=report.sarif
 for arg in "$@"; do
     shift

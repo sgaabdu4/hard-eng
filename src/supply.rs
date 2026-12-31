@@ -667,6 +667,28 @@ impl SecretScanner {
             None => Ok(found),
         }
     }
+
+    /// Searches the whole Git history for keys that no file of `now` holds.
+    pub(crate) fn history(&self, root: &Path, now: &[String]) -> Result<Outcome, CheckError> {
+        let store = git::common_dir(root).map_err(|error| CheckError(error.0))?;
+        let stopped = RefCell::new(None);
+        let found = booking::run(root, jobs::SECRETS, BTreeSet::<&str>::new(), |lease| {
+            Ok(secrets::history_by((root, &store), now, |folder, args| {
+                let mut command = work::tool_command(&self.program, folder);
+                command.args(args);
+                rule_cache::with_rules(&self.rules, folder, |rules| {
+                    command.arg(rule_cache::flag(rules));
+                    let done = lease.output(command);
+                    let done = done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))?;
+                    Ok(done.status.code())
+                })
+            }))
+        })?;
+        match stopped.into_inner() {
+            Some(error) => Err(error),
+            None => Ok(found),
+        }
+    }
 }
 
 /// A stopped tool ends the whole run, as it does for each other job.
