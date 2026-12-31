@@ -368,6 +368,8 @@ struct Asked {
     draft: bool,
     creates: bool,
     is_issue: bool,
+    /// Whether the command attaches a file, such as a picture of a screen.
+    attaches: bool,
 }
 
 enum Source {
@@ -463,6 +465,14 @@ pub(super) fn judge(
             Ok(body) => body,
             Err(why) => return Some(format!("{UNREADABLE}: {why}. {WRITE_IT}")),
         };
+        // `request write` names the screens and prints their pictures as options: a body that shows none came without them.
+        let has_screens = body.lines().any(|line| line.trim() == "## Screens");
+        let shows = body.contains("![") || body.contains("<img");
+        if has_screens && !shows && !asked.attaches {
+            return Some(format!(
+                "{NO_PICTURES}. Open the request with the `--attach` options that `hard-eng request write` printed, or take the part out."
+            ));
+        }
         let faults =
             crate::request::faults(&body, &root, not_default.as_deref(), program == "glab");
         if !faults.is_empty() {
@@ -692,6 +702,7 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
                 (true, "-F" | "--body-file") | (false, "--description-file") => {
                     asked.bodies.push(Source::File(value));
                 }
+                (true, "--attach") => asked.attaches = true,
                 (true, "-B" | "--base") | (false, "-b" | "--target-branch") => {
                     asked.base = Some(value);
                 }
@@ -705,6 +716,8 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
     }
     Some(asked)
 }
+
+const NO_PICTURES: &str = "The part Screens shows no picture";
 
 /// The repository of `https://<host>/<owner>/<name>/pull/5` and of a merge request address.
 fn addressed(word: &str) -> Option<String> {

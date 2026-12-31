@@ -708,12 +708,18 @@ fn with_bodies(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     support::write(&root, "good.md", GOOD)?;
     support::write(&root, "bad.md", "Some text.\n")?;
     support::write(&root, "closes.md", &format!("{GOOD}\nCloses #4\n"))?;
+    let screens =
+        "\n## Screens\n\nThe pictures below show each screen before and then after:\n\n1. home\n";
+    support::write(&root, "screens.md", &format!("{GOOD}{screens}"))?;
+    let shown = "![home after](https://github.com/user-attachments/assets/1)\n";
+    support::write(&root, "shown.md", &format!("{GOOD}{screens}{shown}"))?;
     Ok(root)
 }
 
 const NO_SUMMARY: &str = "`## Summary`";
 const DRAFT: &str = "Open it ready";
 const UNREADABLE: &str = "cannot read the body";
+const NO_PICTURES: &str = "The part Screens shows no picture";
 
 #[test]
 fn the_guard_judges_the_body_that_a_request_command_sets() -> Tested {
@@ -783,6 +789,12 @@ fn the_guard_judges_the_body_that_a_request_command_sets() -> Tested {
             ("glab mr create --wip -d 'x'", Some(DRAFT)),
             ("gh pr create --draft=false --body-file good.md", None),
             ("gh pr create -F closes.md", None),
+            ("gh pr create -F screens.md", Some(NO_PICTURES)),
+            (
+                "gh pr create -F screens.md --attach 'a.png#home after'",
+                None,
+            ),
+            ("gh pr edit 5 -F shown.md", None),
             ("gh pr create -B main -F closes.md", None),
             ("gh pr create --base develop -F closes.md", Some("Refs #N")),
             ("glab mr create -b develop -d 'closes #4'", Some("Refs #N")),
