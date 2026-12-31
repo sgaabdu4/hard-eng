@@ -64,7 +64,7 @@ fn each_guide_keeps_its_byte_limit() {
         .collect();
     assert_eq!(faults, Vec::<String>::new());
     let all: usize = GUIDES.iter().map(|guide| guide.limit).sum();
-    assert!(all <= 6_750, "the limits of all guides add up to {all}");
+    assert!(all <= 8_350, "the limits of all guides add up to {all}");
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn the_own_lines_of_a_project_follow_the_guide_and_stay_as_they_are() -> Tested 
 #[test]
 fn the_text_in_agents_md_never_grows() {
     let size = include_str!("../text/block.md").len();
-    assert!(size <= 1_756, "{size}");
+    assert!(size <= 1_748, "{size}");
 }
 
 /// A project with a pinned program has no `hard-eng` on the `PATH`.
@@ -580,5 +580,17 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
     }
     let flag = read(&["makers", "--all"], at)?;
     assert_eq!(flag.status.code(), Some(2));
+    Ok(())
+}
+
+/// The old skills for journeys and agent texts came back as guides, because agents with them did better on the same tasks.
+#[test]
+fn the_guides_for_journeys_and_agent_texts_are_read_by_name() -> Tested {
+    let journeys = passed(read(&["journeys"], Path::new("/"))?)?;
+    assert!(journeys.contains("A, B, C, back to A"), "{journeys}");
+    let texts = passed(read(&["agent-texts"], Path::new("/"))?)?;
+    assert!(texts.contains("can a check, a type or a test hold it?"), "{texts}");
+    let block = marked_block();
+    assert!(block.contains("journeys: e2e tests.") && block.contains("agent-texts: an agent instruction."));
     Ok(())
 }
