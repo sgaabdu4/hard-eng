@@ -203,6 +203,7 @@ pub mod screen_layout;
 mod screen_moved;
 pub mod screen_owed;
 pub mod screen_page;
+mod screen_paint;
 pub mod screen_run;
 pub mod screen_state;
 pub mod screen_store;
