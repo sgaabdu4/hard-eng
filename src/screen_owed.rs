@@ -24,6 +24,8 @@ use tree_sitter::Node;
 
 type Paths = BTreeSet<String>;
 
+/// The words of a router that show the page inside a layout.
+const WRAPS: [&str; 3] = ["<Outlet", "<RouterView", "<router-view"];
 const SHEETS: &str = "scss sass less styl";
 const SCRIPTS: &str = "ts tsx js jsx mts cts mjs cjs";
 /// Packages whose pages the program does not read: their routes are in code or in a form of their own.
@@ -131,6 +133,8 @@ pub struct Owed {
     pub old: BTreeSet<String>,
     /// A changed file that no page names. A server can still read it by a path that nobody can follow.
     pub loose: Option<String>,
+    /// A changed file that wraps the pages of a router that the program does not read.
+    pub layout: Option<String>,
 }
 
 impl Owed {
@@ -1629,6 +1633,25 @@ pub(crate) fn owed_between(
     let mut loose: Paths = changed.iter().filter(can_show).cloned().collect();
     let mut tied = Paths::new();
     let mut serving = Paths::new();
+    let wraps = |path: &&String| {
+        let text = git::project_text(&root, path).unwrap_or_default();
+        WRAPS.iter().any(|word| {
+            text.split(word).skip(1).any(|rest| {
+                let next = rest.chars().next();
+                next.is_some_and(|next| next.is_whitespace() || next == '/' || next == '>')
+            })
+        })
+    };
+    let layouts: Paths = match &unnamed {
+        Some(_) => changed
+            .iter()
+            .filter(can_show)
+            .filter(wraps)
+            .cloned()
+            .collect(),
+        None => Paths::new(),
+    };
+    let mut layout = None;
     for (at, files, pages) in &states {
         let mut tree = Tree::new(at, app, framework, files);
         let own;
@@ -1656,6 +1679,7 @@ pub(crate) fn owed_between(
             if let Some(file) = tree.hit(&used, &changed, &folders) {
                 because.entry(route.clone()).or_insert(file);
             }
+            layout = layout.or_else(|| layouts.iter().find(|file| tree.ties(&used, file)).cloned());
         }
         let held = unused.iter().filter(|file| files.contains(*file));
         serving.extend(held.filter(|file| !tree.is_apart(file)).cloned());
@@ -1675,6 +1699,7 @@ pub(crate) fn owed_between(
         return Ok(Owed {
             all: is_owed.then_some(reason),
             drawn: in_app.cloned().filter(|_| is_owed),
+            layout,
             not_judged: owed.not_judged,
             ..Owed::default()
         });

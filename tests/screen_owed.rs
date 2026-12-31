@@ -659,6 +659,47 @@ fn an_app_with_unread_routes_owes_a_look_only_for_what_its_start_loads() -> Fine
     Ok(())
 }
 
+/// A shell wider than a phone shows only on the pages inside it, and a router that is not read cannot name them.
+#[test]
+fn a_changed_layout_of_an_unread_router_is_named() -> Fine {
+    let manifest = r#"{"name":"web","scripts":{"start":"vite preview"},"dependencies":{"react-router":"8.0.0","vite":"8.0.0"}}"#;
+    let repo = Repo::new(&[
+        ("package.json", manifest),
+        (
+            "index.html",
+            "<script type=\"module\" src=\"/src/main.tsx\"></script>\n",
+        ),
+        ("vite.config.ts", "export default {};\n"),
+        (
+            "src/main.tsx",
+            "import { Shell } from './shell';\nimport { Card } from './card';\nexport default [Shell, Card];\n",
+        ),
+        (
+            "src/shell.tsx",
+            "import { Outlet } from 'react-router';\nexport const Shell = () => <div><nav>Menu</nav><Outlet /></div>;\n",
+        ),
+        ("src/card.tsx", "export const Card = () => <p>card</p>;\n"),
+        (
+            "src/unused.tsx",
+            "import { Outlet } from 'react-router';\nexport const Unused = () => <Outlet />;\n",
+        ),
+    ])?;
+    let shell = "import { Outlet } from 'react-router';\nexport const Shell = () => <div style={{ width: 500 }}><Outlet /></div>;\n";
+    repo.after("", "src/shell.tsx", shell)?;
+    assert_eq!(repo.owed("")?.layout.as_deref(), Some("src/shell.tsx"));
+    for (path, text) in [
+        ("src/card.tsx", "export const Card = () => <p>other</p>;\n"),
+        (
+            "src/unused.tsx",
+            "import { Outlet } from 'react-router';\nexport const Unused = () => <main><Outlet /></main>;\n",
+        ),
+    ] {
+        repo.after("", path, text)?;
+        assert_eq!(repo.owed("")?.layout, None, "{path}");
+    }
+    Ok(())
+}
+
 #[test]
 fn an_index_page_that_does_not_start_the_whole_app_leaves_no_file_out() -> Fine {
     let page = |script: &str| format!("<script src=\"{script}\"></script>\n");
