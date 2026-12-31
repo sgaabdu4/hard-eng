@@ -4,6 +4,9 @@ on:
   push:
     branches: ["@BASE@"]
   pull_request:
+  # Each night the head of the work branch is judged against the release branch, as its release will be.
+  schedule:
+    - cron: "17 3 * * *"
 
 permissions:
   contents: read
@@ -14,6 +17,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  night:
+    # A night with no new commit on the work branch, or a project that releases from it, judges nothing again.
+    name: night
+    if: github.event_name == 'schedule' && github.event.repository.default_branch != '@WORK@'
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    outputs:
+      head: ${{ steps.due.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: "@WORK@"
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Say if the work branch has a commit of the last day
+        id: due
+        run: test -z "$(git log -1 --since='25 hours ago' --format=%H)" || echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   stage:
     name: stage
     if: github.event_name == 'push'
@@ -107,12 +128,12 @@ jobs:
 
   check:
     name: check
-    needs: stage
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
+    needs: [stage, night]
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.night.outputs.head != '') && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env: # @SHARED_ENV@
-      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || format('origin/{0}', github.event.repository.default_branch) }}
     steps: &steps
       # Hard Eng ends red, with the part that took the time, 3 minutes before the timeout-minutes of the job: GitHub would cancel it with no word.
       - name: Set the end of the job
@@ -121,7 +142,7 @@ jobs:
         run: echo "HARD_ENG_UNTIL=$(( $(date +%s) + (MINUTES - 3) * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || needs.night.outputs.head || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: See what this machine keeps
@@ -179,7 +200,7 @@ jobs:
   verify:
     name: verify
     needs: "@VERIFY_NEEDS@"
-    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.night.outputs.head != '') && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env: "@VERIFY_ENV@"

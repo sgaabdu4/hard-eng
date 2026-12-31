@@ -219,7 +219,10 @@ fn install_gives_a_project_with_its_own_apple_code_a_job_on_a_mac() -> Tested {
         assert_eq!(jobs.contains_key("apple-plan"), on_mac, "{name}");
         let verify = &jobs["verify"];
         if on_mac {
-            assert_eq!(verify["needs"], serde_json::json!(["stage", "apple"]));
+            assert_eq!(
+                verify["needs"],
+                serde_json::json!(["stage", "night", "apple"])
+            );
             assert_eq!(verify["env"]["HARD_ENG_APPLE"], "${{ needs.apple.result }}");
             assert_eq!(verify["env"]["BASE_SHA"], jobs["check"]["env"]["BASE_SHA"]);
             // A public repository gives no request from outside to a machine of the owner.
@@ -229,7 +232,11 @@ fn install_gives_a_project_with_its_own_apple_code_a_job_on_a_mac() -> Tested {
                 "{machine}"
             );
         } else {
-            assert_eq!(verify["needs"], "stage", "{name}");
+            assert_eq!(
+                verify["needs"],
+                serde_json::json!(["stage", "night"]),
+                "{name}"
+            );
             assert_eq!(verify["env"], jobs["check"]["env"], "{name}");
         }
         let steps = jobs.get("apple").map(|job| job["steps"].to_string());
