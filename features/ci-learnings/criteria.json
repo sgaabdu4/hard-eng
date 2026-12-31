@@ -15,7 +15,7 @@
     },
     {
       "id": "job-time-limit",
-      "text": "A new or changed workflow job with no time limit is a finding.",
+      "text": "A new workflow job with no time limit is a finding; an old one stays old, also when it changes.",
       "proof": {
         "kind": "test",
         "file": "tests/language_faults.rs",
