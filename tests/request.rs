@@ -1229,6 +1229,53 @@ fn a_request_that_brings_waiting_work_into_the_default_branch_is_refused() -> Te
     judged(&root, &[("gh pr create -B main -F good.md", None)])
 }
 
+/// A request into a branch of a stack waits until the branch holds the newest commit of that base and the setting that
+/// each push reads names it.
+#[test]
+fn a_request_in_a_stack_waits_for_the_newest_base_and_the_setting() -> Tested {
+    let root = with_bodies("request-guard-stack")?;
+    git(&root, &["update-ref", "refs/remotes/origin/lower", "HEAD"])?;
+    // A branch cut from the default branch, as one for a release, shares only landed commits with this one.
+    let release = [
+        "update-ref",
+        "refs/remotes/origin/release",
+        "refs/remotes/origin/main",
+    ];
+    git(&root, &release)?;
+    let create = "gh pr create -B lower -F good.md";
+    let setting = "run `git config branch.task.gh-merge-base lower`";
+    judged(
+        &root,
+        &[
+            (create, Some(setting)),
+            ("gh pr create -B main -F good.md", None),
+            ("gh pr create -B develop -F good.md", None),
+            ("gh pr create -B release -F good.md", None),
+            ("gh pr create -B lower -H main -F good.md", None),
+        ],
+    )?;
+    git(&root, &["config", "branch.task.gh-merge-base", "lower"])?;
+    judged(&root, &[(create, None), ("gh pr create -F good.md", None)])?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "more"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/lower", "HEAD"])?;
+    git(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    let behind = Some("run `git fetch origin` and `git rebase origin/lower` on `task`");
+    judged(
+        &root,
+        &[(create, behind), ("gh pr create -F good.md", behind)],
+    )?;
+    // A release branch cut from the branch for work shares only commits of that branch.
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/release2", "HEAD"],
+    )?;
+    judged(&root, &[("gh pr create -B release2 -F good.md", None)])
+}
+
 #[test]
 fn the_guard_takes_the_base_that_gh_takes_and_names_an_unknown_default() -> Tested {
     let root = with_bodies("request-guard-merge-base")?;
