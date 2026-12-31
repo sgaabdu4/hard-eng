@@ -144,10 +144,13 @@ proved_notes() {
     # The lines of this version as the notes hold them: a release that holds more than one version holds all their lines
     # under this heading, and a line that went takes the right of its code with it.
     leads=$(printf '%s\n' "$lines" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//' | sort -u)
+    # The lines whose rows in release/proof.tsv are all Gone: rows.
+    removals=$(awk -F '\t' 'NF >= 2 { all = 1; n = split($2, rows, ","); for (i = 1; i <= n; i++) { row = rows[i]; sub(/^ +/, "", row); if (row !~ /^Gone:/) all = 0 } if (all) print $1 }' release/proof.tsv 2>/dev/null) || :
     # A merge counts only for what it changes itself, beyond both sides.
     unasked=$(git log --format=%H "$last..HEAD" | while IFS= read -r commit; do
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then
             joined=$(git merge-tree --write-tree "$commit^1" "$commit^2" 2>/dev/null | head -n 1) || :
+            # A merge that settled a conflict in program files names its line, as other code does.
             [ -z "$joined" ] || ! git diff --quiet "$joined" "$commit" -- $program_paths || continue
         else
             [ -n "$(git diff-tree --no-commit-id --name-only -r "$commit" -- $program_paths)" ] || continue
@@ -155,7 +158,13 @@ proved_notes() {
         named=$(git log -1 --format=%B "$commit" | sed -n 's/^Notes: *//p' | sed 's/ *$//')
         if [ -z "$named" ] || ! printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$leads" | grep -qxF -- "$one" || exit 1; done; then
             git log -1 --format='%h %s' "$commit"
+            continue
         fi
+        # A line that only tells of a removal is proven by nothing that runs, so its code may only take lines out.
+        printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$removals" | grep -qxF -- "$one" || exit 1; done || continue
+        if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then from=${joined:-$commit^1}; else from=$commit^; fi
+        added=$(git diff --numstat "$from" "$commit" -- $program_paths | awk '$1 != "-" { n += $1 } END { print n + 0 }')
+        [ "$added" = 0 ] || git log -1 --format="%h %s (adds $added lines for a line that only removes)" "$commit"
     done)
     if [ -n "$unasked" ]; then
         printf '%s\ngate: these commits change the program (%s) and name no line of the notes since %s. Add a line Notes: <bold words of its line> to each (one such line for each line of the notes it serves), or take the change out.\n' "$unasked" "$program_paths" "$last" >&2
@@ -373,7 +382,7 @@ names_of_commit() {
 
 # The commands of the program in a commit, as src/cli.rs reads them.
 commands_of() {
-    listed_by_git -hoE '^ *\["[a-z][a-z-]*"' "$1" -- src/cli.rs | sed 's/.*"\(.*\)"/\1/' || :
+    git show "$1:src/cli.rs" 2>/dev/null | sed -n 's/^ *\[\([^],]*\)[],].*=>.*/\1/p' | grep -oE '"[a-z][a-z-]*"' | tr -d '"' || :
 }
 
 # What the commits since origin/main take away stands in one of their messages, with its reason.
