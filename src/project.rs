@@ -44,6 +44,9 @@ pub struct Project {
     /// The longest that a job of CI may run before `decide` refuses the merge.
     #[serde(default)]
     pub ci_seconds: Option<u64>,
+    /// The fingerprints of keys of the Git history that are revoked, as `whole` prints them.
+    #[serde(default)]
+    pub revoked_keys: Vec<String>,
     /// What the settings and the code of a backend function do not tell.
     #[serde(default)]
     pub functions: Vec<BackendFunction>,
@@ -492,6 +495,20 @@ impl Project {
             )));
         }
         project.check_variables()?;
+        let is_fingerprint = |key: &str| {
+            key.len() == 16 && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        // A wrong entry can be the key itself, so it is not quoted.
+        if let Some(at) = project
+            .revoked_keys
+            .iter()
+            .position(|key| !is_fingerprint(key))
+        {
+            return Err(ProjectError(format!(
+                "entry {} of revoked_keys is not the 16 characters, 0-9 and a-f, that `hard-eng whole` prints after \"key\"",
+                at + 1
+            )));
+        }
         if let Some(minutes) = project.verify_minutes
             && !(VERIFY_MINUTES..=MOST_MINUTES).contains(&minutes)
         {

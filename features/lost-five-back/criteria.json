@@ -13,6 +13,8 @@
     { "id": "live-value", "text": "A live address of environments/ typed into an added line of code is named; tests, local values and old lines pass.",
       "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_live_value_typed_into_code_is_named" } },
     { "id": "ci-limit", "text": "A required job that ran longer than ci_seconds of the base stops the merge; a faster one, one with no times, and a project with no limit pass.",
-      "proof": { "kind": "test", "file": "tests/decide.rs", "test": "a_job_slower_than_the_limit_of_the_project_stops_the_merge" } }
+      "proof": { "kind": "test", "file": "tests/decide.rs", "test": "a_job_slower_than_the_limit_of_the_project_stops_the_merge" } },
+    { "id": "revoked-keys", "text": "`whole` does not name a history key whose fingerprint is under revoked_keys, and still names that key in a current file.",
+      "proof": { "kind": "test", "file": "tests/whole.rs", "test": "a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is" } }
   ]
 }

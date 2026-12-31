@@ -3,6 +3,7 @@ use crate::docs::Project;
 use crate::git::{self, TreeHasher};
 use crate::old::{self, Found, Place, Set};
 use crate::own_rules;
+use crate::project::Project as Settings;
 use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::supply::SecretScanner;
@@ -159,8 +160,12 @@ fn history(root: &Path, ledger: &RunLedger) -> Result<Result<Outcome, String>, C
         .flatten()
         .map(|place| place.file.clone())
         .collect();
+    let revoked = match Settings::optional(root) {
+        Ok(project) => project.map(|project| project.revoked_keys),
+        Err(error) => return Ok(Err(error.to_string())),
+    };
     Ok(match SecretScanner::find(false, Proof::Content)? {
-        Ok(scanner) => Ok(scanner.history(root, &now)?),
+        Ok(scanner) => Ok(scanner.history(root, &now, &revoked.unwrap_or_default())?),
         Err(owed) => Err(format!("{}. Next step: {}", owed.said, owed.command)),
     })
 }
