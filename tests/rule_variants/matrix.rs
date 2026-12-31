@@ -9,7 +9,14 @@ const FILES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/rules.rs"));
 
 pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
 /// Rules that the pinned hooks lack or have in a wider form, by rule and language. They have no reference answer.
-const OWN_RULES: [(&str, &str); 7] = [
+const OWN_RULES: [(&str, &str); 14] = [
+    ("journeys-share-data", "typescript"),
+    ("journeys-share-data", "javascript"),
+    ("journeys-share-data", "python"),
+    ("real-second-waits", "typescript"),
+    ("real-second-waits", "javascript"),
+    ("real-second-waits", "python"),
+    ("real-second-waits", "dart"),
     ("sentry-dsn-in-source", "typescript"),
     ("sentry-dsn-in-source", "javascript"),
     ("sentry-dsn-in-source", "python"),

@@ -1,0 +1,33 @@
+id: journeys-share-data
+language: TypeScript
+scope: journey
+rule:
+  kind: call_expression
+  any:
+    - has: {field: function, regex: '^test\s*\.\s*describe\s*\.\s*serial(?:\s*\.\s*(?:only|skip|fixme))?$'}
+    - all:
+        - has: {field: function, regex: '^test\s*\.\s*describe\s*\.\s*configure$'}
+        - has:
+            field: arguments
+            regex: 'mode\s*:\s*[''"`]serial[''"`]'
+---
+bad:
+  - source: |-
+      import { test } from "@playwright/test";
+      test.describe.serial("order", () => {});
+      test.describe.configure({ mode: "serial" });
+    path: e2e/order.spec.ts
+    lines: [2, 3]
+good:
+  - source: |-
+      import { test } from "@playwright/test";
+      test.describe.configure({ mode: "parallel" });
+    path: e2e/order.spec.ts
+near:
+  - source: |-
+      import { test } from "@playwright/test";
+      test.describe("order", () => {});
+    path: e2e/order.spec.ts
+  - source: |-
+      describe.serial("order", () => {});
+    path: tests/order.test.ts
