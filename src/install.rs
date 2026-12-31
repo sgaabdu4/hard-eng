@@ -31,14 +31,25 @@ const CLAUDE_POINTERS: [(&str, &[&str]); 3] = [
     ("CLAUDE.local.md", &["@AGENTS.md", "@./AGENTS.md"]),
 ];
 
+/// The files that are the project's once something stands at their place: install only adds one that is not there.
+const STARTERS: [(&str, &str); 2] = [
+    (
+        ".claude/output-styles/plain-ste.md",
+        include_str!("../text/plain-ste.md"),
+    ),
+    (".worktreeinclude", ".env\n.env.*\n"),
+];
+
 /// The files that install writes, from the project folder.
-pub(crate) const FILES: [&str; 6] = [
+pub(crate) const FILES: [&str; 8] = [
     "AGENTS.md",
     "AGENTS.override.md",
     hooks::CLAUDE,
     hooks::CODEX,
     codex_rules::FILE,
     hooks::ANTIGRAVITY,
+    STARTERS[0].0,
+    STARTERS[1].0,
 ];
 
 pub(crate) const CODEX_HOOKS: &str = hooks::CODEX;
@@ -102,8 +113,16 @@ fn made(
         "AGENTS.override.md" if text.is_none() => return Ok(None),
         "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
         codex_rules::FILE => codex_rules::text(),
-        _ => hooks::place(name, text, from_top)?,
+        _ => match starter(name) {
+            Some(start) => text.unwrap_or(start).to_owned(),
+            None => hooks::place(name, text, from_top)?,
+        },
     }))
+}
+
+fn starter(name: &str) -> Option<&'static str> {
+    let found = STARTERS.into_iter().find(|(file, _)| *file == name);
+    found.map(|(_, text)| text)
 }
 
 pub fn marked_block() -> String {
@@ -251,7 +270,13 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             ),
         ));
     }
-    for folder in [".claude", ".codex", ".codex/rules", ".agents"] {
+    for folder in [
+        ".claude",
+        ".claude/output-styles",
+        ".codex",
+        ".codex/rules",
+        ".agents",
+    ] {
         refuse_no_folder(root, folder)?;
     }
     for (name, pointer) in CLAUDE_POINTERS {
@@ -275,6 +300,10 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     let mut files = Vec::new();
     for name in FILES {
         let path = root.join(name);
+        // Not even read, so a link or another form there stops nothing.
+        if starter(name).is_some() && fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
         let old = read(&path, name)?;
         let text = old.as_ref().map(|old| old.text.as_str());
         let new = made(name, text, from_top.as_deref()).map_err(|error| {

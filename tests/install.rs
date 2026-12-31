@@ -202,10 +202,10 @@ fn the_parts_of_check_that_the_block_lists_are_the_parts_that_it_has() -> Tested
 const HOOK_FILES: [&str; 2] = [".claude/settings.json", ".codex/hooks.json"];
 const ANTIGRAVITY: &str = ".agents/hooks.json";
 
-/// The tree without the hook files, and without a folder that holds only its hook file.
+/// The tree without the hook files and the starter files, and without a folder that holds only one of them.
 fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     let mut found = tree(root)?;
-    let written = [".codex/rules/hard-eng.rules"]
+    let written = [".codex/rules/hard-eng.rules", STYLE, ".worktreeinclude"]
         .into_iter()
         .chain(HOOK_FILES);
     for name in written.chain([ANTIGRAVITY]) {
@@ -345,7 +345,7 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
     assert_eq!(read(&root, "AGENTS.md")?, marked_block());
     assert_eq!(
         said,
-        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
+        "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json, .claude/output-styles/plain-ste.md, .worktreeinclude\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
     );
     let here = scratch::scratch("install-new-here")?;
     let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
@@ -511,7 +511,12 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
     for name in ["AGENTS.md", "AGENTS.override.md"]
         .iter()
         .chain(&HOOK_FILES)
-        .chain([&ANTIGRAVITY, &".codex/rules/hard-eng.rules"])
+        .chain([
+            &ANTIGRAVITY,
+            &".codex/rules/hard-eng.rules",
+            &STYLE,
+            &".worktreeinclude",
+        ])
     {
         assert_ne!(
             before.remove(Path::new(name)),
@@ -519,6 +524,10 @@ fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested
         );
     }
     assert!(after.remove(Path::new(".codex/rules")).is_some());
+    assert_eq!(
+        after.remove(Path::new(".claude/output-styles")),
+        Some(Entry::Folder)
+    );
     assert_eq!(after, before);
     Ok(())
 }
@@ -1835,7 +1844,8 @@ const NO_LINES_OF_CLAUDE: &str = r#",
     "commit": "",
     "pr": "",
     "sessionUrl": false
-  }
+  },
+  "outputStyle": "Plain STE"
 }
 "#;
 
@@ -1925,6 +1935,46 @@ fn the_group_for_patches_leaves_the_trusted_group_for_commands_as_it_is() -> Tes
         .map(|group| &group["matcher"])
         .collect();
     assert_eq!(matchers, ["apply_patch", "Bash"], "{now}");
+    Ok(())
+}
+
+const STYLE: &str = ".claude/output-styles/plain-ste.md";
+
+#[test]
+fn install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_project() -> Tested {
+    let root = scratch::scratch("install-plain")?;
+    installed(&root)?;
+    let settings: Value = serde_json::from_str(&read(&root, ".claude/settings.json")?)?;
+    assert_eq!(settings["outputStyle"], "Plain STE");
+    assert_eq!(read(&root, STYLE)?, include_str!("../text/plain-ste.md"));
+    let plain = "- Replies: result first, plain words";
+    assert!(read(&root, "AGENTS.md")?.contains(plain));
+
+    let own = scratch::scratch("install-plain-own")?;
+    support::write(
+        &own,
+        ".claude/settings.json",
+        "{\"outputStyle\": \"Concise\"}\n",
+    )?;
+    support::write(&own, STYLE, "own style\n")?;
+    installed(&own)?;
+    let settings: Value = serde_json::from_str(&read(&own, ".claude/settings.json")?)?;
+    assert_eq!(settings["outputStyle"], "Concise");
+    assert_eq!(read(&own, STYLE)?, "own style\n");
+    Ok(())
+}
+
+#[test]
+fn install_gives_new_worktrees_the_env_files_and_keeps_a_list_of_the_project() -> Tested {
+    let root = scratch::scratch("install-worktree-files")?;
+    installed(&root)?;
+    assert_eq!(read(&root, ".worktreeinclude")?, ".env\n.env.*\n");
+    let own = scratch::scratch("install-worktree-files-own")?;
+    support::write(&own, "shared.txt", "local.json\n")?;
+    symlink("shared.txt", own.join(".worktreeinclude"))?;
+    installed(&own)?;
+    assert_eq!(read(&own, ".worktreeinclude")?, "local.json\n");
+    assert_eq!(installed(&own)?, "hard-eng install: unchanged\n");
     Ok(())
 }
 
@@ -2060,7 +2110,7 @@ const OWN_STOP: &str = r#"            {
                 ]
             }"#;
 
-const NO_LINES: &str = ",\n    \"attribution\": {\n        \"commit\": \"\",\n        \"pr\": \"\",\n        \"sessionUrl\": false\n    }\n}";
+const NO_LINES: &str = ",\n    \"attribution\": {\n        \"commit\": \"\",\n        \"pr\": \"\",\n        \"sessionUrl\": false\n    },\n    \"outputStyle\": \"Plain STE\"\n}";
 
 fn settings(guards: &[&str], stops: &[&str]) -> String {
     format!(

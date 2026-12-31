@@ -887,7 +887,7 @@ fn a_formatter_of_the_project_changes_no_file_of_install() -> Tested {
     let read = |name: &str| fs::read_to_string(project.root.join(name));
     let written = read("AGENTS.md")?;
     let spaced = written.replacen("- `hard-eng verify", "\n- `hard-eng verify", 1);
-    let block = spaced.replacen("runs the tests the", "runs the tests\n  the", 1);
+    let block = spaced.replacen("runs tests the change", "runs tests\n  the change", 1);
     assert!(written != spaced && spaced != block, "{written}");
     write(&project.root, "AGENTS.md", &block)?;
     let flow = read(WORKFLOW)?.replace("\"develop\"", "'develop'");
