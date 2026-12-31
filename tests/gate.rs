@@ -46,6 +46,7 @@ case "$*" in
         "") echo "thread 'caught::new' panicked at tests/all/../caught.rs:29:5:" ;;
         setup) echo "Error: the program refused --new-flag" ;;
         helper) echo "thread 'caught::new' panicked at tests/all/../scratch.rs:4:9:" ;;
+        module) echo "thread 'caught::new' panicked at tests/all/../caught/mod.rs:4:9:" ;;
         esac
         [ "${BROKE:-}" = start ] || echo "test result: FAILED"
         exit 101
@@ -951,6 +952,11 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     let three = format!("{TWO_TESTS}\n#[test]\nfn adds() {{ run(); }}\n");
     fs::write(root.join("tests/one.rs"), &three)?;
     commit_all(&root, "0.2.0\n\nNotes: Old part")?;
+    fs::write(
+        root.join("src/inner.rs"),
+        "#[test]\nfn inner_check() { run(); }\n",
+    )?;
+    commit_all(&root, "A test inside the program\n\nNotes: Sums")?;
     for (rows, why) in [
         ("", "Sums: no row in release/proof.tsv"),
         (
@@ -958,6 +964,10 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
             "one::works is in hard-eng-0.1.0 already",
         ),
         ("Sums\tone::nothing\n", "Sums: no test one::nothing"),
+        (
+            "Sums\tinner::inner_check\n",
+            "inner::inner_check is a test inside the program",
+        ),
         (
             "Sums\tone::adds\nOld part\tGone: old-part (Go)\n",
             "no commit since hard-eng-0.1.0 says Gone: old-part (Go)",
@@ -976,7 +986,7 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
     // A line that only tells of a removal is proven by nothing that runs, so its code only takes lines out.
     fs::write(root.join("src/fast.rs"), "pub fn fast() {}\n")?;
-    commit_all(&root, "Faster\n\nNotes: Old part")?;
+    commit_all(&root, "Faster\n\nNotes: Old part\nNotes: Sums")?;
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
@@ -1086,6 +1096,10 @@ fn part_one_refuses_a_notes_line_whose_tests_pass_with_the_last_public_program()
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     // A run that broke before any test failed proves nothing, and neither does a test that failed in its set-up (a step
     // with `?`, or a helper of another file) instead of in a check of its own file.
+    // A check in the file of the test's module is its own.
+    let module = [more[0], ("BROKE", "module")];
+    let ran = world.gate_in(&root, &["tests", "1/1", programs], &module)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
     for (how, said) in [
         ("start", "New: caught::new never ran a test with"),
         (
