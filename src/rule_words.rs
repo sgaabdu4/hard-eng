@@ -87,7 +87,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "file-length",
-        "the file is too long to be read whole. Split it, or mark it linguist-generated or linguist-vendored in .gitattributes if it is no own work",
+        "the file is too long to be read whole. Split it. Only a file that a tool wrote may carry a linguist-generated mark, on its own folder or name",
     ),
     (
         "fixed-waits-tests",
