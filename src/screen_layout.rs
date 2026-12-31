@@ -45,6 +45,7 @@ pub enum Rule {
     Covered,
     StuckHidden,
     MenuCut,
+    BarCut,
     EdgeText,
     NoImage,
     ControlCut,
@@ -177,6 +178,9 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
             format!("{element} is still see-through when the page stands, and nothing opens it")
         }
         Rule::MenuCut => format!("{element} is an open menu that is cut off by {amount} px"),
+        Rule::BarCut => format!(
+            "{element} is a bar at the edge of the screen, and {amount} px of it stand past the screen"
+        ),
         Rule::EdgeText => {
             format!("{element} has a block of text that touches the edge of the page")
         }
