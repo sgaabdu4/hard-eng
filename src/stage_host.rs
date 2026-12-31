@@ -311,7 +311,7 @@ fn gather_one(ask: &Ask, host: &dyn Source, head: &str, gathered: &mut Gathered)
             job_gap(spec, INPUTS);
         }
         let found = match &archive.read {
-            Ok(read) => open(read, &spec.name),
+            Ok(read) => open(read, &request.tree, &spec.name),
             Err(found) => found.clone(),
         };
         let record_scope = match &found {
@@ -626,7 +626,7 @@ fn archive(
     }
 }
 
-fn open(read: &Result<record::Archive, Unread>, job: &str) -> Found {
+fn open(read: &Result<record::Archive, Unread>, tree: &str, job: &str) -> Found {
     if jobs::is_dart(job) {
         return Found::Unreadable("a Dart job is not read by the stage adapter".into());
     }
@@ -636,10 +636,10 @@ fn open(read: &Result<record::Archive, Unread>, job: &str) -> Found {
             return Found::Unreadable(format!("the archive is not read: {}", unread.word()));
         }
     };
-    let own = format!("{job}.json");
+    let own = format!("{tree}/{job}.json");
     let mut records = Vec::new();
     for (name, text) in &archive.records {
-        if name.rsplit('/').next() != Some(own.as_str()) {
+        if name.strip_prefix(record::KEPT).unwrap_or(name) != own {
             continue;
         }
         match Record::from_json(text) {

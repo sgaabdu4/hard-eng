@@ -508,7 +508,7 @@ fn world(
                 CHECK_ARCHIVE
             };
             archives.entry(id).or_default().push((
-                format!("records/{job}.json"),
+                format!("{head_tree}/{job}.json"),
                 record.to_json()?.into_bytes(),
             ));
         }
@@ -827,10 +827,7 @@ fn a_record_written_for_a_closed_request_with_another_base_covers_no_job()
         closed.inputs = owner_key(LINT, &head_tree, &commits.other_base);
         open.blobs.insert(
             CHECK_ARCHIVE,
-            zip_of(&[(
-                "records/js-lint.json".into(),
-                closed.to_json()?.into_bytes(),
-            )])?,
+            zip_of(&[(own_record(&commits), closed.to_json()?.into_bytes())])?,
         );
         assert_eq!(
             decide_through_host(&commits, open, &now, &spec)?,
@@ -1135,6 +1132,10 @@ fn no_record(prior: &mut Prior, found: Found) {
     prior.scope = Vec::new();
 }
 
+fn own_record(commits: &Commits) -> String {
+    format!("{}/{LINT}.json", commits.head_tree)
+}
+
 fn record_blob(commits: &Commits, names: &[(&str, &str)]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut files = Vec::new();
     for (file, job) in names {
@@ -1258,10 +1259,7 @@ fn fact_rows() -> Vec<FactRow> {
                 w.artifacts["artifacts"][0]["name"] = json!("records-check-2");
                 w.blobs.insert(
                     CHECK_ARCHIVE,
-                    zip_of(&[(
-                        "records/js-lint.json".into(),
-                        record.to_json()?.into_bytes(),
-                    )])?,
+                    zip_of(&[(own_record(c), record.to_json()?.into_bytes())])?,
                 );
                 Ok(())
             },
@@ -1288,10 +1286,8 @@ fn fact_rows() -> Vec<FactRow> {
         FactRow {
             fact: "the job file holds a record of another job",
             edit: |w, c| {
-                w.blobs.insert(
-                    CHECK_ARCHIVE,
-                    record_blob(c, &[("records/js-lint.json", TYPES)])?,
-                );
+                w.blobs
+                    .insert(CHECK_ARCHIVE, record_blob(c, &[(&own_record(c), TYPES)])?);
                 Ok(())
             },
             then: Then::Prior(|p| no_record(p, Found::NoArtifact)),
@@ -1303,11 +1299,8 @@ fn fact_rows() -> Vec<FactRow> {
                 w.blobs.insert(
                     CHECK_ARCHIVE,
                     zip_of(&[
-                        (
-                            "records/js-lint.json".into(),
-                            record.to_json()?.into_bytes(),
-                        ),
-                        ("records/report".into(), b"lint report".to_vec()),
+                        (own_record(c), record.to_json()?.into_bytes()),
+                        (format!("{}/report", c.head_tree), b"lint report".to_vec()),
                     ])?,
                 );
                 Ok(())
@@ -1321,11 +1314,11 @@ fn fact_rows() -> Vec<FactRow> {
                 w.blobs.insert(
                     CHECK_ARCHIVE,
                     zip_of(&[
+                        (own_record(c), record.to_json()?.into_bytes()),
                         (
-                            "records/js-lint.json".into(),
-                            record.to_json()?.into_bytes(),
+                            format!("{}/js-lint.evidence.json", c.head_tree),
+                            b"{}".to_vec(),
                         ),
-                        ("records/js-lint.evidence.json".into(), b"{}".to_vec()),
                     ])?,
                 );
                 Ok(())
@@ -1340,10 +1333,7 @@ fn fact_rows() -> Vec<FactRow> {
                 record.subject.paths = vec!["src/other.txt".into()];
                 w.blobs.insert(
                     CHECK_ARCHIVE,
-                    zip_of(&[(
-                        "records/js-lint.json".into(),
-                        record.to_json()?.into_bytes(),
-                    )])?,
+                    zip_of(&[(own_record(c), record.to_json()?.into_bytes())])?,
                 );
                 Ok(())
             },
@@ -1366,11 +1356,9 @@ fn fact_rows() -> Vec<FactRow> {
         },
         FactRow {
             fact: "the job file is not a record",
-            edit: |w, _| {
-                w.blobs.insert(
-                    CHECK_ARCHIVE,
-                    zip_of(&[("records/js-lint.json".into(), b"{}".to_vec())])?,
-                );
+            edit: |w, c| {
+                w.blobs
+                    .insert(CHECK_ARCHIVE, zip_of(&[(own_record(c), b"{}".to_vec())])?);
                 Ok(())
             },
             then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
@@ -1382,7 +1370,10 @@ fn fact_rows() -> Vec<FactRow> {
                     CHECK_ARCHIVE,
                     record_blob(
                         c,
-                        &[("records/js-lint.json", LINT), ("other/js-lint.json", LINT)],
+                        &[
+                            (&own_record(c), LINT),
+                            (&format!("hard-eng-records/{}", own_record(c)), LINT),
+                        ],
                     )?,
                 );
                 Ok(())
@@ -1395,10 +1386,8 @@ fn fact_rows() -> Vec<FactRow> {
                 let record = written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 let mut text = vec![b' '; 8 * 1024 * 1024 + 1];
                 text.extend(record.to_json()?.into_bytes());
-                w.blobs.insert(
-                    CHECK_ARCHIVE,
-                    zip_of(&[("records/js-lint.json".into(), text)])?,
-                );
+                w.blobs
+                    .insert(CHECK_ARCHIVE, zip_of(&[(own_record(c), text)])?);
                 Ok(())
             },
             then: Then::Prior(|p| no_record(p, Found::Unreadable(String::new()))),
@@ -1409,7 +1398,7 @@ fn fact_rows() -> Vec<FactRow> {
                 let record = written_record(LINT, c, &facts_of(Earlier::Passed), Outcome::Success)?;
                 let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
                 writer.add_symlink(
-                    "records/js-lint.json",
+                    own_record(c),
                     record.to_json()?,
                     zip::write::SimpleFileOptions::default(),
                 )?;
@@ -1583,10 +1572,7 @@ fn an_archive_that_is_too_large_doubled_or_damaged_gives_no_record() -> Result<(
     let passed = facts_of(Earlier::Passed);
     let record = written_record(LINT, &commits, &passed, Outcome::Success)?;
     let failed = written_record(LINT, &commits, &passed, Outcome::Failure)?;
-    let good = vec![(
-        "records/js-lint.json".to_owned(),
-        record.to_json()?.into_bytes(),
-    )];
+    let good = vec![(own_record(&commits), record.to_json()?.into_bytes())];
     let verdict = |found: Option<Found>| -> Result<Vec<String>, Box<dyn Error>> {
         let mut prior = oracle_prior(&commits, LINT, Earlier::Passed)?;
         if let Some(found) = found {
@@ -2767,7 +2753,10 @@ fn doubtful_evidence_on_the_candidate_reaches_the_decision() -> Result<(), Box<d
                 CHECK_ARCHIVE,
                 record_blob(
                     c,
-                    &[("records/js-lint.json", LINT), ("other/js-lint.json", LINT)],
+                    &[
+                        (&own_record(c), LINT),
+                        (&format!("hard-eng-records/{}", own_record(c)), LINT),
+                    ],
                 )?,
             );
             Ok(())
@@ -3485,6 +3474,92 @@ fn only_the_steps_that_the_template_skips_on_purpose_leave_a_job_covered()
         if got != want || gaps != want_gaps {
             wrong.push(format!(
                 "{steps:?}: got {got:?} {gaps:?}, want {want:?} {want_gaps:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn only_the_record_in_the_folder_of_the_run_tree_is_read() -> Result<(), Box<dyn Error>> {
+    let commits = commits("stage-host-folders")?;
+    let specs = vec![wanted(
+        &commits,
+        &commits.head,
+        LINT,
+        Class::Tree,
+        vec!["src/a.txt".into()],
+    )?];
+    let now = now_for(&commits, &commits.head, &commits.base)?;
+    let passed = facts_of(Earlier::Passed);
+    let tree_record = written_record(LINT, &commits, &passed, Outcome::Success)?;
+    let mut of_another_tree = tree_record.clone();
+    of_another_tree.subject.tree = tree(&commits, &commits.other_tree)?;
+    let whole = written_record(LINT, &commits, &passed, Outcome::Failure)?;
+    let own = format!("{}/{LINT}.json", commits.head_tree);
+    let copies = [
+        format!("whole/{own}"),
+        format!("whole/pin/{}/{LINT}.json", commits.base),
+    ];
+    let elsewhere = format!("{}/{LINT}.json", commits.base);
+    let rows = [
+        (
+            "the tree and both whole folders",
+            vec![
+                (own.clone(), &tree_record),
+                (copies[0].clone(), &whole),
+                (copies[1].clone(), &whole),
+            ],
+            Found::Record(Box::new(tree_record.clone())),
+            "covered by 200 attempt 1",
+        ),
+        (
+            "only the whole folders",
+            vec![(copies[0].clone(), &whole), (copies[1].clone(), &whole)],
+            Found::NoArtifact,
+            "run no-record",
+        ),
+        (
+            "only the folder of another tree",
+            vec![(elsewhere, &tree_record)],
+            Found::NoArtifact,
+            "run no-record",
+        ),
+        (
+            "a record of another tree in the folder of the run tree",
+            vec![(own, &of_another_tree)],
+            Found::Record(Box::new(of_another_tree.clone())),
+            "run other-tree",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (fact, entries, found, verdict) in rows {
+        let mut changed = world(
+            &commits,
+            &[(LINT, Class::Tree)],
+            Earlier::Passed,
+            Shape::Whole,
+            None,
+        )?;
+        let mut files = Vec::new();
+        for (name, record) in entries {
+            files.push((name, record.to_json()?.into_bytes()));
+        }
+        changed.blobs.insert(CHECK_ARCHIVE, zip_of(&files)?);
+        let state = Arc::new(Mutex::new(World::default()));
+        let fake = stand_in(Arc::clone(&state))?;
+        let gathered = gather_from(&state, &host_at(fake.address()), &commits, changed, &specs);
+        assert_eq!(strays(&state), Vec::<String>::new());
+        let got = planned(&now, &specs, &gathered.priors);
+        let read = gathered
+            .priors
+            .get(LINT)
+            .and_then(|priors| priors.first())
+            .map(|prior| prior.found.clone());
+        if got != [format!("{LINT}: {verdict}")] || read.as_ref() != Some(&found) {
+            wrong.push(format!(
+                "{fact}: got {got:?} {read:?}, want {verdict} {found:?}"
             ));
         }
     }
