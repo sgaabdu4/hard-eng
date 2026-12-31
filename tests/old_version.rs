@@ -85,6 +85,7 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         let guide = "Run `python3 .hooks/hard-eng.py`.\n";
         write(folder, ".agents/skills/he/SKILL.md", guide)?;
         write(folder, ".agents/skills/e2e/SKILL.md", guide)?;
+        write(folder, ".agents/skills/e2e/run.py", "print('run')\n")?;
         write(folder, "AGENTS.md", OLD_BLOCK)?;
         write(folder, ".github/workflows/pr-text.yml", PR_TEXT)?;
     }
@@ -233,6 +234,24 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
     assert!(said(&again)?.contains("unchanged"), "{}", said(&again)?);
     git(&root, &["revert", "--no-edit", "HEAD"])?;
     assert_eq!(git(&root, &["rev-parse", "HEAD^{tree}"])?, old_tree);
+    Ok(())
+}
+
+#[test]
+fn a_skill_whose_guide_the_project_changed_stays_whole() -> Fine {
+    let root = old_project("skill-kept")?;
+    write(&root, ".agents/skills/e2e/SKILL.md", "Mine now.\n")?;
+    commit(&root, "Own the skill")?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    assert_eq!(
+        fs::read_to_string(root.join(".agents/skills/e2e/run.py"))?,
+        "print('run')\n",
+        "{told}"
+    );
+    assert!(root.join(".claude/skills/e2e/run.py").exists(), "{told}");
+    assert!(!root.join(".agents/skills/he/SKILL.md").exists(), "{told}");
     Ok(())
 }
 
