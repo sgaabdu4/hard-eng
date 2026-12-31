@@ -608,6 +608,47 @@ fn pages_that_cannot_be_named_need_a_route_and_the_answer_says_what_is_not_prove
     Ok(())
 }
 
+/// A shell wider than a phone shows only on the pages inside it, so a changed one needs a page inside it named.
+#[test]
+fn a_changed_layout_of_pages_that_cannot_be_named_needs_a_page_inside_it() -> Tested {
+    let project = Project::new(
+        "sa-wrap",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            (
+                "web/package.json",
+                "{\"name\":\"web\",\"dependencies\":{\"vue-router\":\"4.0.0\"}}\n",
+            ),
+            ("web/server.ts", SERVER),
+            ("web/index.html", &page("", "home")),
+            ("web/inside.html", &page("", "inside")),
+            (
+                "web/src/shell.ts",
+                "export const shell = '<RouterView />';\n",
+            ),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[(
+        "web/src/Shell.vue",
+        "<template><main><RouterView /></main></template>\n",
+    )])?;
+    let words = form(&base, &["--app", "web", "--width", "390", "--route", "/"]);
+    project.run(&words)?.says(
+        1,
+        &[],
+        &[
+            "web/src/Shell.vue wraps other pages",
+            "add a --route of a page that web/src/Shell.vue wraps",
+        ],
+    );
+    let inside = [&words[..], &["--route", "/inside.html"]].concat();
+    project
+        .run(&inside)?
+        .says(0, &["4 screens measured now"], &[]);
+    Ok(())
+}
+
 #[test]
 fn an_app_that_ends_and_a_signal_stop_the_run_and_leave_nothing() -> Tested {
     let project = Project::plain("sa-stop")?;
