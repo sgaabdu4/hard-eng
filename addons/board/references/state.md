@@ -36,7 +36,7 @@ On T3 Code, ask with `request_secret`, `delivery: "file"`, the key first. Then `
   > 1. On the Trello Auth tab, click Token next to the API key.
   > 2. Check that the page shows <account>, then click Allow.
   > 3. Copy the long code on the next page and paste it here.
-- `tokenRefused` with `firstReport: true`: ask for a new token only. With `false`, say nothing.
+- `tokenRefused` with `firstReport: true`: ask the person only for what `error` names: a new token, the key, or the right to the board. With `false`, say nothing.
 - A refused paste: ask again with one line on what was wrong. A wrong account: stop and name it.
 
 Other hosts have no popup: give the person both lists, key first. They save each value alone in a file outside the repository, never in chat, and give its path. They delete the files after `probe` passes.
