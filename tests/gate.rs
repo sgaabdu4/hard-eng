@@ -997,7 +997,7 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
         ran.err
-            .contains("adds 1 lines for a line that only removes"),
+            .contains("Faster (adds 1 lines)\ngate: these commits name a line of the notes that only tells of a removal"),
         "{}",
         ran.err
     );
@@ -1031,8 +1031,31 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     commit_all(&root, "Package\n\nNotes: Old part")?;
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
-    assert!(ran.err.contains("Package (changes packages"), "{}", ran.err);
-    git_in(&root, &["reset", "-q", "--hard", "HEAD~2"])?;
+    assert!(
+        ran.err.contains("Package (adds or raises a package)"),
+        "{}",
+        ran.err
+    );
+    assert!(!ran.err.contains("name no line"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // Taking a package out, or a table of the package that names none, adds nothing.
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"hard-eng\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"dep\"\nversion = \"2.0.0\"\n",
+    )?;
+    commit_all(&root, "Dep\n\nNotes: Sums")?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"hard-eng\"\nversion = \"0.1.0\"\n",
+    )?;
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nversion = \"0.2.0\"\n\n[package.metadata.docs]\nall = true\n",
+    )?;
+    commit_all(&root, "No dep\n\nNotes: Old part")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~3"])?;
     // A version that is not out has its lines.
     fs::write(
         root.join("release/notes.md"),
@@ -1550,6 +1573,16 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains("A package"), "{}", ran.err);
     git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // The toolchain builds the program too.
+    fs::write(
+        root.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99\"\n",
+    )?;
+    commit_all(&root, "A toolchain")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("A toolchain"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // A line that only tells of a removal names what was there and is gone.
     fs::write(
         root.join("release/notes.md"),
@@ -1573,6 +1606,19 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     git_in(&root, &["tag", "hard-eng-0.2.0"])?;
     fs::write(root.join("src/late.rs"), "pub fn late() {}\n")?;
     commit_all(&root, "Late: no version\n\nNotes: Sums")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("changed since hard-eng-0.2.0"),
+        "{}",
+        ran.err
+    );
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    fs::write(
+        root.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.99\"\n",
+    )?;
+    commit_all(&root, "Late toolchain")?;
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(

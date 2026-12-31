@@ -22,10 +22,10 @@ settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # This one waits a minute for a tool, whatever the program is, so it shares a machine only with the whole browser.
 alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
 # What the program is built from: a change here is a change of the program, which a line of the notes asks for.
-program_paths='src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh, and the packages in Cargo.toml and Cargo.lock'
+program_paths='src text rules assets addons build.rs tools.lock.json rust-toolchain.toml release/launch.sh release/fetch.sh, and the packages in Cargo.toml and Cargo.lock'
 # Runs a Git command on the files that the program is built from.
 in_program() {
-    "$@" -- src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh
+    "$@" -- src text rules assets addons build.rs tools.lock.json rust-toolchain.toml release/launch.sh release/fetch.sh
 }
 # The version of Hard Eng itself, in the part [package] of Cargo.toml or after its name in Cargo.lock, reads the same in all.
 own_version() {
@@ -37,6 +37,19 @@ own_version() {
 }
 # Whether the packages of the program differ between two commits: Cargo.toml and Cargo.lock with the version of Hard Eng
 # itself left out, so that the commit of a new version is no change of the program.
+# The packages of Cargo.lock at a commit, one "name version" a line, Hard Eng itself left out.
+packages_at() {
+    git show "$1:Cargo.lock" 2>/dev/null | awk '
+        /^\[\[package\]\]$/ { name = "" }
+        /^name = / { name = $3 }
+        /^version = / && name != "" && name != "\"hard-eng\"" { print name, $3; name = "" }'
+}
+# Whether a commit brings a package, or a version of one, that was not there before: taking one out adds nothing.
+packages_added() {
+    before=$(packages_at "$1")
+    packages_at "$2" | while IFS= read -r one; do printf '%s\n' "$before" | grep -qxF -- "$one" || exit 1; done && return 1
+    return 0
+}
 packages_differ() {
     for file in Cargo.toml Cargo.lock; do
         a=$(git show "$1:$file" 2>/dev/null | own_version) || a=
@@ -189,11 +202,17 @@ proved_notes() {
         # A changed line is one taken out and one put in, so only lines beyond those taken out of the same file count as added.
         added=$(in_program git diff --numstat "$from" "$commit" | awk '$1 != "-" && $1 > $2 { n += $1 - $2 } END { print n + 0 }')
         if [ "$added" -gt 0 ]; then
-            git log -1 --format="%h %s (adds $added lines for a line that only removes)" "$commit"
-        elif packages_differ "$from" "$commit"; then
-            git log -1 --format="%h %s (changes packages for a line that only removes)" "$commit"
+            git log -1 --format="removes|%h %s (adds $added lines)" "$commit"
+        elif packages_added "$from" "$commit"; then
+            git log -1 --format="removes|%h %s (adds or raises a package)" "$commit"
         fi
     done)
+    adding=$(printf '%s\n' "$unasked" | sed -n 's/^removes|//p')
+    unasked=$(printf '%s\n' "$unasked" | sed '/^removes|/d')
+    if [ -n "$adding" ]; then
+        printf '%s\ngate: these commits name a line of the notes that only tells of a removal, and add to the program. Take the added part out, or give it a line of its own that a new test proves.\n' "$adding" >&2
+        exit 1
+    fi
     if [ -n "$unasked" ]; then
         printf '%s\ngate: these commits change the program (%s) and name no line of the notes since %s. Add a line Notes: <bold words of its line> to each (one such line for each line of the notes it serves), or take the change out.\n' "$unasked" "$program_paths" "$last" >&2
         exit 1
