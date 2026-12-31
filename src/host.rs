@@ -336,6 +336,8 @@ pub struct Job {
     pub steps: Option<Vec<Step>>,
     pub run_id: Option<u64>,
     pub head_branch: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

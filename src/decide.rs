@@ -3,6 +3,7 @@ use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
 use crate::look;
+use crate::project::{self, Project};
 use crate::project_checks;
 use crate::record::{Kind, Packed, Record, read_archive};
 use crate::settled_review::{Settled, settle};
@@ -201,6 +202,7 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         return Ok(early(reason, settled, &head, &base));
     }
     let expected = expected_jobs(config, &head, &base)?;
+    let limit = ci_limit(config, &base, &head)?;
 
     let started = Instant::now();
     let ran = loop {
@@ -215,7 +217,9 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
             }
         };
         let left = config.wait.saturating_sub(started.elapsed());
-        if left.is_zero() || !found.is_open(config, host)? {
+        // A job that was too slow stays so, so no wait helps.
+        let is_slow = !decision::too_slow(&found.jobs, &expected, limit).is_empty();
+        if left.is_zero() || is_slow || !found.is_open(config, host)? {
             break found;
         }
         std::thread::sleep(config.step.min(left));
@@ -246,6 +250,9 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         settled.unsettled.extend(others);
         settled.unsettled.extend(host.outside(config, &last)?);
     }
+    settled
+        .unsettled
+        .extend(decision::too_slow(&jobs_found, &expected, limit));
     let facts = Facts {
         repo: &config.repo,
         workflow: jobs::WORKFLOW,
@@ -295,6 +302,16 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
         .into_iter()
         .map(|item| item.job)
         .collect())
+}
+
+/// The limit of the base, so a request cannot raise the one that judges its own code. A request that changes only the settings is judged by its own.
+fn ci_limit(config: &Config, base: &str, head: &str) -> Result<Option<u64>, CheckError> {
+    let settings = format!("{}{}", git::prefix(&config.root)?, project::FILE);
+    let is_alone = changed_by_request(config, base, head)? == [settings];
+    let at = if is_alone { head } else { base };
+    let text = git::file_at(&config.root, at, project::FILE)?;
+    let read = text.and_then(|bytes| Project::partial(str::from_utf8(&bytes).ok()?).ok());
+    Ok(read.and_then(|project| project.ci_seconds))
 }
 
 fn latest_runs(

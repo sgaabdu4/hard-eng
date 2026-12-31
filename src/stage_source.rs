@@ -294,6 +294,8 @@ impl Source for GitlabJobs<'_> {
                 steps: Some(if ran { vec![step] } else { Vec::new() }),
                 run_id: Some(run),
                 head_branch: Some(branch.clone()),
+                started_at: None,
+                completed_at: None,
             }
         });
         Ok(jobs.collect())
