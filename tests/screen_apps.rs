@@ -2095,6 +2095,15 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     let other = CROWDED.replace("crowded", "ugly");
     let unknown = project.reads(&base, &brief, shows, &other)?;
     unknown.says(1, &[], &["\"ugly\" of screen 1 is no rule"]);
+    // #2114
+    let older = Told {
+        code: brief.code,
+        out: brief.out.replace("brief is ", "brief is 0"),
+        err: String::new(),
+    };
+    let late = project.reads(&base, &older, shows, CROWDED)?;
+    let kept = "crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
+    late.says(1, &[], &["not the mark of the present brief", kept]);
     let stored = project.reads(&base, &brief, shows, CROWDED)?;
     let point = "/a.html at 390 px, point 1 (crowded): the row of buttons";
     stored.says(1, &["hard-eng look: repair", point], &[]);
