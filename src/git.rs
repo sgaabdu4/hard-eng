@@ -1611,29 +1611,15 @@ pub(crate) fn check_ignore(root: &Path, more: &[&str], path: &str) -> Result<boo
     succeeded(&args, output).map(|_| true)
 }
 
-/// The files that `.gitattributes` gives one of these marks.
-pub(crate) fn marked(
+/// Each path with a mark of these that `.gitattributes` gives it. The path need not exist.
+pub(crate) fn attributes(
     root: &Path,
-    files: &[String],
+    paths: &[String],
     marks: &[&str],
-) -> Result<BTreeSet<String>, GitError> {
+) -> Result<BTreeSet<(String, String)>, GitError> {
     const AT_ONCE: usize = 500;
     let mut found = BTreeSet::new();
-    // Most projects give no such mark, and then Git need not start.
-    let folders: BTreeSet<&Path> = files
-        .iter()
-        .flat_map(|file| Path::new(file).ancestors().skip(1))
-        .collect();
-    let names_a_mark = |folder: &&Path| {
-        let text = std::fs::read(root.join(folder).join(".gitattributes")).unwrap_or_default();
-        marks
-            .iter()
-            .any(|mark| text.windows(mark.len()).any(|part| part == mark.as_bytes()))
-    };
-    if !folders.iter().any(names_a_mark) {
-        return Ok(found);
-    }
-    for part in files.chunks(AT_ONCE) {
+    for part in paths.chunks(AT_ONCE) {
         let mut args = vec!["check-attr", "-z"];
         args.extend(marks);
         args.push("--");
@@ -1641,11 +1627,11 @@ pub(crate) fn marked(
         let data = git(root, &args, None)?;
         let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
         for row in values.chunks(3) {
-            let [path, _, value] = row else {
+            let [path, mark, value] = row else {
                 return Err(GitError("git check-attr returned a partial record".into()));
             };
             if matches!(*value, "set" | "true") {
-                found.insert((*path).to_owned());
+                found.insert(((*path).to_owned(), (*mark).to_owned()));
             }
         }
     }

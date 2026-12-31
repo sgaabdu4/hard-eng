@@ -19,7 +19,7 @@ pub(crate) struct Split {
 
 impl Split {
     pub(crate) fn of(root: &Path, base: &str, files: &[String]) -> Result<Split, GitError> {
-        let marked = git::marked(root, files, &MARKS)?;
+        let marked = marked(root, files)?;
         let has_words = |file: &&String| {
             git::project_text(root, file).is_some_and(|text| tool_output::is_generated(file, &text))
         };
@@ -78,4 +78,54 @@ impl Split {
             )
         })
     }
+}
+
+/// The files that a mark in `.gitattributes` names by their folder or name. A mark that a made-up
+/// file of the same ending gets too is one for every file, and it leaves no file out.
+fn marked(root: &Path, files: &[String]) -> Result<BTreeSet<String>, GitError> {
+    // Most projects give no such mark, and then Git need not start.
+    let folders: BTreeSet<&Path> = files
+        .iter()
+        .flat_map(|file| Path::new(file).ancestors().skip(1))
+        .filter(|folder| {
+            let text = std::fs::read(root.join(folder).join(".gitattributes")).unwrap_or_default();
+            MARKS
+                .iter()
+                .any(|mark| text.windows(mark.len()).any(|part| part == mark.as_bytes()))
+        })
+        .collect();
+    if folders.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let probes = |file: &str| {
+        let ending = Path::new(file)
+            .extension()
+            .and_then(|ending| ending.to_str());
+        let name = ending.map_or_else(|| "own".to_owned(), |ending| format!("own.{ending}"));
+        let above = folders
+            .iter()
+            .filter(|folder| Path::new(file).starts_with(folder));
+        above
+            .map(|folder| {
+                folder
+                    .join(format!("hard-eng-probe-{}", std::process::id()))
+                    .join(&name)
+            })
+            .filter_map(|probe| probe.to_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let asked: BTreeSet<String> = files
+        .iter()
+        .flat_map(|file| probes(file))
+        .chain(files.iter().cloned())
+        .collect();
+    let given = git::attributes(root, &Vec::from_iter(asked), &MARKS)?;
+    let is_narrow = |file: &&String| {
+        let probes = probes(file);
+        MARKS.iter().any(|mark| {
+            let has = |path: &str| given.contains(&(path.to_owned(), (*mark).to_owned()));
+            has(file) && !probes.iter().any(|probe| has(probe))
+        })
+    };
+    Ok(files.iter().filter(is_narrow).cloned().collect())
 }
