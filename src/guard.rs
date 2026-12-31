@@ -4,6 +4,7 @@ mod deploy;
 mod discard;
 mod fed;
 mod git;
+mod git_names;
 mod host;
 mod kill;
 mod live;
@@ -20,6 +21,7 @@ mod started;
 mod started_text;
 mod values;
 mod wait;
+mod web;
 
 pub(crate) use request::is_foreign;
 
@@ -118,6 +120,20 @@ pub(crate) fn refusal_in(
         };
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
+        }
+        let is_git = |call: &&shell::Call| {
+            call.words
+                .first()
+                .is_some_and(|first| program(&first.text) == "git")
+        };
+        let mut gits = reading.calls.iter().filter(is_git);
+        let uses_alias = gits
+            .clone()
+            .any(|call| git::alias_used(call.words.get(1..).unwrap_or_default()).is_some());
+        let moves = reading.kept.iter().any(git::moves_settings)
+            || gits.any(|call| git::adds_settings(call.words.get(1..).unwrap_or_default()));
+        if uses_alias && moves {
+            return Some(git::alias_refusal().text());
         }
         let effects = request::Effects::of(&reading);
         let whole = before.at(&effects, usize::MAX, cwd);
@@ -379,9 +395,19 @@ fn judge(
     let found = match name {
         "git" => {
             texts.extend(git::texts(words));
+            let moved = call.assignments.iter().any(git::moves_settings);
+            if moved && git::alias_used(words).is_some() {
+                return Some(git::alias_refusal());
+            }
+            let folder = around.and_then(request::Surroundings::folder);
+            match git::alias_texts(words, folder) {
+                Ok(aliased) => texts.extend(aliased),
+                Err(refusal) => return Some(refusal),
+            }
             return git::carried_option(words, &call.assignments)
                 .or_else(|| git::judge(words, overridden, base));
         }
+        "curl" | "wget" => web::web(name, words, input, base),
         "gh" | "glab" => {
             let sends = words.iter().any(|word| word.text == "api");
             let filled = around.filter(|_| sends);

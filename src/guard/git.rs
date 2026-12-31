@@ -85,6 +85,155 @@ pub(super) fn carries_hooks_path(assignment: &Word) -> bool {
         || name.starts_with("GIT_CONFIG_KEY_") && value == HOOKS_PATH
 }
 
+/// Whether a variable makes Git read its settings, aliases too, from another place than the files of the clone and the
+/// person. Only an alias can hide a command behind a name, so this counts only for a subcommand that Git does not have.
+pub(super) fn moves_settings(assignment: &Word) -> bool {
+    let Some((name, value)) = assignment.text.split_once('=') else {
+        return false;
+    };
+    let is_settings = [
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "HOME",
+        "XDG_CONFIG_HOME",
+    ]
+    .contains(&name)
+        || name.starts_with("GIT_CONFIG_KEY_")
+        || name.starts_with("GIT_CONFIG_VALUE_");
+    is_settings
+        || ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].contains(&name) && value != "/dev/null"
+}
+
+/// The name after `git` that is no command of Git itself, so an alias or a tool of that name runs.
+pub(super) fn alias_used(words: &[Word]) -> Option<&Word> {
+    let (_, at) = scan(words, GLOBAL, true);
+    words
+        .get(at)
+        .filter(|name| name.is_known() && !is_own_command(&name.text))
+}
+
+/// A command of Git itself: an alias of the same name never runs.
+fn is_own_command(name: &str) -> bool {
+    super::git_names::NOT_PUSHING.contains(&name)
+        || ["push", "send-pack", "http-push"].contains(&name)
+}
+
+/// Whether this git command makes later commands read settings from a file, or turns a section into aliases.
+pub(super) fn adds_settings(words: &[Word]) -> bool {
+    let (_, at) = scan(words, GLOBAL, true);
+    if words.get(at).is_none_or(|word| word.text != "config") {
+        return false;
+    }
+    let rest = words.get(at + 1..).unwrap_or_default();
+    let (options, mut key) = scan(rest, CONFIG, true);
+    let is_section = |name: &str| name.ends_with("-section");
+    let names_section = options.iter().any(|option| {
+        matches!(option, Argument::Flag(name) | Argument::Value(name, _) if is_section(name))
+    });
+    if rest
+        .get(key)
+        .is_some_and(|word| word.text == "set" || is_section(&word.text))
+    {
+        key += 1 + scan(rest.get(key + 1..).unwrap_or_default(), CONFIG, true).1;
+    }
+    let key = rest.get(key);
+    names_section
+        || rest.iter().any(|word| is_section(&word.text))
+        || key.is_some_and(|key| !key.is_known() || is_include(&key.text))
+}
+
+/// The texts that the aliases of this command run: one set with `-c`, one that `git config` sets, or the alias of the
+/// clone in `folder` that the subcommand names. An alias that starts with `!` is a shell command.
+pub(super) fn alias_texts(words: &[Word], folder: Option<&Path>) -> Result<Vec<String>, Refusal> {
+    let (options, at) = scan(words, GLOBAL, true);
+    let Some(subcommand) = words.get(at) else {
+        return Ok(Vec::new());
+    };
+    let rest = words.get(at + 1..).unwrap_or_default();
+    let used =
+        (subcommand.is_known() && !is_own_command(&subcommand.text)).then_some(&subcommand.text);
+    let mut texts = Vec::new();
+    let mut is_given = false;
+    for option in &options {
+        let Argument::Value(name, value) = option else {
+            continue;
+        };
+        let (key, alias) = value.text.split_once('=').unwrap_or((&value.text, ""));
+        let named = key.get(6..).filter(|_| is_alias(key));
+        if &**name == "--config-env" && (named.is_some() || is_include(key))
+            || &**name == "-c" && is_include(key)
+        {
+            if used.is_some() {
+                return Err(alias_refusal());
+            }
+            continue;
+        }
+        // Git never runs an alias that has the name of one of its own commands.
+        let Some(named) =
+            named.filter(|named| &**name == "-c" && !is_own_command(&named.to_ascii_lowercase()))
+        else {
+            continue;
+        };
+        if alias.contains(RUN_TIME) {
+            return Err(Refusal::Hidden("the command of the Git alias"));
+        }
+        let is_this = used.is_some_and(|used| named.eq_ignore_ascii_case(used));
+        is_given |= is_this;
+        texts.push(expansion(alias, if is_this { rest } else { &[] }));
+    }
+    if subcommand.text == "config"
+        && let Some(alias) = set_alias(rest)
+    {
+        if !alias.is_known() {
+            return Err(Refusal::Hidden("the command of the Git alias"));
+        }
+        texts.push(expansion(&alias.text, &[]));
+    }
+    if let (Some(used), Some(folder), false) = (used, folder, is_given) {
+        let mut folder = folder.to_owned();
+        for option in &options {
+            if let Argument::Value(name, value) = option
+                && &**name == "-C"
+            {
+                folder.push(&value.text);
+            }
+        }
+        if let Ok(Some(alias)) = crate::git::setting(&folder, &format!("alias.{used}")) {
+            texts.push(expansion(&alias, rest));
+        }
+    }
+    Ok(texts)
+}
+
+/// The shell text that an alias runs with the words after its name.
+fn expansion(alias: &str, rest: &[Word]) -> String {
+    let quoted = rest
+        .iter()
+        .map(|word| format!(" '{}'", word.text.replace('\'', "'\\''")));
+    let rest: String = quoted.collect();
+    match alias.trim_start().strip_prefix('!') {
+        Some(shell) => format!("{shell}{rest}"),
+        None => format!("git {alias}{rest}"),
+    }
+}
+
+/// The value that `git config` gives to an alias, when it sets one.
+fn set_alias(words: &[Word]) -> Option<&Word> {
+    let (options, mut at) = scan(words, CONFIG, true);
+    if words.get(at).is_some_and(|word| word.text == "set") {
+        at += 1 + scan(words.get(at + 1..).unwrap_or_default(), CONFIG, true).1;
+    }
+    let reads_or_removes = options.iter().any(|option| {
+        matches!(option, Argument::Flag(name) if name.starts_with("--get") || name.starts_with("--unset")
+            || matches!(&**name, "-l" | "--list" | "-e" | "--edit"))
+    });
+    let key = words.get(at)?;
+    let named = key.text.get(6..).unwrap_or_default().to_ascii_lowercase();
+    (!reads_or_removes && is_alias(&key.text) && !is_own_command(&named))
+        .then(|| words.get(at + 1))
+        .flatten()
+}
+
 /// The key of the setting that gives each push its options.
 const PUSH_OPTION: &str = "push.pushOption";
 
@@ -120,6 +269,23 @@ pub(super) fn judge(
     }
     let subcommand = subcommand.text.as_str();
     let rest = words.get(at + 1..).unwrap_or_default();
+    if subcommand == "for-each-repo"
+        && for_each_repo(rest).is_none_or(|command| {
+            command
+                .iter()
+                .any(|word| word.text == "push" || !word.is_known())
+        })
+    {
+        return Some(Refusal::Named(
+            "`git for-each-repo` hides a push from the guard. Push in each repository with `git -C <folder> push`.".to_owned(),
+        ));
+    }
+    if subcommand == "send-pack" {
+        return Some(Refusal::Named(
+            "`git send-pack` sends commits past the pre-push hook. Push with `git push`."
+                .to_owned(),
+        ));
+    }
     if !NO_CHECK_HOOK.contains(&subcommand) {
         if overridden {
             return Some(override_refusal(subcommand));
@@ -166,7 +332,7 @@ pub(super) fn pushed_from(words: &[Word], cwd: &Path) -> Option<PathBuf> {
     let (options, at) = scan(words, GLOBAL, true);
     let (subcommand, rest) = words.get(at..)?.split_first()?;
     let is_dry = |word: &Word| matches!(&*word.text, "-n" | "--dry-run");
-    if subcommand.text != "push" || rest.iter().any(is_dry) {
+    if !may_push(&subcommand.text) || rest.iter().any(is_dry) {
         return None;
     }
     let mut folder = cwd.to_owned();
@@ -177,7 +343,11 @@ pub(super) fn pushed_from(words: &[Word], cwd: &Path) -> Option<PathBuf> {
             folder.push(&value.text);
         }
     }
-    Some(folder)
+    // A tool of its own name (lfs, flow) is no push; an alias of that name can be one.
+    let is_tool = subcommand.text != "push"
+        && crate::git::setting(&folder, &format!("alias.{}", subcommand.text))
+            .is_ok_and(|alias| alias.is_none());
+    (!is_tool).then_some(folder)
 }
 
 /// The words after `git submodule foreach`.
@@ -186,6 +356,25 @@ fn for_each<'w>(subcommand: &Word, rest: &'w [Word]) -> Option<&'w [Word]> {
     let is_each = subcommand.text == "submodule" && rest.get(at)?.text == "foreach";
     let words = rest.get(at + 1..).filter(|_| is_each)?;
     words.get(scan(words, Form::default(), true).1..)
+}
+
+/// The git command that `git for-each-repo` runs in each repository.
+fn for_each_repo(words: &[Word]) -> Option<&[Word]> {
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        match &*word.text {
+            "--" => return words.get(at + 1..),
+            "--config" | "--keep-going" => at += 1 + usize::from(word.text == "--config"),
+            text if text.starts_with("--config=") || text == "--keep-going" => at += 1,
+            text if text.starts_with('-') => return None,
+            _ => return words.get(at..),
+        }
+    }
+    None
+}
+
+fn may_push(subcommand: &str) -> bool {
+    !super::git_names::NOT_PUSHING.contains(&subcommand)
 }
 
 /// The command that `git bisect run` or `git submodule foreach` starts by its words.
@@ -207,6 +396,17 @@ pub(super) fn texts(words: &[Word]) -> Vec<String> {
     };
     if let Some([text]) = for_each(subcommand, rest) {
         return vec![text.text.clone()];
+    }
+    if subcommand.text == "for-each-repo"
+        && let Some(command) = for_each_repo(rest)
+    {
+        return vec![expansion(
+            &command
+                .first()
+                .map(|word| word.text.clone())
+                .unwrap_or_default(),
+            command.get(1..).unwrap_or_default(),
+        )];
     }
     let Some(form) = form("rebase").filter(|_| subcommand.text == "rebase") else {
         return Vec::new();
@@ -497,14 +697,16 @@ pub(super) fn destination(
     }))
 }
 
+/// The options of `git config`.
+const CONFIG: Form = Form {
+    values: "ft",
+    attached: "",
+    long: &["file", "blob", "type", "default", "comment", "value", "url"],
+    short_forms: true,
+};
+
 fn config(words: &[Word]) -> Option<Refusal> {
-    const FORM: Form = Form {
-        values: "ft",
-        attached: "",
-        long: &["file", "blob", "type", "default", "comment", "value", "url"],
-        short_forms: true,
-    };
-    let (mut options, mut at) = scan(words, FORM, true);
+    let (mut options, mut at) = scan(words, CONFIG, true);
     let mut action = "";
     if let Some(word) = words.get(at)
         && [
@@ -519,7 +721,7 @@ fn config(words: &[Word]) -> Option<Refusal> {
         .contains(&&*word.text)
     {
         action = &word.text;
-        let (more, further) = scan(words.get(at + 1..).unwrap_or_default(), FORM, true);
+        let (more, further) = scan(words.get(at + 1..).unwrap_or_default(), CONFIG, true);
         options.extend(more);
         at += 1 + further;
     }
@@ -560,11 +762,18 @@ fn config(words: &[Word]) -> Option<Refusal> {
         ))
     };
     if action.ends_with("-section") || has("--remove-section") || has("--rename-section") {
-        return key
-            .text
-            .eq_ignore_ascii_case("core")
-            .then(refused)
-            .flatten();
+        let renames = action == "rename-section" || has("--rename-section");
+        let new = words.get(at + 1).filter(|_| renames);
+        let is = |word: &Word, name: &str| {
+            let text = word.text.to_ascii_lowercase();
+            text == name || text.starts_with(&format!("{name}.")) || !word.is_known()
+        };
+        if new.is_some_and(|new| is(new, "alias")) {
+            return Some(alias_refusal());
+        }
+        let is_core =
+            key.text.eq_ignore_ascii_case("core") || new.is_some_and(|new| is(new, "core"));
+        return is_core.then(refused).flatten();
     }
     let removes = action == "unset" || has("--unset-all");
     let value = words.get(at + 1);
@@ -575,7 +784,8 @@ fn config(words: &[Word]) -> Option<Refusal> {
         let name = key.text.to_ascii_lowercase();
         let start = name.split(RUN_TIME).next().unwrap_or_default();
         let end = name.rsplit(RUN_TIME).next().unwrap_or_default();
-        let hidden = HOOKS_PATH.starts_with(start) && HOOKS_PATH.ends_with(end);
+        let hidden = HOOKS_PATH.starts_with(start) && HOOKS_PATH.ends_with(end)
+            || !start.is_empty() && ("alias.".starts_with(start) || start.starts_with("alias."));
         return hidden.then_some(Refusal::Hidden("the name of the Git setting"));
     }
     if key.text.eq_ignore_ascii_case(PUSH_OPTION) {
@@ -591,6 +801,25 @@ fn config(words: &[Word]) -> Option<Refusal> {
         .any(has);
     let own = !removes && !elsewhere && value.is_some_and(|value| is_own_folder(&value.text));
     if own { None } else { refused() }
+}
+
+/// A Git alias can hide a command that the guard refuses, as the alias of the shell can.
+fn is_alias(key: &str) -> bool {
+    key.get(..6)
+        .is_some_and(|start| start.eq_ignore_ascii_case("alias."))
+}
+
+/// A setting that reads more settings from a file, aliases too.
+fn is_include(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    (key.starts_with("include.") || key.starts_with("includeif.")) && key.ends_with(".path")
+}
+
+pub(super) fn alias_refusal() -> Refusal {
+    Refusal::Named(
+        "Git reads its aliases from a place that this command sets, so the guard cannot see what the alias runs. Write the whole git command."
+            .to_owned(),
+    )
 }
 
 fn is_own_folder(value: &str) -> bool {

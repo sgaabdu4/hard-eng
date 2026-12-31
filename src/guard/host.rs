@@ -469,7 +469,7 @@ fn asked_by(header: &str) -> Option<&str> {
     (names.contains(&&*name) || is_open).then_some(value)
 }
 
-fn api(
+pub(super) fn api(
     program: &str,
     words: &[Word],
     input: &[Word],

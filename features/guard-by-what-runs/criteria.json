@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "The command guard judges a Git alias and a call to the host through curl or wget by what it really runs, and lets downloads, test runs and pushes in projects without a pin pass.",
+  "scope": "The command guard and the push hook. Commands that only read pass as before.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "criteria": [
+    { "id": "alias-by-what-it-runs", "text": "A Git alias given on the command line or set in the same command is judged by the command it runs; setting an alias or a settings file alone passes.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "a_git_alias_is_judged_by_the_command_it_runs" } },
+    { "id": "alias-of-the-clone", "text": "An alias in the settings of the clone is judged by the command it runs.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs" } },
+    { "id": "web-calls", "text": "A write to the host through curl or wget is judged as through gh, and downloads and calls to other addresses pass.",
+      "proof": { "kind": "test", "file": "tests/guard.rs", "test": "a_write_to_the_host_through_curl_or_wget_is_judged_as_through_gh" } },
+    { "id": "unpinned-push", "text": "A push passes in a project that does not pin the program.",
+      "proof": { "kind": "test", "file": "tests/pin.rs", "test": "a_push_passes_in_a_project_that_does_not_pin_the_program" } }
+  ]
+}
