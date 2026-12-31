@@ -87,6 +87,10 @@ impl Slot {
     }
 
     /// How many words the last message of one session had, when it was too long.
+    pub(super) fn said(session: &str) -> Slot {
+        Slot::of("turn-said", session.as_bytes())
+    }
+
     pub(super) fn long(session: &str) -> Slot {
         Slot::of("turn-long", session.as_bytes())
     }
