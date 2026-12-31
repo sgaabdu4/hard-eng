@@ -156,7 +156,7 @@ pub(crate) fn judge_loaded(
             DetachedCheckout::new(&loaded.root, &folder.path().join("tree"), &loaded.base)?;
         let old = checkout.path().join(git::prefix(&loaded.root)?);
         let base_files: Paths = loaded.base_files.iter().cloned().collect();
-        let base = graph::script_edges(&old, &base_files);
+        let base = graph::script_edges(&old, &base_files, &loaded.separate);
         let dropped = gone::dropped(&old, &loaded.base_packages, loaded);
         let mut judge = Judge::new(loaded, bench, base, dropped)?;
         judge.written = written;

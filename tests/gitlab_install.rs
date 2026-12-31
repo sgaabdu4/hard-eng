@@ -443,6 +443,21 @@ fn a_job_of_a_request_prepares_the_project_and_keeps_only_the_records() -> Teste
 }
 
 #[test]
+fn a_job_installs_each_folder_of_packages_after_the_root() -> Tested {
+    let project = Project::with_job("job-listed", ", \"packages\": [\"web\"]")?;
+    project.write("web/package.json", "{\"name\": \"web\"}\n")?;
+    let ran = project.job("verify", &[])?;
+    let listed = format!("{PACKAGES} --cwd web");
+    assert_eq!(
+        ran.calls,
+        ["tools install", PACKAGES, &listed, "verify --base asked"],
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
 fn a_job_after_a_merge_runs_only_what_the_request_did_not_prove() -> Tested {
     let project = Project::with_job("job-push", "")?;
     let push = ("CI_PIPELINE_SOURCE", "push");

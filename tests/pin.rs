@@ -1513,6 +1513,38 @@ fn run_of(project: &Project, name: &str) -> Result<String, Box<dyn Error>> {
 const GET: &str = "Get the Dart packages of the project";
 
 #[test]
+fn each_folder_of_packages_gets_its_own_frozen_install_after_that_of_the_root() -> Tested {
+    let installs = |name: &str, more: &str| -> Result<(), Box<dyn Error>> {
+        let project = Project::new(name)?;
+        write(&project.root, "hard-eng.json", &settings(more))?;
+        project.git(&["add", "-A"])?;
+        project.installed()?;
+        for job in ["stage", "check", "verify"] {
+            let steps = steps_of(&project, job)?;
+            let found: Vec<&str> = steps
+                .iter()
+                .filter_map(|(_, run)| run.split_once(" install --frozen-lockfile "))
+                .map(|(_, words)| words.trim_end())
+                .collect();
+            let listed = [
+                "--ignore-scripts",
+                "--ignore-scripts --cwd web",
+                "--ignore-scripts --cwd 'a b'",
+            ];
+            let wanted = if more.is_empty() {
+                &listed[..1]
+            } else {
+                &listed
+            };
+            assert_eq!(found, wanted, "{job}: {steps:?}");
+        }
+        Ok(())
+    };
+    installs("pin-root-only", "")?;
+    installs("pin-listed", ", \"packages\": [\"web\", \"a b\"]")
+}
+
+#[test]
 fn a_project_with_dart_packages_gets_the_sdk_and_the_packages_before_the_other_steps() -> Tested {
     let project = Project::new("pin-mixed")?;
     for (name, text) in [

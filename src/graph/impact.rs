@@ -1,5 +1,7 @@
 use super::loaders::hands_on_a_loader;
-use super::{Cause, Names, Texts, join, manifest_dependencies, owner, packages, pick_with};
+use super::{
+    Cause, Names, Texts, join, manifest_dependencies, owner, packages_of, pick_with, separate,
+};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
 use crate::test_calls;
@@ -96,8 +98,8 @@ pub(crate) struct Resolver<'a> {
 }
 
 impl<'a> Resolver<'a> {
-    pub(crate) fn new(root: &Path, files: &'a Paths) -> Self {
-        let dirs = packages(root);
+    pub(crate) fn new(root: &Path, files: &'a Paths, listed: &Paths) -> Self {
+        let dirs = packages_of(root, listed);
         let workspace: BTreeMap<_, _> = dirs
             .iter()
             .filter_map(|dir| Some((manifest_dependencies(root, dir)?.0?, dir.clone())))
@@ -532,9 +534,10 @@ impl Edges {
 pub(crate) fn script_imports_of(
     root: &Path,
     files: &Paths,
+    listed: &Paths,
     targets: &BTreeSet<&str>,
 ) -> BTreeSet<(String, String)> {
-    let resolver = Resolver::new(root, files);
+    let resolver = Resolver::new(root, files, listed);
     let stem = |file: &str| {
         let name = file.rsplit('/').next().unwrap_or(file);
         let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
@@ -562,20 +565,26 @@ pub(crate) fn script_imports_of(
     found
 }
 
-pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
+pub(crate) fn script_edges(root: &Path, files: &Paths, listed: &Paths) -> Edges {
     let languages = BTreeSet::from([Language::Script]);
-    Edges::read(&Resolver::new(root, files), root, &languages)
+    Edges::read(&Resolver::new(root, files, listed), root, &languages)
 }
 
 /// The same with the names that the settings files of the compiler give to paths.
-pub(crate) fn named_edges(root: &Path, files: &Paths, own: &Paths, texts: Texts) -> Edges {
-    let mut resolver = Resolver::new(root, files);
+pub(crate) fn named_edges(
+    root: &Path,
+    files: &Paths,
+    listed: &Paths,
+    own: &Paths,
+    texts: Texts,
+) -> Edges {
+    let mut resolver = Resolver::new(root, files, listed);
     resolver.own.extend(own.iter().cloned());
     let parts = files.iter().flat_map(|file| file.split('/'));
     resolver.parts = parts
         .map(|part| part.split('.').next().unwrap_or(part))
         .collect();
-    resolver.names = Some(Names::of(root, &packages(root), files, texts));
+    resolver.names = Some(Names::of(root, &packages_of(root, listed), files, texts));
     Edges::read(&resolver, root, &BTreeSet::from([Language::Script]))
 }
 
@@ -583,9 +592,10 @@ pub(crate) fn named_edges(root: &Path, files: &Paths, own: &Paths, texts: Texts)
 pub(crate) fn named_by(
     manifests: &Path,
     files: &Paths,
+    listed: &Paths,
     scripts: &BTreeMap<String, String>,
 ) -> Option<Paths> {
-    let resolver = Resolver::new(manifests, files);
+    let resolver = Resolver::new(manifests, files, listed);
     let mut found = Paths::new();
     for (file, source) in scripts {
         found.extend(resolver.imports(file, source, Language::Script)?);
@@ -636,8 +646,8 @@ fn affected(before: &Edges, after: &Edges, mut changed: Paths, unknown: &mut Pat
     closure(changed, imports().map(|(from, to)| (to, from)))
 }
 
-fn undeclared(root: &Path) -> Paths {
-    packages(root)
+fn undeclared(root: &Path, listed: &Paths) -> Paths {
+    packages_of(root, listed)
         .into_iter()
         .map(|dir| join(&dir, "package.json"))
         .filter(|path| {
@@ -652,6 +662,7 @@ fn undeclared(root: &Path) -> Paths {
 
 pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
     let root = root.canonicalize().map_err(work::io)?;
+    let listed = separate(&root);
     let base = git::compared(&root, base)?.from;
     let hasher = TreeHasher::new(&root);
     let tree = hasher.hash()?;
@@ -665,17 +676,21 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
     let base_files: Paths = git::files_at(&root, &base, ".")?.into_iter().collect();
     let head_files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();
     let languages = changed.iter().filter_map(|path| language(path)).collect();
-    let before = Edges::read(&Resolver::new(&old, &base_files), &old, &languages);
-    let after = Edges::read(&Resolver::new(&root, &head_files), &root, &languages);
+    let before = Edges::read(&Resolver::new(&old, &base_files, &listed), &old, &languages);
+    let after = Edges::read(
+        &Resolver::new(&root, &head_files, &listed),
+        &root,
+        &languages,
+    );
     let mut unknown: Paths = before
         .unknown
         .union(&after.unknown)
         .cloned()
         .chain(changed.iter().filter(|p| language(p).is_none()).cloned())
         .collect();
-    let missing: Paths = undeclared(&old)
+    let missing: Paths = undeclared(&old, &listed)
         .into_iter()
-        .chain(undeclared(&root))
+        .chain(undeclared(&root, &listed))
         .collect();
     let select = |paths: &Paths, problems: &Paths| {
         let causes = problems
@@ -688,6 +703,7 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
             &paths.iter().cloned().collect::<Vec<_>>(),
             causes,
             super::ByPath::new(),
+            &listed,
         )
         .0
     };
@@ -715,7 +731,10 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
     let units: Paths = project
         .units_for(
             &pick,
-            &packages(&old).union(&packages(&root)).cloned().collect(),
+            &packages_of(&old, &listed)
+                .union(&packages_of(&root, &listed))
+                .cloned()
+                .collect(),
         )
         .iter()
         .map(|unit| unit.name.clone())
@@ -801,11 +820,16 @@ mod tests {
             std::fs::write(place, text).map_err(work::io)?;
         }
         let files: Paths = texts.iter().map(|(file, _)| (*file).to_owned()).collect();
-        let all = script_edges(folder.path(), &files).imports;
+        let all = script_edges(folder.path(), &files, &BTreeSet::new()).imports;
         let mut counts = Vec::new();
         for target in ["src/plain.tsx", "src/deep/index.ts", "shared/src/entry.ts"] {
             let wanted: BTreeSet<_> = all.iter().filter(|(_, to)| to == target).cloned().collect();
-            let found = script_imports_of(folder.path(), &files, &BTreeSet::from([target]));
+            let found = script_imports_of(
+                folder.path(),
+                &files,
+                &BTreeSet::new(),
+                &BTreeSet::from([target]),
+            );
             assert_eq!(found, wanted, "{target}");
             counts.push(found.len());
         }

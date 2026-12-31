@@ -1,4 +1,4 @@
-30 separate_packages
+22 separate_packages
 170 own_rules
 161 screen_apps
 143 python_tests
