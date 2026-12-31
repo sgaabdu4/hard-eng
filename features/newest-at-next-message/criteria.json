@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
   "outcome": "A session in a project on an older Hard Eng hears that a newer version is out within an hour of its release, also on a new machine whose start could not know it yet.",
-  "scope": "The start line and the person's next message in the main session. The start still waits for no host, and a message only looks at the time of one file unless the copy of the newest version changed. Helpers hear nothing. The words of the line stay as they are.",
+  "scope": "The start line and the person's next message in the main session. The start still waits for no host. A message looks at the times of the copy of the newest version and of the last question, at the project only when the copy changed, and starts the run beside it that asks the host when both are an hour old. Helpers hear nothing. The words of the line stay as they are. Assumed: a message of the main session asks the host when the copy and the last question are an hour old.",
   "undo": "Revert the commit of this request.",
   "flow": [
     "flowchart LR\n  S[Start] --> A[Ask host<br/>once a day]\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]",
-    "flowchart LR\n  S[Start] --> A[Ask host<br/>once an hour]\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]\n  C --> M[Next message<br/>tells it once]"
+    "flowchart LR\n  S[Start] --> A[Ask host<br/>once an hour]\n  M[Message] --> A\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]\n  C --> T[Next message<br/>tells it once]"
   ],
   "criteria": [
     {
