@@ -40,3 +40,4 @@ Env files in worktrees	install::install_gives_new_worktrees_the_env_files_and_ke
 Keys in the history	whole::a_key_that_only_the_history_holds_is_told_and_one_in_a_file_only_once
 Live values in code	environments::a_live_value_typed_into_code_is_named
 CI time limit	decide::a_job_slower_than_the_limit_of_the_project_stops_the_merge
+Revoked history keys	tests/whole.rs::a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is

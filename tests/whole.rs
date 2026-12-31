@@ -80,8 +80,11 @@ fn a_key_that_only_the_history_holds_is_told_and_one_in_a_file_only_once() -> Fi
         .filter(|line| line.contains(" secrets test.planted"))
         .filter(|line| !line.starts_with("count: "))
         .collect();
+    // The fingerprint is that of the rule and the planted value.
+    let digest = hard_eng::tools::sha256_hex(b"test.planted\nPLANTED-gone-key");
+    let key = digest.get(..16).ok_or("digest")?;
     let removed = format!(
-        "packages/shared/src/gone.ts:1 secrets test.planted in commit {} of the Git history: revoke and replace this key, because removing the line does not help",
+        "packages/shared/src/gone.ts:1 secrets test.planted in commit {} of the Git history (key {key}): revoke and replace this key, then list {key} under revoked_keys in hard-eng.json",
         added.get(..12).ok_or("commit")?
     );
     assert_eq!(
@@ -92,6 +95,67 @@ fn a_key_that_only_the_history_holds_is_told_and_one_in_a_file_only_once() -> Fi
         ],
         "{}",
         told.said
+    );
+    Ok(())
+}
+
+#[test]
+fn a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is() -> Fine {
+    let repo = ready("whole-revoked")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let gone = repo.root.join("packages/shared/src/gone.ts");
+    let key = "export const gone = \"PLANTED-gone-key\";\n";
+    fs::write(&gone, key)?;
+    commit(&repo)?;
+    fs::remove_file(&gone)?;
+    commit(&repo)?;
+    let named = |listed: &[&str]| -> Result<(Vec<String>, String), Box<dyn Error>> {
+        if !listed.is_empty() {
+            repo.edit("hard-eng.json", |text| {
+                let mut project: Value = serde_json::from_str(&text).unwrap_or_default();
+                project["revoked_keys"] = listed.into();
+                project.to_string()
+            })?;
+        }
+        if repo.records.exists() {
+            fs::remove_dir_all(&repo.records)?;
+        }
+        let told = whole(&repo)?;
+        let found = told.said.lines();
+        // Each secrets rule, so a fingerprint that reads as a key would show here.
+        let found = found.filter(|line| line.contains(" secrets "));
+        let found = found.filter(|line| !line.starts_with("count: "));
+        Ok((found.map(str::to_owned).collect(), told.said))
+    };
+    let (found, said) = named(&[])?;
+    let line = found.first().ok_or_else(|| said.clone())?;
+    let key_of = line
+        .split_once("(key ")
+        .and_then(|(_, rest)| rest.split_once(')'));
+    let fingerprint = key_of.ok_or_else(|| said.clone())?.0.to_owned();
+    assert_eq!(fingerprint.len(), 16, "{said}");
+    assert!(
+        line.ends_with(&format!(
+            "revoke and replace this key, then list {fingerprint} under revoked_keys in hard-eng.json"
+        )),
+        "{said}"
+    );
+    let (_, said) = named(&["PLANTED-gone-key"])?;
+    assert!(
+        said.contains("entry 1 of revoked_keys is not the"),
+        "{said}"
+    );
+    let (found, said) = named(&["0000000000000000"])?;
+    assert_eq!(found.len(), 1, "{said}");
+    let (found, said) = named(&[&fingerprint])?;
+    assert!(found.is_empty(), "{said}");
+    fs::write(&gone, key)?;
+    commit(&repo)?;
+    let (found, said) = named(&[&fingerprint])?;
+    assert_eq!(
+        found,
+        ["packages/shared/src/gone.ts:1 secrets test.planted"],
+        "{said}"
     );
     Ok(())
 }

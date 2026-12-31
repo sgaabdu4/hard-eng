@@ -846,20 +846,20 @@ pub(crate) fn scan_by(
 
 const IN_HISTORY: &str = "was committed, so removing the line does not take it out of the history: revoke this key and make a new one";
 
-/// Each key in the whole Git history of `store` that no file of `now` holds, named one time with a
-/// commit that holds it. The rules and filters are those of the scan of the files.
+/// Each key in the whole Git history of `store` that no file of `now` holds and whose fingerprint
+/// is not in `revoked`, named one time with a commit that holds it. The rules and filters are those of the scan of the files.
 pub(crate) fn history_by(
     (root, store): (&Path, &Path),
-    now: &[String],
+    (now, revoked): (&[String], &[String]),
     start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> Outcome {
-    history(root, store, now, start).map_or_else(Outcome::Invalid, Outcome::of)
+    history(root, store, (now, revoked), start).map_or_else(Outcome::Invalid, Outcome::of)
 }
 
 fn history(
     root: &Path,
     store: &Path,
-    now: &[String],
+    (now, revoked): (&[String], &[String]),
     start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> Result<Vec<Location>, String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-history")
@@ -939,12 +939,15 @@ fn history(
             }
             // One key stands in many states of a file, and is named one time.
             let same = value.unwrap_or_else(|| format!("{commit} {file} {line:?}").into_bytes());
-            if told.insert((rule.clone(), same)) {
+            // Tells one key from another in the settings without holding it.
+            let digest = sha256_hex(&[rule.as_bytes(), b"\n", &same].concat());
+            let fingerprint = digest.get(..16).unwrap_or(&digest);
+            if !revoked.iter().any(|one| one == fingerprint) && told.insert((rule.clone(), same)) {
                 locations.push(Location {
                     file,
                     line,
                     rule: Some(format!(
-                        "{rule} in commit {short} of the Git history: revoke and replace this key, because removing the line does not help"
+                        "{rule} in commit {short} of the Git history (key {fingerprint}): revoke and replace this key, then list {fingerprint} under revoked_keys in hard-eng.json"
                     )),
                     message: Some(IN_HISTORY.to_owned()),
                 });
