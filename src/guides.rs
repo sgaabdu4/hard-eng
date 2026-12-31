@@ -42,6 +42,8 @@ guides! {
     "ship", 1650, "before the review and the pull request";
     "learn", 620, "when a failure came twice, local jobs missed a fault, Hard Eng was wrong, or the person corrected you";
     "helpers", 740, "before you start another agent";
+    "journeys", 900, "before you write or repair an end-to-end test";
+    "agent-texts", 700, "before you write or change a skill, AGENTS.md, CLAUDE.md or an agent's brief";
 }
 
 /// A text for the one who sets up a project. The block for agents does not name it, because no change needs it.
