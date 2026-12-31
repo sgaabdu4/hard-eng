@@ -59,6 +59,226 @@ const LANGUAGES: [(&str, &[&str]); 29] = [
     ("Zig", &["zig"]),
 ];
 
+/// Languages of programs that no job of Hard Eng builds or tests. A change in one is no pass until the project names what
+/// judges it instead.
+pub(crate) const PROGRAMS: [&str; 18] = [
+    "C and C++",
+    "C#",
+    "Elixir",
+    "Go",
+    "Groovy",
+    "Java",
+    "Kotlin",
+    "Lua",
+    "Objective-C",
+    "Perl",
+    "PHP",
+    "R",
+    "Ruby",
+    "Rust",
+    "Scala",
+    "Solidity",
+    "Swift",
+    "Zig",
+];
+
+/// The programs of a change that no job builds or tests: a line that stops the run for those that hard-eng.json does
+/// not name, and a line for each name that this change adds there. A deleted, vendored or tool-written file counts for
+/// none.
+pub(crate) fn programs(loaded: &crate::work::Loaded) -> (Option<String>, Vec<String>) {
+    let on_mac = || crate::apple::judged(loaded);
+    let read = |path: &str| git::project_text(&loaded.root, path);
+    programs_in(
+        &loaded.root,
+        &loaded.base,
+        &loaded.changes,
+        (&on_mac, &read),
+    )
+}
+
+/// `programs` for a push: the changes from `judged` to `tree` in the project folder `full`, which may lie below the top
+/// of its clone. Git names each path from the top.
+pub(crate) fn in_push(
+    full: &Path,
+    judged: &str,
+    tree: &str,
+) -> Result<Option<String>, crate::work::CheckError> {
+    let changed = git::changes_between(full, judged, tree)?;
+    // The top is known from before, so this starts no Git.
+    let top = git::repository(full)?;
+    let below = full.strip_prefix(&top).unwrap_or(Path::new(""));
+    let prefix = below
+        .to_str()
+        .filter(|below| !below.is_empty())
+        .map_or_else(String::new, |below| format!("{below}/"));
+    let changes: Vec<Change> = changed
+        .into_iter()
+        .filter_map(|change| {
+            let path = change.path.strip_prefix(prefix.as_str())?.to_owned();
+            Some(Change { path, ..change })
+        })
+        .collect();
+    let on_mac = || {
+        let loaded = crate::work::load(full, judged);
+        loaded
+            .map(|loaded| crate::apple::judged(&loaded))
+            .unwrap_or_default()
+    };
+    // The pushed tree is judged, not the files of the checkout.
+    // Each file is read once: the pubspec of an app counts for each file of its platform folders.
+    let known = std::cell::RefCell::new(std::collections::HashMap::new());
+    let read = |path: &str| {
+        if let Some(text) = known.borrow().get(path) {
+            return Option::clone(text);
+        }
+        let bytes = git::file_at(full, tree, path).ok().flatten();
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        known.borrow_mut().insert(path.to_owned(), text.clone());
+        text
+    };
+    Ok(programs_in(full, judged, &changes, (&on_mac, &read)).0)
+}
+
+/// The text of a file of the judged tree, by its path from the project folder.
+type Read<'r> = dyn Fn(&str) -> Option<String> + 'r;
+
+/// `programs` for the changes from `base`, with the files that a Mac judges asked only for Swift.
+pub(crate) fn programs_in(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    (on_mac, read): (&dyn Fn() -> BTreeSet<String>, &Read<'_>),
+) -> (Option<String>, Vec<String>) {
+    let of = |path: &str| {
+        let end = ending(path);
+        let lower = end.to_ascii_lowercase();
+        LANGUAGES.iter().find(|(name, endings)| {
+            PROGRAMS.contains(name) && (endings.contains(&end) || endings.contains(&lower.as_str()))
+        })
+    };
+    let candidates: Vec<(&str, &str)> = changes
+        .iter()
+        .filter(|change| !change.deleted)
+        .filter_map(|change| Some((change.path.as_str(), of(&change.path)?.0)))
+        .filter(|(path, _)| {
+            !path.ends_with(".gradle.kts")
+                && !has_modules_folder(path)
+                && !path.split('/').any(|part| VENDORED.contains(&part))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return (None, Vec::new());
+    }
+    let has_swift = candidates.iter().any(|(_, name)| *name == "Swift");
+    let on_mac = if has_swift { on_mac() } else { BTreeSet::new() };
+    let mut found: Vec<&str> = candidates
+        .into_iter()
+        .filter(|(path, _)| {
+            !on_mac.contains(*path)
+                && !is_foreign(root, path)
+                && !is_flutter_shell(read, path)
+                && !is_written(read, path)
+        })
+        .map(|(_, name)| name)
+        .collect();
+    found.sort_unstable();
+    found.dedup();
+    if found.is_empty() {
+        return (None, Vec::new());
+    }
+    let named = read(crate::project::FILE)
+        .and_then(|text| crate::project::Project::partial(&text).ok())
+        .map(|project| project.not_judged)
+        .unwrap_or_default();
+    let before = git::blob_at(root, base, crate::project::FILE)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| crate::project::Project::partial(&text).ok())
+        .map(|project| project.not_judged)
+        .unwrap_or_default();
+    let (told, left): (Vec<&str>, Vec<&str>) = found
+        .into_iter()
+        .partition(|name| named.contains_key(*name));
+    let stop = (!left.is_empty()).then(|| {
+        format!(
+            "{} changed, and no job of Hard Eng builds or tests it. Next step: name in hard-eng.json what does, such as `\"not_judged\": {{\"{}\": \"<command and where it runs>\"}}`",
+            left.join(", "),
+            left[0]
+        )
+    });
+    let told = told
+        .into_iter()
+        .filter(|name| before.get(*name) != named.get(*name))
+        .map(|name| {
+            format!(
+                "{START}Hard Eng, newly named in hard-eng.json: {name}, judged by {}",
+                named[name]
+            )
+        })
+        .collect();
+    (stop, told)
+}
+
+/// The folders of a Flutter app that hold the program of each platform around the app.
+const PLATFORMS: [&str; 5] = ["android", "ios", "macos", "linux", "windows"];
+
+/// A file of the platform folders of a Flutter app: `flutter create` writes them, and `flutter build` builds them with
+/// the app. A Flutter plugin is no app: the code of its platform folders is its own work.
+fn is_flutter_shell(read: &Read<'_>, path: &str) -> bool {
+    let parts: Vec<&str> = path.split('/').collect();
+    let at = parts.iter().position(|part| PLATFORMS.contains(part));
+    let Some(app) = at.map(|at| parts[..at].join("/")) else {
+        return false;
+    };
+    let pubspec = if app.is_empty() {
+        "pubspec.yaml".to_owned()
+    } else {
+        format!("{app}/pubspec.yaml")
+    };
+    let Some((spec, _)) =
+        read(&pubspec).and_then(|text| crate::version_only::yaml::read(&text).ok())
+    else {
+        return false;
+    };
+    let sdk = spec
+        .get("dependencies")
+        .and_then(|asked| asked.get("flutter")?.get("sdk"));
+    let is_plugin = spec
+        .get("flutter")
+        .and_then(|flutter| flutter.get("plugin"))
+        .is_some();
+    sdk.and_then(serde_json::Value::as_str) == Some("flutter") && !is_plugin
+}
+
+/// Folders of code that another project writes.
+const VENDORED: [&str; 3] = ["vendor", "third_party", "Pods"];
+
+/// A file that a tool wrote: the plugin list of a Flutter app, or a file with a tool's name or header.
+fn is_written(read: &Read<'_>, path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let stem = name.split('.').next().unwrap_or(name);
+    if ["GeneratedPluginRegistrant", "generated_plugin_registrant"].contains(&stem) {
+        return true;
+    }
+    // Go's own form of the first line marks a file that a tool wrote, in any language.
+    let is_marked = |text: &str| {
+        let line = text.lines().next().unwrap_or("");
+        line.starts_with("// Code generated ") && line.ends_with("DO NOT EDIT.")
+    };
+    read(path).is_some_and(|text| is_marked(&text) || crate::rules::is_generated(path, &text))
+}
+
+#[cfg(test)]
+/// The names of `programs` that no entry of the languages gives file endings.
+fn unknown<'a>(programs: &[&'a str]) -> Vec<&'a str> {
+    let known: Vec<&str> = LANGUAGES.iter().map(|(name, _)| *name).collect();
+    programs
+        .iter()
+        .filter(|name| !known.contains(name))
+        .copied()
+        .collect()
+}
+
 pub(crate) fn language(ending: &str) -> Option<&'static str> {
     let holds = |(_, endings): &&(&str, &[&str])| endings.contains(&ending);
     LANGUAGES.iter().find(holds).map(|(name, _)| *name)
@@ -385,7 +605,13 @@ pub(crate) fn lines(
 
 #[cfg(test)]
 mod tests {
-    use super::{Project, untyped};
+    use super::{PROGRAMS, Project, unknown, untyped};
+
+    #[test]
+    fn each_program_language_has_its_file_endings() {
+        assert!(unknown(&PROGRAMS).is_empty(), "{:?}", unknown(&PROGRAMS));
+        assert_eq!(unknown(&["Rust", "Rusty"]), ["Rusty"]);
+    }
     use crate::git::Change;
     use crate::graph::Pick;
     use std::collections::BTreeSet;

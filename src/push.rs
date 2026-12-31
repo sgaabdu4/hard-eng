@@ -841,6 +841,9 @@ impl Push<'_> {
                 (found, target, judged) = (usual, None, &base.id);
             }
         }
+        if let Some(why) = crate::unjudged::in_push(&self.full, judged, &tree)? {
+            return Ok(branch.refused(&why));
+        }
         if found.lines.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
