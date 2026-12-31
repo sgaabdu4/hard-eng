@@ -997,7 +997,7 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
         ran.err
-            .contains("adds 1 lines or packages for a line that only removes"),
+            .contains("adds 1 lines for a line that only removes"),
         "{}",
         ran.err
     );
@@ -1011,6 +1011,28 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // Lines taken out of one file make no room for new lines in another, and a new package is no removal.
+    fs::write(
+        root.join("src/long.rs"),
+        "fn a() {}\nfn b() {}\nfn c() {}\n",
+    )?;
+    commit_all(&root, "Long\n\nNotes: Sums")?;
+    fs::remove_file(root.join("src/long.rs"))?;
+    fs::write(root.join("src/new.rs"), "fn new() {}\n")?;
+    commit_all(&root, "Swap\n\nNotes: Old part")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("Swap (adds 1 lines"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"hard-eng\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"dep\"\nversion = \"2.0.0\"\n",
+    )?;
+    commit_all(&root, "Package\n\nNotes: Old part")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("Package (changes packages"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~2"])?;
     // A version that is not out has its lines.
     fs::write(
         root.join("release/notes.md"),
@@ -1512,6 +1534,21 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains("Merge side"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // A merge that settles only the packages changes the program, and so does a commit of a package alone.
+    git_in(&root, &["merge", "-q", "--no-ff", "--no-commit", "side"])?;
+    let packages = "[[package]]\nname = \"hard-eng\"\nversion = \"0.1.0\"\n\n[[package]]\nname = \"dep\"\nversion = \"2.0.0\"\n";
+    fs::write(root.join("Cargo.lock"), packages)?;
+    commit_all(&root, "Merge packages")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("Merge packages"), "{}", ran.err);
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    fs::write(root.join("Cargo.lock"), packages)?;
+    commit_all(&root, "A package")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains("A package"), "{}", ran.err);
     git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // A line that only tells of a removal names what was there and is gone.
     fs::write(

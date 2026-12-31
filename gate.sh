@@ -186,10 +186,12 @@ proved_notes() {
         # out, whatever other line it names too.
         printf '%s\n' "$named" | while IFS= read -r one; do ! printf '%s\n' "$removals" | grep -qxF -- "$one" || exit 1; done && continue
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then from=${joined:-$commit^1}; else from=$commit^; fi
-        # A changed line is one taken out and one put in, so only lines beyond those taken out count as added.
-        added=$(in_program git diff --numstat "$from" "$commit" | awk '$1 != "-" { n += $1 - $2 } END { print n + 0 }')
-        if [ "$added" -gt 0 ] || packages_differ "$from" "$commit"; then
-            git log -1 --format="%h %s (adds $added lines or packages for a line that only removes)" "$commit"
+        # A changed line is one taken out and one put in, so only lines beyond those taken out of the same file count as added.
+        added=$(in_program git diff --numstat "$from" "$commit" | awk '$1 != "-" && $1 > $2 { n += $1 - $2 } END { print n + 0 }')
+        if [ "$added" -gt 0 ]; then
+            git log -1 --format="%h %s (adds $added lines for a line that only removes)" "$commit"
+        elif packages_differ "$from" "$commit"; then
+            git log -1 --format="%h %s (changes packages for a line that only removes)" "$commit"
         fi
     done)
     if [ -n "$unasked" ]; then
