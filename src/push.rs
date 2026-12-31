@@ -1,6 +1,7 @@
 //! What the pre-push hook of Git runs. No test, lint or install starts here: each pushed branch is
 //! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
+mod stack;
 mod versions;
 
 use crate::deploy_start::WORK;
@@ -208,6 +209,10 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
         top: git::repository(&full)?,
         default: Default::of(&full, remote, is_all_new)?,
         work: work.filter(|_| is_of_origin),
+        pushed: branches
+            .iter()
+            .map(|(update, name)| ((*name).to_owned(), update.commit.to_owned()))
+            .collect(),
         full,
         remote,
     };
@@ -392,6 +397,8 @@ struct Push<'a> {
     remote: &'a str,
     default: Default,
     work: Option<Work>,
+    /// The commit of each branch that this push brings.
+    pushed: BTreeMap<String, String>,
 }
 
 pub(crate) fn is_proto(branch: &str) -> bool {
@@ -475,6 +482,9 @@ impl Push<'_> {
         if branch.is_proto() {
             let words = "a proto branch, so only the secret scan of its added lines ran";
             return self.scanned_alone(branch, &base, &commit, words);
+        }
+        if let Some(why) = self.behind_its_stack(branch, &commit)? {
+            return Ok(branch.refused(&why));
         }
         if !base.is_empty_remote
             && let Some(refusal) = self.too_long(branch, &base, &commit)?

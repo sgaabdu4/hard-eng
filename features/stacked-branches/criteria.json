@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "outcome": "A branch in a stack is pushed and opened as a request only while it holds the newest commit of the branch below, and each refusal names the step.",
+  "scope": "The push reads the setting that gh pr create reads (branch.<name>.gh-merge-base) for the branch below; the guard of gh pr create and glab mr create asks for that setting when a request goes into a branch that this one is built on. Promotions, fixes for a release branch and pushes to other remotes are no stacks. The push does not fetch, so it judges what the last fetch or this push brings. Assumed: the branch below lives on origin.",
+  "undo": "Revert the commit.",
+  "flow": [
+    "flowchart LR\n  A[branch on<br/>another one] --> B[judged on<br/>the default<br/>branch]",
+    "flowchart LR\n  A[branch on<br/>another one] --> C{newest of the<br/>branch below?}\n  C -- yes --> B[judged as<br/>before]\n  C -- no --> D[refused with<br/>the step]"
+  ],
+  "criteria": [
+    {
+      "id": "push-stack",
+      "text": "A push of a branch in a stack goes only on the newest branch below, also when the whole stack is pushed at once, and names the step for a moved, unknown, unpushed or landed branch below.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it"
+      }
+    },
+    {
+      "id": "request-stack",
+      "text": "A request into a branch below waits for its newest commit and for the setting; a promotion or a fix for a release branch passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/request.rs",
+        "test": "a_request_in_a_stack_waits_for_the_newest_base_and_the_setting"
+      }
+    },
+    {
+      "id": "push-cost",
+      "text": "A push of no stack starts Git no more than before: the settings file is read first.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_push_with_stored_passes_does_the_work_of_its_limit_and_equal_runs_count_the_same"
+      }
+    }
+  ]
+}
