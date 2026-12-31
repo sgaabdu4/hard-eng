@@ -3548,3 +3548,26 @@ fn a_pushed_branch_of_100_commits_takes_the_repairs_of_its_own_checks() -> Fine 
     );
     Ok(())
 }
+
+#[test]
+fn a_branch_pushed_well_within_the_limit_takes_no_more_than_the_limit() -> Fine {
+    let mut project = plain("push-small")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let mut readme = String::from("# Shop\n");
+    for number in 0..3 {
+        readme.push_str(&format!("\nLine {number}.\n"));
+        project.commit("README.md", &readme)?;
+    }
+    git(
+        &project.root,
+        &["push", "-q", "origin", "HEAD:refs/heads/feature"],
+    )?;
+    git(&project.root, &["fetch", "-q", "origin"])?;
+    for number in 3..105 {
+        readme.push_str(&format!("\nLine {number}.\n"));
+        project.commit("README.md", &readme)?;
+    }
+    has(&project.push("feature")?, false, &["105 commits"]);
+    Ok(())
+}
