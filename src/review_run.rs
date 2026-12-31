@@ -1,4 +1,5 @@
 mod cases;
+mod checked;
 mod error_text;
 mod form;
 mod joined;
@@ -860,7 +861,12 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             Ok((text, true))
         }
         Act::Reply(file) => {
-            let Answer { diff, end, reply } = read_answer(file, &change)?;
+            let Answer {
+                diff,
+                end,
+                reply,
+                checked,
+            } = read_answer(file, &change)?;
             let mut life = life.unwrap_or_default();
             if life.has_read(&change) {
                 return refuse(
@@ -895,6 +901,12 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                         "run `{again}` again, and give the whole brief to a separate reviewer session, as a file when the client cuts a long prompt; the reply repeats the end mark that stands below the diff."
                     ),
                 );
+            }
+            if life.rounds.is_empty()
+                && reply.findings().is_empty()
+                && let Some(why) = checked::fault(&change, &checked)?
+            {
+                return bad_reply(file, &why);
             }
             if let Some((at, why)) = of_base::fault(&change, reply.findings())? {
                 let rule = "a fault of the base is seen by a run on the base, and each place of it is a line that this change leaves as it is; any other one is must_fix, or worth_fixing with no word of a run on the base";
@@ -1519,6 +1531,10 @@ const WHOLE_QUESTIONS: &str = "Work through each of these for the whole change b
 - Every way out: when a person leaves a changed page or form by back, close, reload or another link, what happens to what they typed or chose?
 - Twice and at once: what happens on a double press, a retry, or two people doing the same at the same time?
 - Rules of the business: does each amount, unit, rounding, date and word that the change shows or stores follow a stated rule?
+- Late answers: a reply or job that arrives after the person left or opened another tab?
+- Changed underneath: data that changes while an outside form is open?
+- Old callers: callers of the old form during an undo or a rename?
+With no finding, add \"checked\":[\"<file>:<line>\"] to the reply: for each question, a changed line where you walked it.
 
 ";
 /// The most characters of one text of a plan that a brief repeats.
@@ -1593,6 +1609,11 @@ fn brief(
     let end = part.end_mark(change);
     let round = life.map_or(1, |life| life.rounds.len() + 1);
     let old = of_base::commit(change)?;
+    let walked = if round == 1 {
+        ",\"checked\":[\"<file>:<line>\"]"
+    } else {
+        ""
+    };
     let mut out = format!(
         "Review brief: round {round} of {head}
 
@@ -1608,7 +1629,7 @@ In another clone than the one that wrote the change, first run `git fetch` and `
 
 Reply with one JSON object and nothing else, in this form:
 {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[{EXAMPLE_FINDING}]}}
-With no defect, reply {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[]}}. `diff` is always this one text: it says which lines you read. Write for <end mark> the word that follows `End mark:` below the diff. It stands nowhere else. When you do not find it, you have only a part of this brief: say so, and give no reply in this form. When Git cannot run in your session, as inside another sandbox, say so, and give no reply in this form. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>. When a finding is the fault of a repaired point again, by another way or in another place, give it \"again_of\":<number> and no \"point\".
+With no defect, reply {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[]{walked}}}. `diff` is always this one text: it says which lines you read. Write for <end mark> the word that follows `End mark:` below the diff. It stands nowhere else. When you do not find it, you have only a part of this brief: say so, and give no reply in this form. When Git cannot run in your session, as inside another sandbox, say so, and give no reply in this form. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>. When a finding is the fault of a repaired point again, by another way or in another place, give it \"again_of\":<number> and no \"point\".
 Write a file name from the top folder as in the list of changed files. In a name that is not in the list, write a byte outside A-Z a-z 0-9 / . _ - + @ ~ # = , ( ) [ ] {{ }} ! $ & ' and inner spaces as % and two upper-case hex digits.
 
 "

@@ -1753,7 +1753,7 @@ fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result
         let folder = scratch::scratch("decide-small-round-reply")?;
         fs::create_dir_all(&folder)?;
         let file = folder.join("reply.json");
-        fs::write(&file, reviewed::reply_to(&small, "[]"))?;
+        fs::write(&file, reviewed::reply_to(&root, &small, "[]")?)?;
         let out = program()?
             .args(["review", "--base", &case.repo.base, "--reply"])
             .arg(&file)
@@ -1811,7 +1811,7 @@ fn reviewed_on(case: &Case, branch: &str, findings: &str) -> Result<(), Box<dyn 
     let start = git(root, &["merge-base", &case.repo.base, &case.head])?;
     let reply = root.join(".git/reply.json");
     let diff = format!("{start}..{}", case.head);
-    fs::write(&reply, reviewed::reply_to(&diff, findings))?;
+    fs::write(&reply, reviewed::reply_to(root, &diff, findings)?)?;
     let out = reviewed::handed_in(program()?, root, &case.repo.base, &reply, findings)?;
     assert!(out.stdout.starts_with(b"hard-eng review: "), "{out:?}");
     git(root, &["checkout", "-q", "--detach"])?;
@@ -1859,7 +1859,7 @@ fn a_round_of_another_branch_does_not_hide_a_clean_round_before_documents()
     let head = git(root, &["rev-parse", "HEAD"])?;
     let diff = format!("{start}..{head}");
     let reply = root.join(".git/reply.json");
-    fs::write(&reply, reviewed::reply_to(&diff, "[]"))?;
+    fs::write(&reply, reviewed::reply_to(root, &diff, "[]")?)?;
     let out = reviewed::handed_in(program()?, root, &case.repo.base, &reply, "[]")?;
     assert!(out.stdout.starts_with(b"hard-eng review: clean"), "{out:?}");
     judged(&noted(Case { head, ..case })?)?.allows(documents);

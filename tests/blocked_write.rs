@@ -1,5 +1,6 @@
 mod scratch;
 mod support;
+mod walked;
 mod ws;
 
 use hard_eng::blocked::{Blocked, Cause, Kind};
@@ -263,9 +264,11 @@ impl Lab {
         let mark = hard_eng::tools::sha256_hex(format!("end of {diff}").as_bytes());
         let end: String = mark.chars().take(12).collect();
         let file = self.data.join("reply.json");
+        let walked = walked::line(&self.root, &diff)?.ok_or("no changed line")?;
         fs::write(
             &file,
-            json!({ "diff": diff, "end": end, "findings": findings }).to_string(),
+            json!({ "diff": diff, "end": end, "findings": findings, "checked": [walked] })
+                .to_string(),
         )?;
         let file = hard_eng::git::path_text(&file)?;
         self.start(&["review", "--base", "main", "--reply", file])
