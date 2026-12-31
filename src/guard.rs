@@ -4,6 +4,7 @@ mod deploy;
 mod discard;
 mod fed;
 mod git;
+mod git_names;
 mod host;
 mod kill;
 mod live;
@@ -118,6 +119,9 @@ pub(crate) fn refusal_in(
         };
         if reading.kept.iter().any(git::carries_hooks_path) {
             return Some(git::override_refusal("").text());
+        }
+        if reading.kept.iter().any(git::carries_alias) {
+            return Some(git::alias_refusal().text());
         }
         let effects = request::Effects::of(&reading);
         let whole = before.at(&effects, usize::MAX, cwd);
@@ -369,6 +373,9 @@ fn judge(
 ) -> Option<Refusal> {
     unwrap(&mut call, texts);
     let overridden = call.assignments.iter().any(git::carries_hooks_path);
+    if call.assignments.iter().any(git::carries_alias) {
+        return Some(git::alias_refusal());
+    }
     let first = call.words.first().cloned().unwrap_or_default();
     let words = call.words.get(1..).unwrap_or_default();
     let name = program(&first.text);
@@ -382,6 +389,7 @@ fn judge(
             return git::carried_option(words, &call.assignments)
                 .or_else(|| git::judge(words, overridden, base));
         }
+        "curl" | "wget" => host::web(name, words, input, base),
         "gh" | "glab" => {
             let sends = words.iter().any(|word| word.text == "api");
             let filled = around.filter(|_| sends);
