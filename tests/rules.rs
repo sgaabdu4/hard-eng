@@ -1215,6 +1215,25 @@ fn a_test_that_waits_real_seconds_is_reported_and_one_with_a_fake_clock_is_not()
     }
     let patched = "@mock.patch(\"time.sleep\")\ndef test_a(sleep):\n    time.sleep(3)\n";
     assert_eq!(reported(rule, "tests/test_a.py", patched)?, [0u32; 0]);
+    // A patch counts only for the wait that it replaces.
+    for (real, line) in [
+        (
+            "@mock.patch(\"app.worker.sleep\")\ndef test_a(sleep):\n    time.sleep(3)\n",
+            3,
+        ),
+        (
+            "@mock.patch(\"time.sleep\")\ndef test_a(sleep):\n    asyncio.sleep(3)\n",
+            3,
+        ),
+        (
+            "from time import sleep\n@mock.patch(\"time.sleep\")\ndef test_a(s):\n    sleep(3)\n",
+            4,
+        ),
+    ] {
+        assert_eq!(reported(rule, "tests/test_a.py", real)?, [line], "{real}");
+    }
+    let app = "def test_a(monkeypatch):\n    monkeypatch.setattr(app.time, \"sleep\", lambda s: None)\n    time.sleep(3)\n";
+    assert_eq!(reported(rule, "tests/test_a.py", app)?, [0u32; 0]);
     let set = "def test_a(monkeypatch):\n    monkeypatch.setattr(time, \"sleep\", lambda s: None)\n    time.sleep(3)\n";
     assert_eq!(reported(rule, "tests/test_a.py", set)?, [0u32; 0]);
     for file in ["tests/a.test.ts", "tests/a.test.js"] {
@@ -1222,6 +1241,11 @@ fn a_test_that_waits_real_seconds_is_reported_and_one_with_a_fake_clock_is_not()
         assert_eq!(reported(rule, file, dated)?, [2, 3], "{file}");
         let faked = "jest.useFakeTimers();\nawait Bun.sleep(2000);\nBun.sleepSync(1000);\n";
         assert_eq!(reported(rule, file, faked)?, [2, 3], "{file}");
+        // Fake timers leave node:timers/promises real.
+        let promised = "jest.useFakeTimers();\nawait setTimeout(2000);\n";
+        assert_eq!(reported(rule, file, promised)?, [2], "{file}");
+        let named = "import { setTimeout as sleep } from \"node:timers/promises\";\njest.useFakeTimers();\nawait sleep(2000);\n";
+        assert_eq!(reported(rule, file, named)?, [3], "{file}");
     }
     let dart = "void main() {\n  test('a', () async {\n    await Future.delayed(const Duration(seconds: 2));\n  });\n}\n";
     assert_eq!(reported(rule, "test/a_test.dart", dart)?, [3]);
