@@ -61,6 +61,11 @@ impl Slot {
         Slot::of("turn-starts", session.as_bytes())
     }
 
+    /// Whether one session was asked for the issue of a fault of Hard Eng that it told of.
+    pub(super) fn own_fault(session: &str) -> Slot {
+        Slot::of("turn-own-fault", session.as_bytes())
+    }
+
     /// What the last start of one session said.
     pub(super) fn greeted(session: &str) -> Slot {
         Slot::of("turn-greeted", session.as_bytes())
