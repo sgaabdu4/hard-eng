@@ -3435,6 +3435,15 @@ fn only_the_steps_that_the_template_skips_on_purpose_leave_a_job_covered()
     )?];
     let now = now_for(&commits, &commits.head, &commits.base)?;
     let cache = "Run actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
+    let template = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/text/ci.yml"))?;
+    assert!(
+        template
+            .lines()
+            .filter(|line| line.contains("actions/cache@"))
+            .all(|line| line.contains(cache.trim_start_matches("Run "))),
+        "the cache step of text/ci.yml moved: change the skipped cache step of stage to its pin"
+    );
+    let spaced = format!("{cache} ");
     let engine = "Install the pinned engine of Safari";
     let packages = "Install the system packages of that engine";
     let run = ("Run the command", "success");
@@ -3449,6 +3458,12 @@ fn only_the_steps_that_the_template_skips_on_purpose_leave_a_job_covered()
         (vec![("Run the command", "skipped")], Some(conclusion)),
         (vec![("Deploy on push", "skipped"), run], Some(conclusion)),
         (vec![(cache, "failure"), run], Some(conclusion)),
+        (vec![(cache, "cancelled"), run], Some(conclusion)),
+        (
+            vec![("Run actions/cache@v4", "skipped"), run],
+            Some(conclusion),
+        ),
+        (vec![(spaced.as_str(), "skipped"), run], Some(conclusion)),
         (vec![("Set up", "success")], Some(name)),
         (vec![run, run], Some(name)),
     ];
