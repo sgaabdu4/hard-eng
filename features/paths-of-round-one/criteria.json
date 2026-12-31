@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "outcome": "The first review round also asks about late answers, data changed underneath and old callers, and a clean first reply shows a changed line where it looked.",
+  "scope": "The brief of review round one and the reading of a first reply with no finding. A reply with findings and later rounds are unchanged. Assumed: one changed line may stand for several questions, because no cheap check can tie a line to a question. Assumed: in a changed file with no added line (deleted, only shortened, binary, link, submodule), any line from 1 up counts as walked, so nothing is read from Git beyond the change's own diff.",
+  "undo": "Revert the commits of this request.",
+  "flow": [
+    "flowchart LR\n  A[clean first<br/>reply] --> B[recorded]",
+    "flowchart LR\n  A[clean first<br/>reply] --> C{changed line<br/>in checked?}\n  C -->|yes| B[recorded]\n  C -->|no| D[refused]"
+  ],
+  "criteria": [
+    {
+      "id": "three-paths",
+      "text": "The first brief asks about late answers, data changed underneath and old callers, and its clean example holds \"checked\".",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_clean_first_reply_names_a_changed_line_for_each_question_it_walked"
+      }
+    },
+    {
+      "id": "checked-is-changed",
+      "text": "A clean first reply is refused when \"checked\" is missing or empty, or names a file outside the change, or, in a file where the change added lines, a line it did not add.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_clean_first_reply_names_a_line_that_the_change_added_or_removed"
+      }
+    },
+    {
+      "id": "findings-and-later-rounds",
+      "text": "A first reply with a finding, and a clean later round, need no \"checked\".",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_first_reply_with_a_finding_and_a_later_clean_round_name_no_line_walked"
+      }
+    },
+    {
+      "id": "four-questions-kept",
+      "text": "The four questions of 0.1.41 stay in the first brief and stay out of later ones.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/review_run.rs",
+        "test": "the_first_round_works_through_four_fixed_questions_and_a_later_round_does_not"
+      }
+    }
+  ]
+}
