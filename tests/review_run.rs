@@ -599,6 +599,59 @@ fn a_must_fix_point_blocks_and_a_second_one_in_the_same_file_changes_the_approac
     Ok(())
 }
 
+#[test]
+fn a_change_of_approach_names_the_points_that_share_each_file() -> Tested {
+    let lab = Lab::new("review-shared")?;
+    lab.reply(&finding("a.txt", "must_fix", Some(1)))?
+        .is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let second = lab.reply(&finding("a.txt", "must_fix", Some(2)))?;
+    second.is(1, "change approach");
+    for part in [
+        "do not patch these files again. Points that share them: a.txt: point 1 (round 1), point 2 (round 2).",
+        "First name in the commit the one cause these points share",
+    ] {
+        assert!(second.out.contains(part), "{part:?} {second:?}");
+    }
+    for (name, again_of, word) in [
+        ("review-back", "\"again_of\":1,", "change approach"),
+        ("review-new", "", "repair"),
+    ] {
+        let lab = Lab::new(name)?;
+        lab.commit("b.txt", "one\n")?;
+        lab.reply(&finding("a.txt", "must_fix", Some(1)))?
+            .is(1, "repair");
+        lab.commit("a.txt", "second\n")?;
+        let back = finding("b.txt", "must_fix", Some(1))
+            .replace("\"kind\"", &format!("{again_of}\"kind\""));
+        let said = lab.reply(&back)?;
+        said.is(1, word);
+        let told = "a.txt: point 1 (round 1); b.txt: point 2 (round 2); point 2 (round 2) is the fault of point 1 again.";
+        assert_eq!(said.out.contains(told), !again_of.is_empty(), "{said:?}");
+        assert!(!said.out.contains(": ;"), "{said:?}");
+        let again = lab.review(&[])?;
+        assert_eq!(again.out.contains(told), !again_of.is_empty(), "{again:?}");
+        lab.commit("b.txt", "two\n")?;
+        lab.reply(NONE)?.is(0, "clean");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_brief_asks_for_again_of_on_a_fault_that_comes_back() -> Tested {
+    let lab = Lab::new("review-again-of")?;
+    let asked = "Give it \"again_of\":<number of the repaired point>";
+    let first = lab.review(&[])?;
+    first.is_brief(1);
+    assert!(!first.out.contains(asked), "{first:?}");
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let second = lab.review(&[])?;
+    second.is_brief(2);
+    assert!(second.out.contains(asked), "{second:?}");
+    Ok(())
+}
+
 /// #2057: points that move to another file each time never change the approach, so the rounds end by their count, and
 /// no person is asked.
 #[test]

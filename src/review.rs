@@ -24,6 +24,8 @@ pub struct Answer {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     point: Option<NonZeroU32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    again_of: Option<NonZeroU32>,
     place: Place,
     other_places: Vec<Place>,
     kind: Kind,
@@ -82,6 +84,7 @@ impl Finding {
     ) -> Result<Finding, Fault> {
         Ok(Finding {
             point,
+            again_of: None,
             place,
             other_places,
             kind,
@@ -93,6 +96,19 @@ impl Finding {
 
     pub fn point(&self) -> Option<NonZeroU32> {
         self.point
+    }
+
+    pub fn with_again_of(self, again_of: Option<NonZeroU32>) -> Finding {
+        Finding { again_of, ..self }
+    }
+
+    pub fn again_of(&self) -> Option<NonZeroU32> {
+        self.again_of
+    }
+
+    pub(crate) fn files(&self) -> impl Iterator<Item = &str> {
+        let places = std::iter::once(&self.place).chain(&self.other_places);
+        places.map(|place| place.file.as_str())
     }
 
     pub fn place(&self) -> &Place {
@@ -203,6 +219,7 @@ struct RawAnswer {
 #[serde(deny_unknown_fields)]
 struct RawFinding {
     point: Option<NonZeroU32>,
+    again_of: Option<NonZeroU32>,
     place: Object<RawPlace>,
     #[serde(default)]
     other_places: Vec<Object<RawPlace>>,
@@ -247,6 +264,7 @@ impl TryFrom<RawFinding> for Finding {
             raw.trigger,
             raw.remedy,
         )
+        .map(|finding| finding.with_again_of(raw.again_of))
     }
 }
 
@@ -390,6 +408,9 @@ pub enum Fault {
     ClosedPoint(NonZeroU32),
     PointNamedTwice(NonZeroU32),
     DeclineOfUnknownPoint(NonZeroU32),
+    AgainOfOpenPoint(NonZeroU32),
+    PointAndAgainOf(NonZeroU32),
+    AgainOfNoMustFix(NonZeroU32),
     HistoryDamaged,
 }
 
@@ -410,6 +431,13 @@ impl fmt::Display for Fault {
             Fault::ClosedPoint(_) => "the named point is already closed",
             Fault::PointNamedTwice(_) => "two findings of one reply name the same point",
             Fault::DeclineOfUnknownPoint(_) => "a decline names a point that does not exist",
+            Fault::AgainOfOpenPoint(_) => {
+                "a finding gives again_of for a point that the same reply reports as open"
+            }
+            Fault::PointAndAgainOf(_) => "a finding gives both point and again_of",
+            Fault::AgainOfNoMustFix(_) => {
+                "a finding gives again_of for a point that was no must-fix point"
+            }
             Fault::HistoryDamaged => "the history is damaged",
         };
         out.write_str(sentence)
@@ -436,7 +464,21 @@ impl History {
     fn numbered(&self, reply: Reply) -> Result<Vec<Numbered>, Fault> {
         let mut given = self.given();
         let mut round = vec![];
+        let reported: Vec<_> = reply.findings.iter().map(|finding| finding.point).collect();
         for finding in reply.findings {
+            if let Some(of) = finding.again_of {
+                if let Some(number) = finding.point {
+                    return Err(Fault::PointAndAgainOf(number));
+                } else if of.get() > self.given() {
+                    return Err(Fault::UnknownPoint(of));
+                } else if self.declined(of) {
+                    return Err(Fault::DeclinedPoint(of));
+                } else if reported.contains(&Some(of)) {
+                    return Err(Fault::AgainOfOpenPoint(of));
+                } else if self.last_finding(of).map(|held| held.kind) != Some(Kind::MustFix) {
+                    return Err(Fault::AgainOfNoMustFix(of));
+                }
+            }
             let number = match finding.point {
                 Some(number) => {
                     self.check_open(number, Fault::UnknownPoint)?;
@@ -505,16 +547,28 @@ impl History {
 
     /// Each decline with the newest finding of its point, in the order of the declines.
     pub fn declines(&self) -> Vec<(&Finding, &Decline)> {
-        let finding = |number| {
-            let mut told = self.rounds().rev().flatten();
-            told.find(|held| held.number == number)
-        };
         self.entries
             .iter()
             .filter_map(|entry| match entry {
-                Recorded::Declined { decline } => Some((&finding(decline.point)?.finding, decline)),
+                Recorded::Declined { decline } => {
+                    Some((self.last_finding(decline.point)?, decline))
+                }
                 Recorded::Read { .. } => None,
             })
+            .collect()
+    }
+
+    fn last_finding(&self, number: NonZeroU32) -> Option<&Finding> {
+        let mut told = self.rounds().rev().flatten();
+        told.find(|held| held.number == number)
+            .map(|held| &held.finding)
+    }
+
+    pub(crate) fn must_fix_by_round(&self) -> Vec<(NonZeroU32, usize, &Finding)> {
+        let rounds = self.rounds().enumerate();
+        let held = rounds.flat_map(|(at, round)| round.iter().map(move |held| (at + 1, held)));
+        held.filter(|(_, held)| held.finding.kind == Kind::MustFix && !self.declined(held.number))
+            .map(|(round, held)| (held.number, round, &held.finding))
             .collect()
     }
 
@@ -659,8 +713,25 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
     let mut read = history.rounds().rev().map(|round| history.points(round));
     let newest = read.next().ok_or(Fault::NoRound)?;
     let before = read.next().unwrap_or_default();
-    let files: BTreeSet<String> = blocking_files(&before)
-        .intersection(&blocking_files(&newest))
+    let now = blocking_files(&newest);
+    let mut files: BTreeSet<&str> = blocking_files(&before)
+        .intersection(&now)
+        .copied()
+        .collect();
+    for Point { finding, .. } in newest.iter().filter(|point| point.blocks()) {
+        let Some(of) = finding.again_of else {
+            continue;
+        };
+        files.extend(finding.files());
+        files.extend(
+            history
+                .last_finding(of)
+                .into_iter()
+                .flat_map(Finding::files),
+        );
+    }
+    let files: BTreeSet<String> = files
+        .iter()
         .filter(|file| input.files.get(**file) != Some(&FileState::Left))
         .map(|file| file.to_string())
         .collect();
@@ -681,10 +752,7 @@ pub fn decide(input: &Loop) -> Result<Decision, Fault> {
 pub(crate) fn blocking_files(points: &[Point]) -> BTreeSet<&str> {
     let findings = points.iter().filter(|point| point.blocks());
     findings
-        .flat_map(|Point { finding, .. }| {
-            std::iter::once(&finding.place).chain(&finding.other_places)
-        })
-        .map(|place| place.file.as_str())
+        .flat_map(|Point { finding, .. }| finding.files())
         .collect()
 }
 
