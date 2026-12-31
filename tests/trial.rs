@@ -308,7 +308,7 @@ fn install_project() -> Result<PathBuf, Box<dyn Error>> {
         "",
     )?
     .passed()?;
-    let wrote = "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json";
+    let wrote = "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json, .claude/output-styles/plain-ste.md, .worktreeinclude";
     assert_eq!(said.out.lines().next(), Some(wrote));
     let agents = fs::read_to_string(project.join("AGENTS.md"))?;
     assert!(agents.contains(include_str!("../text/block.md").trim()));
