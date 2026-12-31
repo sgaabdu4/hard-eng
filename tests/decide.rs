@@ -3137,6 +3137,48 @@ fn a_move_of_bun_versions_needs_no_review_and_its_jobs_stay_due() -> Result<(), 
     Ok(())
 }
 
+/// The root and `web`, each with a lock of its own, and `web` listed in `settings`.
+fn with_a_folder_of_its_own(name: &str, settings: &str) -> Result<Case, Box<dyn Error>> {
+    let repo = repo(name, false)?;
+    fs::remove_dir_all(repo.root.join("packages"))?;
+    let lock = fs::read_to_string(repo.root.join("bun.lock"))?;
+    let (_, packages) = lock.split_once("  \"packages\": {").ok_or("packages")?;
+    let kept: String = packages
+        .split_inclusive('\n')
+        .filter(|line| !line.contains("@fixture/"))
+        .collect();
+    let manifest = "{\"name\": \"web\", \"devDependencies\": {\"@types/bun\": \"1.4.5\"}}\n";
+    let locked = format!(
+        "{{\n  \"lockfileVersion\": 2,\n  \"configVersion\": 1,\n  \"workspaces\": {{\n    \"\": {{\n      \"name\": \"web\",\n      \"devDependencies\": {{\n        \"@types/bun\": \"1.4.5\",\n      }},\n    }},\n  }},\n  \"packages\": {{{kept}"
+    );
+    write_all(
+        &repo,
+        &[
+            ("hard-eng.json", settings),
+            ("package.json", manifest),
+            ("bun.lock", &locked),
+            ("web/package.json", manifest),
+            ("web/bun.lock", &locked),
+        ],
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "web"])?;
+    let case = case_from(repo, "", |repo| bump(repo, "web/", "1.4.6"))?;
+    let base = &case.repo.base;
+    git(&case.repo.root, &["checkout", "-q", "--detach", base])?;
+    Ok(case)
+}
+
+#[test]
+fn a_move_of_versions_in_a_listed_folder_needs_no_review() -> Result<(), Box<dyn Error>> {
+    let listed = "{\"schema_version\": 1, \"packages\": [\"web\"], \"deploy_units\": []}\n";
+    judged(&with_a_folder_of_its_own("decide-versions-listed", listed)?)?.allows(VERSIONS);
+    let unlisted = "{\"schema_version\": 1, \"deploy_units\": []}\n";
+    let case = with_a_folder_of_its_own("decide-versions-unlisted", unlisted)?;
+    judged(&case)?.line("review-missing: ")?;
+    Ok(())
+}
+
 #[test]
 fn a_damaged_review_refuses_a_move_of_versions_too() -> Result<(), Box<dyn Error>> {
     let case = moved_versions("decide-versions-damaged", "", |repo| {
