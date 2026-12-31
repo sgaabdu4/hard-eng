@@ -148,7 +148,29 @@ pub(super) fn read(
         .map_err(|error| vec![format!("it is not the JSON of the brief: {error}")])?;
     let mut faults = Vec::new();
     if reply.look != mark(&owed) {
-        faults.push("its \"look\" is not the mark of the present brief".to_owned());
+        let found = reply.screens.iter().flat_map(|read| &read.points);
+        let kept: Vec<String> = found
+            .map(|one| {
+                let line = |text: &str| crate::plain::one_line(text);
+                let (place, claim) = (line(&one.place), line(&one.claim));
+                format!(
+                    "{} at {place}: {claim}; remedy: {}",
+                    line(&one.rule),
+                    line(&one.remedy)
+                )
+            })
+            .collect();
+        let carry = if kept.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ". Carry its points into the reply to the present brief where they still hold: {}",
+                kept.join(" | ")
+            )
+        };
+        faults.push(format!(
+            "its \"look\" is not the mark of the present brief{carry}"
+        ));
     }
     let given: BTreeSet<usize> = reply.screens.iter().map(|one| one.screen).collect();
     if given != (1..=owed.len()).collect() || given.len() != reply.screens.len() {
