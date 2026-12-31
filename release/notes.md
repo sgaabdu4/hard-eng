@@ -2,6 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.38
 
+- **Faults of the base:** a reader who runs the trigger of a finding on the base and sees the same fault there says so at the start of the claim. Such a fault holds no change: review asks to record it as an issue or a card before the next round. A line that the change copies is new code.
 - **Fewer commands:** `hard-eng fold` is gone, because nothing used it. Its review and verify join tests stay.
 - **Gate:** the lint part fails on a command that nothing names, and on a line of these notes that no new test proves.
 - **Lost checks:** a Dart test file can go when an untouched file of its name already holds each of its tests with every check.
