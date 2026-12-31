@@ -187,6 +187,9 @@ pub(super) fn place(
             json!({ "commit": "", "pr": "", "sessionUrl": false }),
         );
     }
+    if name == CLAUDE && value.get("outputStyle").is_none() {
+        object.append("outputStyle", json!("Plain STE"));
+    }
     for &(event, read) in after_tool(name) {
         let groups = hooks
             .array_value_or_create(event)
