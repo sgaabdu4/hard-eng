@@ -141,14 +141,14 @@ proved_notes() {
     fi
     # Each commit that changes the program names the line of the notes that it is for: code that no line names is a part nobody asked for.
     # One release can hold more than one version, so the lines of each version written since the last tag count.
-    # The lines of every version that release/notes.md still holds: a release can hold more than one, and a line that went
-    # takes the right of its code with it.
-    leads=$(awk '/^## New in / { on = 1; next } /^(## |\*\*Do )/ { on = 0 } on && /^[-*+] /' release/notes.md |
-        sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//' | sort -u)
+    # The lines of this version as the notes hold them: a release that holds more than one version holds all their lines
+    # under this heading, and a line that went takes the right of its code with it.
+    leads=$(printf '%s\n' "$lines" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//' | sort -u)
     # A merge counts only for what it changes itself, beyond both sides.
     unasked=$(git log --format=%H "$last..HEAD" | while IFS= read -r commit; do
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then
-            [ -n "$(git diff-tree --cc --name-only --no-commit-id "$commit" -- $program_paths)" ] || continue
+            joined=$(git merge-tree --write-tree "$commit^1" "$commit^2" 2>/dev/null | head -n 1) || :
+            [ -z "$joined" ] || ! git diff --quiet "$joined" "$commit" -- $program_paths || continue
         else
             [ -n "$(git diff-tree --no-commit-id --name-only -r "$commit" -- $program_paths)" ] || continue
         fi
@@ -184,12 +184,12 @@ proved_notes() {
             (Gone:*)
                 name=${proof#Gone: }
                 grep -qxF -- "$name" "$lists/gone" || echo "$lead: no commit since $last says Gone: $name"
-                # What it names was in the last version and is not in this one: a test, or text that a commit took out.
+                # What it names was in the last version and is not in this one: a test, a check, a rule or a command.
                 if grep -qxF -- "$name" "$lists/before"; then
                     ! grep -qxF -- "$name" "$lists/now" || echo "$lead: Gone: $name, but the test is still here"
-                elif ! git -c diff.noprefix=false diff --no-ext-diff --no-color "$last" HEAD -- . ':!release' ':!*.md' | grep '^-' | grep -qF -- "$name"; then
-                    echo "$lead: Gone: $name names nothing that a change since $last took out"
-                elif listed_by_git -qF -e "$name" -- . ':!release' ':!*.md'; then
+                elif ! { names_of_commit "$last"; commands_of "$last"; } | grep -qxF -- "$name"; then
+                    echo "$lead: Gone: $name names no test, check, rule or command of $last"
+                elif { names_of_commit HEAD; commands_of HEAD; } | grep -qxF -- "$name"; then
                     echo "$lead: Gone: $name, but it is still here"
                 fi
                 ;;
@@ -369,6 +369,11 @@ names_of_commit() {
         }
     }'
     listed_by_git -hE '^- [0-9]+: ' "$1" -- .agents/review.md | sed 's/^- \([0-9]*\): /rule \1: the question /'
+}
+
+# The commands of the program in a commit, as src/cli.rs reads them.
+commands_of() {
+    listed_by_git -hoE '^ *\["[a-z][a-z-]*"' "$1" -- src/cli.rs | sed 's/.*"\(.*\)"/\1/' || :
 }
 
 # What the commits since origin/main take away stands in one of their messages, with its reason.
@@ -758,7 +763,7 @@ case "$#:${1:-}:${2:-}" in
     1:lint:) lint ;;
     1:code:)
         # A column is of committed code: the hash is of HEAD.
-        if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+        if [ -n "$(git status --porcelain --untracked-files=no)$(git status --porcelain --untracked-files=all -- $program_paths)" ]; then
             echo "gate: the checkout has changes that are not committed, so no code of a commit names what is measured. Commit them first." >&2
             exit 1
         fi
