@@ -23,7 +23,7 @@ enum Event {
 /// A higher number makes every session slower, so it needs a reason.
 const MOST: [(Event, usize, u64); 7] = [
     (Event::Refusal, 0, 10),
-    (Event::GuardWithGit, 3, 10),
+    (Event::GuardWithGit, 2, 10),
     (Event::Guard, 0, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
