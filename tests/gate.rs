@@ -825,6 +825,10 @@ fn ruled(world: &World) -> Result<PathBuf, Box<dyn Error>> {
     fs::write(root.join("rules/b.yml"), "id: no-loop\nlanguage: Python\n")?;
     fs::write(root.join("RULES.md"), RULED)?;
     fs::write(root.join(".agents/review.md"), "- 2: Is it so?\n")?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"hard-eng\"\nversion = \"0.1.0\"\n",
+    )?;
     git_in(&root, &["init", "-q", "-b", "main"])?;
     commit_all(&root, "base")?;
     git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
@@ -914,7 +918,8 @@ fn the_lint_part_refuses_a_command_that_nothing_names_and_a_new_door_for_tests()
         "Run `hard-eng two --base <commit>` first.\n",
     )?;
     commit_all(&root, "a guide names two")?;
-    assert_eq!(world.gate_in(&root, &["lint"], &[])?.code, Some(0));
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
     fs::remove_file(root.join("guide.md"))?;
     let gate = fs::read_to_string(root.join("gate.sh"))?;
     let door = gate.replace("\ndoors='apps ", "\ndoors='two apps ");
@@ -942,6 +947,7 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     let world = World::new("gate-notes", &["one::works"])?;
     let root = ruled(&world)?;
     fs::write(root.join("rules/c.yml"), "id: old-part\nlanguage: Go\n")?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.1.0\"\n")?;
     commit_all(&root, "the old part")?;
     git_in(&root, &["tag", "hard-eng-0.1.0"])?;
     fs::remove_file(root.join("rules/c.yml"))?;
@@ -991,10 +997,19 @@ fn the_lint_part_refuses_a_note_of_a_new_version_that_no_new_test_proves() -> Te
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
         ran.err
-            .contains("adds 1 lines for a line that only removes"),
+            .contains("adds 1 lines or packages for a line that only removes"),
         "{}",
         ran.err
     );
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // A line that a removal changes on its way is no line added.
+    fs::write(
+        root.join("src/cli.rs"),
+        COMMANDS.replace("one(rest),", "one(rest), // the rest"),
+    )?;
+    commit_all(&root, "Callers\n\nNotes: Old part")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
     git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
     // A version that is not out has its lines.
     fs::write(
@@ -1270,7 +1285,11 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
     let pass = "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nCOLUMN PASS: 0.2.0 against 0.1.0\n";
     fs::write(&column, format!("code 0\n{pass}"))?;
     commit_all(&root, "measured elsewhere")?;
+    // A branch of work is only told; a request into main stops.
     let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "a branch of work: {}", ran.err);
+    assert!(ran.err.contains("not yet of this code"), "{}", ran.err);
+    let ran = world.gate_in(&root, &["lint"], &main)?;
     assert_eq!(ran.code, Some(1), "a column of other code: {}", ran.err);
     let code = ran
         .err
@@ -1299,7 +1318,7 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
     assert!(ran.err.contains("not committed"), "{}", ran.err);
     git_in(&root, &["checkout", "-q", "--", "src/sums.rs"])?;
     fs::write(&column, format!("code {code}\ncode 1\n{pass}"))?;
-    let ran = world.gate_in(&root, &["lint"], &[])?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains("more than one code"), "{}", ran.err);
     // The scripts that the program holds are its code.
@@ -1324,7 +1343,7 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
         ),
     ] {
         fs::write(&column, text)?;
-        let ran = world.gate_in(&root, &["lint"], &[])?;
+        let ran = world.gate_in(&root, &["lint"], &main)?;
         assert_eq!(ran.code, Some(1), "{}", ran.err);
         assert!(ran.err.contains(why), "{why}: {}", ran.err);
     }
@@ -1338,6 +1357,30 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
         "{}",
         ran.err
     );
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    // The column of the version before stays in the file: it is no column of the next one, which a branch of work may
+    // push before it is measured, and which goes into main only measured.
+    git_in(&root, &["tag", "hard-eng-0.2.0"])?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.3.0\"\n")?;
+    fs::write(
+        root.join("release/notes.md"),
+        "## New in 0.3.0\n\n- **More:** it adds more.\n",
+    )?;
+    fs::write(root.join("release/proof.tsv"), "More\tone::more\n")?;
+    fs::write(
+        root.join("tests/one.rs"),
+        format!("{three}// more\n\n#[test]\nfn more() {{ run(); }}\n"),
+    )?;
+    commit_all(&root, "Version 0.3.0")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("0.3.0 goes into main unmeasured"),
+        "{}",
+        ran.err
+    );
     Ok(())
 }
 
@@ -1347,6 +1390,8 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
 fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     let world = World::new("gate-asked", &["one::works", "one::adds"])?;
     let root = ruled(&world)?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.1.0\"\n")?;
+    commit_all(&root, "0.1.0")?;
     git_in(&root, &["tag", "hard-eng-0.1.0"])?;
     fs::create_dir_all(root.join("release"))?;
     fs::write(root.join("src/sums.rs"), "pub fn sum() {}\n")?;
@@ -1491,6 +1536,27 @@ fn the_lint_part_refuses_code_that_no_line_of_the_notes_names() -> Tested {
     git_in(&root, &["tag", "hard-eng-0.2.0"])?;
     fs::write(root.join("src/late.rs"), "pub fn late() {}\n")?;
     commit_all(&root, "Late: no version\n\nNotes: Sums")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(
+        ran.err.contains("changed since hard-eng-0.2.0"),
+        "{}",
+        ran.err
+    );
+    // A new package is a change of the program too; a new version of Hard Eng itself is not.
+    git_in(&root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"hard-eng\"\nversion = \"0.2.1\"\n",
+    )?;
+    commit_all(&root, "the own version only")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    fs::write(
+        root.join("Cargo.lock"),
+        "[[package]]\nname = \"hard-eng\"\nversion = \"0.2.1\"\n\n[[package]]\nname = \"dep\"\nversion = \"2.0.0\"\n",
+    )?;
+    commit_all(&root, "a new package")?;
     let ran = world.gate_in(&root, &["lint"], &[])?;
     assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(
