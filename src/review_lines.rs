@@ -1,5 +1,5 @@
 use crate::forms;
-use crate::git::{self, Between, GitError, MergeBaseError};
+use crate::git::{self, Between, GitError, MergeBaseError, TreeJoin};
 use crate::review::{Changed, FileState};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
@@ -11,8 +11,10 @@ pub struct RoundLines {
     pub files: BTreeMap<String, FileState>,
     /// Files whose lines Git cannot show; `review::decide` would count a line of such a file as base.
     pub unknown: BTreeSet<String>,
-    /// Whether the newest read head has another merge base with the base commit than the first one; then each branch line is a repair line.
+    /// Whether the newest read head has another merge base with the base commit than the first one.
     pub rebased: bool,
+    /// Whether Git cannot replay the change of the first read head onto the newest merge base; then each branch line is a repair line.
+    pub origin_unknown: bool,
 }
 
 /// The read heads count from 1, the oldest first.
@@ -40,6 +42,12 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
         return Err(vec![Fault::NoHead]);
     };
     let rebased = bases.first() != bases.last();
+    let since = match (earlier.first(), bases.first()) {
+        (Some(first), _) if !rebased => Some((*first).to_owned()),
+        (Some(first), Some(first_base)) => replayed(root, [first_base, newest_base, first]),
+        _ => None,
+    };
+    let origin_unknown = rebased && since.is_none();
     let unread = |place: usize| move |_: GitError| vec![Fault::Unread(head(place))];
     let last = earlier.len();
     let mut unknown = BTreeSet::new();
@@ -57,16 +65,16 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
                 BTreeSet::new()
             }
         };
-        let repair = if rebased {
+        let repair = if origin_unknown {
             branch.clone()
         } else {
             BTreeSet::new()
         };
         changed.insert(path, Changed { branch, repair });
     }
-    if let Some(first) = earlier.first().filter(|_| !rebased) {
+    if let Some(first) = since {
         let since_first =
-            git::added_between_matching(root, first, newest, |path| has_lines.contains(path));
+            git::added_between_matching(root, &first, newest, |path| has_lines.contains(path));
         for (path, change) in since_first.map_err(unread(last))? {
             let Some(file) = changed.get_mut(&path) else {
                 continue;
@@ -92,7 +100,18 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
         files,
         unknown,
         rebased,
+        origin_unknown,
     })
+}
+
+/// The tree of the first read head's change on the newest merge base, where Git replays it with no conflict.
+fn replayed(root: &Path, sides: [&str; 3]) -> Option<String> {
+    let objects = git::ObjectGit::open(root).ok()?;
+    let empty = git::empty_tree(root).ok()?;
+    match objects.join_read(&empty, sides) {
+        Ok(TreeJoin::Tree(tree)) => Some(tree),
+        Ok(TreeJoin::Conflict) | Err(_) => None,
+    }
 }
 
 /// The merge base of the base commit with each read head, or every fault of the given commits.
