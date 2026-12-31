@@ -1,14 +1,17 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.38
+## New in 0.1.39
 
-- **Faults of the base:** a reader who runs the trigger of a finding on the base and sees the same fault there says so at the start of the claim. Such a fault holds no change: review asks to record it as an issue or a card before the next round. A line that the change copies is new code.
-- **What a change does not need:** review also asks, as worth fixing, for a part nobody would miss or a second way to do what the repository already does. Such a point stops nothing.
-- **Fewer commands:** `hard-eng fold` is gone, because nothing used it. Its review and verify join tests stay.
-- **Gate:** the lint part fails on a command that nothing names, and on a line of these notes that no new test proves.
-- **Lost checks:** a Dart test file can go when an untouched file of its name already holds each of its tests with every check.
+- **Pictures in requests:** `request write` shows each changed screen before and after. A new plan draws how the way changes, and the request shows it under "How it works". Pictures that cannot be read leave the screens out and keep the body.
+- **Time limit of verify:** the time limit of the hosted job verify is a setting, and a hand edit of it names the setting.
+- **Questions:** with two questions open, the words of an option that only one of them offers answer it.
+- **Push:** a pushed branch of the most commits takes up to ten more, so it can repair its own checks.
+- **Turn end:** a check that runs out of time holds the turn end once for those files. A second time-out of the same files only tells.
+- **Add-ons:** the board, security review and diagrams add-ons are linked as skills of the user and kept in step with the program. The session start names a project's own copy of an add-on that is not this version's.
+- **Verify:** a file that changed during the run is named, with both ways out.
+- **Guard:** a push or a merge by another way than `git push` or `gh` stops as they do.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.38/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.39/text/pages/update.md).
 
 ## What it does
 
@@ -47,7 +50,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.38-linux-x64.gz` and `hard-eng-0.1.38-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.39-linux-x64.gz` and `hard-eng-0.1.39-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
