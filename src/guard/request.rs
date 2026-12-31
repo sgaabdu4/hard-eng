@@ -383,6 +383,11 @@ pub(super) struct Surroundings<'s> {
 }
 
 impl Surroundings<'_> {
+    /// The folder where the command stands, when it is known.
+    pub(super) fn folder(&self) -> Option<&Path> {
+        self.before.folder.path(self.cwd)
+    }
+
     /// The word with the folder of the shell in the place of `$PWD`.
     fn filled(&self, word: &Word) -> Word {
         let here = self.before.folder.path(self.cwd).and_then(Path::to_str);

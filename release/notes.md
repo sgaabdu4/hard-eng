@@ -4,6 +4,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 - **Journeys and agent texts:** two guides come back from the old skills, `hard-eng read journeys` before an end-to-end test and `hard-eng read agent-texts` before a skill or agent text. The start block gets 7 bytes shorter.
 - **Programs no job judges:** a changed program in a language that no job builds or tests, such as Rust, Go or Swift outside a Flutter app, is no pass in `check`, `verify` and the push until `hard-eng.json` names what judges it under `not_judged`. The platform folders of a Flutter app count as built by Flutter; those of a Flutter plugin do not.
+- **Guard:** a push or a merge by another way than `git push` or `gh` stops as they do. A Git alias is judged by the command it runs, `git send-pack` is refused, and a write to the API of GitHub or GitLab through `curl` or `wget` is judged as through `gh api`.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.43/text/pages/update.md).
 

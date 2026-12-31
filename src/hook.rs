@@ -151,8 +151,9 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let mut thrown = Vec::new();
             guard::refusal_in(command, &place, Some(&event.cwd), &mut thrown)
                 .or_else(|| {
+                    // Only a git command can push, so other commands are not read twice.
                     let folders = command
-                        .contains("push")
+                        .contains("git")
                         .then(|| guard::pushed_from(command, &event.cwd));
                     let mut folders = folders.into_iter().flatten();
                     folders.find_map(|folder| unchecked_push(&event, &folder))
@@ -262,15 +263,18 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
     }
 }
 
-/// Why a push from this folder is not checked, where the project pins its program and the hook cannot be written.
+/// Why a push from this folder is not checked, where the project pins its program: its pre-push hook is gone or changed
+/// and cannot be written again here.
 fn unchecked_push(event: &Event, folder: &Path) -> Option<String> {
     let root = if *folder == event.cwd {
         project(event).ok()?
     } else {
         nearest(&[real(folder).ok()?]).ok()?
     };
+    // A project that does not pin the program gets no hook from Hard Eng, so its pushes are not stopped.
     root.join(install::pin::LOCK).is_file().then_some(())?;
-    match install::push_hook_gap(&root, true)? {
+    // A push can name its address, so the clone needs the hook also with no named remote.
+    match install::push_hook_gap(&root, (true, true))? {
         PushHookGap::Written(_) => None,
         PushHookGap::Open(why, next) => Some(format!("{why} {}", next_step(event, &root, next))),
     }
@@ -341,7 +345,7 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
     let (tree, commit, branch, gap) = std::thread::scope(|scope| {
-        let gap = scope.spawn(|| install::push_hook_gap(&root, true));
+        let gap = scope.spawn(|| install::push_hook_gap(&root, (true, false)));
         scope.spawn(|| fill_analyzer(&root));
         scope.spawn(|| (!is_helper).then(|| newest::ask(&root)));
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());
