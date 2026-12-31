@@ -1,6 +1,7 @@
 use crate::evals::Fault;
 use crate::host::{Job, Pull};
 use crate::jobs;
+use crate::packages::unix_seconds;
 use crate::record::{Kind, Outcome, Record, Writer, decimal};
 use std::collections::BTreeMap;
 use std::fmt;
@@ -98,6 +99,7 @@ pub enum Reason {
     Eval(Fault),
     ProjectRed { check: String, ended: String },
     ProjectOpen { check: String, status: String },
+    TooSlow { job: String, took: u64, limit: u64 },
 }
 
 impl Reason {
@@ -156,6 +158,7 @@ impl Reason {
             Reason::Eval(fault) => fault.word.text(),
             Reason::ProjectRed { .. } => "project-check-red",
             Reason::ProjectOpen { .. } => "project-check-open",
+            Reason::TooSlow { .. } => "ci-too-slow",
         }
     }
 
@@ -218,8 +221,35 @@ impl Reason {
             Reason::Eval(fault) => fault.why.clone(),
             Reason::ProjectRed { check, ended } => format!("{check} ended with {ended} for the head commit, and a red check of the project stops a merge too. Next step: read its log, repair the cause and push, or run it again when the cause was outside the change"),
             Reason::ProjectOpen { check, status } => format!("{check} is {status} for the head commit, not completed. Next step: wait for its end, then run the command again"),
+            Reason::TooSlow { job, took, limit } => format!("job {job} took {}, the project's limit (ci_seconds in hard-eng.json) is {}. Make it faster, or raise the limit in its own request.", minutes(*took), minutes(*limit)),
         }
     }
+}
+
+fn minutes(seconds: u64) -> String {
+    match (seconds / 60, seconds % 60) {
+        (minutes, 0) => format!("{minutes} min"),
+        (minutes, rest) => format!("{minutes} min {rest} s"),
+    }
+}
+
+/// The host jobs of the expected ones that ran longer than the limit, from their start to their end.
+pub(crate) fn too_slow(jobs: &[Job], expected: &[String], limit: Option<u64>) -> Vec<Reason> {
+    let Some(limit) = limit else {
+        return Vec::new();
+    };
+    let is_expected = |job: &&Job| {
+        let mut hosts = expected.iter().filter_map(|name| jobs::host_job(name));
+        hosts.any(|host| job.name == host)
+    };
+    let slow = |job: &Job| {
+        let at = |time: &Option<String>| time.as_deref().and_then(unix_seconds);
+        let took = at(&job.completed_at)? - at(&job.started_at)?;
+        let took = u64::try_from(took).ok().filter(|took| *took > limit)?;
+        let job = job.name.clone();
+        Some(Reason::TooSlow { job, took, limit })
+    };
+    jobs.iter().filter(is_expected).filter_map(slow).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
