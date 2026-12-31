@@ -100,16 +100,12 @@ fn marked(pair: &Pair, folder: &Path) -> Result<Option<(usize, Pair)>, String> {
     if !changed.is_shown() {
         return Ok(None);
     }
-    let write = |picture: &picture_marks::Picture| -> Result<PathBuf, String> {
+    let write = |picture: &picture_marks::Picture, side: &str| -> Result<PathBuf, String> {
         let bytes = picture_marks::written(&picture_marks::marked(picture, &changed.boxes))
             .ok_or_else(|| format!("{}: the marked picture cannot be written", pair.name))?;
-        let path = folder.join(format!("{}.png", crate::tools::sha256_hex(&bytes)));
-        fs::create_dir_all(folder)
-            .and_then(|()| fs::write(&path, bytes))
-            .map_err(|error| format!("{}: {error}", git::shown(&path)))?;
-        Ok(path)
+        stored(folder, &format!("{} {side}", pair.name), &bytes)
     };
-    let (before, after) = (write(&old)?, write(&new)?);
+    let (before, after) = (write(&old, "before")?, write(&new, "after")?);
     Ok(Some((
         changed.share,
         Pair {
@@ -155,11 +151,7 @@ fn kept(root: &Path, from: &str) -> Result<Vec<Pair>, String> {
             let Some(bytes) = git::file_at(root, rev, &name).map_err(told)? else {
                 return Ok(None);
             };
-            let path = folder.join(format!("{}.png", crate::tools::sha256_hex(&bytes)));
-            fs::create_dir_all(&folder)
-                .and_then(|()| fs::write(&path, bytes))
-                .map_err(|error| format!("{}: {error}", git::shown(&path)))?;
-            Ok(Some(path))
+            stored(&folder, &format!("{file} {rev}"), &bytes).map(Some)
         };
         if let Some(after) = write(&head)? {
             pairs.push(Pair {
@@ -170,4 +162,16 @@ fn kept(root: &Path, from: &str) -> Result<Vec<Pair>, String> {
         }
     }
     Ok(pairs)
+}
+
+/// Writes a picture under a name of its own: `gh` attaches no file twice, and two screens can look alike.
+fn stored(folder: &Path, told: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    let mut named = told.as_bytes().to_vec();
+    named.push(0);
+    named.extend_from_slice(bytes);
+    let path = folder.join(format!("{}.png", crate::tools::sha256_hex(&named)));
+    fs::create_dir_all(folder)
+        .and_then(|()| fs::write(&path, bytes))
+        .map_err(|error| format!("{}: {error}", git::shown(&path)))?;
+    Ok(path)
 }
