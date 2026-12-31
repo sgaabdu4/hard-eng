@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "A request shows each changed screen before and after, and the way it works before and after.",
-  "scope": "The pictures that `look` took, and the pictures that tests keep in Git. At most four screens are shown, more are counted. On GitLab nothing is shown. No check asks for the pictures. A new plan draws the way before and the new way in Mermaid, or says in a sentence why it stays; a plan of repairs only needs none.",
+  "outcome": "A request shows each clearly changed screen before and after with a red box around the change, and the way it works before and after.",
+  "scope": "The pictures that `look` took, and the pictures that tests keep in Git. A red box marks each changed place in both pictures; a screen whose boxes cover less than 4 thousandths of it is only counted. At most four screens are shown, the largest change first, more are counted. On GitLab no picture is shown. No check asks for the pictures. A new plan draws the way before and the new way in Mermaid, or says in a sentence why it stays; a plan of repairs only needs none. A picture beside a Flutter test counts as one of the test.",
   "undo": "Revert the commit.",
   "criteria": [
     {
@@ -20,6 +20,15 @@
         "kind": "test",
         "file": "tests/request.rs",
         "test": "write_shows_each_picture_of_a_test_before_and_after_and_no_other_picture"
+      }
+    },
+    {
+      "id": "marks",
+      "text": "A changed picture of a test, also one beside a Flutter test, gets a red box around the change in both pictures, and a small change is counted, not shown.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/request.rs",
+        "test": "write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change"
       }
     },
     {
