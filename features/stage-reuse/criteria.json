@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "outcome": "A push after a green merged request reuses the results of its check and verify jobs again, so the same tree is not judged twice.",
+  "scope": "Only how stage reads the jobs and records of the request run. A job counts only with exactly one step Run the command that passed; a skipped step leaves it covered only for the cache step of the template, by its full pin, and the two Safari install steps. A record is read only from the folder of the run tree; the copies under whole/ are not read. Keys, trust of the run and the rest of stage stay as they are. Both repair tests failed without the fix and pass with it; the test through the program fails with the 0.1.41 program.",
+  "undo": "Revert the commits of this request.",
+  "flow": "The way stays the same, because only which steps and which record file count is repaired.",
+  "criteria": [
+    {
+      "id": "skipped-step",
+      "text": "A job whose template skipped its cache step or a Safari install step stays covered; any other skipped or failed step, a skipped or missing Run the command, or two of them refuse it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_host.rs",
+        "test": "only_the_steps_that_the_template_skips_on_purpose_leave_a_job_covered"
+      }
+    },
+    {
+      "id": "record-folder",
+      "text": "Only the record in the folder of the run tree is read, so the copies that check keeps for the whole project make it no longer ambiguous.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_host.rs",
+        "test": "only_the_record_in_the_folder_of_the_run_tree_is_read"
+      }
+    },
+    {
+      "id": "through-the-program",
+      "text": "Through the program, a request job with a skipped cache step and a record that stands three times reaches the judgement of its key.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/stage_run.rs",
+        "test": "a_push_through_the_binary_reads_a_request_job_whose_cache_step_was_skipped_and_whose_record_stands_three_times"
+      }
+    }
+  ]
+}
