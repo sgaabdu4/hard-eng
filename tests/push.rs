@@ -1325,20 +1325,6 @@ fn a_branch_in_a_stack_is_pushed_only_on_the_newest_branch_below_it() -> Fine {
         true,
         &["lower: pass", "upper: pass"],
     );
-    // The branch below lands by a squash, this one is rebased onto the default branch, and the setting is old.
-    run(&["switch", "-q", "-C", "main", "origin/main"])?;
-    project.commit("docs/lower.md", "# Lower again\n\nSquashed.\n")?;
-    run(&["push", "-q", "origin", "main"])?;
-    run(&["switch", "-q", "upper"])?;
-    run(&["rebase", "-q", "--onto", "origin/main", "lower"])?;
-    let old = "shares with origin/lower only commits that the base branch holds";
-    has(
-        &project.push("upper")?,
-        false,
-        &[old, "git config --unset branch.upper.gh-merge-base"],
-    );
-    unset(&project)?;
-    has(&project.push("upper")?, true, &["upper: pass"]);
     // A commit pushed by its id is of no branch, so the setting of the checked-out one does not judge it.
     let main = git(&project.root, &["rev-parse", "origin/main"])?;
     let by_id = format!("{main} {main} refs/heads/elsewhere {NONE}\n");
@@ -1357,14 +1343,18 @@ fn a_branch_below_rebased_onto_a_newer_default_branch_still_holds_this_one() -> 
         git(&project.root, args)?;
         Ok(())
     };
+    // The default branch changes a line near the one of the branch below, so the rebase changes its patch too.
+    let lines = |b: &str, e: &str| format!("a\n{b}\nc\nd\n{e}\nf\ng\n");
+    project.commit("docs/shared.md", &lines("b", "e"))?;
+    run(&["push", "-q", "origin", "HEAD:main"])?;
     run(&["switch", "-q", "-c", "lower"])?;
-    project.commit("docs/lower.md", "# Lower\n")?;
+    project.commit("docs/shared.md", &lines("b", "E"))?;
     run(&["push", "-q", "origin", "lower"])?;
     run(&["switch", "-q", "-c", "upper"])?;
     project.commit("docs/upper.md", "# Upper\n")?;
     run(&["config", "branch.upper.gh-merge-base", "lower"])?;
     run(&["switch", "-q", "-C", "main", "origin/main"])?;
-    project.commit("docs/main.md", "# Main\n")?;
+    project.commit("docs/shared.md", &lines("B", "e"))?;
     run(&["push", "-q", "origin", "main"])?;
     run(&["switch", "-q", "lower"])?;
     run(&["rebase", "-q", "origin/main"])?;
@@ -1385,6 +1375,18 @@ fn a_branch_below_rebased_onto_a_newer_default_branch_still_holds_this_one() -> 
         false,
         &["backup: pass", "upper: refused"],
     );
+    // The branch below lands by a squash, this one is rebased onto the default branch, and the setting is old.
+    run(&["switch", "-q", "main"])?;
+    run(&["merge", "-q", "--squash", "origin/lower"])?;
+    run(&["commit", "-q", "-m", "the squash of lower"])?;
+    run(&["push", "-q", "origin", "main"])?;
+    run(&["switch", "-q", "upper"])?;
+    run(&["rebase", "-q", "--onto", "origin/main", "upper~1"])?;
+    let old = "the base branch holds every change of origin/lower";
+    let unset = "git config --unset branch.upper.gh-merge-base";
+    has(&project.push("upper")?, false, &[old, unset]);
+    run(&["config", "--unset", "branch.upper.gh-merge-base"])?;
+    has(&project.push("upper")?, true, &["upper: pass"]);
     Ok(())
 }
 
