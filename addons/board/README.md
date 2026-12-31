@@ -4,23 +4,11 @@ It runs a project's Trello board: an agent answers card comments, hands work to 
 
 It needs Python 3.12 or newer (standard library only), `git` and the `gh` program, on Linux or macOS.
 
-## Put it into a project
+## Use it
 
-From a checkout of this repository, with `<project>` as the root of the project:
+`hard-eng setup` links the add-on of its own version as a skill of the user (`~/.claude/skills/trello-coordinator` and `~/.agents/skills/trello-coordinator`), so every project on the machine finds it and each new version brings its repairs. Do not copy it into a project: an agent that reads the project's skills first would run the old copy, and the session start names it until it is removed.
 
-```sh
-mkdir -p <project>/.agents/skills/trello-coordinator
-cp -R addons/board/SKILL.md addons/board/references addons/board/scripts <project>/.agents/skills/trello-coordinator/
-```
-
-For Claude Code, also link it:
-
-```sh
-mkdir -p <project>/.claude/skills
-ln -s ../../.agents/skills/trello-coordinator <project>/.claude/skills/trello-coordinator
-```
-
-Then add `trello.json` (see [commands](references/commands.md#trellojson)), commit both and push them to the base branch. `check` refuses to run while the copy in the main checkout is older than the copy on the base branch. To update, delete `references` and `scripts`, copy the files again and commit them. That replaces them, so put the lines of your project into `.agents/trello-coordinator.md`: each run reads that file first, and no update touches it. Start a run with "Run the trello-coordinator skill."
+Then add `trello.json` to the project (see [commands](references/commands.md#trellojson)) and put the lines of your project into `.agents/trello-coordinator.md`: each run reads that file first, and no update touches it. Start a run with "Run the trello-coordinator skill."
 
 ## Tests
 
