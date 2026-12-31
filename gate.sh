@@ -21,6 +21,8 @@ screen_layout::the_measure_time_grows_in_line_with_the_page
 settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # This one waits a minute for a tool, whatever the program is, so it shares a machine only with the whole browser.
 alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
+# What the program is built from: a change here is a change of the program, which a line of the notes asks for.
+program_paths='src text rules assets addons build.rs'
 # The parts use a small build of the browser. One machine looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
 screen_browser::a_planted_fault_of_each_kind_is_a_new_finding'
@@ -59,6 +61,7 @@ lint() {
     told_losses
     named_commands
     proved_notes
+    measured
     program_size
 }
 
@@ -121,8 +124,8 @@ proved_notes() {
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
     if git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null; then
         # Code that changed after the last version comes with a new version, whose notes say what it is for.
-        if ! git diff --quiet "refs/tags/hard-eng-$version" HEAD -- src; then
-            echo "gate: src/ changed since hard-eng-$version, and $version is out. Give the change a new version: its line in release/notes.md, a new test of it in release/proof.tsv, and Notes: <bold words of the line> in each commit that changes src/." >&2
+        if ! git diff --quiet "refs/tags/hard-eng-$version" HEAD -- $program_paths; then
+            echo "gate: the program ($program_paths) changed since hard-eng-$version, and $version is out. Give the change a new version: its line in release/notes.md, a new test of it in release/proof.tsv, and Notes: <bold words of the line> in each commit that changes the program." >&2
             exit 1
         fi
         return 0
@@ -136,16 +139,22 @@ proved_notes() {
         echo "gate: no tag of an earlier version is here, so nothing tells what the notes of $version may claim." >&2
         exit 1
     fi
-    # Each commit that changes src/ names the line of the notes that it is for: code that no line names is a part nobody asked for.
-    leads=$(printf '%s\n' "$lines" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//')
-    unasked=$(git log --no-merges --format=%H "$last..HEAD" -- src | while IFS= read -r commit; do
+    # Each commit that changes the program names the line of the notes that it is for: code that no line names is a part nobody asked for.
+    # One release can hold more than one version, so the lines of each version written since the last tag count.
+    leads=$({
+        printf '%s\n' "$lines"
+        git log --format=%H "$last..HEAD" -- release/notes.md | while IFS= read -r commit; do
+            git show "$commit:release/notes.md" | awk '/^## New in / { on = 1; next } /^(## |\*\*Do )/ { on = 0 } on && /^[-*+] /'
+        done
+    } | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//' | sort -u)
+    unasked=$(git log --no-merges --format=%H "$last..HEAD" -- $program_paths | while IFS= read -r commit; do
         named=$(git log -1 --format=%B "$commit" | sed -n 's/^Notes: *//p' | sed 's/ *$//')
         if [ -z "$named" ] || ! printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$leads" | grep -qxF -- "$one" || exit 1; done; then
             git log -1 --format='%h %s' "$commit"
         fi
     done)
     if [ -n "$unasked" ]; then
-        printf '%s\ngate: these commits change src/ and name no line of the notes of %s. Add Notes: <bold words of its line> to each, or take the change out.\n' "$unasked" "$version" >&2
+        printf '%s\ngate: these commits change the program (%s) and name no line of the notes since %s. Add Notes: <bold words of its line> to each, or take the change out.\n' "$unasked" "$program_paths" "$last" >&2
         exit 1
     fi
     lists=$(mktemp -d)
@@ -185,6 +194,48 @@ proved_notes() {
     rm -rf -- "$lists"
     if [ -n "$found" ]; then
         printf '%s\ngate: a line of the notes of %s claims what no test of this version proves. Give it a row in release/proof.tsv: <bold words><tab><file>::<new test>, or Gone: <name>.\n' "$found" "$version" >&2
+        exit 1
+    fi
+}
+
+# The code that a version is measured on: every file of the commit but the tests, the plans, the evals, the release texts and
+# scripts, the workflows, this gate and the texts of the repository. A change of any other file needs the table again.
+program_code() {
+    git ls-tree -r --full-tree HEAD | awk -F '\t' '
+        $2 ~ /^(tests|features|evals|release|\.github)\// { next }
+        $2 == "gate.sh" || $2 == "proved.sh" || $2 == "clippy.toml" || $2 ~ /^[^\/]*\.md$/ { next }
+        { print }' | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1
+}
+
+# A version goes into main only measured: release/column.txt holds the column of the criteria table of this version against
+# the last public one, with a pass, and names the code it was measured on. A request into main and main itself need it; a
+# branch of work may push before it is measured, but a column it holds must still be of its code.
+measured() {
+    [ -f release/notes.md ] && [ -f Cargo.toml ] || return 0
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+    ! git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null || return 0
+    grep -qxF -- "## New in $version" release/notes.md || return 0
+    last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD 2>/dev/null) || return 0
+    column=release/column.txt
+    if [ ! -f "$column" ]; then
+        case "${GITHUB_BASE_REF:-}:${GITHUB_REF:-}" in
+        main:* | *:refs/heads/main) ;;
+        *) return 0 ;;
+        esac
+        echo "gate: $version goes into main unmeasured. Run the column of the criteria table of $version against ${last#hard-eng-} on this code, and write its result with the line code \$(./gate.sh code) into $column." >&2
+        exit 1
+    fi
+    code=$(program_code)
+    found=
+    grep -qxF -- "COLUMN PASS: $version against ${last#hard-eng-}" "$column" ||
+        found="$found  no line COLUMN PASS: $version against ${last#hard-eng-}
+"
+    ! grep -qE '^(COLUMN STOP|WORSE )' "$column" || found="$found  a row is worse
+"
+    grep -qxF -- "code $code" "$column" || found="$found  it was not measured on this code ($code)
+"
+    if [ -n "$found" ]; then
+        printf 'gate: %s does not pass this version:\n%sgate: run the column again on this code and write its result there.\n' "$column" "$found" >&2
         exit 1
     fi
 }
@@ -452,64 +503,145 @@ build() {
     made=$(program_of --test all) || exit 1
     mkdir -p "$1"
     cp "$made" "$1/all"
-    last_program "$1"
+    # GitHub runs the parts that judge a version; a gate on a machine of one's own needs no network. The folder says which
+    # it is, so that a part on GitHub never takes a missing program of the last version for one that was not asked for.
+    if [ -n "${GITHUB_ACTIONS:-}" ]; then
+        last_program "$1"
+        echo hosted >"$1/built"
+    else
+        echo here >"$1/built"
+    fi
 }
 
-# For a version that is not out: the program of the last public version, from the lock file of its release, so that part 1
-# can run the tests of each new notes line with it.
+# The program of the last public version, from the lock file of its release, so that part 1 can run the tests of each new
+# notes line with it. The newest public tag below this version comes from GitHub, so no history of tags is needed here.
 last_program() {
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-    ! git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null || return 0
-    last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD) || {
-        echo "gate: no tag of an earlier version is here, so the last public program is not known." >&2
+    rm -f -- "$1/hard-eng-last" "$1/hard-eng-last.version"
+    tags=$(git ls-remote --tags --refs https://github.com/sgaabdu4/hard-eng 'refs/tags/hard-eng-*') || {
+        echo "gate: the versions of Hard Eng on GitHub cannot be read, so the last public program is not known." >&2
         exit 1
     }
+    case $tags in *"refs/tags/hard-eng-$version") return 0 ;; esac
+    last=$(printf '%s\n' "$tags" | sed -n 's|.*refs/tags/hard-eng-\([0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | awk -F . -v version="$version" '
+        BEGIN { split(version, v, ".") }
+        ($1 < v[1]) || ($1 == v[1] && $2 < v[2]) || ($1 == v[1] && $2 == v[2] && $3 < v[3]) { print }' |
+        sort -t . -k1,1n -k2,2n -k3,3n | tail -n 1)
+    if [ -z "$last" ]; then
+        echo "gate: GitHub has no version of Hard Eng before $version, so the last public program is not known." >&2
+        exit 1
+    fi
     lock=$(mktemp)
-    curl -q --fail --silent --show-error --location --proto '=https' --retry 3 --output "$lock" \
-        "https://github.com/sgaabdu4/hard-eng/releases/download/$last/hard-eng.lock" || {
-        echo "gate: the lock file of $last cannot be fetched." >&2
+    if ! curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+        --connect-timeout 20 --max-time 300 --output "$lock" \
+        "https://github.com/sgaabdu4/hard-eng/releases/download/hard-eng-$last/hard-eng.lock" ||
+        ! sh release/fetch.sh "$lock" "$1/hard-eng-last"; then
+        rm -f -- "$lock"
+        echo "gate: the program of hard-eng-$last cannot be fetched." >&2
         exit 1
-    }
-    sh release/fetch.sh "$lock" "$1/hard-eng-last"
+    fi
     rm -f -- "$lock"
+    printf 'hard-eng-%s\n' "$last" >"$1/hard-eng-last.version"
+}
+
+# Puts a program in the place that the tests start, by a new file, so that nothing that still runs the old one is touched.
+place_program() {
+    cp -p -- "$1" "$2.$$"
+    mv -f -- "$2.$$" "$2"
 }
 
 # Each notes line of a version that is not out is caught: one of its tests fails with the last public program in the place of
-# the program and passes with the new one. A line whose tests pass with the old program too claims nothing new.
-caught_notes() {
+# the program and passes with the new one. A line whose tests pass with the old program too claims nothing new, and a line
+# with no test that ran here is not caught either. A line whose rows are all Gone: tells of a removal, which the lint part
+# judges. Runs in a shell of its own, which puts the new program back however it ends.
+caught_notes() (
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
-    last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD)
+    # The build names the version that it fetched; GitHub's tags need no history here.
+    last=$(cat "$1/hard-eng-last.version" 2>/dev/null) || last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD 2>/dev/null) || {
+        echo "gate: nothing names the last public version, so its program cannot be judged against this one." >&2
+        exit 1
+    }
     place=${CARGO_TARGET_DIR:-$PWD/target}/debug/hard-eng
-    kept=$(mktemp)
-    cp -p -- "$place" "$kept"
+    work=$(mktemp -d)
+    cp -p -- "$place" "$work/kept"
+    listing=$work/listing
+    printf '%s\n' "$listed" | sed -n 's/: test$//p' >"$listing"
+    # The scripts of the repository that the program does not hold (this gate, the release scripts) are of the last public
+    # version too while its program runs: a line about them is caught the same way. Kept here, they come back however it ends.
+    scripts=$(git diff --name-only --no-renames "$last" HEAD -- . ':!src' ':!tests' ':!features' ':!evals' ':!text' ':!rules' \
+        ':!assets' ':!addons' ':!*.md' ':!release/proof.tsv' ':!release/column.txt' ':!Cargo.toml' ':!Cargo.lock' ':!build.rs' ':!.github') || {
+        echo "gate: the files of $last cannot be read here, so its scripts cannot be judged against these." >&2
+        exit 1
+    }
+    mkdir "$work/now" "$work/then"
+    for file in $scripts; do
+        folder=$(dirname -- "$file")
+        mkdir -p "$work/now/$folder" "$work/then/$folder"
+        [ ! -e "$file" ] || cp -p -- "$file" "$work/now/$file"
+        ! git cat-file -e "$last:$file" 2>/dev/null || {
+            git show "$last:$file" >"$work/then/$file"
+            chmod "$(git ls-tree "$last" -- "$file" | awk '{ print $1 == "100755" ? 755 : 644 }')" "$work/then/$file"
+        }
+    done
+    # Each file goes in by a new name, so a shell that still reads this gate reads it to its end.
+    scripts_of() {
+        for file in $scripts; do
+            if [ -e "$work/$1/$file" ]; then
+                mkdir -p "$(dirname -- "$file")"
+                place_program "$work/$1/$file" "$file"
+            else
+                rm -f -- "$file"
+            fi
+        done
+    }
+    trap 'place_program "$work/kept" "$place"; scripts_of now; rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    scratch=${CARGO_TARGET_DIR:-$PWD/target}/tmp/run.$$
     lines=$(awk -v head="## New in $version" '$0 == head { on = 1; next } on && /^(## |\*\*Do )/ { exit } on && /^[-*+] /' release/notes.md)
-    found=$(printf '%s\n' "$lines" | while IFS= read -r line; do
+    printf '%s\n' "$lines" | while IFS= read -r line; do
         lead=$(printf '%s\n' "$line" | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//')
-        proofs=$(awk -F '\t' -v lead="$lead" '$1 == lead { print $2 }' release/proof.tsv | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$' | grep -v '^Gone:') || continue
-        said=
+        rows=$(awk -F '\t' -v lead="$lead" '$1 == lead { print $2 }' release/proof.tsv | tr ',' '\n' | sed 's/^ *//; s/ *$//' | grep -v '^$') || true
+        proofs=$(printf '%s\n' "$rows" | grep -v '^Gone:') || true
+        if [ -n "$rows" ] && [ -z "$proofs" ]; then
+            continue
+        fi
+        said= ran=0
         for proof in $proofs; do
-            name=$(grep -m 1 -x -- "\(.*::\)\{0,1\}$proof" "$listing") || continue
-            cp -p -- "$1/hard-eng-last" "$place"
+            name=$(grep -x -- "\(.*::\)\{0,1\}$proof" "$listing") || continue
+            [ "$(printf '%s\n' "$name" | wc -l)" -eq 1 ] || {
+                said="$said$lead: $proof names more than one test, "
+                continue
+            }
+            ran=$((ran + 1))
+            place_program "$1/hard-eng-last" "$place"
+            scripts_of then
             old=0
-            (guarded "$1/all" --exact "$name") >/dev/null 2>&1 || old=$?
-            cp -p -- "$kept" "$place"
+            (guarded "$1/all" --exact "$name") >"$work/old" 2>&1 || old=$?
+            rm -rf -- "$scratch"
+            place_program "$work/kept" "$place"
+            scripts_of now
             new=0
-            (guarded "$1/all" --exact "$name") >/dev/null 2>&1 || new=$?
+            (guarded "$1/all" --exact "$name") >"$work/new" 2>&1 || new=$?
             if [ "$old" != 0 ] && [ "$new" = 0 ]; then
                 said=caught
                 break
             fi
-            said="$said$lead: $proof $([ "$old" = 0 ] && echo "passes with $last too" || echo "fails with this version too"), "
+            if [ "$old" = 0 ]; then
+                said="$said$lead: $proof passes with $last too, "
+            else
+                said="$said$lead: $proof fails with this version too: $(tail -n 5 "$work/new" | tr '\n' ' '), "
+            fi
         done
-        [ "$said" = caught ] || echo "${said%, }"
-    done)
-    cp -p -- "$kept" "$place"
-    rm -f -- "$kept"
-    if [ -n "$found" ]; then
-        printf '%s\ngate: a line of the notes of %s is not caught: none of its tests fails with the program of %s and passes with this one. Write a test of what the line claims, through the program, or take the line and its part out.\n' "$found" "$version" "$last" >&2
+        [ "$said" = caught ] && continue
+        [ "$ran" != 0 ] || said="$said${lead:-$line}: no test of it ran here, "
+        echo "${said%, }"
+    done >"$work/found"
+    if [ -s "$work/found" ]; then
+        printf '%s\ngate: a line of the notes of %s is not caught: none of its tests fails with the program of %s and passes with this one. Write a test of what the line claims, through the program, or take the line and its part out.\n' "$(cat "$work/found")" "$version" "$last" >&2
         exit 1
     fi
-}
+)
 
 run_named() {
     beside=$(printf '%s\n' "$names" | grep "^$waits::" || true)
@@ -574,12 +706,23 @@ tests() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     (guarded run_named "$3/all") || exit
-    if [ "$1" = 1 ] && [ -f "$3/hard-eng-last" ]; then
-        listing=$(mktemp)
-        printf '%s\n' "$listed" | sed -n 's/: test$//p' >"$listing"
-        caught_notes "$3"
-        rm -f -- "$listing"
+    [ "$1" = 1 ] && [ -f release/notes.md ] && [ -f Cargo.toml ] || return 0
+    version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+    grep -qxF -- "## New in $version" release/notes.md || return 0
+    ! git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null || return 0
+    # A build on GitHub fetches the last public program or fails, so a folder of such a build without it stops part 1.
+    # A build on a machine of one's own fetches nothing, and a folder that no build made is not judged.
+    if [ ! -f "$3/hard-eng-last" ]; then
+        case $(cat "$3/built" 2>/dev/null || :) in
+        hosted)
+            echo "gate: the build brought no program of the last public version, so the new lines of the notes are not judged." >&2
+            exit 1
+            ;;
+        here) echo "gate: the new lines of the notes of $version are judged against the last public program on GitHub only." >&2 ;;
+        esac
+        return 0
     fi
+    caught_notes "$3"
 }
 
 case "$#:${1:-}:${2:-}" in
@@ -592,6 +735,7 @@ case "$#:${1:-}:${2:-}" in
         (tests 1 1 "$programs")
         ;;
     1:lint:) lint ;;
+    1:code:) program_code ;;
     1:library:) library ;;
     2:build:?*) build "$2" ;;
     2:timed:?*)
@@ -617,7 +761,7 @@ $whole_browser" ;;
         fi
         ;;
     *)
-        echo "usage: gate.sh [lint | library | build <folder> | tests <part>/<parts> <folder> | files <part>/<parts> <folder> | timed <folder> | alone <folder>]" >&2
+        echo "usage: gate.sh [lint | code | library | build <folder> | tests <part>/<parts> <folder> | files <part>/<parts> <folder> | timed <folder> | alone <folder>]" >&2
         exit 2
         ;;
 esac
