@@ -1178,3 +1178,66 @@ fn the_headers_of_the_dart_generators_mark_a_written_file_and_a_like_sentence_do
         );
     }
 }
+
+#[test]
+fn a_test_that_waits_real_seconds_is_reported_and_one_with_a_fake_clock_is_not()
+-> Result<(), String> {
+    let rule = "real-second-waits";
+    for file in ["tests/a.test.ts", "tests/a.test.js"] {
+        let bad = "test(\"a\", async () => {\n  await sleep(1000);\n  await Bun.sleep(2_000);\n  await new Promise((r) => setTimeout(r, 1500));\n});\n";
+        assert_eq!(reported(rule, file, bad)?, [2, 3, 4], "{file}");
+        for good in [
+            "await sleep(10);\n",
+            "vi.useFakeTimers();\nawait new Promise((r) => setTimeout(r, 5000));\n",
+            "while (!ready()) { await sleep(1000); }\n",
+        ] {
+            assert_eq!(reported(rule, file, good)?, [0u32; 0], "{good}");
+        }
+    }
+    let browser = "import { test } from \"@playwright/test\";\nawait sleep(1000);\n";
+    assert_eq!(reported(rule, "e2e/a.spec.ts", browser)?, [0u32; 0]);
+    assert_eq!(
+        reported("fixed-waits-tests", "e2e/a.spec.ts", browser)?,
+        [2]
+    );
+    assert_eq!(
+        reported(rule, "src/a.ts", "await sleep(5000);\n")?,
+        [0u32; 0]
+    );
+    let python = "def test_a():\n    time.sleep(1)\n    time.sleep(0.1)\n";
+    assert_eq!(reported(rule, "tests/test_a.py", python)?, [2]);
+    let frozen = "from freezegun import freeze_time\ndef test_a():\n    time.sleep(3)\n";
+    assert_eq!(reported(rule, "tests/test_a.py", frozen)?, [0u32; 0]);
+    let dart = "void main() {\n  test('a', () async {\n    await Future.delayed(const Duration(seconds: 2));\n  });\n}\n";
+    assert_eq!(reported(rule, "test/a_test.dart", dart)?, [3]);
+    let widget = dart.replace("test(", "testWidgets(");
+    assert_eq!(reported(rule, "test/a_test.dart", &widget)?, [0u32; 0]);
+    Ok(())
+}
+
+#[test]
+fn journeys_that_run_in_order_on_data_an_earlier_one_left_are_reported() -> Result<(), String> {
+    let rule = "journeys-share-data";
+    let head = "import { test } from \"@playwright/test\";\n";
+    for file in ["e2e/a.spec.ts", "e2e/a.spec.js"] {
+        for (body, lines) in [
+            ("test.describe.serial(\"buy\", () => {});\n", vec![2]),
+            ("test.describe.configure({ mode: 'serial' });\n", vec![2]),
+            ("test.describe.serial.only(\"buy\", () => {});\n", vec![2]),
+            ("test.describe(\"buy\", () => {});\n", vec![]),
+            ("test.describe.configure({ mode: 'parallel' });\n", vec![]),
+        ] {
+            assert_eq!(
+                reported(rule, file, &format!("{head}{body}"))?,
+                lines,
+                "{body}"
+            );
+        }
+    }
+    let python =
+        "@pytest.mark.dependency(depends=[\"test_sign_up\"])\ndef test_buy(page):\n    pass\n";
+    assert_eq!(reported(rule, "tests/test_shop.py", python)?, [1]);
+    let alone = "@pytest.mark.dependency()\ndef test_sign_up(page):\n    pass\n";
+    assert_eq!(reported(rule, "tests/test_shop.py", alone)?, [0u32; 0]);
+    Ok(())
+}
