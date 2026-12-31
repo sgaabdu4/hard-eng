@@ -22,10 +22,28 @@ settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # This one waits a minute for a tool, whatever the program is, so it shares a machine only with the whole browser.
 alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
 # What the program is built from: a change here is a change of the program, which a line of the notes asks for.
-program_paths='src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh'
+program_paths='src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh, and the packages in Cargo.toml and Cargo.lock'
 # Runs a Git command on the files that the program is built from.
 in_program() {
     "$@" -- src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh
+}
+# The version of Hard Eng itself, in the part [package] of Cargo.toml or after its name in Cargo.lock, reads the same in all.
+own_version() {
+    awk '
+        /^\[/ { package = ($0 == "[package]"); mine = 0 }
+        /^name = "hard-eng"$/ { mine = 1 }
+        /^version = / && (package || mine) { print "version = this"; mine = 0; next }
+        { print }'
+}
+# Whether the packages of the program differ between two commits: Cargo.toml and Cargo.lock with the version of Hard Eng
+# itself left out, so that the commit of a new version is no change of the program.
+packages_differ() {
+    for file in Cargo.toml Cargo.lock; do
+        a=$(git show "$1:$file" 2>/dev/null | own_version) || a=
+        b=$(git show "$2:$file" 2>/dev/null | own_version) || b=
+        [ "$a" = "$b" ] || return 0
+    done
+    return 1
 }
 # The parts use a small build of the browser. One machine looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
@@ -128,7 +146,7 @@ proved_notes() {
     version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
     if git rev-parse -q --verify "refs/tags/hard-eng-$version" >/dev/null; then
         # Code that changed after the last version comes with a new version, whose notes say what it is for.
-        if ! in_program git diff --quiet "refs/tags/hard-eng-$version" HEAD; then
+        if ! in_program git diff --quiet "refs/tags/hard-eng-$version" HEAD || packages_differ "refs/tags/hard-eng-$version" HEAD; then
             echo "gate: the program ($program_paths) changed since hard-eng-$version, and $version is out. Give the change a new version: its line in release/notes.md, a new test of it in release/proof.tsv, and Notes: <bold words of the line> in each commit that changes the program." >&2
             exit 1
         fi
@@ -155,9 +173,9 @@ proved_notes() {
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then
             joined=$(git merge-tree --write-tree "$commit^1" "$commit^2" 2>/dev/null | head -n 1) || :
             # A merge that settled a conflict in program files names its line, as other code does.
-            [ -z "$joined" ] || ! in_program git diff --quiet "$joined" "$commit" || continue
+            [ -z "$joined" ] || ! in_program git diff --quiet "$joined" "$commit" || packages_differ "$joined" "$commit" || continue
         else
-            [ -n "$(in_program git diff-tree --no-commit-id --name-only -r "$commit")" ] || continue
+            [ -n "$(in_program git diff-tree --no-commit-id --name-only -r "$commit")" ] || packages_differ "$commit^" "$commit" || continue
         fi
         named=$(git log -1 --format=%B "$commit" | sed -n 's/^Notes: *//p' | sed 's/ *$//')
         if [ -z "$named" ] || ! printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$leads" | grep -qxF -- "$one" || exit 1; done; then
@@ -168,8 +186,11 @@ proved_notes() {
         # out, whatever other line it names too.
         printf '%s\n' "$named" | while IFS= read -r one; do ! printf '%s\n' "$removals" | grep -qxF -- "$one" || exit 1; done && continue
         if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then from=${joined:-$commit^1}; else from=$commit^; fi
-        added=$(in_program git diff --numstat "$from" "$commit" | awk '$1 != "-" { n += $1 } END { print n + 0 }')
-        [ "$added" = 0 ] || git log -1 --format="%h %s (adds $added lines for a line that only removes)" "$commit"
+        # A changed line is one taken out and one put in, so only lines beyond those taken out count as added.
+        added=$(in_program git diff --numstat "$from" "$commit" | awk '$1 != "-" { n += $1 - $2 } END { print n + 0 }')
+        if [ "$added" -gt 0 ] || packages_differ "$from" "$commit"; then
+            git log -1 --format="%h %s (adds $added lines or packages for a line that only removes)" "$commit"
+        fi
     done)
     if [ -n "$unasked" ]; then
         printf '%s\ngate: these commits change the program (%s) and name no line of the notes since %s. Add a line Notes: <bold words of its line> to each (one such line for each line of the notes it serves), or take the change out.\n' "$unasked" "$program_paths" "$last" >&2
@@ -246,11 +267,14 @@ measured() {
     grep -qxF -- "## New in $version" release/notes.md || return 0
     last=$(git describe --tags --abbrev=0 --match 'hard-eng-*' HEAD 2>/dev/null) || return 0
     column=release/column.txt
-    if [ ! -f "$column" ]; then
-        case "${GITHUB_BASE_REF:-}:${GITHUB_REF:-}" in
-        main:* | *:refs/heads/main) ;;
-        *) return 0 ;;
-        esac
+    # Only a request into main and main itself must be measured; a branch of work is told, and a column of an earlier
+    # version that stays in the file is no column of this one.
+    case "${GITHUB_BASE_REF:-}:${GITHUB_REF:-}" in
+    main:* | *:refs/heads/main) into_main=yes ;;
+    *) into_main= ;;
+    esac
+    if ! grep -q "^COLUMN PASS: $version against " "$column" 2>/dev/null; then
+        [ -n "$into_main" ] || return 0
         echo "gate: $version goes into main unmeasured. Run the column of the criteria table of $version against ${last#hard-eng-} on this code, and write its result with the line code \$(./gate.sh code) into $column." >&2
         exit 1
     fi
@@ -265,6 +289,10 @@ measured() {
 "
     grep -qxF -- "code $code" "$column" || found="$found  it was not measured on this code ($code); a request is judged as merged into main, so take main in first, then measure
 "
+    if [ -n "$found" ] && [ -z "$into_main" ]; then
+        printf 'gate: %s is not yet of this code; a request into main needs it measured again:\n%s' "$column" "$found" >&2
+        return 0
+    fi
     if [ -n "$found" ]; then
         printf 'gate: %s does not pass this version:\n%sgate: run the column again on this code and write its result there.\n' "$column" "$found" >&2
         exit 1
