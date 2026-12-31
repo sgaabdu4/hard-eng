@@ -25,7 +25,7 @@ pub(crate) struct Pair {
 }
 
 /// The part of the body, and the options that upload its pictures. Both are empty where no screen looks different, and on
-/// GitLab, whose program uploads none.
+/// GitLab, whose program uploads none. Where every change is small, the part is only their count.
 pub(crate) fn part(root: &Path, from: &str) -> Result<(String, String), String> {
     let remotes = git::remote_addresses(root).map_err(|error| error.0)?;
     if remotes.iter().any(|address| address.contains("gitlab")) {
@@ -67,16 +67,17 @@ pub(crate) fn part(root: &Path, from: &str) -> Result<(String, String), String> 
     if let Some(more @ 1..) = shown.len().checked_sub(SHOWN) {
         names.push_str(&format!("\nMore screens that look different: {more}\n"));
     }
-    if small > 0 && !names.is_empty() {
-        names.push_str(&format!(
-            "\nScreens with only a small change, not shown: {small}\n"
-        ));
-    }
     if !names.is_empty() {
         names.insert_str(
             0,
             "\n## Screens\n\nThe pictures below show each screen before and then after. A red box marks what changed:\n\n",
         );
+    }
+    // Told also with no picture shown; with no Screens heading, the guard asks for no picture.
+    if small > 0 {
+        names.push_str(&format!(
+            "\nScreens with only a small change, not shown: {small}\n"
+        ));
     }
     Ok((names, options))
 }

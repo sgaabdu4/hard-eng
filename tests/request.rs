@@ -262,6 +262,35 @@ fn write_marks_what_changed_with_a_red_box_and_only_counts_a_small_change() -> T
     Ok(())
 }
 
+/// A branch whose changed pictures are all small still tells how many changed, with no Screens part to fill.
+#[test]
+fn write_counts_small_changes_when_no_screen_is_shown() -> Tested {
+    let root = project("request-small", "Small", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    let file = root.join("test/goldens/tiny.png");
+    std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+    std::fs::write(&file, picture(800, 600, [0; 4])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "white"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    std::fs::write(&file, picture(800, 600, [5, 5, 7, 7])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "A dot"])?;
+
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out
+            .ends_with("\nScreens with only a small change, not shown: 1\n"),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains("## Screens"), "{}", ran.out);
+    assert!(attached(&ran.err).is_empty(), "{}", ran.err);
+    Ok(())
+}
+
 /// `gh` attaches no file twice, so two screens that look alike still get a file each.
 #[test]
 fn write_attaches_each_picture_once_when_two_screens_look_alike() -> Tested {
