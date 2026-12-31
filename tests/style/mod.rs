@@ -198,3 +198,106 @@ fn a_design_that_cannot_be_read_is_named_and_judges_nothing_that_it_does_not_kno
     }
     Ok(())
 }
+
+/// #2039
+#[test]
+fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_read() -> Fine {
+    const BRAND: &str =
+        "---\nname: Sample\ncolors:\n  brand: '#4F2468'\n  paper: '#ffffff'\n---\n\n# Design\n";
+    let mut repo = with(BRAND, "style-outside")?;
+    let files = |colour: &str| {
+        [
+            (
+                "web/stray.css",
+                format!(".a {{\n  color: {colour};\n}}\n"),
+                2,
+            ),
+            (
+                "index.html",
+                format!("<head>\n<meta name=\"theme-color\" content=\"{colour}\">\n</head>\n"),
+                2,
+            ),
+            (
+                "public/manifest.webmanifest",
+                format!("{{\n  \"name\": \"Shop\",\n  \"theme_color\": \"{colour}\"\n}}\n"),
+                3,
+            ),
+            (
+                "public/icon.svg",
+                format!(
+                    "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"{colour}\"/>\n</svg>\n"
+                ),
+                2,
+            ),
+        ]
+    };
+    for (path, body, _) in files("#5a2d75") {
+        put(&repo, path, body)?;
+    }
+    let ran = check(&repo)?;
+    let mut wanted: Vec<String> = files("")
+        .iter()
+        .map(|(path, _, line)| format!("{path}:{line} ui-colour-outside-design (own-rules)"))
+        .collect();
+    wanted.sort();
+    let mut found = ran.own();
+    found.sort();
+    assert_eq!(found, wanted, "{}", ran.said);
+    assert!(
+        ran.said
+            .contains("#5a2d75 is no colour of DESIGN.md; the nearest is brand #4f2468"),
+        "{}",
+        ran.said
+    );
+
+    for near in ["#4f2468", "rgb(79 36 104 / 50%)", "#4F2468cc"] {
+        for (path, body, _) in files(near) {
+            put(&repo, path, body)?;
+        }
+        assert_eq!(own(&repo)?, Vec::<String>::new(), "{near}");
+    }
+    let quiet = "#add { color: currentColor; background: url(#bed) transparent; }\n";
+    put(&repo, "web/stray.css", quiet)?;
+    let email = "export const mail = '<p style=\"background:#5a2d75\">hi</p>';\n";
+    put(&repo, "server/email.ts", email)?;
+    let link = "<svg xmlns=\"http://www.w3.org/2000/svg\"><use href=\"#face\"/></svg>\n";
+    put(&repo, "public/icon.svg", link)?;
+    let start = "{\n  \"start_url\": \"/app#add\"\n}\n";
+    put(&repo, "app/manifest.json", start)?;
+    assert_eq!(own(&repo)?, Vec::<String>::new());
+    // Black and white, a shadow, and a drawing of many colours are no stray brand colour.
+    let plain = ".b {\n  color: #000;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);\n}\n";
+    put(&repo, "web/plain.css", plain)?;
+    let art = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path stroke=\"#1d3557\"/>\n</svg>\n";
+    put(&repo, "public/hero.svg", art)?;
+    assert_eq!(own(&repo)?, Vec::<String>::new());
+    put(&repo, "docs/brand.md", "The brand colour is #4F2468.\n")?;
+
+    commit(&mut repo)?;
+    put(&repo, "DESIGN.md", BRAND.replace("#4F2468", "#1D4ED8"))?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.own(),
+        [
+            "index.html:2 ui-colour-outside-design (own-rules)",
+            "public/manifest.webmanifest:3 ui-colour-outside-design (own-rules)",
+        ],
+        "{}",
+        ran.said
+    );
+    assert!(
+        ran.said
+            .contains("still holds the old colour #4f2468 of brand"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
+fn a_design_that_names_no_colours_judges_no_typed_colour() -> Fine {
+    let repo = with("---\nname: Sample\n---\n\n# Design\n", "style-no-colours")?;
+    put(&repo, "web/stray.css", ".a {\n  color: #5a2d75;\n}\n")?;
+    assert_eq!(own(&repo)?, Vec::<String>::new());
+    Ok(())
+}

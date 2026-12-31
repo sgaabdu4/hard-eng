@@ -210,6 +210,10 @@ const RULES: &[(&str, &str)] = &[
         "a colour is written by hand. Use the colour token of the design",
     ),
     (
+        "ui-colour-outside-design",
+        "DESIGN.md does not name this colour. Use a colour of the design",
+    ),
+    (
         "ui-disclosure-part",
         "a part that opens and closes is made by hand. Use the shared component for it",
     ),

@@ -49,6 +49,10 @@ pub(super) struct Reader<'a> {
     pub(super) found: BTreeSet<(u32, &'static str)>,
     /// The line of the first page that is not read.
     pub(super) crowded: Option<u32>,
+    /// The values that can hold a typed colour, each with its line, when they are asked for.
+    pub(super) values: Option<Vec<(u32, String)>>,
+    /// A page gives only its theme colour.
+    theme_only: bool,
 }
 
 /// One class: its variants with their last colon, and its name.
@@ -466,6 +470,27 @@ impl<'a> Reader<'a> {
             design,
             found: BTreeSet::new(),
             crowded: None,
+            values: None,
+            theme_only: false,
+        }
+    }
+
+    /// Reads a sheet, a picture or a page for the values of its typed colours.
+    pub(super) fn values_of(mut self, path: &str, source: &str) -> Vec<(u32, String)> {
+        self.values = Some(Vec::new());
+        self.theme_only = path.ends_with(".html");
+        let text = Text::of(source);
+        if path.ends_with("ss") {
+            self.sheet(text.part());
+        } else {
+            self.page(text.part(), true);
+        }
+        self.values.unwrap_or_default()
+    }
+
+    fn keep(&mut self, line: u32, value: &str) {
+        if let Some(values) = &mut self.values {
+            values.push((line, value.to_owned()));
         }
     }
 
@@ -534,15 +559,42 @@ impl<'a> Reader<'a> {
             };
             match node.kind() {
                 "attribute" => self.attribute(part, node, has_scripts),
-                "style_element" => self.sheet(raw(node)),
-                "script_element" if has_scripts => self.script(raw(node), Language::JavaScript),
+                "style_element" if !self.theme_only => self.sheet(raw(node)),
+                "self_closing_tag" | "start_tag" if self.theme_only => self.theme(part, node),
+                "script_element" if has_scripts && self.values.is_none() => {
+                    self.script(raw(node), Language::JavaScript)
+                }
                 _ => {}
             }
             waiting.extend(node.named_children(&mut node.walk()));
         }
     }
 
+    /// The `content` of `<meta name="theme-color">`.
+    fn theme(&mut self, part: Part<'_>, node: Node<'_>) {
+        let text = part.get(node.byte_range()).text.to_ascii_lowercase();
+        if !text.starts_with("<meta") || !text.contains("theme-color") {
+            return;
+        }
+        for one in node.named_children(&mut node.walk()) {
+            let Some((name, value)) = one.named_child(0).zip(one.named_child(1)) else {
+                continue;
+            };
+            if part
+                .get(name.byte_range())
+                .text
+                .eq_ignore_ascii_case("content")
+            {
+                let value = part.get(value.byte_range());
+                self.keep(value.line(0), value.text);
+            }
+        }
+    }
+
     fn attribute(&mut self, part: Part<'_>, node: Node<'_>, has_scripts: bool) {
+        if self.theme_only {
+            return;
+        }
         let Some((name, value)) = node.named_child(0).zip(node.named_child(1)) else {
             return;
         };
@@ -555,6 +607,9 @@ impl<'a> Reader<'a> {
         match part.get(name.byte_range()).text.to_lowercase().as_str() {
             "class" => self.classes(value, false),
             "style" => self.sheet(value),
+            "fill" | "stroke" | "stop-color" | "flood-color" | "lighting-color" | "color" => {
+                self.keep(value.line(0), value.text);
+            }
             name if has_scripts && name.trim_end_matches(']').ends_with("class") => {
                 let mut code = Text::default();
                 code.push("(", value.line(0));
@@ -631,6 +686,12 @@ impl<'a> Reader<'a> {
             .filter(|after| after.starts_with(char::is_whitespace))
         {
             text = after.trim_start();
+        }
+        if let Some((name, value)) = text.split_once(':')
+            && name.trim() != "content"
+        {
+            let line = part.line(part.text.len() - value.len());
+            self.keep(line, value);
         }
         if text.starts_with("@apply") {
             self.classes(part, is_quiet);

@@ -1,5 +1,6 @@
 //! Text colours and font families in the added lines, judged by the colours and fonts that the project's DESIGN.md names.
 
+mod colour;
 mod part;
 mod reader;
 
@@ -11,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(crate) const DESIGN: &str = "DESIGN.md";
 pub(crate) const FAINT: &str = "ui-faint-text";
 pub(crate) const FONT: &str = "ui-font-family";
-pub(crate) const RULES: [&str; 2] = [FAINT, FONT];
+pub(crate) const OUTSIDE: &str = "ui-colour-outside-design";
+pub(crate) const RULES: [&str; 3] = [FAINT, FONT, OUTSIDE];
+pub(crate) use colour::{holds_only as holds_only_colours, stale};
 pub(crate) const MALFORMED: &str =
     "not judged, its first block is not readable YAML, so no text colour or font was judged";
 pub(crate) const NO_FILE: &str =
@@ -64,6 +67,8 @@ pub(crate) struct Design {
     /// Each value of a colour, `None` for one that lets the ground through.
     colours: BTreeMap<String, Vec<Option<Rgb>>>,
     unread_colour: bool,
+    /// Each colour under the name that the file gives it, solid or not.
+    named: Vec<(String, Rgb)>,
     /// Each colour that is a reference, with the colour that it names.
     references: Vec<(String, String)>,
 }
@@ -85,6 +90,11 @@ fn is_fence(line: &str) -> bool {
 
 /// The three parts of a solid colour, `Ok(None)` for one that lets the ground through, and `Err` for text that is no such colour.
 fn rgb(code: &str) -> Result<Option<Rgb>, ()> {
+    parts(code).map(|(colour, is_solid)| is_solid.then_some(colour))
+}
+
+/// The three parts of a hex or `rgb()` colour, and whether it is solid.
+fn parts(code: &str) -> Result<(Rgb, bool), ()> {
     let code = code.trim().to_lowercase();
     if let Some(hex) = code.strip_prefix('#') {
         let signs: String = match hex.len() {
@@ -97,7 +107,7 @@ fn rgb(code: &str) -> Result<Option<Rgb>, ()> {
         let number = u32::from_str_radix(signs.get(..6).ok_or(())?, 16).map_err(|_| ())?;
         let [_, red, green, blue] = number.to_be_bytes();
         let is_solid = signs.len() == 6 || signs.ends_with("ff");
-        return Ok(is_solid.then_some([red, green, blue]));
+        return Ok(([red, green, blue], is_solid));
     }
     let inner = code
         .strip_prefix("rgba(")
@@ -132,7 +142,7 @@ fn rgb(code: &str) -> Result<Option<Rgb>, ()> {
         Some(part) => number(part, 0.01)? >= 1.0,
         None => true,
     };
-    Ok(is_solid.then_some(bytes))
+    Ok((bytes, is_solid))
 }
 
 impl Design {
@@ -211,8 +221,12 @@ impl Design {
             self.references.push((key(token), key(name)));
             return;
         }
-        match rgb(text) {
-            Ok(value) => self.colours.entry(key(token)).or_default().push(value),
+        match parts(text) {
+            Ok((value, is_solid)) => {
+                let values = self.colours.entry(key(token)).or_default();
+                values.push(is_solid.then_some(value));
+                self.named.push((token.to_owned(), value));
+            }
             Err(()) => self.unread_colour = true,
         }
     }
@@ -354,13 +368,14 @@ fn contrast(ink: Rgb, ground: Rgb, alpha: f64) -> f64 {
 }
 
 pub(crate) fn reads(path: &str) -> bool {
-    Kind::of(path).is_some()
+    Kind::of(path).is_some() || holds_only_colours(path)
 }
 
 /// The findings of a file, and the line of its first page that is not read.
 pub(crate) fn findings(path: &str, text: &str, design: &Design) -> (Vec<Location>, Option<u32>) {
+    let outside = colour::outside(path, text, design);
     let Some(kind) = Kind::of(path) else {
-        return (Vec::new(), None);
+        return (outside, None);
     };
     let mut reader = Reader::new(design);
     reader.read(kind, text);
@@ -371,5 +386,5 @@ pub(crate) fn findings(path: &str, text: &str, design: &Design) -> (Vec<Location
         rule: Some(rule.to_owned()),
         message: None,
     });
-    (places.collect(), reader.crowded)
+    (places.chain(outside).collect(), reader.crowded)
 }

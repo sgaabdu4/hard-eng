@@ -1,0 +1,211 @@
+//! Rule `ui-colour-outside-design`: a colour typed by hand where no variable can be read, and a copy of a colour that DESIGN.md has changed.
+
+use super::reader::Reader;
+use super::{DESIGN, Design, OUTSIDE, Rgb, parts};
+use crate::git::{self, Change};
+use crate::report::Location;
+use crate::work::CheckError;
+use std::path::Path;
+
+/// A file that no other rule reads.
+pub(crate) fn holds_only(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name == "manifest.json" || name.ends_with(".svg") || name.ends_with(".webmanifest")
+}
+
+fn is_read(path: &str) -> bool {
+    holds_only(path)
+        || [".css", ".scss", ".html"]
+            .iter()
+            .any(|end| path.ends_with(end))
+}
+
+/// Each typed colour of the file that DESIGN.md does not name.
+pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> {
+    if design.named.is_empty() || design.unread_colour || !is_read(path) {
+        return Vec::new();
+    }
+    let values = if path.ends_with("manifest.json") || path.ends_with(".webmanifest") {
+        let lines = text.lines().zip(1..);
+        lines
+            .flat_map(|(line, at)| {
+                let strings = line.split('"').skip(1).step_by(2);
+                // An address such as `/#add` is no colour.
+                let colours = strings.filter(|value| value.starts_with(['#', 'r', 'h']));
+                colours.map(move |value| (at, value.to_owned()))
+            })
+            .collect()
+    } else {
+        Reader::new(design).values_of(path, text)
+    };
+    if path.ends_with(".svg") {
+        let mut colours: Vec<Rgb> = values
+            .iter()
+            .flat_map(|(_, value)| typed(value))
+            .map(|(_, one)| one)
+            .collect();
+        colours.sort_unstable();
+        colours.dedup();
+        // A drawing of three colours or more is art, not an icon of the brand.
+        if colours.len() > 2 {
+            return Vec::new();
+        }
+    }
+    let mut found = Vec::new();
+    for (line, value) in values {
+        for (written, colour) in typed(&value) {
+            // Black and white, also as a shadow or a veil, belong to every design.
+            let is_plain = colour == [0; 3] || colour == [u8::MAX; 3];
+            if is_plain || design.named.iter().any(|(_, one)| *one == colour) {
+                continue;
+            }
+            let far = |one: &Rgb| -> u32 {
+                let parts = one.iter().zip(colour);
+                parts.map(|(a, b)| u32::from(a.abs_diff(b)).pow(2)).sum()
+            };
+            let Some((name, near)) = design.named.iter().min_by_key(|(_, one)| far(one)) else {
+                continue;
+            };
+            found.push(Location {
+                file: path.to_owned(),
+                line: Some(line),
+                rule: Some(OUTSIDE.to_owned()),
+                message: Some(format!(
+                    "{written} is no colour of DESIGN.md; the nearest is {name} {}",
+                    hex(*near)
+                )),
+            });
+        }
+    }
+    found
+}
+
+fn hex([red, green, blue]: Rgb) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
+/// Each hex, `rgb()` and `hsl()` colour of a text, as written. An address holds none.
+fn typed(value: &str) -> Vec<(&str, Rgb)> {
+    let mut found = Vec::new();
+    let is_word = |sign: char| sign.is_alphanumeric() || "-_&#".contains(sign);
+    let mut rest = value.trim();
+    let mut before = ' ';
+    while let Some(sign) = rest.chars().next() {
+        let lower = rest.to_ascii_lowercase();
+        let mut length = sign.len_utf8();
+        if sign == '#' && !is_word(before) {
+            let digits = lower.bytes().skip(1).take_while(u8::is_ascii_hexdigit);
+            let end = 1 + digits.count();
+            let after = rest.get(end..).and_then(|after| after.chars().next());
+            if !after.is_some_and(is_word)
+                && let Some(code) = rest.get(..end)
+                && let Ok((colour, _)) = parts(code)
+            {
+                found.push((code, colour));
+                length = end;
+            }
+        } else if !is_word(before)
+            && ["rgb(", "rgba(", "hsl(", "hsla(", "url("]
+                .iter()
+                .any(|call| lower.starts_with(call))
+            && let Some(code) = lower.find(')').and_then(|at| rest.get(..=at))
+        {
+            let colour = if lower.starts_with("hsl") {
+                of_hsl(&code.to_ascii_lowercase())
+            } else {
+                parts(code).ok().map(|(colour, _)| colour)
+            };
+            found.extend(colour.map(|colour| (code, colour)));
+            length = code.len();
+        }
+        before = sign;
+        rest = rest.get(length..).unwrap_or_default();
+    }
+    found
+}
+
+fn of_hsl(code: &str) -> Option<Rgb> {
+    let inner = code.split_once('(')?.1.strip_suffix(')')?;
+    let mut numbers = inner
+        .split([',', ' ', '/'])
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (part, turn) = match part.strip_suffix("turn") {
+                Some(part) => (part, 360.0),
+                None => (part.trim_end_matches("deg").trim_end_matches('%'), 1.0),
+            };
+            part.parse::<f64>().ok().map(|number| number * turn)
+        });
+    let hue = numbers.next()??.rem_euclid(360.0);
+    let saturation = numbers.next()?? / 100.0;
+    let light = numbers.next()?? / 100.0;
+    let reach = saturation * light.min(1.0 - light);
+    let part = |turn: f64| {
+        let at = (turn + hue / 30.0) % 12.0;
+        let value = light - reach * (at - 3.0).min(9.0 - at).clamp(-1.0, 1.0);
+        let value = (value * 255.0).round();
+        (0..=u8::MAX).find(|whole| f64::from(*whole) >= value)
+    };
+    Some([part(0.0)?, part(8.0)?, part(4.0)?])
+}
+
+/// The lines that still hold a value of a colour that this change took out of DESIGN.md.
+pub(crate) fn stale(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+) -> Result<Vec<(String, u32, String)>, CheckError> {
+    if !changes.iter().any(|change| change.path == DESIGN) {
+        return Ok(Vec::new());
+    }
+    let of = |bytes: Vec<u8>| Design::of(std::str::from_utf8(&bytes).ok()?);
+    let now = git::project_text(root, DESIGN).and_then(|text| Design::of(&text));
+    let (Some(now), Some(before)) = (now, git::file_at(root, base, DESIGN)?.and_then(of)) else {
+        return Ok(Vec::new());
+    };
+    let mut gone = before.named;
+    gone.retain(|(name, old)| {
+        let is_edited = now.named.iter().any(|(new, _)| new == name);
+        is_edited && !now.named.iter().any(|(_, one)| one == old)
+    });
+    if gone.is_empty() || now.unread_colour {
+        return Ok(Vec::new());
+    }
+    let words: Vec<String> = gone
+        .iter()
+        .flat_map(|(_, old)| {
+            let long = hex(*old);
+            let is_double = old.iter().all(|part| part % 17 == 0);
+            let short = is_double.then(|| {
+                let [red, green, blue] = old.map(|part| part % 16);
+                format!("#{red:x}{green:x}{blue:x}")
+            });
+            let [red, green, blue] = *old;
+            let call = format!("{red}, {green}, {blue}");
+            let forms = [Some(long), short].into_iter().flatten();
+            let both = forms.flat_map(|form| [form.to_uppercase(), form]);
+            both.chain([call, format!("{red} {green} {blue}")])
+        })
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let mut found = Vec::new();
+    for path in git::paths_with(root, &words)? {
+        // A text for people may tell of the old colour.
+        let is_prose = path.ends_with(".md") || path.ends_with(".mdx");
+        if path == DESIGN || is_prose || crate::foreign::is_foreign(root, &path) {
+            continue;
+        }
+        let Some(text) = git::project_text(root, &path) else {
+            continue;
+        };
+        for (line, at) in text.lines().zip(1..) {
+            for (_, colour) in typed(line) {
+                if let Some((name, old)) = gone.iter().find(|(_, old)| *old == colour) {
+                    let said = format!("still holds the old colour {} of {name}", hex(*old));
+                    found.push((path.clone(), at, said));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
