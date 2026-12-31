@@ -9,7 +9,7 @@ use commits::{Commits, File, git_starts};
 use hard_eng::review::{
     Changed, Entry, FileState, Finding, History, Kind, Loop, Origins, Place, Reply, Step, decide,
 };
-use hard_eng::review_lines::{Commit, Fault, round_lines};
+use hard_eng::review_lines::{Commit, Fault, RoundLines, round_lines};
 use scratch::scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -75,9 +75,9 @@ enum Class {
 
 impl Story {
     /// The class in words: a repair needs a second read round, and it can put a line back as on the base.
-    /// On a moved base no split is claimed, so each line that the branch wrote is a repair.
-    fn class(self, rounds: usize, moved: bool) -> Class {
-        if moved || rounds == 1 {
+    /// Where Git cannot replay the first change on the moved base, no split is claimed, so each line that the branch wrote is a repair.
+    fn class(self, rounds: usize, moved: bool, lost: bool) -> Class {
+        if lost || rounds == 1 {
             return match self.written(rounds, rounds, moved) {
                 None => Class::Base,
                 Some(_) if rounds == 1 => Class::FirstChange,
@@ -163,12 +163,19 @@ impl Case {
         lines.any(|story| story.written(head, rounds, moved).is_some())
     }
 
+    /// The moved base changes no line that the first read head writes, nor a line next to one.
+    fn replays(&self) -> bool {
+        let first = |place: usize| self.lines[place].written(1, 2, false).is_some();
+        let moves = |story: &Story| [Story::OnTheBase, Story::CutOnTheBaseThenBack].contains(story);
+        !self.lines.iter().any(moves) && !(self.pushed_down && first(0))
+    }
+
     /// A file that is as on the base has left the change, so each line of it is base.
-    fn classes(&self, rounds: usize, moved: bool) -> Vec<Class> {
+    fn classes(&self, rounds: usize, moved: bool, lost: bool) -> Vec<Class> {
         let above = (moved && self.pushed_down).then_some(Class::Base);
         let lines = self.lines.iter().map(|story| {
             if self.written(rounds, rounds, moved) {
-                story.class(rounds, moved)
+                story.class(rounds, moved, lost)
             } else {
                 Class::Base
             }
@@ -176,7 +183,7 @@ impl Case {
         above.into_iter().chain(lines).collect()
     }
 
-    fn state(&self, rounds: usize, moved: bool) -> Option<FileState> {
+    fn state(&self, rounds: usize, moved: bool, lost: bool) -> Option<FileState> {
         let first = if moved && self.pushed_down { 2 } else { 1 };
         let branch: Vec<u32> = (first..)
             .zip(&self.lines)
@@ -184,7 +191,7 @@ impl Case {
             .map(|(number, _)| number)
             .collect();
         let repair: Vec<u32> = (1..)
-            .zip(self.classes(rounds, moved))
+            .zip(self.classes(rounds, moved, lost))
             .filter(|(_, class)| *class == Class::Repair)
             .map(|(number, _)| number)
             .collect();
@@ -220,7 +227,7 @@ fn must_fix_on_each_line(
 ) -> Result<Reply, Box<dyn Error>> {
     let mut findings = vec![];
     for case in cases {
-        for (number, _) in (1..).zip(case.classes(rounds, moved)) {
+        for (number, _) in (1..).zip(case.classes(rounds, moved, moved)) {
             findings.push(finding(&case.name, number, Kind::MustFix)?);
         }
     }
@@ -228,59 +235,77 @@ fn must_fix_on_each_line(
 }
 
 /// Every pair of stories, each in its own file, read by this number of rounds; then one finding on each line.
+/// On a moved base, Git replays the first change where no file of the commit has a line that both sides change;
+/// with all the stories, some file has such a line, so no split is claimed.
 fn each_line_has_the_class_of_its_story(rounds: usize) -> Result<(), Box<dyn Error>> {
-    let cases = cases();
-    assert_eq!(cases.len(), 64);
+    let all = cases();
+    assert_eq!(all.len(), 64);
+    let quiet: Vec<Case> = cases().into_iter().filter(Case::replays).collect();
+    assert!((1..all.len()).contains(&quiet.len()));
     for (stands, format) in [(FirstBase, "sha1"), (Rebased, "sha256"), (Joined, "sha1")] {
-        let row = format!("{rounds} rounds, {stands:?}");
-        let moved = stands != FirstBase;
-        let root = scratch(&format!("review-lines-{rounds}-{stands:?}"))?;
-        let mut commits = Commits::new(&root, format)?;
-        let old = commit(&mut commits, &[], &cases, |case| case.text(false, None));
-        let base = commit(&mut commits, &[old], &cases, |case| case.text(true, None));
-        let mut heads = vec![];
-        for head in 1..=rounds {
-            let moved = moved && head == rounds;
-            let below = heads.last().copied().unwrap_or(old);
-            let parents = match stands {
-                Rebased if moved => vec![base],
-                Joined if moved => vec![below, base],
-                _ => vec![below],
-            };
-            heads.push(commit(&mut commits, &parents, &cases, |case| {
-                case.text(moved, Some((head, rounds)))
-            }));
+        for (set, cases) in [("replayed", &quiet), ("all", &all)] {
+            stories_read(rounds, stands, format, set, cases)?;
         }
-        let ids = commits.ids()?;
-        let heads: Vec<&str> = heads.iter().map(|head| ids[*head].as_str()).collect();
-        let found =
-            round_lines(&root, &ids[base], &heads).map_err(|faults| format!("{faults:?}"))?;
-        let mut wanted = BTreeMap::new();
-        let mut counts = Origins::default();
-        for case in &cases {
-            if let Some(state) = case.state(rounds, moved) {
-                wanted.insert(case.name.clone(), state);
-            }
-            for class in case.classes(rounds, moved) {
-                match class {
-                    Class::FirstChange => counts.first_change += 1,
-                    Class::Repair => counts.repair += 1,
-                    Class::Base => counts.base += 1,
-                }
-            }
-        }
-        assert_eq!(&found.files, &wanted, "{row}");
-        assert!(found.unknown.is_empty());
-        assert_eq!(found.rebased, moved && rounds > 1, "{row}");
-        let mut history = History::default();
-        for _ in 1..rounds {
-            history.add(Entry::Read(Reply::new(vec![])))?;
-        }
-        history.add(Entry::Read(must_fix_on_each_line(&cases, rounds, moved)?))?;
-        let files = found.files.clone();
-        let decision = decide(&Loop { history, files })?;
-        assert_eq!(decision.origins, counts, "{row}");
     }
+    Ok(())
+}
+
+fn stories_read(
+    rounds: usize,
+    stands: Newest,
+    format: &str,
+    set: &str,
+    cases: &[Case],
+) -> Result<(), Box<dyn Error>> {
+    let row = format!("{rounds} rounds, {stands:?}, {set}");
+    let moved = stands != FirstBase;
+    let lost = moved && set == "all";
+    let root = scratch(&format!("review-lines-{rounds}-{stands:?}-{set}"))?;
+    let mut commits = Commits::new(&root, format)?;
+    let old = commit(&mut commits, &[], cases, |case| case.text(false, None));
+    let base = commit(&mut commits, &[old], cases, |case| case.text(true, None));
+    let mut heads = vec![];
+    for head in 1..=rounds {
+        let moved = moved && head == rounds;
+        let below = heads.last().copied().unwrap_or(old);
+        let parents = match stands {
+            Rebased if moved => vec![base],
+            Joined if moved => vec![below, base],
+            _ => vec![below],
+        };
+        heads.push(commit(&mut commits, &parents, cases, |case| {
+            case.text(moved, Some((head, rounds)))
+        }));
+    }
+    let ids = commits.ids()?;
+    let heads: Vec<&str> = heads.iter().map(|head| ids[*head].as_str()).collect();
+    let found = round_lines(&root, &ids[base], &heads).map_err(|faults| format!("{faults:?}"))?;
+    let mut wanted = BTreeMap::new();
+    let mut counts = Origins::default();
+    for case in cases {
+        if let Some(state) = case.state(rounds, moved, lost) {
+            wanted.insert(case.name.clone(), state);
+        }
+        for class in case.classes(rounds, moved, lost) {
+            match class {
+                Class::FirstChange => counts.first_change += 1,
+                Class::Repair => counts.repair += 1,
+                Class::Base => counts.base += 1,
+            }
+        }
+    }
+    assert_eq!(&found.files, &wanted, "{row}");
+    assert!(found.unknown.is_empty());
+    assert_eq!(found.rebased, moved && rounds > 1, "{row}");
+    assert_eq!(found.origin_unknown, lost && rounds > 1, "{row}");
+    let mut history = History::default();
+    for _ in 1..rounds {
+        history.add(Entry::Read(Reply::new(vec![])))?;
+    }
+    history.add(Entry::Read(must_fix_on_each_line(cases, rounds, moved)?))?;
+    let files = found.files.clone();
+    let decision = decide(&Loop { history, files })?;
+    assert_eq!(decision.origins, counts, "{row}");
     Ok(())
 }
 
@@ -321,13 +346,15 @@ fn each_number_is_a_number_of_the_newest_head() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// The file on the first base, the file on the moved base, each read head with where it stands.
+/// The file on the first base, the file on the moved base, each read head with where it stands;
+/// then the classes, whether the base moved, and whether Git cannot replay the first change there.
 type SmallHistory = (
     &'static str,
     &'static str,
     &'static str,
     &'static [(&'static str, Newest)],
     &'static str,
+    bool,
     bool,
 );
 
@@ -340,6 +367,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("aba", FirstBase), ("abaa", FirstBase)],
         "bFFR",
         false,
+        false,
     ),
     (
         "an equal line above",
@@ -347,6 +375,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         "a",
         &[("xa", FirstBase), ("axa", FirstBase)],
         "RFF",
+        false,
         false,
     ),
     (
@@ -356,6 +385,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("aXcD", FirstBase), ("abcD", FirstBase)],
         "bRbF",
         false,
+        false,
     ),
     (
         "put back where the branch only deletes",
@@ -364,30 +394,34 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("Xbc", FirstBase), ("ac", FirstBase)],
         "Rb",
         false,
+        false,
     ),
     (
         "an equal line below, rebased",
         "aa",
         "taa",
         &[("aba", FirstBase), ("tabaa", Rebased)],
-        "bbRRb",
+        "bbFFR",
         true,
+        false,
     ),
     (
         "an equal line above, rebased",
         "pqra",
         "tpqra",
         &[("pqrxa", FirstBase), ("tpqraxa", Rebased)],
-        "bbbbbRR",
+        "bbbbRFF",
         true,
+        false,
     ),
     (
         "put back, rebased",
         "abcd",
         "tabcd",
         &[("aXcD", FirstBase), ("tabcD", Rebased)],
-        "bbbbR",
+        "bbRbF",
         true,
+        false,
     ),
     (
         "put back where the branch only deletes, rebased",
@@ -396,14 +430,16 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("Xbc", FirstBase), ("tac", Rebased)],
         "bbb",
         true,
+        true,
     ),
     (
         "the base adds an equal line, rebased",
         "abcdef",
         "}abcdef",
         &[("abcde}f", FirstBase), ("}abcde}}f", Rebased)],
-        "bbbbbbRRb",
+        "bbbbbbFRb",
         true,
+        false,
     ),
     (
         "only the middle head stands on the moved base",
@@ -411,6 +447,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         "tabcd",
         &[("aXcD", FirstBase), ("taXcD", Rebased), ("abcD", FirstBase)],
         "bRbF",
+        false,
         false,
     ),
     (
@@ -420,6 +457,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("taXc", Rebased)],
         "bbFb",
         false,
+        false,
     ),
     (
         "no repair, the base adds an equal line, rebased",
@@ -427,6 +465,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         "xa",
         &[("ay", FirstBase), ("aya", Rebased)],
         "bRR",
+        true,
         true,
     ),
     (
@@ -436,22 +475,25 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("a", FirstBase), ("aba", Rebased)],
         "bbR",
         true,
+        true,
     ),
     (
         "the repair writes a line back that the base cut, rebased",
         "ap",
         "p",
         &[("apq", FirstBase), ("apq", Rebased)],
-        "RbR",
+        "RbF",
         true,
+        false,
     ),
     (
         "the repair writes a line back that the base cut and a new one, rebased",
         "ap",
         "p",
         &[("apq", FirstBase), ("apqr", Rebased)],
-        "RbRR",
+        "RbFR",
         true,
+        false,
     ),
     (
         "no repair, the base adds an equal line, joined",
@@ -459,6 +501,7 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         "xa",
         &[("ay", FirstBase), ("aya", Joined)],
         "bRR",
+        true,
         true,
     ),
     (
@@ -468,22 +511,25 @@ const SMALL_HISTORIES: [SmallHistory; 19] = [
         &[("a", FirstBase), ("aba", Joined)],
         "bbR",
         true,
+        true,
     ),
     (
         "the repair writes a line back that the base cut, joined",
         "ap",
         "p",
         &[("apq", FirstBase), ("apq", Joined)],
-        "RbR",
+        "RbF",
         true,
+        false,
     ),
     (
         "the repair writes a line back that the base cut and a new one, joined",
         "ap",
         "p",
         &[("apq", FirstBase), ("apqr", Joined)],
-        "RbRR",
+        "RbFR",
         true,
+        false,
     ),
 ];
 
@@ -496,7 +542,7 @@ fn each_line_of_a_small_history_has_its_class_and_a_rebase_is_told() -> Result<(
         commits.add(parents, &[(PLAIN, b"a", lines.as_bytes())])
     };
     let mut places = vec![];
-    for (_, old, moved, heads, _, _) in SMALL_HISTORIES {
+    for (_, old, moved, heads, _, _, _) in SMALL_HISTORIES {
         let first = add(&[], old);
         let base = add(&[first], moved);
         let mut below = first;
@@ -514,7 +560,8 @@ fn each_line_of_a_small_history_has_its_class_and_a_rebase_is_told() -> Result<(
     let ids = commits.ids()?;
     let mut found = vec![];
     let mut wanted = vec![];
-    for ((base, heads), (row, _, _, texts, classes, rebased)) in places.iter().zip(SMALL_HISTORIES)
+    for ((base, heads), (row, _, _, texts, classes, rebased, unknown)) in
+        places.iter().zip(SMALL_HISTORIES)
     {
         let heads: Vec<&str> = heads.iter().map(|head| ids[*head].as_str()).collect();
         let read =
@@ -534,10 +581,129 @@ fn each_line_of_a_small_history_has_its_class_and_a_rebase_is_told() -> Result<(
                 },
             )
             .collect();
-        found.push((row, letters, read.rebased));
-        wanted.push((row, classes.to_owned(), rebased));
+        found.push((row, letters, read.rebased, read.origin_unknown));
+        wanted.push((row, classes.to_owned(), rebased, unknown));
     }
     assert_eq!(found, wanted);
+    Ok(())
+}
+
+/// The file on the first base, on the moved base, at round 1 and at the newest head, each in a repository of its own.
+fn moved_lines(name: &str, texts: [&str; 4], stands: Newest) -> Result<RoundLines, Box<dyn Error>> {
+    let root = scratch(name)?;
+    let mut commits = Commits::new(&root, "sha1")?;
+    let mut add = |parents: &[usize], text: &str, left: &[u8]| {
+        let lines: String = text.chars().map(|line| format!("{line}\n")).collect();
+        let files: [File; 2] = [(PLAIN, b"a", lines.as_bytes()), (PLAIN, b"b", left)];
+        commits.add(parents, &files)
+    };
+    let [old, moved, first, newest] = texts;
+    let old = add(&[], old, b"p\n");
+    let base = add(&[old], moved, b"p\n");
+    let first = add(&[old], first, b"p\nq\n");
+    let parents = if stands == Joined {
+        vec![first, base]
+    } else {
+        vec![base]
+    };
+    let newest = add(&parents, newest, b"p\n");
+    let ids = commits.ids()?;
+    round_lines(&root, &ids[base], &[&ids[first], &ids[newest]])
+        .map_err(|faults| format!("{faults:?}").into())
+}
+
+#[test]
+fn a_rebase_with_a_conflict_in_round_ones_change_leaves_the_origin_unknown()
+-> Result<(), Box<dyn Error>> {
+    for (texts, unknown) in [
+        (["a", "ac", "ab", "acb"], true),
+        (["a", "ca", "ab", "cab"], false),
+    ] {
+        for stands in [Rebased, Joined] {
+            let row = format!("{texts:?}, {stands:?}");
+            let found = moved_lines(
+                &format!("review-lines-conflict-{unknown}-{stands:?}"),
+                texts,
+                stands,
+            )?;
+            assert!(found.rebased, "{row}");
+            assert_eq!(found.origin_unknown, unknown, "{row}");
+            let Some(FileState::Changed(lines)) = found.files.get("a") else {
+                return Err(format!("{row}: {found:?}").into());
+            };
+            assert!(!lines.branch.is_empty(), "{row}");
+            assert_eq!(lines.repair == lines.branch, unknown, "{row}: {lines:?}");
+            assert_eq!(found.files.get("b"), Some(&FileState::Left), "{row}");
+        }
+    }
+    Ok(())
+}
+
+/// Each moved history is read with the replayed classes and with every line of the branch as a repair:
+/// the step, the points and the files that left the change are the same.
+#[test]
+fn the_classes_of_the_lines_change_no_step_and_no_stop() -> Result<(), Box<dyn Error>> {
+    let mut histories: Vec<([&str; 4], Newest)> = vec![(["a", "ac", "ab", "acb"], Rebased)];
+    for (_, old, moved, heads, _, _, _) in SMALL_HISTORIES {
+        if let [(first, FirstBase), (newest, stands @ (Rebased | Joined))] = heads {
+            histories.push(([old, moved, first, newest], *stands));
+        }
+    }
+    let mut counted_apart = 0;
+    let mut unknown = 0;
+    for (place, (texts, stands)) in histories.iter().enumerate() {
+        let row = format!("{texts:?}, {stands:?}");
+        let found = moved_lines(&format!("review-lines-same-{place}"), *texts, *stands)?;
+        unknown += usize::from(found.origin_unknown);
+        let all_repair: BTreeMap<String, FileState> = found
+            .files
+            .iter()
+            .map(|(path, state)| {
+                let state = match state {
+                    FileState::Changed(lines) => FileState::Changed(Changed {
+                        branch: lines.branch.clone(),
+                        repair: lines.branch.clone(),
+                    }),
+                    FileState::Left => FileState::Left,
+                };
+                (path.clone(), state)
+            })
+            .collect();
+        let kept_in = BTreeMap::from([("b".to_string(), FileState::Changed(Changed::default()))]);
+        let decided = |files: &BTreeMap<String, FileState>| -> Result<_, Box<dyn Error>> {
+            let mut history = History::default();
+            let first = vec![
+                finding("a", 1, Kind::MustFix)?,
+                finding("b", 1, Kind::MustFix)?,
+            ];
+            history.add(Entry::Read(Reply::new(first)))?;
+            let mut newest = vec![finding("b", 1, Kind::MustFix)?];
+            for line in 1..=u32::try_from(texts[3].len())? {
+                newest.push(finding("a", line, Kind::MustFix)?);
+            }
+            history.add(Entry::Read(Reply::new(newest)))?;
+            let files = files.clone();
+            Ok(decide(&Loop { history, files })?)
+        };
+        let replayed = decided(&found.files)?;
+        let every = decided(&all_repair)?;
+        assert_eq!(replayed.step, every.step, "{row}");
+        assert_eq!(replayed.points, every.points, "{row}");
+        let left = |files: &BTreeMap<String, FileState>| -> Vec<String> {
+            let left = files.iter().filter(|(_, state)| **state == FileState::Left);
+            left.map(|(path, _)| path.clone()).collect()
+        };
+        assert_eq!(left(&found.files), ["b"], "{row}");
+        assert_eq!(left(&found.files), left(&all_repair), "{row}");
+        let mut planted = found.files.clone();
+        planted.extend(kept_in);
+        assert_ne!(decided(&planted)?.step, replayed.step, "{row}");
+        counted_apart += usize::from(replayed.origins != every.origins);
+    }
+    assert!(
+        counted_apart > 0 && unknown > 0,
+        "{counted_apart} {unknown}"
+    );
     Ok(())
 }
 
@@ -808,7 +974,7 @@ fn rows() -> Vec<Row> {
     ]
 }
 
-/// The newest read head stands on another base, so its text at the first head decides nothing.
+/// The newest read head stands on another base; Git replays the change of the first read head there.
 fn rows_after_a_rebase() -> Vec<Row> {
     let text = |bytes: &'static [u8]| Some((PLAIN, bytes));
     let link = |bytes: &'static [u8]| Some((LINK, bytes));
@@ -818,25 +984,21 @@ fn rows_after_a_rebase() -> Vec<Row> {
     vec![
         row(b"deleted", [old, None, None], changed(&[], &[])),
         row(b"deleted-later", [old, edited, None], changed(&[], &[])),
-        row(b"was-deleted", [old, None, edited], changed(&[2], &[2])),
+        row(
+            b"was-deleted",
+            [old, None, edited],
+            changed(&[2], &[1, 2, 3]),
+        ),
         row(b"left", [old, edited, old], FileState::Left),
         row(b"left-added", [None, old, None], FileState::Left),
         row(b"left-deleted", [old, None, old], FileState::Left),
         row(
             b"was-a-link",
             [old, link(b"x"), edited],
-            changed(&[2], &[2]),
+            changed(&[2], &[1, 2, 3]),
         ),
-        row(
-            b"was-not-text",
-            [old, not_text, edited],
-            changed(&[2], &[2]),
-        ),
-        row(
-            b"was-not-text-and-cut",
-            [old, not_text, text(b"one\n")],
-            changed(&[], &[]),
-        ),
+        unknown(b"was-not-text", [old, not_text, edited]),
+        unknown(b"was-not-text-and-cut", [old, not_text, text(b"one\n")]),
         unknown(b"link", [None, link(b"x"), link(b"x")]),
         unknown(b"not-text", [old, old, not_text]),
     ]
@@ -881,13 +1043,14 @@ fn each_kind_of_file_has_its_state_and_a_file_without_lines_is_named_as_unknown(
 -> Result<(), Box<dyn Error>> {
     for (rows, moved, counts) in [
         (rows(), false, (24, 7)),
-        (rows_after_a_rebase(), true, (11, 2)),
+        (rows_after_a_rebase(), true, (11, 4)),
     ] {
         let root = scratch(&format!("review-lines-files-{moved}"))?;
         let [base, first, newest] = row_commits(&root, &rows, moved)?;
         let found = round_lines(&root, &base, &[&first, &newest])
             .map_err(|faults| format!("{faults:?}"))?;
         assert_eq!(found.rebased, moved);
+        assert!(!found.origin_unknown);
         let states = rows.iter().map(|row| (plain(row.name), row.state.clone()));
         assert_eq!(&found.files, &states.collect());
         let unknown = rows.iter().filter(|row| row.unknown);
@@ -1018,6 +1181,7 @@ fn after_a_rebase_each_line_is_a_repair_or_stands_on_the_base() -> Result<(), Bo
     };
     let found = read(rebased)?;
     assert!(found.rebased);
+    assert!(found.origin_unknown);
     assert_eq!(read(joined)?, found);
     for (name, [moved, first, newest]) in &histories {
         let row = format!("{moved:?}, {first:?}, {newest:?}");
@@ -1072,8 +1236,8 @@ fn a_file_that_only_the_base_changed_starts_no_read_of_its_text() -> Result<(), 
     for (heads, fixed, blobs) in [
         (vec![newest], 5, 6),
         (vec![first, second], 9, 8),
-        (vec![first, newest], 8, 6),
-        (vec![first, second, newest], 11, 6),
+        (vec![first, newest], 13, 12),
+        (vec![first, second, newest], 16, 12),
     ] {
         let rounds = heads.len();
         let given: Vec<&str> = [base]
