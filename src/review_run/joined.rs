@@ -171,6 +171,33 @@ impl Joins<'_> {
         joined.ok_or(Stopped::Conflict)
     }
 
+    /// The open round can reach `next` from `state`. A file that Git cannot join can be anything.
+    fn could_reach(&mut self, state: &State, read: &Read, next: &State) -> bool {
+        let own = |path: &String| read.files.iter().any(|file| file.path == *path);
+        let paths = state.keys().chain(next.keys());
+        if paths
+            .filter(|path| !own(path))
+            .any(|path| state.get(path) != next.get(path))
+        {
+            return false;
+        }
+        for file in &read.files {
+            let at_start = read.moved.get(&file.path).unwrap_or(&file.before);
+            let now = state.get(&file.path).unwrap_or(at_start);
+            match self.side(&file.before, now, &file.after) {
+                Ok(after) => {
+                    let reached = (after != *at_start).then_some(&after);
+                    if reached != next.get(&file.path) {
+                        return false;
+                    }
+                }
+                Err(Stopped::Conflict) => return false,
+                Err(Stopped::Unknown) => {}
+            }
+        }
+        true
+    }
+
     fn next(&mut self, state: &State, read: &Read) -> Result<State, Stopped> {
         let mut next = state.clone();
         for file in &read.files {
@@ -220,22 +247,21 @@ pub(super) fn reached<'a>(
     };
     // The state nearest to HEAD goes first.
     while let Some((_, state)) = waiting.pop_first() {
-        let (mut clean, mut open) = (BTreeMap::new(), BTreeSet::new());
-        for read in &reads {
-            match joins.next(&state, read) {
-                Ok(next) if read.is_open => {
-                    open.insert(next);
-                }
-                Ok(next) => {
-                    clean.insert(next, read.life);
-                }
-                // Without its answer an open round could reach a state that a clean one reaches too.
-                Err(Stopped::Unknown) if read.is_open => return Ok(found),
-                Err(Stopped::Conflict | Stopped::Unknown) => {}
+        let mut clean = BTreeMap::new();
+        for read in reads.iter().filter(|read| !read.is_open) {
+            if let Ok(next) = joins.next(&state, read) {
+                clean.entry(next).or_insert(read.life);
             }
         }
+        // An open round costs joins only where a clean step could reach what it reaches.
+        clean.retain(|next, _| {
+            !reads
+                .iter()
+                .filter(|read| read.is_open)
+                .any(|read| joins.could_reach(&state, read, next))
+        });
         for (next, life) in clean {
-            if open.contains(&next) || found.came.contains_key(&next) {
+            if found.came.contains_key(&next) {
                 continue;
             }
             waiting.insert((distance(&next, &found.goal), next.clone()));

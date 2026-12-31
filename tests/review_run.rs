@@ -3677,7 +3677,16 @@ fn a_change_too_large_for_one_review_is_read_in_parts_that_count_together() -> T
 
 #[test]
 fn an_older_review_that_needs_many_merges_does_not_hide_the_parts_that_were_read() -> Tested {
-    let lab = Lab::new("old-reads")?;
+    parts_beside_an_older_review("old-reads", NONE, 0, "clean")
+}
+
+#[test]
+fn an_older_open_round_that_needs_many_merges_does_not_hide_the_parts_that_were_read() -> Tested {
+    parts_beside_an_older_review("old-open-reads", &must_fix("a.txt"), 1, "repair")
+}
+
+fn parts_beside_an_older_review(name: &str, reply: &str, code_of: i32, word: &str) -> Tested {
+    let lab = Lab::new(name)?;
     let rows = |early: &str, late: &str| -> Tested {
         for i in 0..201 {
             let text = format!("{early} {i}\n2\n3\n4\n5\n6\n7\n{late} {i}\n");
@@ -3691,7 +3700,7 @@ fn an_older_review_that_needs_many_merges_does_not_hide_the_parts_that_were_read
     lab.git(&["switch", "-q", "-c", "old"])?;
     rows("early", "before")?;
     lab.commit("a.txt", "first\n")?;
-    lab.reply(NONE)?.is(0, "clean");
+    lab.reply(reply)?.is(code_of, word);
     lab.git(&["switch", "-q", "main"])?;
     rows("before", "late")?;
     lab.commit("root.txt", "moved\n")?;
