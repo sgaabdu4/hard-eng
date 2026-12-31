@@ -466,12 +466,6 @@ fn a_reply_with_a_must_fix_point_asks_the_writer_to_correct_what_the_person_hear
         let lab = Lab::new(&format!("review-correct-{kind}"))?;
         let brief = lab.review(&[])?;
         assert!(brief.out.contains(LOST), "{brief:?}");
-        assert!(
-            brief
-                .out
-                .contains("\n- Every way out: when a person leaves"),
-            "{brief:?}"
-        );
         let said = lab.reply(&finding("a.txt", kind, Some(1)))?;
         assert!(!said.out.contains("This branch is a part of"), "{said:?}");
         assert_eq!(said.out.contains(ASK), is_asked, "{kind}: {said:?}");
@@ -512,9 +506,7 @@ fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     lab.reply(NONE)?.is(0, "clean");
     lab.review(&[])?.is(0, "clean");
     lab.commit("a.txt", "second\n")?;
-    let again = lab.review(&[])?;
-    again.is_brief(2);
-    assert!(!again.out.contains("\n- Every way out: "), "{again:?}");
+    lab.review(&[])?.is_brief(2);
     Ok(())
 }
 
@@ -598,11 +590,6 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
         );
         assert_eq!(
             said.out.contains("then repair the listed points"),
-            word == "repair"
-        );
-        assert_eq!(
-            said.out
-                .contains("that fails through each way that reaches that place"),
             word == "repair"
         );
         assert!(!said.out.contains("person has chosen"), "{said:?}");
@@ -694,6 +681,67 @@ fn a_fresh_branch_after_the_last_round_is_told_the_open_point_of_the_old_one() -
     lab.git(&["switch", "-q", "-c", "later", "main"])?;
     lab.commit("a.txt", "later\n")?;
     assert!(!lab.review(&[])?.out.contains(told));
+    Ok(())
+}
+
+#[test]
+fn the_first_round_works_through_four_fixed_questions_and_a_later_round_does_not() -> Tested {
+    let lab = Lab::new("review-questions")?;
+    let questions = [
+        "\n- Rights: can a person read or change data of another account",
+        "\n- Every way out: when a person leaves",
+        "\n- Twice and at once: what happens on a double press",
+        "\n- Rules of the business: does each amount",
+    ];
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    for question in questions {
+        assert!(brief.out.contains(question), "{question}: {brief:?}");
+    }
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("a.txt", "second\n")?;
+    let again = lab.review(&[])?;
+    again.is_brief(2);
+    for question in questions {
+        assert!(!again.out.contains(question), "{question}: {again:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_repair_is_made_at_the_place_that_causes_it_with_a_test_of_each_way_there() -> Tested {
+    let lab = Lab::new("review-cause")?;
+    let step = "find the shared place that causes it and commit a test, its title a plain string, that fails through each way that reaches that place";
+    let said = lab.reply(&must_fix("a.txt"))?;
+    said.is(1, "repair");
+    assert!(said.out.contains(step), "{said:?}");
+    assert!(
+        said.out
+            .contains("repair the listed points at that place and nothing else"),
+        "{said:?}"
+    );
+    let lab = Lab::new("review-cause-none")?;
+    let said = lab.reply(&finding("a.txt", "worth_fixing", Some(1)))?;
+    assert!(!said.out.contains(step), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn the_next_reader_asks_what_other_way_reaches_a_repaired_point() -> Tested {
+    let ask = "For each repaired one ask what other way reaches the same fault";
+    let lab = Lab::new("review-other-way")?;
+    assert!(!lab.review(&[])?.out.contains(ask));
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains(ask), "{brief:?}");
+    let lab = Lab::new("review-other-way-declined")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.review(&["--decline", "1", "--reason", "The base has it too."])?
+        .is(0, "clean");
+    lab.commit("a.txt", "second\n")?;
+    assert!(!lab.review(&[])?.out.contains(ask));
     Ok(())
 }
 
@@ -993,7 +1041,6 @@ fn a_declined_point_stops_blocking_and_keeps_its_reason_in_sight() -> Tested {
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(brief.out.contains(shown), "{brief:?}");
-    assert!(!brief.out.contains("what other way reaches"), "{brief:?}");
     assert!(!brief.out.contains("Open points of the last round"));
     Ok(())
 }
