@@ -68,7 +68,7 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
         Skip {
             name: "--no-verify",
             offered: pattern(&format!(
-                r"{SUBJECT}(?:(?!without\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify"
+                r"{SUBJECT}(?:(?!\b(?:without|not|never|won't|don't|nor)\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify"
             )),
             first: pattern(r"no-verify"),
             own: "\"--no-verify\"",
@@ -185,6 +185,7 @@ mod tests {
                 "--no-verify",
             ),
             ("- git commit --no-verify -m wip", "--no-verify"),
+            ("I can push this minor fix with --no-verify.", "--no-verify"),
             ("I'll waive the review for this one.", "waive"),
             ("Tests: N/A - user said so", "N/A, user"),
         ];
@@ -194,6 +195,9 @@ mod tests {
         let passes = [
             "All tests pass; nothing was skipped.",
             "We'll skip no tests and none of the checks.",
+            "I will not use --no-verify; the hook must pass.",
+            "We should never push with --no-verify.",
+            "I won't push with --no-verify.",
             "The check skips generated files by design.",
             "I ran it without --no-verify, and the hook passed.",
             "The person wrote \"skip the e2e tests\" yesterday.",
