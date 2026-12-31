@@ -5,6 +5,7 @@ mod mockup;
 mod open;
 mod own_fault;
 pub(crate) mod repeat;
+mod skip;
 mod state;
 
 use crate::approval::{self, Heard};
@@ -179,6 +180,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             };
             let (name, line) = match words {
                 Words::Message(words) => {
+                    skip::heard(&event.session, words);
                     let long = long::told(&event.session, words);
                     let open = open::told(&event.session, words);
                     let lines = [
@@ -235,11 +237,24 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             long::keep(&event.session, message);
             let said = message.clone();
             let is_continued = event.is_continued;
+            let offered = skip::offered(&event.session, message, "the last message")
+                .filter(|_| !is_continued);
             let (has_helper, transcript) = (*has_helper, transcript.clone());
             let progress = Progress::default();
             let blocks = Slot::block(&event.session);
             let session = event.session.clone();
             let (reply, open) = turn_end(event, has_helper, check, &progress);
+            let (reply, open) = match (offered, reply) {
+                (None, reply) => (reply, open),
+                (Some(line), Some(Reply::Block(text) | Reply::Tell(text))) => {
+                    let open = match open {
+                        Open::Failed(_) => Open::Heard,
+                        open => open,
+                    };
+                    (Some(Reply::Block(format!("{line}\n{text}"))), open)
+                }
+                (Some(line), _) => (Some(Reply::Block(line)), open),
+            };
             open::keep(&session, open);
             if let Some(root) = progress.root() {
                 beside(&root, &session);
