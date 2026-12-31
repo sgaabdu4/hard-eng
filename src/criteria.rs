@@ -73,6 +73,7 @@ pub enum RowResult {
 pub struct Row {
     id: String,
     proof: Proof,
+    fixes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -245,6 +246,11 @@ impl Row {
     pub fn proof(&self) -> &Proof {
         &self.proof
     }
+
+    /// The files that the fix changed, as the row tells them. A row of a test keeps them and is not proved by them.
+    pub fn fixes(&self) -> &[String] {
+        &self.fixes
+    }
 }
 
 impl Reading {
@@ -314,7 +320,13 @@ impl Kind {
 
     fn fields(self) -> &'static [&'static str] {
         match self {
-            Kind::Test | Kind::Journey | Kind::Pin => &["proof.kind", "proof.file", "proof.test"],
+            Kind::Test | Kind::Journey | Kind::Pin => &[
+                "proof.kind",
+                "proof.file",
+                "proof.test",
+                "proof.fixes",
+                "proof.same_cause",
+            ],
             Kind::Regression => &[
                 "proof.kind",
                 "proof.file",
@@ -324,6 +336,14 @@ impl Kind {
             ],
             Kind::Rule => &["proof.kind", "proof.rule"],
             Kind::Service => &service_form::REQUIRED,
+        }
+    }
+
+    /// What the fix of a row of a test changed can stay in it, and only a regression row is proved by it.
+    fn may_lack(self) -> &'static [&'static str] {
+        match self {
+            Kind::Test | Kind::Journey | Kind::Pin => &["proof.fixes", "proof.same_cause"],
+            _ => &[],
         }
     }
 }
@@ -371,6 +391,7 @@ impl<'a> Walk<'a> {
         object: &'static str,
         prefix: &str,
         names: &[&'static str],
+        may_lack: &[&str],
         entries: impl Iterator<Item = &'j (String, Json)>,
         mut each: impl FnMut(&mut Self, Field, &'j Json),
     ) {
@@ -387,7 +408,7 @@ impl<'a> Walk<'a> {
             }
             each(self, field, value);
         }
-        let owed = names.iter().filter(|name| **name != FLOW);
+        let owed = names.iter().filter(|name| !may_lack.contains(*name));
         for name in owed.filter(|name| !seen.contains(*name)) {
             self.fault(Field { name, item: None }, Reason::MissingField);
         }
@@ -504,6 +525,7 @@ impl<'a> Walk<'a> {
                 "row",
                 "",
                 &ROW_FIELDS,
+                &[],
                 entries.iter(),
                 |walk, field, value| match field.name {
                     "id" => id = walk.id(field, value),
@@ -513,7 +535,7 @@ impl<'a> Walk<'a> {
             );
         }
         let row = match (id, text, proof) {
-            (Some(id), Some(_), Some(proof)) => Some(Row { id, proof }),
+            (Some(id), Some(_), Some((proof, fixes))) => Some(Row { id, proof, fixes }),
             _ => None,
         };
         match row {
@@ -534,7 +556,7 @@ impl<'a> Walk<'a> {
         Some(id)
     }
 
-    fn proof(&mut self, field: Field, json: &Json) -> Option<Proof> {
+    fn proof(&mut self, field: Field, json: &Json) -> Option<(Proof, Vec<String>)> {
         let entries = self.entries(Place::Field(field), json)?;
         let is_kind = |entry: &&(String, Json)| entry.0 == "kind";
         let mut kinds = entries
@@ -548,13 +570,14 @@ impl<'a> Walk<'a> {
                 "proof",
                 "proof.",
                 &["proof.kind"],
+                &[],
                 entries.iter().filter(is_kind),
                 Self::kind,
             );
             return None;
         };
         if kind == Kind::Service {
-            return self.service(entries);
+            return self.service(entries).map(|proof| (proof, Vec::new()));
         }
         let (mut file, mut name, mut rule) = (None, None, None);
         let (mut fixes, mut same_cause) = (Vec::new(), None);
@@ -562,6 +585,7 @@ impl<'a> Walk<'a> {
             "proof",
             "proof.",
             kind.fields(),
+            kind.may_lack(),
             entries.iter(),
             |walk, field, value| match field.name {
                 "proof.kind" => {}
@@ -573,7 +597,7 @@ impl<'a> Walk<'a> {
             },
         );
         let test = file.zip(name).map(|(file, name)| NamedTest { file, name });
-        Some(match kind {
+        let proof = match kind {
             Kind::Service => return None,
             Kind::Test => Proof::Test(test?),
             Kind::Journey => Proof::Journey(test?),
@@ -581,10 +605,11 @@ impl<'a> Walk<'a> {
             Kind::Rule => Proof::Rule { rule: rule? },
             Kind::Regression => Proof::Regression {
                 test: test?,
-                fixes,
+                fixes: fixes.clone(),
                 same_cause: same_cause?,
             },
-        })
+        };
+        Some((proof, fixes))
     }
 
     fn kind(&mut self, field: Field, json: &Json) {
@@ -706,6 +731,7 @@ pub fn judge(text: &str, moment: Moment, facts: &Facts) -> Reading {
         "file",
         "",
         &FILE_FIELDS,
+        &[FLOW],
         entries.iter(),
         |walk, field, value| match field.name {
             "schema_version" => {}

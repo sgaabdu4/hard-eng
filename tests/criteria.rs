@@ -424,6 +424,14 @@ fn proof_fields(kind: &str) -> &'static [(&'static str, Sort)] {
     }
 }
 
+/// What the fix changed, which a row of a test may tell as a regression row does.
+fn told_fields(kind: &str) -> &'static [(&'static str, Sort)] {
+    match kind {
+        "test" | "journey" | "pin" => &[("fixes", Sort::Paths), ("same_cause", Sort::Places)],
+        _ => &[],
+    }
+}
+
 fn wrong_values(field: &str, sort: Sort) -> Vec<(&'static str, Fault)> {
     let item = |index: usize, reason| fault(&format!("{field}[{index}]"), reason);
     let mut wrong = vec![
@@ -489,8 +497,20 @@ fn each_form_fault_of_a_proof_field_is_named_for_each_kind() {
                 cases += 1;
             }
         }
+        for &(name, sort) in told_fields(kind) {
+            let wrong = wrong_values(&format!("proof.{name}"), sort).into_iter();
+            for (how, expected) in wrong.filter(|(how, _)| *how != "missing") {
+                let mut bad = row(kind, "bad");
+                let good = row("regression", "bad").proof.into_iter();
+                bad.proof.extend(good.filter(|(held, _)| held == name));
+                change(&mut bad.proof, name, how);
+                let at = format!("{kind} {name} {how}");
+                assert_eq!(beside_a_good_row(bad), both_moments(&[expected]), "{at}");
+                cases += 1;
+            }
+        }
     }
-    assert_eq!(cases, 51);
+    assert_eq!(cases, 90);
 }
 
 #[test]
@@ -498,7 +518,8 @@ fn a_field_of_another_proof_kind_is_unknown() {
     let mut cases = 0;
     for kind in KINDS {
         for name in ["file", "test", "fixes", "same_cause", "rule", "command"] {
-            if proof_fields(kind).iter().any(|(held, _)| *held == name) {
+            let held = proof_fields(kind).iter().chain(told_fields(kind));
+            if held.into_iter().any(|(held, _)| *held == name) {
                 continue;
             }
             let mut bad = row(kind, "bad");
@@ -508,7 +529,7 @@ fn a_field_of_another_proof_kind_is_unknown() {
             cases += 1;
         }
     }
-    assert_eq!(cases, 19);
+    assert_eq!(cases, 13);
 }
 
 #[test]
