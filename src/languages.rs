@@ -15,6 +15,7 @@ pub(crate) use python_code::is_test_file as is_python_test;
 pub(crate) use python_tests::replay as python_replay;
 pub(crate) use python_tests::untested;
 pub(crate) use python_types::hosted_installs;
+mod job_limits;
 mod python_version;
 mod python_whole;
 mod risky_code;
