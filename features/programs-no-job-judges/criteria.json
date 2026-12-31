@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "outcome": "A changed program in a language that no job builds or tests is no pass until hard-eng.json names what judges it.",
+  "scope": "check, verify, the turn end and the push gate.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "flow": [
+    "flowchart TD\n  change[changed<br/>program<br/>in Rust] --> check[check:<br/>no job<br/>judges it]\n  check --> pass[pass]",
+    "flowchart TD\n  change[changed<br/>program<br/>in Rust] --> named{named in<br/>hard-eng<br/>.json?}\n  named -- no --> stop[no pass]\n  named -- yes --> pass[pass]"
+  ],
+  "criteria": [
+    {
+      "id": "named-only-with-a-judge",
+      "text": "A language that nothing judges is named in hard-eng.json only with what judges it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/other_languages.rs",
+        "test": "a_language_that_nothing_judges_is_named_only_with_what_judges_it"
+      }
+    },
+    {
+      "id": "deleted-or-made-stops-nothing",
+      "text": "A deleted, vendored or tool-written program stops nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/other_languages.rs",
+        "test": "a_deleted_vendored_or_tool_written_program_stops_nothing"
+      }
+    },
+    {
+      "id": "push-stops",
+      "text": "The push stops on a changed program that nothing builds until it is named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "a_changed_program_that_nothing_builds_stops_the_push_until_it_is_named"
+      }
+    },
+    {
+      "id": "turn-end-holds",
+      "text": "The turn end holds on a changed program that nothing builds until it is named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/hook.rs",
+        "test": "a_turn_end_holds_a_changed_program_that_nothing_builds_until_it_is_named"
+      }
+    },
+    {
+      "id": "endings",
+      "text": "Each program language has its file endings.",
+      "proof": {
+        "kind": "test",
+        "file": "src/unjudged.rs",
+        "test": "each_program_language_has_its_file_endings"
+      }
+    }
+  ]
+}
