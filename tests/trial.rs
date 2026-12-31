@@ -515,12 +515,18 @@ impl Trial {
         let head = git(&self.project, &["rev-parse", "HEAD"])?;
         let diff = format!("{}..{head}", self.base);
         assert!(brief.out.contains(&format!("\"diff\":\"{diff}\"")));
+        let (_, file) = brief
+            .out
+            .split_once("\nChanged files:\n  ")
+            .ok_or("no changed file")?;
+        let file = file.lines().next().ok_or("no name")?;
         let reply = self.machine.top.join("reply.json");
         let end = hard_eng::tools::sha256_hex(format!("end of {diff}").as_bytes());
         let end = end.chars().take(12).collect::<String>();
         fs::write(
             &reply,
-            json!({"diff": diff, "end": end, "findings": []}).to_string(),
+            json!({"diff": diff, "end": end, "findings": [], "checked": [format!("{file}:1")]})
+                .to_string(),
         )?;
         Ok(reply)
     }

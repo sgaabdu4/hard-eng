@@ -19,6 +19,8 @@ pub struct Answer {
     /// The mark that stands only at the end of the brief.
     pub end: Option<String>,
     pub reply: Reply,
+    /// The changed lines, as `<file>:<line>`, where a first round with no finding walked the questions of the brief.
+    pub checked: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -68,6 +70,7 @@ impl Answer {
             diff: raw.diff,
             end: raw.end,
             reply: built(raw.findings).map(Reply::new)?,
+            checked: raw.checked,
         })
     }
 }
@@ -213,6 +216,8 @@ struct RawAnswer {
     diff: Option<String>,
     end: Option<String>,
     findings: Vec<Object<RawFinding>>,
+    #[serde(default)]
+    checked: Vec<String>,
 }
 
 #[derive(Deserialize)]
