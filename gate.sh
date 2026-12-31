@@ -22,7 +22,7 @@ settled::the_first_check_starts_its_jobs_before_it_has_read_the_installed_files'
 # This one waits a minute for a tool, whatever the program is, so it shares a machine only with the whole browser.
 alone='check::alarms::correct_code_of_a_large_size_is_judged_in_a_time_that_grows_with_its_size'
 # What the program is built from: a change here is a change of the program, which a line of the notes asks for.
-program_paths='src text rules assets addons build.rs'
+program_paths='src text rules assets addons build.rs tools.lock.json release/launch.sh release/fetch.sh'
 # The parts use a small build of the browser. One machine looks at every kind of page fault, and at sound pages, once more in the whole one.
 whole_browser='screen_browser::a_clean_page_of_each_kind_has_no_finding
 screen_browser::a_planted_fault_of_each_kind_is_a_new_finding'
@@ -141,20 +141,24 @@ proved_notes() {
     fi
     # Each commit that changes the program names the line of the notes that it is for: code that no line names is a part nobody asked for.
     # One release can hold more than one version, so the lines of each version written since the last tag count.
-    leads=$({
-        printf '%s\n' "$lines"
-        git log --format=%H "$last..HEAD" -- release/notes.md | while IFS= read -r commit; do
-            git show "$commit:release/notes.md" | awk '/^## New in / { on = 1; next } /^(## |\*\*Do )/ { on = 0 } on && /^[-*+] /'
-        done
-    } | sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//' | sort -u)
-    unasked=$(git log --no-merges --format=%H "$last..HEAD" -- $program_paths | while IFS= read -r commit; do
+    # The lines of every version that release/notes.md still holds: a release can hold more than one, and a line that went
+    # takes the right of its code with it.
+    leads=$(awk '/^## New in / { on = 1; next } /^(## |\*\*Do )/ { on = 0 } on && /^[-*+] /' release/notes.md |
+        sed -n 's/^[-*+] \*\*\([^*]*\)\*\*.*/\1/p' | sed 's/:$//' | sort -u)
+    # A merge counts only for what it changes itself, beyond both sides.
+    unasked=$(git log --format=%H "$last..HEAD" | while IFS= read -r commit; do
+        if [ -n "$(git rev-parse -q --verify "$commit^2" 2>/dev/null)" ]; then
+            [ -n "$(git diff-tree --cc --name-only --no-commit-id "$commit" -- $program_paths)" ] || continue
+        else
+            [ -n "$(git diff-tree --no-commit-id --name-only -r "$commit" -- $program_paths)" ] || continue
+        fi
         named=$(git log -1 --format=%B "$commit" | sed -n 's/^Notes: *//p' | sed 's/ *$//')
         if [ -z "$named" ] || ! printf '%s\n' "$named" | while IFS= read -r one; do printf '%s\n' "$leads" | grep -qxF -- "$one" || exit 1; done; then
             git log -1 --format='%h %s' "$commit"
         fi
     done)
     if [ -n "$unasked" ]; then
-        printf '%s\ngate: these commits change the program (%s) and name no line of the notes since %s. Add Notes: <bold words of its line> to each, or take the change out.\n' "$unasked" "$program_paths" "$last" >&2
+        printf '%s\ngate: these commits change the program (%s) and name no line of the notes since %s. Add a line Notes: <bold words of its line> to each (one such line for each line of the notes it serves), or take the change out.\n' "$unasked" "$program_paths" "$last" >&2
         exit 1
     fi
     lists=$(mktemp -d)
@@ -180,6 +184,14 @@ proved_notes() {
             (Gone:*)
                 name=${proof#Gone: }
                 grep -qxF -- "$name" "$lists/gone" || echo "$lead: no commit since $last says Gone: $name"
+                # What it names was in the last version and is not in this one: a test, or text that a commit took out.
+                if grep -qxF -- "$name" "$lists/before"; then
+                    ! grep -qxF -- "$name" "$lists/now" || echo "$lead: Gone: $name, but the test is still here"
+                elif ! git -c diff.noprefix=false diff --no-ext-diff --no-color "$last" HEAD -- . ':!release' ':!*.md' | grep '^-' | grep -qF -- "$name"; then
+                    echo "$lead: Gone: $name names nothing that a change since $last took out"
+                elif listed_by_git -qF -e "$name" -- . ':!release' ':!*.md'; then
+                    echo "$lead: Gone: $name, but it is still here"
+                fi
                 ;;
             (*)
                 if ! grep -qxF -- "$proof" "$lists/now"; then
@@ -202,8 +214,9 @@ proved_notes() {
 # scripts, the workflows, this gate and the texts of the repository. A change of any other file needs the table again.
 program_code() {
     git ls-tree -r --full-tree HEAD | awk -F '\t' '
-        $2 ~ /^(tests|features|evals|release|\.github)\// { next }
-        $2 == "gate.sh" || $2 == "proved.sh" || $2 == "clippy.toml" || $2 ~ /^[^\/]*\.md$/ { next }
+        $2 == "release/launch.sh" || $2 == "release/fetch.sh" { print; next }
+        $2 ~ /^(tests|features|evals|release|\.github|\.agents|\.githooks)\// { next }
+        $2 == "gate.sh" || $2 == "proved.sh" || $2 == "clippy.toml" || $2 == ".gitignore" || $2 ~ /^[^\/]*\.md$/ { next }
         { print }' | if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d ' ' -f 1
 }
 
@@ -232,7 +245,9 @@ measured() {
 "
     ! grep -qE '^(COLUMN STOP|WORSE )' "$column" || found="$found  a row is worse
 "
-    grep -qxF -- "code $code" "$column" || found="$found  it was not measured on this code ($code)
+    [ "$(grep -c '^code ' "$column")" = 1 ] || found="$found  it names more than one code, or none
+"
+    grep -qxF -- "code $code" "$column" || found="$found  it was not measured on this code ($code); a request is judged as merged into main, so take main in first, then measure
 "
     if [ -n "$found" ]; then
         printf 'gate: %s does not pass this version:\n%sgate: run the column again on this code and write its result there.\n' "$column" "$found" >&2
@@ -522,7 +537,7 @@ last_program() {
         echo "gate: the versions of Hard Eng on GitHub cannot be read, so the last public program is not known." >&2
         exit 1
     }
-    case $tags in *"refs/tags/hard-eng-$version") return 0 ;; esac
+    ! printf '%s\n' "$tags" | grep -q "refs/tags/hard-eng-$version\$" || return 0
     last=$(printf '%s\n' "$tags" | sed -n 's|.*refs/tags/hard-eng-\([0-9]*\.[0-9]*\.[0-9]*\)$|\1|p' | awk -F . -v version="$version" '
         BEGIN { split(version, v, ".") }
         ($1 < v[1]) || ($1 == v[1] && $2 < v[2]) || ($1 == v[1] && $2 == v[2] && $3 < v[3]) { print }' |
@@ -562,6 +577,11 @@ caught_notes() (
         exit 1
     }
     place=${CARGO_TARGET_DIR:-$PWD/target}/debug/hard-eng
+    # Once the old files may be in place, the trap puts the new ones back; a second interrupt does not cut that short.
+    scripts= work=
+    trap 'trap "" INT TERM; [ ! -f "$work/swapped" ] || { place_program "$work/kept" "$place"; scripts_of now; }; rm -rf -- "$work"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     work=$(mktemp -d)
     cp -p -- "$place" "$work/kept"
     listing=$work/listing
@@ -594,9 +614,6 @@ caught_notes() (
             fi
         done
     }
-    trap 'place_program "$work/kept" "$place"; scripts_of now; rm -rf -- "$work"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     scratch=${CARGO_TARGET_DIR:-$PWD/target}/tmp/run.$$
     lines=$(awk -v head="## New in $version" '$0 == head { on = 1; next } on && /^(## |\*\*Do )/ { exit } on && /^[-*+] /' release/notes.md)
     printf '%s\n' "$lines" | while IFS= read -r line; do
@@ -614,6 +631,7 @@ caught_notes() (
                 continue
             }
             ran=$((ran + 1))
+            : >"$work/swapped"
             place_program "$1/hard-eng-last" "$place"
             scripts_of then
             old=0
@@ -623,11 +641,14 @@ caught_notes() (
             scripts_of now
             new=0
             (guarded "$1/all" --exact "$name") >"$work/new" 2>&1 || new=$?
-            if [ "$old" != 0 ] && [ "$new" = 0 ]; then
+            # Only a test that ran and failed proves the line, not a run that broke before any test.
+            if [ "$old" != 0 ] && [ "$new" = 0 ] && grep -q '^test result: FAILED' "$work/old"; then
                 said=caught
                 break
             fi
-            if [ "$old" = 0 ]; then
+            if [ "$old" != 0 ] && [ "$new" = 0 ]; then
+                said="$said$lead: $proof never ran a test with $last: $(tail -n 5 "$work/old" | tr '\n' ' '), "
+            elif [ "$old" = 0 ]; then
                 said="$said$lead: $proof passes with $last too, "
             else
                 said="$said$lead: $proof fails with this version too: $(tail -n 5 "$work/new" | tr '\n' ' '), "
@@ -735,7 +756,14 @@ case "$#:${1:-}:${2:-}" in
         (tests 1 1 "$programs")
         ;;
     1:lint:) lint ;;
-    1:code:) program_code ;;
+    1:code:)
+        # A column is of committed code: the hash is of HEAD.
+        if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+            echo "gate: the checkout has changes that are not committed, so no code of a commit names what is measured. Commit them first." >&2
+            exit 1
+        fi
+        program_code
+        ;;
     1:library:) library ;;
     2:build:?*) build "$2" ;;
     2:timed:?*)
