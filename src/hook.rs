@@ -368,9 +368,10 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
     });
     let has_open = open.is_some();
     let line = format!(
-        "Hard Eng: the base branch {base}.{}{}{}{}{}",
+        "Hard Eng: the base branch {base}.{}{}{}{}{}{}",
         open.unwrap_or_default(),
         gap.unwrap_or_default(),
+        crate::addon_skills::copy_line(&root).unwrap_or_default(),
         (!is_helper)
             .then(|| beside(&root, &event.session))
             .flatten()

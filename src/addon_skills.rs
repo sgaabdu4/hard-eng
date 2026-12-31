@@ -91,6 +91,31 @@ pub(crate) fn link() -> Vec<String> {
         .collect()
 }
 
+/// The line when the project keeps its own copy of an add-on that is not the one of this version: an agent that reads the
+/// project's skills first would run old code.
+pub(crate) fn copy_line(root: &Path) -> Option<String> {
+    let mut found = Vec::new();
+    for add_on in &ADD_ONS {
+        for skills in SKILLS {
+            let place = root.join(skills).join(add_on.name);
+            let is_folder = fs::symlink_metadata(&place).is_ok_and(|meta| meta.is_dir());
+            let same = add_on
+                .files
+                .iter()
+                .all(|(path, bytes)| fs::read(place.join(path)).is_ok_and(|text| text == *bytes));
+            if is_folder && !same {
+                found.push(format!("{skills}/{}", add_on.name));
+            }
+        }
+    }
+    (!found.is_empty()).then(|| {
+        format!(
+            " This project keeps its own copy of an add-on that is not the one of this version: {}. Next step: remove that folder, and a link to it in `.claude/skills`, from the project on the base branch, so that the add-on that `hard-eng setup` links for the user runs; `.agents/trello-coordinator.md` stays.",
+            found.join(", ")
+        )
+    })
+}
+
 fn link_in(add_on: &AddOn, addons: &Path, home: &Path) -> Result<(), String> {
     let AddOn {
         name,
@@ -154,6 +179,43 @@ mod tests {
     use super::{ADD_ONS, SKILLS, link_in};
     use std::fs;
     use std::path::Path;
+
+    #[test]
+    fn a_copy_of_an_add_on_in_the_project_is_named_unless_it_is_this_version() {
+        let root = crate::git::temp_dir().join(format!("addon-copy-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(super::copy_line(&root), None);
+        let board = &ADD_ONS[0];
+        let copy = root.join(SKILLS[1]).join(board.name);
+        fs::create_dir_all(&copy).ok();
+        for (path, bytes) in board.files {
+            let file = copy.join(path);
+            fs::create_dir_all(file.parent().unwrap_or(&copy)).ok();
+            fs::write(file, bytes).ok();
+        }
+        assert_eq!(
+            super::copy_line(&root),
+            None,
+            "the same files are no old copy"
+        );
+        fs::write(copy.join("scripts/trello.py"), "old").ok();
+        assert!(
+            super::copy_line(&root).is_some(),
+            "old scripts beside the same text"
+        );
+        fs::write(copy.join("SKILL.md"), "old").ok();
+        let told = super::copy_line(&root).unwrap_or_default();
+        assert!(told.contains(".agents/skills/trello-coordinator"), "{told}");
+        let linked = root.join(SKILLS[0]).join(board.name);
+        fs::create_dir_all(root.join(SKILLS[0])).ok();
+        std::os::unix::fs::symlink("../../.agents/skills/trello-coordinator", &linked).ok();
+        let told = super::copy_line(&root).unwrap_or_default();
+        assert!(
+            !told.contains(".claude/skills/trello-coordinator"),
+            "a link is named by its folder: {told}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn each_file_of_each_add_on_is_in_the_program() {
