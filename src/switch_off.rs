@@ -61,6 +61,7 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
     let mut calls: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
     let mut turned: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
     let mut dart: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
+    let mut returns: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
     for &line in added {
         let text = &line.text;
         if line.path.ends_with(".dart") {
@@ -84,6 +85,9 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
             if CALLS.iter().any(|call| text.contains(call)) {
                 calls.entry(&line.path).or_default().push(line);
             }
+            if text.contains("return") && crate::verify::is_test_file(&line.path) {
+                returns.entry(&line.path).or_default().push(line);
+            }
         }
     }
     for (path, lines) in calls {
@@ -91,6 +95,9 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
     }
     for (path, lines) in turned {
         found.extend(of_a_runner(root, path, lines));
+    }
+    for (path, lines) in returns {
+        found.extend(quiet_returns(root, path, lines));
     }
     for (path, lines) in dart {
         found.extend(outside_text(root, path, lines));
@@ -281,13 +288,179 @@ fn of_a_test<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l 
         index: &index,
     };
     let is_of_tests = is_of_tests(code, path);
+    let set = std::cell::OnceCell::new();
     let mut rows = BTreeSet::new();
     for member in below(top) {
         let word = field(member, "property").filter(|_| member.kind() == "member_expression");
         if let Some(word) = word.filter(|word| WORDS.contains(&code.said(*word)))
             && switches_off(code, member, is_of_tests)
+            && !honest_skip(code, member).is_some_and(|name| {
+                set.get_or_init(|| set_by_playwright_runs(root))
+                    .contains(name)
+            })
         {
             rows.insert(word.start_position().row);
+        }
+    }
+    on_rows(lines, &rows)
+}
+
+/// Words that tell no cause of a skip.
+const FILLER: [&str; 11] = [
+    "flaky",
+    "todo",
+    "later",
+    "temp",
+    "temporary",
+    "wip",
+    "fixme",
+    "broken",
+    "tbd",
+    "fails",
+    "now",
+];
+
+/// The name of the environment variable in `test.skip(<check of process.env.NAME>, "<reason>")` inside a test, when the
+/// check reads nothing else and the reason names NAME in at least four words with no filler. The run tells such a skip.
+fn honest_skip<'t>(code: Code<'t>, member: Node<'t>) -> Option<&'t str> {
+    let call = member.parent().filter(|call| {
+        call.kind() == "call_expression" && field(*call, "function") == Some(member)
+    })?;
+    let [condition, reason] = code::arguments(call)[..] else {
+        return None;
+    };
+    let is_in_test = code::ancestors(call).any(|node| {
+        code::is_function(node)
+            && code::taker(node)
+                .and_then(|outer| field(outer, "function"))
+                .is_some_and(|called| code.is_test(called))
+    });
+    let name = environment_name(code, condition)?;
+    let words = code.said(reason);
+    let words = words
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))?;
+    let parts: Vec<String> = words
+        .split(|letter: char| !letter.is_alphanumeric() && letter != '_')
+        .filter(|part| !part.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let is_genuine = parts.len() >= 4
+        && parts.iter().any(|part| part.eq_ignore_ascii_case(name))
+        && !parts.iter().any(|part| FILLER.contains(&part.as_str()));
+    (reason.kind() == "string" && is_in_test && is_genuine).then_some(name)
+}
+
+/// NAME of a condition `!process.env.NAME`, which skips only where NAME is not set.
+fn environment_name<'t>(code: Code<'t>, condition: Node<'t>) -> Option<&'t str> {
+    let read = field(condition, "argument").filter(|_| {
+        condition.kind() == "unary_expression" && code.said(condition).starts_with('!')
+    })?;
+    let object = field(read, "object")?;
+    let is_env = read.kind() == "member_expression" && code.said(object) == "process.env";
+    is_env.then(|| code.property(read)).flatten()
+}
+
+/// The names of the environment that a GitHub workflow sets for a job that runs Playwright, there or around it.
+fn set_by_playwright_runs(root: &Path) -> BTreeSet<String> {
+    let top = git::repository(root).unwrap_or_else(|_| root.to_owned());
+    let mut set = BTreeSet::new();
+    let Ok(entries) = std::fs::read_dir(top.join(".github/workflows")) else {
+        return set;
+    };
+    let keys = |value: Option<&yaml_serde::Value>| -> Vec<String> {
+        let map = value
+            .and_then(yaml_serde::Value::as_mapping)
+            .into_iter()
+            .flatten();
+        let is_set = |value: &yaml_serde::Value| match value {
+            yaml_serde::Value::String(text) => !text.is_empty(),
+            yaml_serde::Value::Number(_) | yaml_serde::Value::Bool(_) => true,
+            _ => false,
+        };
+        map.filter(|(_, value)| is_set(value))
+            .filter_map(|(key, _)| key.as_str().map(str::to_owned))
+            .collect()
+    };
+    for entry in entries.flatten() {
+        let Ok(text) = std::fs::read(entry.path()) else {
+            continue;
+        };
+        let Ok(workflow) = yaml_serde::from_slice::<yaml_serde::Value>(&text) else {
+            continue;
+        };
+        let jobs = workflow.get("jobs").and_then(yaml_serde::Value::as_mapping);
+        for (_, job) in jobs.into_iter().flatten() {
+            let steps = job.get("steps").and_then(yaml_serde::Value::as_sequence);
+            let steps: Vec<&yaml_serde::Value> = steps.into_iter().flatten().collect();
+            let runs = |step: &&yaml_serde::Value| {
+                step.get("run")
+                    .and_then(yaml_serde::Value::as_str)
+                    .is_some_and(|run| run.contains("playwright test"))
+            };
+            if steps.iter().any(runs) {
+                set.extend(keys(workflow.get("env")));
+                set.extend(keys(job.get("env")));
+                set.extend(steps.iter().flat_map(|step| keys(step.get("env"))));
+            }
+        }
+    }
+    set
+}
+
+/// Calls that run around tests and are no test themselves.
+const HOOKS: [&str; 4] = ["beforeEach", "afterEach", "beforeAll", "afterAll"];
+
+/// A test whose body starts with `if (<condition>) return;` passes with no check where the condition holds.
+fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
+    let Some((text, tree)) = read(root, path) else {
+        return Vec::new();
+    };
+    let top = tree.root_node();
+    let index = Index::new(top, &text);
+    let code = Code {
+        root: top,
+        text: &text,
+        index: &index,
+    };
+    let is_bare =
+        |node: Node<'_>| node.kind() == "return_statement" && node.named_child_count() == 0;
+    let mut rows = BTreeSet::new();
+    for function in below(top)
+        .into_iter()
+        .filter(|node| code::is_function(*node))
+    {
+        let is_test = code::taker(function)
+            .and_then(|call| field(call, "function"))
+            .is_some_and(|called| {
+                code.is_test(called) && !HOOKS.iter().any(|hook| code.said(called).ends_with(hook))
+            });
+        let first = field(function, "body")
+            .filter(|body| is_test && body.kind() == "statement_block")
+            .and_then(|body| {
+                children(body)
+                    .into_iter()
+                    .find(|node| node.kind() != "comment")
+            });
+        let Some(guard) = first
+            .filter(|node| node.kind() == "if_statement" && field(*node, "alternative").is_none())
+        else {
+            continue;
+        };
+        let Some(then) = field(guard, "consequence") else {
+            continue;
+        };
+        let inner: Vec<Node<'_>> = children(then)
+            .into_iter()
+            .filter(|node| node.kind() != "comment")
+            .collect();
+        let quiet = match inner.as_slice() {
+            _ if is_bare(then) => Some(then),
+            [only] if then.kind() == "statement_block" && is_bare(*only) => Some(*only),
+            _ => None,
+        };
+        if let Some(quiet) = quiet {
+            rows.insert(quiet.start_position().row);
         }
     }
     on_rows(lines, &rows)
