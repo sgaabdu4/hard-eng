@@ -1330,7 +1330,12 @@ fn a_changed_screen_of_a_native_app_is_named_as_seen_by_no_check() -> Tested {
             "import SwiftUI\nstruct Row: View {{ var body: some View {{ Text(\"{text}\") }} }}\n"
         )
     };
-    let project = Project::new("sa-native", &[("ios/Row.swift", &row("a"))])?;
+    // The Swift program has a judge of its own; the screens are what this test is about.
+    let named = r#"{"schema_version": 1, "not_judged": {"Swift": "xcodebuild test in CI"}}"#;
+    let project = Project::new(
+        "sa-native",
+        &[("ios/Row.swift", &row("a")), ("hard-eng.json", named)],
+    )?;
     let base = project.head()?;
     project.commit(&[("ios/Row.swift", &row("b"))])?;
     let told = project.verify(&base, "a")?;

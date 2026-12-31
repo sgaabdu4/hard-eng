@@ -576,10 +576,37 @@ fn run_jobs(
     } else {
         no_package(options, &writer, ci, &loaded, &mut ledger)
     };
-    ran.or_else(|error| {
+    let summary = ran.or_else(|error| {
         ledger.plan_if_missing(&loaded);
         ledger.stopped(options, error)
-    })
+    })?;
+    Ok(unbuilt(summary, &loaded))
+}
+
+/// A changed program that no job builds or tests, and that hard-eng.json does not name, is no pass.
+fn unbuilt(mut summary: Summary, loaded: &work::Loaded) -> Summary {
+    let (stop, told) = crate::unjudged::programs(loaded);
+    let before_end = summary.lines.len().saturating_sub(1);
+    summary.lines.splice(before_end..before_end, told);
+    if let Some(why) = stop {
+        summary.passed = false;
+        const START: &str = "hard-eng verify: ";
+        let first = summary.lines.first_mut();
+        let rest = first.as_ref().and_then(|line| {
+            let rest = line.strip_prefix(START)?;
+            rest.strip_prefix("pass")
+                .or_else(|| rest.strip_prefix("ran"))
+        });
+        match (rest.map(|rest| format!("{START}fail{rest}")), first) {
+            (Some(text), Some(line)) => {
+                *line = text;
+                summary.lines.insert(1, why);
+            }
+            (None, Some(line)) if line.starts_with("hard-eng: ") => summary.lines.insert(1, why),
+            _ => summary.lines.insert(0, format!("{START}fail, {why}")),
+        }
+    }
+    summary
 }
 
 /// Only files beside the folder of the project changed, and a page of it can show them.
