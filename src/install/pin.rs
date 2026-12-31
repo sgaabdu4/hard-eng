@@ -667,8 +667,10 @@ fn hosted_text(
         (String::new(), String::new(), "")
     };
     let limit = verify_limit(minutes.unwrap_or(project::VERIFY_MINUTES));
+    let end = verify_end(minutes.unwrap_or(project::VERIFY_MINUTES));
     WORKFLOW_TEXT
         .replace(&verify_limit(project::VERIFY_MINUTES), &limit)
+        .replace(&verify_end(project::VERIFY_MINUTES), &end)
         .replace("@BROWSER_KEY@", key)
         .replace("      # @STORED_BROWSER@\n", &stored)
         .replace("      # @BROWSER@\n", &browser)
@@ -685,6 +687,11 @@ fn hosted_text(
 /// The time limit of the job `verify`, the only one before its settings.
 fn verify_limit(minutes: u16) -> String {
     format!("timeout-minutes: {minutes}\n    env: \"@VERIFY_ENV@\"")
+}
+
+/// The minutes from which the shared step of check and verify sets the end of the job `verify`.
+fn verify_end(minutes: u16) -> String {
+    format!("github.job == 'verify' && {minutes} ||")
 }
 
 /// The workflow of a project that holds only the files of Hard Eng.

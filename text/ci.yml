@@ -114,6 +114,11 @@ jobs:
     env: # @SHARED_ENV@
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
     steps: &steps
+      # Hard Eng ends red, with the part that took the time, 3 minutes before the timeout-minutes of the job: GitHub would cancel it with no word.
+      - name: Set the end of the job
+        env:
+          MINUTES: ${{ github.job == 'verify' && 30 || 30 }}
+        run: echo "HARD_ENG_UNTIL=$(( $(date +%s) + (MINUTES - 3) * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
