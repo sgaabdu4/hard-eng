@@ -216,13 +216,15 @@ def refuse_foreign_links(
         raise TrelloError(f"Not a card on this board: {', '.join(unknown)}")
 
 
-def card_changes(session: Session, card_id: str, limit: int = 20) -> list[Obj]:
-    """The newest times this card was made or changed its list."""
+def card_changes(
+    session: Session, card_id: str, limit: int = 20, kinds: str = "createCard,updateCard:idList"
+) -> list[Obj]:
+    """The newest actions of these kinds on the card: by default when it was made or changed its list."""
     return objs(
         session.client.request(
             "GET",
             f"/cards/{card_id}/actions",
-            {"filter": "createCard,updateCard:idList", "limit": str(limit)},
+            {"filter": kinds, "limit": str(limit)},
         )
     )
 
@@ -242,6 +244,15 @@ def log_newest_change(
         ident = board.own_change(more[: max(old)] if old else more, own, after, seen)
     if ident:
         state.log_posted(session.place.state, ident)
+
+
+def log_write(session: Session, card_id: str, kind: str, ours: Callable[[Obj], bool]) -> None:
+    """Log the action of an upload or a description of ours, so that it never reads as made by hand."""
+    if session.client.dry_run:
+        return
+    for row in card_changes(session, card_id, 1000, kind):
+        if ours(obj(row.get("data"))):
+            state.log_posted(session.place.state, text(row.get("id")))
 
 
 def attach(
@@ -272,6 +283,14 @@ def attach(
                 "markdown": picture_line(path.name, url),
                 "newScreen": screen,
             }
+        )
+    if rows:
+        ids = {text(obj(row).get("id")) for row in rows}
+        log_write(
+            session,
+            card_id,
+            "addAttachmentToCard",
+            lambda data: text(obj(data.get("attachment")).get("id")) in ids,
         )
     return rows
 
@@ -600,14 +619,24 @@ def finish_new_with_comment(
     asked: tuple[list[str], dict[str, str]],
 ) -> Obj:
     posted_id = card_id or "new-card"
+
+    def describe() -> None:
+        session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
+        log_write(
+            session,
+            posted_id,
+            "updateCard:desc",
+            lambda data: words_of(text(obj(data.get("card")).get("desc"))) == words_of(details),
+        )
+
     try:
         log_newest_change(session, card_id)
         action_id = post_comment(session, posted_id, comment_body, [])
-        session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
+        describe()
         labels, people = ask_people(session, {"id": posted_id}, *asked)
     except TrelloError as error:
         with contextlib.suppress(TrelloError):
-            session.client.request("PUT", f"/cards/{posted_id}", {"desc": details})
+            describe()
         where = f" ({url})" if url else ""
         raise TrelloError(
             f"Card #{number}{where} was created, but a later step failed: {error}"

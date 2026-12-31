@@ -14,6 +14,7 @@ from fakes import (
     make_action,
     make_card,
     move_action,
+    picture,
     refs,
 )
 from harness import Case, parametrize
@@ -96,8 +97,48 @@ class Requests(Case):
         self.assertEqual(excerpts(report["owner"]), ["Make it red"])
 
     @parametrize(
-        "at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])]
+        "kind, data, shown",
+        [
+            (
+                "addAttachmentToCard",
+                {"attachment": {"id": "a", "name": "new.png"}},
+                "[image] new.png",
+            ),
+            ("updateCard", {"old": {"desc": "before"}}, "[description edited]"),
+        ],
     )
+    @parametrize(
+        "who, logged, owner", [("m-owner", False, 1), ("m-owner", True, 0), ("m-sam", False, 0)]
+    )
+    def test_a_picture_or_description_by_hand_is_listed(
+        self, kind: str, data: dict[str, object], shown: str, who: str, logged: bool, owner: int
+    ) -> None:
+        self.since(firstCheck=ago(10))
+        self.project.fake.actions = [make_action("act", kind, 1, who, 2, **data)]
+        if logged:
+            self.state.log_posted(self.project.state, "act")
+        report = self.report()
+        self.assertEqual(excerpts(report["owner"]), [shown] * owner)
+        self.assertEqual(excerpts(report["requests"]), [shown] * (who == "m-sam"))
+
+    @parametrize("command", ["upload", "new"])
+    def test_our_own_picture_or_description_is_no_instruction(self, command: str) -> None:
+        self.since(firstCheck=ago(10))
+        if command == "upload":
+            args = ["upload", "1", str(picture(self.tmp / "shot.png"))]
+        else:
+            details = self.write_note("Can Sam confirm the total?", "d.txt")
+            asked = self.write_note("@sam can you confirm the total?")
+            args = ["new", "todo", "Export the list", "--description-file", details]
+            args += ["--comment", asked]
+        result = self.project.write(*args)
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+        kinds = {str(a["type"]) for a in self.project.fake.actions}
+        self.assertIn("addAttachmentToCard" if command == "upload" else "updateCard", kinds)
+        self.assertEqual(self.report()["owner"], [])
+
+    @parametrize("at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])])
     def test_our_reply_hides_no_request_that_came_after_the_read(
         self, at: float, listed: list[str]
     ) -> None:
