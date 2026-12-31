@@ -11,6 +11,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+#[cfg(test)]
+mod join_test;
+
 const DIFF_OPTIONS: [&str; 4] = [
     "--no-renames",
     "--relative",
@@ -2972,16 +2975,19 @@ pub(crate) fn unnamed_commit(
     tree: &str,
     parent: Option<&str>,
 ) -> Result<String, GitError> {
-    let mut command = git_command(root)?;
+    let mut args = vec!["commit-tree", tree, "-m", "hard-eng batch"];
+    args.extend(parent.iter().flat_map(|parent| ["-p", *parent]));
+    written_unnamed(git_command(root)?, &args)
+}
+
+fn written_unnamed(mut command: Command, args: &[&str]) -> Result<String, GitError> {
     for side in ["AUTHOR", "COMMITTER"] {
         command
             .env(format!("GIT_{side}_NAME"), "hard-eng")
             .env(format!("GIT_{side}_EMAIL"), UNNAMED)
             .env(format!("GIT_{side}_DATE"), "@0 +0000");
     }
-    let mut args = vec!["commit-tree", tree, "-m", "hard-eng batch"];
-    args.extend(parent.iter().flat_map(|parent| ["-p", *parent]));
-    written_id(command, &args)
+    written_id(command, args)
 }
 
 fn written_id(command: Command, args: &[&str]) -> Result<String, GitError> {
@@ -4812,14 +4818,24 @@ impl ObjectGit {
 
     /// The join of a change that a reviewer read. With `empty`, the empty tree, no attribute such as `merge=union`
     /// hides a conflict. A line that the base adds to a renamed file is a conflict, because no brief showed it.
-    pub(crate) fn join_read(
-        &self,
-        empty: &str,
-        [from, onto, head]: [&str; 3],
-    ) -> Result<TreeJoin, GitError> {
-        let mut command = self.command();
-        command.args(["-c", "merge.renames=false"]);
-        self.merged(command, empty, Some(from), [onto, head])
+    pub(crate) fn join_read(&self, empty: &str, sides: [&str; 3]) -> Result<TreeJoin, GitError> {
+        let join = |[from, onto, head]: [&str; 3]| {
+            let mut command = self.command();
+            command.args(["-c", "merge.renames=false"]);
+            self.merged(command, empty, Some(from), [onto, head])
+        };
+        match join(sides) {
+            // Git before 2.45 takes no tree here, so each side becomes a commit that no name points to.
+            Err(error) if error.0.contains("expected commit type") => {
+                let commit = |side: &str| {
+                    let tree = format!("{side}^{{tree}}");
+                    written_unnamed(self.command(), &["commit-tree", &tree, "-m", "join"])
+                };
+                let [from, onto, head] = sides;
+                join([&commit(from)?, &commit(onto)?, &commit(head)?])
+            }
+            joined => joined,
+        }
     }
 
     /// Git's own merge of two commits, on the merge bases that it finds. No attribute hides a conflict.
@@ -4855,6 +4871,10 @@ impl ObjectGit {
         let conflict = output.status.code() == Some(1);
         let mut words = output.stdout.split(|byte| *byte == 0);
         let tree = words.next().map(utf8).transpose()?;
+        // An error of Git can end with 1 too, and then it names no tree.
+        let tree = tree.filter(|id| {
+            matches!(id.len(), 40 | 64) && id.bytes().all(|byte| byte.is_ascii_hexdigit())
+        });
         let (true, Some(tree)) = (conflict || output.status.success(), tree) else {
             return Err(git_failed(&args, &output));
         };
