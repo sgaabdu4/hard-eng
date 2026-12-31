@@ -2345,6 +2345,29 @@ fn the_brief_names_each_host_that_no_page_reached() -> Tested {
 }
 
 #[test]
+fn a_look_with_no_change_seen_names_a_changed_phone_screen_too() -> Tested {
+    let project = Project::plain("sa-nsu")?;
+    let put = |scale: &str| {
+        let part = format!("<h1 style='transform:scale({scale})'>Orders</h1>");
+        project.commit(&[("a.html", &page("", &part))])
+    };
+    project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let base = put("1")?;
+    put("1.000001")?;
+    let native = "import SwiftUI\nstruct Row: View { var body: some View { Text(\"c\") } }\n";
+    project.commit(&[("ios/Row.swift", native)])?;
+    project.look(&base, &[])?.says(
+        0,
+        &[
+            "hard-eng look: no change seen",
+            "Not looked at: 1 changed screen file of a phone app, first ios/Row.swift",
+        ],
+        &[],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_screen_whose_pictures_are_the_same_as_at_the_base_gets_no_look() -> Tested {
     let project = Project::plain("sa-lke")?;
     let put = |scale: &str, word: &str| {
