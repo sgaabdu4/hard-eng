@@ -1056,6 +1056,10 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     );
     let typed = environments::typed(run.root, &texts, |file, line| fresh.has(file, line));
     small.findings.extend(typed);
+    let outside = environments::reads_outside(run.root, run.base, &texts, |file, line| {
+        fresh.has(file, line)
+    });
+    small.findings.extend(outside);
     // The lines of a file that only moved stay as old as they were.
     let files: BTreeSet<String> = small.findings.iter().map(|one| one.file.clone()).collect();
     let bases = moved(&run, &files.iter().map(String::as_str).collect())?;

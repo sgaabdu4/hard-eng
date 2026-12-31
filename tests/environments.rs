@@ -612,3 +612,114 @@ fn a_live_value_typed_into_code_is_named() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_read_of_the_environment_outside_the_settings_files_is_named() -> Tested {
+    let owners =
+        r#"{"schema_version": 1, "settings_owners": ["src/settings.ts", "src/settings/"]}"#;
+    let read = "export const key = process.env.KEY;\n";
+    let project = Project::new(
+        "env-reads",
+        &[("hard-eng.json", owners), ("src/old.ts", read)],
+    )?;
+    let named = |path: &str, line: u32| {
+        Some(format!(
+            "{path}:{line} settings-read: reads an environment variable outside the settings files (settings_owners in hard-eng.json); read it through them."
+        ))
+    };
+    for (path, text, line) in [
+        ("src/bad.ts", read, Some(1)),
+        (
+            "src/bad.ts",
+            "\nconst a = `${import.meta.env.KEY}`;\n",
+            Some(2),
+        ),
+        ("src/bad.ts", "const a = Deno.env.get(\"KEY\");\n", Some(1)),
+        ("src/bad.js", "const a = Bun.env.KEY;\n", Some(1)),
+        ("src/bad.tsx", "const a = process?.env;\n", Some(1)),
+        (
+            "src/bad.py",
+            "import os\nKEY = os.environ[\"KEY\"]\n",
+            Some(2),
+        ),
+        (
+            "src/bad.py",
+            "import os\nKEY = os.getenv(\"KEY\")\n",
+            Some(2),
+        ),
+        (
+            "lib/bad.dart",
+            "final a = Platform.environment['KEY'];\n",
+            Some(1),
+        ),
+        (
+            "lib/bad.dart",
+            "const a = String.fromEnvironment('KEY');\n",
+            Some(1),
+        ),
+        (
+            "lib/bad.dart",
+            "const a = bool.fromEnvironment('KEY');\nconst b = 1;\n",
+            Some(1),
+        ),
+        (
+            "lib/bad.dart",
+            "void f() {\n  print(int.fromEnvironment('KEY'));\n}\n",
+            Some(2),
+        ),
+        (
+            "src/bad.ts",
+            "// process.env\nconst a = \"process.env\"; /* Deno.env */\n",
+            None,
+        ),
+        ("src/bad.py", "# os.environ\nA = \"os.getenv\"\n", None),
+        ("src/settings.ts", read, None),
+        ("src/settings/server.ts", read, None),
+        ("tests/bad.ts", read, None),
+        ("src/bad.test.ts", read, None),
+        ("vite.config.ts", read, None),
+        (
+            "src/bad.ts",
+            "// @generated\nconst a = process.env.KEY;\n",
+            None,
+        ),
+        (
+            "src/old.ts",
+            "export const key = process.env.KEY;\nexport const B = 1;\n",
+            None,
+        ),
+    ] {
+        project.clean()?;
+        project.write(path, text)?;
+        let said = project.check()?;
+        match line.and_then(|line| named(path, line)) {
+            Some(wanted) => assert!(said.contains(&wanted), "{path} {text}\n{said}"),
+            None => assert!(!said.contains("settings-read"), "{path} {text}\n{said}"),
+        }
+    }
+    project.clean()?;
+    project.write(
+        "hard-eng.json",
+        &owners.replace("src/settings.ts", "src/bad.ts"),
+    )?;
+    project.write("src/bad.ts", read)?;
+    let said = project.check()?;
+    let wanted = named("src/bad.ts", 1).ok_or("no line")?;
+    assert!(said.contains(&wanted), "{said}");
+    let project = Project::new(
+        "env-reads-broken",
+        &[("hard-eng.json", r#"{"settings_owners": "src/settings.ts"}"#)],
+    )?;
+    project.write("hard-eng.json", owners)?;
+    project.write("src/bad.ts", read)?;
+    let said = project.check()?;
+    assert!(!said.contains("settings-read"), "{said}");
+    let project = Project::new(
+        "env-reads-none",
+        &[("hard-eng.json", r#"{"schema_version": 1}"#)],
+    )?;
+    project.write("src/bad.ts", read)?;
+    let said = project.check()?;
+    assert!(!said.contains("settings-read"), "{said}");
+    Ok(())
+}
