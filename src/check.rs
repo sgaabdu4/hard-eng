@@ -149,6 +149,7 @@ fn alone(options: &Options) -> Result<Option<(TreeHasher, Context<'_>)>, CheckEr
     if loaded.changes.is_empty() || !loaded.has_types() {
         return Ok(None);
     }
+    work::refuse_uninstalled(&loaded)?;
     if lacks_packages(&loaded)? {
         return Err(CheckError(format!(
             "no packages are installed in {}, so the types cannot be judged. Next step: {INSTALL_STEPS}.",
@@ -392,6 +393,7 @@ fn attempt(
             ],
         });
     }
+    work::refuse_uninstalled(&loaded)?;
     ledger.asks_old = crate::old::is_asked(&loaded);
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let format = Split::of(&loaded.root, &loaded.base, &lintable)?;
