@@ -3123,7 +3123,7 @@ fn installed_without_the_edit(root: &Path, large: &str, out: &Output) -> Tested 
         return Err(fault.into());
     }
     let left: Vec<PathBuf> = tree_beside_hooks(root)?.into_keys().collect();
-    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json\n")
+    let right = out.stdout.starts_with(b"hard-eng install: wrote AGENTS.md, AGENTS.override.md, .claude/settings.json, .codex/hooks.json, .codex/rules/hard-eng.rules, .agents/hooks.json, .claude/output-styles/plain-ste.md, .worktreeinclude\n")
         && read(root, "AGENTS.md")? == format!("{}\nown line\n", marked_block())
         && read(root, OVERRIDE)? == format!("{}\n{large}", override_block())
         && left == [PathBuf::from("AGENTS.md"), PathBuf::from(OVERRIDE)];
