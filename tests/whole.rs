@@ -128,10 +128,15 @@ fn a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is() -> 
         Ok((found.map(str::to_owned).collect(), told.said))
     };
     let (found, said) = named(&[])?;
-    let line = found.first().ok_or_else(|| said.clone())?;
+    assert!(
+        !found.is_empty(),
+        "the key of the history is not named: {said}"
+    );
+    let line = &found[0];
     let key_of = line
         .split_once("(key ")
         .and_then(|(_, rest)| rest.split_once(')'));
+    assert!(key_of.is_some(), "the key has no fingerprint: {said}");
     let fingerprint = key_of.ok_or_else(|| said.clone())?.0.to_owned();
     assert_eq!(fingerprint.len(), 16, "{said}");
     assert!(
