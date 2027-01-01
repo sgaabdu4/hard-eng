@@ -2,7 +2,7 @@
 
 use crate::project::{self, Project};
 use crate::recordings::Finding;
-use crate::{added_places, design_library, git};
+use crate::{added_places, design_library};
 use ast_grep_core::tree_sitter::LanguageExt as _;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -53,9 +53,7 @@ fn is_bare(words: &[Cow<'_, str>], at: usize, is_os: bool) -> bool {
 
 /// The list of the base, so a change cannot add its own file. A file that cannot be read there names none.
 fn owners_at(root: &Path, base: &str) -> Vec<String> {
-    let text = git::blob_at(root, base, project::FILE).ok();
-    let read = text.and_then(|bytes| Project::partial(str::from_utf8(&bytes).ok()?).ok());
-    read.map(|one| one.settings_owners).unwrap_or_default()
+    Project::settings_owners_at(root, base)
 }
 
 fn is_owner(owners: &[String], path: &str) -> bool {

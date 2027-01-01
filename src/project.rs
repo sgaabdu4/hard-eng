@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 pub(crate) const FILE: &str = "hard-eng.json";
 const ROOT: &str = ".";
@@ -436,10 +437,13 @@ impl Project {
 
     /// The branch that the file of a commit names. A file that cannot be read there names none.
     pub(crate) fn base_branch_at(root: &Path, commit: &str) -> Option<String> {
-        let bytes = git::blob_at(root, commit, FILE).ok()?;
-        Project::partial(str::from_utf8(&bytes).ok()?)
-            .ok()?
-            .base_branch
+        Project::partial(&text_at(root, commit)?).ok()?.base_branch
+    }
+
+    /// The settings files that the file of a commit names. A file that cannot be read there names none.
+    pub(crate) fn settings_owners_at(root: &Path, commit: &str) -> Vec<String> {
+        let read = text_at(root, commit).and_then(|text| Project::partial(&text).ok());
+        read.map(|one| one.settings_owners).unwrap_or_default()
     }
 
     /// A file that may leave out its deploy map.
@@ -607,4 +611,26 @@ impl Project {
                 .collect(),
         }
     }
+}
+
+/// The file of a commit, read from Git once for each project and commit id, as the commits check and the check of settings reads both ask for the base's.
+fn text_at(root: &Path, commit: &str) -> Option<String> {
+    type Read = ((PathBuf, String), Option<String>);
+    let read_now = || {
+        let bytes = git::blob_at(root, commit, FILE).ok();
+        bytes.and_then(|bytes| String::from_utf8(bytes).ok())
+    };
+    // A name such as a branch can move, so only a whole commit id is kept.
+    if commit.len() != 40 || !commit.bytes().all(|sign| sign.is_ascii_hexdigit()) {
+        return read_now();
+    }
+    static READ: Mutex<Vec<Read>> = Mutex::new(Vec::new());
+    let key = (root.to_path_buf(), commit.to_owned());
+    let mut read = READ.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, text)) = read.iter().find(|(one, _)| *one == key) {
+        return text.clone();
+    }
+    let text = read_now();
+    read.push((key, text.clone()));
+    text
 }
