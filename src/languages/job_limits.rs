@@ -1,10 +1,12 @@
 //! A GitHub job with no time limit can run for 6 hours, and the host then cancels it with no word.
 
-use super::before::old_texts;
+use super::before::{Texts, old_texts, read_already};
 use super::{Run, text_of};
 use crate::deploy_start::{line_of, yaml};
+use crate::git;
 use crate::report::Location;
 use crate::work::CheckError;
+use std::collections::BTreeMap;
 
 pub(super) const RULE: &str = "job-time-limit";
 const MESSAGE: &str = "this job has no `timeout-minutes`; GitHub waits 6 hours";
@@ -12,17 +14,30 @@ const MESSAGE: &str = "this job has no `timeout-minutes`; GitHub waits 6 hours";
 /// Each job of the changed workflows that runs on a machine and names no limit, and that the base did not
 /// have so already. The base is read from the texts that the check holds, so no copy of it is made.
 pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Location>, CheckError> {
-    let mut found = Vec::new();
+    let mut asked = Vec::new();
     for file in workflows {
         let Some(text) = text_of(run.root, file) else {
             continue;
         };
         let now = unlimited(&text);
-        if now.is_empty() {
-            continue;
+        if !now.is_empty() {
+            asked.push((file, text, now));
         }
-        let was = old_text(run, file, &text)?.map(|old| unlimited(&old));
-        let old = was.unwrap_or_default();
+    }
+    let changed: Vec<String> = asked
+        .iter()
+        .map(|(file, ..)| (*file).clone())
+        .filter(|file| run.changes.iter().any(|change| change.path == *file))
+        .collect();
+    let bases = old_of(run, &changed)?;
+    let mut found = Vec::new();
+    for (file, text, now) in asked {
+        let was = if changed.contains(file) {
+            bases.get(file.as_str()).cloned().flatten()
+        } else {
+            Some(text.clone())
+        };
+        let old = was.map(|old| unlimited(&old)).unwrap_or_default();
         for name in now.iter().filter(|name| !old.contains(name)) {
             found.push(Location {
                 file: file.clone(),
@@ -35,16 +50,44 @@ pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Locatio
     Ok(found)
 }
 
-/// The text of the file at the base: None for a new file.
-fn old_text(run: &Run<'_>, file: &str, now: &str) -> Result<Option<String>, CheckError> {
-    if !run.changes.iter().any(|change| change.path == file) {
-        return Ok(Some(now.to_owned()));
+/// The text at the base of each changed workflow, None for a new one. Only these files are read, unless another job read all changed files already, or a file may have moved.
+fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<String>>, CheckError> {
+    if files.is_empty() {
+        return Ok(BTreeMap::new());
     }
-    let texts = old_texts(run)?;
-    if let Some(bytes) = texts.held.get(file) {
-        return Ok(String::from_utf8(bytes.clone()).ok());
+    let text = |bytes: &Vec<u8>| String::from_utf8(bytes.clone()).ok();
+    let from = |texts: &Texts, file: &String| {
+        let held = texts.held.get(file).map(text);
+        let moved = || texts.moved.get(file).and_then(|(_, was)| was.clone());
+        held.unwrap_or_else(moved)
+    };
+    if let Some(texts) = read_already(run) {
+        return Ok(files
+            .iter()
+            .map(|file| (file.clone(), from(&texts, file)))
+            .collect());
     }
-    Ok(texts.moved.get(file).and_then(|(_, text)| text.clone()))
+    let held: BTreeMap<String, Vec<u8>> = git::texts_at(run.root, run.base, files)?
+        .into_iter()
+        .collect();
+    let is_moved = run.changes.iter().any(|change| change.deleted)
+        && files.iter().any(|file| !held.contains_key(file));
+    let all = if is_moved {
+        Some(old_texts(run)?)
+    } else {
+        None
+    };
+    Ok(files
+        .iter()
+        .map(|file| {
+            let was = match (&all, held.get(file)) {
+                (_, Some(bytes)) => text(bytes),
+                (Some(texts), None) => from(texts, file),
+                (None, None) => None,
+            };
+            (file.clone(), was)
+        })
+        .collect())
 }
 
 /// The names of the jobs that run on a machine and name no limit. A job that calls another workflow takes the limits of that one.

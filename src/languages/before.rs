@@ -35,6 +35,12 @@ pub(super) struct Texts {
     pub(super) moved: BTreeMap<String, (String, Option<String>)>,
 }
 
+/// The old texts, when a job has read them already.
+pub(super) fn read_already(run: &Run<'_>) -> Option<Arc<Texts>> {
+    let held = run.old.0.lock().unwrap_or_else(PoisonError::into_inner);
+    held.as_ref().map(Arc::clone)
+}
+
 pub(super) fn old_texts(run: &Run<'_>) -> Result<Arc<Texts>, CheckError> {
     let mut held = run.old.0.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(texts) = &*held {

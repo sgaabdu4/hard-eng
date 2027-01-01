@@ -197,3 +197,48 @@ fn check_reads_the_settings_file_of_the_base_once_when_a_change_reads_the_enviro
     assert_eq!(count, 1, "{read}");
     Ok(())
 }
+
+#[test]
+fn check_reads_at_the_base_only_the_changed_workflow_for_its_jobs_without_a_time_limit() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let mut repo = ready("work-counts-job-limits")?;
+    let old = "name: ci\non: push\npermissions: {}\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - run: echo test\n";
+    fs::create_dir_all(repo.root.join(".github/workflows"))?;
+    fs::write(repo.root.join(".github/workflows/ci.yml"), old)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "ci"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let new =
+        format!("{old}  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo lint\n");
+    fs::write(repo.root.join(".github/workflows/ci.yml"), new)?;
+    repo.append("packages/shared/src/text.ts", "\nexport const one = 1;\n")?;
+    git(&repo.root, &["commit", "-qam", "lint"])?;
+    // Git is not in the list of started programs, so a `git` that writes a line counts it.
+    let bin = repo.root.with_file_name("counted-git");
+    let log = repo.root.with_file_name("git.log");
+    fs::create_dir_all(&bin)?;
+    let path_now = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    let log_path = hard_eng::git::path_text(&log)?;
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{path_now}' exec git \"$@\"\n"),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{path_now}", hard_eng::git::path_text(&bin)?);
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let told = text(&out.stderr);
+    assert!(told.contains("ci.yml:10 job-time-limit"), "{told}");
+    let log = fs::read_to_string(&log)?;
+    let base = &repo.base;
+    let all =
+        format!("ls-tree -r -z {base} -- .github/workflows/ci.yml packages/shared/src/text.ts");
+    assert!(!log.lines().any(|line| line.ends_with(&all)), "{log}");
+    let one = format!("ls-tree -r -z {base} -- .github/workflows/ci.yml");
+    assert_eq!(
+        log.lines().filter(|line| line.ends_with(&one)).count(),
+        1,
+        "{log}"
+    );
+    Ok(())
+}
