@@ -170,13 +170,18 @@ fn of_hsl(code: &str) -> Option<Rgb> {
 }
 
 /// DESIGN.md of the base, read for a change that edits it. The inner `None`: the base has none.
+/// A new copy that names no colour has changed none, and the job `design` reads the old one itself.
 pub(crate) fn base_design(
     root: &Path,
     base: &str,
     changes: &[Change],
 ) -> Result<Option<Option<Vec<u8>>>, GitError> {
     let is_edited = changes.iter().any(|change| change.path == DESIGN);
-    is_edited
+    let names_colour = || {
+        let now = git::project_text(root, DESIGN).and_then(|text| Design::of(&text));
+        now.is_some_and(|now| !now.named.is_empty())
+    };
+    (is_edited && names_colour())
         .then(|| git::file_at(root, base, DESIGN))
         .transpose()
 }

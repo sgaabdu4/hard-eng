@@ -129,10 +129,22 @@ fn check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_ch
 
 #[test]
 fn check_reads_the_design_rules_of_the_base_once_when_a_change_edits_them() -> Tested {
-    use std::os::unix::fs::PermissionsExt;
-    let mut repo = ready("work-counts-design")?;
     let project = r#"{"schema_version":1,"deploy_units":[{"name":"app-one","path":"packages/app-one"}],"screens":{"library":["packages/shared/src/ui"]}}"#;
-    fs::write(repo.root.join("hard-eng.json"), project)?;
+    design_reads("work-counts-design", Some(project), 1)
+}
+
+/// No screens, so no job `design`, and no colour, so none can have changed.
+#[test]
+fn check_does_not_read_the_old_design_when_the_new_one_names_no_colour() -> Tested {
+    design_reads("work-counts-no-colour", None, 0)
+}
+
+fn design_reads(label: &str, project: Option<&str>, reads: usize) -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let mut repo = ready(label)?;
+    if let Some(project) = project {
+        fs::write(repo.root.join("hard-eng.json"), project)?;
+    }
     fs::write(repo.root.join("DESIGN.md"), "# Design\n\n- Blue links.\n")?;
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "rules"])?;
@@ -152,8 +164,15 @@ fn check_reads_the_design_rules_of_the_base_once_when_a_change_edits_them() -> T
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
     let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
     let out = repo.run_with_env("check", &[("PATH", &path)])?;
-    assert!(out.status.success(), "{}", text(&out.stdout));
-    assert!(repo.records(&["design"])?.contains_key("design"));
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    if project.is_some() {
+        assert!(repo.records(&["design"])?.contains_key("design"));
+    }
     let log = fs::read_to_string(&log)?;
     let base = &repo.base;
     for read in [
@@ -161,7 +180,7 @@ fn check_reads_the_design_rules_of_the_base_once_when_a_change_edits_them() -> T
         format!("show {base}:./DESIGN.md"),
     ] {
         let count = log.lines().filter(|line| line.ends_with(&read)).count();
-        assert_eq!(count, 1, "{read}");
+        assert_eq!(count, reads, "{read}");
     }
     Ok(())
 }
