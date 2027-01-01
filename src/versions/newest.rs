@@ -18,9 +18,12 @@ use std::time::UNIX_EPOCH;
 pub(crate) const JOB: &str = "ask-newest";
 /// In seconds. How long no session asks again when no answer came, and how long an answer holds.
 const PAUSE: u64 = 3600;
+/// The file beside the copy whose time is that of the last answer that named the version of the copy.
+const SAME: &str = "same";
 /// After how many days without an answer a session says so.
 const SILENT: u64 = 30;
 
+#[derive(Clone)]
 struct Pinned {
     repo: String,
     version: String,
@@ -57,15 +60,12 @@ fn place(repo: &str) -> Option<PathBuf> {
     Some(data.join("newest").join(repo).join("hard-eng.lock"))
 }
 
-/// Starts a run of its own when the copy is an hour old. Its answer is for the next message or session.
+/// Starts a run of its own when the last answer is an hour old. Its answer is for the next message or session.
 pub(crate) fn ask(root: &Path) {
-    if let Some(file) = Pinned::here(root).and_then(|own| place(&own.repo)) {
-        ask_into(root, &file);
-    }
-}
-
-/// The same for a session that knows its copy already: two looks at file times and a run, no read of the project.
-pub(crate) fn ask_into(root: &Path, file: &Path) {
+    let Some(file) = Pinned::here(root).and_then(|own| place(&own.repo)) else {
+        return;
+    };
+    let file = file.as_path();
     #[cfg(debug_assertions)]
     if std::env::var_os("HARD_ENG_TEST_NEWEST").is_none() {
         return;
@@ -82,10 +82,20 @@ pub(crate) fn ask_into(root: &Path, file: &Path) {
     }
 }
 
-/// Whether the copy is an hour old, and no question went out in that hour: two looks at file times, no more.
-pub(crate) fn is_due(copy: &Path) -> bool {
-    let is_younger = |file: &Path| age(file).is_some_and(|age| age < PAUSE);
-    !is_younger(copy) && !is_younger(&copy.with_file_name("asked"))
+/// Whether the last answer is an hour old, and no question went out in that hour.
+fn is_due(copy: &Path) -> bool {
+    let is_younger = |age: Option<u64>| age.is_some_and(|age| age < PAUSE);
+    !is_younger(answered(copy)) && !is_younger(age(&copy.with_file_name("asked")))
+}
+
+/// In seconds, since the host last answered: an answer with the version of the copy leaves the copy as it is, so
+/// that no message reads it again, and only marks the time.
+fn answered(copy: &Path) -> Option<u64> {
+    let same = age(&copy.with_file_name(SAME));
+    match (age(copy), same) {
+        (Some(copy), Some(same)) => Some(copy.min(same)),
+        (copy, same) => copy.or(same),
+    }
 }
 
 /// In seconds.
@@ -103,39 +113,54 @@ pub(crate) fn read(copy: &Path) -> Option<String> {
     fs::read_to_string(copy).ok()
 }
 
-/// The version that a copy names.
-pub(crate) fn version(text: &str) -> Option<String> {
-    Some(Pinned::read(text)?.version)
+/// A copy, read and understood one time.
+pub(crate) struct Answer(Pinned);
+
+impl Answer {
+    pub(crate) fn of(text: &str) -> Option<Answer> {
+        Pinned::read(text).map(Answer)
+    }
+
+    pub(crate) fn version(&self) -> &str {
+        &self.0.version
+    }
 }
 
-/// Where this machine keeps the newest version for the program that the project pins.
-pub(crate) fn copy(root: &Path) -> Option<PathBuf> {
-    place(&Pinned::here(root)?.repo)
+/// The pin of a project and the place of its copy, read one time for all that a start says.
+pub(crate) struct Pin {
+    own: Pinned,
+    pub(crate) copy: PathBuf,
 }
 
-/// The newest version, and what the main session has to do, when the project and its base branch are behind it.
-pub(crate) fn news(root: &Path, copy: &str) -> Option<(String, String)> {
-    let behind = behind_from(root, copy)?;
-    let line = behind.line()?;
-    Some((behind.there.version, line))
-}
+impl Pin {
+    pub(crate) fn here(root: &Path) -> Option<Pin> {
+        let own = Pinned::here(root)?;
+        let copy = place(&own.repo)?;
+        Some(Pin { own, copy })
+    }
 
-/// What a session hears at its start when no answer came for long.
-pub(crate) fn silent(root: &Path) -> Option<String> {
-    let own = Pinned::here(root)?;
-    let file = place(&own.repo)?;
-    let since = if file.exists() {
-        age(&file)?
-    } else {
-        let first = first_asked(&file.with_file_name("asked"))?;
-        UNIX_EPOCH.elapsed().ok()?.as_secs().checked_sub(first)?
-    };
-    (since >= SILENT * DAY).then(|| {
-        format!(
-            " This machine got no answer on newer versions of Hard Eng for {SILENT} days, so a newer one can be out unseen. Next step for the main session: tell the person that https://github.com/{}/releases/latest names the newest one.",
-            own.repo
-        )
-    })
+    /// The newest version, and what the main session has to do, when the project and its base branch are behind it.
+    pub(crate) fn news(&self, root: &Path, answer: Answer) -> Option<(String, String)> {
+        let behind = behind_of(root, self.own.clone(), &self.copy, answer.0)?;
+        let line = behind.line()?;
+        Some((behind.there.version, line))
+    }
+
+    /// What a session hears at its start when no answer came for long.
+    pub(crate) fn silent(&self) -> Option<String> {
+        let since = if self.copy.exists() {
+            answered(&self.copy)?
+        } else {
+            let first = first_asked(&self.copy.with_file_name("asked"))?;
+            UNIX_EPOCH.elapsed().ok()?.as_secs().checked_sub(first)?
+        };
+        (since >= SILENT * DAY).then(|| {
+            format!(
+                " This machine got no answer on newer versions of Hard Eng for {SILENT} days, so a newer one can be out unseen. Next step for the main session: tell the person that https://github.com/{}/releases/latest names the newest one.",
+                self.own.repo
+            )
+        })
+    }
 }
 
 /// A branch that pins an older version than its base branch: its checks are not those that its request will get. A
@@ -182,6 +207,10 @@ fn stored(root: &Path) -> Result<(), String> {
     if there.repo != own.repo {
         return Err("the answer names a release of another repository".into());
     }
+    if fs::read(&file).is_ok_and(|held| held == text.as_bytes()) {
+        return Store::save_stats(&file.with_file_name(SAME), b"")
+            .map_err(|error| error.to_string());
+    }
     Store::save_stats(&file, text.as_bytes()).map_err(|error| error.to_string())
 }
 
@@ -204,14 +233,13 @@ pub(crate) struct Behind {
 }
 
 pub(crate) fn behind(root: &Path) -> Option<Behind> {
-    behind_from(root, &read(&copy(root)?)?)
+    let pin = Pin::here(root)?;
+    let there = Pinned::read(&read(&pin.copy)?)?;
+    behind_of(root, pin.own, &pin.copy, there)
 }
 
-/// The same with the text of the copy read already.
-fn behind_from(root: &Path, copy: &str) -> Option<Behind> {
-    let own = Pinned::here(root)?;
-    let file = place(&own.repo)?;
-    let there = Pinned::read(copy)?;
+/// The same with the pin and the copy read already.
+fn behind_of(root: &Path, own: Pinned, file: &Path, there: Pinned) -> Option<Behind> {
     if there.repo != own.repo || there.order <= own.order {
         return None;
     }
@@ -224,7 +252,7 @@ fn behind_from(root: &Path, copy: &str) -> Option<Behind> {
     };
     let step = format!(
         "`hard-eng pin move {} --into <new folder>{flag}`",
-        git::shell_word(&file)
+        git::shell_word(file)
     );
     Some(Behind {
         own,

@@ -336,49 +336,63 @@ fn beside(root: &Path, session: &str) -> Option<String> {
     })
 }
 
-/// What a start says of newer versions of Hard Eng. A resumed start says it again, as its start text did before.
-fn start_news(root: &Path, session: &str) -> Option<String> {
+/// What a start says of newer versions of Hard Eng, and what the session knows of the copy for its messages. A resumed
+/// start says it again, as its start text did before.
+fn start_news(root: &Path) -> (Option<String>, Option<String>) {
+    let Some(pin) = newest::Pin::here(root) else {
+        return (None, None);
+    };
     // The time comes before the read, so that a copy written in between is a change at the next message.
-    let mut seen = Seen::at(&newest::copy(root)?, root, None);
-    let copy = newest::read(&seen.copy).unwrap_or_default();
-    seen.version = newest::version(&copy);
-    let news = newest::news(root, &copy);
+    let mut seen = Seen::at(&pin.copy, root, None);
+    let answer = newest::read(&pin.copy).and_then(|text| newest::Answer::of(&text));
+    seen.version = answer.as_ref().map(|answer| answer.version().to_owned());
+    let news = answer.and_then(|answer| pin.news(root, answer));
     seen.told = news.as_ref().map(|(version, _)| version.clone());
-    if let Some(text) = seen.text() {
-        Slot::newest(session).keep(&text);
-    }
-    match news {
+    let line = match news {
         Some((_, line)) => Some(line),
-        None => newest::silent(root),
+        None => pin.silent(),
+    };
+    (line, seen.text())
+}
+
+/// Parts the start line that the greeted slot keeps from what the session knows of the copy of the newest version.
+const SEEN: &str = "\n\u{0}newest\n";
+
+fn greeted_parts(text: &str) -> (&str, Option<&str>) {
+    match text.split_once(SEEN) {
+        Some((line, seen)) => (line, Some(seen)),
+        None => (text, None),
     }
 }
 
 /// A newer version of Hard Eng, one time for each version in a session: a start on a new machine cannot know it yet,
 /// so the next message of the person tells it once the run beside the start has the answer. Each message looks only at
 /// the time of the copy, reads the copy when that time changed, and reads the project of the session's start only when
-/// the copy names another version: the host's hourly answer rewrites the copy with the same version most times.
+/// the copy names another version. A message asks the host nothing: that is the work of a start.
 fn newest_line(event: &Event) -> Option<String> {
-    let slot = Slot::newest(&event.session);
-    let seen = Seen::read(&slot.read()?)?;
-    if newest::is_due(&seen.copy) {
-        newest::ask_into(&seen.root, &seen.copy);
-    }
+    let slot = Slot::greeted(&event.session);
+    let kept = slot.read()?;
+    let (line, seen) = greeted_parts(&kept);
+    let seen = Seen::read(seen?)?;
     // The time comes before the read, so that a copy written in between is a change at the next message.
     let mut now = Seen::at(&seen.copy, &seen.root, seen.told.as_deref());
     if now.written == seen.written {
         return None;
     }
-    let copy = newest::read(&seen.copy).unwrap_or_default();
-    now.version = newest::version(&copy);
+    let answer = newest::read(&seen.copy).and_then(|text| newest::Answer::of(&text));
+    now.version = answer.as_ref().map(|answer| answer.version().to_owned());
     // The same version keeps the slot as it is: a write costs a message more than a read of the copy.
     if now.version == seen.version {
         return None;
     }
-    let news = newest::news(&seen.root, &copy);
+    let pin = newest::Pin::here(&seen.root);
+    let news = answer
+        .zip(pin)
+        .and_then(|(answer, pin)| pin.news(&seen.root, answer));
     if let Some((version, _)) = &news {
         now.told = Some(version.clone());
     }
-    slot.keep(&now.text()?);
+    slot.keep(&format!("{line}{SEEN}{}", now.text()?));
     news.filter(|(version, _)| seen.told.as_ref() != Some(version))
         .map(|(_, line)| line)
 }
@@ -486,6 +500,11 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
         PushHookGap::Open(why, _) => format!(" {why} {}", install_step(event, &root)),
     });
     let has_open = open.is_some();
+    let (news, seen) = if is_helper {
+        (None, None)
+    } else {
+        start_news(&root)
+    };
     let line = format!(
         "Hard Eng: the base branch {base}.{}{}{}{}{}{}{}",
         open.unwrap_or_default(),
@@ -497,19 +516,19 @@ fn session_start(event: &Event, is_new: bool, is_resumed: bool, is_helper: bool)
             .unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default(),
         drift.unwrap_or_default(),
-        (!is_helper)
-            .then(|| start_news(&root, &event.session))
-            .flatten()
-            .unwrap_or_default()
+        news.unwrap_or_default()
     );
     if is_helper {
         return Some(line);
     }
     let greeted = Slot::greeted(&event.session);
-    if is_resumed && !has_open && greeted.read().as_ref() == Some(&line) {
+    let before = greeted.read();
+    if is_resumed && !has_open && before.as_deref().map(|kept| greeted_parts(kept).0) == Some(&line)
+    {
         return None;
     }
-    greeted.keep(&line);
+    let seen = seen.map(|seen| format!("{SEEN}{seen}"));
+    greeted.keep(&format!("{line}{}", seen.unwrap_or_default()));
     Some(line)
 }
 

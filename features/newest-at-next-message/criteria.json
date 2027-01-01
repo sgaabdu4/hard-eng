@@ -1,8 +1,11 @@
 {
   "schema_version": 1,
-  "outcome": "A session in a project on an older Hard Eng hears that a newer version is out within an hour of its release, also on a new machine whose start could not know it yet.",
-  "scope": "The start line and the person's next message in the main session. The start still waits for no host. A message looks at the times of the copy of the newest version and of the last question, at the project only when the copy changed or when the copy and the last question are an hour old, and then starts the run beside it that asks the host when both are an hour old. Helpers hear nothing. The words of the line stay as they are. Assumed: a message of the main session asks the host when the copy and the last question are an hour old.",
+  "outcome": "A session in a project on an older Hard Eng hears that a newer version is out at its start within an hour of the last answer of the host, and a session whose start came before the answer, as on a new machine, hears it at the person's next message.",
+  "scope": "The start line and the person's next message in the main session. The start still waits for no host and asks it at most once an hour. A message asks nothing and writes nothing unless the copy names another version: it looks at the time of the copy, reads the copy only when that time changed, and reads the project of its start only when the copy names another version. An answer with the same version leaves the copy and marks its time beside it, which counts for the line on 30 days without an answer. What the session knows of the copy stays in the slot its start writes already. Helpers hear nothing. The words of the line stay as they are. Assumed: a long session hears of a release at its next start, or at a message after another session's start brought the answer.",
   "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  S[Start] --> A[Ask host<br/>once an hour]\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]\n  C --> M[Next message<br/>tells it once]"
+  ],
   "criteria": [
     {
       "id": "next-message",
@@ -50,12 +53,21 @@
       }
     },
     {
-      "id": "long-session",
-      "text": "A session that runs past an hour asks the host again at a message, so it hears of a later release too.",
+      "id": "same-answer",
+      "text": "An answer with the version of the copy leaves the copy, so no message reads it again, and still counts as an answer.",
       "proof": {
         "kind": "test",
         "file": "tests/versions/newest.rs",
-        "test": "a_long_session_asks_the_host_again_when_the_copy_is_an_hour_old"
+        "test": "the_same_answer_leaves_the_copy_and_still_counts_as_an_answer"
+      }
+    },
+    {
+      "id": "message-quiet",
+      "text": "A message starts no question and a start keeps no file of its own for the news.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "a_message_starts_no_question_and_a_start_keeps_no_file_of_its_own_for_the_news"
       }
     }
   ]
