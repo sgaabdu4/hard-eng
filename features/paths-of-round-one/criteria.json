@@ -3,10 +3,6 @@
   "outcome": "The first review round also asks about late answers, data changed underneath and old callers, and a clean first reply shows a changed line where it looked.",
   "scope": "The brief of review round one and the reading of a first reply with no finding. A reply with findings and later rounds are unchanged. Assumed: one changed line may stand for several questions, because no cheap check can tie a line to a question. Assumed: in a changed file with no added line (deleted, only shortened, binary, link, submodule), any line from 1 up counts as walked, so nothing is read from Git beyond the change's own diff.",
   "undo": "Revert the commits of this request.",
-  "flow": [
-    "flowchart LR\n  A[clean first<br/>reply] --> B[recorded]",
-    "flowchart LR\n  A[clean first<br/>reply] --> C{changed line<br/>in checked?}\n  C -->|yes| B[recorded]\n  C -->|no| D[refused]"
-  ],
   "criteria": [
     {
       "id": "three-paths",

@@ -3,10 +3,6 @@
   "outcome": "A reader who finds a repaired must-fix point failing again by another way names that point, and the writer is stopped from patching the files of both and asked for their one cause.",
   "scope": "The review reply field again_of, the file-overlap stop that leads to change approach, its text and the brief. The overlap rule itself stays; a history without again_of is stored as before. Assumed: every machine that runs decide on such a history has this version.",
   "undo": "Revert the commits of this request.",
-  "flow": [
-    "flowchart LR\n  F[Must-fix in<br/>another file] --> R[Repair<br/>again]",
-    "flowchart LR\n  F[Must-fix in<br/>another file] --> Q{again_of of<br/>a repaired<br/>point?}\n  Q -->|yes| C[Change<br/>approach:<br/>files of<br/>both, one<br/>cause]\n  Q -->|no| R[Repair]"
-  ],
   "criteria": [
     {
       "id": "again-stops",

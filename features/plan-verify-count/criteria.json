@@ -3,10 +3,6 @@
   "outcome": "The person reads how many rows of a plan a run backs and how many only name a test or a rule, and which test stands for several rows.",
   "scope": "The pass line of plan --moment verify. Pass and fail stay the same.",
   "undo": "Revert the commit of this request.",
-  "flow": [
-    "flowchart LR\n  A[pass] --> B[verified<br/>N rows]",
-    "flowchart LR\n  A[pass] --> B[K rows<br/>backed by<br/>a run]\n  A --> C[M rows only<br/>name a test]\n  A --> D[a test of<br/>many rows<br/>is named]"
-  ],
   "criteria": [
     {
       "id": "count-apart",
