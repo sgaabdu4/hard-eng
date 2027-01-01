@@ -264,10 +264,15 @@ fn holds_for(text: &str) -> Vec<(u32, &str)> {
     };
     let is_over = |status: &str| {
         // "Accepted; the rights are superseded in part by 6" still holds.
-        let mut words = status.split(|c: char| !c.is_ascii_alphanumeric());
+        let words: Vec<&str> = status
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
         let is_in_part = status.starts_with("accepted")
-            && (status.contains("in part")
-                || words.any(|word| word == "partially" || word == "partly"));
+            && (words.windows(2).any(|pair| pair == ["in", "part"])
+                || words
+                    .iter()
+                    .any(|word| *word == "partially" || *word == "partly"));
         if is_in_part {
             return false;
         }
