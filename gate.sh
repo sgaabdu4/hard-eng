@@ -324,7 +324,11 @@ measured() {
         judged_here "$exact" "$judged_whole" || found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
 "
     fi
-    moved=$(tools_moved "$last")
+    if ! moved=$(tools_moved "$last"); then
+        found="$found  $moved
+"
+        moved=
+    fi
     for one in $moved; do
         line="shadow: SAME $(echo "$one" | tr ':' ' ')"
         has_line "$line" "$column" || found="$found  no line $line (a tool that moves is run beside the old one on the same input: same findings, no more CPU)
@@ -353,15 +357,15 @@ judged_here() {
     ! packages_differ "$judged_commit" HEAD
 }
 
-# Each pinned tool whose version differs from the last public version, as name:old:->:new. The lock is read as JSON; a lock
-# that cannot be read names itself, so no column line can pass it.
+# Each pinned tool whose version differs from the last public version, as name:old:->:new. The lock is read as JSON; with
+# no jq, or a lock that cannot be read, it fails with the reason, so no column line can stand in for the list.
 tools_moved() {
     [ -f tools.lock.json ] || return 0
-    command -v jq >/dev/null 2>&1 || { echo "jq:missing:->:install-jq"; return 0; }
+    command -v jq >/dev/null 2>&1 || { echo "jq is missing, and the gate reads tools.lock.json with it"; return 1; }
     versions='.tools | to_entries[] | "\(.key) \(.value.version)"'
-    new=$(jq -er "$versions" tools.lock.json) || { echo "tools.lock.json:unreadable:->:unreadable"; return 0; }
+    new=$(jq -er "$versions" tools.lock.json) || { echo "tools.lock.json cannot be read"; return 1; }
     git cat-file -e "$1:tools.lock.json" 2>/dev/null || return 0
-    old=$(git show "$1:tools.lock.json" | jq -er "$versions") || { echo "tools.lock.json:unreadable:->:unreadable"; return 0; }
+    old=$(git show "$1:tools.lock.json" | jq -er "$versions") || { echo "tools.lock.json of $1 cannot be read"; return 1; }
     printf '%s\n' "$new" | while read -r name version; do
         was=$(printf '%s\n' "$old" | awk -v n="$name" '$1 == n { print $2 }')
         if [ -n "$was" ] && [ "$was" != "$version" ]; then printf '%s:%s:->:%s\n' "$name" "$was" "$version"; fi
