@@ -304,12 +304,23 @@ fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>,
         .collect())
 }
 
-/// The limit of the base, so a request cannot raise the one that judges its own code. A request that changes only the settings is judged by its own.
+/// The limit of the base, so a request cannot raise the one that judges its own code. A request that changes only the limit is judged by its own.
 fn ci_limit(config: &Config, base: &str, head: &str) -> Result<Option<u64>, CheckError> {
     let settings = format!("{}{}", git::prefix(&config.root)?, project::FILE);
     let is_alone = changed_by_request(config, base, head)? == [settings];
-    let at = if is_alone { head } else { base };
-    let text = git::file_at(&config.root, at, project::FILE)?;
+    let mut text = git::file_at(&config.root, base, project::FILE)?;
+    if is_alone {
+        let new = git::file_at(&config.root, head, project::FILE)?;
+        let rest = |bytes: &Option<Vec<u8>>| {
+            let mut all: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_slice(bytes.as_deref()?).ok()?;
+            all.remove("ci_seconds");
+            Some(all)
+        };
+        if rest(&text).is_some_and(|old| rest(&new) == Some(old)) {
+            text = new;
+        }
+    }
     let read = text.and_then(|bytes| Project::partial(str::from_utf8(&bytes).ok()?).ok());
     Ok(read.and_then(|project| project.ci_seconds))
 }
