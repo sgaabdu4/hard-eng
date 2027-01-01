@@ -45,3 +45,4 @@ Parts built twice	design_twins::a_part_built_again_or_beside_the_tiers_is_named_
 Own lock of a base app	apps::a_base_app_with_its_own_lock_gets_its_packages_after_a_move_to_one_lock
 Parts asked again	review_run::a_part_that_its_own_command_calls_clean_is_not_asked_again
 Open rounds beside	review_run::open_rounds_of_other_branches_leave_the_read_parts_whole
+Wrapped badges	screen_boxes::a_badge_whose_words_break_into_two_lines_is_new

@@ -25,6 +25,7 @@
     POPUPS,
   } = tools;
   const isShownBox = new Set(shown);
+  const CORNERS = ["TopLeft", "TopRight", "BottomLeft", "BottomRight"];
   const AXES = {
     y: {
       overflow: "overflowY",
@@ -296,9 +297,7 @@
       !["absolute", "fixed"].includes(style(element).position) &&
       !style(element).display.startsWith("inline");
     const isSquare = (element) =>
-      ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].every(
-        (corner) => parseFloat(style(element)[`border${corner}Radius`]) === 0,
-      );
+      CORNERS.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) === 0);
     /** Square boxes are often stacked on purpose, as bands, rows and panes. */
     const isRound = ({ element }, corners) =>
       corners.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) >= 2);
@@ -356,26 +355,40 @@
     }
   };
 
-  /** A drawn button whose few words do not stand on one line. */
+  /** A drawn, rounded tag of a few words, such as a state beside a value. */
+  const isBadge = (element) =>
+    element.children.length === 0 &&
+    !element.closest(CONTROLS) &&
+    (style(element).display.startsWith("inline") ||
+      /flex|grid/.test(style(above(element)).display)) &&
+    CORNERS.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) > 0) &&
+    isBoxed(element);
+  /** A drawn button or badge whose few words do not stand on one line. */
   const wrappedLabel = () => {
+    const ownTexts = new Map();
+    for (const item of ink) {
+      if (item.kind !== "text") continue;
+      if (!ownTexts.has(item.element)) ownTexts.set(item.element, []);
+      ownTexts.get(item.element).push(item);
+    }
     for (const button of shown) {
-      if (
-        !button.matches("button, [role=button], a[href]") ||
-        !isBoxed(button) ||
-        style(button).display === "inline"
-      )
-        continue;
+      const isButton =
+        button.matches("button, [role=button], a[href]") &&
+        isBoxed(button) &&
+        style(button).display !== "inline";
+      if (!isButton && !isBadge(button)) continue;
       // A choice in a list reads like a line of text: its words start at the left, where a drawn button centres them.
-      if (button.matches("button") && ["left", "start"].includes(style(button).textAlign)) continue;
+      const isListed = button.matches("button") && ["left", "start"].includes(style(button).textAlign);
+      if ((isButton && isListed) || button.innerText.trim().length > 40) continue;
       const outer = box(button);
       const isInside = ({ rect }) =>
         rect.top > outer.top - 1 &&
         rect.bottom < outer.bottom + 1 &&
         rect.left > outer.left - 1 &&
         rect.right < outer.right + 1;
-      const texts = ink.filter(
-        (item) => item.kind === "text" && holds(button, item.element) && isInside(item),
-      );
+      const texts = isButton
+        ? ink.filter((item) => item.kind === "text" && holds(button, item.element) && isInside(item))
+        : (ownTexts.get(button) ?? []).filter(isInside);
       // Parts that are laid out below each other, such as a name and a price, are no broken label.
       const parts = [...new Set(texts.map((item) => item.element))].filter(
         (one) => one !== button && !style(one).display.startsWith("inline"),
@@ -385,12 +398,13 @@
       const isStacked = parts.some((one, at) =>
         parts.slice(at + 1).some((two) => isApart(one, two)),
       );
-      if (isStacked || button.innerText.trim().length > 40) continue;
+      if (isStacked) continue;
       const rects = texts.map((item) => item.rect).sort((one, two) => one.top - two.top);
       const lines = rects.filter(
         (rect, at) => at === 0 || rect.top >= rects[at - 1].bottom - rect.height / 2,
       );
-      if (lines.length > 1) add(button, "wrappedLabel", lines.length);
+      if (lines.length > 1)
+        add(button, isButton ? "wrappedLabel" : "wrappedBadge", lines.length);
     }
   };
 

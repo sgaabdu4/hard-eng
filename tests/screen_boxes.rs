@@ -1,8 +1,15 @@
-//! The measures of scroll boxes, rows, blocks, small text, broken button words, late pictures, far ends of rows, blocks on the line of their card and lost fixed bars: for each one planted pages that fail and near-miss pages that pass.
+//! The measures of scroll boxes, rows, blocks, small text, broken button and badge words, late pictures, far ends of rows, blocks on the line of their card and lost fixed bars: for each one planted pages that fail and near-miss pages that pass.
+mod command;
+mod copied;
+mod scratch;
 mod screen_app;
 
+use copied::copy_tree;
 use hard_eng::screen_run::{Outcome, Plan, run};
-use screen_app::{Reply, browser, serve, tool};
+use scratch::scratch;
+use screen_app::{Reply, browser, data_home, serve, tool};
+use std::path::PathBuf;
+use std::sync::OnceLock;
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
 type Rows<'a> = &'a [(&'static str, &'a str)];
@@ -43,10 +50,51 @@ fn compared(rows: Rows<'_>) -> Result<Outcome, Box<dyn std::error::Error>> {
     Ok(run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?)
 }
 
+/// A data folder of its own that holds the browser tool, for a start of the program.
+fn data() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    static DATA: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    let linked = DATA.get_or_init(|| {
+        let link = || -> Result<PathBuf, Box<dyn std::error::Error>> {
+            let data = scratch("screen-boxes-data")?;
+            let tool = "tools/agent-browser";
+            copy_tree(&data_home()?.join(tool), &data.join("hard-eng").join(tool))?;
+            Ok(data)
+        };
+        link().map_err(|error| error.to_string())
+    });
+    Ok(linked.clone()?)
+}
+
+/// The new lines that the program itself prints for the pages.
+fn printed(rows: Rows<'_>) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let old = page("<p style='padding:16px'><a href=/orders>old</a></p>");
+    let base = app(rows.iter().map(|row| (row.0, old.clone())).collect())?;
+    let head = app(rows.iter().map(|row| (row.0, page(row.1))).collect())?;
+    let browser = browser()?;
+    let mut words = vec![
+        "screen", "--base", &base, "--head", &head, "--width", "1280",
+    ];
+    words.extend(browser.iter().map(String::as_str));
+    words.extend(rows.iter().flat_map(|row| ["--route", row.0]));
+    let out = command::program()?
+        .env("XDG_DATA_HOME", data()?)
+        .args(&words)
+        .output()?;
+    let text = String::from_utf8([out.stdout, out.stderr].concat())?;
+    Ok(text
+        .lines()
+        .filter_map(|line| line.strip_prefix("new: "))
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Each planted page gets a line with the words and none with other words. Each near miss gets no line.
 fn judge(words: &str, planted: Rows<'_>, near: Rows<'_>) -> Fine {
     let all: Vec<_> = planted.iter().chain(near).copied().collect();
-    let lines = compared(&all)?.new_lines();
+    judge_lines(words, planted, near, &compared(&all)?.new_lines())
+}
+
+fn judge_lines(words: &str, planted: Rows<'_>, near: Rows<'_>, lines: &[String]) -> Fine {
     let of = |route: &str| -> Vec<&String> {
         let start = format!("{route} at ");
         lines
@@ -473,6 +521,52 @@ fn a_button_whose_words_break_into_two_lines_is_new() -> Fine {
         "a button whose words break into 2 lines",
         &[("/narrow", &narrow), ("/link", &link)],
         &[("/meant", &meant)],
+    )
+}
+
+#[test]
+fn a_badge_whose_words_break_into_two_lines_is_new() -> Fine {
+    let cell = |width: &str, inside: &str| {
+        format!(
+            "<main style='padding:16px'><table><tr><td style='width:{width}'>12 March<br>{inside}</td><td>Order 7</td></tr></table></main>"
+        )
+    };
+    let pill = "border-radius:999px;background:#fde68a;color:#111;padding:2px 8px;font-size:13px";
+    let wrapped = cell(
+        "70px",
+        &format!("<span style='{pill}'>Payment unconfirmed</span>"),
+    );
+    let block = cell(
+        "70px",
+        &format!("<span style='{pill};display:inline-block'>Payment unconfirmed</span>"),
+    );
+    let whole = cell(
+        "200px",
+        &format!("<span style='{pill};display:inline-block'>Payment unconfirmed</span>"),
+    );
+    let kept = cell(
+        "70px",
+        &format!("<span style='{pill};display:inline-block;white-space:nowrap'>Paid</span>"),
+    );
+    let text = cell(
+        "70px",
+        "<span>Payment is not yet confirmed by the bank</span>",
+    );
+    let note = cell(
+        "70px",
+        &format!(
+            "<span style='{pill};display:inline-block'>The bank has not yet sent word that the payment came in</span>"
+        ),
+    );
+    let meant = one_page(&[&whole, &kept, &text, &note]);
+    let planted = [("/wrapped", wrapped.as_str()), ("/block", block.as_str())];
+    let near = [("/meant", meant.as_str())];
+    let all: Vec<_> = planted.iter().chain(&near).copied().collect();
+    judge_lines(
+        "a badge whose words break into 2 lines",
+        &planted,
+        &near,
+        &printed(&all)?,
     )
 }
 

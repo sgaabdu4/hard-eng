@@ -25,6 +25,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Own lock of a base app:** `apps`, `screen` and `look` install the packages of a base whose root has no lock file from the lock file of the app folder, so a move to one workspace lock can be checked.
 - **Parts asked again:** a split review never lists a part again that its own command calls clean, also when the search for read parts ends early, so the list comes to an end.
 - **Open rounds beside:** open review rounds of other branches no longer use up the search for the parts that were read; when the search still stops at its limit, the list of parts says so.
+- **Wrapped badges:** the measures of a screen name a drawn, rounded badge of a few words, such as a state under a date in a table cell, whose words break onto two lines.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
 

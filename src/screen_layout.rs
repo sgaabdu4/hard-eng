@@ -58,6 +58,7 @@ pub enum Rule {
     Touching,
     SmallText,
     WrappedLabel,
+    WrappedBadge,
     LateMedia,
     OpenJump,
     FlushBlock,
@@ -200,6 +201,7 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::Touching => format!("{element} touches the drawn block above it"),
         Rule::SmallText => format!("{element} has text of {} px, less than the least size, 11 px", 11_u32.saturating_sub(amount)),
         Rule::WrappedLabel => format!("{element} is a button whose words break into {amount} lines"),
+        Rule::WrappedBadge => format!("{element} is a badge whose words break into {amount} lines"),
         Rule::LateMedia => format!(
             "{element} has no size of its own, so what stands around it moves by up to {amount} px when it comes"
         ),
