@@ -1093,6 +1093,21 @@ fn a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_swit
         "  test.skip(!process.env.DISABLED_FAKE, \"needs the disabled fake that DISABLED_FAKE starts\");",
         "  expect(1).toBe(1);",
         "});",
+        "test(\"checks\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) {",
+        "    test.expect(process.env.CI).toBeUndefined();",
+        "    return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"looks like one\", async () => {",
+        "  if (!process.env.LOCAL_FAKE) {",
+        "    expectations();",
+        "    const later = () => expect(1).toBe(1);",
+        "    return;",
+        "  }",
+        "  expect(1).toBe(1);",
+        "});",
     ];
     fs::write(folder.join("flows.spec.ts"), forms.join("\n") + "\n")?;
     let out = repo.run("check")?;
@@ -1104,7 +1119,7 @@ fn a_skip_needs_an_environment_that_a_workflow_sets_and_a_quiet_return_is_a_swit
         .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
         .collect();
     found.sort_by_key(|place| (place.len(), *place));
-    let wanted: Vec<String> = [4, 5, 6, 7, 8, 9, 12, 14, 34, 43, 58, 63, 67, 72]
+    let wanted: Vec<String> = [4, 5, 6, 7, 8, 9, 12, 14, 34, 43, 58, 63, 67, 72, 86]
         .map(|line| format!("flows.spec.ts:{line}"))
         .to_vec();
     assert_eq!(found, wanted, "{errors}");
