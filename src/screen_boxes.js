@@ -355,12 +355,23 @@
     }
   };
 
+  /** An item of a flex row, or of a grid of more than one column, that keeps the width of its words. */
+  const isRowItem = (element) => {
+    const parent = style(above(element));
+    const isRow = /flex/.test(parent.display) && parent.flexDirection.startsWith("row");
+    const isColumns =
+      /grid/.test(parent.display) && parent.gridTemplateColumns.trim().split(/\s+/).length > 1;
+    const own = style(element);
+    return (
+      (isRow && own.flexGrow === "0") ||
+      (isColumns && !["auto", "normal", "stretch"].includes(own.justifySelf))
+    );
+  };
   /** A drawn, rounded tag of a few words, such as a state beside a value. */
   const isBadge = (element) =>
     element.children.length === 0 &&
     !element.closest(CONTROLS) &&
-    (style(element).display.startsWith("inline") ||
-      /flex|grid/.test(style(above(element)).display)) &&
+    (style(element).display.startsWith("inline") || isRowItem(element)) &&
     CORNERS.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) > 0) &&
     isBoxed(element);
   /** A drawn button or badge whose few words do not stand on one line. */

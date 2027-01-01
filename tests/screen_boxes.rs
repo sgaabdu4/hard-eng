@@ -558,8 +558,21 @@ fn a_badge_whose_words_break_into_two_lines_is_new() -> Fine {
             "<span style='{pill};display:inline-block'>The bank has not yet sent word that the payment came in</span>"
         ),
     );
-    let meant = one_page(&[&whole, &kept, &text, &note]);
-    let planted = [("/wrapped", wrapped.as_str()), ("/block", block.as_str())];
+    let chat = format!(
+        "<main style='padding:16px'><div style='display:flex;flex-direction:column;width:260px;gap:8px'><div style='{pill};max-width:70%'>Sure, see you at the station at six</div></div></main>"
+    );
+    let tiles = format!(
+        "<main style='padding:16px'><div style='display:grid;grid-template-columns:110px 110px;gap:8px'><div style='{pill}'>Free returns within 30 days</div><div style='{pill}'>Two year warranty</div></div></main>"
+    );
+    let meant = one_page(&[&whole, &kept, &text, &note, &chat, &tiles]);
+    let lined = format!(
+        "<main style='padding:16px'><div style='display:flex;width:70px'><span style='{pill}'>Payment unconfirmed</span></div></main>"
+    );
+    let planted = [
+        ("/wrapped", wrapped.as_str()),
+        ("/block", block.as_str()),
+        ("/lined", lined.as_str()),
+    ];
     let near = [("/meant", meant.as_str())];
     let all: Vec<_> = planted.iter().chain(&near).copied().collect();
     judge_lines(
