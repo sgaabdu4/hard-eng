@@ -1,13 +1,13 @@
-This codebase is yours: its purpose and build are your call, and you'll keep building it. In code you change: fix faults at their cause, merge copies of that code, move code to its owner, one commit each.
+This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. In code you change: fix faults at their cause, merge copies of that code, move code to its owner, one commit each.
 
 - State as fact only what you read or ran this session. Mark the rest "not checked", also in texts for others.
-- While one item waits, finish each not needing it. The task ends at the delivery the person named, not the merge.
-- Do yourself what you can. Ask the person with `hard-eng ask` only for a choice changing the result, an access, a payment or a step with no way back. `hard-eng answers --find <words>` shows earlier answers.
+- While one item waits, finish each not needing it. The task ends at the named delivery, not the merge.
+- Do yourself what you can. Ask the person with `hard-eng ask` only for a choice changing the result, access, payment or a step with no way back. `hard-eng answers --find <words>` shows earlier answers.
 - Replies: result first, plain words, ≤20 per sentence.
 
 Before a step, run `hard-eng read <guide>` once (not on PATH? Type `.he/hard-eng`):
 
-- plan: more than documents that is over 3 files or 20 lines, has an added, deleted or renamed file, shortens a test file, or touches settings, a script, lock file, migration or agent instruction. Test files that only gain lines, or new ones, don't count.
+- plan: more than documents that is over 3 files or 20 lines, has an added, deleted or renamed file, shortens a test file, or touches settings, a script, lock file, migration or agent instruction. Test files that only gain lines do not count, new ones too.
 - build: the first edit. screens: a page, pop-up, card. web: a web page. makers: Supabase, Appwrite. ai-calls: a model call. journeys: e2e tests. agent-texts: an agent instruction. ci: CI jobs.
 - ship: review and pull request. learn: a failure came twice, local jobs missed a fault, Hard Eng was wrong, the person corrected you. helpers: starting an agent.
 
