@@ -135,6 +135,9 @@ pub(super) fn judge(
         found.extend(job_limits::missing(run.root, &known(&changed)));
         Ok(found)
     })?;
+    // An old job with no limit is no finding, so it is not named as an old one either.
+    told.old
+        .retain(|one| one.rule.as_deref() != Some(job_limits::RULE));
     told.findings
         .extend(switch_offs::added_in_steps(run, files)?);
     let lost = files.judged.iter();
