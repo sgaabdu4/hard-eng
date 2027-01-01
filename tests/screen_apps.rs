@@ -1885,7 +1885,7 @@ fn a_reply_refused_for_the_mark_of_an_older_brief_prints_its_points() -> Tested 
         err: String::new(),
     };
     let late = project.reads(&base, &older, shows, CROWDED)?;
-    let kept = "crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
+    let kept = "screen 1 of the older brief: crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
     late.says(1, &[], &["not the mark of the present brief", kept]);
     let stored = project.reads(&base, &brief, shows, CROWDED)?;
     stored.says(1, &["hard-eng look: repair"], &[]);
