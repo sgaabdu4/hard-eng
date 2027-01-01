@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "A session in a project on an older Hard Eng hears that a newer version is out at its start within an hour of the last answer of the host.",
+  "scope": "The start line. The start still waits for no host and asks it at most once an hour. A message does no work for the notice: it reads only what 0.1.43 read. The words of the line stay as they are. Assumed: a long session hears of a release at its next start. Left for a later version: the first start on a new machine, which asks in the background and hears at its next start.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    {
+      "id": "hourly",
+      "text": "The host is asked again when the copy is an hour old, not a day, and a bad answer changes nothing.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/versions/newest.rs",
+        "test": "the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing"
+      }
+    },
+    {
+      "id": "start-waits-for-nothing",
+      "text": "The start still tells nothing it does not know yet and waits for no host.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/versions/newest.rs",
+        "test": "a_session_learns_of_the_newest_version_without_waiting_for_the_host"
+      }
+    },
+    {
+      "id": "silent-where-current",
+      "text": "Nothing is told where the project or its base branch has the version.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/versions/newest.rs",
+        "test": "nothing_is_told_where_the_project_or_its_base_has_the_version"
+      }
+    }
+  ]
+}

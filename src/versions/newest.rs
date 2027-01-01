@@ -1,5 +1,5 @@
 //! The newest public version of Hard Eng: the release that its host names as the latest. A run beside a session start
-//! fetches it once a day, so no session and no command waits for the host.
+//! fetches it once an hour, so no session and no command waits for the host.
 use super::rule::{DAY, order};
 use crate::git;
 use crate::hook;
@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::time::UNIX_EPOCH;
 
 pub(crate) const JOB: &str = "ask-newest";
-/// In seconds. How long no session asks again when no answer came.
+/// In seconds. How long no session asks again after it asked.
 const PAUSE: u64 = 3600;
 /// After how many days without an answer a session says so.
 const SILENT: u64 = 30;
@@ -57,7 +57,7 @@ fn place(repo: &str) -> Option<PathBuf> {
     Some(data.join("newest").join(repo).join("hard-eng.lock"))
 }
 
-/// Starts a run of its own when the copy is a day old. Its answer is for the next session.
+/// Starts a run of its own when the copy is an hour old. Its answer is for the next session.
 pub(crate) fn ask(root: &Path) {
     let Some(file) = Pinned::here(root).and_then(|own| place(&own.repo)) else {
         return;
@@ -68,7 +68,7 @@ pub(crate) fn ask(root: &Path) {
     }
     let is_younger = |file: &Path, seconds: u64| age(file).is_some_and(|age| age < seconds);
     let asked = file.with_file_name("asked");
-    if is_younger(&file, DAY) || is_younger(&asked, PAUSE) {
+    if is_younger(&file, PAUSE) || is_younger(&asked, PAUSE) {
         return;
     }
     // The first question on this machine keeps its time, so that a host that never answers is seen.
