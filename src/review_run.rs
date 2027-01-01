@@ -1251,7 +1251,7 @@ fn decision(
         Step::Repair => (
             "repair",
             format!(
-                "for each must-fix point find the shared place that causes it and commit a test, its title a plain string, that fails through each way that reaches that place, such as another caller or another input, then repair the listed points at that place and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
+                "for each must-fix point find the shared place that causes it and commit a test, its title a plain string, that fails through each way that reaches that place, such as another caller or another input, then repair them there and at each other place of the change with the same cause, and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
         Step::ChangeApproach { files } => (

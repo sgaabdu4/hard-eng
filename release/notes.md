@@ -3,6 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.48
 
 - **Re-run of failed jobs:** when a re-run of only the failed jobs leaves other jobs at their older attempt, `decide` names the way out: re-run all jobs of the run.
+- **Same cause:** the repair step of a review asks to repair each other place of the change with the same cause too, as the build guide says, and nothing else.
 
 ## New in 0.1.47
 
