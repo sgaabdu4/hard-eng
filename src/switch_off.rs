@@ -477,14 +477,19 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         text: &text,
         index: &index,
     };
-    // A check of the test is a call of expect or assert, in any form.
-    let checks = |node: Node<'_>| {
-        below(node).into_iter().any(|call| {
-            call.kind() == "call_expression"
-                && field(call, "function").is_some_and(|called| {
-                    let said = code.said(called);
-                    said.starts_with("expect") || said.starts_with("assert")
-                })
+    // A check of the test is a call of expect or assert, in any form (expect.soft, test.expect, assert.ok), made by the
+    // guard itself and not by a function it only defines.
+    let checks = |then: Node<'_>| {
+        below(then).into_iter().any(|call| {
+            let is_check = field(call, "function").is_some_and(|called| {
+                code.said(called)
+                    .split('.')
+                    .any(|word| word == "expect" || word == "assert")
+            });
+            let is_own = code::ancestors(call)
+                .take_while(|node| *node != then)
+                .all(|node| !code::is_function(node));
+            call.kind() == "call_expression" && is_check && is_own
         })
     };
     let mut rows = BTreeSet::new();
