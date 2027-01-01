@@ -51,7 +51,7 @@ pub(crate) struct Library {
 }
 
 /// `Button.native.tsx` and `Button.tsx` are one part on two platforms.
-fn without_platform(path: &str) -> String {
+pub(crate) fn without_platform(path: &str) -> String {
     let (stem, end) = path.rsplit_once('.').unwrap_or((path, ""));
     let platforms = [".web", ".native", ".ios", ".android", ".server", ".client"];
     let stem = platforms

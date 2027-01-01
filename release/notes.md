@@ -21,6 +21,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Cases of a part:** a case whose test cannot start on the part alone runs again on the whole branch, where every part is, once that branch holds the files of the part as the part has them; until then the refusal says to cherry-pick the part's commits into the whole branch first.
 - **Removed Deno tests:** a test removed from a Deno test file is no finding when the change edits a file that the old test file imports by a relative path; such tests are named as not loaded. Imports of those files are not followed.
 - **Take out the behaviour:** after the last review round the step first offers a fresh branch for the parts that stand alone, asks to take out the behaviour of the open points and not only their files, and names the changed files that no point names; the round that changes the approach speaks of behaviour too.
+- **Parts built twice:** `check` names a part that a change adds under the name of a part the app already has, and a part added in a folder beside the atomic tiers and in none of them, with the part of the app that it nearly copies; parts that were there before and files that only re-export one stop nothing.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
 

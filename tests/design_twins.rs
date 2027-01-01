@@ -1,0 +1,259 @@
+mod scratch;
+mod screens;
+mod ws;
+
+use screens::{Fine, based, check, commit, put};
+use serde_json::json;
+use ws::git;
+
+const PARTS: &str = "packages/app-one/src/components";
+
+fn part(name: &str, tag: &str) -> String {
+    format!("export function {name}({{ label }}) {{\n  return <{tag}>{{label}}</{tag}>;\n}}\n")
+}
+
+fn own(found: Vec<String>) -> Vec<String> {
+    let rules = [" part-twice", " part-outside-tiers", " part-copy"];
+    found
+        .into_iter()
+        .filter(|line| rules.iter().any(|rule| line.ends_with(rule)))
+        .collect()
+}
+
+fn repo(name: &str) -> Result<ws::Repo, Box<dyn std::error::Error>> {
+    let files = [
+        (format!("{PARTS}/atoms/Label.tsx"), part("Label", "span")),
+        (
+            format!("{PARTS}/molecules/FieldPair.tsx"),
+            part("FieldPair", "dl"),
+        ),
+        (
+            format!("{PARTS}/organisms/SwitchRow.tsx"),
+            part("SwitchRow", "div"),
+        ),
+        (
+            format!("{PARTS}/organisms/TabBar.tsx"),
+            part("TabBar", "nav"),
+        ),
+        (format!("{PARTS}/feature/TabBar.tsx"), part("TabBar", "nav")),
+        (format!("{PARTS}/feature/Steps.tsx"), part("Steps", "ol")),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, body)| (path.as_str(), body.as_str()))
+        .collect();
+    based(name, &json!({ "library": [PARTS] }), &files)
+}
+
+#[test]
+fn a_part_built_again_or_beside_the_tiers_is_named_and_an_old_one_or_a_re_export_is_not() -> Fine {
+    let repo = repo("design-twins")?;
+    put(
+        &repo,
+        &format!("{PARTS}/atoms/Badge.tsx"),
+        &part("Badge", "b"),
+    )?;
+    repo.append(
+        &format!("{PARTS}/feature/TabBar.tsx"),
+        "export const bar = 1;\n",
+    )?;
+    put(
+        &repo,
+        &format!("{PARTS}/feature/FieldPair.tsx"),
+        "export { FieldPair } from \"../molecules/FieldPair\";\n",
+    )?;
+    git(
+        &repo.root,
+        &[
+            "mv",
+            &format!("{PARTS}/feature/Steps.tsx"),
+            &format!("{PARTS}/feature/Stages.tsx"),
+        ],
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(own(ran.found()), Vec::<String>::new(), "{}", ran.said);
+
+    git(
+        &repo.root,
+        &[
+            "mv",
+            &format!("{PARTS}/feature/Stages.tsx"),
+            &format!("{PARTS}/feature/Steps.tsx"),
+        ],
+    )?;
+    put(
+        &repo,
+        &format!("{PARTS}/feature/FieldPair.tsx"),
+        &part("FieldPair", "div"),
+    )?;
+    put(
+        &repo,
+        &format!("{PARTS}/molecules/SwitchRow.tsx"),
+        &part("SwitchRow", "label"),
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        own(ran.found()),
+        [
+            format!("{PARTS}/feature/FieldPair.tsx part-outside-tiers"),
+            format!("{PARTS}/feature/FieldPair.tsx part-twice"),
+            format!("{PARTS}/molecules/SwitchRow.tsx part-twice"),
+        ],
+        "{}",
+        ran.said
+    );
+    assert!(ran.design.is_some(), "{}", ran.said);
+    let told = ran.told();
+    assert!(
+        told.contains(&format!("{PARTS}/molecules/FieldPair.tsx"))
+            && told.contains(&format!("{PARTS}/organisms/SwitchRow.tsx")),
+        "{told}"
+    );
+    assert!(told.contains("atoms, molecules, organisms"), "{told}");
+    Ok(())
+}
+
+fn facts(name: &str) -> String {
+    format!(
+        "import {{ Label }} from \"../atoms/Label\";\nimport {{ FieldPair }} from \"../molecules/FieldPair\";\n\nexport function {name}({{ step, owner, due, notes, done }}) {{\n  const when = due ? new Date(due).toLocaleDateString() : \"no date\";\n  const state = done ? \"finished\" : \"open\";\n  return (\n    <section className=\"facts\">\n      <Label label={{step.title}} />\n      <FieldPair label=\"Owner\" value={{owner.name}} />\n      <FieldPair label=\"Due\" value={{when}} />\n      <FieldPair label=\"State\" value={{state}} />\n      {{notes.map((note) => (\n        <FieldPair key={{note.id}} label={{note.kind}} value={{note.text}} />\n      ))}}\n    </section>\n  );\n}}\n"
+    )
+}
+
+#[test]
+fn a_renamed_copy_of_a_part_beside_the_tiers_is_named_as_a_copy_and_an_old_one_is_not() -> Fine {
+    let files = [
+        (format!("{PARTS}/atoms/Label.tsx"), part("Label", "span")),
+        (
+            format!("{PARTS}/molecules/FieldPair.tsx"),
+            part("FieldPair", "dl"),
+        ),
+        (format!("{PARTS}/work/StepFacts.tsx"), facts("StepFacts")),
+        (
+            format!("{PARTS}/work/OldStepFacts.tsx"),
+            facts("OldStepFacts"),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, body)| (path.as_str(), body.as_str()))
+        .collect();
+    let tiers = [format!("{PARTS}/atoms"), format!("{PARTS}/molecules")];
+    for (name, library, is_library) in [
+        ("design-copy", json!(tiers), false),
+        ("design-copy-in-library", json!([PARTS]), true),
+    ] {
+        let repo = based(name, &json!({ "library": library }), &files)?;
+        repo.append(
+            &format!("{PARTS}/work/OldStepFacts.tsx"),
+            "export const kept = 1;\n",
+        )?;
+        let ran = check(&repo)?;
+        assert_eq!(own(ran.found()), Vec::<String>::new(), "{}", ran.said);
+
+        put(
+            &repo,
+            &format!("{PARTS}/work/CaseStepFacts.tsx"),
+            &facts("CaseStepFacts"),
+        )?;
+        let ran = check(&repo)?;
+        let case = format!("{PARTS}/work/CaseStepFacts.tsx");
+        let mut expected = vec![format!("{case} part-outside-tiers")];
+        if !is_library {
+            expected.insert(0, format!("{case} part-copy"));
+        }
+        assert_eq!(own(ran.found()), expected, "{}", ran.said);
+        assert!(ran.design.is_some(), "{}", ran.said);
+        let told = ran.told();
+        assert!(
+            told.contains("nearly a copy of")
+                && told.contains(&format!("{PARTS}/work/StepFacts.tsx")),
+            "{told}"
+        );
+    }
+    Ok(())
+}
+
+const APP: &str = "packages/app-one/src";
+const SHARED: &str = "packages/shared/src";
+
+#[test]
+fn nested_tiers_a_lone_template_folder_and_the_platform_files_of_one_part_are_no_twins() -> Fine {
+    let files = [
+        (format!("{APP}/atoms/Icon.tsx"), part("Icon", "i")),
+        (format!("{APP}/templates/Page.tsx"), part("Page", "main")),
+        (
+            format!("{APP}/components/atoms/Button.tsx"),
+            part("Button", "button"),
+        ),
+        (
+            format!("{APP}/components/molecules/Row.tsx"),
+            part("Row", "div"),
+        ),
+        (
+            format!("{SHARED}/templates/Mail.tsx"),
+            part("Mail", "table"),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, body)| (path.as_str(), body.as_str()))
+        .collect();
+    let library = json!([format!("{APP}/components/molecules")]);
+    let mut repo = based("design-nested", &json!({ "library": library }), &files)?;
+    put(
+        &repo,
+        &format!("{APP}/components/atoms/Badge.tsx"),
+        &part("Badge", "b"),
+    )?;
+    put(
+        &repo,
+        &format!("{APP}/components/atoms/Sheet.tsx"),
+        &part("Sheet", "aside"),
+    )?;
+    put(
+        &repo,
+        &format!("{APP}/components/atoms/Sheet.web.tsx"),
+        &part("Sheet", "dialog"),
+    )?;
+    put(
+        &repo,
+        &format!("{SHARED}/widgets/Nav.tsx"),
+        &part("Nav", "nav"),
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(own(ran.found()), Vec::<String>::new(), "{}", ran.said);
+    commit(&mut repo)?;
+
+    put(
+        &repo,
+        &format!("{APP}/components/work/Card.tsx"),
+        &part("Card", "article"),
+    )?;
+    put(
+        &repo,
+        &format!("{APP}/components/molecules/Sheet.tsx"),
+        &part("Sheet", "section"),
+    )?;
+    put(
+        &repo,
+        &format!("{APP}/components/work/Panel.tsx"),
+        &facts("Panel"),
+    )?;
+    put(
+        &repo,
+        &format!("{APP}/components/work/Panel.web.tsx"),
+        &facts("Panel"),
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        own(ran.found()),
+        [
+            format!("{APP}/components/molecules/Sheet.tsx part-twice"),
+            format!("{APP}/components/work/Card.tsx part-outside-tiers"),
+            format!("{APP}/components/work/Panel.tsx part-outside-tiers"),
+        ],
+        "{}",
+        ran.said
+    );
+    Ok(())
+}

@@ -7,6 +7,7 @@ use crate::design_own::{self as own, Owned};
 use crate::design_pages::{self as pages, Page, Reached, Walker};
 use crate::design_proof::{self as proof, Shown};
 use crate::design_styles as styles;
+use crate::design_twins;
 use crate::design_yes::{Standing, record, standing};
 use crate::git::{self, Change};
 use crate::jobs;
@@ -702,6 +703,18 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.notes.push(named(&unread));
     }
     judged.parts(run, &folders, &head, &tree)?;
+    let twins = design_twins::judge(
+        &design_twins::Seen {
+            root: run.root,
+            base: run.base,
+            changes: run.changes,
+            files: &tree.files,
+            read: &read,
+        },
+        screens,
+        &folders,
+    )?;
+    judged.findings.extend(twins);
     judged.look(run)?;
     judged.styles(run, &tree)?;
     judged.starts(run, &tree)?;
