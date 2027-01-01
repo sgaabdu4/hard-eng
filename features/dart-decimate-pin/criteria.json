@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "Hard Eng installs and runs Dart Decimate 0.0.86, the release that is due, in place of 0.0.84. It walks a file once with the parent in hand, so its checks take less CPU.",
-  "scope": "The dart-decimate entry of tools.lock.json, the version that check asks the report for, and the test stand-in that prints it. No other tool moves. Assumed: 0.0.86 reports what 0.0.84 reports, apart from its own version in the report.",
+  "outcome": "Hard Eng installs and runs Dart Decimate 0.0.86 in place of 0.0.84. It is due from 2 Jan 2027 under the three-day rule, so this version is published on or after that day; 0.0.85 is passed over because 0.0.86 is the release with the speed fix. It walks a file once with the parent in hand, so its checks take less CPU.",
+  "scope": "The dart-decimate entry of tools.lock.json, the version that check asks the report for, and the test stand-in that prints it. No other tool moves. Assumed: 0.0.86 reports the findings and exit codes that 0.0.84 reports; only its own version and its quality_score move, and Hard Eng reads neither.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     { "id": "pin-newest", "text": "The pinned Dart Decimate is 0.0.86, from the files and checksums of its release.",
