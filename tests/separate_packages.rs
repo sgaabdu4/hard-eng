@@ -843,3 +843,19 @@ fn a_listed_folder_is_judged_whatever_the_state_of_the_root() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_root_package_json_that_does_not_read_is_named_as_such() -> Tested {
+    let repo = project("separate-unread-root", LISTED, &[])?;
+    change_both(&repo)?;
+    write(&repo.root, "package.json", "{\"name\": \"site\",}\n")?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("package.json at the project root is no strict JSON")
+                && !heard.contains("workspaces field"),
+            "{command}: {heard}"
+        );
+    }
+    Ok(())
+}
