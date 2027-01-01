@@ -792,3 +792,36 @@ fn an_uninstalled_root_and_listed_folder_are_named_together() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn faults_of_the_root_and_of_a_listed_folder_are_named_in_one_check() -> Tested {
+    let repo = project("separate-root-and-folder-faults", LISTED, &[])?;
+    change_both(&repo)?;
+    let more = "\"optionalDependencies\": {\"left-out\": \"1.0.0\"}, ";
+    write(&repo.root, "package.json", &manifest("site", more))?;
+    write(&repo.root, "web/package.json", &manifest("web", more))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("bun.lock does not match package.json")
+                && heard.contains("web/bun.lock does not match web/package.json"),
+            "{command}: {heard}"
+        );
+    }
+    git(
+        &repo.root,
+        &["checkout", "--", "package.json", "web/package.json"],
+    )?;
+    fs::remove_dir_all(repo.root.join("node_modules"))?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    let root = repo.root.canonicalize()?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains(&format!("no packages are installed in {}", root.display()))
+                && heard.contains("no packages are installed in web"),
+            "{command}: {heard}"
+        );
+    }
+    Ok(())
+}
