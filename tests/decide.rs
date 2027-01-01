@@ -1281,6 +1281,21 @@ fn a_job_that_a_failed_only_rerun_carries_over_from_attempt_one_is_refused()
     Ok(())
 }
 
+/// #2115: a re-run of only the failed jobs leaves the others at attempt one, and the answer names the re-run of all jobs.
+#[test]
+fn a_job_carried_over_by_a_rerun_of_failed_jobs_names_the_rerun_of_all_jobs()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-carried-way")?;
+    let mut world = second_attempt(&case)?;
+    world.jobs[0] = job_json("check", &case.head, 1, "success");
+    let answer = ask(&case, &start(world)?, &[])?;
+    let wanted = format!("older-attempt: job {}: ", case.jobs[0]);
+    let line = answer.err.lines().find(|line| line.starts_with(&wanted));
+    let line = line.ok_or_else(|| answer.err.clone())?;
+    assert!(line.ends_with("Next step: on the host, re-run all jobs of the run, not only the failed ones, then run the command again"), "{line}");
+    Ok(())
+}
+
 #[test]
 fn a_ci_record_with_an_empty_run_id_and_attempt_zero_does_not_pass_on_its_own_claim()
 -> Result<(), Box<dyn Error>> {
