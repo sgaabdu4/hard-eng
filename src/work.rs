@@ -507,8 +507,7 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     )?;
     let mut faults = folder_faults(&root, &separate, &listed);
     if !faults.is_empty() {
-        let is_empty = pick.is_all() && pick.packages().is_empty();
-        faults.extend(root_unsure(&pick).or_else(|| is_empty.then(|| NO_PACKAGE.to_owned())));
+        faults.extend(root_unsure(&pick));
         return Err(CheckError(faults.join("\n")));
     }
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
@@ -811,8 +810,6 @@ fn refuse_orphans(
     Ok(())
 }
 
-const NO_PACKAGE: &str = "no package was found, so the program cannot choose what to run. Next step: list the package folders in the workspaces field of the root package.json.";
-
 pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
     let folders: Vec<&str> = pick
         .causes()
@@ -830,7 +827,9 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
         return Err(CheckError(lines.join("\n")));
     }
     if pick.is_all() && pick.packages().is_empty() {
-        return Err(CheckError(NO_PACKAGE.into()));
+        return Err(CheckError(
+            "no package was found, so the program cannot choose what to run. Next step: list the package folders in the workspaces field of the root package.json.".into(),
+        ));
     }
     Ok(())
 }
