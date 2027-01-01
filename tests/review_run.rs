@@ -540,6 +540,31 @@ fn a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch() -> Teste
 }
 
 #[test]
+fn a_reader_in_another_clone_with_a_branch_at_the_tip_is_refused() -> Tested {
+    let lab = Lab::new("review-clone")?;
+    let answer = lab.keyed("main", NONE)?;
+    let folder = lab.top().join("clone");
+    let to = hard_eng::git::path_text(&folder)?;
+    lab.git(&["clone", "-q", "--branch", "work", ".", to])?;
+    let reader = Lab {
+        root: folder,
+        data: lab.data.clone(),
+        replies: lab.replies.clone(),
+        person: lab.person.clone(),
+    };
+    let head = lab.head()?;
+    reader.git(&["switch", "-q", "--detach", &head])?;
+    reader.git(&["branch", "-q", "main", "origin/main"])?;
+    let said = reader.hand_in("main", &answer)?;
+    said.refuses("HEAD is detached and is not the tip of exactly one branch");
+    said.refuses("give the reply file to the writer");
+    lab.review(&[])?.is_brief(1);
+    reader.git(&["switch", "-q", "work"])?;
+    reader.hand_in("main", &answer)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
 fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     let lab = Lab::new("review-loop")?;
     let brief = lab.review(&[])?;
@@ -2407,7 +2432,18 @@ fn a_place_with_no_change_to_review_is_refused_with_its_reason() -> Tested {
         .refuses("HEAD is detached and is not the tip of exactly one branch");
     lab.review(&[])?.refuses("`git switch -c <name>`");
     lab.git(&["branch", "-q", "-D", "twin"])?;
+    lab.review(&[])?
+        .refuses("HEAD is detached and is not the tip of exactly one branch");
+    let other = lab.top().join("other");
+    lab.git(&[
+        "worktree",
+        "add",
+        "-q",
+        hard_eng::git::path_text(&other)?,
+        "work",
+    ])?;
     lab.review(&[])?.is_brief(1);
+    lab.git(&["worktree", "remove", hard_eng::git::path_text(&other)?])?;
     lab.git(&["switch", "-q", "work"])?;
     lab.review(&[])?.is_brief(1);
     Ok(())
