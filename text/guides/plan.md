@@ -18,11 +18,12 @@ A small change needs none: documents only, or at most 3 files and 20 changed lin
 }
 ```
 
-- `test`: a test shows the behavior. `journey`: an end-to-end test walks the person's steps. `pin`: a test that the base already holds keeps what must not change. `rule`: a rule of the program holds it: `rule` in place of `file` and `test`.
+- `test`: shows the behavior. `journey`: an end-to-end test of the person's steps. `pin`: a test the base holds keeps what must not change. `rule`: a rule of the program holds it: `rule` in place of `file` and `test`.
 - `regression`: a repaired fault. Add `fixes`, the source files, and `same_cause`, the other places with this cause or the search that found none. See the test fail before the repair; both may share a commit.
-- Give a row to each thing the request asks for (or name it in the scope), to each step that can fail, and to each person it touches, with its message.
+- A row for each thing asked (or name it in the scope), each step that can fail, and each person it touches, with its message.
 - A hard-to-undo step (dropped column, changed live data) is its own row, with a backup and the person's yes: `hard-eng ask`.
-- Dead code removed, a rename or a move needs no new test: name one that stays, none for what is gone.
+- Dead code removed, a rename or a move: name a test that stays, none for what is gone.
 - Results that work alone: a request each.
+- A speed gain counts only past the base's spread over 3 runs.
 
 Judge it with `hard-eng plan --base <commit> --file <criteria> --moment plan`.

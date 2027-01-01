@@ -583,6 +583,27 @@ fn a_guide_of_each_maker_is_found_by_words_and_printed() -> Tested {
     Ok(())
 }
 
+/// Two lessons of a rebuilt photo app: a new message must not move what a second person reads, and a lower time is luck until it beats the spread of the base.
+#[test]
+fn the_guides_ask_for_a_kept_place_and_a_speed_gain_past_the_spread() -> Tested {
+    for (guide, words) in [
+        (
+            "journeys",
+            "a second one sees it without losing their place",
+        ),
+        (
+            "plan",
+            "A speed gain counts only past the base's spread over 3 runs",
+        ),
+    ] {
+        let out = read(&[guide], Path::new("/"))?;
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout)?;
+        assert!(text.contains(words), "{text}");
+    }
+    Ok(())
+}
+
 /// The old skills for journeys and agent texts came back as guides, because agents with them did better on the same tasks.
 #[test]
 fn the_guides_for_journeys_and_agent_texts_are_read_by_name() -> Tested {
