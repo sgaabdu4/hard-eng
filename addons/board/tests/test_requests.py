@@ -251,16 +251,29 @@ class Requests(Case):
         self.reply_after_a_new_comment(-0.02)
         self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
-    def test_an_older_comment_edited_during_the_check_is_not_listed_late(self) -> None:
+    def test_a_comment_newer_than_an_edit_seen_in_the_check_is_not_hidden(self) -> None:
         fake = self.project.fake
         fake.cards = [make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(-0.01))]
-        fake.actions = [edit_comment(comment("asked", 1, "m-sam", "Make it blue", 5), -0.01)]
+        old = comment("asked", 1, "m-sam", "Make it blue", 5)
+        fake.actions = [old]
         self.since(checkedAt=ago(1))
+        real = self.project.mods.api.transport
+
+        def meanwhile(request: urllib.request.Request) -> object:
+            # After the board's actions were read: a new comment, then an edit of the old one.
+            if "/cards/card1/actions" in request.full_url and len(fake.actions) == 1:
+                fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", -0.01))
+                edit_comment(old, -0.015)
+            return real(request)
+
+        self.patch.setattr(self.project.mods.api, "transport", meanwhile)
         self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
         result = self.project.write("comment", "1", self.write_note("It is blue."))
         self.assertEqual(result.code, 0, result.text)
         self.state.end_lease(self.project.state, self.project.run_id)
-        self.assertEqual(excerpts(self.report()["requests"]), [])
+        # The edit came after the check began, so it is listed once more beside the new one.
+        listed = excerpts(self.report()["requests"])
+        self.assertEqual(listed, ["Also fix Save", "Make it blue"])
 
     @parametrize("header", ["not a date", "Tue, 15 Jan 2030 12:00:00"])
     def test_a_date_header_that_cannot_be_read_stops_no_check(self, header: str) -> None:

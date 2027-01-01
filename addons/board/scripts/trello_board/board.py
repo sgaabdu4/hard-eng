@@ -664,10 +664,12 @@ def fetch(
     labels = fetch_names(client, board, "labels", "name")
     since = text(saved.get("checkedAt"))
     asked = client.answered
-    actions = [*board_actions(client, board, since), *edited_comments(client, cards, since)]
+    listed = board_actions(client, board, since)
+    actions = [*listed, *edited_comments(client, cards, since)]
+    # Not the comments read card by card: their edits can be later than a comment not read yet.
     said = [
         parse_time(text(obj(a.get("data")).get("dateLastEdited")) or text(a.get("date")))
-        for a in actions
+        for a in listed
         if text(a.get("type")) == "commentCard"
     ]
     # Asked after the actions were read, so that each comment among them can be known as ours.
