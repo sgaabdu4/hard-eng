@@ -106,11 +106,40 @@ pub(crate) fn refusal_in(
     let mut texts = vec![(command.to_owned(), false, Starter::Shell, start)];
     let mut seen = HashSet::new();
     let mut all_set = Vec::new();
+    let aliased = installed::Expanded::default();
+    // Settings that one git call reads from another folder are read there, when nothing else in the command can write
+    // a file first or at the same time: the other calls only read, and a redirect writes only to /dev/null.
+    let alone = command.contains("HOME=")
+        && !["`", "$(", "<(", ">(", "<>"]
+            .iter()
+            .any(|part| command.contains(part))
+        && shell::read(command).is_ok_and(|reading| {
+            let name = |call: &Call| {
+                call.words
+                    .first()
+                    .map(|first| program(&first.text).to_owned())
+            };
+            let gits = reading
+                .calls
+                .iter()
+                .filter(|call| name(call).as_deref() == Some("git"));
+            let only_read = reading.calls.iter().all(|call| {
+                name(call).is_some_and(|name| name == "git" || READERS.contains(&name.as_str()))
+            });
+            let to_nothing = reading.writes.iter().all(|write| {
+                write
+                    .words
+                    .get(1)
+                    .is_some_and(|target| target.text == "/dev/null")
+            });
+            gits.count() == 1 && only_read && to_nothing
+        });
     let mut moved_before = false;
     while let Some((text, is_temporary, starter, before)) = texts.pop() {
         if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
             continue;
         }
+        aliased.reading(&text);
         let other = [shell::joined(&text), shell::whole(&text)];
         let other = other.into_iter().flatten();
         texts.extend(other.map(|text| (text, is_temporary, starter, before.clone())));
@@ -224,12 +253,24 @@ pub(crate) fn refusal_in(
                     .chain(&carried)
                     .flat_map(started_by)
                     .collect();
-                let mut found = judge(made, base, around.as_ref(), &mut inner, &set);
+                let mut found = judge(
+                    made,
+                    base,
+                    around.as_ref(),
+                    &mut inner,
+                    (&set, &aliased, alone),
+                );
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
                     found = found.or_else(|| {
-                        judge(carried, base, around.as_ref(), &mut inner_carried, &set)
-                            .filter(is_read)
+                        judge(
+                            carried,
+                            base,
+                            around.as_ref(),
+                            &mut inner_carried,
+                            (&set, &aliased, alone),
+                        )
+                        .filter(is_read)
                     });
                 }
                 if starter == Starter::Text {
@@ -337,11 +378,13 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
     // An alias may name itself; Git stops that, the reading stops after so many texts.
     let mut left = 64_u8;
     let mut all_set = Vec::new();
+    let aliased = installed::Expanded::default();
     while let Some((text, mut here)) = texts.pop() {
         let Some(less) = left.checked_sub(1) else {
             break;
         };
         left = less;
+        aliased.reading(&text);
         let calls = shell::read(&text).map(|reading| reading.calls);
         let calls = calls.unwrap_or_default();
         let is_git = |call: &&Call| {
@@ -372,7 +415,9 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
             match program(&first.text) {
                 "cd" | "pushd" => here.extend(rest.last().map(|word| &word.text)),
                 "git" => {
-                    let (pushed, runs, folder) = git::pushed_from(rest, &start, &set);
+                    let home = git::settings_home(&call.assignments).unwrap_or_default();
+                    let (pushed, runs, folder) =
+                        git::pushed_from(rest, &start, &set, (&aliased, &home));
                     found.extend(pushed);
                     texts.extend(runs.into_iter().map(|text| (text, folder.clone())));
                 }
@@ -390,6 +435,8 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
 }
 
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ash", "ksh"];
+/// Programs that have no way to write a file when no redirect names one.
+const READERS: [&str; 8] = ["cd", "head", "tail", "grep", "wc", "cat", "echo", "true"];
 const PROGRAMS: [&str; 3] = ["git", "gh", "glab"];
 
 /// The words after those programs that a refusal can follow from.
@@ -425,7 +472,7 @@ fn judge(
     base: &dyn Fn() -> Vec<String>,
     around: Option<&request::Surroundings<'_>>,
     texts: &mut Vec<String>,
-    set: &[(String, Word)],
+    (set, aliased, alone): (&[(String, Word)], &installed::Expanded, bool),
 ) -> Option<Refusal> {
     unwrap(&mut call, texts);
     let overridden = call.assignments.iter().any(git::carries_hooks_path);
@@ -439,12 +486,18 @@ fn judge(
     let found = match name {
         "git" => {
             texts.extend(git::texts(words));
-            let moved = call.assignments.iter().any(git::moves_settings);
-            if moved && git::alias_used(words).is_some() {
-                return Some(git::alias_refusal());
-            }
+            // Settings read from another folder of the person are read there, when no other part of the command can
+            // write them first.
+            let home = if git::alias_used(words).is_none() {
+                Vec::new()
+            } else {
+                match git::settings_home(&call.assignments) {
+                    Some(home) if home.is_empty() || alone => home,
+                    _ => return Some(git::alias_refusal()),
+                }
+            };
             let folder = around.and_then(request::Surroundings::folder);
-            match git::alias_texts(words, folder, set) {
+            match git::alias_texts(words, folder, set, (aliased, &home)) {
                 Ok(aliased) => texts.extend(aliased),
                 Err(refusal) => return Some(refusal),
             }

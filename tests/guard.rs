@@ -591,6 +591,8 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
             "git config alias.z 'push -f origin main' && bash -c \"git z\"",
             "git -c alias.q=push -c alias.p=q p -f origin main",
             "git config alias.m '!gh pr merge 3 --squash' && git m",
+            "git -c alias.whatchanged='push --force origin main' whatchanged",
+            "git -c alias.pack-redundant='push -f origin main' pack-redundant",
         ],
         Some(BASE),
     );
@@ -606,8 +608,16 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
             "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=\"$K\" GIT_CONFIG_VALUE_0=x git m",
             "GIT_CONFIG_GLOBAL=/tmp/g git m",
             "export GIT_CONFIG_GLOBAL=/tmp/g; git m",
-            "HOME=/tmp/h git m",
-            "XDG_CONFIG_HOME=/tmp/x git m",
+            "printf '[alias]\\n\\tm = push -f origin main\\n' > /tmp/h/.gitconfig; HOME=/tmp/h git m",
+            "cp g /tmp/h/.gitconfig && HOME=/tmp/h git m",
+            "uniq /tmp/e /tmp/h/.gitconfig; HOME=/tmp/h git m",
+            "cat /tmp/e 1<> /tmp/h/.gitconfig; HOME=/tmp/h git m",
+            "cat /tmp/e <> /tmp/h/.gitconfig >&0 && HOME=/tmp/h git m",
+            "sort -o /tmp/h/.gitconfig /tmp/e && HOME=/tmp/h git m",
+            "cat /tmp/e | less -o /tmp/h/.gitconfig; HOME=/tmp/h git m",
+            "HOME=\"$H\" git m",
+            "XDG_CONFIG_HOME=\"$X\" git m",
+            "cp g /tmp/x/git/config && XDG_CONFIG_HOME=/tmp/x git m",
             "git config include.path /tmp/x.cfg && git p",
             "git config \"$k\" /tmp/x.cfg && git p",
             "git config --rename-section foo \"$to\"; git p",
@@ -635,6 +645,25 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
             "git -C app send-pack origin feature",
         ],
         Some("past the pre-push hook"),
+    ));
+    // 33 aliases one through another, each one other, end in a status.
+    let chain: String = (0..33)
+        .map(|at| format!(" -c alias.a{at}=a{}", at + 1))
+        .collect();
+    let chain = format!("git{chain} -c alias.a33=status a0");
+    rows.push((&chain, Some("one through another")));
+    rows.extend(all(
+        &["git http-push https://example.com/r.git main"],
+        Some("past the pre-push hook"),
+    ));
+    rows.extend(all(
+        &[
+            "git -c alias.b='b x' b",
+            "git config alias.e 'e x' && git e",
+            "git -c alias.a='!git a x' a",
+            "git -c alias.a='b y' -c alias.b='a x' a",
+        ],
+        Some("names itself"),
     ));
     rows.extend(all(
         &[
@@ -697,6 +726,12 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
             "git lfs ls-files",
             "git config user.email \"$E\" && git lfs install",
             "git for-each-repo --config=maintenance.repo maintenance run",
+            "git config --global \"alias.$n\" \"$v\"",
+            "git config \"alias.$n\" status",
+            "HOME=/tmp/he-none-h git lg -3",
+            "XDG_CONFIG_HOME=/tmp/he-none-x git m",
+            "HOME=/tmp/he-none-h git m",
+            "HOME=/tmp/he-none-h git lfs-none fetch",
         ],
         None,
     ));
@@ -711,6 +746,8 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("p", "push -f origin main"),
         ("co", "checkout"),
         ("pp", "p"),
+        ("x2", "out"),
+        ("x3", "!git out"),
     ] {
         git(&root, &["config", &format!("alias.{name}"), value])?;
     }
@@ -721,7 +758,47 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         home.join(".gitconfig"),
         "[alias]\n\tup = push -f origin main\n\tst = status -sb\n",
     )?;
-    let rows = [
+    // Settings of another folder that the command names are read there.
+    let other = root.with_file_name("guard-alias-other");
+    fs::create_dir_all(&other)?;
+    fs::write(
+        other.join(".gitconfig"),
+        "[alias]\n\tlg = log --oneline\n\tout = push -f origin main\n",
+    )?;
+    let other = shown(&other);
+    let root_text = shown(&root);
+    let moved = [
+        format!("HOME={other} git lg -3"),
+        format!("HOME={other} git lg -3 | head -5"),
+        format!("HOME={other} git lg -3 2>/dev/null"),
+        format!("cd {root_text} && HOME={other} git lg -3"),
+        format!("HOME={other} git log -1 --format='<%ae>'"),
+        vec!["git st"; 33].join(" && "),
+        format!("HOME={other} git out"),
+        format!("HOME={other} git -c alias.x=out x"),
+        format!("HOME={other} git x2"),
+        format!("XDG_CONFIG_HOME={other} HOME={other} git x2"),
+        format!("HOME={other} git -c alias.x='!git out' x"),
+        format!("HOME={other} git x3"),
+        format!("HOME={other} git lg -3 > {other}/.gitconfig"),
+        format!("cd \"$D\" && HOME={other} git out"),
+    ];
+    let reads: Vec<String> = (1..=40).map(|at| format!("git st -- f{at}")).collect();
+    let reads = reads.join("; ");
+    let mut rows: Vec<(&str, Option<&str>)> = moved
+        .iter()
+        .enumerate()
+        .map(|(at, command)| {
+            let expected = match at {
+                0..=5 => None,
+                6..=9 | 13 => Some(BASE),
+                _ => Some("Git reads its aliases from a place"),
+            };
+            (command.as_str(), expected)
+        })
+        .collect();
+    rows.extend([
+        (reads.as_str(), None),
         ("git m", Some(MERGE)),
         ("git p", Some(BASE)),
         ("git pp", Some(BASE)),
@@ -747,7 +824,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
             "GIT_DIR=.git git p",
             Some("Git reads its aliases from a place"),
         ),
-    ];
+    ]);
     let mut wrong = Vec::new();
     for (command, expected) in rows {
         let home = shown(&home);

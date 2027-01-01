@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "outcome": "The command guard judges a Git alias by what it really runs, and lets downloads, test runs and pushes in projects without a pin pass.",
+  "outcome": "The command guard judges a Git alias by what it really runs, and lets reading with an alias, setting one and pushes in projects without a pin pass.",
   "scope": "The command guard and the push hook. Commands that only read pass as before.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [

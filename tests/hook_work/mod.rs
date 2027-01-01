@@ -13,6 +13,10 @@ enum Event {
     Refusal,
     /// A command that the guard lets through after it asked Git for the base branch.
     GuardWithGit,
+    /// A tool beside Git, as git-lfs is: Git runs it, never an alias.
+    GuardTool,
+    /// A name that no command of Git has, so Git is asked for its alias.
+    GuardAlias,
     Start,
     CleanEnd,
     NewFault,
@@ -21,10 +25,12 @@ enum Event {
 
 /// For each event the exact count of Git starts, and the most the processor time of the program itself in ticks of 10 ms.
 /// A higher number makes every session slower, so it needs a reason.
-const MOST: [(Event, usize, u64); 7] = [
+const MOST: [(Event, usize, u64); 9] = [
     (Event::Refusal, 0, 10),
     (Event::GuardWithGit, 2, 10),
     (Event::Guard, 0, 10),
+    (Event::GuardTool, 0, 10),
+    (Event::GuardAlias, 1, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
     (Event::NewFault, 40, 110),
@@ -57,7 +63,11 @@ impl Watched {
 
     fn new(name: &str) -> Result<Watched, Box<dyn Error>> {
         let repo = workspace(name)?;
-        let counted = Counted::new(repo.xdg.join("watch"))?;
+        let watch = repo.xdg.join("watch");
+        let counted = Counted::new(watch.clone())?;
+        let tool = watch.join("bin/git-tool");
+        fs::write(&tool, "#!/bin/sh\n")?;
+        fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         Ok(Watched { repo, counted })
     }
 
@@ -76,6 +86,8 @@ impl Watched {
         };
         let own = match event {
             Event::Guard => command("git status --short"),
+            Event::GuardTool => command("git tool ls-files"),
+            Event::GuardAlias => command("git lg -3"),
             Event::Refusal => command("git push --force origin main"),
             Event::GuardWithGit => command("git push --force origin topic"),
             Event::Start => json!({ "hook_event_name": "SessionStart", "source": "startup" }),
@@ -123,6 +135,7 @@ impl Watched {
                 work.reply == Value::Null && refusal.reply.to_string().contains("deny")
             }
             Event::Refusal => reply.contains("deny") && reply.contains("push"),
+            Event::GuardTool | Event::GuardAlias => work.reply == Value::Null,
             Event::GuardWithGit => work.reply == Value::Null && !work.git.is_empty(),
             Event::CleanEnd => {
                 (work.reply == Value::Null || reply.contains("saw no change"))
