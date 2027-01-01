@@ -270,6 +270,18 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     let art = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path stroke=\"#1d3557\"/>\n</svg>\n";
     put(&repo, "public/hero.svg", art)?;
     assert_eq!(own(&repo)?, Vec::<String>::new());
+    // Black, white and the colours of the design make no drawing of an icon.
+    let mark = |stray: &str| {
+        format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"{stray}\"/>\n<path fill=\"#000\" stroke=\"#fff\"/>\n<path fill=\"#4f2468\"/>\n</svg>\n"
+        )
+    };
+    put(&repo, "public/mark.svg", mark("#5a2d75"))?;
+    assert_eq!(
+        own(&repo)?,
+        ["public/mark.svg:2 ui-colour-outside-design (own-rules)"]
+    );
+    put(&repo, "public/mark.svg", mark("#000"))?;
     put(&repo, "docs/brand.md", "The brand colour is #4F2468.\n")?;
     // A copy is found by its value, however it is written.
     put(&repo, "web/c.css", ".c {\n  color: rgb(79,36,104);\n}\n")?;
@@ -292,6 +304,7 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
         [
             "index.html:2 ui-colour-outside-design (own-rules)",
             "public/manifest.webmanifest:3 ui-colour-outside-design (own-rules)",
+            "public/mark.svg:4 ui-colour-outside-design (own-rules)",
             "web/c.css:2 ui-colour-outside-design (own-rules)",
             "web/d.css:2 ui-colour-outside-design (own-rules)",
         ],
