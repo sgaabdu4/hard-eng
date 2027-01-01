@@ -62,6 +62,7 @@ fn another_machine_starts_no_whole_run_and_uses_a_stored_one() -> Fine {
     put(&repo, "tests/pages.py", &waits(1..=20))?;
     let base = started(&repo)?;
     work(&repo)?;
+    assert_eq!(old(&repo, &["count", "--base", &base])?.code, Some(0));
     let here = &[("CI", "")];
     let said = check(&repo, &base, here)?;
     assert_eq!(said.code, Some(0), "{}", said.text);
@@ -74,6 +75,37 @@ fn another_machine_starts_no_whole_run_and_uses_a_stored_one() -> Fine {
     let said = check(&repo, &base, here)?;
     assert_eq!(said.code, Some(1), "{}", said.text);
     assert!(said.has(REFUSED), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn another_machine_refuses_what_the_files_alone_show_without_a_whole_run() -> Fine {
+    let repo = plain("check-files")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "src/steps.py", "print(1)\n")?;
+    let base = started(&repo)?;
+    let here = &[("CI", "")];
+    put(&repo, "src/steps.py", "print(2)\n")?;
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(0), "a small change: {}", said.text);
+
+    work(&repo)?;
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(1), "not counted: {}", said.text);
+    assert!(said.has(REFUSED), "{}", said.text);
+    let step = format!("Next step: hard-eng old count --base {base}");
+    assert!(said.has(&step), "{}", said.text);
+
+    assert_eq!(old(&repo, &["count", "--base", &base])?.code, Some(0));
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(0), "counted: {}", said.text);
+    assert!(said.holds("it is not known here"), "{}", said.text);
+
+    put(&repo, FILE, &entries(&[(WAITS, 21, 1)]))?;
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(1), "a higher first count: {}", said.text);
+    let told = format!("{WAITS}: the first count is 21, and that of the base commit is 20");
+    assert!(said.has(&told), "{}", said.text);
     Ok(())
 }
 

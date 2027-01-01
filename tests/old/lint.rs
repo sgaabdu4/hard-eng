@@ -259,6 +259,8 @@ fn a_fault_that_the_change_causes_on_a_line_that_it_did_not_touch_stops() -> Fin
 fn a_file_that_is_only_renamed_keeps_its_old_findings_and_a_copy_brings_them_again() -> Fine {
     const NEW: &str = "packages/shared/src/number.ts";
     let repo = project("lint-renamed", OLD)?;
+    let counted = entries(&[("js-lint no-var", 1, 1)]);
+    fs::write(repo.root.join(super::FILE), counted)?;
     git(&repo.root, &["mv", FILE, NEW])?;
     let (passed, said) = check(&repo)?;
     assert!(passed && said.contains(NOTE), "{said}");

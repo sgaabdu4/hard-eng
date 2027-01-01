@@ -636,6 +636,26 @@ fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_moved_lock_with_the_file_of_the_base_is_refused_without_a_whole_run_until_pin_has_run() -> Fine
+{
+    let rows = entries(&[(WAITS, 20, 0)]);
+    let mut world = World::new("pin-files", &[(PAGES, &waits(20)), (FILE, &rows)])?;
+    world.env = vec![("CI".into(), String::new())];
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
+    let said = world.run(&["check", "--base", "HEAD"])?;
+    said.ends(1);
+    said.shows(&[
+        "hard-eng check: refused by the old findings. Each job of the check passed",
+        ".he/hard-eng.lock moves the program, and it is not known what this version finds on the base commit",
+        "Next step: .he/hard-eng pin --base HEAD",
+    ]);
+    world.pin(&["--write"])?.ends(0);
+    world.run(&["check", "--base", "HEAD"])?.ends(0);
+    Ok(())
+}
+
 /// #1484: an open update, or one that landed after the branch began, stops no request of a task.
 #[test]
 fn a_task_passes_while_an_update_waits_and_after_it_landed() -> Fine {
