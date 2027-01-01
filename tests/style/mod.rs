@@ -271,6 +271,13 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     put(&repo, "public/hero.svg", art)?;
     assert_eq!(own(&repo)?, Vec::<String>::new());
     put(&repo, "docs/brand.md", "The brand colour is #4F2468.\n")?;
+    // A copy is found by its value, however it is written.
+    put(&repo, "web/c.css", ".c {\n  color: rgb(79,36,104);\n}\n")?;
+    put(
+        &repo,
+        "web/d.css",
+        ".d {\n  color: hsl(277.5 48.6% 27.5%);\n}\n",
+    )?;
 
     commit(&mut repo)?;
     // A changed colour that was black or white is not searched for; a real one is.
@@ -285,6 +292,8 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
         [
             "index.html:2 ui-colour-outside-design (own-rules)",
             "public/manifest.webmanifest:3 ui-colour-outside-design (own-rules)",
+            "web/c.css:2 ui-colour-outside-design (own-rules)",
+            "web/d.css:2 ui-colour-outside-design (own-rules)",
         ],
         "{}",
         ran.said
