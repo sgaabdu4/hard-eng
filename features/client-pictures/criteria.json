@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "The board skill that setup links tells the coordinator that a picture a client proposes is a wireframe: its content goes into our own design, shown for a yes before the build, and no worker is asked to match it.",
+  "scope": "The board add-on texts: the design brief in references/mockups.md and one core rule in SKILL.md. Assumed: a text rule, with no check in the script, because nothing the script sees tells a client's picture from our own mockup.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  A[Client<br/>picture] --> B[Built as<br/>it looks]",
+    "flowchart LR\n  A[Client<br/>picture] --> B[Its content<br/>only] --> C[Our design,<br/>shown for<br/>a yes] --> D[Build]"
+  ],
+  "criteria": [
+    {
+      "id": "rule",
+      "text": "The linked board skill states in its design brief and in its core rules that a client's picture is a wireframe and is never matched.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/setup.rs",
+        "test": "the_board_skill_that_setup_links_takes_a_client_picture_as_a_wireframe"
+      }
+    }
+  ]
+}
