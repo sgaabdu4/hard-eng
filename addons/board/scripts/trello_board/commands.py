@@ -247,7 +247,7 @@ def log_newest_change(
 
 
 def log_write(session: Session, card_id: str, kind: str, ours: Callable[[Obj], bool]) -> None:
-    """Log the action of an upload or a description of ours, so that it never reads as made by hand."""
+    """Log the action of a description of ours, so that it never reads as made by hand."""
     if session.client.dry_run:
         return
     try:
@@ -280,22 +280,17 @@ def attach(
                 [("file", path)],
             )
         )
-        url = text(reply.get("url"))
+        url, ident = text(reply.get("url")), text(reply.get("id"))
+        # From the upload's own answer: no later read or file can leave it unlogged.
+        if ident:
+            state.log_posted(session.place.state, ident)
         rows.append(
             {
-                "id": text(reply.get("id")),
+                "id": ident,
                 "url": url,
                 "markdown": picture_line(path.name, url),
                 "newScreen": screen,
             }
-        )
-    if rows:
-        ids = {text(obj(row).get("id")) for row in rows}
-        log_write(
-            session,
-            card_id,
-            "addAttachmentToCard",
-            lambda data: text(obj(data.get("attachment")).get("id")) in ids,
         )
     return rows
 

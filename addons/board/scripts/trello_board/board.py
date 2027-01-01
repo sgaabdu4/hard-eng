@@ -504,6 +504,9 @@ def to_event(
     kind, body = describe(text(action.get("type")), data)
     if not card or not kind:
         return None
+    # An upload of ours is logged by the id of its attachment, not of its action.
+    if kind == "image" and text(obj(data.get("attachment")).get("id")) in posted:
+        return None
     creator = text(action.get("idMemberCreator"))
     mine = members.get(creator, creator).lower() == own.lower()
     # Our own reply keeps its place; a comment typed by hand counts from its edit.
