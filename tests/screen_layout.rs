@@ -21,6 +21,13 @@ body {{ margin: 0; font: 16px/1.5 sans-serif; color: #111; background: #fff }} p
 /// An app with one document for each route.
 fn app(pages: Vec<(&'static str, String)>) -> Result<String, std::io::Error> {
     serve(move |path| {
+        // `/late.svg` keeps a page loading past the intro of its heading.
+        if path.ends_with(".svg") {
+            if path == "/late.svg" {
+                std::thread::sleep(std::time::Duration::from_secs(6));
+            }
+            return Reply::ok("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>");
+        }
         let found = pages
             .iter()
             .find(|(route, _)| route.split('#').next() == Some(path));
@@ -29,13 +36,17 @@ fn app(pages: Vec<(&'static str, String)>) -> Result<String, std::io::Error> {
 }
 
 fn compared(widths: &[&str], rows: Rows<'_>) -> Result<Outcome, Box<dyn std::error::Error>> {
-    let base = rows.iter().map(|row| {
-        (
-            row.0,
-            page("<p style='padding:16px'><a href=/orders>old</a> <a href=/product>one</a> <a href='#/orders'>all</a> <a href='#/beds'>beds</a></p>"),
-        )
-    });
-    let base = app(base.collect())?;
+    let old = "<p style='padding:16px'><a href=/orders>old</a> <a href=/product>one</a> <a href='#/orders'>all</a> <a href='#/beds'>beds</a></p>";
+    let base: Vec<_> = rows.iter().map(|row| (row.0, old)).collect();
+    compared_with(widths, &base, rows)
+}
+
+fn compared_with(
+    widths: &[&str],
+    base: Rows<'_>,
+    rows: Rows<'_>,
+) -> Result<Outcome, Box<dyn std::error::Error>> {
+    let base = app(base.iter().map(|row| (row.0, page(row.1))).collect())?;
     let head = app(rows.iter().map(|row| (row.0, page(row.1))).collect())?;
     let browser = browser()?;
     let mut words = vec!["--base", &base, "--head", &head];
@@ -1631,4 +1642,27 @@ fn a_heading_or_main_button_that_an_intro_holds_back_is_new() -> Fine {
         ],
         "appears only after",
     )
+}
+
+/// The verdict reads the timeline of the page, so a slow image changes none.
+#[test]
+fn an_intro_is_judged_by_its_start_and_not_by_the_time_of_the_audit() -> Fine {
+    let held = |image: &str| {
+        format!(
+            "<style>@keyframes in{{from{{opacity:0}}}}</style><main style='padding:16px'><h1 style='animation:in 1s 4s backwards'>Fresh bread</h1><img src='/{image}.svg' alt='' width='10' height='10'></main>"
+        )
+    };
+    let (late, soon) = (held("late"), held("now"));
+    let plain = "<main style='padding:16px'><h1>Fresh bread</h1></main>";
+    let lines = compared_with(
+        &["1280"],
+        &[("/slow-base", &late), ("/new", plain)],
+        &[("/slow-base", &soon), ("/new", &late)],
+    )?
+    .new_lines();
+    assert!(
+        matches!(&lines[..], [one] if one.starts_with("/new at ") && one.contains("appears only after 4000 ms")),
+        "{lines:?}"
+    );
+    Ok(())
 }

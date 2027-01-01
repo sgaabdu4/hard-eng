@@ -23,6 +23,38 @@
     held: new Set(),
   };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
+  // An intro that holds a part back is timed on the timeline of the page, whenever the audit comes.
+  (() => {
+    kept.intros = new Map();
+    const isHidden = (frame) => frame?.opacity === "0" || frame?.visibility === "hidden";
+    kept.intro = (animations) => {
+      for (const animation of animations) {
+        const { effect, timeline, startTime, currentTime, playState } = animation;
+        if (!(timeline instanceof DocumentTimeline) || !effect?.target || effect.pseudoElement)
+          continue;
+        const { delay, duration, endTime, fill } = effect.getComputedTiming();
+        const isHeld = delay <= 0 || fill === "backwards" || fill === "both";
+        if (playState === "paused" || endTime === Infinity || !isHeld) continue;
+        const frames = effect.getKeyframes();
+        if (!isHidden(frames[0])) continue;
+        let last = 0;
+        while (isHidden(frames[last + 1])) last += 1;
+        const { computedOffset } = frames[last];
+        const own = delay + computedOffset * duration;
+        const at = (startTime ?? timeline.currentTime - (currentTime ?? 0)) + own;
+        // The start differs a little from one opening to the next, and a larger number is a worse fault.
+        const shownAt = own > 3000 ? own : Math.round(at / 1000) * 1000;
+        if (at > 3000) kept.intros.set(animation, { target: effect.target, shownAt });
+      }
+    };
+    // An animation that ends before the audit leaves no trace, so each is read when it comes.
+    for (const name of ["animationstart", "transitionrun"]) {
+      addEventListener(name, ({ target }) => kept.intro(target.getAnimations?.() ?? []), {
+        capture: true,
+      });
+    }
+    document.addEventListener("readystatechange", () => kept.intro(document.getAnimations()));
+  })();
   // Where each part stands at some moments of the start. A part that then stands elsewhere has jumped.
   (() => {
     const [MOST_LOOKS, MOST_PARTS] = [6, 3000];

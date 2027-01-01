@@ -118,7 +118,6 @@
   const kept = window[Symbol.for("hard-eng")];
   if (kept && !kept.lateViews) {
     kept.lateViews = new Map();
-    const isHidden = (frame) => frame?.opacity === "0" || frame?.visibility === "hidden";
     const inFirstView = (element) => {
       const box = element.getBoundingClientRect();
       return element.checkVisibility() && box.width > 0 && box.height > 0 && box.top < innerHeight;
@@ -126,18 +125,9 @@
     const first = ["h1", ":is(main, [role=main]) :is(button, a[href])"]
       .map((selector) => [...document.querySelectorAll(selector)].find(inFirstView))
       .filter(Boolean);
-    for (const { effect, timeline } of document.getAnimations()) {
-      if (!(timeline instanceof DocumentTimeline) || !effect?.target || effect.pseudoElement)
-        continue;
-      const { delay, duration, endTime, fill } = effect.getComputedTiming();
-      const frames = effect.getKeyframes();
-      const isHeld = delay <= 0 || fill === "backwards" || fill === "both";
-      if (endTime === Infinity || !isHeld || !isHidden(frames[0])) continue;
-      let last = 0;
-      while (isHidden(frames[last + 1])) last += 1;
-      const shownAt = delay + frames[last].computedOffset * duration;
-      if (shownAt <= 3000) continue;
-      for (const element of first.filter((one) => effect.target.contains(one)))
+    kept.intro(document.getAnimations());
+    for (const { target, shownAt } of kept.intros.values()) {
+      for (const element of first.filter((one) => target.contains(one)))
         kept.lateViews.set(element, Math.max(shownAt, kept.lateViews.get(element) ?? 0));
     }
   }
