@@ -16,9 +16,10 @@ pub(crate) fn refuse_listed(root: &Path, separate: &BTreeSet<String>) -> Result<
             "hard-eng.json lists packages, but there is no package.json at the project root. Next step: add one, or remove packages from hard-eng.json.".into(),
         ));
     };
-    let Ok(manifest) = serde_json::from_slice::<serde_json::Value>(&manifest) else {
+    let manifest = serde_json::from_slice::<serde_json::Value>(&manifest);
+    let Some(manifest) = manifest.ok().filter(serde_json::Value::is_object) else {
         return Err(CheckError(
-            "the package.json at the project root is no strict JSON, so its packages are not known. Next step: repair package.json.".into(),
+            "the package.json at the project root is no strict JSON object, so its packages are not known. Next step: repair package.json.".into(),
         ));
     };
     if manifest.get("workspaces").is_some() {
