@@ -88,8 +88,25 @@ pub(crate) fn settings_files(root: &Path, path: &str) -> Vec<String> {
     let Some(folder) = owner_in(root, path) else {
         return Vec::new();
     };
-    let names = CONFIGS.iter().chain([&LOCK, &IMPORTS]);
-    names.map(|name| join(&folder, name)).collect()
+    let mut files: Vec<String> = CONFIGS
+        .iter()
+        .chain([&LOCK, &IMPORTS])
+        .map(|name| join(&folder, name))
+        .collect();
+    let texts = CONFIGS
+        .iter()
+        .filter_map(|name| git::project_text(root, &join(&folder, name)));
+    for held in texts.filter_map(|text| plain::object(&text).ok()) {
+        let lock = held
+            .get("lock")
+            .and_then(|lock| lock.get("path").or(Some(lock)));
+        let named = [held.get("importMap"), lock].into_iter().flatten();
+        let named = named
+            .filter_map(Value::as_str)
+            .filter_map(|path| project_path(&folder, path));
+        files.extend(named);
+    }
+    files
 }
 
 /// Deno runs this file, so no job of JavaScript judges its types, its tests or its tested lines.
