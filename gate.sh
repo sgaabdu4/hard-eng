@@ -333,7 +333,7 @@ measured() {
     fi
     for one in $moved; do
         line="shadow: SAME $(echo "$one" | tr ':' ' ')"
-        has_line "$line" "$column" || found="$found  no line $line (a tool that moves is run beside the old one on the same input: same findings, no more CPU)
+        has_line "$line" "$column" || found="$found  no line $line (a tool that moves is run beside the old one on the same input: same findings on the trial, no more CPU)
 "
     done
     if [ -n "$found" ] && [ -z "$into_main" ]; then
