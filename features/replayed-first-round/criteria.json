@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "After a rebase or a join of the base, the review's counts by line still tell repair lines apart from lines of the first change, and must-fix points on old lines of an edited file are told to check new callers.",
-  "scope": "The words of the review after round 1 (told_origins) and the line classes in src/review_lines.rs. The step, the blocking points and the files that left the change stay the same. Assumed: Git's merge-tree replays round 1's change; where it cannot, every changed line counts as a repair, as before. Cost: a rebased review of two rounds starts Git 12 times in place of 8 and reads 12 blobs in place of 6; of three rounds 15 starts in place of 11. The replay opens Git's object store (2 starts), joins the trees (1) and lists the lines again from the replayed tree (1, with a second read of each changed file's blobs). The empty tree is Git's known id, with no start. A review with no rebase starts Git as before.",
+  "scope": "The words of the review after round 1 (told_origins) and the line classes in src/review_lines.rs. The step, the blocking points and the files that left the change stay the same. Assumed: Git's merge-tree replays round 1's change; where it cannot, every changed line counts as a repair, as before. Cost, counting every start of Git, one read of a blob included: a rebased review of two rounds starts Git 24 times in place of 14, of three rounds 27 in place of 17. Of the 10 new starts, 6 are the second read of each changed file's blobs, one start for each blob; the other 4 open Git's object store (2), join the trees (1) and list the lines again from the replayed tree (1). The empty tree is Git's known id, with no start. A review with no rebase starts Git as before.",
   "undo": "Revert the commit of this request.",
   "criteria": [
     {
@@ -51,7 +51,7 @@
     },
     {
       "id": "replay-cost",
-      "text": "A rebased review starts Git 12 times for two rounds and 15 for three, reads 12 blobs, and starts Git no more than before when there is no rebase.",
+      "text": "A rebased review starts Git 24 times for two rounds and 27 for three, blob reads included, and no more than before when there is no rebase.",
       "proof": {
         "kind": "test",
         "file": "tests/review_lines.rs",
