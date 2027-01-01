@@ -79,21 +79,21 @@
       }
     },
     "dart-decimate": {
-      "version": "0.0.84",
+      "version": "0.0.86",
       "platforms": {
         "linux-x64": {
-          "url": "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.84/dart-decimate-linux-x64.tar.gz",
-          "sha256": "5ea56c2503d76a0ba300c00c3adc2c7be535d3901e3fc3b6652c1d79f076efe8",
+          "url": "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.86/dart-decimate-linux-x64.tar.gz",
+          "sha256": "4b2907277238dddc3f4154276fa93294f084654416e422fd339e577f6bbd6d82",
           "root": "",
           "binary": "dart-decimate",
-          "content_sha256": "71b14fcecbdf8db7010b8c86dba03557e1afb02ab486e25ccf5108a48c788995"
+          "content_sha256": "69ff9a093457fb4a52641d4b1c8c75712e9b5f214dc3d4ddb10a952d0e5d931e"
         },
         "darwin-arm64": {
-          "url": "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.84/dart-decimate-darwin-arm64.tar.gz",
-          "sha256": "d4c7fc77f119a3522235962a0027c9aa83306cd353e823b6aa65cb77d293a483",
+          "url": "https://github.com/sgaabdu4/dart-decimate/releases/download/v0.0.86/dart-decimate-darwin-arm64.tar.gz",
+          "sha256": "c87bb78dfcdc08d498075452c28061f3b90ad6590d50abea571bb4d9095fa240",
           "root": "",
           "binary": "dart-decimate",
-          "content_sha256": "9b6df5c6001bb101a00a84a5794373b460bf05aec81ff13986d7b91fe4c0e544"
+          "content_sha256": "f1dcab0ba6958d49a57051c3fd8e06fca8e5a8497f862e88c91367574cc0f05d"
         }
       }
     },
