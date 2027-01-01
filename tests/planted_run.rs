@@ -355,3 +355,20 @@ fn a_fault_that_makes_a_test_disappear_is_not_judged() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn a_fault_that_makes_the_run_end_red_with_every_test_passing_is_killed() -> Fine {
+    let test = "import { expect, test } from \"bun:test\";\nimport { one } from \"./check\";\ntest(\"one\", () => expect(one).toBe(1));\n";
+    let project = added(
+        "planted-exit",
+        "src/check.ts",
+        "export const one = 1;\nconst asCommand = false;\nif (asCommand) {\n  process.exitCode = 1;\n}\n",
+        test,
+    )?;
+    let printed = report(&project)?;
+    assert!(
+        printed.contains(" killed, 0 survived, 0 not judged") && !printed.contains(" 0 killed"),
+        "{printed}"
+    );
+    Ok(())
+}
