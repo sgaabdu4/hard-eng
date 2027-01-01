@@ -767,3 +767,28 @@ fn a_refusal_of_the_root_also_names_each_listed_folder_that_is_not_installed() -
     }
     Ok(())
 }
+
+#[test]
+fn an_uninstalled_root_and_listed_folder_are_named_together() -> Tested {
+    let repo = project("separate-root-uninstalled", LISTED, &[])?;
+    let more = "\"dependencies\": {\"left\": \"1.0.0\"}, ";
+    let mut repo = repo;
+    write(&repo.root, "package.json", &manifest("site", more))?;
+    write(
+        &repo.root,
+        "bun.lock",
+        &lock("site", Some(("left", "1.0.0")))?,
+    )?;
+    commit(&mut repo)?;
+    change_both(&repo)?;
+    fs::remove_dir_all(repo.root.join("node_modules"))?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    let heard = said(&repo, "verify", 1)?;
+    let root = repo.root.canonicalize()?;
+    assert!(
+        heard.contains(&format!("no packages are installed in {}", root.display()))
+            && heard.contains("no packages are installed in web"),
+        "{heard}"
+    );
+    Ok(())
+}
