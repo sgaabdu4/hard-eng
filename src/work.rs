@@ -653,40 +653,51 @@ fn refuse_listed(
             "package.json has workspaces and hard-eng.json has packages: use one of the two. Next step: remove packages from hard-eng.json, or add those folders to workspaces.".into(),
         ));
     }
+    let mut faults = Vec::new();
     for folder in separate {
         let own = git::read_project_file(root, &graph::join(folder, MANIFEST));
         let own = own.and_then(|own| serde_json::from_slice::<serde_json::Value>(&own).ok());
         if own.is_some_and(|own| own.get("workspaces").is_some()) {
-            return Err(CheckError(format!(
+            faults.push(format!(
                 "{folder}/package.json has workspaces, and a folder of packages in hard-eng.json is one package. Next step: remove workspaces from {folder}/package.json, or list those folders in packages instead of {folder}."
-            )));
+            ));
         }
         for name in [MANIFEST, "bun.lock"] {
             let file = graph::join(folder, name);
             if !listed.contains(&file) {
-                return Err(CheckError(format!(
+                faults.push(format!(
                     "{file} is not a file of the project: it is missing, or Git ignores it. Next step: run bun install in {folder} and commit {folder}/bun.lock, or remove {folder} from packages in hard-eng.json."
-                )));
+                ));
             }
         }
     }
-    Ok(())
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(CheckError(faults.join("\n")))
+    }
 }
 
 /// The install of the root does not count for a folder of `packages`.
-pub(crate) fn uninstalled(loaded: &Loaded) -> Option<&String> {
-    loaded.separate.iter().find(|folder| {
+pub(crate) fn uninstalled(loaded: &Loaded) -> Vec<&String> {
+    let bare = |folder: &&String| {
         let place = loaded.root.join(folder);
         !place.join("node_modules").is_dir() && !crate::key::installs_nothing(&place)
-    })
+    };
+    loaded.separate.iter().filter(bare).collect()
 }
 
 pub(crate) fn refuse_uninstalled(loaded: &Loaded) -> Result<(), CheckError> {
-    uninstalled(loaded).map_or(Ok(()), |folder| {
-        Err(CheckError(format!(
-            "no packages are installed in {folder}, so it cannot be judged. Next step: run bun install in {folder}."
-        )))
-    })
+    let folders = uninstalled(loaded);
+    if folders.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = folders.iter().map(|folder| folder.as_str()).collect();
+    let (named, each) = (names.join(", "), names.join(" and in "));
+    let it = if folders.len() == 1 { "it" } else { "they" };
+    Err(CheckError(format!(
+        "no packages are installed in {named}, so {it} cannot be judged. Next step: run bun install in {each}."
+    )))
 }
 
 fn refuse_nested_settings(

@@ -1391,7 +1391,7 @@ pub(crate) fn keys_of(
     let refused = if loaded.changes.is_empty() {
         Some("no file changed, so verify writes no record")
     } else if !key::installed(&loaded.root, &git::repository(&loaded.root)?)
-        || work::uninstalled(&loaded).is_some()
+        || !work::uninstalled(&loaded).is_empty()
     {
         Some("nothing is installed")
     } else {
