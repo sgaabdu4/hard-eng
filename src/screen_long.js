@@ -12,10 +12,16 @@
   const changed = [];
   for (const text of texts) {
     const words = text.nodeValue.trim();
-    if (words.length < 2 || words.length > 40 || !/\p{L}/u.test(words) || /\d/.test(words)) continue;
+    if (words.length < 2 || words.length > 40 || !/\p{L}/u.test(words) || /\d/.test(words))
+      continue;
     const owner = text.parentElement;
-    // An editor takes a change of its text as the person's own edit, and text that nobody sees is not judged.
-    if (owner.closest(KEPT) || owner.isContentEditable || !owner.checkVisibility()) continue;
+    // An editor takes a change of its text as the person's own edit, and text that nobody sees, hidden or clear, is not judged.
+    if (
+      owner.closest(KEPT) ||
+      owner.isContentEditable ||
+      !owner.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+    )
+      continue;
     if (ICONS.test(getComputedStyle(owner).fontFamily.split(",")[0])) continue;
     let long = words;
     while (long.length < 60) long += ` ${words}`;
