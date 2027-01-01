@@ -734,6 +734,38 @@ fn a_page_changed_so_that_its_bar_stands_past_the_screen_is_new() -> Tested {
 }
 
 #[test]
+fn a_page_changed_to_ask_for_its_data_five_times_in_a_line_is_told_by_the_program() -> Tested {
+    let asks = |steps: &str| {
+        page(
+            "",
+            &format!(
+                "<h1>Plots</h1><div id=rows aria-busy=true><p>Loading</p></div><script type=module>let data; for (const step of [{steps}]) data = await (await fetch(`/step-${{step}}.json`)).json(); rows.textContent = data.join(' '); rows.removeAttribute('aria-busy');</script>"
+            ),
+        )
+    };
+    let steps: Vec<(String, &str)> = (1..=5)
+        .map(|step| (format!("step-{step}.json"), "[\"a\"]"))
+        .collect();
+    let mut files = vec![
+        ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+        ("server.ts", SERVER),
+    ];
+    files.extend(steps.iter().map(|(name, text)| (name.as_str(), *text)));
+    let one = asks("1");
+    files.push(("index.html", &one));
+    let project = Project::new("sa-line", &files)?;
+    let base = project.head()?;
+    project.commit(&[("index.html", &asks("1, 2, 3, 4, 5"))])?;
+    let words = form(&base, &["--route", "/", "--width", "390"]);
+    project.run(&words)?.says(
+        1,
+        &[],
+        &["the page asks for its data more than 3 times in a line"],
+    );
+    Ok(())
+}
+
+#[test]
 fn an_app_that_ends_and_a_signal_stop_the_run_and_leave_nothing() -> Tested {
     let project = Project::plain("sa-stop")?;
     let base = project.head()?;
