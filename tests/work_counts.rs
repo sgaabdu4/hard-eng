@@ -157,3 +157,43 @@ fn a_ci_job_near_its_end_stops_red_with_the_part_named_before_the_host_cancels_i
     }
     Ok(())
 }
+
+#[test]
+fn check_reads_the_settings_file_of_the_base_once_when_a_change_reads_the_environment() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let mut repo = ready("work-counts-settings")?;
+    let project = r#"{"schema_version":1,"deploy_units":[{"name":"app-one","path":"packages/app-one"}],"settings_owners":["packages/shared/src/settings.ts"]}"#;
+    fs::write(repo.root.join("hard-eng.json"), project)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "owners"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(
+        "packages/shared/src/text.ts",
+        "\nexport const key = process.env.KEY;\n",
+    )?;
+    git(&repo.root, &["commit", "-qam", "key"])?;
+    // Git is not in the list of started programs, so a `git` that writes a line counts it.
+    let bin = repo.root.with_file_name("counted-git");
+    let log = repo.root.with_file_name("git.log");
+    fs::create_dir_all(&bin)?;
+    let old = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    let log_path = hard_eng::git::path_text(&log)?;
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{old}' exec git \"$@\"\n"),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let told = text(&out.stderr);
+    assert!(
+        told.contains("settings-read: reads an environment variable"),
+        "{told}"
+    );
+    let log = fs::read_to_string(&log)?;
+    let read = format!("cat-file blob {}:./hard-eng.json", repo.base);
+    let count = log.lines().filter(|line| line.ends_with(&read)).count();
+    assert_eq!(count, 1, "{read}");
+    Ok(())
+}
