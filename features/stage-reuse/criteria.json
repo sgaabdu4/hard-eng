@@ -3,7 +3,6 @@
   "outcome": "A push after a green merged request reuses the results of its check and verify jobs again, so the same tree is not judged twice.",
   "scope": "Only how stage reads the jobs and records of the request run. A job counts only with exactly one step Run the command that passed; a skipped step leaves it covered only for the cache step of the template, by its full pin, and the two Safari install steps. A record is read only from the folder of the run tree; the copies under whole/ are not read. Keys, trust of the run and the rest of stage stay as they are. Both repair tests failed without the fix and pass with it; the test through the program fails with the 0.1.41 program.",
   "undo": "Revert the commits of this request.",
-  "flow": "The way stays the same, because only which steps and which record file count is repaired.",
   "criteria": [
     {
       "id": "skipped-step",

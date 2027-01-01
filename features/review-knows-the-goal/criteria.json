@@ -3,7 +3,6 @@
   "outcome": "A reviewer knows what the change is for and what earlier rounds read, reports each fault that can really happen in one reply, and a good change ends in one round.",
   "scope": "The text of the review brief. No check is added to a run of check or verify, and no stored review changes.",
   "undo": "Revert the commits of this request.",
-  "flow": "The way stays the same, and each round now also gets the plan's goal and questions for rights.",
   "criteria": [
     {
       "id": "goal",

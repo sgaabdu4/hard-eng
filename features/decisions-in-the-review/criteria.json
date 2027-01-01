@@ -3,7 +3,6 @@
   "outcome": "A review names the accepted decisions of the project for the changed files.",
   "scope": "The brief of a review. A project with no decision for the files gets no more text. Assumed: a decision that is accepted and superseded only in part still holds, also for the docs check.",
   "undo": "Revert the commit.",
-  "flow": "The review works the same way, with one more part in its brief.",
   "criteria": [
     {
       "id": "named",
