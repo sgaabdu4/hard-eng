@@ -613,6 +613,20 @@ class Coordinator(Case):
         project.finish()
         assert refused().payload["firstReport"] is True
 
+    def test_each_cause_of_a_refusal_is_told_once(self) -> None:
+        project = self.project
+
+        def told(body: str) -> object:
+            project.fake.rejections = [(401, {}, body)]
+            return project.run("check").payload["firstReport"]
+
+        causes = ["invalid token", "invalid key", "unauthorized permission requested"]
+        assert [told(body) for body in causes] == [True, True, True]
+        assert [told(body) for body in causes] == [False, False, False]
+        assert project.run("check").code == 0
+        project.finish()
+        assert told("invalid key") is True
+
     def test_archive_links_the_original_and_closes_the_copy(self):
         project = self.project
         project.fake.cards = [
