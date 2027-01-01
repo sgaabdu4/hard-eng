@@ -1,12 +1,19 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.45
+## New in 0.1.46
 
-- **Separate packages:** app folders with their own package.json and bun.lock are listed in `packages` of hard-eng.json, and each is judged, tested and installed by itself.
-- **Red runs catch faults:** a planted fault that ends the test run red while every test passes counts as caught.
-- **Own skills at a move:** a move from the older version keeps a skill whose guide the project changed whole.
+- **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.
+- **Plan verify count:** `plan --moment verify` says how many rows a run backs and how many only name a test or a rule, and names a test that stands for several rows.
+- **Look reply:** a look reply refused for the mark of an older brief prints its points, so they go into the next reply.
+- **Detached reader:** a reader in a detached checkout of a branch's tip reads and hands in to that branch, and a reader in another clone hands its reply as a file to the writer.
+- **Rebased reviews:** after a rebase or a join of the base, round 1's change is replayed on the new base, so the review still tells repair lines from lines of the first change; where Git cannot replay it, it says the origin is unknown.
+- **Same fault again:** a review finding that is the fault of a repaired must-fix point again names that point with `again_of`; the files of both then stop a further patch, and the change of approach names which points of which rounds share each file. A history that uses `again_of` needs this version on every machine that runs `decide`.
+- **Paths of round one:** the first review round also asks about late answers, data changed underneath and old callers, and a clean first reply names in "checked" a changed line where it looked, or it is not recorded.
+- **Deno replay:** a Deno test with a deno.json above it runs on the old code with the rights the head gives it, so it can prove a repaired fault; only its own assertion failing counts, any other error is a test that did not start.
+- **Fixes on test rows:** a test, journey or pin row may keep `fixes` and `same_cause`, checked as on a regression row; they never prove the row.
+- **Reason of a case:** the step for `--reason` asks for the command that showed the fault and what it gave before and after the repair.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.45/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).
 
 ## What it does
 
@@ -45,7 +52,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.45-linux-x64.gz` and `hard-eng-0.1.45-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.46-linux-x64.gz` and `hard-eng-0.1.46-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
