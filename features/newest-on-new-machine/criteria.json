@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "outcome": "The first session start on a new machine, or after a new pin, already hears that a newer Hard Eng is out.",
+  "scope": "The launcher release/launch.sh only. When it must fetch the pinned program, the fetched program asks for the newest public lock file right after the fetch, through the same checked writer as the run beside a session start, and the launcher waits for it at most 10 seconds; a slower answer comes later. A machine that holds the program asks nothing at launch, so no hook and no command gets slower there. The words of the start line stay as they are. Assumed: one extra question to the host for each fetch of the program, also in a CI job that fetches it.",
+  "undo": "Revert the commit of this request.",
+  "criteria": [
+    {
+      "id": "new-machine",
+      "text": "A machine that fetches the program asks for the newest version before it starts, through the same checked writer as the start, so a bad answer or one of another repository keeps the copy; a machine that holds the program asks nothing at launch.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/pin.rs",
+        "test": "a_machine_that_fetches_the_program_asks_for_the_newest_version_before_the_first_start"
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 //! The newest public version of Hard Eng: the release that its host names as the latest. A run beside a session start
-//! fetches it once an hour, so no session and no command waits for the host.
+//! fetches it once an hour, so no session and no command waits for the host. A machine that fetches the program
+//! asks right after the fetch, so that the first session start there knows it too (`release/launch.sh`).
 use super::rule::{DAY, order};
 use crate::git;
 use crate::hook;

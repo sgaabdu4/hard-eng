@@ -24,5 +24,17 @@ fi
 data=${XDG_DATA_HOME:-${HOME:?names no folder for the program}/.local/share}
 program=$data/hard-eng/programs/$sha256/hard-eng
 # A machine that lost its power can hold an empty file, which `sh` would start as an empty script.
-{ [ -s "$program" ] && [ -x "$program" ]; } || sh "$here/fetch.sh" "$here/hard-eng.lock" "$program"
+if ! { [ -s "$program" ] && [ -x "$program" ]; }; then
+    sh "$here/fetch.sh" "$here/hard-eng.lock" "$program"
+    # A new machine or a new pin: the program asks for the newest public version, so that the first session start
+    # knows it. Later ones ask in a run beside the start, once an hour. A host that is slow is left to answer later.
+    asking=$program.asking
+    : >"$asking"
+    ( (cd "$here/.." && "$program" hook ask-newest) || :; rm -f "$asking") </dev/null >/dev/null 2>&1 &
+    tries=0
+    while [ -e "$asking" ] && [ "$tries" -lt 100 ]; do
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+fi
 exec "$program" "$@"
