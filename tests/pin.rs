@@ -2176,6 +2176,9 @@ fn a_project_without_the_pinned_program_gets_no_hook_from_a_check() -> Tested {
         "git -c alias.p=push p origin change",
         "git -c alias.s='!git push origin change' s",
         "git config alias.q push && git q origin change",
+        "gi\"\"t push origin change",
+        "'g'it push origin change",
+        "g\\it push origin change",
     ] {
         let told = project.guard(push)?;
         for part in ["\"deny\"", "a push is not checked", "hard-eng install"] {

@@ -151,9 +151,9 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let mut thrown = Vec::new();
             guard::refusal_in(command, &place, Some(&event.cwd), &mut thrown)
                 .or_else(|| {
-                    // Only a git command can push, so other commands are not read twice.
-                    let folders = command
-                        .contains("git")
+                    // Only a git command can push, so other commands are not read twice. Quotes can split the name
+                    // of Git, not the word push.
+                    let folders = (command.contains("git") || command.contains("push"))
                         .then(|| guard::pushed_from(command, &event.cwd));
                     let mut folders = folders.into_iter().flatten();
                     folders.find_map(|folder| unchecked_push(&event, &folder))
