@@ -482,14 +482,15 @@ impl Bench<'_> {
         let tested = self.run(&clean.tests, clean.limit, true);
         fs::write(&path, source).map_err(io)?;
         let tested = tested?;
-        // The run without the fault wrote a report, so a fault that ends Bun before that is noticed.
-        let is_noticed = tested.stopped || tested.is_cut || tested.failed().next().is_some();
+        // The run without the fault wrote a report and ended green, so a fault that ends Bun before that, or red, is noticed.
+        let is_noticed = tested.stopped
+            || tested.is_cut
+            || tested.failed_start
+            || tested.failed().next().is_some();
         let verdict = if is_noticed {
             Verdict::Killed
         } else if let Some(why) = &tested.unread {
             Verdict::NotJudged(why.clone())
-        } else if tested.failed_start {
-            Verdict::NotJudged(UNHEARD.to_owned())
         } else if tested.names() != clean.tested.names() {
             Verdict::NotJudged("other tests ran than without a fault".to_owned())
         } else {
