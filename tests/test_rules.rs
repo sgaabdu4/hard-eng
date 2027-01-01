@@ -410,6 +410,33 @@ fn a_removed_test_that_alone_catches_a_fault_is_named_and_passes_when_its_check_
     passes(&repo)
 }
 
+#[test]
+fn verify_names_a_changed_test_that_reverses_what_an_unchanged_criterion_promised() -> Fine {
+    let offer = |how: &str| format!("export const qualifies = (n: number) => n {how} 0;\n");
+    let case = |wanted: bool| {
+        format!(
+            "import {{ expect, test }} from \"bun:test\";\nimport {{ qualifies }} from \"./offer\";\n\n\
+             test(\"zero qualifies\", () => expect(qualifies(0)).toBe({wanted}));\n"
+        )
+    };
+    let file = "packages/app-two/src/offer.test.ts";
+    let mut repo = app_two(
+        "rules-promise",
+        &[("offer.ts", offer(">=")), ("offer.test.ts", case(true))],
+    )?;
+    let plan = format!(
+        r#"{{"schema_version":1,"outcome":"Zero counts","scope":"Zero unit orders","undo":"Revert","criteria":[{{"id":"empty","text":"Zero units qualify for a free sample","proof":{{"kind":"test","file":"{file}","test":"zero qualifies"}}}}]}}"#
+    );
+    write(&repo.root, "features/total/criteria.json", &plan)?;
+    commit(&mut repo)?;
+    repo.edit("packages/app-two/src/offer.ts", |_| offer(">"))?;
+    repo.edit(file, |_| case(false))?;
+    let out = repo.run("verify")?;
+    let promised = "zero qualifies: criterion empty promised zero qualifies; the old test fails on the new code";
+    assert!(said(&out).contains(promised), "{}", said(&out));
+    Ok(())
+}
+
 /// The second verify reads the stored answer, and it says the same.
 #[test]
 fn a_removed_test_of_a_guard_that_went_is_named_in_a_pass() -> Fine {

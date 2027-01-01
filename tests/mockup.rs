@@ -208,6 +208,19 @@ fn each_publish_and_quickstart_of_a_page_gets_the_short_note_of_the_rule() -> Te
 }
 
 #[test]
+fn the_note_of_a_page_asks_for_a_screen_check_before_the_person_sees_it() -> Tested {
+    let dir = scratch::scratch("mockup-screen")?;
+    let file = page(&dir, "<p>No claim here</p>")?;
+    let input = json!({ "file_path": file, "icon": "layout" });
+    let reply = hook(&dir, &event(&dir, "Artifact", input, None))?;
+    assert!(
+        matches!(&reply, Reply::Note(note) if note.contains("run `hard-eng screen` on that page")),
+        "{reply:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn another_action_and_another_tool_get_no_answer() -> Tested {
     let dir = scratch::scratch("mockup-other")?;
     let file = page(&dir, "<!-- redesign: \"never typed by anyone\" -->")?;

@@ -1273,8 +1273,22 @@ fn a_job_that_a_failed_only_rerun_carries_over_from_attempt_one_is_refused()
     let mut world = second_attempt(&case)?;
     world.jobs[0] = job_json("check", &case.head, 1, "success");
     let fake = start(world)?;
+    refused(
+        &ask(&case, &fake, &[])?,
+        "older-attempt",
+        Some(&case.jobs[0]),
+    );
+    Ok(())
+}
+
+#[test]
+fn a_record_of_an_older_attempt_names_a_run_of_all_jobs_as_the_way_out()
+-> Result<(), Box<dyn Error>> {
+    let case = case("decide-carried-step")?;
+    let mut world = second_attempt(&case)?;
+    world.jobs[0] = job_json("check", &case.head, 1, "success");
+    let fake = start(world)?;
     let answer = ask(&case, &fake, &[])?;
-    refused(&answer, "older-attempt", Some(&case.jobs[0]));
     let rerun = "run all jobs of the run again";
     assert!(answer.err.contains(rerun), "{}", answer.err);
     Ok(())

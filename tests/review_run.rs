@@ -710,6 +710,15 @@ fn the_first_round_works_through_four_fixed_questions_and_a_later_round_does_not
 }
 
 #[test]
+fn round_one_asks_whether_each_new_thing_a_person_sees_was_asked_for() -> Tested {
+    let brief = Lab::new("review-asked-for")?.review(&[])?;
+    brief.is_brief(1);
+    let question = "\n- Asked for: does each new thing a person can see or choose";
+    assert!(brief.out.contains(question), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_repair_is_made_at_the_place_that_causes_it_with_a_test_of_each_way_there() -> Tested {
     let lab = Lab::new("review-cause")?;
     let step = "find the shared place that causes it and commit a test, its title a plain string, that fails through each way that reaches that place";
@@ -2387,6 +2396,52 @@ fn each_git_that_a_review_starts_is_told_to_fetch_nothing() -> Tested {
     for start in log.lines() {
         assert!(start.starts_with("1  -c "), "{start}");
     }
+    Ok(())
+}
+
+#[test]
+fn with_a_git_before_2_45_the_clean_parts_still_count_after_a_rebase() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-old-git")?;
+    let files = ["one", "two", "three", "four"];
+    let base: String = (0..20).map(|line| format!("// line {line}\n")).collect();
+    lab.git(&["switch", "-q", "main"])?;
+    for file in files {
+        write(&lab.root, &format!("src/{file}/a.ts"), &base)?;
+    }
+    lab.commit("root.txt", "base\n")?;
+    lab.git(&["switch", "-q", "-c", "fresh"])?;
+    for file in files {
+        let text = format!("{}{base}", code(file, 150));
+        lab.commit(&format!("src/{file}/a.ts"), &text)?;
+    }
+    for part in &parts(&lab.review(&[])?)? {
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    lab.review(&[])?.is(0, "clean");
+    // The base changes the end of a file whose start the parts read, so Git has to join the two.
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("src/one/a.ts", &format!("{base}// end\n"))?;
+    lab.git(&["switch", "-q", "fresh"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    // A stand-in for such a Git: its `merge-tree` takes commits only, so a tree as the merge base ends with 1.
+    let path = std::env::var("PATH")?;
+    let tools = lab.replies.join("tools");
+    let script = format!(
+        "#!/bin/sh\nPATH='{path}'\nfor word; do case $word in --merge-base=*)\n    base=${{word#*=}}\n    if [ \"$(git cat-file -t \"$base\")\" = tree ]; then\n        echo \"error: $base: expected commit type, but the object dereferences to tree type\" >&2\n        exit 1\n    fi ;;\nesac; done\nexec git \"$@\"\n"
+    );
+    write(&tools, "git", &script)?;
+    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755))?;
+    let out = command::program()?
+        .args(["review", "--base", "main"])
+        .env("XDG_DATA_HOME", &lab.data)
+        .env(
+            "PATH",
+            format!("{}:{path}", hard_eng::git::path_text(&tools)?),
+        )
+        .current_dir(&lab.root)
+        .output()?;
+    assert!(out.stdout.starts_with(b"hard-eng review: clean"), "{out:?}");
     Ok(())
 }
 
