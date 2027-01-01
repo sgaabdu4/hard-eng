@@ -636,7 +636,7 @@ fn a_must_fix_point_blocks_and_a_second_one_in_the_same_file_changes_the_approac
     assert!(brief.out.contains("\nPoint 1 (must fix) a.txt:1\n"));
     let second = lab.reply(&must_fix("a.txt"))?;
     second.is(1, "change approach");
-    let named = "These files had a must-fix point in the last two rounds:\n  a.txt\n";
+    let named = "These files are not to be patched again:\n  a.txt\n";
     assert!(second.out.contains(named), "{second:?}");
     assert!(second.out.contains("1 of a repair"), "{second:?}");
     Ok(())
@@ -677,6 +677,24 @@ fn a_change_of_approach_names_the_points_that_share_each_file() -> Tested {
         lab.commit("b.txt", "two\n")?;
         lab.reply(NONE)?.is(0, "clean");
     }
+    Ok(())
+}
+
+#[test]
+fn a_fault_again_of_a_point_of_an_older_round_names_its_files_without_a_false_round() -> Tested {
+    let lab = Lab::new("review-again-older")?;
+    lab.commit("b.txt", "one\n")?;
+    lab.commit("c.txt", "one\n")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    lab.reply(&must_fix("c.txt"))?.is(1, "repair");
+    lab.commit("c.txt", "two\n")?;
+    let back = must_fix("b.txt").replace("\"kind\"", "\"again_of\":1,\"kind\"");
+    let third = lab.reply(&back)?;
+    third.is(1, "change approach");
+    let named = "These files are not to be patched again:\n  a.txt\n  b.txt\n";
+    assert!(third.out.contains(named), "{third:?}");
+    assert!(!third.out.contains("in the last two rounds"), "{third:?}");
     Ok(())
 }
 
