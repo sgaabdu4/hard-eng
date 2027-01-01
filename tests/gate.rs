@@ -1413,11 +1413,12 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
     let wide = lock("2.0").replace("\n  ", "\n    ");
     for (text, why) in [
         (wide.as_str(), "no line shadow: SAME walker 1.0 -> 2.0"),
-        ("{", "tools.lock.json"),
+        ("{", "tools.lock.json cannot be read"),
     ] {
         fs::write(root.join("tools.lock.json"), text)?;
         commit_all(&root, "lock\n\nNotes: Walker")?;
-        fs::write(&column, format!("code {code}\n{exact}{pass}"))?;
+        let stand_in = "shadow: SAME tools.lock.json unreadable -> unreadable\n";
+        fs::write(&column, format!("code {code}\n{exact}{stand_in}{pass}"))?;
         let ran = world.gate_in(&root, &["lint"], &main)?;
         assert_eq!(ran.code, Some(1), "{text}: {}", ran.err);
         assert!(ran.err.contains(why), "{why}: {}", ran.err);
