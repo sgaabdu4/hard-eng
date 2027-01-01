@@ -161,6 +161,41 @@ fn a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is() -> 
 }
 
 #[test]
+fn a_history_that_cannot_be_searched_keeps_the_findings_of_the_files() -> Fine {
+    let repo = ready("whole-no-history")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    let kept = repo.root.join("packages/shared/src/kept.ts");
+    fs::write(&kept, "export const kept = \"PLANTED-kept-key\";\n")?;
+    fs::write(repo.root.join("history-fails"), "")?;
+    commit(&repo)?;
+    let told = whole(&repo)?;
+    assert_eq!(told.code, Some(1), "{}", told.said);
+    assert!(
+        told.has("packages/shared/src/kept.ts:1 secrets test.planted"),
+        "{}",
+        told.said
+    );
+    assert!(
+        told.said
+            .contains("stopped: the Git history is not searched: "),
+        "{}",
+        told.said
+    );
+    // The findings of the files are stored, so work on them can start.
+    let start = ws::program()?
+        .args(["old", "start"])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .output()?;
+    let refused = text(&start.stderr);
+    assert!(
+        !refused.contains("no finished run of hard-eng whole"),
+        "{refused}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_clone_with_a_cut_history_is_refused() -> Fine {
     let repo = ready("whole-cut")?;
     let base = git(&repo.root, &["rev-parse", "HEAD"])?;
