@@ -629,3 +629,15 @@ fn an_override_of_a_listed_folder_reaches_the_folder_that_it_names() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_folder_name_that_the_written_jobs_cannot_hold_is_refused() -> Tested {
+    let repo = project("separate-plain-names", LISTED, &[])?;
+    for name in ["x: y", "a\\nb", "web#"] {
+        let settings = format!("{{\"schema_version\": 1, \"packages\": [\"{name}\"]}}");
+        write(&repo.root, "hard-eng.json", &settings)?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(heard.contains("packages holds"), "check {name}: {heard}");
+    }
+    Ok(())
+}
