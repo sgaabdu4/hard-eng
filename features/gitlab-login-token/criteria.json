@@ -3,7 +3,6 @@
   "outcome": "decide and merge on GitLab work with the login token of glab, not only with a personal token.",
   "scope": "The header of the person's token in the reads of decide and in the merge request of merge: Authorization: Bearer in place of PRIVATE-TOKEN. The token of a job, the scopes and every refusal stay as they are.",
   "undo": "Revert the commit of this request.",
-  "flow": "The way stays the same because only the form of the header that carries the person's token changes.",
   "criteria": [
     {
       "id": "decide-bearer",
