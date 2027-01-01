@@ -60,9 +60,13 @@ impl Prepared {
             prepared.leave_personal_settings(&mut install)?;
             let output = start(install).map_err(work::bun_error)?;
             if !output.status.success() {
-                let place = graph::shown(&folder);
+                let (of, inside) = if folder.is_empty() {
+                    (String::new(), String::new())
+                } else {
+                    (format!(" of {folder}"), format!(" in {folder}"))
+                };
                 return Err(CheckError(format!(
-                    "the packages of {place} at the commit {commit} cannot be installed from the lock file. Next step: check out that commit in another folder with git worktree add, and run bun install --frozen-lockfile --ignore-scripts in {place} there to see the reason."
+                    "the packages{of} of the commit {commit} cannot be installed from its lock file. Next step: check out that commit in another folder with git worktree add, and run bun install --frozen-lockfile --ignore-scripts{inside} there to see the reason."
                 )));
             }
         }
