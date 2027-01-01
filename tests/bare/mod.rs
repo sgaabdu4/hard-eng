@@ -66,6 +66,13 @@ impl Project {
     }
 
     pub fn check(&self) -> Result<String, Box<dyn Error>> {
+        let said = self.said()?;
+        assert!(self.records.exists(), "check judged nothing:\n{said}");
+        Ok(said)
+    }
+
+    /// What check says, also when it judged nothing; the caller checks it.
+    pub fn said(&self) -> Result<String, Box<dyn Error>> {
         if self.records.exists() {
             fs::remove_dir_all(&self.records)?;
         }
@@ -76,7 +83,6 @@ impl Project {
             .output()?;
         let mut said = String::from_utf8(out.stdout)?;
         said.push_str(&String::from_utf8(out.stderr)?);
-        assert!(self.records.exists(), "check judged nothing:\n{said}");
         Ok(said)
     }
 }
