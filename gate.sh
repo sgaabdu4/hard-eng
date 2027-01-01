@@ -318,9 +318,11 @@ measured() {
 "
     else
         # On main itself the request was judged before its merge, and a rebase merge leaves the judged commit on no branch,
-        # so there only the old side is looked at. A push to main goes through a request by the branch rules.
+        # so there only the old side is looked at. A push to main goes through a request by the branch rules. A later request
+        # that keeps main's column as it is was judged with it too; its code line still ties it to this program.
         judged_whole=yes
         [ "${GITHUB_REF:-}" != refs/heads/main ] || [ -n "${GITHUB_BASE_REF:-}" ] || judged_whole=
+        ! same_as_main "$column" || judged_whole=
         judged_here "$exact" "$judged_whole" || found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
 "
     fi
@@ -342,6 +344,12 @@ measured() {
         printf 'gate: %s does not pass this version:\n%sgate: run the column again on this code and write its result there.\n' "$column" "$found" >&2
         exit 1
     fi
+}
+
+# True when the file is on origin/main as it is here, so main already took it. With no origin/main it is not.
+same_as_main() {
+    main_text=$(git show "origin/main:$1" 2>/dev/null) || return 1
+    [ "$main_text" = "$(cat "$1")" ]
 }
 
 # Whether the exact line "exact: EXACT PASS: <new> against <old> (...)" judges against the commit of the last public
