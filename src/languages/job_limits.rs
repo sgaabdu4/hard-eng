@@ -6,7 +6,7 @@ use crate::report::Location;
 use std::path::Path;
 
 pub(super) const RULE: &str = "job-time-limit";
-const MESSAGE: &str = "this job has no `timeout-minutes`, so GitHub lets it run for up to 6 hours and then cancels it with no word. Set `timeout-minutes` a little above its usual time";
+const MESSAGE: &str = "this job has no `timeout-minutes`; GitHub waits 6 hours";
 
 /// Each job of the workflows that runs on a machine and names no limit. A job that calls another workflow takes the limits of that one.
 pub(super) fn missing(root: &Path, workflows: &[String]) -> Vec<Location> {

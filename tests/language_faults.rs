@@ -892,7 +892,7 @@ fn a_new_job_with_no_time_limit_stops_and_an_old_one_or_a_called_workflow_does_n
         &repo,
         file,
         &format!("{head}{run}"),
-        "new.yml:5 job-time-limit: this job has no `timeout-minutes`",
+        "new.yml:5 job-time-limit: this job has no `timeout-minutes`; GitHub waits 6 hours (workflows)",
     )?;
     passes(&repo, file, &format!("{head}    timeout-minutes: 5\n{run}"))?;
     let other = "name: C\non: workflow_call\npermissions: {}\njobs:\n  c:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - run: echo c\n";
@@ -906,6 +906,8 @@ fn a_new_job_with_no_time_limit_stops_and_an_old_one_or_a_called_workflow_does_n
     )?;
     let heard = said(&repo, "check", 0)?;
     assert!(!heard.contains("new.yml"), "{heard}");
+    // An old job is no finding, so it is not named as an old finding left out either.
+    assert!(!heard.contains("job-time-limit"), "{heard}");
     let second = "  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo b\n";
     write(
         &repo.root,
