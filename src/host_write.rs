@@ -181,10 +181,8 @@ impl WriteHost {
         if !asks {
             return Ok(false);
         }
-        let writers: Vec<Login> = self.get(&format!(
-            "/repos/{repo}/collaborators?permission=push&per_page={PAGE}"
-        ))?;
-        Ok(matches!(writers.as_slice(), [one] if one.login.eq_ignore_ascii_case(author)))
+        let only = only_writer(self.get(&writers_path(repo))?);
+        Ok(only.is_some_and(|one| one.eq_ignore_ascii_case(author)))
     }
 
     pub fn merge(&self, repo: &str, number: u64, head: &str, method: &str) -> Put {
@@ -218,6 +216,17 @@ impl WriteHost {
             _ => Put::Unclear(format!("the host answered {status} with {message}")),
         }
     }
+}
+
+/// Where the accounts that can write to `repo` are listed.
+pub(crate) fn writers_path(repo: &str) -> String {
+    format!("/repos/{repo}/collaborators?permission=push&per_page={PAGE}")
+}
+
+/// The one account of that list, when there is only one.
+pub(crate) fn only_writer(writers: Vec<Login>) -> Option<String> {
+    let only = <[Login; 1]>::try_from(writers).ok();
+    only.map(|[one]| one.login)
 }
 
 fn read(

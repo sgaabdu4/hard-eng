@@ -3,7 +3,7 @@ mod gitlab;
 use crate::cli;
 use crate::gitlab::{Address, address, is_project_path};
 use crate::host::{Host, Next, PAGE, is_repo_name};
-use crate::host_write::url_path;
+use crate::host_write::{Login, only_writer, url_path, writers_path};
 use crate::jobs;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -137,6 +137,8 @@ struct Enabled {
 
 #[derive(Deserialize)]
 struct Reviews {
+    #[serde(default)]
+    required_approving_review_count: u64,
     bypass_pull_request_allowances: Option<BTreeMap<String, Vec<Value>>>,
 }
 
@@ -161,6 +163,8 @@ struct Held {
     no_delete: bool,
     /// A remark that nobody resolved holds the merge.
     remarks: bool,
+    /// The rulesets that ask for an approving review.
+    review_sets: Vec<u64>,
     /// Each required check with the one source that may set it, when one is named.
     checks: Vec<(String, Option<i64>)>,
 }
@@ -173,6 +177,9 @@ struct Branch {
     plan: Option<String>,
     notes: Vec<String>,
     bypassed: Vec<String>,
+    /// A review is asked, and only the owner could give it.
+    no_reviewer: bool,
+    writers_unread: Option<String>,
 }
 
 impl Branch {
@@ -235,6 +242,9 @@ impl Branch {
                     let asked = rule.parameters.unwrap_or_default();
                     self.held.remarks |= asked["required_review_thread_resolution"] == true;
                     self.held.pull_request = true;
+                    if asked["required_approving_review_count"].as_u64() > Some(0) {
+                        self.held.review_sets.push(id);
+                    }
                 }
                 "non_fast_forward" => self.held.no_force = true,
                 "deletion" => self.held.no_delete = true,
@@ -304,12 +314,6 @@ impl Branch {
                 }
             }
         }
-        if !set.enforce_admins.enabled {
-            self.notes.push(
-                "enforce_admins is off, so an administrator goes around the classic protection"
-                    .into(),
-            );
-        }
         let allowed = set
             .required_pull_request_reviews
             .as_ref()
@@ -323,6 +327,29 @@ impl Branch {
         self.classic = Some(set);
         Ok(())
     }
+
+    fn classic_asks_review(&self) -> bool {
+        let reviews = self
+            .classic
+            .as_ref()
+            .and_then(|set| set.required_pull_request_reviews.as_ref());
+        reviews.is_some_and(|reviews| reviews.required_approving_review_count > 0)
+    }
+
+    /// Nobody can approve their own request, so an owner who writes alone can get no review.
+    fn reviewers(&mut self, host: &Host, repo: &str) {
+        if self.held.review_sets.is_empty() && !self.classic_asks_review() {
+            return;
+        }
+        let owner = repo.split('/').next().unwrap_or_default();
+        match found::<Vec<Login>>(host, &writers_path(repo)) {
+            Ok(writers) => {
+                let only = only_writer(writers);
+                self.no_reviewer = only.is_some_and(|one| one.eq_ignore_ascii_case(owner));
+            }
+            Err(Unread::Plan(why) | Unread::Why(why)) => self.writers_unread = Some(why),
+        }
+    }
 }
 
 fn read(host: &Host, repo: &str, name: &str) -> Branch {
@@ -333,6 +360,7 @@ fn read(host: &Host, repo: &str, name: &str) -> Branch {
     if let Err(unread) = branch.classic(host, repo, name) {
         branch.lacks(unread);
     }
+    branch.reviewers(host, repo);
     branch
 }
 
@@ -343,6 +371,9 @@ struct Missing {
     delete: bool,
     remarks: bool,
     checks: Vec<String>,
+    /// The required approvals go down to 0.
+    review: bool,
+    admins: bool,
 }
 
 struct Report {
@@ -374,6 +405,26 @@ fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> M
     }
     for bypass in &branch.bypassed {
         report.fault("rules-bypassed", &shown, bypass);
+    }
+    if branch.no_reviewer {
+        report.fault(
+            "review-nobody-can-give",
+            &shown,
+            "an approving review is asked, and only the owner can write. Next step: set required approvals to 0, and keep the required checks",
+        );
+        missing.review = true;
+    }
+    if let Some(why) = &branch.writers_unread {
+        report.fault("not-checked", &shown, why);
+    }
+    let classic = branch.classic.as_ref();
+    if classic.is_some_and(|set| !set.enforce_admins.enabled) {
+        report.fault(
+            "admins-go-around",
+            &shown,
+            "enforce_admins is off, so an administrator goes around the classic protection. Next step: turn it on",
+        );
+        missing.admins = true;
     }
     let unread = !branch.unread.is_empty();
     let mut unknown = Vec::new();
@@ -560,6 +611,21 @@ fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Mi
             .map(|check| ((*check).to_owned(), Some(ACTIONS)))
             .collect()
     };
+    if missing.review {
+        for id in &branch.held.review_sets {
+            by_hand.push(format!(
+                "in the settings of the repository, open ruleset {id} and set its required approvals to 0; keep its required checks"
+            ));
+        }
+        if branch.classic_asks_review() {
+            let command = Command::new("PATCH", format!("{path}/required_pull_request_reviews"))
+                .typed("required_approving_review_count=0".into());
+            commands.push(command.line());
+        }
+    }
+    if missing.admins {
+        commands.push(Command::new("POST", format!("{path}/enforce_admins")).line());
+    }
     let asks_classic = missing.pull_request || !missing.checks.is_empty();
     let mut kept_apart = missing.force || missing.delete;
     // `gh api` changes this setting only with the whole protection of the branch.

@@ -193,7 +193,7 @@ impl Landing<'_> {
         let author = &found.user.as_ref()?.login;
         let proved = self.host.only_the_author_could_review(repo, branch, author);
         matches!(proved, Ok(true)).then(|| format!(
-            "review-only-owner: the base branch {branch:?} asks for an approving review, and {author:?}, who wrote the pull request, is the only account that can write to {repo}. Nobody can approve their own pull request, and hard-eng never uses an administrator's bypass. Next step for a person: give a second account write access and let it approve, then run the command again."
+            "review-only-owner: the base branch {branch:?} asks for an approving review, and {author:?}, who wrote the pull request, is the only account that can write to {repo}. Nobody can approve their own pull request, and hard-eng never uses an administrator's bypass. Next step for a person: set the required approvals of that branch to 0, and keep its required checks. `hard-eng branch-rules --repo {repo}` shows the rules and prints the repair. Then run the command again."
         ))
     }
 
