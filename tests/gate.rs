@@ -1392,6 +1392,16 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
     fs::write(&column, format!("code {code}\n{exact}{shadow}{pass}"))?;
     let ran = world.gate_in(&root, &["lint"], &main)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // A rebase merge leaves the judged commit on no branch: main itself takes the line that its request was judged with.
+    let gone = format!(
+        "code {code}\nexact: EXACT PASS: deadbeef1 against {tag} (69 cases)\n{shadow}{pass}"
+    );
+    fs::write(&column, &gone)?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert!(ran.err.contains(not_here), "{}", ran.err);
+    let pushed = [("GITHUB_REF", "refs/heads/main")];
+    let ran = world.gate_in(&root, &["lint"], &pushed)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
     // The lock is read as JSON, so another indentation still names the move, and a lock that cannot be read refuses.
     let wide = lock("2.0").replace("\n  ", "\n    ");
     for (text, why) in [

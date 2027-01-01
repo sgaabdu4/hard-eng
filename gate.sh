@@ -316,8 +316,9 @@ measured() {
     if [ -z "$exact" ]; then
         found="$found  no line exact: EXACT PASS (the exact judge of the same cases)
 "
-    elif ! judged_here "$exact"; then
-        found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
+    elif [ -z "${GITHUB_REF:-}" ] || [ "$GITHUB_REF" != refs/heads/main ] || [ -n "${GITHUB_BASE_REF:-}" ]; then
+        # On main itself the request was judged before its merge, and a rebase merge leaves the judged commit on no branch.
+        judged_here "$exact" || found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
 "
     fi
     moved=$(tools_moved "$last")
@@ -339,13 +340,13 @@ measured() {
 # Whether the exact line "exact: EXACT PASS: <new> against <old> (...)" judges a commit whose program and packages are
 # those of HEAD, against the commit of the last public version.
 judged_here() {
-    judged=$(printf '%s\n' "$1" | awk '{ print $4 }')
-    against=$(printf '%s\n' "$1" | awk '{ print $6 }')
-    [ "${#judged}" -ge 7 ] && [ "${#against}" -ge 7 ] || return 1
-    case "$(git rev-parse "$last^{commit}")" in "$against"*) ;; *) return 1 ;; esac
-    commit=$(git rev-parse -q --verify "$judged^{commit}") || return 1
-    in_program git diff --quiet "$commit" HEAD || return 1
-    ! packages_differ "$commit" HEAD
+    judged_new=$(printf '%s\n' "$1" | awk '{ print $4 }')
+    judged_old=$(printf '%s\n' "$1" | awk '{ print $6 }')
+    [ "${#judged_new}" -ge 7 ] && [ "${#judged_old}" -ge 7 ] || return 1
+    case "$(git rev-parse "$last^{commit}")" in "$judged_old"*) ;; *) return 1 ;; esac
+    judged_commit=$(git rev-parse -q --verify "$judged_new^{commit}") || return 1
+    in_program git diff --quiet "$judged_commit" HEAD || return 1
+    ! packages_differ "$judged_commit" HEAD
 }
 
 # Each pinned tool whose version differs from the last public version, as name:old:->:new. The lock is read as JSON; a lock
