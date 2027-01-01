@@ -192,20 +192,19 @@ impl Change {
                     "finish it with `git rebase --continue` or end it with `git rebase --abort`, and then run the same command again.",
                 );
             }
-            None => match git::branches_at_head(&top)?.as_slice() {
-                [only]
-                    if git::worktrees(&top)?
-                        .iter()
-                        .any(|tree| tree.branch.as_ref() == Some(only)) =>
-                {
-                    Some(only.clone())
+            None => {
+                let head = git::resolve(&top, "HEAD").unwrap_or_default();
+                let is_asked =
+                    |branch: &str| blocked_write::is_asked_at(&top, branch, &head).map_err(Refusal);
+                match git::branches_at_head(&top)?.as_slice() {
+                    [only] if is_asked(only)? => Some(only.clone()),
+                    _ => None,
                 }
-                _ => None,
-            },
+            }
         };
         let Some(branch) = branch else {
             return refuse(
-                "HEAD is detached and is not the tip of exactly one branch that another checkout of this repository has out, and the review rounds belong to a branch",
+                "HEAD is detached and is not the tip of exactly one branch whose brief this repository printed for this commit, and the review rounds belong to a branch",
                 "run the command in the checkout of the branch, or `git switch -c <name>`, and then the same command again. A reader in another clone does not store its reply: give the reply file to the writer, who stores it with `--reply` in its own checkout.",
             );
         };
