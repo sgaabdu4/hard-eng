@@ -73,10 +73,10 @@ fn is_art(values: &[(u32, String)], design: &Design) -> bool {
     colours.len() > 2
 }
 
-/// Each text of a manifest that may be a colour, with its line. Outside its texts JSON holds no quote.
+/// The texts of the two colour keys of a manifest, with their lines. Outside its texts JSON holds no quote.
 fn manifest_colours(text: &str) -> Vec<(u32, String)> {
     let mut found = Vec::new();
-    let (mut rest, mut line) = (text, 1);
+    let (mut rest, mut line, mut is_colour) = (text, 1, false);
     while let Some(at) = rest.find('"') {
         let (Some(before), Some(from)) = (rest.get(..at), rest.get(at..)) else {
             break;
@@ -89,10 +89,13 @@ fn manifest_colours(text: &str) -> Vec<(u32, String)> {
             break;
         };
         rest = from.get(texts.byte_offset()..).unwrap_or_default();
-        // An address such as `/#add` is no colour.
-        if value.starts_with(['#', 'r', 'h']) {
+        let is_key = matches!(value.as_str(), "theme_color" | "background_color");
+        if is_colour {
             found.push((line, value));
         }
+        // The next text is the value only when a colon and its quote follow.
+        let after = rest.trim_start().strip_prefix(':');
+        is_colour = is_key && after.is_some_and(|after| after.trim_start().starts_with('"'));
     }
     found
 }
