@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "The test of a case in a part of a split review can use files that the split put in another part.",
+  "scope": "Where review runs the tests of the cases of a part. Other branches and what a reader reads are unchanged. Assumed: the whole branch is the branch whose part this is, and it counts only when it holds each file that the part changes byte for byte.",
+  "undo": "Revert the commit of #2143 and this plan.",
+  "flow": [
+    "flowchart LR\n  C[Case of<br/>a part] --> P[Runs on<br/>the part]",
+    "flowchart LR\n  C[Case of<br/>a part] --> H{Whole branch<br/>holds the<br/>part's files}\n  H -->|yes| W[Runs on<br/>the whole]\n  H -->|no| P[Runs on<br/>the part,<br/>says pick<br/>into whole]"
+  ],
+  "criteria": [
+    {
+      "id": "runs-on-whole",
+      "text": "A case whose test imports a file of another part is shown on the whole branch once it holds the part's files, and the refusal before that says to cherry-pick the part's commits there first.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "the_case_of_a_part_runs_on_the_whole_branch_that_holds_its_files"
+      }
+    }
+  ]
+}
