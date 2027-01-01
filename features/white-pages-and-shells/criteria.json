@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A changed page that stays white for over a second on a phone, a changed layout that wraps pages Hard Eng cannot name, and a bar that stands past the edge of a phone screen are caught before the request, not after release.",
-  "scope": "Only the page checks of screen at 390 px. Pages as slow at the base, and faults already on the base, stay old.",
+  "scope": "Only the page checks of screen at 390 px. Pages as slow at the base, and faults already on the base, stay old. Assumed: the speed of a phone is the processor speed of a 4-processor GitHub runner, with a network that is not slowed. Assumed: a head counts as slower only when it is at least max(250 ms, 25% of the base) slower than the base, and a page with no content in 5 s counts as 5 s. Assumed: a page behind a sign-in is not judged for how long it stays white. Assumed: a bar is at least 90% of the page width and at most a quarter of the screen high, and is cut when more than 4 px of it, and less than its whole height, stand past the screen.",
   "undo": "Revert the commits of this request. The stored white times are kept apart from the captures and are simply not read.",
   "criteria": [
     { "id": "white-page-is-new", "text": "A page that now stays white for over 1 s at the speed of a phone is a new finding; one as slow at the base, or quick in both, is not.",
@@ -10,6 +10,14 @@
       "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_page_as_slow_at_the_base_or_quick_in_both_is_not_new" } },
     { "id": "new-white-page-and-no-phone", "text": "A new page that stays white is new, and a run with no phone width measures no white time.",
       "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_new_page_that_stays_white_is_new_and_no_phone_width_measures_none" } },
+    { "id": "faster-than-blank-base", "text": "A page that got faster than a base with no content in 5 s is not new.",
+      "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_page_that_got_faster_than_a_blank_base_is_not_new" } },
+    { "id": "new-page-white-past-wait", "text": "A new page with no content in 5 s is new.",
+      "proof": { "kind": "test", "file": "tests/screen_paint.rs", "test": "a_new_page_that_stays_white_past_the_wait_is_new" } },
+    { "id": "base-loaded-again", "text": "A head over 1 s has its base loaded twice, so one slow load of the base hides no finding.",
+      "proof": { "kind": "test", "file": "src/screen_paint.rs", "test": "a_base_slow_at_one_load_is_loaded_again" } },
+    { "id": "finding-measured-again", "text": "A white page is measured again on the next run, not taken from the store.",
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_white_page_is_measured_again_on_the_next_run_and_not_kept" } },
     { "id": "layout-is-named", "text": "A changed file that wraps the pages of a router Hard Eng cannot read is named as owed.",
       "proof": { "kind": "test", "file": "tests/screen_owed.rs", "test": "a_changed_layout_of_an_unread_router_is_named" } },
     { "id": "layout-needs-a-page", "text": "Such a layout stops the run while only / is named, and passes once a page inside it is named.",
