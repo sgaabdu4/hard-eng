@@ -35,7 +35,7 @@ A wrong entry is named with what it takes. This example holds every setting but 
 - `verify_minutes`: the time limit of the hosted job `verify`, 30 to 360 minutes; 30 without it. Install writes it into the workflow.
 - `packages`: folders with their own `package.json` and `bun.lock`, in a project with no `workspaces` and with a `package.json` at its root. A folder is named in letters, digits, spaces and `- _ . @ +`, because the name goes into the hosted jobs as it is. Each is judged and tested by itself, with its own `tsconfig.json`, `bunfig.toml` and installed packages; the root `tsconfig.json` should exclude them. `hard-eng install` writes an install of each into the hosted jobs, so run it again after you change the list.
 - `flutter` or `dart`: the one SDK version of the hosted machine.
-- `ci_seconds`: `hard-eng decide` refuses a merge when a job of CI ran longer. The limit of the base counts, or of a request that changes only this file.
+- `ci_seconds`: `hard-eng decide` refuses a merge when the job check or verify of CI ran longer. The limit of the base counts, or of a request whose only change is this number.
 - `revoked_keys`: the keys of the Git history that you revoked, each by the fingerprint that `hard-eng whole` prints, never the key. `whole` does not name them again; a key in a file is still named.
 - `settings_owners`: the settings files, and folders that end in `/`, that alone read environment variables. `check` names an added read elsewhere; tests, generated files and `*.config.*` files may read. The list of the base counts, so a change to it works from the next one.
 - `delivery`: a command that prints `{"status": "passed", "revision": "<full ID of the live commit>"}`, for `hard-eng delivered`.
