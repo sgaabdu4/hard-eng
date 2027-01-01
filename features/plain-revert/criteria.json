@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "outcome": "A plain revert whose files are those of a recent commit of the base branch is judged by the rules on lost tests and covered lines against that commit, and names the commits it undoes.",
+  "scope": "The rules lost-check, removed-test and changed-lines-covered, and the lines that check and verify print. Every other job still judges against the base, and the recorded base does not change.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "flow": [
+    "flowchart LR\n  A[Plain revert] --> B[Lost-test<br/>rules judge<br/>against<br/>the base] --> C[Refused]",
+    "flowchart LR\n  A[Change] --> B{Files equal a<br/>recent base<br/>commit?}\n  B -->|yes| C[Lost-test<br/>rules judge<br/>against<br/>that commit;<br/>undone<br/>commits named]\n  B -->|no| D[All rules<br/>judge against<br/>the base]\n  C --> E[Other jobs<br/>judge against<br/>the base]"
+  ],
+  "criteria": [
+    {
+      "id": "revert-keeps-no-lost-check",
+      "text": "A revert to a recent base commit has no lost-check finding and names the undone commit; a revert that also restores a switch-off still has it judged.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/lost_checks.rs",
+        "test": "a_revert_to_a_recent_base_commit_keeps_no_lost_check_and_other_jobs_still_judge"
+      }
+    },
+    {
+      "id": "revert-plus-one-line-still-fails",
+      "text": "A revert to a recent base commit passes removed-test and changed-lines-covered; the same revert with one more line names the removed test and the uncovered line.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/test_rules.rs",
+        "test": "a_revert_to_a_recent_base_commit_is_judged_against_it_and_one_more_line_is_not"
+      }
+    }
+  ]
+}
