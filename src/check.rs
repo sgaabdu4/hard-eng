@@ -395,7 +395,16 @@ fn attempt(
             ],
         });
     }
-    work::refuse_uninstalled(&loaded, None)?;
+    // The root is named with the listed folders; alone it stops nothing here, as before.
+    let root = (!work::uninstalled(&loaded).is_empty()
+        && !key::installed(&loaded.root, &git::repository(&loaded.root)?))
+    .then(|| {
+        format!(
+            "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
+            git::shown(&loaded.root)
+        )
+    });
+    work::refuse_uninstalled(&loaded, root)?;
     ledger.asks_old = crate::old::is_asked(&loaded);
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let format = Split::of(&loaded.root, &loaded.base, &lintable)?;

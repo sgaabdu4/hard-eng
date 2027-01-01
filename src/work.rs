@@ -506,8 +506,9 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         forced,
         (&head_packages, &listed, &separate),
     )?;
-    let faults = folder_faults(&root, &separate, &listed, pick.causes());
+    let mut faults = folder_faults(&root, &separate, &listed, pick.causes());
     if !faults.is_empty() {
+        faults.extend(root_unsure(&pick));
         return Err(CheckError(faults.join("\n")));
     }
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
@@ -811,41 +812,20 @@ fn refuse_orphans(
 }
 
 pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
-    for cause in pick.causes() {
-        match cause {
-            Cause::UnsupportedWorkspacePattern { side, pattern } => {
-                return Err(CheckError(format!(
-                    "the workspace pattern {pattern} ({side:?}) is not understood, so the packages are not known. Next step: list the package folders in the workspaces field, or use only literal folders, * and ** segments."
-                )));
-            }
-            Cause::UnreadableFolder { side, path } => {
-                return Err(CheckError(format!(
-                    "the folder {path} ({side:?}) cannot be read, so the packages are not known. Next step: make the folder readable, or list the package folders in the workspaces field."
-                )));
-            }
-            Cause::OldLock { path } => {
-                return Err(CheckError(format!(
-                    "bun.lock does not match {path}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
-                )));
-            }
-            Cause::SeparateLock { .. } => {
-                let folders: Vec<&str> = pick
-                    .causes()
-                    .iter()
-                    .filter_map(|cause| match cause {
-                        Cause::SeparateLock { folder } => Some(folder.as_str()),
-                        _ => None,
-                    })
-                    .collect();
-                return Err(CheckError(unmatched_locks(&folders).unwrap_or_default()));
-            }
-            Cause::LinkedPackage { path } => {
-                return Err(CheckError(format!(
-                    "bun.lock names the workspace package {path}, but that folder is a link or lies behind a link, so its files are not known. Next step: list the real folder in the workspaces field and remove the link, then run bun install."
-                )));
-            }
-            _ => {}
-        }
+    let folders: Vec<&str> = pick
+        .causes()
+        .iter()
+        .filter_map(|cause| match cause {
+            Cause::SeparateLock { folder } => Some(folder.as_str()),
+            _ => None,
+        })
+        .collect();
+    let lines: Vec<String> = root_unsure(pick)
+        .into_iter()
+        .chain(unmatched_locks(&folders))
+        .collect();
+    if !lines.is_empty() {
+        return Err(CheckError(lines.join("\n")));
     }
     if pick.is_all() && pick.packages().is_empty() {
         return Err(CheckError(
@@ -853,6 +833,25 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
         ));
     }
     Ok(())
+}
+
+/// The first cause of the root that leaves the packages unknown; the folders of `packages` are told apart.
+fn root_unsure(pick: &Pick) -> Option<String> {
+    pick.causes().iter().find_map(|cause| match cause {
+        Cause::UnsupportedWorkspacePattern { side, pattern } => Some(format!(
+            "the workspace pattern {pattern} ({side:?}) is not understood, so the packages are not known. Next step: list the package folders in the workspaces field, or use only literal folders, * and ** segments."
+        )),
+        Cause::UnreadableFolder { side, path } => Some(format!(
+            "the folder {path} ({side:?}) cannot be read, so the packages are not known. Next step: make the folder readable, or list the package folders in the workspaces field."
+        )),
+        Cause::OldLock { path } => Some(format!(
+            "bun.lock does not match {path}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
+        )),
+        Cause::LinkedPackage { path } => Some(format!(
+            "bun.lock names the workspace package {path}, but that folder is a link or lies behind a link, so its files are not known. Next step: list the real folder in the workspaces field and remove the link, then run bun install."
+        )),
+        _ => None,
+    })
 }
 
 pub fn has_modules_folder(path: &str) -> bool {
