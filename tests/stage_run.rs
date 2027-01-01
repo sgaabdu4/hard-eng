@@ -5442,7 +5442,8 @@ fn stage_program(
         .args(["--base", &repo.before, "--base-branch", BRANCH, "--keep"])
         .arg(dir.join(keep))
         .env("GITHUB_EVENT_PATH", &event)
-        .env("GITHUB_OUTPUT", output_of(dir, keep));
+        .env("GITHUB_OUTPUT", output_of(dir, keep))
+        .env("XDG_DATA_HOME", dir.join("data"));
     for (name, value) in [
         ("GITHUB_ACTIONS", "true".to_owned()),
         ("GITHUB_EVENT_NAME", "push".to_owned()),
