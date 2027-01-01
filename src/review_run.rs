@@ -1132,8 +1132,9 @@ const LAST_ROUND: usize = 4;
 fn part_out(change: &Change) -> String {
     let again = &change.again;
     let whole = into_whole(change, "the commit that takes it out");
+    let branch = shell_word(Path::new(size::whole_of(change).unwrap_or(&change.branch)));
     format!(
-        "take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run `{again}`, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.{whole}"
+        "this head may not land, and its pipeline stays green: close its request now with `gh pr close {branch}` (GitLab: `glab mr close {branch}`), and open it again only after a clean round; when the close fails, name the open request in your report. Then take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run `{again}`, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.{whole}"
     )
 }
 
