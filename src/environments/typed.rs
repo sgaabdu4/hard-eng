@@ -1,7 +1,7 @@
 //! Rule `live-value`: an added line of code holds an address or a host that a live settings file holds.
 
 use super::text::{self, Address};
-use super::{PRODUCTION, STAGING, parsed, path_of, values};
+use super::{LOCAL, PRODUCTION, STAGING, parsed, path_of, values};
 use crate::recordings::Finding;
 use crate::{added_places, git};
 use ast_grep_core::tree_sitter::LanguageExt as _;
@@ -18,14 +18,14 @@ fn is_place(value: &str) -> bool {
             || text::bare_host(value).is_some_and(|(host, _)| text::domain(host).is_some()))
 }
 
-/// Each such value with the setting and the file, where production goes first.
+/// Each such value with the setting and the file, where production goes first. One that local holds too is not live.
 fn live(root: &Path) -> BTreeMap<String, (String, String)> {
     let mut all = BTreeMap::new();
+    // A file with a fault has a finding of its own.
+    let top = |file: &str| parsed(&git::read_project_file(root, file)?).ok();
     for name in [PRODUCTION, STAGING] {
         let file = path_of(name);
-        let bytes = git::read_project_file(root, &file);
-        // A file with a fault has a finding of its own.
-        let Some(Ok(top)) = bytes.map(|bytes| parsed(&bytes)) else {
+        let Some(top) = top(&file) else {
             continue;
         };
         values::leaves(&top, &Vec::new(), &mut |key, value| {
@@ -33,6 +33,11 @@ fn live(root: &Path) -> BTreeMap<String, (String, String)> {
                 all.entry(value.to_owned())
                     .or_insert_with(|| (text::shown(key), file.clone()));
             }
+        });
+    }
+    if let Some(top) = top(&path_of(LOCAL)) {
+        values::leaves(&top, &Vec::new(), &mut |_, value| {
+            value.as_str().map(|value| all.remove(value));
         });
     }
     all
