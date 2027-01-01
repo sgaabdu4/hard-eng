@@ -3,10 +3,6 @@
   "outcome": "After a rebase or a join of the base, the review's counts by line still tell repair lines apart from lines of the first change, and must-fix points on old lines of an edited file are told to check new callers.",
   "scope": "The words of the review after round 1 (told_origins) and the line classes in src/review_lines.rs. The step, the blocking points and the files that left the change stay the same. Assumed: Git's merge-tree replays round 1's change; where it cannot, every changed line counts as a repair, as before.",
   "undo": "Revert the commit of this request.",
-  "flow": [
-    "flowchart LR\n  R[Rebase<br/>after round 1] --> A[Each changed<br/>line is<br/>a repair]",
-    "flowchart LR\n  R[Rebase<br/>after round 1] --> J{Git replays<br/>round 1}\n  J -->|clean| C[Repairs from<br/>the replay]\n  J -->|conflict| A[Each changed<br/>line is<br/>a repair]"
-  ],
   "criteria": [
     {
       "id": "replayed-or-unknown",
