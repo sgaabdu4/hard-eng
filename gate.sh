@@ -312,8 +312,14 @@ measured() {
 "
     # Counts of started programs and own instructions decide speed, not timing; a tool that moves is run old beside new on the
     # same input, because the counts see the same start of another tool as no change.
-    grep -q '^exact: EXACT PASS: ' "$column" || found="$found  no line exact: EXACT PASS (the exact judge of the same cases)
+    exact=$(grep '^exact: EXACT PASS: ' "$column" | head -n 1)
+    if [ -z "$exact" ]; then
+        found="$found  no line exact: EXACT PASS (the exact judge of the same cases)
 "
+    elif ! judged_here "$exact"; then
+        found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
+"
+    fi
     moved=$(tools_moved "$last")
     for one in $moved; do
         line="shadow: SAME $(echo "$one" | tr ':' ' ')"
@@ -328,6 +334,18 @@ measured() {
         printf 'gate: %s does not pass this version:\n%sgate: run the column again on this code and write its result there.\n' "$column" "$found" >&2
         exit 1
     fi
+}
+
+# Whether the exact line "exact: EXACT PASS: <new> against <old> (...)" judges a commit whose program and packages are
+# those of HEAD, against the commit of the last public version.
+judged_here() {
+    judged=$(printf '%s\n' "$1" | awk '{ print $4 }')
+    against=$(printf '%s\n' "$1" | awk '{ print $6 }')
+    [ "${#judged}" -ge 7 ] && [ "${#against}" -ge 7 ] || return 1
+    case "$(git rev-parse "$last^{commit}")" in "$against"*) ;; *) return 1 ;; esac
+    commit=$(git rev-parse -q --verify "$judged^{commit}") || return 1
+    in_program git diff --quiet "$commit" HEAD || return 1
+    ! packages_differ "$commit" HEAD
 }
 
 # Each pinned tool whose version differs from the last public version, as name:old:->:new. The lock is read as JSON; a lock

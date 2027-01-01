@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A version goes into main only with the exact judge's pass in its column, and a tool that moves only with a shadow line: the old and the new tool run on the same input, same findings, no more CPU.",
-  "scope": "gate.sh (measured, tools_moved, tool_versions), tests/gate.rs and rule 3 of RULES.md. The program does not change. Assumed: the column script writes the exact line as `exact: EXACT PASS: ...`, as release/column.txt of 0.1.45 holds.",
+  "scope": "gate.sh (measured, judged_here, tools_moved, has_line), tests/gate.rs and rule 3 of RULES.md. The program does not change. Assumed: the column script writes the exact line as `exact: EXACT PASS: <new> against <old> (...)`; the gate takes it only when <old> is the commit of the last public version and <new> has the program and packages of HEAD.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     { "id": "exact-line", "text": "A column into main with no line `exact: EXACT PASS` is refused.",

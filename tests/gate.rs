@@ -1335,7 +1335,15 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
         .and_then(|rest| rest.split(')').next())
         .ok_or_else(|| ran.err.clone())?
         .to_owned();
-    let exact = "exact: EXACT PASS: b against a (69 cases)\n";
+    let commit_of = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let out = hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(["rev-parse", "--short=9", name])
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    };
+    let (tag, judged) = (commit_of("hard-eng-0.1.0")?, commit_of("HEAD")?);
+    let exact = format!("exact: EXACT PASS: {judged} against {tag} (69 cases)\n");
+    let not_here = "does not judge this code against hard-eng-0.1.0";
     let shadow = "shadow: SAME walker 1.0 -> 2.0: 134 calls, same findings, CPU 864 s -> 407 s\n";
     for (text, why) in [
         (
@@ -1349,6 +1357,22 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
         (
             format!("code {code}\n{exact}shadow: SAME walker 0.9 -> 2.0\n{pass}"),
             "no line shadow: SAME walker 1.0 -> 2.0",
+        ),
+        (
+            format!(
+                "code {code}\nexact: EXACT PASS: {judged} against {judged} (69 cases)\n{shadow}{pass}"
+            ),
+            not_here,
+        ),
+        (
+            format!(
+                "code {code}\nexact: EXACT PASS: {tag} against {tag} (69 cases)\n{shadow}{pass}"
+            ),
+            not_here,
+        ),
+        (
+            format!("code {code}\nexact: EXACT PASS: b against a (69 cases)\n{shadow}{pass}"),
+            not_here,
         ),
         (
             format!("code {code}\n{exact}shadow: SAME walker 1x0 -> 2.0\n{pass}"),
@@ -1417,7 +1441,16 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
         );
     }
     let column = root.join("release/column.txt");
-    let pass = "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nexact: EXACT PASS: b against a (69 cases)\nCOLUMN PASS: 0.2.0 against 0.1.0\n";
+    let commit_of = |name: &str| -> Result<String, Box<dyn std::error::Error>> {
+        let out = hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(["rev-parse", "--short=9", name])
+            .output()?;
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    };
+    let (tag, judged) = (commit_of("hard-eng-0.1.0")?, commit_of("HEAD")?);
+    let pass = format!(
+        "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nexact: EXACT PASS: {judged} against {tag} (69 cases)\nCOLUMN PASS: 0.2.0 against 0.1.0\n"
+    );
     fs::write(&column, format!("code 0\n{pass}"))?;
     commit_all(&root, "measured elsewhere")?;
     // A branch of work is only told; a request into main stops.
