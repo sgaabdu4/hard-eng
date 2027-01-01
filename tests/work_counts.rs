@@ -242,6 +242,39 @@ fn check_asks_git_for_no_base_text_for_the_jobs_without_a_time_limit_of_a_change
 }
 
 #[test]
+fn check_asks_git_for_no_base_text_for_a_new_workflow_with_a_job_without_a_time_limit() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let mut repo = ready("work-counts-new-workflow")?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let new = "name: ci\non: push\npermissions: {}\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo lint\n";
+    fs::create_dir_all(repo.root.join(".github/workflows"))?;
+    fs::write(repo.root.join(".github/workflows/new.yml"), new)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "lint"])?;
+    // Git is not in the list of started programs, so a `git` that writes a line counts it.
+    let bin = repo.root.with_file_name("counted-git");
+    let log = repo.root.with_file_name("git.log");
+    fs::create_dir_all(&bin)?;
+    let path_now = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    let log_path = hard_eng::git::path_text(&log)?;
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{path_now}' exec git \"$@\"\n"),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{path_now}", hard_eng::git::path_text(&bin)?);
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let told = text(&out.stderr);
+    assert!(told.contains("new.yml:5 job-time-limit"), "{told}");
+    let log = fs::read_to_string(&log)?;
+    // No file was deleted and no changed workflow lost its text, so no old text can have moved here.
+    let asked = format!("ls-tree -r -z {} -- .github/workflows/new.yml", repo.base);
+    assert!(!log.lines().any(|line| line.ends_with(&asked)), "{log}");
+    Ok(())
+}
+
+#[test]
 fn check_asks_git_about_the_marks_of_the_changed_files_only() -> Tested {
     use std::os::unix::fs::PermissionsExt;
     let mut repo = ready("work-counts-marks")?;

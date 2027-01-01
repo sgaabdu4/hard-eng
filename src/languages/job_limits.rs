@@ -62,6 +62,13 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
         held.unwrap_or_else(moved)
     };
     if let Some(read) = run.old_workflows {
+        // An old text can only have come here when a file was deleted, or when a changed workflow lost most of its base text.
+        let may_have_moved = run.changes.iter().any(|change| change.deleted)
+            || read.iter().any(|(path, was)| {
+                let was = was.as_deref().unwrap_or_default();
+                !was.is_empty()
+                    && text_of(run.root, path).is_none_or(|now| git::mostly_left(was, &now))
+            });
         let mut found = BTreeMap::new();
         for file in files {
             let was = match read.get(file) {
@@ -70,7 +77,8 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
                 // A file the base lacks is new, unless an old one moved here or aside for it.
                 _ => match read_already(run) {
                     Some(texts) => from(&texts, file),
-                    None => from(&*old_texts(run)?, file),
+                    None if may_have_moved => from(&*old_texts(run)?, file),
+                    None => None,
                 },
             };
             found.insert(file.clone(), was);
