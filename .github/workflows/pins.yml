@@ -1,0 +1,44 @@
+name: pins
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  # A pinned tool stays on the newest release that is due, unless hard-eng.holds.json holds it with a reason.
+  # The job ends red on a tool whose release is overdue or not known, as when its registry was not read; packages of
+  # the test samples do not count. The 13 tools with no npm or GitHub release address (chrome-headless-shell, webkit,
+  # semgrep-rules and 10 Python wheels) are not asked about and never turn it red. It asks the registries, so it runs
+  # here each week and never in a push.
+  pins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The day a hold was added comes from the history of hard-eng.holds.json.
+          fetch-depth: 0
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Build the program
+        run: cargo build --release --locked
+      - name: Install Bun, which reads the npm registry
+        run: target/release/hard-eng tools install bun
+      - name: Ask which pinned tools are behind
+        env:
+          # The releases of the pinned tools are read through GitHub's API.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          target/release/hard-eng versions refresh
+          code=0
+          said=$(target/release/hard-eng versions 2>&1) || code=$?
+          printf '%s\n' "$said"
+          # 2: a usage error, or the stored answers are missing, damaged, over 7 days old or unreadable. 1: late,
+          # which counts here only for a tool.
+          [ "$code" -le 1 ] || exit "$code"
+          ! printf '%s\n' "$said" | grep -E '^(overdue|not known) tool '

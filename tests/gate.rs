@@ -161,6 +161,7 @@ fn the_workflows_for_new_projects_pin_the_same_actions_as_our_own() {
         include_str!("../.github/workflows/build.yml"),
         include_str!("../.github/workflows/ci.yml"),
         include_str!("../.github/workflows/guides.yml"),
+        include_str!("../.github/workflows/pins.yml"),
     ];
     let shipped = [
         include_str!("../text/apple.yml"),

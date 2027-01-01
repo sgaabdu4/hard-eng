@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "Each week Hard Eng asks which of its own pinned tools are behind, and the run is red on a tool whose release is overdue, unless hard-eng.holds.json holds it with a reason.",
+  "scope": "A new workflow .github/workflows/pins.yml with one job that reads GitHub with the run's token in its ask step only, installs Bun (it reads npm) and reads the whole history, because the day a hold was added comes from it; it is red when a tool is not known (as when its registry is not read) or overdue, and its action pins stand in the gate test that compares them with the shipped workflows. The program does not change. Assumed: `hard-eng versions` words an overdue tool as `overdue tool <name>` and an unread one as `not known tool <name>`. Assumed: hard-eng versions knows faults only for the packages of a Bun lock; a tool is judged by the age of its releases alone. Assumed: a tool whose address is neither npm nor a GitHub release is not asked about, and its note does not turn the run red; these are 13 today (chrome-headless-shell, webkit, semgrep-rules and 10 Python wheels).",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "same-action-pins", "text": "The new workflow pins the same actions as the other workflows and the shipped ones.",
+      "proof": { "kind": "pin", "file": "tests/gate.rs", "test": "the_workflows_for_new_projects_pin_the_same_actions_as_our_own" } },
+    { "id": "guides-alone", "text": "guides.yml keeps its one job.",
+      "proof": { "kind": "pin", "file": "tests/web_guide.rs", "test": "a_weekly_workflow_asks_if_a_pinned_source_is_behind" } }
+  ]
+}
