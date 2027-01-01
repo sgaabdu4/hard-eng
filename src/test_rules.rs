@@ -179,7 +179,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                     })
                 })
                 .collect();
-            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNSTARTED: told.unstarted, UNPROVEN: told.unproven, UNLOADED: told.unloaded, UNREAD: told.unread, LEFT_TO_DENO: told.left_to_deno });
+            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNSTARTED: told.unstarted, UNPROVEN: told.unproven, UNLOADED: told.unloaded, UNREAD: told.unread, LEFT_TO_DENO: told.left_to_deno, crate::undone::KEY: loaded.undone_line() });
             fs::write(&evidence, body.to_string()).map_err(io)?;
             (read_evidence(&evidence), files)
         }

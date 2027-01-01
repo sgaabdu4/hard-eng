@@ -637,6 +637,7 @@ fn no_package(
     let dart_store = store.as_ref().filter(|_| loaded.dart.has_tests());
     let hasher = TreeHasher::new(&loaded.root);
     let tree = hasher.hash()?;
+    loaded.see_tree(&tree);
     let records = work::absolute(&options.records)?;
     let dir = work::record_folder(&records, &tree)?;
     let stamp = Stamp::of(writer, &dir, &tree, loaded);
@@ -973,6 +974,7 @@ fn verify_changed(
     let narrowed = (&mut scope, all);
     let (started, tree, mut reuse) =
         opened(options, (in_ci, in_ci), loaded, narrowed, &records, &hasher)?;
+    loaded.see_tree(&tree);
     let naming = Naming::of(options, loaded, &started, &records, in_ci);
     let plans = naming.plans;
     let dir = work::record_folder(&records, &tree)?;
@@ -1202,6 +1204,9 @@ fn verify_changed(
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
     };
+    let undone = finished
+        .iter()
+        .find_map(|(job, _)| crate::undone::told(job.name, &job.evidence));
     let mut lines: Vec<String> = finished
         .iter()
         .map(|(job, _)| job)
@@ -1223,7 +1228,7 @@ fn verify_changed(
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart_unjudged()).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(loaded.unowned()).chain(crate::untested_repair::line(loaded)).chain(loaded.unheld()).chain(undone.clone()).chain(scope.said.clone()).chain(loaded.freed()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes, &loaded.base_files)).chain(loaded.dart_unjudged()).chain(screens.notes).chain(ledger.told.clone()).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
@@ -1232,6 +1237,7 @@ fn verify_changed(
     lines.extend(loaded.unowned());
     lines.extend(crate::untested_repair::line(loaded));
     lines.extend(loaded.unheld());
+    lines.extend(undone);
     lines.extend(scope.said.clone());
     lines.extend(loaded.freed());
     lines.extend(scope.unjudged(&loaded.changes));

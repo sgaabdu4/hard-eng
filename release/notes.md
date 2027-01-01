@@ -2,6 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.47
 
+- **Plain revert:** a change whose files are those of a recent commit of the base branch is judged by the rules on lost tests and on covered lines against that commit, and the commits it undoes are named; every other job still judges it against the base, and one more line brings all rules back.
 - **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.
 - **Plan verify count:** `plan --moment verify` says how many rows a run backs and how many only name a test or a rule, and names a test that stands for several rows.
 - **Look reply:** a look reply refused for the mark of an older brief prints its points, so they go into the next reply.

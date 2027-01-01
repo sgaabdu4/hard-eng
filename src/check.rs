@@ -71,6 +71,7 @@ struct Context<'a> {
     head_packages: BTreeSet<String>,
     separate: BTreeSet<String>,
     is_emptied: bool,
+    undone: std::cell::OnceCell<Option<crate::undone::Undone>>,
     untyped: BTreeSet<String>,
     has_package: bool,
 }
@@ -140,6 +141,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         head_packages: loaded.head_packages,
         separate: loaded.separate,
         is_emptied,
+        undone: std::cell::OnceCell::new(),
         untyped: loaded.untyped.into_iter().map(|one| one.package).collect(),
         has_package: loaded.has_package,
     })
@@ -682,6 +684,7 @@ fn attempt(
         }
         if name == jobs::SWITCH_OFFS {
             notes.extend(let_go_note(&job.evidence));
+            notes.extend(crate::undone::told(job.name, &job.evidence));
         }
         ran += 1;
         if !job.skipped && job.outcome != Outcome::Pass {
@@ -1078,6 +1081,20 @@ struct Recipe {
 }
 
 impl Context<'_> {
+    /// The recent commit of the base branch whose files these are. Worked out once, when the lost-check rule first asks.
+    fn undone(&self) -> Option<&crate::undone::Undone> {
+        self.undone
+            .get_or_init(|| crate::undone::of(&self.root, &self.base, &self.tree))
+            .as_ref()
+    }
+
+    fn undone_line(&self) -> Option<String> {
+        self.undone
+            .get()
+            .and_then(Option::as_ref)
+            .map(crate::undone::line)
+    }
+
     /// Findings of these jobs depend on the keyed inputs alone, as a pass does. A report that does not
     /// say again what the job found, such as the text of a refusal, is not kept.
     fn save(&self, job: &Job, format: &Format, compiled: &BTreeSet<String>) {
@@ -2245,7 +2262,9 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .filter(|line| !is_rules(&line.path))
         .collect();
     let (root, base) = (&context.root, &context.base);
-    let lost = crate::lost_checks::findings(root, base, &context.changes, &context.listed)?;
+    let lost = crate::lost_checks::findings(root, base, &context.changes, &context.listed, || {
+        context.undone().is_some()
+    })?;
     let findings: Vec<serde_json::Value> = switch_off::switch_offs(&context.root, &scripts)
         .into_iter()
         .chain(ignored)
@@ -2256,7 +2275,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .chain(lost.findings.iter().cloned())
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
-    let body = serde_json::json!({ "scanned": added.len(), "generated": generated, "findings": findings, "let_go": lost.let_go });
+    let undone = context.undone_line();
+    let body = serde_json::json!({ "scanned": added.len(), "generated": generated, "findings": findings, "let_go": lost.let_go, crate::undone::KEY: undone });
     work::placed_job(
         evidence,
         NAME,

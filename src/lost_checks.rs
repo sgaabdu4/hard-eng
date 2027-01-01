@@ -129,10 +129,11 @@ pub(crate) fn findings(
     base: &str,
     changes: &[Change],
     listed: &BTreeSet<String>,
+    is_undone: impl FnOnce() -> bool,
 ) -> Result<Told, GitError> {
     let is_test = |file: &str| is_test(file) && is_ours(root, file);
     let tests: Vec<&str> = paths(changes).filter(|file| is_test(file)).collect();
-    if tests.is_empty() {
+    if tests.is_empty() || is_undone() {
         return Ok(Told {
             findings: Vec::new(),
             let_go: Vec::new(),

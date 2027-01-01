@@ -143,7 +143,7 @@ pub(crate) fn judge_loaded(
         written,
         unread,
     } = removed(loaded, reported)?;
-    if removed.is_empty() {
+    if removed.is_empty() || loaded.undone().is_some() {
         return Ok(Told {
             unread,
             ..Told::only(Outcome::Pass)

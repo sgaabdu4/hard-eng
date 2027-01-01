@@ -293,3 +293,58 @@ fn a_dart_test_file_can_go_when_an_untouched_file_of_its_name_has_the_same_test_
     }
     Ok(())
 }
+
+#[test]
+fn a_revert_to_a_recent_base_commit_keeps_no_lost_check_and_other_jobs_still_judge()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("lost-check-undo")?;
+    let check = "  expect(toCents(0.5)).toBe(50);\n";
+    repo.edit(TEST, |text| {
+        text.replace("toBe(1234);\n", &format!("toBe(1234);\n{check}"))
+    })?;
+    git(&repo.root, &["commit", "-qam", "stronger"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?.trim().to_owned();
+    git(&repo.root, &["revert", "--no-edit", "HEAD"])?;
+    let out = repo.run("check")?;
+    let all = text(&out.stderr) + &text(&out.stdout);
+    assert!(!all.contains(" lost-check: "), "{all}");
+    let undone = format!("this undoes {}", repo.base.get(..9).unwrap_or_default());
+    assert!(all.contains(&undone), "{all}");
+    fs::remove_dir_all(&repo.records)?;
+    let again = repo.run("check")?;
+    let again = text(&again.stderr) + &text(&again.stdout);
+    assert!(
+        again.contains(&undone),
+        "a stored result tells the undo too: {again}"
+    );
+    repo.edit(TEST, |text| {
+        text.replace("toBe(\"-3.50\")", "toBe(\"-3.5\")")
+    })?;
+    repo.edit(TEST, |text| {
+        text.replace(
+            "  expect(formatCents(total)).toBe(\"1.25\");\n",
+            "  formatCents(total);\n",
+        )
+    })?;
+    assert_eq!(lost(&repo)?.len(), 2, "a revert and more keeps the base");
+
+    let mut repo = ready("lost-check-undo-switch")?;
+    let code = "packages/shared/src/money.ts";
+    repo.append(code, "// @ts-ignore\nexport const loose = 1;\n")?;
+    git(&repo.root, &["commit", "-qam", "loose"])?;
+    repo.edit(code, |text| text.replace("// @ts-ignore\n", ""))?;
+    repo.edit(TEST, |text| {
+        text.replace("toBe(1234);\n", &format!("toBe(1234);\n{check}"))
+    })?;
+    git(&repo.root, &["commit", "-qam", "tight"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?.trim().to_owned();
+    git(&repo.root, &["revert", "--no-edit", "HEAD"])?;
+    let out = repo.run("check")?;
+    let all = text(&out.stderr) + &text(&out.stdout);
+    assert!(all.contains("this undoes"), "{all}");
+    assert!(
+        all.contains("switch-off"),
+        "the restored switch-off is judged: {all}"
+    );
+    Ok(())
+}

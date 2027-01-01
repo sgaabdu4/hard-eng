@@ -228,6 +228,8 @@ pub struct Loaded {
     pub(crate) react: BTreeSet<String>,
     /// The code whose database calls are counted while the tests run.
     pub(crate) counting: OnceLock<Result<crate::db_calls::Counting, String>>,
+    tree: OnceLock<String>,
+    undone: OnceLock<Option<crate::undone::Undone>>,
 }
 
 impl Loaded {
@@ -243,6 +245,29 @@ impl Loaded {
     /// A branch can send text that no file holds any more.
     pub(crate) fn is_unchanged(&self) -> bool {
         self.changes.is_empty() && self.passed.is_empty()
+    }
+
+    /// The tree of the checkout that the run hashed.
+    pub(crate) fn see_tree(&self, tree: &str) {
+        let _ = self.tree.set(tree.to_owned());
+    }
+
+    /// The recent commit of the base branch whose files these are, when the change undoes the commits after it. Worked out once, when a rule first asks.
+    pub(crate) fn undone(&self) -> Option<&crate::undone::Undone> {
+        self.undone
+            .get_or_init(|| {
+                let tree = self.tree.get()?;
+                crate::undone::of(&self.root, &self.base, tree)
+            })
+            .as_ref()
+    }
+
+    /// Told only when a rule asked.
+    pub(crate) fn undone_line(&self) -> Option<String> {
+        self.undone
+            .get()
+            .and_then(Option::as_ref)
+            .map(crate::undone::line)
     }
 
     /// The files that are as in the base on the disk, while HEAD or the staged state holds another text, which a push or the next commit sends.
@@ -581,6 +606,8 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         untested: OnceLock::new(),
         apple: OnceLock::new(),
         counting: OnceLock::new(),
+        tree: OnceLock::new(),
+        undone: OnceLock::new(),
         dart,
         react,
     })

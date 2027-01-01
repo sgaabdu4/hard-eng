@@ -609,6 +609,18 @@ pub fn job(
     )
 }
 
+fn skipped(evidence: PathBuf, inputs: String, undone: Option<String>) -> Result<Job, CheckError> {
+    let body = serde_json::json!({ "skipped": "no changed source line in a picked package", crate::undone::KEY: undone });
+    fs::write(&evidence, body.to_string()).map_err(io)?;
+    Ok(Job {
+        name: jobs::COVERED,
+        outcome: Outcome::Pass,
+        skipped: true,
+        evidence,
+        inputs,
+    })
+}
+
 fn judge(
     loaded: &Loaded,
     bun: &work::Tool,
@@ -623,18 +635,7 @@ fn judge(
     let evidence = dir.join(crate::store::COVERAGE);
     let mut required: BTreeSet<_> = files.into_iter().collect();
     if changed.is_empty() {
-        fs::write(&evidence, "no changed source line in a picked package\n").map_err(io)?;
-        return Ok((
-            Job {
-                name: jobs::COVERED,
-                outcome: Outcome::Pass,
-                skipped: true,
-                evidence,
-                inputs,
-            },
-            required,
-            changed,
-        ));
+        return Ok((skipped(evidence, inputs, None)?, required, changed));
     }
     let listed = match source {
         Source::NoRun => Ok(BTreeMap::new()),
@@ -683,6 +684,15 @@ fn judge(
                 required.retain(|file| listed.contains_key(file) || is_left(file));
                 findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
                 added = less;
+            }
+            if !findings.is_empty() && loaded.undone().is_some() {
+                let inputs = file_inputs(loaded, &[]);
+                let undone = loaded.undone_line();
+                return Ok((
+                    skipped(evidence, inputs, undone)?,
+                    BTreeSet::new(),
+                    Vec::new(),
+                ));
             }
             let findings: Vec<_> = findings
                 .iter()

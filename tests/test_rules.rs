@@ -925,3 +925,60 @@ fn a_test_file_whose_old_text_cannot_be_read_is_named() -> Fine {
     assert!(said(&out).contains(&line), "{}", said(&out));
     Ok(())
 }
+
+fn undo_base(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let (mut repo, edge) = decided(name)?;
+    let code = "packages/app-two/src/big.ts";
+    let old =
+        "\nexport const legacy: number[] = [];\nif (legacy.length > 0) {\n  legacy.push(1);\n}\n";
+    repo.append(code, old)?;
+    repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
+    commit(&mut repo)?;
+    repo.edit(code, |text| text.replace(old, ""))?;
+    repo.append(BIG_TEST, &edge)?;
+    commit(&mut repo)?;
+    git(&repo.root, &["revert", "--no-edit", "HEAD"])?;
+    Ok(repo)
+}
+
+#[test]
+fn a_revert_to_a_recent_base_commit_is_judged_against_it_and_one_more_line_is_not() -> Fine {
+    let repo = undo_base("rules-undo")?;
+    let out = repo.run("verify")?;
+    let all = said(&out);
+    assert!(out.status.success(), "{all}");
+    let records = repo.records(&[JOB, "changed-lines-covered"])?;
+    for (job, result) in [
+        (JOB, Outcome::Success),
+        ("changed-lines-covered", Outcome::Skipped),
+    ] {
+        let record = records.get(job).ok_or("no record")?;
+        assert_eq!(record.result, result, "{all}");
+    }
+    let base = repo.base.get(..9).ok_or("short base")?;
+    assert!(all.contains(&format!("this undoes {base}")), "{all}");
+    fs::remove_dir_all(&repo.records)?;
+    let again = said(&repo.run("verify")?);
+    let records = repo.records(&[JOB])?;
+    let stored = &records.get(JOB).ok_or("no record")?.evidence;
+    let Evidence::StoreHit { path, .. } = stored else {
+        return Err(format!("not stored: {again}").into());
+    };
+    let kept = fs::read_to_string(path)?;
+    assert!(kept.contains(&format!("this undoes {base}")), "{kept}");
+    assert!(
+        again.contains(&format!("this undoes {base}")),
+        "a stored result tells the undo too: {again}"
+    );
+    let more = undo_base("rules-undo-more")?;
+    more.append("packages/app-two/src/big.ts", "export const more = 1;\n")?;
+    let out = more.run("verify")?;
+    let all = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(all.contains(" removed-test: edge: "), "{all}");
+    assert!(
+        all.contains("no test reaches this line (changed-lines-covered)"),
+        "{all}"
+    );
+    Ok(())
+}

@@ -418,7 +418,7 @@ pub(crate) fn repository(root: &Path) -> Result<PathBuf, GitError> {
     Ok(accepted(&trusted_git(root)?, root)?.top)
 }
 
-fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
+pub(crate) fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitError> {
     succeeded(args, git_output(root, args, index)?)
 }
 
