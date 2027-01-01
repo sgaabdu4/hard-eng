@@ -250,7 +250,12 @@ def log_write(session: Session, card_id: str, kind: str, ours: Callable[[Obj], b
     """Log the action of an upload or a description of ours, so that it never reads as made by hand."""
     if session.client.dry_run:
         return
-    for row in card_changes(session, card_id, 1000, kind):
+    try:
+        rows = card_changes(session, card_id, 1000, kind)
+    except TrelloError:
+        # The write is done; unlogged it only shows once as made by hand.
+        return
+    for row in rows:
         if ours(obj(row.get("data"))):
             state.log_posted(session.place.state, text(row.get("id")))
 

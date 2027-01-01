@@ -4,6 +4,7 @@ import shutil
 from collections.abc import Iterator
 from pathlib import Path
 from typing import override
+from unittest import mock
 
 from fakes import (
     Data,
@@ -137,6 +138,50 @@ class Requests(Case):
         kinds = {str(a["type"]) for a in self.project.fake.actions}
         self.assertIn("addAttachmentToCard" if command == "upload" else "updateCard", kinds)
         self.assertEqual(self.report()["owner"], [])
+
+    def refuse_the_read_after_a_write(self) -> None:
+        """The board answers the next request after the first upload or description with 503."""
+        fake = self.project.fake
+        answer = fake.answer
+        left: list[tuple[int, dict[str, str], str]] = [(503, {}, "down")]
+
+        def refusing(method: str, path: str, query: dict[str, str], form: dict[str, str]) -> object:
+            reply = answer(method, path, query, form)
+            uploaded = method == "POST" and path.endswith("/attachments")
+            if left and (uploaded or (method == "PUT" and "desc" in form)):
+                fake.rejections.append(left.pop())
+            return reply
+
+        patched = mock.patch.object(fake, "answer", refusing)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    @parametrize("command", ["upload", "comment", "move", "new"])
+    def test_a_finished_write_stands_when_the_read_after_it_is_refused(self, command: str) -> None:
+        shot = str(picture(self.tmp / "shot.png"))
+        asked = self.write_note("@sam can you confirm the total?")
+        if command == "upload":
+            args = ["upload", "1", shot]
+        elif command == "comment":
+            args = ["comment", "1", asked, "--image", shot]
+        elif command == "move":
+            args = ["move", "1", "testing", "--proof", shot]
+            args += ["--shows", "The new total", "--comment", asked]
+        else:
+            details = self.write_note("Can Sam confirm the total?", "d.txt")
+            args = ["new", "todo", "Export the list", "--description-file", details]
+            args += ["--comment", asked]
+        self.refuse_the_read_after_a_write()
+        result = self.project.write(*args)
+        self.assertEqual(result.code, 0, result.text)
+        fake = self.project.fake
+        self.assertEqual(fake.rejections, [])
+        if command == "upload":
+            self.assertIn("att-1", str(result.payload["attachments"]))
+        elif command == "new":
+            self.assertEqual(result.payload["addedMembers"], ["sam"])
+        uploads = [c for c in fake.writes if c.path.endswith("/attachments")]
+        self.assertEqual(len(uploads), 0 if command == "new" else 1)
 
     @parametrize("at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])])
     def test_our_reply_hides_no_request_that_came_after_the_read(
