@@ -1,20 +1,71 @@
 {
   "schema_version": 1,
-  "outcome": "A project whose app folders have their own package.json and bun.lock, with no workspaces, is judged and tested folder by folder again, as the older version did; and a move from the older version keeps a skill the project made its own whole.",
+  "outcome": "A project whose app folders have their own package.json and bun.lock, with no workspaces, is judged and tested folder by folder again, as the older version did; and a move from the older version keeps a skill the project made its own whole. A fault that only ends the test run red is caught.",
   "scope": "The `packages` setting of hard-eng.json, the hosted install of each listed folder, and the skill folders that a move from the older version takes out.",
   "undo": "Revert the commits of this request; a project then lists no `packages` and is judged as one root package.",
   "criteria": [
-    { "id": "own-settings", "text": "Each job runs in a listed folder with that folder's tsconfig, bunfig preload and installed packages.",
-      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "each_job_runs_in_a_listed_folder_with_its_own_settings" } },
-    { "id": "beside-the-root", "text": "A listed folder is a package beside the root, so the root does not judge its files.",
-      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "a_listed_folder_is_a_package_beside_the_root" } },
-    { "id": "own-lock", "text": "Each listed lock answers for its own manifest, also for known faults and overrides.",
-      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "each_listed_lock_answers_for_its_own_manifest" } },
-    { "id": "refused-listing", "text": "A listing that the program cannot judge, a folder that is not installed or one with workspaces of its own is refused before any job.",
-      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "a_listing_that_the_program_cannot_judge_is_refused" } },
-    { "id": "hosted-install", "text": "A copy of a commit, and the hosted job, install each listed folder.",
-      "proof": { "kind": "test", "file": "tests/separate_packages.rs", "test": "a_copy_of_a_commit_installs_each_listed_folder" } },
-    { "id": "own-skill-whole", "text": "A skill whose guide the project changed stays whole at a move from the older version.",
-      "proof": { "kind": "test", "file": "tests/old_version.rs", "test": "a_skill_whose_guide_the_project_changed_stays_whole" } }
+    {
+      "id": "own-settings",
+      "text": "Each job runs in a listed folder with that folder's tsconfig, bunfig preload and installed packages.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "each_job_runs_in_a_listed_folder_with_its_own_settings"
+      }
+    },
+    {
+      "id": "beside-the-root",
+      "text": "A listed folder is a package beside the root, so the root does not judge its files.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "a_listed_folder_is_a_package_beside_the_root"
+      }
+    },
+    {
+      "id": "own-lock",
+      "text": "Each listed lock answers for its own manifest, also for known faults and overrides.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "each_listed_lock_answers_for_its_own_manifest"
+      }
+    },
+    {
+      "id": "refused-listing",
+      "text": "A listing that the program cannot judge, a folder that is not installed or one with workspaces of its own is refused before any job.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "a_listing_that_the_program_cannot_judge_is_refused"
+      }
+    },
+    {
+      "id": "hosted-install",
+      "text": "A copy of a commit, and the hosted job, install each listed folder.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "a_copy_of_a_commit_installs_each_listed_folder"
+      }
+    },
+    {
+      "id": "own-skill-whole",
+      "text": "A skill whose guide the project changed stays whole at a move from the older version.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_version.rs",
+        "test": "a_skill_whose_guide_the_project_changed_stays_whole"
+      }
+    },
+    {
+      "id": "red-run-kills",
+      "text": "A planted fault that ends the test run red while every test passes is caught, not left unjudged.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/planted_run.rs",
+        "test": "a_fault_that_makes_the_run_end_red_with_every_test_passing_is_killed"
+      }
+    }
   ]
 }
