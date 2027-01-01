@@ -1162,6 +1162,7 @@ fn a_decision_superseded_as_part_of_other_work_is_not_named() -> Tested {
         "Accepted; superseded by 0009 as part of the auth rework",
         "Accepted; superseded by 12 (partner API)",
         "Accepted; partly superseded by 6",
+        "Accepted; superseded by 7 within partner work",
     ];
     for (at, status) in statuses.iter().enumerate() {
         lab.commit(&format!("docs/adr/000{at}-pay.md"), &page(status))?;
