@@ -10,7 +10,7 @@
       "proof": {
         "kind": "test",
         "file": "tests/decide_gitlab.rs",
-        "test": "a_subgroup_project_with_matching_records_is_allowed"
+        "test": "the_token_of_the_person_goes_as_a_bearer_token_and_never_as_private_token"
       }
     },
     {

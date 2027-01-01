@@ -7,6 +7,6 @@
     { "id": "detached-tip", "text": "A reader in a detached checkout of the tip of exactly one branch hands in to it; two branches are refused; the brief tells a reader in another clone to give its reply file to the writer.",
       "proof": { "kind": "test", "file": "tests/review_run.rs", "test": "a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch" } },
     { "id": "old-look-points", "text": "A look reply refused for the mark of an older brief prints its points.",
-      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed" } }
+      "proof": { "kind": "test", "file": "tests/screen_apps.rs", "test": "a_reply_refused_for_the_mark_of_an_older_brief_prints_its_points" } }
   ]
 }
