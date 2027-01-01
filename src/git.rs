@@ -2049,7 +2049,7 @@ pub(crate) fn moved_aside(
         let old = text(Some(bytes.clone()));
         let now = text(read_project_file(root, path));
         if let (Some(old), Some(now)) = (old, now)
-            && shared(&old, &now) * 2 < counted(&now).values().sum()
+            && mostly_left(&old, &now)
         {
             others.push((path, old, now));
         }
@@ -2105,6 +2105,17 @@ pub(crate) fn moved_texts_beside_their_tests(
 
 /// How often each line stands in a text, without the lines that hold no word. What a formatter
 /// changes in a line does not count.
+/// Whether less than half of the lines of a file's text now were in its old text, so the old text may have moved to another file.
+pub(crate) fn mostly_left(old: &str, now: &str) -> bool {
+    let old = counted(old);
+    let lines = counted(now);
+    let shared: usize = lines
+        .iter()
+        .map(|(line, count)| old.get(line).map_or(0, |held| (*count).min(*held)))
+        .sum();
+    shared * 2 < lines.values().sum()
+}
+
 fn counted(text: &str) -> std::collections::HashMap<String, usize> {
     let mut lines = std::collections::HashMap::new();
     let has_word = |line: &&str| line.contains(char::is_alphanumeric);
