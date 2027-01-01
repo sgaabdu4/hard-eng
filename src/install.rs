@@ -270,13 +270,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             ),
         ));
     }
-    for folder in [
-        ".claude",
-        ".claude/output-styles",
-        ".codex",
-        ".codex/rules",
-        ".agents",
-    ] {
+    for folder in [".claude", ".codex", ".codex/rules", ".agents"] {
         refuse_no_folder(root, folder)?;
     }
     for (name, pointer) in CLAUDE_POINTERS {
@@ -302,6 +296,10 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         let path = root.join(name);
         // Not even read, so a link or another form there stops nothing.
         if starter(name).is_some() && fs::symlink_metadata(&path).is_ok() {
+            continue;
+        }
+        // The style is an extra, so a link or a file at its folder leaves it out.
+        if name == STARTERS[0].0 && refuse_no_folder(root, ".claude/output-styles").is_err() {
             continue;
         }
         let old = read(&path, name)?;
