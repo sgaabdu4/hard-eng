@@ -3,10 +3,6 @@
   "outcome": "A Deno test in a folder with a deno.json can prove a repaired fault, a test row can name the files it repairs, and the step for a reason asks for the command and its results.",
   "scope": "The replay of Deno tests on the old code, the fields fixes and same_cause on test, journey and pin rows, and the words of the --reason step. A failure that is not the test's own assertion still counts as a test that did not start; fixes never prove a row. Assumed: the rights of the head's deno.json are those that verify gives.",
   "undo": "Revert the four commits of this request.",
-  "flow": [
-    "flowchart LR\n  A[Deno test<br/>in a case<br/>or a row] --> B[Refused:<br/>not run]",
-    "flowchart LR\n  A[Deno test<br/>in a case<br/>or a row] --> C{deno.json<br/>above it}\n  C -->|no| B[Refused:<br/>add one]\n  C -->|yes| D[Old code,<br/>rights of<br/>the head]\n  D -->|assertion| F[Fault shown<br/>before the<br/>repair]\n  D -->|other error| G[Did not<br/>start]"
-  ],
   "criteria": [
     {
       "id": "deno-case",
