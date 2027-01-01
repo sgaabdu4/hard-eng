@@ -540,7 +540,7 @@ impl Life {
     }
 
     /// The state of each file, with the lines of the change when each read head has one merge base.
-    fn files(&self, change: &Change) -> Option<(BTreeMap<String, FileState>, Option<RoundLines>)> {
+    fn files(&self, change: &Change) -> Option<(BTreeMap<String, FileState>, Shown)> {
         let heads: Vec<&str> = self
             .rounds
             .iter()
@@ -554,28 +554,35 @@ impl Life {
             .or_insert_with(|| round_lines_kept(&change.top, &change.base, &heads, &change.replays))
             .clone();
         match read {
-            Ok(lines) => Some((lines.files.clone(), Some(lines))),
+            Ok(lines) => Some((lines.files.clone(), Shown::Lines(lines))),
             Err(faults) => {
                 let several = |fault| matches!(fault, &Fault::SeveralMergeBases(Commit::Head(_)));
                 let left = || self.left(&change.top).ok();
-                Some((faults.iter().all(several).then(left)??, None))
+                let (left, read) = faults.iter().all(several).then(left)??;
+                Some((left, Shown::Read(read)))
             }
         }
     }
 
-    /// The files that an earlier round read and the last one did not, by the diffs that they were given.
-    fn left(&self, top: &Path) -> Result<BTreeMap<String, FileState>, GitError> {
+    /// The files that an earlier round read and the last one did not, by the diffs that they were given, and the files
+    /// that the last one read.
+    fn left(
+        &self,
+        top: &Path,
+    ) -> Result<(BTreeMap<String, FileState>, BTreeSet<String>), GitError> {
         let mut left = BTreeMap::new();
         for round in &self.rounds {
             let paths = git::paths_between(top, &round.start, &round.head)?;
             left.extend(paths.into_iter().map(|path| (path, FileState::Left)));
         }
+        let mut read = BTreeSet::new();
         if let Some(Round { start, head, .. }) = self.rounds.last() {
             for path in git::paths_between(top, start, head)? {
                 left.remove(&path);
+                read.insert(path);
             }
         }
-        Ok(left)
+        Ok((left, read))
     }
 
     /// The files that the last round read and that HEAD no longer changes.
@@ -637,13 +644,13 @@ impl Life {
             format!("{found} rounds found a must-fix point, and {why}"),
             &format!(
                 "{} Or decline a wrong point with `{} --decline <point> --reason <text>`.",
-                part_out(change),
+                part_out(change, &unnamed(&Shown::Read(read), &points)),
                 change.again
             ),
         )
     }
 
-    fn decided(&self, change: &Change) -> Result<(Decision, Option<RoundLines>), Refusal> {
+    fn decided(&self, change: &Change) -> Result<(Decision, Shown), Refusal> {
         let decided = self.files(change).and_then(|(files, lines)| {
             let history = self.history.clone();
             Some((decide(&Loop { history, files }).ok()?, lines))
@@ -1183,13 +1190,59 @@ fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
 const TOLD_FROM: usize = 3;
 /// After this many rounds with a must-fix point, no round reads a file with an open one again.
 const LAST_ROUND: usize = 4;
+
+/// What shows the changed files: the lines of the change, or, with several merge bases, the diff that the last round read.
+enum Shown {
+    Lines(RoundLines),
+    Read(BTreeSet<String>),
+}
+
+impl Shown {
+    fn lines(&self) -> Option<&RoundLines> {
+        match self {
+            Self::Lines(lines) => Some(lines),
+            Self::Read(_) => None,
+        }
+    }
+}
+
 /// The command is the one that shows the state of the review: the one that brought the last reply is for the head before.
-fn part_out(change: &Change) -> String {
+fn part_out(change: &Change, rest: &[&str]) -> String {
     let again = &change.again;
     let whole = into_whole(change, "the commit that takes it out");
+    let serve = if rest.is_empty() {
+        String::new()
+    } else {
+        let shown: Vec<String> = rest.iter().take(10).map(|file| data(file)).collect();
+        let more = match rest.len().saturating_sub(10) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!(
+            " Check whether these changed files serve it: {}{more}.",
+            shown.join(", ")
+        )
+    };
     format!(
-        "take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run `{again}`, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.{whole}"
+        "leave this branch and carry the parts that stand alone to a new branch from the base; or take out the behaviour of the open points, not only their files: what causes it back to the base, and no new file.{serve} Commit, and run `{again}`, so that the rest lands; with nothing left, leave this branch. Or begin that behaviour again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.{whole}"
     )
+}
+
+/// The changed files that are no test and that no open must-fix point names.
+fn unnamed<'a>(shown: &'a Shown, points: &[Point]) -> Vec<&'a str> {
+    let named = blocking_files(points);
+    let changed: Vec<&String> = match shown {
+        Shown::Lines(lines) => {
+            let changed = |(file, state)| matches!(state, &FileState::Changed(_)).then_some(file);
+            lines.files.iter().filter_map(changed).collect()
+        }
+        Shown::Read(read) => read.iter().collect(),
+    };
+    changed
+        .into_iter()
+        .map(String::as_str)
+        .filter(|file| !named.contains(file) && !crate::added_places::is_test(file))
+        .collect()
 }
 
 /// What a part of a large branch owes the whole one, whose checks run over all parts.
@@ -1233,7 +1286,10 @@ fn decision(
         }
         Step::Repair | Step::ChangeApproach { .. } if found >= LAST_ROUND => (
             "no more rounds",
-            format!("{} Or {decline}.", part_out(change)),
+            format!(
+                "{} Or {decline}.",
+                part_out(change, &unnamed(&lines, &decided.points))
+            ),
         ),
         _ if !is_read => (
             "new round needed",
@@ -1245,7 +1301,7 @@ fn decision(
         Step::Repair | Step::ChangeApproach { .. } if found >= TOLD_FROM => (
             "change approach",
             format!(
-                "write no further patch: take the failing part out, or choose another design that ends the cause of these points, commit, and then run `{again}`; or {decline}. When the next round finds a must-fix point too, only the change without its files is read."
+                "write no further patch: take the behaviour of the failing points out, not only their files, or choose another design that ends the cause of these points, commit, and then run `{again}`; or {decline}. When the next round finds a must-fix point too, only the change without its files is read."
             ),
         ),
         Step::Repair => (
@@ -1297,7 +1353,7 @@ fn decision(
         out.push_str("No open point.\n");
     }
     told_declines(&mut out, &life.history);
-    told_origins(&mut out, &decided, lines.as_ref());
+    told_origins(&mut out, &decided, lines.lines());
     let clean = is_read && decided.step == Step::Clean;
     if clean {
         out.push_str(left_out);

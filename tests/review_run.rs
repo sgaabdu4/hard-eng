@@ -520,6 +520,57 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
     Ok(())
 }
 
+/// #2134: after the last round the step names the behaviour of the open point, offers a fresh branch first, and names the
+/// changed files that no point names; the round that changes the approach speaks of behaviour too.
+#[test]
+fn the_take_out_step_names_the_behaviour_and_the_changed_files_that_no_point_names() -> Tested {
+    let lab = Lab::new("review-take-out")?;
+    lab.commit("tests/pay.test.ts", "one\n")?;
+    for at in 1..=12 {
+        lab.commit(&format!("config/c{at:02}.json"), "one\n")?;
+    }
+    let serve = "Check whether these changed files serve it: ";
+    let files = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for file in files {
+        lab.commit(file, "one\n")?;
+    }
+    for (file, word) in files
+        .iter()
+        .zip(["repair", "repair", "change approach", "no more rounds"])
+    {
+        let said = lab.reply(&must_fix(file))?;
+        said.is(1, word);
+        let behaviour = "take the behaviour of the failing points out, not only their files";
+        assert_eq!(
+            said.out.contains(behaviour),
+            word == "change approach",
+            "{said:?}"
+        );
+        if word == "no more rounds" {
+            let step = said.out.split("Next step: ").nth(1).unwrap_or_default();
+            assert!(
+                step.starts_with("leave this branch and carry the parts that stand alone"),
+                "{said:?}"
+            );
+            assert!(
+                step.contains("take out the behaviour of the open points, not only their files"),
+                "{said:?}"
+            );
+            let listed = "a.txt, b.txt, c.txt, config/c01.json, config/c02.json, config/c03.json, config/c04.json, config/c05.json, config/c06.json, config/c07.json and 5 more.";
+            assert!(step.contains(&format!("{serve}{listed}")), "{said:?}");
+        }
+        lab.commit(file, "two\n")?;
+    }
+    let lab = Lab::new("review-take-out-alone")?;
+    lab.commit("tests/a.test.ts", "one\n")?;
+    for text in ["2\n", "3\n", "4\n", "5\n"] {
+        let said = lab.reply(&must_fix("a.txt"))?;
+        assert!(!said.out.contains(serve), "{said:?}");
+        lab.commit("a.txt", text)?;
+    }
+    Ok(())
+}
+
 /// The change breaks a file that it never edits, so the part that causes it goes.
 #[test]
 fn after_the_last_round_a_point_in_a_file_beside_the_change_ends_with_the_part_that_causes_it()
@@ -2061,6 +2112,36 @@ fn an_old_head_with_more_than_one_merge_base_keeps_its_open_points() -> Tested {
         assert!(said.out.contains(words), "{said:?}");
         assert!(!said.out.contains("points of this round by line"));
     }
+    Ok(())
+}
+
+/// #2134: where a read head has more than one merge base, the last round names the changed files by the diff that it read.
+#[test]
+fn crossed_merge_bases_still_name_the_changed_files_that_no_point_names() -> Tested {
+    let lab = Lab::new("review-crossed-unnamed")?;
+    let landed = lab.head()?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "one\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "-m", "join", "main"])?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(&must_fix("b.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.git(&["merge", "-q", "--no-ff", "-m", "land", &landed])?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "-m", "join", "main"])?;
+    let mut said = lab.reply(&must_fix("b.txt"))?;
+    for text in ["c\n", "d\n"] {
+        lab.commit("c.txt", text)?;
+        said = lab.reply(&must_fix("b.txt"))?;
+    }
+    said.is(1, "no more rounds");
+    let serve = "Check whether these changed files serve it: c.txt.";
+    assert!(said.out.contains(serve), "{said:?}");
+    lab.commit("c.txt", "e\n")?;
+    let refused = lab.review(&[])?;
+    refused.refuses("one is still open in b.txt");
+    assert!(refused.err.contains(serve), "{refused:?}");
     Ok(())
 }
 
