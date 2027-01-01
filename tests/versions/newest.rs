@@ -315,6 +315,36 @@ fn a_message_starts_no_question_and_a_start_keeps_no_file_of_its_own_for_the_new
     Ok(())
 }
 
+/// Old slots go when any session starts, so a message keeps the record of a long session in time, once a day at most.
+#[test]
+fn a_session_that_runs_for_more_than_a_week_still_hears_at_a_message() -> Fine {
+    let ground = project("newest-week")?;
+    keep(&ground, &of("1.1.0"))?;
+    assert!(!start(&ground, "", None)?.contains(TOLD));
+    let data = copy(&ground)
+        .ancestors()
+        .nth(4)
+        .ok_or("no data folder")?
+        .to_owned();
+    for slot in fs::read_dir(data.join("turn-greeted"))? {
+        age(&slot?.path(), 8 * 24 * HOUR)?;
+    }
+    assert!(!says(&ground, None)?.contains(TOLD));
+    let other = json!({
+        "hook_event_name": "SessionStart",
+        "session_id": "other",
+        "source": "startup",
+        "transcript_path": "/transcripts/other.jsonl",
+        "cwd": ground.root,
+    });
+    run(&ground, &["hook"], &other.to_string(), "")?;
+    std::thread::sleep(Duration::from_millis(20));
+    keep(&ground, &of("1.2.0"))?;
+    let told = says(&ground, None)?;
+    assert!(told.contains(TOLD), "{told}");
+    Ok(())
+}
+
 /// The hourly answer names the same version most times: it leaves the copy, so no message reads it again, and it
 /// still counts as an answer for the line on 30 days without one.
 #[test]
