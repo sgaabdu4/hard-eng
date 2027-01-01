@@ -251,6 +251,17 @@ class Requests(Case):
         self.reply_after_a_new_comment(-0.02)
         self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
+    def test_an_older_comment_edited_during_the_check_is_not_listed_late(self) -> None:
+        fake = self.project.fake
+        fake.cards = [make_card(1, "#1 Card", "l-doing", dateLastActivity=ago(-0.01))]
+        fake.actions = [edit_comment(comment("asked", 1, "m-sam", "Make it blue", 5), -0.01)]
+        self.since(checkedAt=ago(1))
+        self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
+        result = self.project.write("comment", "1", self.write_note("It is blue."))
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+        self.assertEqual(excerpts(self.report()["requests"]), [])
+
     def test_a_question_asked_after_a_late_request_stays_open(self) -> None:
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])]
         self.project.fake.actions = [comment("new", 1, "m-sam", "Also fix Save", 90)]
