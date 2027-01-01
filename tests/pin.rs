@@ -2378,3 +2378,15 @@ fn the_time_limit_of_verify_is_a_setting_and_a_hand_edit_names_it() -> Tested {
     project.refused("`verify_minutes` of hard-eng.json")?;
     Ok(())
 }
+
+#[test]
+fn a_listed_folder_that_the_written_jobs_cannot_hold_is_refused() -> Tested {
+    for (at, name) in ["x: y", "a\\nb", "web #1"].iter().enumerate() {
+        let project = Project::new(&format!("pin-unheld-{at}"))?;
+        let more = format!(", \"packages\": [\"{name}\"]");
+        write(&project.root, "hard-eng.json", &settings(&more))?;
+        project.git(&["add", "-A"])?;
+        project.refused("packages holds")?;
+    }
+    Ok(())
+}
