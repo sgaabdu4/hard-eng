@@ -316,9 +316,12 @@ measured() {
     if [ -z "$exact" ]; then
         found="$found  no line exact: EXACT PASS (the exact judge of the same cases)
 "
-    elif [ -z "${GITHUB_REF:-}" ] || [ "$GITHUB_REF" != refs/heads/main ] || [ -n "${GITHUB_BASE_REF:-}" ]; then
-        # On main itself the request was judged before its merge, and a rebase merge leaves the judged commit on no branch.
-        judged_here "$exact" || found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
+    else
+        # On main itself the request was judged before its merge, and a rebase merge leaves the judged commit on no branch,
+        # so there only the old side is looked at. A push to main goes through a request by the branch rules.
+        judged_whole=yes
+        [ "${GITHUB_REF:-}" != refs/heads/main ] || [ -n "${GITHUB_BASE_REF:-}" ] || judged_whole=
+        judged_here "$exact" "$judged_whole" || found="$found  the line $exact does not judge this code against ${last}: judge a commit with the program of HEAD against $last
 "
     fi
     moved=$(tools_moved "$last")
@@ -337,13 +340,14 @@ measured() {
     fi
 }
 
-# Whether the exact line "exact: EXACT PASS: <new> against <old> (...)" judges a commit whose program and packages are
-# those of HEAD, against the commit of the last public version.
+# Whether the exact line "exact: EXACT PASS: <new> against <old> (...)" judges against the commit of the last public
+# version, and, unless the second word is empty, a commit whose program and packages are those of HEAD.
 judged_here() {
     judged_new=$(printf '%s\n' "$1" | awk '{ print $4 }')
     judged_old=$(printf '%s\n' "$1" | awk '{ print $6 }')
     [ "${#judged_new}" -ge 7 ] && [ "${#judged_old}" -ge 7 ] || return 1
     case "$(git rev-parse "$last^{commit}")" in "$judged_old"*) ;; *) return 1 ;; esac
+    [ -n "$2" ] || return 0
     judged_commit=$(git rev-parse -q --verify "$judged_new^{commit}") || return 1
     in_program git diff --quiet "$judged_commit" HEAD || return 1
     ! packages_differ "$judged_commit" HEAD
@@ -353,6 +357,7 @@ judged_here() {
 # that cannot be read names itself, so no column line can pass it.
 tools_moved() {
     [ -f tools.lock.json ] || return 0
+    command -v jq >/dev/null 2>&1 || { echo "jq:missing:->:install-jq"; return 0; }
     versions='.tools | to_entries[] | "\(.key) \(.value.version)"'
     new=$(jq -er "$versions" tools.lock.json) || { echo "tools.lock.json:unreadable:->:unreadable"; return 0; }
     git cat-file -e "$1:tools.lock.json" 2>/dev/null || return 0

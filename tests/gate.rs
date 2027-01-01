@@ -1398,10 +1398,17 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
     );
     fs::write(&column, &gone)?;
     let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
     assert!(ran.err.contains(not_here), "{}", ran.err);
     let pushed = [("GITHUB_REF", "refs/heads/main")];
     let ran = world.gate_in(&root, &["lint"], &pushed)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // The old side is a tag, which no merge rewrites, so main itself still looks at it.
+    let wrong = gone.replace(&format!("against {tag}"), "against 000000000");
+    fs::write(&column, &wrong)?;
+    let ran = world.gate_in(&root, &["lint"], &pushed)?;
+    assert_eq!(ran.code, Some(1), "{}", ran.err);
+    assert!(ran.err.contains(not_here), "{}", ran.err);
     // The lock is read as JSON, so another indentation still names the move, and a lock that cannot be read refuses.
     let wide = lock("2.0").replace("\n  ", "\n    ");
     for (text, why) in [
