@@ -573,6 +573,46 @@ fn a_pin_needs_its_test_at_the_base_and_not_only_the_file() -> Tested {
     Ok(())
 }
 
+/// #2008: a release into main judges a pin that its own request into the base branch proved, where main lacks its test.
+#[test]
+fn a_pin_that_landed_on_the_base_branch_holds_in_a_release_and_a_later_one_does_not() -> Tested {
+    let mut project = Project::new("plan-pin-release")?;
+    project.base = project.commit(&[(
+        "hard-eng.json",
+        "{\"schema_version\":1,\"base_branch\":\"develop\",\"deploy_units\":[]}\n",
+    )])?;
+    let new = "packages/app/new.test.ts";
+    let late = "packages/app/late.test.ts";
+    let body = |name: &str| {
+        format!("import {{ test }} from \"bun:test\";\ntest(\"{name}\", () => {{}});\n")
+    };
+    let request = project.commit(&[(new, &body("is new"))])?;
+    let pinned = test_row("new", "pin", new, "is new");
+    project.commit(&[(CRITERIA, &criteria(std::slice::from_ref(&pinned)))])?;
+    project
+        .plan_from(&request, "verify")?
+        .says(0, &["pass for 1 rows"]);
+    let not_held = format!("proof.file names {new}, which the base does not hold");
+    project.plan("verify")?.says(1, &[&not_held]);
+    let develop = git(&project.top, &["rev-parse", "HEAD"])?;
+    git(
+        &project.top,
+        &["update-ref", "refs/remotes/origin/develop", &develop],
+    )?;
+    project.plan("verify")?.says(0, &["pass for 1 rows"]);
+    let rows = [pinned, test_row("late", "pin", late, "is late")];
+    project.commit(&[(CRITERIA, &criteria(&rows)), (late, &body("is late"))])?;
+    let told = project.plan("verify")?;
+    told.says(
+        1,
+        &[&format!(
+            "proof.file names {late}, which the base does not hold"
+        )],
+    );
+    told.lacks(&[&not_held]);
+    Ok(())
+}
+
 #[test]
 fn a_test_that_fails_on_the_old_code_and_passes_on_the_head_is_proved() -> Tested {
     let project = Project::new("plan-proved")?;

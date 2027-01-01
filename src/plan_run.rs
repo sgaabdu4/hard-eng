@@ -87,6 +87,9 @@ pub(crate) fn run_and_name_copies(
     );
     for landing in &landings {
         trees.add_gone(landing.rows.values().flat_map(|row| &row.fixes));
+        trees
+            .base
+            .extend(landing.rows.values().map(|row| row.test.file.clone()));
     }
     let verifying = Verifying {
         root: &root,
