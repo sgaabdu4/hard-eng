@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "outcome": "After the last review round an agent hears to take out a behaviour, not only the files of its points, and sees which other changed files may serve it.",
+  "scope": "The words of the step after the last round and of the round that changes the approach. Stops, counts and rounds are unchanged. Assumed: the list names files, not lines, and at most ten of them.",
+  "undo": "Revert the commit of this request.",
+  "flow": "The way stays the same because only the words of the step after the last round change.",
+  "criteria": [
+    {
+      "id": "behaviour-first",
+      "text": "After the last round the step offers a fresh branch first and names the changed files that no open point names, ten and the count of the rest, and no test file.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "the_take_out_step_names_the_behaviour_and_the_changed_files_that_no_point_names"
+      }
+    },
+    {
+      "id": "no-list-alone",
+      "text": "A change with only the files of the point lists none.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "the_take_out_step_names_the_behaviour_and_the_changed_files_that_no_point_names"
+      }
+    },
+    {
+      "id": "rounds-unchanged",
+      "text": "The rounds still end after four with a must-fix point.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/review_run.rs",
+        "test": "after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_read"
+      }
+    }
+  ]
+}
