@@ -729,6 +729,55 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
     Ok(())
 }
 
+/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name; a row that wraps, and a button that the project names, are fine.
+#[test]
+fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
+    let data = TempFolder::create("screen-long")?;
+    let name = "tools/agent-browser";
+    copy_tree(
+        &data_home()?.join(name),
+        &data.path().join("hard-eng").join(name),
+    )?;
+    let row = |style: &str| {
+        html(&format!(
+            "<ul style='margin:0;padding:16px;list-style:none'><li style='{style}'><strong>Tile cutter</strong> <span>Amina</span></li></ul>"
+        ))
+    };
+    let label = |style: &str| html(&format!("<button style='{style}'>Lend a tool</button>"));
+    let base = serve(BTreeMap::from([
+        ("/rows", row("")),
+        ("/wraps", row("")),
+        ("/label", label("")),
+    ]))?;
+    let head = serve(BTreeMap::from([
+        ("/rows", row("white-space:nowrap")),
+        ("/wraps", row("overflow-wrap:anywhere")),
+        ("/label", label("white-space:nowrap")),
+    ]))?;
+    let near = data.path().join("near");
+    let browser = browser_in(&near)?;
+    let out = program()?
+        .current_dir(&near)
+        .env("XDG_DATA_HOME", data.path())
+        .args(["screen", "--base", &base, "--head", &head])
+        .args(["--route", "/rows", "--route", "/wraps", "--route", "/label"])
+        .arg("--browser")
+        .arg(&browser)
+        .output()?;
+    let text = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    let long: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains("when a name in it is 60 letters long"))
+        .collect();
+    assert!(!long.is_empty(), "{text}");
+    assert!(
+        long.iter().all(|line| line.contains("/rows at 390 px")),
+        "{text}"
+    );
+    Ok(())
+}
+
 /// A browser in a folder of its own with no link in it, so that its folder has a digest on each machine.
 fn browser_in(folder: &Path) -> Result<PathBuf, Box<dyn std::error::Error>> {
     fs::create_dir(folder)?;

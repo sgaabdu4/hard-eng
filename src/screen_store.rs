@@ -3,8 +3,8 @@ use crate::screen_flow::HOLD_SCRIPT;
 use crate::screen_flow::SWITCH_SCRIPT;
 use crate::screen_layout::BOXES_SCRIPT;
 use crate::screen_page::{
-    AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT, START_SCRIPT,
-    is_way,
+    AUDIT_TAGS, BLOCK_SCRIPT, Capture, LONG_SCRIPT, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT,
+    START_SCRIPT, is_way,
 };
 use crate::screen_state::{SignIn, Step};
 use crate::store::{Lookup, Store};
@@ -27,7 +27,7 @@ const OTHERS: [&str; 8] = [
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 22] = [
+const SOURCES: [(&str, &str); 23] = [
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_boxes.js", BOXES_SCRIPT),
@@ -40,6 +40,7 @@ const SOURCES: [(&str, &str); 22] = [
     ("screen_hold.js", HOLD_SCRIPT),
     ("screen_layout.js", include_str!("screen_layout.js")),
     ("screen_layout.rs", include_str!("screen_layout.rs")),
+    ("screen_long.js", LONG_SCRIPT),
     ("screen_page.js", PAGE_SCRIPT),
     ("screen_page.rs", include_str!("screen_page.rs")),
     ("screen_run.rs", include_str!("screen_run.rs")),

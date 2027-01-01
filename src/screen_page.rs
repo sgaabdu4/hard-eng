@@ -46,6 +46,8 @@ pub(crate) fn start_script(state: Option<&str>, path: &str) -> String {
 }
 
 pub(crate) const SAVED_SCRIPT: &str = include_str!("screen_saved.js");
+/// Makes the short texts where data stands about 60 letters long, and gives a function that brings their words back.
+pub(crate) const LONG_SCRIPT: &str = include_str!("screen_long.js");
 /// The audit runs more than the one rule for each `Check`.
 const AUDIT_RULES: usize = 2;
 const CONTRAST_RULE: &str = "color-contrast";
@@ -491,6 +493,15 @@ pub(crate) fn elements(text: &str) -> Result<BTreeMap<String, String>, Unread> {
     }
 }
 
+/// Measures the open page with long texts, and gives it its own words back after.
+pub(crate) fn long_script() -> String {
+    format!(
+        "(async () => {{ const undo = {}(); try {{ return await {}; }} finally {{ undo(); }} }})()",
+        as_value(LONG_SCRIPT),
+        as_value(&resized_script())
+    )
+}
+
 pub(crate) fn resized_script() -> String {
     page_script("null", false)
 }
@@ -754,6 +765,34 @@ impl Capture {
             known.elements.extend(part.elements);
         }
         self.note_at(Some(resized.width), resized.found)
+    }
+
+    /// What stands past the screen only with long texts. What already stands past it without them is told once, as it is.
+    pub fn add_long(&mut self, long: Resized) -> Result<(), Unread> {
+        let wide: BTreeSet<&str> = self
+            .facts
+            .findings
+            .iter()
+            .filter_map(|finding| match &finding.fault {
+                Fault::Overflow { element, .. } => Some(element.as_str()),
+                Fault::Layout {
+                    element,
+                    rule: Rule::Cut,
+                    ..
+                } => Some(element.as_str()),
+                _ => None,
+            })
+            .collect();
+        let found: Vec<Found> = long
+            .found
+            .into_iter()
+            .filter(|one| one.rule == Rule::Cut && !wide.contains(one.element.as_str()))
+            .map(|one| Found {
+                rule: Rule::LongCut,
+                ..one
+            })
+            .collect();
+        self.note(found)
     }
 
     /// Adds the faults that the page showed in time. One that a moment before told already counts once.

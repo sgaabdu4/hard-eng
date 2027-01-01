@@ -80,6 +80,8 @@ pub enum Rule {
     TabsNoRole,
     SentUnread,
     SignInPage,
+    /// Past the screen once the short texts where data stands are as long as a long name.
+    LongCut,
 }
 
 impl Rule {
@@ -95,6 +97,9 @@ impl Rule {
         )
     }
 }
+
+/// The width where short texts are made long: a phone.
+pub(crate) const LONG_WIDTH: u32 = 390;
 
 /// The widths of a plan that names none.
 pub(crate) const WIDTHS: [u32; 3] = [390, 768, 1280];
@@ -136,6 +141,7 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
             "the page listens for unload, so it loses the back and forward cache".to_owned()
         }
         Rule::Cut => format!("{element} is {amount} px too wide"),
+        Rule::LongCut => format!("{element} stands {amount} px past the screen when a name in it is 60 letters long"),
         Rule::AfterFailure => {
             "a data request failed, so what the page shows after it is not judged".to_owned()
         }

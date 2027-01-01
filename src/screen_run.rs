@@ -17,8 +17,8 @@ use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
     self, AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, LAST_TRY_SCRIPT,
     LATE_VIEW, Resized, SAVED_SCRIPT, SETTLE_SCRIPT, Saved, Unread, VIEWS, asks_data, capture,
-    done, elements, elements_script, is_filled, is_shown, is_still, look, look_script, place_key,
-    resized_script, said, sent, start_script,
+    done, elements, elements_script, is_filled, is_shown, is_still, long_script, look, look_script,
+    place_key, resized_script, said, sent, start_script,
 };
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
@@ -1235,6 +1235,13 @@ impl<'a> Browser<'a> {
                     "{screen}: not checked after a resize to {width} px: a fault shows there, and to read it on a new page the steps would run again"
                 ));
             }
+        }
+        // After the ends, so that they see the page as it is; each later flow opens the page again.
+        if steps.is_empty() && asked.width == screen_layout::LONG_WIDTH && !shown.ends.is_empty() {
+            self.act(&["set", "viewport", &asked.width.to_string(), PAGE_HEIGHT])?;
+            let long =
+                Resized::read(&self.eval(&long_script())?, asked.width).map_err(Why::Unread)?;
+            capture.add_long(long).map_err(Why::Unread)?;
         }
         if !steps.is_empty() {
             if may_step {
