@@ -617,7 +617,7 @@ class Coordinator(Case):
         project = self.project
 
         def told(body: str) -> object:
-            project.fake.rejections = [(401, {}, body)]
+            project.fake.rejections = [(401, dict[str, str](), body)]
             return project.run("check").payload["firstReport"]
 
         causes = ["invalid token", "invalid key", "unauthorized permission requested"]
