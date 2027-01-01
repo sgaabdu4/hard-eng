@@ -192,16 +192,21 @@ impl Change {
                     "finish it with `git rebase --continue` or end it with `git rebase --abort`, and then run the same command again.",
                 );
             }
-            // A reader in a detached checkout of the branch's tip reads that branch.
             None => match git::branches_at_head(&top)?.as_slice() {
-                [only] => Some(only.clone()),
+                [only]
+                    if git::worktrees(&top)?
+                        .iter()
+                        .any(|tree| tree.branch.as_ref() == Some(only)) =>
+                {
+                    Some(only.clone())
+                }
                 _ => None,
             },
         };
         let Some(branch) = branch else {
             return refuse(
-                "HEAD is detached and is not the tip of exactly one branch, and the review rounds belong to a branch",
-                "run the command in the checkout of the branch, or `git switch -c <name>`, and then the same command again.",
+                "HEAD is detached and is not the tip of exactly one branch that another checkout of this repository has out, and the review rounds belong to a branch",
+                "run the command in the checkout of the branch, or `git switch -c <name>`, and then the same command again. A reader in another clone does not store its reply: give the reply file to the writer, who stores it with `--reply` in its own checkout.",
             );
         };
         let Ok(head) = git::resolve(&top, "HEAD") else {
