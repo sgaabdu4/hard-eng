@@ -2201,7 +2201,19 @@ fn a_project_without_the_pinned_program_gets_no_hook_from_a_check() -> Tested {
     git(&["config", "alias.st", "status"])?;
     git(&["config", "alias.lg", "log --oneline"])?;
     git(&["config", "alias.up", "!git pf origin change"])?;
+    fs::create_dir_all(project.root.join("hh"))?;
+    fs::write(
+        project.root.join("hh/.gitconfig"),
+        "[alias]\n\tpf3 = push\n",
+    )?;
+    let exported = format!(
+        "export HOME={}; git pf3 origin change",
+        hard_eng::git::shown(&project.root.join("hh"))
+    );
     for push in [
+        "HOME=./hh git pf3 origin change",
+        "HOME=$PWD/hh git pf3 origin change",
+        exported.as_str(),
         "git push origin change",
         "git pf origin change",
         "git up",
@@ -2211,6 +2223,8 @@ fn a_project_without_the_pinned_program_gets_no_hook_from_a_check() -> Tested {
         "gi\"\"t push origin change",
         "'g'it push origin change",
         "g\\it push origin change",
+        "gi\"\"t pf origin change",
+        "g\\it pf origin change",
     ] {
         let told = project.guard(push)?;
         for part in ["\"deny\"", "a push is not checked", "hard-eng install"] {

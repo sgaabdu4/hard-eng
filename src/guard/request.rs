@@ -389,7 +389,7 @@ impl Surroundings<'_> {
     }
 
     /// The word with the folder of the shell in the place of `$PWD`.
-    fn filled(&self, word: &Word) -> Word {
+    pub(super) fn filled(&self, word: &Word) -> Word {
         let here = self.before.folder.path(self.cwd).and_then(Path::to_str);
         match here.filter(|_| !self.before.sets_pwd) {
             Some(here) => word.filled("PWD", here),

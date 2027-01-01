@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "The command guard judges a Git alias by what it really runs, and lets reading with an alias, setting one and pushes in projects without a pin pass.",
-  "scope": "The command guard and the push hook. Commands that only read pass as before.",
+  "scope": "The command guard and the push hook. Commands that only read pass as before. Assumed: git whatchanged or git pack-redundant in a folder or repository that a variable names is the command of Git itself.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
@@ -29,6 +29,15 @@
         "kind": "test",
         "file": "tests/pin.rs",
         "test": "a_push_passes_in_a_project_that_does_not_pin_the_program"
+      }
+    },
+    {
+      "id": "alias-starts-no-git",
+      "text": "Reading an alias starts no Git while the files of the settings stay the same.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/hook_work/mod.rs",
+        "test": "each_hook_event_does_the_work_of_its_limit_and_equal_runs_count_the_same"
       }
     }
   ]

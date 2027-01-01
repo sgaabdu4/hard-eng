@@ -15,7 +15,7 @@ enum Event {
     GuardWithGit,
     /// A tool beside Git, as git-lfs is: Git runs it, never an alias.
     GuardTool,
-    /// A name that no command of Git has, so Git is asked for its alias.
+    /// A name that no command of Git has, so its alias is read from the files of the settings.
     GuardAlias,
     Start,
     CleanEnd,
@@ -30,7 +30,7 @@ const MOST: [(Event, usize, u64); 9] = [
     (Event::GuardWithGit, 2, 10),
     (Event::Guard, 0, 10),
     (Event::GuardTool, 0, 10),
-    (Event::GuardAlias, 1, 10),
+    (Event::GuardAlias, 0, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
     (Event::NewFault, 40, 110),

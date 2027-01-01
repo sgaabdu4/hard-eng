@@ -5,10 +5,15 @@ use super::git_names::BUILT_IN;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 /// Names that Git still runs as an alias: commands that newer Git versions no longer run by default.
 const GIVEN_UP: [&str; 2] = ["whatchanged", "pack-redundant"];
+
+/// Whether Git runs a command of its own by this name when no alias has it.
+pub(super) fn is_given_up(name: &str) -> bool {
+    GIVEN_UP.contains(&name)
+}
 
 /// Whether Git runs a command of its own by this name and never an alias: a built-in command, or one installed beside
 /// Git or on PATH. Git runs those first, an alias only after. Found by the files alone, so it starts no Git.
@@ -16,10 +21,12 @@ pub(super) fn is_git_command(name: &str) -> bool {
     if GIVEN_UP.contains(&name) {
         return false;
     }
-    if BUILT_IN.contains(&name) || ["push", "send-pack", "http-push"].contains(&name) {
+    if BUILT_IN.contains(&name) || super::git::SENDS.contains(&name) {
         return true;
     }
+    // A disk that reads names in any capitals finds git-push for PUSH, so such a name is judged as an alias too.
     !name.is_empty()
+        && name == name.to_ascii_lowercase()
         && !name.contains(['/', '\\'])
         && folders()
             .iter()
@@ -73,51 +80,37 @@ fn is_program(path: &Path) -> bool {
 }
 
 /// What the alias of this name runs in `folder`, from the settings of the clone, the person and the machine.
-/// Each alias is looked up once for a command.
 /// `home` names the folders of the person's settings that the command sets.
 pub(super) fn alias(
-    folder: &Path,
+    folder: Option<&Path>,
     (git_dir, home): (Option<&str>, &[(String, String)]),
     name: &str,
-) -> Option<String> {
-    type Asked = (PathBuf, Option<String>, Vec<(String, String)>, String);
-    type Known = Mutex<HashMap<Asked, Option<String>>>;
-    static KNOWN: OnceLock<Known> = OnceLock::new();
-    let asked = (
-        folder.to_owned(),
-        git_dir.map(str::to_owned),
-        home.to_vec(),
-        name.to_owned(),
-    );
-    let known = KNOWN.get_or_init(Known::default);
-    if let Some(found) = known.lock().ok()?.get(&asked) {
-        return found.clone();
-    }
-    let key = format!("alias.{name}");
-    let dir = git_dir.map(|dir| format!("--git-dir={dir}"));
-    let mut args: Vec<&str> = dir.iter().map(String::as_str).collect();
-    args.extend(["config", "--get", &key]);
-    let found = listed_in(folder, &args, home)
-        .map(|words| words.join("\n"))
-        .filter(|alias| !alias.is_empty());
-    known.lock().ok()?.insert(asked, found.clone());
-    found
+) -> Vec<String> {
+    // Settings that neither reading gives can hold anything.
+    let Some(kept) = super::aliases::of(folder, git_dir, home) else {
+        return vec![super::shell::RUN_TIME.to_string()];
+    };
+    let values = kept.aliases.get(name).cloned();
+    values
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|alias| !alias.is_empty())
+        .collect()
 }
 
 /// What the alias of this name runs from the settings of the person and the machine alone.
-pub(super) fn own_alias(name: &str, home: &[(String, String)]) -> Option<String> {
-    let key = format!("alias.{name}");
-    let here = std::env::current_dir().ok()?;
-    ["--global", "--system"].into_iter().find_map(|scope| {
-        let words = listed_in(&here, &["config", "--includes", scope, "--get", &key], home)?;
-        Some(words.join("\n")).filter(|alias| !alias.is_empty())
-    })
+pub(super) fn own_alias(name: &str, home: &[(String, String)]) -> Vec<String> {
+    alias(None, (None, home), name)
 }
 
-/// The lines that Git prints, with the settings of the person: Git runs an alias with them too.
-fn listed_in(folder: &Path, args: &[&str], home: &[(String, String)]) -> Option<Vec<String>> {
-    let program = crate::git::trusted_git(folder).ok()?;
-    let mut command = crate::git::closed_git(&program, folder);
+/// What Git prints, with the settings of the person: Git runs an alias with them too.
+pub(super) fn output_in(
+    program: &Path,
+    folder: &Path,
+    args: &[&str],
+    home: &[(String, String)],
+) -> Option<Vec<u8>> {
+    let mut command = crate::git::closed_git(program, folder);
     for name in [
         "GIT_CONFIG_NOSYSTEM",
         "GIT_CONFIG_SYSTEM",
@@ -147,11 +140,7 @@ fn listed_in(folder: &Path, args: &[&str], home: &[(String, String)]) -> Option<
         .stderr(Stdio::null())
         .output()
         .ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
-    output
-        .status
-        .success()
-        .then(|| text.lines().map(str::to_owned).collect())
+    output.status.success().then_some(output.stdout)
 }
 
 /// The texts of the aliases that one command runs, each with the count of aliases that led to it, and that count for

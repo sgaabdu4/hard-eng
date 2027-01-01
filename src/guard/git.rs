@@ -106,30 +106,24 @@ pub(super) fn moves_settings(assignment: &Word) -> bool {
         || ["GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"].contains(&name) && value != "/dev/null"
 }
 
-/// The folders of the person's settings that the assignments in front of a git command name, as (name, value), when
-/// they move no other settings. `None` when they move settings that the guard cannot read.
-pub(super) fn settings_home(assignments: &[Word]) -> Option<Vec<(String, String)>> {
-    let mut home = Vec::new();
-    for assignment in assignments.iter().filter(|one| moves_settings(one)) {
-        let (name, value) = assignment.text.split_once('=')?;
-        if !["HOME", "XDG_CONFIG_HOME"].contains(&name)
-            || !assignment.is_known()
-            || value.is_empty()
-            || value.starts_with('~')
-        {
-            return None;
-        }
-        home.push((name.to_owned(), value.to_owned()));
-    }
-    Some(home)
-}
-
 /// The name after `git` that is no command of Git itself, so an alias or a tool of that name runs.
 pub(super) fn alias_used(words: &[Word]) -> Option<&Word> {
+    alias_used_in(words, false)
+}
+
+/// The same, where `path_moved` says that the command gives Git other folders to find its commands: only the
+/// commands built into Git count as its own then.
+pub(super) fn alias_used_in(words: &[Word], path_moved: bool) -> Option<&Word> {
     let (_, at) = scan(words, GLOBAL, true);
-    words
-        .get(at)
-        .filter(|name| name.is_known() && !is_own_command(&name.text))
+    words.get(at).filter(|name| {
+        let own = if path_moved {
+            super::git_names::BUILT_IN.contains(&name.text.as_str())
+                || SENDS.contains(&name.text.as_str())
+        } else {
+            is_own_command(&name.text)
+        };
+        name.is_known() && !own
+    })
 }
 
 /// A command of Git itself: an alias of the same name never runs.
@@ -189,11 +183,13 @@ pub(super) fn alias_texts(
     words: &[Word],
     folder: Option<&Path>,
     set: &[(String, Word)],
-    (expanded, home): (&super::installed::Expanded, &[(String, String)]),
+    (expanded, home): (&super::installed::Expanded, &super::aliases::Home),
 ) -> Result<Vec<String>, Refusal> {
+    let (lookup, moved) = (&home.lookup[..], &home.moved);
     let (options, at) = scan(words, GLOBAL, true);
     let rest = words.get(at + 1..).unwrap_or_default();
-    let Some(used) = alias_used(words).map(|used| used.text.to_ascii_lowercase()) else {
+    let used = alias_used_in(words, home.path_moved);
+    let Some(used) = used.map(|used| used.text.to_ascii_lowercase()) else {
         return Ok(Vec::new());
     };
     let mut given = None;
@@ -246,33 +242,46 @@ pub(super) fn alias_texts(
                     Argument::Value(name, value) if &**name == "--git-dir" => Some(value),
                     _ => None,
                 });
+                // Git runs its own command by a name that it has given up, when no alias has that name.
+                let is_own = super::installed::is_given_up(&used);
                 if git_dir.is_some_and(|dir| !dir.is_known()) {
+                    if is_own {
+                        return Ok(super::installed::own_alias(&used, lookup)
+                            .into_iter()
+                            .collect());
+                    }
                     return Err(Refusal::Hidden("the repository of the Git alias"));
                 }
                 let git_dir = git_dir.map(|dir| dir.text.as_str());
                 if unknown_folder {
                     // The clone is not known: the alias of the clone where the command starts and that of the person
                     // or the machine are judged; a name that none of them has is hidden.
-                    let here = start
-                        .and_then(|start| super::installed::alias(&start, (git_dir, home), &used));
+                    let here = start.map(|start| {
+                        super::installed::alias(Some(&start), (git_dir, lookup), &used)
+                    });
                     let found: Vec<String> = here
                         .into_iter()
-                        .chain(super::installed::own_alias(&used, home))
+                        .flatten()
+                        .chain(super::installed::own_alias(&used, lookup))
                         .collect();
-                    if found.is_empty() && from_set.is_none() {
+                    if found.is_empty() && from_set.is_none() && !is_own {
                         return Err(Refusal::Hidden("the folder of the Git alias"));
                     }
                     found
                 } else if let Some(folder) = folder {
-                    let found = super::installed::alias(&folder, (git_dir, home), &used);
-                    found.into_iter().collect()
+                    let found: Vec<String> =
+                        super::installed::alias(Some(&folder), (git_dir, lookup), &used);
+                    if found.is_empty() && from_set.is_none() && home.unknown {
+                        return Err(Refusal::Hidden("the folder of the Git alias"));
+                    }
+                    found
                 } else {
                     // After a change to an unknown folder the aliases of the person and the machine are judged; with
                     // their folder moved, a name that they do not have is hidden.
-                    let found: Vec<String> = super::installed::own_alias(&used, home)
+                    let found: Vec<String> = super::installed::own_alias(&used, lookup)
                         .into_iter()
                         .collect();
-                    if found.is_empty() && from_set.is_none() && !home.is_empty() {
+                    if found.is_empty() && from_set.is_none() && !lookup.is_empty() {
                         return Err(Refusal::Hidden("the folder of the Git alias"));
                     }
                     found
@@ -285,13 +294,9 @@ pub(super) fn alias_texts(
         return Err(Refusal::Hidden("the command of the Git alias"));
     }
     // Settings moved in front of git count for each git that the alias starts too.
-    let moved: String = home
-        .iter()
-        .map(|(name, value)| format!("{name}='{}' ", value.replace('\'', "'\\''")))
-        .collect();
     let texts: Vec<String> = aliases
         .iter()
-        .map(|alias| expansion(alias, &carried, rest, &moved))
+        .map(|alias| expansion(alias, &carried, rest, moved))
         .collect();
     expanded.ran(&texts)?;
     Ok(texts)
@@ -364,13 +369,18 @@ fn only_reads(options: &[Argument], action: Option<&Word>) -> bool {
     by_option || by_action
 }
 
+/// The commands of Git that send commits.
+pub(super) const SENDS: [&str; 3] = ["push", "send-pack", "http-push"];
+
 /// The key of the setting that gives each push its options.
 const PUSH_OPTION: &str = "push.pushOption";
 
 /// What the variables of Git in front of a push give it as an option for the host.
 pub(super) fn carried_option(words: &[Word], assignments: &[Word]) -> Option<Refusal> {
     let at = scan(words, GLOBAL, true).1;
-    words.get(at).filter(|word| word.text == "push")?;
+    words
+        .get(at)
+        .filter(|word| word.text.eq_ignore_ascii_case("push"))?;
     let pairs = || {
         assignments
             .iter()
@@ -397,7 +407,13 @@ pub(super) fn judge(
     if !subcommand.is_known() {
         return Some(Refusal::Hidden("the git subcommand"));
     }
-    let subcommand = subcommand.text.as_str();
+    let lowered = subcommand.text.to_ascii_lowercase();
+    // A disk that reads names in any capitals runs git-push for `git PUSH`.
+    let subcommand = if SENDS.contains(&lowered.as_str()) {
+        lowered.as_str()
+    } else {
+        subcommand.text.as_str()
+    };
     let rest = words.get(at + 1..).unwrap_or_default();
     if subcommand == "for-each-repo"
         && for_each_repo(rest).is_none_or(|command| {
@@ -462,7 +478,7 @@ pub(super) fn pushed_from(
     words: &[Word],
     cwd: &Path,
     set: &[(String, Word)],
-    (expanded, home): (&super::installed::Expanded, &[(String, String)]),
+    (expanded, home): (&super::installed::Expanded, &super::aliases::Home),
 ) -> (Option<PathBuf>, Vec<String>, PathBuf) {
     let (options, at) = scan(words, GLOBAL, true);
     let mut folder = cwd.to_owned();
@@ -473,13 +489,17 @@ pub(super) fn pushed_from(
             folder.push(&value.text);
         }
     }
-    let texts = alias_texts(words, Some(cwd), set, (expanded, home)).unwrap_or_default();
+    // An alias that the guard cannot read can push.
+    let (texts, unread) = match alias_texts(words, Some(cwd), set, (expanded, home)) {
+        Ok(texts) => (texts, false),
+        Err(_) => (Vec::new(), true),
+    };
     let Some((subcommand, rest)) = words.get(at..).and_then(<[Word]>::split_first) else {
         return (None, texts, folder);
     };
     let is_dry = |word: &Word| matches!(&*word.text, "-n" | "--dry-run");
-    let pushes =
-        !subcommand.is_known() || ["push", "send-pack", "http-push"].contains(&&*subcommand.text);
+    let lowered = subcommand.text.to_ascii_lowercase();
+    let pushes = unread || !subcommand.is_known() || SENDS.contains(&lowered.as_str());
     let pushed = (pushes && !rest.iter().any(is_dry)).then(|| folder.clone());
     (pushed, texts, folder)
 }
