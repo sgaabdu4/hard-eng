@@ -2290,3 +2290,36 @@ fn a_file_by_hand_that_a_change_makes_too_long_blocks_and_an_old_or_written_one_
     assert_eq!(long(&repo)?, [over(WIDE, 2_001)]);
     Ok(())
 }
+
+#[test]
+fn a_test_that_waits_real_seconds_is_a_finding_of_check_and_one_with_a_fake_of_that_wait_is_not()
+-> Fine {
+    let repo = ready("own-real-waits")?;
+    let head = "import { test } from \"bun:test\";\n";
+    let waits = format!("{head}test(\"a\", async () => {{\n  await Bun.sleep(2000);\n}});\n");
+    let faked = format!(
+        "{head}test(\"a\", async () => {{\n  jest.useFakeTimers();\n  await new Promise((r) => setTimeout(r, 5000));\n}});\n"
+    );
+    put(&repo, "packages/shared/src/waits.test.ts", waits)?;
+    put(&repo, "packages/shared/src/faked.test.ts", faked)?;
+    // freezegun fakes the date, not the wait.
+    let frozen =
+        "import time\nfrom freezegun import freeze_time\n\n\ndef test_a():\n    time.sleep(3)\n";
+    put(&repo, "tests/test_frozen.py", frozen)?;
+    let wanted = [
+        at("packages/shared/src/waits.test.ts", 3, "real-second-waits"),
+        at("tests/test_frozen.py", 6, "real-second-waits"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn journeys_that_run_in_order_on_left_data_are_a_finding_of_check() -> Fine {
+    let repo = ready("own-serial-journeys")?;
+    let journeys = "import { test } from \"@playwright/test\";\n\ntest.describe.serial(\"orders\", () => {\n  test(\"adds\", async ({ page }) => {\n    await page.goto(\"/orders\");\n  });\n});\n";
+    put(&repo, "e2e/orders.spec.ts", journeys)?;
+    let own = "import { test } from \"@playwright/test\";\n\ntest.describe(\"orders\", () => {\n  test(\"adds\", async ({ page }) => {\n    await page.goto(\"/orders\");\n  });\n});\n";
+    put(&repo, "e2e/own.spec.ts", own)?;
+    let wanted = [at("e2e/orders.spec.ts", 3, "journeys-share-data")];
+    assert_own(&repo, &wanted, false)
+}
