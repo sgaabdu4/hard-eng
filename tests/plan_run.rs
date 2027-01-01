@@ -371,6 +371,42 @@ fn a_regression_row_may_name_a_deno_test_with_settings() -> Tested {
     Ok(())
 }
 
+/// #2127: the old code runs with the import map that the head's settings name, also when the head moved it.
+#[test]
+fn a_deno_test_runs_on_the_old_code_with_the_import_map_that_the_head_names() -> Tested {
+    for (name, map) in [
+        ("plan-deno-map", "deps.json"),
+        ("plan-deno-no-map", "gone.json"),
+    ] {
+        let project = Project::new(name)?;
+        let broken = BROKEN.replace("sum", "total");
+        let old_map = r#"{"importMap":"./imports.json"}"#;
+        project.commit(&[
+            (DENO_FIX, broken.as_str()),
+            ("functions/deno.json", old_map),
+            ("functions/imports.json", "{\"imports\":{}}\n"),
+        ])?;
+        let row = regression_row("red", DENO_TEST, "adds", DENO_FIX);
+        let test = deno_test("AssertionError");
+        project.commit(&[(CRITERIA, &criteria(&[row])), (DENO_TEST, &test)])?;
+        project.commit(&[(DENO_FIX, &FIXED.replace("sum", "total"))])?;
+        let settings = format!(r#"{{"importMap":"./{map}"}}"#);
+        project.commit(&[
+            ("functions/deno.json", settings.as_str()),
+            ("functions/deps.json", "{\"imports\":{}}\n"),
+        ])?;
+        let told = project.plan("verify")?;
+        let proved =
+            "row 1 (red): proved; the test of functions/total.test.ts fails on the old code";
+        if map == "deps.json" {
+            told.says(0, &[proved]);
+        } else {
+            told.lacks(&["proved;"]);
+        }
+    }
+    Ok(())
+}
+
 /// #2127: a row of the kind test keeps what its fix was, checked as on a regression row, and it proves no regression.
 #[test]
 fn a_test_row_keeps_its_fixes_and_same_cause() -> Tested {
