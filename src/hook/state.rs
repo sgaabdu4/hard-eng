@@ -71,7 +71,7 @@ impl Slot {
         Slot::of("turn-own-fault", session.as_bytes())
     }
 
-    /// What the last start of one session said, and after it what the session knows of the copy of the newest version.
+    /// What the last start of one session said.
     pub(super) fn greeted(session: &str) -> Slot {
         Slot::of("turn-greeted", session.as_bytes())
     }

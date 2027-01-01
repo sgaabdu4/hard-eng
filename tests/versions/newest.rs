@@ -44,10 +44,8 @@ fn run(
     stdin.write_all(input.as_bytes())?;
     drop(stdin);
     let out = child.wait_with_output()?;
-    // The run beside a session says why an answer was refused; its callers judge that.
-    if words != ["hook", "ask-newest"] {
-        assert!(out.status.success(), "{}", said(&out));
-    }
+    let is_bad_answer = words == ["hook", "ask-newest"];
+    assert_eq!(out.status.success(), !is_bad_answer, "{}", said(&out));
     Ok(said(&out))
 }
 
@@ -159,224 +157,16 @@ fn a_session_learns_of_the_newest_version_without_waiting_for_the_host() -> Fine
     Ok(())
 }
 
-/// A message of the person to the session.
-fn says(ground: &Ground, helper: Option<&str>) -> Result<String, Box<dyn Error>> {
-    let mut event = json!({
-        "hook_event_name": "UserPromptSubmit",
-        "session_id": "s",
-        "transcript_path": "/transcripts/s.jsonl",
-        "cwd": ground.root,
-        "prompt": "go on",
-    });
-    if let Some(helper) = helper {
-        event["agent_id"] = json!(helper);
-    }
-    run(ground, &["hook"], &event.to_string(), "")
-}
-
 #[test]
-fn a_session_on_a_new_machine_hears_of_the_newest_version_at_the_next_message() -> Fine {
-    let ground = project("newest-message")?;
-    // A cloud machine: no copy yet, so the start cannot know, and the run beside it brings the answer later.
-    fs::remove_file(latest(&ground))?;
-    let made = std::process::Command::new("mkfifo")
-        .arg(latest(&ground))
-        .status()?;
-    assert!(made.success());
-    let first = start(&ground, "", None)?;
-    assert!(!first.contains(TOLD), "{first}");
-    assert!(!says(&ground, None)?.contains(TOLD));
-    answers(&latest(&ground), &of("1.2.0"))?;
-    comes(&copy(&ground), &of("1.2.0"))?;
-    assert!(!says(&ground, Some("helper-1"))?.contains(TOLD));
-    let told = says(&ground, None)?;
-    assert!(told.contains(TOLD), "{told}");
-    assert!(told.contains("hard-eng pin move "), "{told}");
-    let again = says(&ground, None)?;
-    assert!(!again.contains(TOLD), "one time a version: {again}");
-    keep(&ground, &of("1.3.0"))?;
-    let newer = says(&ground, None)?;
-    assert!(newer.contains("and 1.3.0 is out"), "{newer}");
-    // What the start said already is not said again at the message.
-    let other = project("newest-message-start")?;
-    keep(&other, &of("1.2.0"))?;
-    assert!(start(&other, "", None)?.contains(TOLD));
-    assert!(!says(&other, None)?.contains(TOLD));
-    Ok(())
-}
-
-/// Lets the reader of the copy take `read`, and puts `after` in place of the copy before the reader is done.
-fn written_while_read(ground: &Ground, read: &str, after: &str) -> Fine {
-    use std::os::unix::fs::OpenOptionsExt;
-    let begun = Instant::now();
-    let mut pipe = loop {
-        let mut open = fs::File::options();
-        match open
-            .write(true)
-            .custom_flags(nix::libc::O_NONBLOCK)
-            .open(copy(ground))
-        {
-            Ok(pipe) => break pipe,
-            Err(why) if begun.elapsed() > Duration::from_secs(30) => return Err(why.into()),
-            Err(_) => std::thread::sleep(Duration::from_millis(20)),
-        }
-    };
-    pipe.write_all(read.as_bytes())?;
-    let next = copy(ground).with_file_name("next");
-    fs::write(&next, after)?;
-    fs::rename(&next, copy(ground))?;
-    drop(pipe);
-    Ok(())
-}
-
-fn pipe_as_copy(ground: &Ground) -> Fine {
-    let _ = fs::remove_file(copy(ground));
-    let made = std::process::Command::new("mkfifo")
-        .arg(copy(ground))
-        .status()?;
-    assert!(made.success());
-    Ok(())
-}
-
-#[test]
-fn a_copy_written_while_it_is_read_is_told_at_the_next_message() -> Fine {
-    // At the start.
-    let ground = project("newest-race-start")?;
-    keep(&ground, "")?;
-    pipe_as_copy(&ground)?;
-    let first = std::thread::scope(|scope| {
-        let first = scope.spawn(|| start(&ground, "", None).map_err(|why| why.to_string()));
-        written_while_read(&ground, &of("1.1.0"), &of("1.2.0"))?;
-        first
-            .join()
-            .map_err(|_| "the start panicked")?
-            .map_err(Into::into)
-    });
-    let first: String = first.map_err(|why: Box<dyn Error>| why)?;
-    assert!(!first.contains(TOLD), "{first}");
-    let told = says(&ground, None)?;
-    assert!(told.contains(TOLD), "at the start: {told}");
-    // At a message whose copy changed.
-    let ground = project("newest-race-message")?;
-    keep(&ground, &of("1.1.0"))?;
-    assert!(!start(&ground, "", None)?.contains(TOLD));
-    std::thread::sleep(Duration::from_millis(20));
-    pipe_as_copy(&ground)?;
-    let first = std::thread::scope(|scope| {
-        let first = scope.spawn(|| says(&ground, None).map_err(|why| why.to_string()));
-        written_while_read(&ground, &of("1.1.0"), &of("1.2.0"))?;
-        first
-            .join()
-            .map_err(|_| "the message panicked")?
-            .map_err(Into::into)
-    });
-    let first: String = first.map_err(|why: Box<dyn Error>| why)?;
-    assert!(!first.contains(TOLD), "{first}");
-    let told = says(&ground, None)?;
-    assert!(told.contains(TOLD), "at a message: {told}");
-    Ok(())
-}
-
-/// A message reads no project folder: it tells the news from the project of the session's start.
-#[test]
-fn a_message_tells_from_the_project_of_its_start_without_looking_for_one() -> Fine {
-    let ground = project("newest-no-lookup")?;
-    keep(&ground, &of("1.1.0"))?;
-    assert!(!start(&ground, "", None)?.contains(TOLD));
-    // Without the block no folder counts as a project: a message that looked for one would do nothing.
-    ground.write("AGENTS.md", "")?;
-    std::thread::sleep(Duration::from_millis(20));
-    keep(&ground, &of("1.2.0"))?;
-    let told = says(&ground, None)?;
-    assert!(told.contains(TOLD), "{told}");
-    Ok(())
-}
-
-/// The message hook asks nothing and writes nothing: the question goes out at a session start only.
-#[test]
-fn a_message_starts_no_question_and_a_start_keeps_no_file_of_its_own_for_the_news() -> Fine {
-    let ground = project("newest-quiet")?;
-    keep(&ground, &of("1.1.0"))?;
-    assert!(!start(&ground, "", None)?.contains(TOLD));
-    let data = copy(&ground)
-        .ancestors()
-        .nth(4)
-        .ok_or("no data folder")?
-        .to_owned();
-    assert!(!data.join("turn-newest").exists(), "a slot of its own");
-    age(&copy(&ground), 2 * HOUR)?;
-    says(&ground, None)?;
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(
-        !copy(&ground).with_file_name("asked").exists(),
-        "a message asked"
-    );
-    assert_eq!(fs::read_to_string(copy(&ground))?, of("1.1.0"));
-    Ok(())
-}
-
-/// Old slots go when any session starts, so a message keeps the record of a long session in time, once a day at most.
-#[test]
-fn a_session_that_runs_for_more_than_a_week_still_hears_at_a_message() -> Fine {
-    let ground = project("newest-week")?;
-    keep(&ground, &of("1.1.0"))?;
-    assert!(!start(&ground, "", None)?.contains(TOLD));
-    let data = copy(&ground)
-        .ancestors()
-        .nth(4)
-        .ok_or("no data folder")?
-        .to_owned();
-    for slot in fs::read_dir(data.join("turn-greeted"))? {
-        age(&slot?.path(), 8 * 24 * HOUR)?;
-    }
-    assert!(!says(&ground, None)?.contains(TOLD));
-    let other = json!({
-        "hook_event_name": "SessionStart",
-        "session_id": "other",
-        "source": "startup",
-        "transcript_path": "/transcripts/other.jsonl",
-        "cwd": ground.root,
-    });
-    run(&ground, &["hook"], &other.to_string(), "")?;
-    std::thread::sleep(Duration::from_millis(20));
-    keep(&ground, &of("1.2.0"))?;
-    let told = says(&ground, None)?;
-    assert!(told.contains(TOLD), "{told}");
-    Ok(())
-}
-
-/// The hourly answer names the same version most times: it leaves the copy, so no message reads it again, and it
-/// still counts as an answer for the line on 30 days without one.
-#[test]
-fn the_same_answer_leaves_the_copy_and_still_counts_as_an_answer() -> Fine {
-    let ground = project("newest-same")?;
-    keep(&ground, &of("1.2.0"))?;
-    age(&copy(&ground), 31 * 24 * HOUR)?;
-    let before = fs::metadata(copy(&ground))?.modified()?;
-    for _ in 0..2 {
-        let said = run(&ground, &["hook", "ask-newest"], "", "")?;
-        assert!(said.is_empty(), "{said}");
-    }
-    assert_eq!(
-        fs::metadata(copy(&ground))?.modified()?,
-        before,
-        "the copy moved"
-    );
-    let told = start(&ground, "", None)?;
-    assert!(!told.contains("got no answer"), "{told}");
-    Ok(())
-}
-
-#[test]
-fn the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing() -> Fine {
-    let ground = project("newest-hour")?;
+fn the_host_is_asked_one_time_a_day_and_a_bad_answer_changes_nothing() -> Fine {
+    let ground = project("newest-day")?;
     let own = of("1.1.0");
     keep(&ground, &own)?;
-    age(&copy(&ground), HOUR / 2)?;
+    age(&copy(&ground), 2 * HOUR)?;
     start(&ground, "", None)?;
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(fs::read_to_string(copy(&ground))?, own, "the copy is young");
-    age(&copy(&ground), 2 * HOUR)?;
+    age(&copy(&ground), 25 * HOUR)?;
     for bad in ["<html>", &of("1.2.0").replace("/o/he/", "/other/he/")] {
         fs::write(latest(&ground), bad)?;
         let told = run(&ground, &["hook", "ask-newest"], "", "")?;
