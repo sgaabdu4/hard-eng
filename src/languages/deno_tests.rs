@@ -178,6 +178,8 @@ pub(crate) fn replay(
     };
     let mut listed: BTreeSet<String> = git::files_at(root, commit, ".")?.into_iter().collect();
     listed.insert(file.to_owned());
+    let laid = deno::settings_files(root, file);
+    listed.extend(laid.into_iter().filter(|path| place.join(path).is_file()));
     let read = |path: &str| git::read_project_file(place, path);
     let view = View {
         listed,

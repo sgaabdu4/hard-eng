@@ -372,7 +372,7 @@ impl Runners<'_> {
         let root = prepared.root();
         let (denos, scripts): (BTreeSet<&str>, BTreeSet<&str>) = of_runner(files, Runner::Bun)
             .into_iter()
-            .partition(|file| languages::is_of_deno(root, file));
+            .partition(|file| languages::is_of_deno(self.root, file));
         let mut seen = match self.bun {
             Some(bun) if !scripts.is_empty() => run_files(root, commit, bun, lease, &scripts)?,
             _ => BTreeMap::new(),
@@ -548,6 +548,14 @@ fn texts_at<T: AsRef<str>>(
     files.iter().map(text).collect()
 }
 
+/// The head's settings of Deno for each file that Deno runs, laid on old code so it runs as the head would.
+fn deno_of(root: &Path, files: &BTreeSet<&str>) -> BTreeSet<String> {
+    let settings = files
+        .iter()
+        .flat_map(|file| languages::deno_settings(root, file));
+    settings.collect()
+}
+
 /// Writes the files into the checkout, and nothing through a link that its commit holds.
 fn lay(checkout: &Path, files: &Laid) -> Result<(), CheckError> {
     for (file, bytes) in files {
@@ -604,8 +612,13 @@ fn attempt(
         let mut again = BTreeMap::new();
         for (side, files) in wanted {
             let (commit, laid) = match side {
-                Tree::Plain(commit) => (commit, Vec::new()),
-                Tree::WithTestOfHead(commit) => (commit, texts_at(root, head, &files)?),
+                Tree::Plain(commit) if commit == head => (commit, Vec::new()),
+                Tree::Plain(commit) => (commit, texts_at(root, head, &deno_of(root, &files))?),
+                Tree::WithTestOfHead(commit) => {
+                    let mut laid = deno_of(root, &files);
+                    laid.extend(files.iter().map(|file| (*file).to_owned()));
+                    (commit, texts_at(root, head, &laid)?)
+                }
                 Tree::Unfixed(commit, fixes) => (head, texts_at(root, commit, fixes)?),
             };
             let program = runners.bun.map(Tool::fresh_path).transpose()?;
