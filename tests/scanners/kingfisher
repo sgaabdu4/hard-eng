@@ -12,6 +12,8 @@ case " $* " in
         --rule-cache-dir=*) mkdir -p "${arg#*=}" && : > "${arg#*=}/rules.vscdb" ;;
         esac
     done
+    # A test plants this file to make the search of the history fail.
+    ! git --git-dir="$store" cat-file -e HEAD:history-fails 2>/dev/null || exit 1
     results=
     for commit in $(git --git-dir="$store" rev-list --all --reverse); do
         date=$(git --git-dir="$store" show -s --format=%cs "$commit")
