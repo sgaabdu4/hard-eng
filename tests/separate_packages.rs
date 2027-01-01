@@ -825,3 +825,21 @@ fn faults_of_the_root_and_of_a_listed_folder_are_named_in_one_check() -> Tested 
     }
     Ok(())
 }
+
+#[test]
+fn a_listed_folder_is_judged_whatever_the_state_of_the_root() -> Tested {
+    let repo = project("separate-broken-root", LISTED, &[])?;
+    change_both(&repo)?;
+    write(&repo.root, "package.json", "{\"name\": \"site\",}\n")?;
+    let more = "\"optionalDependencies\": {\"left-out\": \"1.0.0\"}, ";
+    write(&repo.root, "web/package.json", &manifest("web", more))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("web/bun.lock does not match web/package.json")
+                && heard.contains("no package was found"),
+            "{command}: {heard}"
+        );
+    }
+    Ok(())
+}
