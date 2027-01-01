@@ -310,6 +310,16 @@ measured() {
 "
     grep -qxF -- "code $code" "$column" || found="$found  it was not measured on this code ($code); a request is judged as merged into main, so take main in first, then measure
 "
+    # Counts of started programs and own instructions decide speed, not timing; a tool that moves is run old beside new on the
+    # same input, because the counts see the same start of another tool as no change.
+    grep -q '^exact: EXACT PASS: ' "$column" || found="$found  no line exact: EXACT PASS (the exact judge of the same cases)
+"
+    moved=$(tools_moved "$last")
+    for one in $moved; do
+        line="shadow: SAME $(echo "$one" | tr ':' ' ')"
+        grep -q -- "^$line" "$column" || found="$found  no line $line (a tool that moves is run beside the old one on the same input: same findings, no more CPU)
+"
+    done
     if [ -n "$found" ] && [ -z "$into_main" ]; then
         printf 'gate: %s is not yet of this code; a request into main needs it measured again:\n%s' "$column" "$found" >&2
         return 0
@@ -318,6 +328,23 @@ measured() {
         printf 'gate: %s does not pass this version:\n%sgate: run the column again on this code and write its result there.\n' "$column" "$found" >&2
         exit 1
     fi
+}
+
+# Each pinned tool whose version differs from the last public version, as name:old:->:new.
+tools_moved() {
+    [ -f tools.lock.json ] || return 0
+    git show "$1:tools.lock.json" 2>/dev/null | tool_versions >"${TMPDIR:-/tmp}/gate-tools-old.$$" || true
+    tool_versions <tools.lock.json | while read -r name new; do
+        old=$(awk -v n="$name" '$1 == n { print $2 }' "${TMPDIR:-/tmp}/gate-tools-old.$$")
+        if [ -n "$old" ] && [ "$old" != "$new" ]; then printf '%s:%s:->:%s\n' "$name" "$old" "$new"; fi
+    done
+    rm -f "${TMPDIR:-/tmp}/gate-tools-old.$$"
+}
+
+# The name and version of each tool of a tools.lock.json: a name line "    \"x\": {" is followed by its version line.
+tool_versions() {
+    awk '/^    "[^"]+": \{$/ { split($0, q, "\""); name = q[2]; next }
+        name != "" && /^      "version": "/ { split($0, q, "\""); print name, q[4]; name = "" }'
 }
 
 # Prints how much the program grows, so each request shows it. Tests and plans are not counted.
