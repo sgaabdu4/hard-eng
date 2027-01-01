@@ -209,7 +209,12 @@ fn target(text: &str) -> Option<String> {
 }
 
 fn rules_at(root: &Path, rev: &str) -> Result<Option<String>, CheckError> {
-    let Some(text) = read_at(root, rev, RULES_FILE) else {
+    rules_of(root, rev, read_at(root, rev, RULES_FILE))
+}
+
+/// The rules at a commit, from the text of `DESIGN.md` there.
+fn rules_of(root: &Path, rev: &str, text: Option<String>) -> Result<Option<String>, CheckError> {
+    let Some(text) = text else {
         return Ok(None);
     };
     if !git::is_link_at(root, rev, RULES_FILE)? {
@@ -350,6 +355,8 @@ pub(crate) struct Run<'a> {
     pub config: &'a Config,
     /// A CI runner holds no answer of a person.
     pub in_ci: bool,
+    /// DESIGN.md of the base, when this run has read it already.
+    pub base_design: Option<Option<&'a [u8]>>,
 }
 
 #[derive(Default)]
@@ -441,7 +448,13 @@ impl Judged {
             return Ok(());
         }
         let now = rules_now(run.root);
-        let old = rules_at(run.root, run.base)?;
+        let old = match run.base_design {
+            Some(read) => {
+                let text = read.and_then(|bytes| String::from_utf8(bytes.to_vec()).ok());
+                rules_of(run.root, run.base, text)?
+            }
+            None => rules_at(run.root, run.base)?,
+        };
         let Some(texts) = new_look(old.as_deref(), now.as_deref()) else {
             return Ok(());
         };

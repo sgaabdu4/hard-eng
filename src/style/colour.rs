@@ -2,7 +2,7 @@
 
 use super::reader::Reader;
 use super::{DESIGN, Design, OUTSIDE, Rgb, parts};
-use crate::git::{self, Change};
+use crate::git::{self, Change, GitError};
 use crate::report::Location;
 use crate::work::CheckError;
 use std::path::Path;
@@ -152,18 +152,29 @@ fn of_hsl(code: &str) -> Option<Rgb> {
     Some([part(0.0)?, part(8.0)?, part(4.0)?])
 }
 
-/// The lines that still hold a value of a colour that this change took out of DESIGN.md.
-pub(crate) fn stale(
+/// DESIGN.md of the base, read for a change that edits it. The inner `None`: the base has none.
+pub(crate) fn base_design(
     root: &Path,
     base: &str,
     changes: &[Change],
+) -> Result<Option<Option<Vec<u8>>>, GitError> {
+    let is_edited = changes.iter().any(|change| change.path == DESIGN);
+    is_edited
+        .then(|| git::file_at(root, base, DESIGN))
+        .transpose()
+}
+
+/// The lines that still hold a value of a colour that this change took out of DESIGN.md.
+pub(crate) fn stale(
+    root: &Path,
+    before: Option<&[u8]>,
 ) -> Result<Vec<(String, u32, String)>, CheckError> {
-    if !changes.iter().any(|change| change.path == DESIGN) {
+    let Some(before) = before else {
         return Ok(Vec::new());
-    }
-    let of = |bytes: Vec<u8>| Design::of(std::str::from_utf8(&bytes).ok()?);
+    };
+    let of = |bytes: &[u8]| Design::of(std::str::from_utf8(bytes).ok()?);
     let now = git::project_text(root, DESIGN).and_then(|text| Design::of(&text));
-    let (Some(now), Some(before)) = (now, git::file_at(root, base, DESIGN)?.and_then(of)) else {
+    let (Some(now), Some(before)) = (now, of(before)) else {
         return Ok(Vec::new());
     };
     let mut gone = before.named;

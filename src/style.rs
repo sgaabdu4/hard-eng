@@ -14,7 +14,7 @@ pub(crate) const FAINT: &str = "ui-faint-text";
 pub(crate) const FONT: &str = "ui-font-family";
 pub(crate) const OUTSIDE: &str = "ui-colour-outside-design";
 pub(crate) const RULES: [&str; 3] = [FAINT, FONT, OUTSIDE];
-pub(crate) use colour::{holds_only as holds_only_colours, stale};
+pub(crate) use colour::{base_design, holds_only as holds_only_colours, stale};
 pub(crate) const MALFORMED: &str =
     "not judged, its first block is not readable YAML, so no text colour or font was judged";
 pub(crate) const NO_FILE: &str =
