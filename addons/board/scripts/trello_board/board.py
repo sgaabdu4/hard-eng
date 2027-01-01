@@ -3,6 +3,7 @@ import urllib.parse
 from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 from .api import Client, TrelloError, redact
 from .config import BULLET_BREAK, LINK, PARAGRAPH_BREAK, Config
@@ -87,6 +88,9 @@ class Snapshot:
     members: dict[str, str]
     threads: dict[str, list[Event]]
     moves: dict[str, str]
+    # Trello's time when the actions were asked for, and the newest comment among them.
+    server_time: datetime | None
+    newest_comment: datetime | None
 
 
 def questions_in(
@@ -647,9 +651,13 @@ def fetch(
     lists = fetch_names(client, board, "lists", "name")
     labels = fetch_names(client, board, "labels", "name")
     since = text(saved.get("checkedAt"))
-    actions = [
-        *board_actions(client, board, since),
-        *edited_comments(client, cards, since),
+    asked = client.answered
+    listed = board_actions(client, board, since)
+    actions = [*listed, *edited_comments(client, cards, since)]
+    said = [
+        parse_time(text(obj(a.get("data")).get("dateLastEdited")) or text(a.get("date")))
+        for a in listed
+        if text(a.get("type")) == "commentCard"
     ]
     # Asked after the actions were read, so that each comment among them can be known as ours.
     posted = posted_now()
@@ -678,4 +686,6 @@ def fetch(
         members,
         {card: events for card, events in threads.items() if not cards or card in open_ids},
         merge_moves(saved.get("moves"), fresh),
+        parsedate_to_datetime(asked) if asked else None,
+        max(said, default=None),
     )

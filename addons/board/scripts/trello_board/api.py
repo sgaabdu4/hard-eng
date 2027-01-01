@@ -215,6 +215,7 @@ class Client:
     secrets: Secrets
     dry_run: bool = False
     planned: list[Json] = field(default_factory=list)
+    answered: str = ""
 
     def request(
         self,
@@ -235,6 +236,7 @@ class Client:
             )
             return {}
         reply = self.send(method, path, params or {}, files or [])
+        self.answered = reply.headers.get("date", "")
         try:
             answer: Json = json.loads(reply.body) if reply.body else None
         except ValueError as error:
