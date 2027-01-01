@@ -744,10 +744,16 @@ fn a_read_of_the_environment_outside_the_settings_files_is_named() -> Tested {
     ] {
         project.clean()?;
         project.write(path, text)?;
-        let said = project.check()?;
         match line.and_then(|line| named(path, line)) {
-            Some(wanted) => assert!(said.contains(&wanted), "{path} {text}\n{said}"),
-            None => assert!(!said.contains("settings-read"), "{path} {text}\n{said}"),
+            // A program that does not know settings_owners judges nothing: this assert tells it.
+            Some(wanted) => {
+                let said = project.said()?;
+                assert!(said.contains(&wanted), "{path} {text}\n{said}");
+            }
+            None => {
+                let said = project.check()?;
+                assert!(!said.contains("settings-read"), "{path} {text}\n{said}");
+            }
         }
     }
     project.clean()?;
