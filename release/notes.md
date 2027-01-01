@@ -1,12 +1,11 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.45
+## New in 0.1.46
 
-- **Separate packages:** app folders with their own package.json and bun.lock are listed in `packages` of hard-eng.json, and each is judged, tested and installed by itself.
-- **Red runs catch faults:** a planted fault that ends the test run red while every test passes counts as caught.
-- **Own skills at a move:** a move from the older version keeps a skill whose guide the project changed whole.
+- **Long names:** `screen` measures each phone page once more with the short texts of its data as long as a long name, and stops what then stands past the screen.
+- **Kept place and true speed:** the journeys guide asks that a new message keeps the reader's place, and the plan guide that a speed gain counts only past the base's own spread.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.45/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).
 
 ## What it does
 
@@ -45,7 +44,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.45-linux-x64.gz` and `hard-eng-0.1.45-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.46-linux-x64.gz` and `hard-eng-0.1.46-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
