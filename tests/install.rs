@@ -1972,6 +1972,16 @@ fn install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_projec
     let settings: Value = serde_json::from_str(&read(&own, ".claude/settings.json")?)?;
     assert_eq!(settings["outputStyle"], "Concise");
     assert_eq!(read(&own, STYLE)?, "own style\n");
+
+    let linked = scratch::scratch("install-plain-linked")?;
+    support::write(&linked, "shared/keep.md", "kept\n")?;
+    support::write(&linked, ".claude/settings.json", "{}\n")?;
+    symlink("../shared", linked.join(".claude/output-styles"))?;
+    installed(&linked)?;
+    assert_eq!(read(&linked, "shared/keep.md")?, "kept\n");
+    assert!(!linked.join("shared/plain-ste.md").exists());
+    let found = fs::symlink_metadata(linked.join(".claude/output-styles"))?;
+    assert!(found.file_type().is_symlink());
     Ok(())
 }
 
