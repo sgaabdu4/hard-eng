@@ -194,8 +194,10 @@ impl Change {
             }
             None => {
                 let head = git::resolve(&top, "HEAD").unwrap_or_default();
-                let is_asked =
-                    |branch: &str| blocked_write::is_asked_at(&top, branch, &head).map_err(Refusal);
+                let is_asked = |branch: &str| {
+                    let asked = blocked_write::is_asked_at(&top, branch, &head).map_err(Refusal)?;
+                    Ok::<_, Refusal>(asked || has_read_at(&top, branch, &head)?)
+                };
                 match git::branches_at_head(&top)?.as_slice() {
                     [only] if is_asked(only)? => Some(only.clone()),
                     _ => None,
@@ -654,6 +656,18 @@ fn shelf_folder(root: &Path) -> Result<PathBuf, Refusal> {
     Ok(data
         .join("reviews")
         .join(sha256_hex(common.as_os_str().as_encoded_bytes())))
+}
+
+/// Whether the store of this repository holds a round of `branch` that read this HEAD.
+fn has_read_at(top: &Path, branch: &str, head: &str) -> Result<bool, Refusal> {
+    let file = shelf_folder(top)?.join(format!("{}.json", sha256_hex(branch.as_bytes())));
+    let Ok(read) = fs::read(file) else {
+        return Ok(false);
+    };
+    let record = Record::read(&read).filter(|record| record.branch == branch);
+    let lives = record.into_iter().flat_map(|record| record.lives);
+    let mut last = lives.filter_map(|life| life.rounds.last().map(|round| round.head.clone()));
+    Ok(last.any(|read| read == head))
 }
 
 /// Whether a review of `branch` runs now.

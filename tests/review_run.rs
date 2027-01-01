@@ -528,6 +528,7 @@ fn a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch() -> Teste
         .refuses("HEAD is detached and is not the tip of exactly one branch");
     lab.git(&["branch", "-q", "-D", "twin"])?;
     reader.hand_in("main", &answer)?.is(0, "clean");
+    reader.review(&[])?.is(0, "clean");
     lab.review(&[])?.is(0, "clean");
     // A tag of the same name leaves the reader on the branch of the writer.
     lab.commit("a.txt", "second\n")?;
@@ -536,6 +537,7 @@ fn a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch() -> Teste
     reader.git(&["switch", "-q", "--detach", &head])?;
     lab.review(&[])?.is_brief(2);
     reader.reply(&must_fix("a.txt"))?.is(1, "repair");
+    reader.review(&[])?.is(1, "repair");
     lab.review(&[])?.is(1, "repair");
     Ok(())
 }
