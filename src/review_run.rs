@@ -37,12 +37,13 @@ use crate::review::{
     OF_BASE, Point, Step, blocking_files, decide,
 };
 use crate::review_forms;
-use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
+use crate::review_lines::{Commit, Fault, Replays, RoundLines, round_lines_kept};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::CheckError;
 use crate::work::Tool;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -156,6 +157,9 @@ fn parse(words: &[&str]) -> Option<Args> {
     })
 }
 
+/// The lines of the read heads, or every fault of the given commits.
+type LinesRead = Result<RoundLines, Vec<Fault>>;
+
 /// The change under review: from `start`, the merge base with the base commit, to `head`.
 #[derive(Clone)]
 struct Change {
@@ -172,6 +176,10 @@ struct Change {
     again: String,
     program: String,
     root_flag: String,
+    /// The lines of each list of read heads, read once per command.
+    lines: RefCell<BTreeMap<Vec<String>, LinesRead>>,
+    /// Round 1's change replayed on a newer base, made once per command.
+    replays: Replays,
 }
 
 impl Change {
@@ -244,6 +252,8 @@ impl Change {
                     asked: args.base.clone(),
                     base,
                     start,
+                    lines: RefCell::default(),
+                    replays: Replays::default(),
                 });
             }
             Err(MergeBaseError::None) => (
@@ -536,7 +546,14 @@ impl Life {
             .iter()
             .map(|round| round.head.as_str())
             .collect();
-        match round_lines(&change.top, &change.base, &heads) {
+        let key = heads.iter().map(|head| (*head).to_owned()).collect();
+        let read = change
+            .lines
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| round_lines_kept(&change.top, &change.base, &heads, &change.replays))
+            .clone();
+        match read {
             Ok(lines) => Some((lines.files.clone(), Some(lines))),
             Err(faults) => {
                 let several = |fault| matches!(fault, &Fault::SeveralMergeBases(Commit::Head(_)));

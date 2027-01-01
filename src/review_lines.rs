@@ -1,6 +1,7 @@
 use crate::forms;
 use crate::git::{self, Between, GitError, MergeBaseError, TreeJoin};
 use crate::review::{Changed, FileState};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -35,8 +36,34 @@ pub enum Fault {
     Unread(Commit),
 }
 
+/// Each tree of round 1's change replayed on a newer base, kept for one command, which reads the lines more than once.
+#[derive(Debug, Clone, Default)]
+pub struct Replays(RefCell<BTreeMap<[String; 3], Option<String>>>);
+
+impl Replays {
+    fn tree(&self, root: &Path, sides: [&str; 3]) -> Option<String> {
+        let key = sides.map(str::to_owned);
+        let kept = self.0.borrow().get(&key).cloned();
+        kept.unwrap_or_else(|| {
+            let tree = replayed(root, sides);
+            self.0.borrow_mut().insert(key, tree.clone());
+            tree
+        })
+    }
+}
+
 /// `heads` are the commits that the read rounds saw, the oldest first; a carried round gives none.
 pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines, Vec<Fault>> {
+    round_lines_kept(root, base, heads, &Replays::default())
+}
+
+/// As `round_lines`, with the replays that this command already made.
+pub fn round_lines_kept(
+    root: &Path,
+    base: &str,
+    heads: &[&str],
+    replays: &Replays,
+) -> Result<RoundLines, Vec<Fault>> {
     let bases = merge_bases(root, base, heads)?;
     let (Some((newest, earlier)), Some(newest_base)) = (heads.split_last(), bases.last()) else {
         return Err(vec![Fault::NoHead]);
@@ -44,7 +71,7 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
     let rebased = bases.first() != bases.last();
     let since = match (earlier.first(), bases.first()) {
         (Some(first), _) if !rebased => Some((*first).to_owned()),
-        (Some(first), Some(first_base)) => replayed(root, [first_base, newest_base, first]),
+        (Some(first), Some(first_base)) => replays.tree(root, [first_base, newest_base, first]),
         _ => None,
     };
     let origin_unknown = rebased && since.is_none();

@@ -23,6 +23,8 @@ struct Lab {
     replies: PathBuf,
     /// The settings file of the person who starts the program.
     person: PathBuf,
+    /// The PATH that the program is started with, where a test puts its own tools first.
+    path: Option<String>,
 }
 
 /// The code, the output and the error text of one start.
@@ -70,6 +72,7 @@ impl Lab {
             data: top.join("data"),
             replies: top.join("replies"),
             person: top.join("person"),
+            path: None,
         };
         fs::create_dir_all(&top)?;
         fs::write(&lab.person, "")?;
@@ -139,7 +142,11 @@ impl Lab {
     }
 
     fn start_once(&self, args: &[&str]) -> Result<Said, Box<dyn Error>> {
-        let out: Output = command::program()?
+        let mut program = command::program()?;
+        if let Some(path) = &self.path {
+            program.env("PATH", path);
+        }
+        let out: Output = program
             .args(args)
             .env("XDG_DATA_HOME", &self.data)
             .env_remove("XDG_CONFIG_HOME")
@@ -300,6 +307,7 @@ fn a_session_in_another_clone_reviews_with_two_files() -> Tested {
         data: lab.top().join("other-data"),
         replies: lab.replies.clone(),
         person: lab.person.clone(),
+        path: None,
     };
     other.git(&["fetch", "-q"])?;
     other.git(&["switch", "-q", "--detach", &head])?;
@@ -521,6 +529,7 @@ fn a_reader_in_a_detached_checkout_of_the_tip_hands_in_to_that_branch() -> Teste
         data: lab.data.clone(),
         replies: lab.replies.clone(),
         person: lab.person.clone(),
+        path: None,
     };
     lab.git(&["branch", "twin"])?;
     reader
@@ -554,6 +563,7 @@ fn a_reader_in_another_clone_with_a_branch_at_the_tip_is_refused() -> Tested {
         data: lab.data.clone(),
         replies: lab.replies.clone(),
         person: lab.person.clone(),
+        path: None,
     };
     let head = lab.head()?;
     reader.git(&["branch", "-q", "main", "origin/main"])?;
@@ -565,6 +575,7 @@ fn a_reader_in_another_clone_with_a_branch_at_the_tip_is_refused() -> Tested {
         data: lab.data.clone(),
         replies: lab.replies.clone(),
         person: lab.person.clone(),
+        path: None,
     };
     for one in [&inner, &reader] {
         one.git(&["switch", "-q", "--detach", &head])?;
@@ -1650,6 +1661,59 @@ fn a_rebased_or_amended_branch_keeps_its_rounds_and_says_so() -> Tested {
     assert!(said.out.contains(moved), "{said:?}");
     assert!(said.out.contains("round 1's change was replayed there"));
     assert!(!said.out.contains("cannot replay"), "{said:?}");
+    Ok(())
+}
+
+#[test]
+fn a_rebased_review_replays_round_one_once_per_command() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-replayed-once")?;
+    let first = lab.head()?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "one\ntwo\nthree\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("b.txt", "second\n")?;
+    lab.reply(&must_fix("b.txt"))?;
+    lab.commit("c.txt", "third\n")?;
+    let tools = lab.replies.join("tools");
+    let log = lab.replies.join("log");
+    let path = std::env::var("PATH")?;
+    let script = format!(
+        "#!/bin/sh\necho \"$PPID $*\" >> '{}'\nPATH='{path}'\nexec git \"$@\"\n",
+        hard_eng::git::path_text(&log)?
+    );
+    write(&tools, "git", &script)?;
+    fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755))?;
+    let lab = Lab {
+        path: Some(format!("{}:{path}", hard_eng::git::path_text(&tools)?)),
+        ..lab
+    };
+    // Round 1's change is replayed by joining its head onto the new base: the most that one start of the program does.
+    let replays = || -> Result<usize, Box<dyn Error>> {
+        let started = fs::read_to_string(&log)?;
+        fs::remove_file(&log)?;
+        let mut by_program = std::collections::BTreeMap::<&str, usize>::new();
+        for start in started.lines() {
+            let (program, args) = start.split_once(' ').ok_or("no parent")?;
+            if args.contains(" merge-tree ") && args.ends_with(&first) {
+                *by_program.entry(program).or_default() += 1;
+            }
+        }
+        Ok(by_program.into_values().max().unwrap_or_default())
+    };
+    let brief = lab.review(&[])?;
+    brief.is_brief(3);
+    assert_eq!(replays()?, 1, "{brief:?}");
+    let key = lab.keyed("main", &must_fix("c.txt"))?;
+    replays()?;
+    let said = lab.hand_in("main", &key)?;
+    assert!(
+        said.out.contains("round 1's change was replayed there"),
+        "{said:?}"
+    );
+    assert_eq!(replays()?, 1, "{said:?}");
     Ok(())
 }
 
