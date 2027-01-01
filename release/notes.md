@@ -1,12 +1,12 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
-## New in 0.1.43
+## New in 0.1.44
 
-- **Journeys and agent texts:** two guides come back from the old skills, `hard-eng read journeys` before an end-to-end test and `hard-eng read agent-texts` before a skill or agent text. The start block gets 7 bytes shorter.
 - **Programs no job judges:** a changed program in a language that no job builds or tests, such as Rust, Go or Swift outside a Flutter app, is no pass in `check`, `verify` and the push until `hard-eng.json` names what judges it under `not_judged`. The platform folders of a Flutter app count as built by Flutter; those of a Flutter plugin do not.
-- **Guard:** a push or a merge by another way than `git push` or `gh` stops as they do. A Git alias is judged by the command it runs, `git send-pack` is refused, and a write to the API of GitHub or GitLab through `curl` or `wget` is judged as through `gh api`.
+- **Guard:** a Git alias is judged by the command it runs, also one that the same command sets; reading with an alias and setting one pass. `git send-pack` is refused. A push in a project that does not pin the program is not stopped.
+- **Closed after the last round:** when the review rounds of a branch run out with a must-fix point open, the answer first says to close its request with the command of GitHub or GitLab, and to open it again only after a clean round, because its pipeline stays green and the host's merge button sees only that.
 
-**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.43/text/pages/update.md).
+**Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.44/text/pages/update.md).
 
 ## What it does
 
@@ -45,7 +45,7 @@ The script compares the program with its checksum before it starts it. `/tmp/har
 
 ## Files
 
-- `hard-eng-0.1.43-linux-x64.gz` and `hard-eng-0.1.43-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
+- `hard-eng-0.1.44-linux-x64.gz` and `hard-eng-0.1.44-darwin-arm64.gz`: the program for Linux and for a Mac with an Apple processor
 - `hard-eng.lock`: the checksums of both programs
 - `fetch.sh`: gets the program and compares it with its checksum
 - `hard-eng-licenses.txt`: the licences of the code in the program
