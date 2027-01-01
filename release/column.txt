@@ -1,22 +1,22 @@
-code ce2b32e63c838750eeb6e1f2d55cc765ab011c4c14cf2fb582f4726625d669c8
-| row | 0.1.44 | 0.1.45 |
+code 1c3a133e32649f34965c65b9e66318f54d4053baaf8c5a41a99297b494e2cc19
+| row | 0.1.45 | 0.1.46 |
 |---|---|---|
 | cases | 69 | 69 |
 | trial_red | 0 | 0 |
 | stops | 45 | 45 |
-| seconds_sum | 1186 | 1291 |
-| seconds_median | 12 | 14 |
+| seconds_sum | 1291 | 1715 |
+| seconds_median | 14 | 19 |
 | tokens_all | 28728 | 28728 |
 | tokens_median_pass | 94.0 | 94.0 |
 | finding_lines | 326 | 326 |
-| program_bytes | 62802072 | 62881368 |
-| program_lines | 218806 | 219298 |
-| cpu_sum | 1962.1 | 2098.3 |
-| caught | 0 | 3 |
+| program_bytes | 62881368 | 62946552 |
+| program_lines | 219298 | 220024 |
+| cpu_sum | 2098.3 | 2695.0 |
+| caught | 0 | 13 |
 | answers_differ_from_first | 0 | 0 |
-exact: EXACT PASS: 3ff36fdfc5be100c81b793323ff1828780b2a69c against 1ec757a15f959f092be804854ea171f7e3098b59 (69 cases)
-told: cpu_paired: +7.7 % (95 % range +5.4 % .. +10.2 %)
-told: seconds_paired: +9.9 % (95 % range +2.5 % .. +17.8 %)
-told: program_lines: 218806 -> 219298 (better: caught)
-told: program_bytes: 62802072 -> 62881368 (better: caught)
-COLUMN PASS: 0.1.45 against 0.1.44
+exact: EXACT PASS: 6ae105cb2ebc5817301dc5170f4d313727bae942 against 9e99981caa8edd4d8c36de491dd809170aac9bc3 (69 cases)
+told: cpu_paired: +31.1 % (95 % range +27.8 % .. +34.4 %)
+told: seconds_paired: +34.7 % (95 % range +26.6 % .. +43.4 %)
+told: program_lines: 219298 -> 220024 (better: caught)
+told: program_bytes: 62881368 -> 62946552 (better: caught)
+COLUMN PASS: 0.1.46 against 0.1.45
