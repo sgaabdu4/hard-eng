@@ -2,8 +2,8 @@
   // What the project writes keeps its words: controls, links, headings, labels, bars, drawings and icons. The rest is where data stands, such as a name in a row.
   const KEPT =
     "button, a, nav, label, legend, caption, dt, summary, h1, h2, h3, h4, h5, h6, th, option, select, textarea, header, footer, script, style, svg, [aria-hidden=true], [role=heading], [role=banner], [role=navigation], [role=contentinfo], [role=button], [role=tab], [role=link], [role=option], [role=switch], [role=checkbox], [role=radio], [role=combobox], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio]";
-  // A font of icons draws a word as one sign.
-  const ICONS = /icons?\b|symbols?\b/i;
+  // A font of icons draws a word as one sign. Only the first font counts: many plain stacks end in "Segoe UI Symbol".
+  const ICONS = /icons?\b|symbols?\b|awesome/i;
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   const texts = [];
   while (walk.nextNode()) texts.push(walk.currentNode);
@@ -14,7 +14,9 @@
     const words = text.nodeValue.trim();
     if (words.length < 2 || words.length > 40 || !/\p{L}/u.test(words) || /\d/.test(words)) continue;
     const owner = text.parentElement;
-    if (owner.closest(KEPT) || ICONS.test(getComputedStyle(owner).fontFamily)) continue;
+    // An editor takes a change of its text as the person's own edit, and text that nobody sees is not judged.
+    if (owner.closest(KEPT) || owner.isContentEditable || !owner.checkVisibility()) continue;
+    if (ICONS.test(getComputedStyle(owner).fontFamily.split(",")[0])) continue;
     let long = words;
     while (long.length < 60) long += ` ${words}`;
     const [before, after] = [text.nodeValue.match(/^\s*/)[0], text.nodeValue.match(/\s*$/)[0]];

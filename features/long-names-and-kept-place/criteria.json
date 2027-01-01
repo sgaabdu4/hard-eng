@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "outcome": "A phone page that breaks with a long name in its data is stopped at the first check, and the guides ask that a new message keeps the reader's place and that a speed gain beats the base's own spread.",
-  "scope": "`screen` at 390 px: each plain page is measured once more, before the resizes, with the short texts where data stands made about 60 characters long, then gets its own words back. What then stands past the screen, and did not without them, is a finding under the element's own name. Controls, links, headings, labels, bars, drawings, icon fonts, hidden text and texts with a digit keep their words. Pages with steps, other widths and a plan with its own widths are not changed. Two guide lines, paid for by shorter words in the same guides. Assumed: a project's fake data holds short names.",
+  "scope": "`screen` at 390 px: each plain page is measured once more, before the resizes, with the short texts where data stands made about 60 characters long, then gets its own words back. What then stands past the screen, and did not without them, is a finding under the element's own name. Controls, links, headings, labels, bars, drawings, icon fonts, editors, unseen text and texts with a digit keep their words. Texts inside shadow roots are not lengthened. Pages with steps, other widths and a plan with its own widths are not changed. Two guide lines, paid for by shorter words in the same guides. Assumed: a project's fake data holds short names.",
   "undo": "Revert the commits of this request.",
   "criteria": [
     {
       "id": "long-name",
-      "text": "A row that cannot wrap a long name is a new finding at 390 px that the base does not have; a page too wide already is told once, and a button, a cut row, a text for screen readers, a drawing, an icon and a date are no finding.",
+      "text": "A row that cannot wrap a long name is a new finding at 390 px that the base does not have; a page too wide already is told once, and a button, a cut row, a text for screen readers, a drawing, an icon, an editor and a date are no finding, while a row in a plain font stack is.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_browser.rs",
@@ -15,7 +15,7 @@
     },
     {
       "id": "clean-stays-clean",
-      "text": "A clean page of each kind still has no finding.",
+      "text": "A clean page of each kind still has no finding at a width that the plan names.",
       "proof": {
         "kind": "pin",
         "file": "tests/screen_browser.rs",

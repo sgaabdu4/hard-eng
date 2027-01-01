@@ -729,7 +729,7 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
     Ok(())
 }
 
-/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name, and the base, where the row fits, does not have that fault. A page that is too wide already is told once, and no long text is told on text that is no data: a button, a cut row, a text for screen readers, a drawing, an icon, a date.
+/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name, and the base, where the row fits, does not have that fault. A page that is too wide already is told once, and no long text is told on text that is no data: a button, a cut row, a text for screen readers, a drawing, an icon, an editor, a date. A plain stack of fonts keeps the check.
 #[test]
 fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
     let data = TempFolder::create("screen-long")?;
@@ -765,13 +765,28 @@ fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
             "<ul><li><span style=\"font-family:'Material Symbols Outlined';white-space:nowrap\">person</span> Amina</li></ul>",
         ),
         (
+            "/editor",
+            "<div contenteditable style='white-space:nowrap'>Tile cutter</div>",
+        ),
+        (
             "/date",
             "<p>Due <span style='white-space:nowrap'>12 Jan</span></p>",
         ),
     ];
-    let mut base = BTreeMap::from([("/rows", row("", "")), ("/wide", html("<p>Hello</p>"))]);
+    let mut base = BTreeMap::from([
+        ("/rows", row("", "")),
+        ("/stack", row("", "")),
+        ("/wide", html("<p>Hello</p>")),
+    ]);
     let mut head = BTreeMap::from([
         ("/rows", row("white-space:nowrap", "")),
+        (
+            "/stack",
+            row(
+                "white-space:nowrap;font-family:ui-sans-serif,system-ui,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\",\"Segoe UI Symbol\"",
+                "",
+            ),
+        ),
         ("/wide", html("<div style='width:500px'>Hello</div>")),
     ]);
     for (route, body) in clean {
@@ -798,7 +813,8 @@ fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
         .collect();
     assert!(!long.is_empty(), "{text}");
     assert!(
-        long.iter().all(|line| line.contains("/rows at 390 px")),
+        long.iter()
+            .all(|line| line.contains("/rows at 390 px") || line.contains("/stack at 390 px")),
         "{text}"
     );
     assert!(

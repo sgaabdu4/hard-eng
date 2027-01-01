@@ -1227,7 +1227,7 @@ impl<'a> Browser<'a> {
         let may_step = steps.is_empty() || self.keeps_data;
         let unchecked = |line: String| self.unchecked.borrow_mut().insert(line);
         self.is_partial.set(false);
-        // The open page is the settled capture at this width, and the measure gives it its words back before any task of the page runs.
+        // The open page is the settled capture at this width. The measure gives it its words back before a timer or a frame of the page runs; only observers of changes see both.
         if steps.is_empty() && asked.width == screen_layout::LONG_WIDTH && !shown.ends.is_empty() {
             let long =
                 Resized::read(&self.eval(&long_script())?, asked.width).map_err(Why::Unread)?;
