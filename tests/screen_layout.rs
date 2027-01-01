@@ -28,6 +28,13 @@ fn app(pages: Vec<(&'static str, String)>) -> Result<String, std::io::Error> {
             }
             return Reply::ok("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'/>");
         }
+        // A sheet with a short fade, and `/late.css` comes after the time that an intro may take.
+        if path.ends_with(".css") {
+            if path == "/late.css" {
+                std::thread::sleep(std::time::Duration::from_millis(3500));
+            }
+            return Reply::ok("@keyframes in{from{opacity:0}} h1{animation:in .5s backwards}");
+        }
         let found = pages
             .iter()
             .find(|(route, _)| route.split('#').next() == Some(path));
@@ -1644,20 +1651,36 @@ fn a_heading_or_main_button_that_an_intro_holds_back_is_new() -> Fine {
     )
 }
 
-/// The verdict reads the timeline of the page, so a slow image changes none.
+/// The verdict reads the animation's own time, so neither a late sheet nor a slow image changes it.
 #[test]
-fn an_intro_is_judged_by_its_start_and_not_by_the_time_of_the_audit() -> Fine {
+fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
     let held = |image: &str| {
         format!(
             "<style>@keyframes in{{from{{opacity:0}}}}</style><main style='padding:16px'><h1 style='animation:in 1s 4s backwards'>Fresh bread</h1><img src='/{image}.svg' alt='' width='10' height='10'></main>"
         )
     };
+    let styled = |sheet: &str| {
+        format!(
+            "<link rel=stylesheet href='/{sheet}.css'><main style='padding:16px'><h1>Fresh bread</h1></main>"
+        )
+    };
     let (late, soon) = (held("late"), held("now"));
+    let (late_sheet, soon_sheet) = (styled("late"), styled("now"));
     let plain = "<main style='padding:16px'><h1>Fresh bread</h1></main>";
     let lines = compared_with(
         &["1280"],
-        &[("/slow-base", &late), ("/new", plain)],
-        &[("/slow-base", &soon), ("/new", &late)],
+        &[
+            ("/slow-base", &late),
+            ("/new", plain),
+            ("/late-sheet", &soon_sheet),
+            ("/twice", &late_sheet),
+        ],
+        &[
+            ("/slow-base", &soon),
+            ("/new", &late),
+            ("/late-sheet", &late_sheet),
+            ("/twice", &late_sheet),
+        ],
     )?
     .new_lines();
     assert!(
