@@ -786,8 +786,10 @@ fn an_uninstalled_root_and_listed_folder_are_named_together() -> Tested {
     let heard = said(&repo, "verify", 1)?;
     let root = repo.root.canonicalize()?;
     assert!(
-        heard.contains(&format!("no packages are installed in {}", root.display()))
-            && heard.contains("no packages are installed in web"),
+        heard.contains(&format!(
+            "no packages are installed in {}",
+            hard_eng::git::shown(&root)
+        )) && heard.contains("no packages are installed in web"),
         "{heard}"
     );
     Ok(())
@@ -818,8 +820,10 @@ fn faults_of_the_root_and_of_a_listed_folder_are_named_in_one_check() -> Tested 
     for command in ["check", "verify"] {
         let heard = said(&repo, command, 1)?;
         assert!(
-            heard.contains(&format!("no packages are installed in {}", root.display()))
-                && heard.contains("no packages are installed in web"),
+            heard.contains(&format!(
+                "no packages are installed in {}",
+                hard_eng::git::shown(&root)
+            )) && heard.contains("no packages are installed in web"),
             "{command}: {heard}"
         );
     }
