@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "outcome": "A screen check names a drawn, rounded badge of a few words whose words break onto two lines, such as a state under a date in a narrow table cell (#2151).",
-  "scope": "The measure of broken button words also takes a badge: an element with no child elements, outside a control, inline with no text of its parent before it on its first line, or an item of a flex row with no grow or of a grid of more than one column that does not stretch it, with four rounded corners, drawn by a fill, border or shadow, and at most 40 characters. A badge reads only its own text. Full screen run of a page with 1,500 table rows and 1,500 badges, four runs each, taken in turn: 59.0 s before, 59.2 s after.",
-  "undo": "Revert the three commits of the measure.",
+  "scope": "The measure of broken button words also takes a badge: a pill of a short label. Each corner rounds at least half the height of one line of its words, the label has at most three words and 24 characters, the element has no child elements, stands outside a control, is drawn by a fill, border or shadow, and is never code, kbd, samp, mark or var. Where it stands does not count. A badge reads only its own text. Full screen run of a page with 1,500 table rows and 1,500 badges, eight runs each, taken in turn: 68.8 s before, 69.6 s after (runs spread from 61 to 80 s).",
+  "undo": "Revert the four commits of the measure.",
   "flow": "The screen check works the same way. A badge whose words break gets one more line.",
   "criteria": [
     {
       "id": "wrapped-badge",
-      "text": "An inline, an inline-block and a flex-row badge whose two words break in a 70 px box are named; the same badge in a wide cell, a one-word badge, plain wrapped text, a badge of more than 40 characters, a chat bubble in a flex column, a tile that fills its grid column and inline code in a paragraph are not.",
+      "text": "An inline, an inline-block and a flex-row badge whose two words break in a 70 px box are named; the same badge in a wide cell, a one-word badge, plain wrapped text, a badge of more than 40 characters, a chat bubble in a flex column and one beside a round picture, tiles with 8 px corners, inline code in a paragraph and code in a 90 px cell of an options table are not.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_boxes.rs",
