@@ -1,6 +1,6 @@
 use super::{Change, Life, Refusal, Round, escaped};
 use crate::delicate::is_delicate;
-use crate::git::{self, ObjectGit, TreeJoin};
+use crate::git::{self, GitError, ObjectGit, TreeJoin};
 use crate::tools::sha256_hex;
 
 /// The most bytes of a brief that holds its diff. A client was seen to cut a prompt at 191,586 bytes with no word.
@@ -97,9 +97,12 @@ pub(super) fn read_on_start(
                 from,
                 moved: Some(moved),
             },
-            _ => Read::Lost(format!(
+            Ok(TreeJoin::Conflict) => Read::Lost(format!(
                 "{moved}, and Git cannot put the read change on the present base with no conflict, so read the whole diff.\n\n"
             )),
+            Err(GitError(why)) => {
+                Read::Lost(format!("{moved}, and {why}. Read the whole diff.\n\n"))
+            }
         },
     )
 }

@@ -2526,6 +2526,59 @@ fn each_git_that_a_review_starts_is_told_to_fetch_nothing() -> Tested {
 }
 
 #[test]
+fn a_git_older_than_2_45_reads_a_rebased_change_again_and_says_why() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-old-git")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    let reason = "cat a.txt showed the fault before and not after the repair";
+    lab.review(&["--case", "1", "--reason", reason])?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "one\ntwo\nthree\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    let path = std::env::var("PATH")?;
+    let review = |version: &str| -> Result<std::process::Output, Box<dyn Error>> {
+        let tools = lab.replies.join(format!("git-{}", version.len()));
+        let script = format!(
+            "#!/bin/sh\nPATH='{path}'\nif [ \"$1\" = --version ]; then echo 'git version {version}'; exit 0; fi\nexec git \"$@\"\n"
+        );
+        write(&tools, "git", &script)?;
+        fs::set_permissions(tools.join("git"), fs::Permissions::from_mode(0o755))?;
+        Ok(command::program()?
+            .args(["review", "--base", "main"])
+            .env("XDG_DATA_HOME", &lab.data)
+            .env(
+                "PATH",
+                format!("{}:{path}", hard_eng::git::path_text(&tools)?),
+            )
+            .current_dir(&lab.root)
+            .output()?)
+    };
+    let told = "this Git is 2.43, and Git 2.45 or newer is needed to carry a read change onto another base";
+    let old = review("2.43.0")?;
+    let (out, err) = (
+        String::from_utf8(old.stdout)?,
+        String::from_utf8(old.stderr)?,
+    );
+    assert!(out.starts_with("Review brief: round 2"), "{out}{err}");
+    assert!(out.contains(told), "{out}");
+    assert!(!out.contains("with no conflict"), "{out}");
+    assert_eq!(err.matches(told).count(), 1, "{err}");
+    assert!(!err.contains("read again"), "{err}");
+    let new = review("2.45.1 (Apple Git-155)")?;
+    let (out, err) = (
+        String::from_utf8(new.stdout)?,
+        String::from_utf8(new.stderr)?,
+    );
+    assert!(out.starts_with("Review brief: round 2"), "{out}{err}");
+    assert!(
+        !out.contains("this Git is") && !err.contains("this Git is"),
+        "{out}{err}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_submodule_commit_that_no_clone_holds_is_no_lost_object() -> Tested {
     let lab = Lab::new("review-submodule")?;
     let entry = format!("160000,{},part", "1".repeat(40));

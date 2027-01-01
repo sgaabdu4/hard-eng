@@ -4817,6 +4817,7 @@ impl ObjectGit {
         empty: &str,
         [from, onto, head]: [&str; 3],
     ) -> Result<TreeJoin, GitError> {
+        crate::git_version::joins(&self.program)?;
         let mut command = self.command();
         command.args(["-c", "merge.renames=false"]);
         self.merged(command, empty, Some(from), [onto, head])
