@@ -244,16 +244,25 @@ pub(crate) fn packages_of(root: &Path, listed: &BTreeSet<String>) -> BTreeSet<St
 }
 
 /// The list `packages` of hard-eng.json. A file that cannot be read lists none, and `work::load` refuses it.
-static SEPARATE: std::sync::Mutex<BTreeMap<PathBuf, BTreeSet<String>>> =
+type Stamp = (PathBuf, Option<std::time::SystemTime>, u64);
+
+static SEPARATE: std::sync::Mutex<BTreeMap<Stamp, BTreeSet<String>>> =
     std::sync::Mutex::new(BTreeMap::new());
 
-/// The list is read once for each folder in a run, because many parts ask for it.
+/// The file as it stands now, so a list read before a change of it is not taken.
+fn stamp(root: &Path) -> Stamp {
+    let file = root.join(crate::project::FILE);
+    let meta = fs::metadata(&file).ok();
+    let changed = meta.as_ref().and_then(|meta| meta.modified().ok());
+    (file, changed, meta.map_or(0, |meta| meta.len()))
+}
+
+/// The list is read once for each state of hard-eng.json in a run, because many parts ask for it.
 pub(crate) fn separate(root: &Path) -> BTreeSet<String> {
-    let key = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let mut read = SEPARATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let listed = read.entry(key).or_insert_with(|| {
+    let listed = read.entry(stamp(root)).or_insert_with(|| {
         let project = Project::optional(root).ok().flatten();
         project
             .into_iter()
@@ -265,11 +274,10 @@ pub(crate) fn separate(root: &Path) -> BTreeSet<String> {
 
 /// The list that a caller read itself, kept for the others.
 pub(crate) fn keep_separate(root: &Path, listed: &BTreeSet<String>) {
-    let key = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let mut read = SEPARATE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    read.insert(key, listed.clone());
+    read.insert(stamp(root), listed.clone());
 }
 
 /// Judges the lock of each folder of `packages` and adds the folders that its packages come from by a path.
