@@ -3,9 +3,6 @@
   "outcome": "A session in a project on an older Hard Eng hears that a newer version is out at its start within an hour of the last answer of the host, and a session whose start came before the answer, as on a new machine, hears it at the person's next message.",
   "scope": "The start line and the person's next message in the main session. The start still waits for no host and asks it at most once an hour. A message asks nothing, and writes only its session's slot: when the copy names another version, or once a day so that the clearing of week-old slots at any start keeps it: it looks at the time of the copy, reads the copy only when that time changed, and reads the project of its start only when the copy names another version. An answer with the same version leaves the copy and marks its time beside it, which counts for the line on 30 days without an answer. What the session knows of the copy stays in the slot its start writes already. Helpers hear nothing. The words of the line stay as they are. Assumed: a long session hears of a release at its next start, or at a message after another session's start brought the answer. Assumed: a session with no message for over a week hears of a release at its next start only.",
   "undo": "Revert the commit of this request.",
-  "flow": [
-    "flowchart LR\n  S[Start] --> A[Ask host<br/>once an hour]\n  A --> C[Copy of<br/>newest]\n  C -.-> N[Next start<br/>tells it]\n  C --> M[Next message<br/>tells it once]"
-  ],
   "criteria": [
     {
       "id": "next-message",
