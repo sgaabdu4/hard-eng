@@ -83,6 +83,15 @@ pub(super) fn owner_in(root: &Path, path: &str) -> Option<String> {
     owner(|file| root.join(file).is_file(), path)
 }
 
+/// The files of Deno's settings for the file in the project on the disk: its settings, lock and import map.
+pub(crate) fn settings_files(root: &Path, path: &str) -> Vec<String> {
+    let Some(folder) = owner_in(root, path) else {
+        return Vec::new();
+    };
+    let names = CONFIGS.iter().chain([&LOCK, &IMPORTS]);
+    names.map(|name| join(&folder, name)).collect()
+}
+
 /// Deno runs this file, so no job of JavaScript judges its types, its tests or its tested lines.
 pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
