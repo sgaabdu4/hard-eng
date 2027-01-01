@@ -151,13 +151,15 @@ pub(super) fn read(
         let found = reply
             .screens
             .iter()
-            .flat_map(|read| read.points.iter().map(|one| (read.screen, one)));
+            .flat_map(|read| read.points.iter().map(move |one| (read, one)));
         let kept: Vec<String> = found
-            .map(|(screen, one)| {
+            .map(|(read, one)| {
                 let line = |text: &str| crate::plain::one_line(text);
                 let (place, claim) = (line(&one.place), line(&one.claim));
                 format!(
-                    "screen {screen} of the older brief: {} at {place}: {claim}; remedy: {}",
+                    "screen {} of the older brief, the page that shows \"{}\": {} at {place}: {claim}; remedy: {}",
+                    read.screen,
+                    line(&read.shows),
                     line(&one.rule),
                     line(&one.remedy)
                 )
