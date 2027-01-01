@@ -735,3 +735,35 @@ fn faults_of_each_kind_in_two_listed_folders_are_named_in_one_run() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn a_refusal_of_the_root_also_names_each_listed_folder_that_is_not_installed() -> Tested {
+    let two = "{\"schema_version\": 1, \"packages\": [\"app\", \"web\"]}\n";
+    let mut repo = project("separate-root-and-folder", two, &[])?;
+    for file in [
+        "package.json",
+        "bun.lock",
+        "tsconfig.json",
+        "bunfig.toml",
+        "setup.ts",
+        "src/title.ts",
+    ] {
+        let text = fs::read_to_string(repo.root.join("web").join(file))?;
+        write(&repo.root, &format!("app/{file}"), &text)?;
+    }
+    fs::create_dir_all(repo.root.join("app/node_modules"))?;
+    commit(&mut repo)?;
+    change_both(&repo)?;
+    let more = "\"optionalDependencies\": {\"left-out\": \"1.0.0\"}, ";
+    write(&repo.root, "package.json", &manifest("site", more))?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("bun.lock does not match")
+                && heard.contains("no packages are installed in web"),
+            "{command}: {heard}"
+        );
+    }
+    Ok(())
+}
