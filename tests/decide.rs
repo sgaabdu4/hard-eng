@@ -3930,5 +3930,15 @@ fn a_job_slower_than_the_limit_of_the_project_stops_the_merge() -> Result<(), Bo
     })?;
     let answer = timed(&raise, Some(SLOW))?;
     assert!(!answer.err.contains("ci-too-slow"), "{}", answer.err);
+    // With another setting beside the limit, the base judges.
+    let beside = limited("decide-limit-beside", Some(900), |repo| {
+        set_limit(repo, 3600)?;
+        repo.edit("hard-eng.json", |text| {
+            let mut project: Value = serde_json::from_str(&text).unwrap_or_default();
+            project["prepare"] = json!(["true"]);
+            project.to_string()
+        })
+    })?;
+    timed(&beside, Some(SLOW))?.line("ci-too-slow: ")?;
     Ok(())
 }
