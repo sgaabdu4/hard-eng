@@ -1446,3 +1446,19 @@ fn a_refusal_for_good_is_not_tried_again() {
     assert!(result.is_err());
     assert_eq!((waits, tries), (Vec::new(), 1));
 }
+
+/// The program asks for the pinned Dart Decimate by its version, so a store without it names the one to install.
+#[test]
+fn the_program_asks_for_dart_decimate_0_0_86() -> Result<(), Box<dyn Error>> {
+    let data = scratch("tools-dart-decimate-pin")?;
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["tools", "path", "dart-decimate"])
+        .env("XDG_DATA_HOME", &data)
+        .output()?;
+    let said = String::from_utf8(out.stderr)?;
+    assert!(
+        said.contains("dart-decimate 0.0.86 is not installed"),
+        "{said}"
+    );
+    Ok(())
+}
