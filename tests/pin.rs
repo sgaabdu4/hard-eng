@@ -306,7 +306,8 @@ fn a_machine_that_fetches_the_program_asks_for_the_newest_version_before_the_fir
         command
             .current_dir(&below)
             .env("PATH", path)
-            .env("HARD_ENG_TEST_NEWEST", &answer);
+            .env("HARD_ENG_TEST_NEWEST", &answer)
+            .env_remove("CI");
         command.arg("--version").output()?;
         Ok(())
     };

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "The first session start on a new machine, or after a new pin, already hears that a newer Hard Eng is out.",
-  "scope": "The launcher release/launch.sh only. When it must fetch the pinned program, the fetched program asks for the newest public lock file right after the fetch, through the same checked writer as the run beside a session start, and the launcher waits for it at most 10 seconds; a slower answer comes later. A machine that holds the program asks nothing at launch, so no hook and no command gets slower there. The words of the start line stay as they are. Assumed: one extra question to the host for each fetch of the program, also in a CI job that fetches it.",
+  "scope": "The launcher release/launch.sh only. When it must fetch the pinned program, the fetched program asks for the newest public lock file right after the fetch, through the same checked writer as the run beside a session start, and the launcher waits for it at most 2 seconds, far inside the 10 seconds a client gives a session start; a slower answer comes later. Each launch waits on a marker of its own. A machine that holds the program asks nothing at launch, so no hook and no command gets slower there. The words of the start line stay as they are. Assumed: a CI job (CI set) asks nothing at a fetch, because it reads no start line. Assumed: only the launch that fetched waits for the answer; another launch at the same time starts at once, and its session start asks in the run beside it.",
   "undo": "Revert the commit of this request.",
   "criteria": [
     {

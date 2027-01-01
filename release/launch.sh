@@ -27,14 +27,17 @@ program=$data/hard-eng/programs/$sha256/hard-eng
 if ! { [ -s "$program" ] && [ -x "$program" ]; }; then
     sh "$here/fetch.sh" "$here/hard-eng.lock" "$program"
     # A new machine or a new pin: the program asks for the newest public version, so that the first session start
-    # knows it. Later ones ask in a run beside the start, once an hour. A host that is slow is left to answer later.
-    asking=$program.asking
-    : >"$asking"
-    ( (cd "$here/.." && "$program" hook ask-newest) || :; rm -f "$asking") </dev/null >/dev/null 2>&1 &
-    tries=0
-    while [ -e "$asking" ] && [ "$tries" -lt 100 ]; do
-        sleep 0.1
-        tries=$((tries + 1))
-    done
+    # knows it. Later ones ask in a run beside the start, once an hour. The wait stays far inside the 10 seconds a
+    # client gives a session start; a slower host is left to answer later. CI reads no start line and asks nothing.
+    if [ -z "${CI:-}" ]; then
+        asking=$program.asking.$$
+        true 2>/dev/null >"$asking" || asking=
+        ( (cd "$here/.." && "$program" hook ask-newest) || :; [ -z "$asking" ] || rm -f "$asking") </dev/null >/dev/null 2>&1 &
+        tries=0
+        while [ -n "$asking" ] && [ -e "$asking" ] && [ "$tries" -lt 20 ]; do
+            sleep 0.1
+            tries=$((tries + 1))
+        done
+    fi
 fi
 exec "$program" "$@"
