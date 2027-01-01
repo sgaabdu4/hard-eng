@@ -747,8 +747,17 @@ pub(crate) fn uninstalled(loaded: &Loaded) -> Vec<&String> {
     bare_folders(&loaded.root, &loaded.separate)
 }
 
-pub(crate) fn refuse_uninstalled(loaded: &Loaded) -> Result<(), CheckError> {
-    not_installed(&uninstalled(loaded)).map_or(Ok(()), |line| Err(CheckError(line)))
+/// One refusal for every missing install: that of the root, when the caller found one, and that of each listed folder.
+pub(crate) fn refuse_uninstalled(loaded: &Loaded, root: Option<String>) -> Result<(), CheckError> {
+    let lines: Vec<String> = root
+        .into_iter()
+        .chain(not_installed(&uninstalled(loaded)))
+        .collect();
+    if lines.is_empty() {
+        Ok(())
+    } else {
+        Err(CheckError(lines.join("\n")))
+    }
 }
 
 fn refuse_nested_settings(

@@ -947,13 +947,13 @@ fn verify_changed(
     loaded: &work::Loaded,
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
-    if !key::installed(&loaded.root, &git::repository(&loaded.root)?) {
-        return Err(CheckError(format!(
+    let root = (!key::installed(&loaded.root, &git::repository(&loaded.root)?)).then(|| {
+        format!(
             "no packages are installed in {}. Next step: {INSTALL_STEPS}.",
             crate::git::shown(&loaded.root)
-        )));
-    }
-    work::refuse_uninstalled(loaded)?;
+        )
+    });
+    work::refuse_uninstalled(loaded, root)?;
     let hasher = TreeHasher::new(&loaded.root);
     let records = work::absolute(&options.records)?;
     fs::create_dir_all(&records).map_err(io)?;
