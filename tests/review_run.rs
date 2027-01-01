@@ -566,6 +566,57 @@ fn a_must_fix_point_blocks_and_a_second_one_in_the_same_file_changes_the_approac
     Ok(())
 }
 
+/// #2139: the pipeline of a branch whose rounds ran out stays green, and the host's merge button sees only that, so the
+/// answer closes its request first.
+#[test]
+fn a_branch_whose_rounds_ran_out_is_told_to_close_its_request() -> Tested {
+    let lab = Lab::new("review-out-closed")?;
+    let files = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for file in files {
+        lab.commit(file, "one\n")?;
+    }
+    let close = "close its request now with `gh pr close work` (GitLab: `glab mr close work`)";
+    for (file, word) in files
+        .iter()
+        .zip(["repair", "repair", "change approach", "no more rounds"])
+    {
+        let said = lab.reply(&must_fix(file))?;
+        said.is(1, word);
+        assert_eq!(
+            said.out.contains(close),
+            word == "no more rounds",
+            "{said:?}"
+        );
+        lab.commit(file, "two\n")?;
+    }
+    let ended = lab.review(&[])?;
+    ended.refuses("4 rounds found a must-fix point, and one is still open in d.txt");
+    assert!(ended.err.contains(close), "{ended:?}");
+    Ok(())
+}
+
+/// A part of a large branch has no request of its own: its reviews count for the whole branch, whose request is closed.
+#[test]
+fn a_part_whose_rounds_ran_out_is_told_to_close_the_request_of_its_whole_branch() -> Tested {
+    let lab = Lab::new("review-out-part")?;
+    let files = ["a.txt", "b.txt", "c.txt", "d.txt"];
+    for file in files {
+        lab.commit(file, "one\n")?;
+    }
+    lab.git(&["switch", "-q", "-c", "work-part-1"])?;
+    let start = lab.git(&["merge-base", "main", "HEAD"])?;
+    let mut last = None;
+    for file in files {
+        last = Some(lab.reply_on(&start, &must_fix(file))?);
+        lab.commit(file, "two\n")?;
+    }
+    let said = last.ok_or("no round")?;
+    said.is(1, "no more rounds");
+    let close = "close its request now with `gh pr close work` (GitLab: `glab mr close work`)";
+    assert!(said.out.contains(close), "{said:?}");
+    Ok(())
+}
+
 /// #2057: points that move to another file each time never change the approach, so the rounds end by their count, and
 /// no person is asked.
 #[test]
