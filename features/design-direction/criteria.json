@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "outcome": "Before a project's first page or a redesign, an agent reads five lines of design direction that give the page a character of its own.",
+  "scope": "A guide cut from the pinned upstream unslop skill (CC BY 4.0), only the parts named in update.py, with its credit and licence; the screens guide points to it and the makers shelf lists it. text/block.md, hooks, check and verify stay as they are. Assumed: the guide is read only on `hard-eng read`.",
+  "undo": "Revert the commits of this branch, which also brings back the earlier guides.zip and SOURCE.json. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "guide-served",
+      "text": "`hard-eng read unslop/direction` prints the five lines, the template check, the DESIGN.md place and the credit, `hard-eng read unslop/LICENSE` prints its licence, and the screens guide points to it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/design_guide.rs",
+        "test": "the_direction_guide_of_unslop_is_read_before_a_first_page"
+      }
+    },
+    {
+      "id": "makers-shelf",
+      "text": "The makers shelf lists the design guide and its licence.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guides.rs",
+        "test": "a_guide_of_each_maker_is_found_by_words_and_printed"
+      }
+    },
+    {
+      "id": "cut-text-pinned",
+      "text": "An upstream change to the words the guide takes, or a lost author line, stops the update of the guides.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/web_guide.rs",
+        "test": "a_design_skill_with_other_words_in_a_part_that_the_guide_takes_is_refused"
+      }
+    },
+    {
+      "id": "weekly-behind",
+      "text": "The weekly check names unslop when its skill has a newer commit, and stays quiet for a file the guide does not take.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/web_guide.rs",
+        "test": "behind_names_each_source_whose_newer_commit_is_old_enough"
+      }
+    }
+  ]
+}
