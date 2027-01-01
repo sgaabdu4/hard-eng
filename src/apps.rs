@@ -363,7 +363,7 @@ impl Config {
         let no_unit: [&str; 0] = [];
         let prepared = booking::run(root, jobs::TEST, no_unit, |lease| {
             lease.partial();
-            Prepared::new(root, &commit, &bun, |mut install| {
+            Prepared::with_app(root, &commit, &self.app, &bun, |mut install| {
                 install
                     .arg("--backend=copyfile")
                     .env("HOME", folder.path().join("home"))

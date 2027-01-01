@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const NPM: &str = ".npmrc";
+const LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 const SOURCE_KEYS: [&str; 15] = [
     "always-auth",
     "ca",
@@ -43,16 +44,37 @@ impl Prepared {
         root: &Path,
         commit: &str,
         bun: &Path,
+        start: impl FnMut(Command) -> std::io::Result<Output>,
+    ) -> Result<Prepared, CheckError> {
+        Prepared::with_app(root, commit, "", bun, start)
+    }
+
+    /// The packages come from the lock file of the root, or else from that of the app folder.
+    pub(crate) fn with_app(
+        root: &Path,
+        commit: &str,
+        app: &str,
+        bun: &Path,
         mut start: impl FnMut(Command) -> std::io::Result<Output>,
     ) -> Result<Prepared, CheckError> {
         let prepared = Prepared::without_packages(root, commit)?;
-        if !git::is_project_file(&prepared.root, "package.json") {
+        let holds = |folder: &str, name: &str| {
+            git::is_project_file(&prepared.root, &graph::join(folder, name))
+        };
+        let has_lock = |folder: &str| LOCKS.iter().any(|name| holds(folder, name));
+        let first = if !has_lock("") && !app.is_empty() && has_lock(app) {
+            app.to_owned()
+        } else {
+            String::new()
+        };
+        if !holds(&first, "package.json") {
             return Ok(prepared);
         }
-        let listed = graph::separate(&prepared.root);
-        let root = std::iter::once(String::new());
-        for folder in root.chain(listed) {
-            if !git::is_project_file(&prepared.root, &graph::join(&folder, "package.json")) {
+        let listed = graph::separate(&prepared.root)
+            .into_iter()
+            .filter(|folder| *folder != first);
+        for folder in std::iter::once(first.clone()).chain(listed) {
+            if !holds(&folder, "package.json") {
                 continue;
             }
             let mut install = work::tool_command(bun, &prepared.root.join(&folder));
@@ -60,13 +82,13 @@ impl Prepared {
             prepared.leave_personal_settings(&mut install)?;
             let output = start(install).map_err(work::bun_error)?;
             if !output.status.success() {
-                let (of, inside) = if folder.is_empty() {
-                    (String::new(), String::new())
+                let (of, place) = if folder.is_empty() {
+                    (String::new(), " there".to_owned())
                 } else {
-                    (format!(" of {folder}"), format!(" in {folder}"))
+                    (format!(" of {folder}"), format!(" in its folder {folder}"))
                 };
                 return Err(CheckError(format!(
-                    "the packages{of} of the commit {commit} cannot be installed from its lock file. Next step: check out that commit in another folder with git worktree add, and run bun install --frozen-lockfile --ignore-scripts{inside} there to see the reason."
+                    "the packages{of} of the commit {commit} cannot be installed from its lock file. Next step: check out that commit in another folder with git worktree add, and run bun install --frozen-lockfile --ignore-scripts{place} to see the reason."
                 )));
             }
         }

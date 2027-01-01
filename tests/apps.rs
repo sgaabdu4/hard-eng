@@ -1016,3 +1016,95 @@ fn an_app_cannot_load_a_package_that_its_commit_does_not_fix() -> Tested {
     );
     Ok(())
 }
+
+const APP_LOCK: &str = r#"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "web",
+      "dependencies": {
+        "ms": "file:../vendor/ms",
+      },
+    },
+  },
+  "packages": {
+    "ms": ["ms@file:../vendor/ms", {}],
+  }
+}
+"#;
+const ONE_LOCK: &str = r#"{
+  "lockfileVersion": 2,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "root",
+    },
+    "web": {
+      "name": "web",
+      "dependencies": {
+        "ms": "file:../vendor/ms",
+      },
+    },
+  },
+  "packages": {
+    "web": ["web@workspace:web"],
+
+    "web/ms": ["ms@file:vendor/ms", {}],
+  }
+}
+"#;
+
+fn moved_to_one_lock(name: &str, base_lock: &str) -> Result<Project, Box<dyn Error>> {
+    let top = scratch(name)?;
+    let mut project = Project {
+        root: top.join("repo"),
+        top,
+        base: String::new(),
+    };
+    fs::create_dir_all(project.root.join("web"))?;
+    fs::create_dir_all(project.root.join("vendor/ms"))?;
+    fs::write(project.top.join("judge.ts"), JUDGE)?;
+    git(&project.root, &["init", "-q", "-b", "main"])?;
+    project.base = project.commit(&[
+        (".gitignore", "node_modules\n"),
+        ("vendor/ms/package.json", "{\"name\":\"ms\",\"version\":\"2.1.3\",\"main\":\"index.js\"}\n"),
+        ("vendor/ms/index.js", "module.exports = (n) => n + \"ms\";\n"),
+        ("web/package.json", "{\"name\":\"web\",\"private\":true,\"scripts\":{\"start\":\"bun server.ts\"},\"dependencies\":{\"ms\":\"file:../vendor/ms\"}}\n"),
+        ("web/server.ts", "import ms from \"ms\";\nBun.serve({ hostname: \"127.0.0.1\", port: Number(process.argv[2]), fetch: () => new Response(JSON.stringify({ text: ms(60) }), { headers: { folder: import.meta.dir } }) });\n"),
+        ("web/bun.lock", base_lock),
+    ])?;
+    fs::remove_file(project.root.join("web/bun.lock"))?;
+    project.commit(&[
+        (
+            "package.json",
+            "{\"name\":\"root\",\"private\":true,\"workspaces\":[\"web\"]}\n",
+        ),
+        ("bun.lock", ONE_LOCK),
+    ])?;
+    Ok(project)
+}
+
+#[test]
+fn a_base_app_with_its_own_lock_gets_its_packages_after_a_move_to_one_lock() -> Tested {
+    let project = moved_to_one_lock("apps-own-lock", APP_LOCK)?;
+    let told = project.run(&["--app", "web"], "zero", "red")?;
+    for at in [0, 1] {
+        assert_eq!(told.page(at)?["text"], "60ms");
+    }
+    let stale = APP_LOCK.replace("\"ms\": [\"ms@file:../vendor/ms\", {}],", "");
+    let stale = stale.replace(
+        "\"dependencies\": {\n        \"ms\": \"file:../vendor/ms\",\n      },\n",
+        "",
+    );
+    let stale = moved_to_one_lock("apps-own-lock-stale", &stale)?;
+    let told = stale.run(&["--app", "web"], "zero", "red")?;
+    told.says(
+        1,
+        &[
+            "cannot be installed from its lock file",
+            "run bun install --frozen-lockfile --ignore-scripts in its folder web",
+        ],
+    );
+    Ok(())
+}
