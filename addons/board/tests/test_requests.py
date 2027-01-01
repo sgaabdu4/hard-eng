@@ -206,6 +206,13 @@ class Requests(Case):
 
         self.patch.setattr(self.project.mods.api, "transport", failing)
 
+    def reply_after_a_new_comment(self, at: float) -> None:
+        """A comment comes in after the check, and then we reply."""
+        self.project.fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", at))
+        result = self.project.write("comment", "1", self.write_note("The title is blue."))
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+
     @parametrize("at, listed", [(-0.01, ["Also fix Save"]), (0.5, []), (-0.5, ["Also fix Save"])])
     def test_our_reply_hides_no_request_that_came_after_the_read(
         self, at: float, listed: list[str]
@@ -213,10 +220,7 @@ class Requests(Case):
         fake = self.project.fake
         fake.actions = [comment("old", 1, "m-sam", "Make the title blue", 4)]
         self.assertEqual(excerpts(self.report()["requests"]), ["Make the title blue"])
-        fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", at))
-        result = self.project.write("comment", "1", self.write_note("The title is blue."))
-        self.assertEqual(result.code, 0, result.text)
-        self.state.end_lease(self.project.state, self.project.run_id)
+        self.reply_after_a_new_comment(at)
         self.assertEqual(excerpts(self.report()["requests"]), listed)
         self.assertEqual(excerpts(self.report()["requests"]), listed)
 
@@ -233,10 +237,7 @@ class Requests(Case):
         self.patch.setattr(self.state, "utc_now", lambda: NOW + timedelta(minutes=10))
         fake.actions = [comment("old", 1, "m-sam", "Make the title blue", 4)]
         self.assertEqual(excerpts(self.report()["requests"]), ["Make the title blue"])
-        fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", -0.02))
-        result = self.project.write("comment", "1", self.write_note("The title is blue."))
-        self.assertEqual(result.code, 0, result.text)
-        self.state.end_lease(self.project.state, self.project.run_id)
+        self.reply_after_a_new_comment(-0.02)
         self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
     def test_a_question_asked_after_a_late_request_stays_open(self) -> None:
