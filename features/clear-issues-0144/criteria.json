@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "outcome": "Version 0.1.44 repairs review, database count, plan proof, board and decision faults, and adds checks for slow intros, colours outside DESIGN.md, reversed promises and what nobody asked for.",
+  "scope": "One row for each line of the notes of 0.1.44 and one for the board repair from review. Before is 0.1.41 or 0.1.43, after is this change; times were taken on shared cores. Assumed: black and white belong to every design, and a drawing of three colours or more is art.",
+  "undo": "Revert the commits of this request. No step outside Git.",
+  "flow": "The way stays the same: the same commands in the same order, where some now find, ask or say more.",
+  "criteria": [
+    {
+      "id": "older-git",
+      "text": "Older Git counts the clean parts after a rebase that joins them with changes of the base. On Git 2.43 each needed join costs 3 more commit-tree and 1 more merge-tree call, and the many-joins test takes 13.5 s, not 2.4 s where it stopped early; a newer Git makes no more calls.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "with_a_git_before_2_45_the_clean_parts_still_count_after_a_rebase"
+      }
+    },
+    {
+      "id": "clean-parts-after-rebase",
+      "text": "An open round that Git cannot join holds back only the parts it could share. After a rebase beside it, the review takes 2 turns, not 3, and the whole change of 600 lines is not read again.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "an_older_open_round_that_needs_many_merges_does_not_hide_the_parts_that_were_read"
+      }
+    },
+    {
+      "id": "asked-for",
+      "text": "Round one asks whether each new thing a person sees was asked for. The first brief is 1 line longer (291 characters, about 65 tokens); later briefs are the same.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "round_one_asks_whether_each_new_thing_a_person_sees_was_asked_for"
+      }
+    },
+    {
+      "id": "reversed-promise",
+      "text": "A changed test that reverses what an unchanged criterion names is named. Only such a test is run once more: on the reversal case 360 to 405 ms and no finding before, 876 to 972 ms and 1 finding after.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/test_rules.rs",
+        "test": "verify_names_a_changed_test_that_reverses_what_an_unchanged_criterion_promised"
+      }
+    },
+    {
+      "id": "database-count",
+      "text": "A changed script that asks nothing is read as it was before the change. The case of the fault takes 2.69 s with its finding, 2.53 s before without it; no Git call is added.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/db_calls.rs",
+        "test": "a_changed_file_that_asks_nothing_is_read_as_before_on_the_code_before_the_change"
+      }
+    },
+    {
+      "id": "mockup-check",
+      "text": "The note on a mockup asks for a screen check before the person sees it. About 25 more tokens, only when the note fires.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/mockup.rs",
+        "test": "the_note_of_a_page_asks_for_a_screen_check_before_the_person_sees_it"
+      }
+    },
+    {
+      "id": "held-back-by-an-intro",
+      "text": "A first heading or main button held back over 3 seconds is named. In the changed style and script files of 52 past changes of three real web projects, read and not run, no animation holds anything hidden that long (the longest ends after 2.7 s): 0 wrong stops. Intros run by a script timer are not seen. The screen command takes 4.3 to 4.8 s before and 4.4 to 4.5 s after on 3 local pages.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_browser.rs",
+        "test": "the_command_names_a_heading_that_an_intro_holds_back"
+      }
+    },
+    {
+      "id": "colours-outside-design",
+      "text": "A typed colour that DESIGN.md does not name and a copy of a changed colour are named, black and white never. On 52 past changes of three real web projects, 7 files that the rule reads: 0 new findings.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/style/mod.rs",
+        "test": "a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_read"
+      }
+    },
+    {
+      "id": "board-replies",
+      "text": "A reply of the board add-on leaves a comment that came in after the last check. The tests of the add-on go from 229 to 236.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/setup.rs",
+        "test": "a_reply_of_the_linked_board_add_on_hides_no_request_that_came_after_the_read"
+      }
+    },
+    {
+      "id": "board-pictures",
+      "text": "A picture or description edit by hand from the shared account is listed. One read of the card's actions is added after an upload and after a description write, none per check.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/setup.rs",
+        "test": "the_linked_board_add_on_lists_a_picture_or_description_edit_by_hand"
+      }
+    },
+    {
+      "id": "board-pictures-read-refused",
+      "text": "A finished upload or description stands when that added read is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "addons/board/tests/test_requests.py",
+        "test": "test_a_finished_write_stands_when_the_read_after_it_is_refused"
+      }
+    },
+    {
+      "id": "board-refusals",
+      "text": "A refused board request says whether the token, the key or the right is the cause, not 'revoked or expired' for all three.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/setup.rs",
+        "test": "the_linked_board_add_on_says_what_of_a_refused_request_is_the_cause"
+      }
+    },
+    {
+      "id": "proof-after-a-tidy-up",
+      "text": "A proved regression test keeps its proof after a later change of its title, a helper or the fixed file. Only a row that was refused before costs more: one more history read per step back and at most 2 more test runs.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_proved_test_that_is_tidied_later_stays_proved"
+      }
+    },
+    {
+      "id": "run-all-jobs-again",
+      "text": "A record of an older attempt names a run of all jobs as the way out.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_record_of_an_older_attempt_names_a_run_of_all_jobs_as_the_way_out"
+      }
+    }
+  ]
+}
