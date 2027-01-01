@@ -66,6 +66,24 @@
         "file": "tests/planted_run.rs",
         "test": "a_fault_that_makes_the_run_end_red_with_every_test_passing_is_killed"
       }
+    },
+    {
+      "id": "all-faults-at-once",
+      "text": "Every fault of every listed folder, its files, own workspaces, lock and install, is named in one run together with any refusal of the root, so no folder waits for the next run.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "faults_of_each_kind_in_two_listed_folders_are_named_in_one_run"
+      }
+    },
+    {
+      "id": "root-and-folder-installs",
+      "text": "An uninstalled root and an uninstalled listed folder are named in the same refusal.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/separate_packages.rs",
+        "test": "an_uninstalled_root_and_listed_folder_are_named_together"
+      }
     }
   ]
 }
