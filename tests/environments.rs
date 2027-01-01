@@ -677,6 +677,49 @@ fn a_read_of_the_environment_outside_the_settings_files_is_named() -> Tested {
             "void f() {\n  print(int.fromEnvironment('KEY'));\n}\n",
             Some(2),
         ),
+        ("src/bad.js", "const a = process[\"env\"].KEY;\n", Some(1)),
+        ("src/bad.ts", "const a = process['env'];\n", Some(1)),
+        ("src/bad.ts", "const { argv, env } = process;\n", Some(1)),
+        (
+            "src/bad.ts",
+            "import { env } from \"node:process\";\n",
+            Some(1),
+        ),
+        (
+            "src/bad.js",
+            "import { env as e } from 'process';\n",
+            Some(1),
+        ),
+        (
+            "src/bad.py",
+            "from os import getenv\nKEY = getenv(\"KEY\")\n",
+            Some(2),
+        ),
+        (
+            "src/bad.py",
+            "from os import (path, environ)\nKEY = environ[\"KEY\"]\n",
+            Some(2),
+        ),
+        (
+            "src/bad.py",
+            "from os import environ\nKEY = environ.get(\"KEY\")\n",
+            Some(2),
+        ),
+        (
+            "src/bad.py",
+            "from app import getenv\nKEY = getenv(\"KEY\")\n",
+            None,
+        ),
+        (
+            "src/bad.ts",
+            "const { env } = config;\nimport { env } from \"./env\";\n",
+            None,
+        ),
+        (
+            "src/bad.ts",
+            "// const { env } = process\nconst a = 'process[\"env\"]';\n",
+            None,
+        ),
         (
             "src/bad.ts",
             "// process.env\nconst a = \"process.env\"; /* Deno.env */\n",
