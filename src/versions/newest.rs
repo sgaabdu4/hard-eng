@@ -59,14 +59,18 @@ fn place(repo: &str) -> Option<PathBuf> {
 
 /// Starts a run of its own when the copy is an hour old. Its answer is for the next message or session.
 pub(crate) fn ask(root: &Path) {
-    let Some(file) = Pinned::here(root).and_then(|own| place(&own.repo)) else {
-        return;
-    };
+    if let Some(file) = Pinned::here(root).and_then(|own| place(&own.repo)) {
+        ask_into(root, &file);
+    }
+}
+
+/// The same for a session that knows its copy already: two looks at file times and a run, no read of the project.
+pub(crate) fn ask_into(root: &Path, file: &Path) {
     #[cfg(debug_assertions)]
     if std::env::var_os("HARD_ENG_TEST_NEWEST").is_none() {
         return;
     }
-    if !is_due(&file) {
+    if !is_due(file) {
         return;
     }
     let asked = file.with_file_name("asked");
@@ -94,14 +98,24 @@ fn first_asked(asked: &Path) -> Option<u64> {
     fs::read_to_string(asked).ok()?.parse().ok()
 }
 
+/// What the copy holds, read once, so that its version and the news come from the same answer.
+pub(crate) fn read(copy: &Path) -> Option<String> {
+    fs::read_to_string(copy).ok()
+}
+
+/// The version that a copy names.
+pub(crate) fn version(text: &str) -> Option<String> {
+    Some(Pinned::read(text)?.version)
+}
+
 /// Where this machine keeps the newest version for the program that the project pins.
 pub(crate) fn copy(root: &Path) -> Option<PathBuf> {
     place(&Pinned::here(root)?.repo)
 }
 
 /// The newest version, and what the main session has to do, when the project and its base branch are behind it.
-pub(crate) fn news(root: &Path) -> Option<(String, String)> {
-    let behind = behind(root)?;
+pub(crate) fn news(root: &Path, copy: &str) -> Option<(String, String)> {
+    let behind = behind_from(root, copy)?;
     let line = behind.line()?;
     Some((behind.there.version, line))
 }
@@ -190,9 +204,14 @@ pub(crate) struct Behind {
 }
 
 pub(crate) fn behind(root: &Path) -> Option<Behind> {
+    behind_from(root, &read(&copy(root)?)?)
+}
+
+/// The same with the text of the copy read already.
+fn behind_from(root: &Path, copy: &str) -> Option<Behind> {
     let own = Pinned::here(root)?;
     let file = place(&own.repo)?;
-    let there = Pinned::read(&fs::read_to_string(&file).ok()?)?;
+    let there = Pinned::read(copy)?;
     if there.repo != own.repo || there.order <= own.order {
         return None;
     }

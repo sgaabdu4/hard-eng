@@ -339,8 +339,10 @@ fn beside(root: &Path, session: &str) -> Option<String> {
 /// What a start says of newer versions of Hard Eng. A resumed start says it again, as its start text did before.
 fn start_news(root: &Path, session: &str) -> Option<String> {
     // The time comes before the read, so that a copy written in between is a change at the next message.
-    let mut seen = Seen::at(&newest::copy(root)?, None);
-    let news = newest::news(root);
+    let mut seen = Seen::at(&newest::copy(root)?, root, None);
+    let copy = newest::read(&seen.copy).unwrap_or_default();
+    seen.version = newest::version(&copy);
+    let news = newest::news(root, &copy);
     seen.told = news.as_ref().map(|(version, _)| version.clone());
     if let Some(text) = seen.text() {
         Slot::newest(session).keep(&text);
@@ -353,21 +355,26 @@ fn start_news(root: &Path, session: &str) -> Option<String> {
 
 /// A newer version of Hard Eng, one time for each version in a session: a start on a new machine cannot know it yet,
 /// so the next message of the person tells it once the run beside the start has the answer. Each message looks only at
-/// the time of the copy, and at the project only when the copy changed or is an hour old, so that a long session asks
-/// the host too.
+/// the time of the copy, reads the copy when that time changed, and reads the project of the session's start only when
+/// the copy names another version: the host's hourly answer rewrites the copy with the same version most times.
 fn newest_line(event: &Event) -> Option<String> {
     let slot = Slot::newest(&event.session);
     let seen = Seen::read(&slot.read()?)?;
     if newest::is_due(&seen.copy) {
-        newest::ask(&project(event).ok()?);
+        newest::ask_into(&seen.root, &seen.copy);
     }
     // The time comes before the read, so that a copy written in between is a change at the next message.
-    let mut now = Seen::at(&seen.copy, seen.told.as_deref());
+    let mut now = Seen::at(&seen.copy, &seen.root, seen.told.as_deref());
     if now.written == seen.written {
         return None;
     }
-    let root = project(event).ok()?;
-    let news = newest::news(&root);
+    let copy = newest::read(&seen.copy).unwrap_or_default();
+    now.version = newest::version(&copy);
+    // The same version keeps the slot as it is: a write costs a message more than a read of the copy.
+    if now.version == seen.version {
+        return None;
+    }
+    let news = newest::news(&seen.root, &copy);
     if let Some((version, _)) = &news {
         now.told = Some(version.clone());
     }
@@ -376,46 +383,60 @@ fn newest_line(event: &Event) -> Option<String> {
         .map(|(_, line)| line)
 }
 
-/// What one session knows of the copy of the newest version: where it is, when it was written, and which version it
-/// was told of.
+/// What one session knows of the copy of the newest version: where it is, when it was written, which version it
+/// named, which version the session was told of, and the project of the session's start.
 struct Seen {
     copy: PathBuf,
+    root: PathBuf,
     written: String,
+    version: Option<String>,
     told: Option<String>,
 }
 
 impl Seen {
-    fn at(copy: &Path, told: Option<&str>) -> Seen {
+    fn at(copy: &Path, root: &Path, told: Option<&str>) -> Seen {
         let written = fs::metadata(copy).and_then(|found| found.modified()).ok();
         let written = written.and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok());
         Seen {
             copy: copy.to_owned(),
+            root: root.to_owned(),
             written: written
                 .map(|at| at.as_nanos().to_string())
                 .unwrap_or_default(),
+            version: None,
             told: told.map(str::to_owned),
         }
     }
 
-    /// None for a data folder whose name is no text: its session then hears of newer versions at its start only.
+    /// None for a folder whose name is no text or holds a line break: its session then hears of newer versions at
+    /// its start only.
     fn text(&self) -> Option<String> {
         let copy = self.copy.to_str()?;
+        let root = self.root.to_str().filter(|root| !root.contains('\n'))?;
         Some(format!(
-            "{}\n{}\n{copy}",
+            "{}\n{}\n{}\n{root}\n{copy}",
             self.written,
+            self.version.as_deref().unwrap_or(""),
             self.told.as_deref().unwrap_or("")
         ))
     }
 
     fn read(text: &str) -> Option<Seen> {
-        let mut lines = text.splitn(3, '\n');
+        let filled = |line: &str| {
+            Some(line)
+                .filter(|line| !line.is_empty())
+                .map(str::to_owned)
+        };
+        let mut lines = text.splitn(5, '\n');
         let written = lines.next()?.to_owned();
-        let told = Some(lines.next()?)
-            .filter(|told| !told.is_empty())
-            .map(str::to_owned);
+        let version = filled(lines.next()?);
+        let told = filled(lines.next()?);
+        let root = PathBuf::from(lines.next()?);
         Some(Seen {
             written,
+            version,
             told,
+            root,
             copy: PathBuf::from(lines.next()?),
         })
     }

@@ -289,6 +289,23 @@ fn a_long_session_asks_the_host_again_when_the_copy_is_an_hour_old() -> Fine {
     Ok(())
 }
 
+/// A message reads no project folder: it asks the host and tells the news from the project of the session's start, so
+/// that the hourly answer, which names the same version most times, costs a message two file looks and one small read.
+#[test]
+fn a_message_asks_and_tells_from_the_project_of_its_start_without_looking_for_one() -> Fine {
+    let ground = project("newest-no-lookup")?;
+    keep(&ground, &of("1.1.0"))?;
+    assert!(!start(&ground, "", None)?.contains(TOLD));
+    // Without the block no folder counts as a project: a message that looked for one would do nothing.
+    ground.write("AGENTS.md", "")?;
+    age(&copy(&ground), 2 * HOUR)?;
+    says(&ground, None)?;
+    comes(&copy(&ground), &of("1.2.0"))?;
+    let told = says(&ground, None)?;
+    assert!(told.contains(TOLD), "{told}");
+    Ok(())
+}
+
 #[test]
 fn the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing() -> Fine {
     let ground = project("newest-hour")?;
