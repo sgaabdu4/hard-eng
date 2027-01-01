@@ -27,7 +27,7 @@ const MOST: [(Event, usize, u64); 7] = [
     (Event::Guard, 0, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
-    (Event::NewFault, 40, 110),
+    (Event::NewFault, 39, 110),
     (Event::SameFault, 15, 12),
 ];
 

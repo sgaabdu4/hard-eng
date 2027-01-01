@@ -62,14 +62,16 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
         held.unwrap_or_else(moved)
     };
     if let Some(read) = run.old_workflows {
-        let is_moved = run.changes.iter().any(|change| change.deleted);
         let mut found = BTreeMap::new();
         for file in files {
             let was = match read.get(file) {
-                Some(Some(was)) => Some(was.clone()),
-                // A file the base lacks is new, unless a deleted one may be its old place.
-                _ if is_moved => from(&*old_texts(run)?, file),
-                _ => None,
+                // The check holds an empty text for a file that is new at its path.
+                Some(Some(was)) if !was.is_empty() => Some(was.clone()),
+                // A file the base lacks is new, unless an old one moved here or aside for it.
+                _ => match read_already(run) {
+                    Some(texts) => from(&texts, file),
+                    None => from(&*old_texts(run)?, file),
+                },
             };
             found.insert(file.clone(), was);
         }
