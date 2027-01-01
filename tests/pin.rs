@@ -157,7 +157,7 @@ impl Project {
         fs::write(self.dir.join("archive"), archive)?;
         let dir = path_text(&self.dir)?;
         let curl = format!(
-            "#!/bin/sh\necho call >>'{dir}/calls'\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then cp '{dir}/archive' \"$2\"; fi; shift; done\n"
+            "#!/bin/sh\necho call >>'{dir}/calls'\nfile='{dir}/archive'\ncase \"$*\" in */releases/latest/download/*) file='{dir}/latest' ;; esac\nwhile [ $# -gt 0 ]; do if [ \"$1\" = --output ]; then cp \"$file\" \"$2\"; fi; shift; done\n"
         );
         executable(&self.dir.join("bin/curl"), curl.as_bytes())
     }
@@ -259,6 +259,77 @@ fn the_launcher_fetches_the_pinned_program_once_and_a_new_pin_starts_another() -
     );
     assert!(project.place(&first).exists() && project.place(&second).exists());
     assert!(!project.place("none").exists());
+    Ok(())
+}
+
+/// A lock file of release `version` of repository `repo`, as `release/join.sh` writes it.
+fn lock_at(repo: &str, version: &str, archive: &str, program: &str) -> String {
+    let tag = format!("hard-eng-{version}");
+    let line = |platform: &str| {
+        format!(
+            "{platform} {archive} {program} https://github.com/{repo}/releases/download/{tag}/{tag}-{platform}.gz\n"
+        )
+    };
+    format!(
+        "hard-eng-lock 1\n{}{}",
+        line("darwin-arm64"),
+        line("linux-x64")
+    )
+}
+
+#[test]
+fn a_machine_that_fetches_the_program_asks_for_the_newest_version_before_the_first_start() -> Tested
+{
+    let project = Project::new("pin-newest")?;
+    project.installed()?;
+    // The pinned program hands each word to a link of the program under test beside it, so that the program takes
+    // itself for the pinned one. Its writer of the copy is checked.
+    let text = "#!/bin/sh\nexec \"${0%/*}/linked\" \"$@\"\n";
+    let archive = gzip(text.as_bytes())?;
+    let (digest, program) = (sha256(&archive), sha256(text.as_bytes()));
+    write(
+        &project.root,
+        LOCK,
+        &lock_at("o/he", "1.1.0", &digest, &program),
+    )?;
+    project.serve(&archive)?;
+    let copy = project.dir.join("data/hard-eng/newest/o/he/hard-eng.lock");
+    let answer = project.dir.join("latest");
+    let newer = lock_at("o/he", "1.2.0", &"1".repeat(64), &"2".repeat(64));
+    let other = lock_at("x/he", "0.9.0", &"1".repeat(64), &"2".repeat(64));
+    let below = project.root.join("src");
+    fs::create_dir_all(&below)?;
+    let start = |said: &str| -> Tested {
+        fs::write(&answer, said)?;
+        let mut command = project.command(project.root.join(LAUNCHER));
+        let path = format!("{}:{PATH}", path_text(&project.dir.join("bin"))?);
+        command
+            .current_dir(&below)
+            .env("PATH", path)
+            .env("HARD_ENG_TEST_NEWEST", &answer);
+        command.arg("--version").output()?;
+        Ok(())
+    };
+    let folder = project
+        .place(&program)
+        .parent()
+        .ok_or("no folder")?
+        .to_owned();
+    fs::create_dir_all(&folder)?;
+    fs::hard_link(PROGRAM, folder.join("linked"))?;
+    for (said, kept) in [
+        ("<html>", None),
+        (newer.as_str(), Some(&newer)),
+        (other.as_str(), Some(&newer)),
+    ] {
+        start(said)?;
+        assert_eq!(fs::read_to_string(&copy).ok().as_ref(), kept, "{said}");
+        fs::remove_file(project.place(&program))?;
+    }
+    // A machine that holds the program asks nobody at launch: its session start asks in the background.
+    start(&newer)?;
+    start(&lock_at("o/he", "1.3.0", &"1".repeat(64), &"2".repeat(64)))?;
+    assert_eq!(fs::read_to_string(&copy)?, newer);
     Ok(())
 }
 
