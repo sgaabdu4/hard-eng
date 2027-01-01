@@ -2160,6 +2160,64 @@ fn a_test_that_passes_before_its_fix_never_counts_as_a_proof() -> Result<(), Box
 }
 
 #[test]
+fn a_failed_proof_names_the_row_that_fails_and_not_the_one_that_passed()
+-> Result<(), Box<dyn Error>> {
+    let old_code = repo("decide-second-row", false)?;
+    let add = |sign: &str| format!("def add(a: int, b: int) -> int:\n    return a {sign} b\n");
+    write_all(
+        &old_code,
+        &[
+            (".gitignore", ".venv\n"),
+            ("pyproject.toml", "[project]\nname = \"shop\"\n"),
+            ("src/shop/__init__.py", ""),
+            ("src/shop/total.py", &add("-")),
+        ],
+    )?;
+    git(&old_code.root, &["add", "-A"])?;
+    git(&old_code.root, &["commit", "-q", "-m", "old code"])?;
+    let case = case_from(old_code, "", |repo| {
+        let row = |id: &str, sum: u8| {
+            let text = format!(
+                "from shop.total import add\n\n\ndef test_{id}() -> None:\n    assert add(2, 3) == {sum}\n"
+            );
+            let file = format!("tests/test_{id}.py");
+            let proof = json!({
+                "kind": "regression", "file": file, "test": format!("test_{id}"),
+                "fixes": ["src/shop/total.py"], "same_cause": ["other"],
+            });
+            (
+                file,
+                text,
+                json!({"id": id, "text": "The total", "proof": proof}),
+            )
+        };
+        let (kept, kept_text, first) = row("kept", 5);
+        let (lost, lost_text, second) = row("lost", 6);
+        let mut body: serde_json::Value = serde_json::from_str(&criteria(&first["proof"]))?;
+        body["criteria"] = json!([first, second]);
+        write_all(
+            repo,
+            &[
+                (CRITERIA, &body.to_string()),
+                (&kept, &kept_text),
+                (&lost, &lost_text),
+                ("src/shop/total.py", &add("+")),
+            ],
+        )
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    case.review("[]")?;
+    let answer = judged(&case)?;
+    let line = answer.line("proof-failed: ")?;
+    assert!(line.contains("row 2 (lost): "), "{line}");
+    assert!(!line.contains("row 1 (kept)"), "{line}");
+    Ok(())
+}
+
+#[test]
 fn a_run_that_fails_takes_an_earlier_proof_of_the_same_tree_away() -> Result<(), Box<dyn Error>> {
     let case = regression("decide-proof-lost", "-")?;
     let command = case.follow(judged(&case)?.line("proof-missing: ")?)?;

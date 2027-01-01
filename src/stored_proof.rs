@@ -327,15 +327,23 @@ fn judge_in(
                 not_run.extend(unrun(&file, &summary.lines));
                 None
             }
-            Ok(summary) => Some(Fault::Fails(
-                summary.lines.into_iter().next().unwrap_or_default(),
-            )),
+            Ok(summary) => Some(Fault::Fails(first_fault(summary.lines))),
             Err(CheckError(why)) if why == NO_RUN => Some(Fault::NotRun),
             Err(CheckError(why)) => Some(Fault::Fails(why)),
         };
         judged.push((file, fault));
     }
     Ok(judged)
+}
+
+/// A run tells the rows that it proved too, and they can come before the one that failed.
+fn first_fault(lines: Vec<String>) -> String {
+    let is_proved = |line: &String| {
+        line.split_once(": ")
+            .is_some_and(|(_, said)| said.starts_with("proved; "))
+    };
+    let mut lines = lines.into_iter().filter(|line| !is_proved(line));
+    lines.next().unwrap_or_default()
 }
 
 pub(crate) fn says_the_same(before: &[u8], after: &[u8]) -> bool {
