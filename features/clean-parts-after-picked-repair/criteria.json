@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "After a part's repair is picked onto the branch behind a commit of the branch alone, the next list of parts asks only what no clean round read (#2130).",
+  "scope": "One condition in the split review: a left part that mixes read and unread files sends the cut to the existing by-files fallback from the nearest read state. The whole diff from that state to HEAD is still asked.",
+  "undo": "Revert the commit.",
+  "flow": "The split review works the same way. Only the cut of left parts that mix read and unread files changes.",
+  "criteria": [
+    {
+      "id": "read-parts-stay-out",
+      "text": "With the other parts read clean, only the commit of the branch alone is asked; with one part never read, its lines are still asked.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_branch_commit_before_the_picked_repair_asks_only_what_no_round_read"
+      }
+    }
+  ]
+}
