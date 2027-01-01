@@ -215,8 +215,34 @@ fn a_deleted_vendored_or_tool_written_program_stops_nothing() -> Tested {
     write(&repo.root, "android/app/build.gradle.kts", "plugins {}\n")?;
     said(&repo, "check", 0)?;
     write(&repo.root, "cmd/main.go", "package main\n")?;
-    let heard = said(&repo, "check", 1)?;
-    assert!(heard.contains("\nGo changed, and no job"), "{heard}");
+    // A check or verify that fails keeps no job of it as a pass that a push or a later step can count.
+    let marks = || -> Result<Vec<std::path::PathBuf>, Box<dyn Error>> {
+        let mut marks = Vec::new();
+        let mut folders = vec![repo.records.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|end| end == "build") {
+                    marks.push(path);
+                }
+            }
+        }
+        Ok(marks)
+    };
+    write(
+        &repo.root,
+        "test_app.py",
+        "def test_one() -> None:\n    assert 1 + 1 == 2\n",
+    )?;
+    for command in ["check", "verify"] {
+        fs::remove_dir_all(&repo.records)?;
+        let heard = said(&repo, command, 1)?;
+        assert!(heard.contains("Go changed, and no job"), "{heard}");
+        let marks = marks()?;
+        assert!(marks.is_empty(), "{command}: {marks:?}");
+    }
     Ok(())
 }
 

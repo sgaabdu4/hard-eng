@@ -571,21 +571,23 @@ fn run_jobs(
         });
     }
     let mut ledger = work::RunLedger::default();
+    // A changed program that nothing judges makes the run fail, so no job of it counts as passed.
+    let programs = crate::unjudged::programs(&loaded);
+    let counts = programs.0.is_none();
     let ran = if loaded.has_package {
-        verify_changed(options, writer, ci, &loaded, &mut ledger)
+        verify_changed(options, writer, (ci, counts), &loaded, &mut ledger)
     } else {
-        no_package(options, &writer, ci, &loaded, &mut ledger)
+        no_package(options, &writer, (ci, counts), &loaded, &mut ledger)
     };
     let summary = ran.or_else(|error| {
         ledger.plan_if_missing(&loaded);
         ledger.stopped(options, error)
     })?;
-    Ok(unbuilt(summary, &loaded))
+    Ok(unbuilt(summary, programs))
 }
 
 /// A changed program that no job builds or tests, and that hard-eng.json does not name, is no pass.
-fn unbuilt(mut summary: Summary, loaded: &work::Loaded) -> Summary {
-    let (stop, told) = crate::unjudged::programs(loaded);
+fn unbuilt(mut summary: Summary, (stop, told): (Option<String>, Vec<String>)) -> Summary {
     let before_end = summary.lines.len().saturating_sub(1);
     summary.lines.splice(before_end..before_end, told);
     if let Some(why) = stop {
@@ -654,7 +656,7 @@ fn only_screens(
 fn no_package(
     options: &Options,
     writer: &Writer,
-    ci: Option<std::ffi::OsString>,
+    (ci, counts): (Option<std::ffi::OsString>, bool),
     loaded: &work::Loaded,
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
@@ -688,7 +690,7 @@ fn no_package(
         })
         .err();
     let stamp = Stamp {
-        counts: refusal.is_none(),
+        counts: counts && refusal.is_none(),
         ..stamp
     };
     for job in &others {
@@ -970,7 +972,7 @@ fn opened(
 fn verify_changed(
     options: &Options,
     writer: Writer,
-    ci: Option<std::ffi::OsString>,
+    (ci, counts): (Option<std::ffi::OsString>, bool),
     loaded: &work::Loaded,
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
@@ -1134,7 +1136,7 @@ fn verify_changed(
         _ => None,
     };
     let stamp = Stamp {
-        counts: refusal.is_none(),
+        counts: counts && refusal.is_none(),
         ..stamp
     };
     let note = reuse.finish(

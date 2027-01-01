@@ -959,7 +959,8 @@ fn attempt(
             }
         }
         let record = write_record(
-            &context.stamp(refusal.is_none(), branch.as_ref()),
+            // A changed program that nothing judges makes the check fail, so no job of it counts as passed.
+            &context.stamp(refusal.is_none() && unbuilt.is_none(), branch.as_ref()),
             &job,
             hit,
         )?;
