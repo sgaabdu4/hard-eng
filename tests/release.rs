@@ -534,3 +534,99 @@ fn every_shell_script_parses_with_the_shell_of_this_machine() -> Tested {
     assert!(broken.is_empty(), "{broken:#?}");
     Ok(())
 }
+
+/// #2101: the draft reads the whole list of ci.yml runs, because the host's filter of success can leave out the passing branch run.
+#[test]
+fn the_draft_needs_a_passing_push_run_of_ci_on_main_for_its_commit() -> Tested {
+    let dir = scratch::scratch("release-green")?;
+    let commit = "a".repeat(40);
+    let run = |path: &str, sha: &str, event: &str, branch: &str, status: &str, end: &str| {
+        format!(
+            r#"{{"path":".github/workflows/{path}","head_sha":"{sha}","event":"{event}","head_branch":"{branch}","status":"{status}","conclusion":{end}}}"#
+        )
+    };
+    let build = run(
+        "build.yml",
+        &commit,
+        "push",
+        "main",
+        "completed",
+        r#""success""#,
+    );
+    let passed = run(
+        "ci.yml",
+        &commit,
+        "push",
+        "main",
+        "completed",
+        r#""success""#,
+    );
+    let judged = |runs: &[&str]| -> Result<Option<i32>, Box<dyn Error>> {
+        let file = dir.join("runs.json");
+        fs::write(
+            &file,
+            format!(r#"{{"workflow_runs":[{}]}}"#, runs.join(",")),
+        )?;
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("release/green.sh");
+        let out = Command::new("sh")
+            .arg(script)
+            .arg(&commit)
+            .arg(&file)
+            .output()?;
+        Ok(out.status.code())
+    };
+    assert_eq!(judged(&[&build, &passed])?, Some(0));
+    let other = "b".repeat(40);
+    let blocked = [
+        String::new(),
+        run(
+            "ci.yml",
+            &commit,
+            "push",
+            "main",
+            "completed",
+            r#""failure""#,
+        ),
+        run("ci.yml", &commit, "push", "main", "in_progress", "null"),
+        run(
+            "ci.yml",
+            &commit,
+            "push",
+            "main",
+            "completed",
+            r#""cancelled""#,
+        ),
+        run(
+            "ci.yml",
+            &other,
+            "push",
+            "main",
+            "completed",
+            r#""success""#,
+        ),
+        run(
+            "ci.yml",
+            &commit,
+            "pull_request",
+            "main",
+            "completed",
+            r#""success""#,
+        ),
+        run(
+            "ci.yml",
+            &commit,
+            "push",
+            "task",
+            "completed",
+            r#""success""#,
+        ),
+    ];
+    for one in &blocked {
+        let runs: Vec<&str> = [build.as_str(), one.as_str()]
+            .into_iter()
+            .filter(|run| !run.is_empty())
+            .collect();
+        assert_eq!(judged(&runs)?, Some(1), "{one}");
+    }
+    Ok(())
+}
