@@ -185,22 +185,21 @@ pub(crate) fn stale(
     if gone.is_empty() || now.unread_colour {
         return Ok(Vec::new());
     }
-    let words: Vec<String> = gone
+    // A first look by text. A colour function can write the value in many ways, so each call is read.
+    let mut words: Vec<String> = ["rgb(", "rgba(", "hsl(", "hsla("]
         .iter()
-        .flat_map(|(_, old)| {
-            let long = hex(*old);
-            let is_double = old.iter().all(|part| part % 17 == 0);
-            let short = is_double.then(|| {
-                let [red, green, blue] = old.map(|part| part % 16);
-                format!("#{red:x}{green:x}{blue:x}")
-            });
-            let [red, green, blue] = *old;
-            let call = format!("{red}, {green}, {blue}");
-            let forms = [Some(long), short].into_iter().flatten();
-            let both = forms.flat_map(|form| [form.to_uppercase(), form]);
-            both.chain([call, format!("{red} {green} {blue}")])
-        })
+        .flat_map(|call| [call.to_uppercase(), (*call).to_owned()])
         .collect();
+    words.extend(gone.iter().flat_map(|(_, old)| {
+        let long = hex(*old);
+        let is_double = old.iter().all(|part| part % 17 == 0);
+        let short = is_double.then(|| {
+            let [red, green, blue] = old.map(|part| part % 16);
+            format!("#{red:x}{green:x}{blue:x}")
+        });
+        let forms = [Some(long), short].into_iter().flatten();
+        forms.flat_map(|form| [form.to_uppercase(), form])
+    }));
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let mut found = Vec::new();
     for path in git::paths_with(root, &words)? {
