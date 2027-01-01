@@ -37,6 +37,16 @@ struct Needs {
     /// The request brings the first counts.
     is_first: bool,
     of_present: bool,
+    held: Option<Held>,
+}
+
+/// The first counts that the request starts from, and what was already found out about it.
+struct Held {
+    cohorts: Vec<Cohort>,
+    /// The base commit has them in this folder.
+    is_here: bool,
+    /// If the change owes, when that was asked.
+    owes: Option<bool>,
 }
 
 /// If a check has a question for this file, from what it has read already. So a project with no old
@@ -113,18 +123,38 @@ fn needs(root: &Path, asked: &Asked, early: &Early) -> Result<Option<Needs>, Che
         }),
         Start::Later if !asked_kind_owes(root, asked, base, &tree)? => None,
         Start::Later => Some(Needs::default()),
-        Start::Here(cohorts) | Start::Moved(_, cohorts) => match pin::is_moved(root, base) {
-            Ok(true) => Some(Needs {
-                of_present: true,
-                ..of_base
-            }),
-            Err(_) => Some(Needs::default()),
-            Ok(false) => Some(Needs {
-                of_present: is_lowered(root, &cohorts)?
-                    || asked_kind_owes(root, asked, base, &tree)?,
-                ..Needs::default()
-            }),
-        },
+        Start::Here(cohorts) => Some(of_held(root, asked, (base, &tree), cohorts, true)?),
+        Start::Moved(_, cohorts) => Some(of_held(root, asked, (base, &tree), cohorts, false)?),
+    })
+}
+
+fn of_held(
+    root: &Path,
+    asked: &Asked,
+    (base, tree): (&str, &str),
+    cohorts: Vec<Cohort>,
+    is_here: bool,
+) -> Result<Needs, CheckError> {
+    let mut held = Held {
+        cohorts,
+        is_here,
+        owes: None,
+    };
+    let (of_base, of_present) = match pin::is_moved(root, base) {
+        Ok(true) => (true, true),
+        Err(_) => (false, false),
+        Ok(false) if is_lowered(root, &held.cohorts)? => (false, true),
+        Ok(false) => {
+            let owes = asked_kind_owes(root, asked, base, tree)?;
+            held.owes = Some(owes);
+            (false, owes)
+        }
+    };
+    Ok(Needs {
+        of_base,
+        of_present,
+        held: Some(held),
+        ..Needs::default()
     })
 }
 
@@ -174,15 +204,13 @@ pub(crate) fn checked(
     let Some(needs) = needs(&early.root, &asked, &early)? else {
         return Ok(summary);
     };
-    let Early {
-        root, from, tip, ..
-    } = early;
+    let Early { root, from, .. } = early;
     let is_host = origin::in_ci(&origin::current()?, std::env::var_os("CI"));
     let base = git::tree_of(&root, &from)?;
     let present = TreeHasher::new(&root).hash()?;
     let wanted = [
         (needs.of_base, base, true),
-        (needs.of_present, present, false),
+        (needs.of_present, present.clone(), false),
     ];
     let has_answer = |tree: &str, of_base: bool| {
         if of_base && needs.is_first {
@@ -198,7 +226,7 @@ pub(crate) fn checked(
             continue;
         }
         if !is_host {
-            let lines = from_files(&root, (&from, &tip), &asked)?;
+            let lines = from_files(&root, (&from, &present), &needs, of_base, &asked)?;
             if !lines.is_empty() {
                 return Ok(refused(OLD, lines));
             }
@@ -256,32 +284,31 @@ pub(crate) fn checked(
 }
 
 /// The refusals of the host that the committed files alone show, so no run of the whole project is needed.
+/// `of_base`: the findings of the base commit are needed and not stored. It starts no Git that the check
+/// has not started, except to ask if a change with a lowered first count owes.
 fn from_files(
     root: &Path,
-    (from, tip): (&str, &str),
+    (from, tree): (&str, &str),
+    needs: &Needs,
+    of_base: bool,
     asked: &Asked,
 ) -> Result<Vec<String>, CheckError> {
-    let tree = TreeHasher::new(root).hash()?;
-    let (Start::Here(cohorts) | Start::Moved(_, cohorts)) = started(root, from, tip, &tree)? else {
+    let Some(held) = &needs.held else {
         return Ok(Vec::new());
     };
     let Some(present) = here(root)? else {
         return Ok(Vec::new());
     };
-    match pin::is_moved(root, from) {
-        Ok(false) => {}
-        Ok(true) => {
-            let is_as_base = git::read_project_file(root, FILE) == git::file_at(root, from, FILE)?;
-            let is_not_known = known(root, &git::tree_of(root, from)?)?.is_none();
-            let step = pin::step(&asked.base, &git::root_flag(&asked.root));
-            let lines = (is_as_base && is_not_known).then(|| moved_and_not_known(&step));
-            return Ok(lines.unwrap_or_default());
-        }
-        Err(_) => return Ok(Vec::new()),
+    // Only a moved program needs the findings of the base commit here.
+    if needs.of_base {
+        let step = pin::step(&asked.base, &git::root_flag(&asked.root));
+        let is_as_base = held.is_here && present == held.cohorts;
+        let lines = (of_base && is_as_base).then(|| moved_and_not_known(&step));
+        return Ok(lines.unwrap_or_default());
     }
-    let (kept, _) = set_aside(&cohorts, &present);
+    let (kept, _) = set_aside(&held.cohorts, &present);
     let raised = kept.iter().filter_map(|now| {
-        let of_base = cohorts.iter().find(|one| one.rule == now.rule);
+        let of_base = held.cohorts.iter().find(|one| one.rule == now.rule);
         let first = of_base.map_or(0, |one| one.first);
         let rule = crate::plain::one_line(&now.rule);
         (now.first > first).then(|| {
@@ -296,8 +323,15 @@ fn from_files(
         lines.push(not_of_base(&asked.count_step()));
         return Ok(lines);
     }
-    let is_counted = before_last(&lowered(cohorts, Some(&present)), &kept, false).is_some();
-    if is_counted || !asked_kind_owes(root, asked, from, &tree)? {
+    let lowered = lowered(held.cohorts.clone(), Some(&present));
+    if before_last(&lowered, &kept, false).is_some() {
+        return Ok(Vec::new());
+    }
+    let owes = match held.owes {
+        Some(owes) => owes,
+        None => asked_kind_owes(root, asked, from, tree)?,
+    };
+    if !owes {
         return Ok(Vec::new());
     }
     Ok(vec![
