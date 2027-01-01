@@ -1960,7 +1960,7 @@ fn install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_projec
     let settings: Value = serde_json::from_str(&read(&root, ".claude/settings.json")?)?;
     assert_eq!(settings["outputStyle"], "Plain STE");
     assert_eq!(read(&root, STYLE)?, include_str!("../text/plain-ste.md"));
-    let plain = "- Replies: result first, plain words";
+    let plain = "Replies: result first, plain words";
     assert!(read(&root, "AGENTS.md")?.contains(plain));
 
     let own = scratch::scratch("install-plain-own")?;
