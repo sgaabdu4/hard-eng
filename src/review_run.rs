@@ -1254,7 +1254,7 @@ fn decision(
         out.push_str("The last round read another diff. The points are those of that round.\n");
     }
     if let Step::ChangeApproach { files } = &decided.step {
-        out.push_str("These files had a must-fix point in the last two rounds:\n");
+        out.push_str("These files are not to be patched again:\n");
         files
             .iter()
             .for_each(|file| line(&mut out, &format!("  {file}")));
