@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "On a machine with Git older than 2.45, review reads a carried change again and says why, instead of taking a line of the base as read or calling the join a conflict.",
+  "scope": "The joins on a given merge base (review parts, stored rounds, the replay of round one, tidy). Joins of two commits on the bases Git finds are unchanged. Assumed: a Git whose version cannot be read counts as old.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  A[change<br/>rebased] --> B[join on<br/>old base] --> C[joined or<br/>conflict]",
+    "flowchart LR\n  A[change<br/>rebased] --> V{Git 2.45<br/>or newer}\n  V -- yes --> B[join on<br/>old base]\n  V -- no --> R[read again,<br/>say why once]"
+  ],
+  "criteria": [
+    {
+      "id": "old-git-read-again",
+      "text": "With Git 2.43 a rebased change is read again with the reason named once; with Git 2.45 or newer nothing of it is said.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_git_older_than_2_45_reads_a_rebased_change_again_and_says_why"
+      }
+    }
+  ]
+}
