@@ -1403,6 +1403,18 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
     let pushed = [("GITHUB_REF", "refs/heads/main")];
     let ran = world.gate_in(&root, &["lint"], &pushed)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // Between the merge and the tag, a later request that keeps main's column passes, though its judged commit is gone.
+    commit_all(&root, "Column\n")?;
+    git_in(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    fs::write(root.join("README.md"), "# A later change\n")?;
+    commit_all(&root, "Readme\n")?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // A request that brings another column with a judged commit that is not here is still refused.
+    fs::write(&column, gone.replace("deadbeef1", "deadbeef2"))?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert!(ran.err.contains(not_here), "{}", ran.err);
+    fs::write(&column, &gone)?;
     // The old side is a tag, which no merge rewrites, so main itself still looks at it.
     let wrong = gone.replace(&format!("against {tag}"), "against 000000000");
     fs::write(&column, &wrong)?;
