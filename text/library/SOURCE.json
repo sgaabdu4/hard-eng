@@ -39,9 +39,19 @@
   },
   "licence_file": "appwrite/LICENSE"
  },
+ "unslop": {
+  "repository": "https://github.com/heydamir/unslop",
+  "path": "skills/unslop",
+  "commit": "86c7e48a902b3ebab404a79489efdf16ae068773",
+  "licence": {
+   "content": "CC-BY-4.0",
+   "code": "CC-BY-4.0"
+  },
+  "licence_file": "unslop/LICENSE"
+ },
  "archive": {
   "file": "guides.zip",
-  "sha256": "99acea54fa2a6db72f10ed02c7790f6f548a8e0d580d9eea75621eacab78caa6"
+  "sha256": "b641962f686f2342a9d16c4c851157ba4ccf1205917dc5beb97adf8ab34ffbcf"
  },
  "files": {
   "accessibility/accessibility.md": "4f6b8fa34bed3f2610de16a009752d87f7f08b6af40ad6387180c0c485afdc07",
@@ -117,7 +127,7 @@
   "js/js.md": "f3b96da3b6dab4c956d8f2fa122fd9b81c81fc6e6b2a8188b96f7ff873747b57",
   "js/sort-high-precision-timestamps.md": "15e0878ae0fe5b960ac396ee5c64c9ae19cfc53350ba956f3a695757655ed33a",
   "js/support-global-calendar-systems.md": "a4d3c6b7667229617babcac64d9dfb8f75a4b1e1741307213312ab0c1fe95fdd",
-  "makers.json": "00dbbdc748970131a33ae0314e52fed7c8a58cdcc9268c5426114cd1e664c318",
+  "makers.json": "4f854efa031af56c70570447ac317a74c5e1ecb0843f055d1b8f8a60dbccd3a3",
   "performance/batch-analytics-events.md": "4233400a2e90fdb93ecc5de90a947b561fac0cf16eb1284007ed7c2e23117c72",
   "performance/break-up-long-tasks.md": "8c4de57cd74bc68ca12598ade0d693a63888b8759c4b2efffe9db1a477c23bde",
   "performance/calculate-total-foreground-time.md": "867b01937c2c2734a5165174e712e2d6fcf8f40895e0b8ba752aea4c53654e4d",
@@ -278,6 +288,8 @@
   "ui-components/tabs.md": "36675c69e1c47ecd4d97cc152785e09afa14396ec5c078396e4e8346cb43d351",
   "ui-components/toolbar.md": "11a882138cd72653b31f41658f6cb155dd6a5b3110457c856ae9ddf4ad6232b6",
   "ui-components/tooltip.md": "2ff63a1e91e75e5fdbaae121de8ab733c6dd9c7a7a3f05ddca2a34b5bb5a102c",
+  "unslop/LICENSE": "91f45b6b56d3cc49c162f5283c8eb378f82ddedd635e84fd8566fe870dea4080",
+  "unslop/direction.md": "fd6bf89900531d61c00d6ac531b0b43331e0cf2b96b28d4702948bb97d3074a0",
   "user-experience/content-first-noise-reduction.md": "384980c1381e609028a0dfb9b99081af2dad47096f88b32872ebcda82b89b7e4",
   "user-experience/form-factor-adaptation.md": "a46a80150c5be382291c29ea36d2d39c4c3fe7cb7dbd37eca2975afa343d9ee4",
   "user-experience/natural-interactions.md": "066d926d9f8cfcc25623bc74602340c62cf84001d664726e67d1c07de0c44d2e",

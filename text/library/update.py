@@ -26,6 +26,7 @@ UPSTREAM = {
     ),
     "supabase": ("https://github.com/supabase/agent-skills", "skills"),
     "appwrite": ("https://github.com/appwrite/agent-skills", "skills"),
+    "unslop": ("https://github.com/heydamir/unslop", "skills/unslop"),
 }
 # The licence of each source's content and code, the name of its file in the archive, and words
 # that its LICENSE holds.
@@ -38,6 +39,12 @@ LICENCES = {
         "BSD-3-Clause",
         "appwrite/LICENSE",
         b"Neither the name of",
+    ),
+    "unslop": (
+        "CC-BY-4.0",
+        "CC-BY-4.0",
+        "unslop/LICENSE",
+        b"Attribution 4.0 International",
     ),
 }
 # What the licence section of each web guide source's README says. Other words stop the update.
@@ -61,6 +68,7 @@ WATCHED = {
         ":(glob)skills/appwrite-*/SKILL.md",
         ":(exclude,glob)skills/appwrite-review-*/**",
     ],
+    "unslop": ["LICENSE", "skills/unslop/SKILL.md"],
 }
 DROPPED = {"built-in-ai/prompt-api": "built-in-ai/language-model"}
 LOOKUP = re.compile(
@@ -194,6 +202,23 @@ NOTICE = (
     "Changed by Hard Eng from the upstream file: tool lookups name `hard-eng read`, "
     "and package addresses name no moving version. "
     "Put an exact version where an address says EXACT_VERSION."
+)
+# The parts of the design skill of unslop that the guide holds, in its order: the paragraphs by
+# their first words, then the sections by their headings.
+UNSLOP_PARAGRAPHS = (
+    "Vibecoded UI fails",
+    "Removing slop is only half",
+    "The difference between slop and craft",
+)
+UNSLOP_SECTIONS = ("## What good looks like", "## Direction", "## Do not")
+UNSLOP_LAST = "- [ ] Template check"
+UNSLOP_ABOUT = (
+    "Before a project's first page or a redesign: "
+    "five lines that give its design its own character (unslop)"
+)
+UNSLOP_OWN = (
+    "- Write the five lines at the top of DESIGN.md, so each later page follows them without this guide.\n"
+    "- The moment never pushes what the person came for below the first screen."
 )
 REPOSITORY_VARIABLES = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -415,6 +440,67 @@ def maker_guides(source, commit, repository):
     return guides, abouts, licence_text
 
 
+def unslop_guide(commit, repository):
+    """The direction guide, cut from the design skill of unslop, and its licence with a notice."""
+    upstream, path = UPSTREAM["unslop"]
+    skill = f"{path}/SKILL.md"
+    found = fetch(repository, commit, ["LICENSE", skill], bool)
+    licence_text = licence("unslop", repository, found)
+    if skill not in found:
+        refuse(f"unslop: {skill} is gone or renamed; read the new SKILL.md")
+    body = re.sub(r"\A---\n.*?\n---\n", "", found[skill].decode(), flags=re.DOTALL)
+
+    def gone(part):
+        refuse(f"unslop: {part} is gone or renamed; read the new SKILL.md")
+
+    paragraphs = [block.strip("\n") for block in re.split(r"\n{2,}", body)]
+    parts = []
+    for start in UNSLOP_PARAGRAPHS:
+        parts.append(
+            next((one for one in paragraphs if one.startswith(start)), None)
+            or gone(f"the paragraph {start!r}")
+        )
+    for heading in UNSLOP_SECTIONS:
+        section = re.search(
+            rf"^{re.escape(heading)}\n.*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL
+        ) or gone(f"the section {heading!r}")
+        kept = "\n".join(
+            line
+            for line in section[0].split("\n")
+            if "references/" not in line and "story video" not in line.lower()
+        )
+        parts.append(re.sub(r"\n{3,}", "\n\n", kept).strip())
+    last = next(
+        (line for line in body.split("\n") if line.startswith(UNSLOP_LAST)), None
+    ) or gone(f"the line {UNSLOP_LAST!r}")
+    parts.append(f"## Last\n\n{last.replace('- [ ] ', '- ', 1)}\n{UNSLOP_OWN}")
+    first = (
+        f"From unslop by Damir Sokolovsky, {upstream}, CC BY 4.0, commit {commit}. "
+        "Shortened and changed by Hard Eng: only the parts below, and the last two lines are "
+        "Hard Eng's. Where it conflicts with a guide or rule of Hard Eng, Hard Eng wins."
+    )
+    guide = "\n\n".join([first, *parts]) + "\n"
+    for sign in REFUSED:
+        left = sign.search(guide)
+        if left:
+            line = guide.count("\n", 0, left.start()) + 1
+            refuse(
+                f"unslop/direction: line {line} has an order or pointer that is not allowed: {left[0]!r}"
+            )
+    refuse_moving_address("unslop/direction", guide)
+    notice = f"""Licence and maker of the design direction guide (`hard-eng read unslop/direction`).
+
+unslop by Damir Sokolovsky: {upstream} ({path}), commit {commit}
+
+Changed by Hard Eng: only parts of SKILL.md, shortened, two lines added; the licensor gives no
+warranties: see section 5 of CC-BY 4.0.
+
+The licence of the upstream file follows.
+
+"""
+    return guide, notice.encode() + licence_text
+
+
 def index(abouts):
     listed = [{"name": name, "about": abouts[name]} for name in sorted(abouts)]
     return (
@@ -533,6 +619,10 @@ def build(commits, sources):
         members.update({f"{name}.md": guide.encode() for name, guide in guides.items()})
         members[LICENCES[source][2]] = text
         of_makers.update(listed)
+    direction, terms = unslop_guide(commits["unslop"], sources["unslop"])
+    members["unslop/direction.md"] = direction.encode()
+    members[LICENCES["unslop"][2]] = terms
+    of_makers["unslop/direction"] = UNSLOP_ABOUT
     members["makers.json"] = index(of_makers)
     return members
 
