@@ -4385,6 +4385,129 @@ fn a_branch_commit_before_the_picked_repair_asks_only_what_no_round_read() -> Te
     Ok(())
 }
 
+/// Five files of one commit, so that each open round beside them asks five joins of Git.
+const FIVE: [&str; 5] = [
+    "src/a/one.ts",
+    "src/a/two.ts",
+    "src/a/three.ts",
+    "src/a/four.ts",
+    "src/a/five.ts",
+];
+
+fn commit_five(lab: &Lab) -> Tested {
+    for file in FIVE {
+        let name = file.replace(['/', '.'], "_");
+        write(
+            &lab.root,
+            file,
+            &format!("{}{}", code("base", 80), code(&name, 60)),
+        )?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "five"])?;
+    Ok(())
+}
+
+/// Open rounds of another branch that change the same files in as many ways, as a project with a long history has.
+fn open_rounds_beside(lab: &Lab, files: &[&str], count: usize) -> Tested {
+    let base = code("base", 80);
+    lab.git(&["switch", "-q", "main"])?;
+    for file in files {
+        write(&lab.root, file, &base)?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "base"])?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.git(&["switch", "-q", "-c", "others", "main"])?;
+    let theirs = |round: &str| {
+        base.replacen(
+            "export const base0 = 0;",
+            &format!("export const theirs{round} = 0;"),
+            1,
+        )
+    };
+    for file in files {
+        write(&lab.root, file, &theirs(""))?;
+    }
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "others"])?;
+    lab.reply(&must_fix(files.first().ok_or("no file")?))?
+        .is(1, "repair");
+    let head = lab.head()?;
+    let main = lab.git(&["rev-parse", "main"])?;
+    let mut stream = String::new();
+    for round in 0..count {
+        stream.push_str(
+            "commit refs/heads/others-many\ncommitter f <f@example.invalid> 0 +0000\ndata 0\n",
+        );
+        if round == 0 {
+            stream.push_str(&format!("from {main}\n"));
+        }
+        for file in files {
+            let text = theirs(&round.to_string());
+            stream.push_str(&format!(
+                "M 100644 inline {file}\ndata {}\n{text}\n",
+                text.len()
+            ));
+        }
+    }
+    let mut import = own_git(&lab.root)
+        .args(["fast-import", "--quiet"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()?;
+    std::io::Write::write_all(
+        &mut import.stdin.take().ok_or("no input")?,
+        stream.as_bytes(),
+    )?;
+    assert!(import.wait()?.success());
+    let heads = lab.git(&["rev-list", "others-many"])?;
+    lab.git(&["switch", "-q", "work"])?;
+    for file in lab.stored()? {
+        let whole = fs::read_to_string(&file)?;
+        let Some((_, record)) = whole.trim_end().split_once(",\"record\":") else {
+            continue;
+        };
+        let record = record.strip_suffix('}').ok_or("no end")?;
+        let (start, life) = record.split_once("\"lives\":[").ok_or("no lives")?;
+        if !start.contains("\"branch\":\"others\"") {
+            continue;
+        }
+        let life = life.strip_suffix("]}").ok_or("no end of the lives")?;
+        let lives: Vec<String> = heads.lines().map(|one| life.replace(&head, one)).collect();
+        let record = format!("{start}\"lives\":[{}]}}", lives.join(","));
+        let digest = sha256_hex(record.as_bytes());
+        fs::write(
+            &file,
+            format!("{{\"digest\":\"{digest}\",\"record\":{record}}}"),
+        )?;
+        return Ok(());
+    }
+    Err("no record of the other branch".into())
+}
+
+/// #2152: a part that its own command calls clean is not asked again, also when the search of the read parts ends early.
+#[test]
+fn a_part_that_its_own_command_calls_clean_is_not_asked_again() -> Tested {
+    let lab = Lab::new("review-parts-asked-again")?;
+    let beside: Vec<&str> = FIVE.into_iter().chain(["b.ts"]).collect();
+    open_rounds_beside(&lab, &beside, 41)?;
+    commit_five(&lab)?;
+    lab.commit("b.ts", &code("second", 300))?;
+    lab.commit("c.ts", &code("third", 300))?;
+    let found = parts(&lab.review(&[])?)?;
+    let [first, second, third] = &found[..] else {
+        return Err("not three parts".into());
+    };
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    lab.reply_on_part(second, NONE)?.is(0, "clean");
+    let said = lab.review(&[])?;
+    assert_eq!(parts(&said)?.len(), 1, "{said:?}");
+    lab.reply_on_part(third, NONE)?.is(0, "clean");
+    lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
 #[test]
 fn a_damaged_record_is_named_and_not_taken_for_no_review() -> Tested {
     let lab = large("review-parts-damaged")?;

@@ -162,13 +162,11 @@ pub(super) fn refuse_large(
         if !part.sizes.keys().any(|path| unread.contains(path)) {
             continue;
         }
+        if is_read(top, &records, &part)? {
+            continue;
+        }
         match reader_of(&records, &part) {
-            // Its own review would answer that it is read already, so a list with it would never end.
-            None if stored::stored(top, &part.from, &part.to)
-                .map_err(Refusal)?
-                .is_settled() => {}
             None => left.push(part),
-            Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
             Some((branch, life)) => match life.rounds.last() {
                 Some(round) if git::resolve(top, &round.head).is_ok() => {
                     open.insert(branch, life);
@@ -188,11 +186,12 @@ pub(super) fn refuse_large(
         // The clean parts do not join to HEAD, so the rest is what no join of them holds.
         let tree = objects.tree_with(start, nearest.iter())?;
         let from = git::unnamed_commit(top, &tree, Some(start))?;
-        parts = by_files(objects, top, &from, head)?;
-        parts.retain(|part| {
-            let is_read = |(_, life)| open_points(life) == Ok(0);
-            !part.sizes.is_empty() && !reader_of(&records, part).is_some_and(is_read)
-        });
+        parts = Vec::new();
+        for part in by_files(objects, top, &from, head)? {
+            if !part.sizes.is_empty() && !is_read(top, &records, &part)? {
+                parts.push(part);
+            }
+        }
         if parts.is_empty() {
             // Each part was read, so only a round of the branch itself can end what is open.
             return Ok(());
@@ -431,6 +430,17 @@ fn open_in_head<'a>(
         }
     }
     Ok(open)
+}
+
+/// A round read the part and left no point open, or its own review would answer that it is read already, so a list
+/// with it would never end.
+fn is_read(top: &Path, records: &[Record], part: &Part) -> Result<bool, Refusal> {
+    Ok(match reader_of(records, part) {
+        Some((_, life)) => open_points(life).map_err(Refusal)? == 0,
+        None => stored::stored(top, &part.from, &part.to)
+            .map_err(Refusal)?
+            .is_settled(),
+    })
 }
 
 /// The branch and the rounds that read this part, also when its repair came after that.
