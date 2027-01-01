@@ -118,26 +118,21 @@ pub(super) fn judge(
     if told.fault.is_some() {
         return Ok(told);
     }
-    let changed: Vec<String> = audited
-        .iter()
-        .filter(|path| is_workflow(path))
-        .cloned()
-        .collect();
-    told.findings
-        .extend(job_limits::missing(run.root, &changed));
     leave_old(run, &mut told, |run, before| {
         let known = |paths: &[String]| -> Vec<String> {
             let files = paths.iter().filter_map(|path| before.files.get(path));
             files.map(|was| was.path.clone()).collect()
         };
         let run = before.run(run);
-        let mut found = programs(&run, tools, &known(&workflows), &known(&audited))?.findings;
-        found.extend(job_limits::missing(run.root, &known(&changed)));
-        Ok(found)
+        Ok(programs(&run, tools, &known(&workflows), &known(&audited))?.findings)
     })?;
-    // An old job with no limit is no finding, so it is not named as an old one either.
-    told.old
-        .retain(|one| one.rule.as_deref() != Some(job_limits::RULE));
+    // The jobs of the base are read from its text, so an old job with no limit starts no tool on a copy of the base.
+    let changed: Vec<String> = audited
+        .iter()
+        .filter(|path| is_workflow(path))
+        .cloned()
+        .collect();
+    told.findings.extend(job_limits::missing(run, &changed)?);
     told.findings
         .extend(switch_offs::added_in_steps(run, files)?);
     let lost = files.judged.iter();
