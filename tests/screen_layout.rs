@@ -1729,3 +1729,12 @@ fn an_intro_that_plays_backwards_from_a_shown_heading_holds_nothing_back() -> Fi
         "appears only after",
     )
 }
+
+#[test]
+fn the_intro_check_that_cannot_read_an_animation_leaves_the_script_of_the_page_running() -> Fine {
+    let odd = "<main style='padding:16px'><h1>Fresh bread</h1></main><script type=module>const read = KeyframeEffect.prototype.getKeyframes; KeyframeEffect.prototype.getKeyframes = () => { throw new Error('odd effect') }; document.querySelector('h1').animate([{opacity:.5},{opacity:1}], 100); KeyframeEffect.prototype.getKeyframes = read;</script>";
+    let plain = "<main style='padding:16px'><h1>Fresh bread</h1></main>";
+    let lines = compared_with(&["1280"], &[("/odd", plain)], &[("/odd", odd)])?.new_lines();
+    assert!(lines.is_empty(), "{lines:?}");
+    Ok(())
+}

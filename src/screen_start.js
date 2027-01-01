@@ -225,7 +225,11 @@
   };
   // An animation of a script tells no event, so each is read when it is made.
   wrap(Element.prototype, "animate", (animation) => {
-    kept.intro([animation]);
+    try {
+      kept.intro([animation]);
+    } catch {
+      // What the audit cannot read must not change the page.
+    }
     return animation;
   });
   wrap(window.IDBFactory?.prototype, "open", (request) => count(request, ["success", "error"]));
