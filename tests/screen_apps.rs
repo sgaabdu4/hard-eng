@@ -1885,8 +1885,19 @@ fn a_reply_refused_for_the_mark_of_an_older_brief_prints_its_points() -> Tested 
         err: String::new(),
     };
     let late = project.reads(&base, &older, shows, CROWDED)?;
-    let kept = "screen 1 of the older brief: crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
-    late.says(1, &[], &["not the mark of the present brief", kept]);
+    let point = "crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
+    let kept = format!("screen 1 of the older brief, the page that shows \"{shows}\": {point}");
+    late.says(1, &[], &["not the mark of the present brief", &kept]);
+    let two = project.top.path().join("two.json");
+    fs::write(
+        &two,
+        format!(
+            r#"{{"look":"0","screens":[{{"screen":1,"shows":"Another page"}},{{"screen":2,"shows":"{shows}"{CROWDED}}}]}}"#
+        ),
+    )?;
+    let moved = project.look(&base, &["--reply", two.to_str().ok_or("no name")?])?;
+    let kept = format!("screen 2 of the older brief, the page that shows \"{shows}\": {point}");
+    moved.says(1, &[], &["not the mark of the present brief", &kept]);
     let stored = project.reads(&base, &brief, shows, CROWDED)?;
     stored.says(1, &["hard-eng look: repair"], &[]);
     Ok(())
