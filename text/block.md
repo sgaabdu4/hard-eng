@@ -1,9 +1,8 @@
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. In code you change: fix faults at their cause, merge copies of that code, move code to its owner, one commit each.
 
-- State as fact only what you read or ran this session. Mark the rest "not checked", also in texts for others.
+- State as fact only what you read or ran this session. Mark the rest "not checked", also in texts for others. Replies: result first, plain words, ≤20 per sentence.
 - While one item waits, finish each not needing it. The task ends at the named delivery, not the merge.
 - Do yourself what you can. Ask the person with `hard-eng ask` only for a choice changing the result, access, payment or a step with no way back. `hard-eng answers --find <words>` shows earlier answers.
-- Replies: result first, plain words, ≤20 per sentence.
 
 Before a step, run `hard-eng read <guide>` once (not on PATH? Type `.he/hard-eng`):
 
