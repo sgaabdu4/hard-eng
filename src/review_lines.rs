@@ -107,8 +107,7 @@ pub fn round_lines(root: &Path, base: &str, heads: &[&str]) -> Result<RoundLines
 /// The tree of the first read head's change on the newest merge base, where Git replays it with no conflict.
 fn replayed(root: &Path, sides: [&str; 3]) -> Option<String> {
     let objects = git::ObjectGit::open(root).ok()?;
-    let empty = git::empty_tree(root).ok()?;
-    match objects.join_read(&empty, sides) {
+    match objects.join_read(objects.empty_tree(), sides) {
         Ok(TreeJoin::Tree(tree)) => Some(tree),
         Ok(TreeJoin::Conflict) | Err(_) => None,
     }

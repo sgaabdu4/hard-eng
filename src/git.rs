@@ -4634,6 +4634,7 @@ pub(crate) struct ObjectGit {
     program: PathBuf,
     objects: PathBuf,
     folder: crate::work::TempFolder,
+    empty: &'static str,
 }
 
 impl ObjectGit {
@@ -4662,11 +4663,22 @@ impl ObjectGit {
             format.unwrap_or_default(),
         ];
         finished(closed_git(&program, folder.path()), &args)?;
+        let empty = if format == Some("sha256") {
+            "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+        } else {
+            "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+        };
         Ok(ObjectGit {
             program,
             objects: Path::new(common).join("objects"),
             folder,
+            empty,
         })
+    }
+
+    /// The tree with no entry, which Git knows in each repository of its object format without writing it.
+    pub(crate) fn empty_tree(&self) -> &str {
+        self.empty
     }
 
     fn command(&self) -> Command {
