@@ -130,22 +130,29 @@ fn check_and_verify_start_only_the_programs_of_their_limit_after_each_kind_of_ch
 #[test]
 fn check_reads_the_design_rules_of_the_base_once_when_a_change_edits_them() -> Tested {
     let project = r#"{"schema_version":1,"deploy_units":[{"name":"app-one","path":"packages/app-one"}],"screens":{"library":["packages/shared/src/ui"]}}"#;
-    design_reads("work-counts-design", Some(project), 1)
+    // A named colour makes the own rules read the old copy too, so one read shows that it is shared.
+    let rules = "---\ncolors:\n  ink: '#101010'\n---\n\n# Design\n\n- Blue links.\n";
+    design_reads("work-counts-design", Some(project), rules, 1)
 }
 
 /// No screens, so no job `design`, and no colour, so none can have changed.
 #[test]
 fn check_does_not_read_the_old_design_when_the_new_one_names_no_colour() -> Tested {
-    design_reads("work-counts-no-colour", None, 0)
+    design_reads(
+        "work-counts-no-colour",
+        None,
+        "# Design\n\n- Blue links.\n",
+        0,
+    )
 }
 
-fn design_reads(label: &str, project: Option<&str>, reads: usize) -> Tested {
+fn design_reads(label: &str, project: Option<&str>, rules: &str, reads: usize) -> Tested {
     use std::os::unix::fs::PermissionsExt;
     let mut repo = ready(label)?;
     if let Some(project) = project {
         fs::write(repo.root.join("hard-eng.json"), project)?;
     }
-    fs::write(repo.root.join("DESIGN.md"), "# Design\n\n- Blue links.\n")?;
+    fs::write(repo.root.join("DESIGN.md"), rules)?;
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "rules"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
