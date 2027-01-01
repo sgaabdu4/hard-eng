@@ -3,7 +3,6 @@
   "outcome": "A page that a change made doubled, bent, cut or slow is named with the place.",
   "scope": "The page measures of `hard-eng screen`. A fault counts only when the base does not have it. At most 3 of 42 good public sites have one of them. Assumed: a cut name in the navigation is measured only at widths of 1024 px and more. Assumed: only GET requests to a path not read before count, media does not, and the chain counts only while the page shows a loading sign. Assumed: script weight is the decoded size of same-origin scripts; prefetched files and development servers do not count.",
   "undo": "Revert the commits of this request.",
-  "flow": "The way stays the same, and screen now names five more kinds of fault on the same pages.",
   "criteria": [
     {
       "id": "twice",
