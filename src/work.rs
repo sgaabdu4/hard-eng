@@ -4,9 +4,7 @@ use crate::foreign;
 use crate::git::{self, Change, Passed};
 use crate::graph::{self, Cause, Pick};
 use crate::languages;
-use crate::listed_folders::{
-    bare_folders, folder_faults, not_installed, refuse_listed, unmatched_locks,
-};
+use crate::listed_folders::{all_faults, folder_faults, refuse_listed, unmatched_locks};
 pub(crate) use crate::listed_folders::{refuse_uninstalled, uninstalled};
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
 use crate::report::{self, Format, JsonType, Outcome};
@@ -460,11 +458,11 @@ impl Loaded {
 /// Each refusal of the project also names the listed folders that are not installed, so none waits for the next run.
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     read(root, base).map_err(|CheckError(told)| {
-        let separate = graph::separate(root);
-        match not_installed(&bare_folders(root, &separate)) {
-            Some(line) if !told.contains(&line) => CheckError(format!("{told}\n{line}")),
-            _ => CheckError(told),
-        }
+        let more = all_faults(root)
+            .into_iter()
+            .filter(|line| !told.contains(line.as_str()));
+        let lines: Vec<String> = std::iter::once(told.clone()).chain(more).collect();
+        CheckError(lines.join("\n"))
     })
 }
 
@@ -507,9 +505,10 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         forced,
         (&head_packages, &listed, &separate),
     )?;
-    let mut faults = folder_faults(&root, &separate, &listed, pick.causes());
+    let mut faults = folder_faults(&root, &separate, &listed);
     if !faults.is_empty() {
-        faults.extend(root_unsure(&pick));
+        let is_empty = pick.is_all() && pick.packages().is_empty();
+        faults.extend(root_unsure(&pick).or_else(|| is_empty.then(|| NO_PACKAGE.to_owned())));
         return Err(CheckError(faults.join("\n")));
     }
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
@@ -812,6 +811,8 @@ fn refuse_orphans(
     Ok(())
 }
 
+const NO_PACKAGE: &str = "no package was found, so the program cannot choose what to run. Next step: list the package folders in the workspaces field of the root package.json.";
+
 pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
     let folders: Vec<&str> = pick
         .causes()
@@ -829,9 +830,7 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
         return Err(CheckError(lines.join("\n")));
     }
     if pick.is_all() && pick.packages().is_empty() {
-        return Err(CheckError(
-            "no package was found, so the program cannot choose what to run. Next step: list the package folders in the workspaces field of the root package.json.".into(),
-        ));
+        return Err(CheckError(NO_PACKAGE.into()));
     }
     Ok(())
 }

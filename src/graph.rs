@@ -282,6 +282,15 @@ pub(crate) fn keep_separate(root: &Path, listed: &BTreeSet<String>) {
 
 /// Judges the lock of each folder of `packages` and adds the folders that its packages come from by a path.
 /// Only a caller with the real root lock asks, because a lock can be big.
+/// Whether the bun.lock of a folder of `packages` reads and matches its package.json.
+pub(crate) fn lock_matches(root: &Path, folder: &str) -> bool {
+    let manifest = read_json(root, &join(folder, "package.json"));
+    let lock = installed::lock(&root.join(folder));
+    manifest
+        .zip(lock)
+        .is_some_and(|(manifest, lock)| lock.differs(&[("", &manifest)]).is_none())
+}
+
 fn listed_locks(root: &Path, listed: &BTreeSet<String>, states: &mut [State]) -> Vec<Cause> {
     let real_root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
     let head = states.last().map(|state| state.packages.clone());
