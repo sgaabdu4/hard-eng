@@ -537,8 +537,10 @@ impl Plan {
         let mut times = screen_paint::Times::new();
         let mut asked = Vec::new();
         for route in routes {
-            if let Some([base, head]) = kept.and_then(|kept| kept.read_white(route)) {
-                times.insert((App::Base, route.clone()), base);
+            if let Some((base, head)) = kept.and_then(|kept| kept.read_white(route)) {
+                if let Some(base) = base {
+                    times.insert((App::Base, route.clone()), base);
+                }
                 times.insert((App::Head, route.clone()), head);
                 continue;
             }
@@ -556,14 +558,13 @@ impl Plan {
                 Ok(measured) => {
                     let time = |app, route: &str| measured.get(&(app, route.to_owned())).copied();
                     for page in asked.iter().filter(|page| page.app == App::Head) {
-                        let pair = [time(App::Base, page.route), time(App::Head, page.route)];
-                        let base = match pair {
-                            [Some(Some(base)), Some(Some(_))] => Some(base),
-                            [None, Some(Some(head))] if head <= screen_paint::LIMIT => None,
-                            _ => continue,
-                        };
-                        if let (Some(kept), [_, Some(head)]) = (kept, pair) {
-                            kept.save_white(page.route, [base, head]);
+                        let (base, head) =
+                            (time(App::Base, page.route), time(App::Head, page.route));
+                        // Only a pass is kept, so a fault is measured again on the next run.
+                        if let (Some(kept), Some(head)) = (kept, head)
+                            && !screen_paint::is_new(base, head)
+                        {
+                            kept.save_white(page.route, (base, head));
                         }
                     }
                     times.extend(measured);
@@ -575,12 +576,10 @@ impl Plan {
                 }
             }
         }
-        let time = |app: App, route: &String| times.get(&(app, route.clone())).copied().flatten();
-        let routes = times.keys().filter(|(app, _)| *app == App::Head);
-        routes
-            .filter_map(|(_, route)| {
-                screen_paint::judge(route, time(App::Base, route), time(App::Head, route))
-            })
+        let base = |route: &String| times.get(&(App::Base, route.clone())).copied();
+        let heads = times.iter().filter(|((app, _), _)| *app == App::Head);
+        heads
+            .filter_map(|((_, route), head)| screen_paint::judge(route, base(route), *head))
             .collect()
     }
 }
