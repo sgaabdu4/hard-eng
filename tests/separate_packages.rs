@@ -685,3 +685,53 @@ fn each_listed_folder_that_is_not_ready_is_named_in_one_run() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn faults_of_each_kind_in_two_listed_folders_are_named_in_one_run() -> Tested {
+    let two = "{\"schema_version\": 1, \"packages\": [\"app\", \"web\"]}\n";
+    let mut repo = project("separate-two-kinds", two, &[])?;
+    for file in [
+        "package.json",
+        "bun.lock",
+        "tsconfig.json",
+        "bunfig.toml",
+        "setup.ts",
+        "src/title.ts",
+    ] {
+        let text = fs::read_to_string(repo.root.join("web").join(file))?;
+        write(&repo.root, &format!("app/{file}"), &text)?;
+    }
+    fs::create_dir_all(repo.root.join("app/node_modules"))?;
+    commit(&mut repo)?;
+    change_both(&repo)?;
+    for folder in ["app", "web"] {
+        let more = "\"optionalDependencies\": {\"left-out\": \"1.0.0\"}, ";
+        write(
+            &repo.root,
+            &format!("{folder}/package.json"),
+            &manifest(folder, more),
+        )?;
+    }
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("app/bun.lock, web/bun.lock do not match")
+                && heard.contains("run bun install in app and in web"),
+            "{command}: {heard}"
+        );
+    }
+    git(
+        &repo.root,
+        &["checkout", "--", "app/package.json", "web/package.json"],
+    )?;
+    write(&repo.root, ".gitignore", "node_modules\napp/bun.lock\n")?;
+    git(&repo.root, &["rm", "-q", "--cached", "app/bun.lock"])?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(
+        heard.contains("app/bun.lock is not a file of the project")
+            && heard.contains("no packages are installed in web"),
+        "{heard}"
+    );
+    Ok(())
+}
