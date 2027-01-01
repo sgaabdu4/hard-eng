@@ -1294,6 +1294,75 @@ fn part_one_judges_a_script_with_the_script_of_the_last_public_version() -> Test
     Ok(())
 }
 
+/// Speed is judged by counts of started programs and own instructions: a column into main names the exact judge's pass. A
+/// tool that moves is started as often as before, so the counts cannot see its own cost: it needs a shadow line, the old and
+/// the new tool run on the same input with the same findings.
+#[test]
+fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shadow_line() -> Tested
+{
+    let world = World::new("gate-exact", &["one::works", "one::adds"])?;
+    let root = ruled(&world)?;
+    let lock = |version: &str| {
+        format!(
+            "{{\n  \"schema\": 1,\n  \"tools\": {{\n    \"walker\": {{\n      \"version\": \"{version}\"\n    }},\n    \"still\": {{\n      \"version\": \"3.0\"\n    }}\n  }}\n}}\n"
+        )
+    };
+    fs::write(root.join("tools.lock.json"), lock("1.0"))?;
+    commit_all(&root, "tools")?;
+    git_in(&root, &["tag", "hard-eng-0.1.0"])?;
+    fs::create_dir_all(root.join("release"))?;
+    fs::write(root.join("tools.lock.json"), lock("2.0"))?;
+    fs::write(root.join("Cargo.toml"), "[package]\nversion = \"0.2.0\"\n")?;
+    fs::write(
+        root.join("release/notes.md"),
+        "## New in 0.2.0\n\n- **Walker:** it walks once.\n",
+    )?;
+    fs::write(root.join("release/proof.tsv"), "Walker\tone::adds\n")?;
+    fs::write(
+        root.join("tests/one.rs"),
+        format!("{TWO_TESTS}\n#[test]\nfn adds() {{ run(); }}\n"),
+    )?;
+    commit_all(&root, "Walker: it walks once\n\nNotes: Walker")?;
+    let main = [("GITHUB_BASE_REF", "main")];
+    let column = root.join("release/column.txt");
+    let pass = "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nCOLUMN PASS: 0.2.0 against 0.1.0\n";
+    fs::write(&column, format!("code 0\n{pass}"))?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    let code = ran
+        .err
+        .split("not measured on this code (")
+        .nth(1)
+        .and_then(|rest| rest.split(')').next())
+        .ok_or_else(|| ran.err.clone())?
+        .to_owned();
+    let exact = "exact: EXACT PASS: b against a (69 cases)\n";
+    let shadow = "shadow: SAME walker 1.0 -> 2.0: 134 calls, same findings, CPU 864 s -> 407 s\n";
+    for (text, why) in [
+        (
+            format!("code {code}\n{shadow}{pass}"),
+            "no line exact: EXACT PASS",
+        ),
+        (
+            format!("code {code}\n{exact}{pass}"),
+            "no line shadow: SAME walker 1.0 -> 2.0",
+        ),
+        (
+            format!("code {code}\n{exact}shadow: SAME walker 0.9 -> 2.0\n{pass}"),
+            "no line shadow: SAME walker 1.0 -> 2.0",
+        ),
+    ] {
+        fs::write(&column, &text)?;
+        let ran = world.gate_in(&root, &["lint"], &main)?;
+        assert_eq!(ran.code, Some(1), "{text}: {}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+        assert!(!ran.err.contains("shadow: SAME still"), "{}", ran.err);
+    }
+    fs::write(&column, format!("code {code}\n{exact}{shadow}{pass}"))?;
+    let ran = world.gate_in(&root, &["lint"], &main)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    Ok(())
+}
+
 /// A version goes into main only with a column of the criteria table that passes against the last public version and was
 /// measured on its code; a branch of work may push before it is measured, but a column it holds must be of its code.
 #[test]
@@ -1327,7 +1396,7 @@ fn the_lint_part_refuses_a_version_into_main_that_no_passing_column_measured() -
         );
     }
     let column = root.join("release/column.txt");
-    let pass = "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nCOLUMN PASS: 0.2.0 against 0.1.0\n";
+    let pass = "| row | 0.1.0 | 0.2.0 |\n|---|---|---|\n| trial_red | 0 | 0 |\nexact: EXACT PASS: b against a (69 cases)\nCOLUMN PASS: 0.2.0 against 0.1.0\n";
     fs::write(&column, format!("code 0\n{pass}"))?;
     commit_all(&root, "measured elsewhere")?;
     // A branch of work is only told; a request into main stops.
