@@ -522,7 +522,12 @@ pub(crate) fn with_gone_tests(
         Ok(lines) => {
             if !lines.is_empty() {
                 summary.passed = false;
-                named_as_failed(&mut summary.lines, lines.len());
+                let refused = |line: &String| line.contains(" at the head commit: ");
+                let kinds = (
+                    lines.iter().any(|line| !refused(line)),
+                    lines.iter().any(refused),
+                );
+                named_as_failed(&mut summary.lines, lines.len(), kinds);
             }
             lines
         }
@@ -536,7 +541,12 @@ pub(crate) fn with_gone_tests(
 }
 
 /// The first line says no pass then, and the last one counts the plans.
-fn named_as_failed(lines: &mut [String], plans: usize) {
+fn named_as_failed(lines: &mut [String], plans: usize, (is_gone, is_refused): (bool, bool)) {
+    let what = match (is_gone, is_refused) {
+        (true, true) => "a landed plan names a test that is gone and a criteria file does not hold",
+        (true, false) => "a landed plan names a test that is gone",
+        _ => "a criteria file does not hold",
+    };
     const START: &str = "hard-eng verify: ";
     for line in lines.iter_mut() {
         let rest = line.strip_prefix(START).and_then(|rest| {
@@ -544,7 +554,7 @@ fn named_as_failed(lines: &mut [String], plans: usize) {
                 .or_else(|| rest.strip_prefix("ran"))
         });
         if let Some(rest) = rest {
-            *line = format!("{START}a landed plan names a test that is gone{rest}");
+            *line = format!("{START}{what}{rest}");
         }
     }
     if let Some(end) = lines.last_mut() {

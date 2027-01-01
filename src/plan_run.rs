@@ -32,6 +32,8 @@ pub struct Config {
     pub moment: Moment,
     /// The runs of service rows are kept on the machine of the person, so a run of the host leaves these rows out.
     pub leaves_service: bool,
+    /// Off, the rows that need a run are not proved and no test starts.
+    pub runs_tests: bool,
 }
 
 pub fn run(
@@ -101,6 +103,7 @@ pub(crate) fn run_and_name_copies(
         landings: &landings,
         named: &named,
         leaves_service: config.leaves_service,
+        runs_tests: config.runs_tests,
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
@@ -299,6 +302,7 @@ struct Verifying<'a> {
     landings: &'a [Landing],
     named: &'a Named,
     leaves_service: bool,
+    runs_tests: bool,
 }
 
 struct Judged {
@@ -787,6 +791,9 @@ impl Verifying<'_> {
         if asks.is_empty() {
             return Ok(0);
         }
+        if !self.runs_tests {
+            return Err(CheckError("no test runs here".into()));
+        }
         let wanted: Vec<Ask> = asks.iter().map(|one| one.ask.clone()).collect();
         let bun = if wanted.iter().any(Ask::needs_bun) {
             Some(bun().map_err(CheckError)?)
@@ -943,6 +950,7 @@ pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
         file: file.to_owned(),
         moment,
         leaves_service: false,
+        runs_tests: true,
     })
 }
 

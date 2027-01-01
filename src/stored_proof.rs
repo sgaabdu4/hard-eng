@@ -222,17 +222,22 @@ pub(crate) fn judge_on_host(
             Some(Fault::Service(service::Owed { what, .. })) => what,
             Some(Fault::NotRun) => NO_RUN.into(),
         };
-        let why = why.split(". Next step: ").next().unwrap_or_default();
-        lines.push(format!(
-            "proof-failed: the criteria file {file} does not hold at the head commit: {why}. Next step: run `{}`, and repair what it prints.",
-            words(base, &file)
-        ));
+        lines.push(refused(base, &file, &why));
     }
     Ok((holds, lines))
 }
 
+fn refused(base: &str, file: &str, why: &str) -> String {
+    let why = why.split(". Next step: ").next().unwrap_or_default();
+    format!(
+        "proof-failed: the criteria file {file} does not hold at the head commit: {why}. Next step: run `{}`, and repair what it prints.",
+        words(base, file)
+    )
+}
+
 /// Each landed criteria file that names a test which the work takes away, also before a commit. The host refuses it
 /// too, and no test is needed to know it.
+/// Also each changed criteria file whose refusal needs no test run, as the run of the host prints it, once every change is committed.
 pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
     let Ok(id) = git::resolve(root, base) else {
         return Ok(Vec::new());
@@ -247,7 +252,23 @@ pub(crate) fn gone_tests(root: &Path, base: &str) -> Result<Vec<String>, CheckEr
             "proof-failed: the criteria file {file} does not hold: {why}. Next step: name the test that proves the row now in that file, or bring the test back."
         )
     };
-    Ok(gone.into_iter().map(line).collect())
+    let mut lines: Vec<String> = gone.into_iter().map(line).collect();
+    if changed.iter().any(|file| file.ends_with(".json")) && git::resolve(root, "HEAD")? == head {
+        let judged = judge_changed(
+            root,
+            Some(root),
+            None,
+            (base, &start, &head),
+            changed,
+            (&mut Vec::new(), true),
+        )?;
+        for (file, fault) in judged {
+            if let Some(Fault::Fails(why)) = fault {
+                lines.push(refused(base, &file, &why));
+            }
+        }
+    }
+    Ok(lines)
 }
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
@@ -264,6 +285,28 @@ fn judge_in(
     for (file, body) in plans_with_a_gone_test(root, start, head, &changed)? {
         judged.push((file, Some(Fault::TestGone(body))));
     }
+    judged.extend(judge_changed(
+        root,
+        place,
+        bun,
+        (base, start, head),
+        changed,
+        (not_run, false),
+    )?);
+    Ok(judged)
+}
+
+/// Each criteria file of `changed` that the change adds or edits, with the reason why it is not proved. `is_local`:
+/// no test starts, and a run that cannot be made is not proved, not refused.
+fn judge_changed(
+    root: &Path,
+    place: Option<&Path>,
+    bun: Option<&Tool>,
+    (base, start, head): (&str, &str, &str),
+    changed: BTreeSet<String>,
+    (not_run, is_local): (&mut Vec<String>, bool),
+) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
+    let mut judged = Vec::new();
     let mut folder = None;
     let inner = |checkout: &DetachedCheckout| -> Result<PathBuf, CheckError> {
         Ok(checkout.path().join(git::prefix(root)?))
@@ -307,6 +350,7 @@ fn judge_in(
             file: file.clone(),
             moment: Moment::Verify,
             leaves_service: bun.is_some(),
+            runs_tests: !is_local,
         };
         if bun.is_none()
             && has_service
@@ -330,7 +374,7 @@ fn judge_in(
             Ok(summary) => Some(Fault::Fails(
                 summary.lines.into_iter().next().unwrap_or_default(),
             )),
-            Err(CheckError(why)) if why == NO_RUN => Some(Fault::NotRun),
+            Err(CheckError(why)) if why == NO_RUN || is_local => Some(Fault::NotRun),
             Err(CheckError(why)) => Some(Fault::Fails(why)),
         };
         judged.push((file, fault));

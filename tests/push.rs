@@ -566,6 +566,79 @@ fn the_local_check_and_verify_tell_of_a_missing_plan_and_of_a_landed_plan_whose_
     Ok(())
 }
 
+/// #2008: the local verify judges a changed plan with no test run, whatever runs the test of a row.
+#[test]
+fn the_local_verify_starts_no_test_of_a_python_regression_row() -> Fine {
+    let mut project = plain("push-pin-python")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let marks = project.root.with_file_name("ran.txt");
+    let test = format!(
+        "import os\n\nwith open({:?}, \"a\") as marks:\n    marks.write(os.getcwd() + \"\\n\")\n\nfrom src.app import price\n\n\ndef test_price():\n    assert price() == 2\n",
+        marks.to_str().ok_or("a path in UTF-8")?
+    );
+    write(&project.root, "tests/test_app.py", &test)?;
+    write(
+        &project.root,
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
+    let plan = |name: &str| {
+        format!(
+            r#"{{"schema_version":1,"outcome":"The price is right","scope":"price","undo":"revert","flow":"The same way","criteria":[{{"id":"price","text":"It is two","proof":{{"kind":"regression","file":"tests/test_app.py","test":"{name}","fixes":["src/app.py"],"same_cause":["no other place"]}}}}]}}"#
+        )
+    };
+    let root = project.root.canonicalize()?;
+    for (name, is_refused) in [("test_price", false), ("test_gone", true)] {
+        project.commit("features/price/criteria.json", &plan(name))?;
+        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        let out = program.args(["verify", "--base", "origin/main"]).output()?;
+        let refused = "proof-failed: the criteria file features/price/criteria.json does not hold at the head commit: row 1 (price): tests/test_app.py";
+        assert_eq!(said(&out).contains(refused), is_refused, "{}", said(&out));
+        let ran = fs::read_to_string(&marks).unwrap_or_default();
+        let elsewhere: Vec<&str> = ran
+            .lines()
+            .filter(|place| !Path::new(place).starts_with(&root))
+            .collect();
+        assert!(elsewhere.is_empty(), "{elsewhere:?}\n{}", said(&out));
+    }
+    Ok(())
+}
+
+/// #2008: the local verify tells the refusal of a plan that the run of the host prints, with no test run.
+#[test]
+fn the_local_verify_tells_of_a_pin_whose_test_the_base_lacks() -> Fine {
+    let (project, _) = workspace("push-pin-told")?;
+    let test = "packages/shared/src/pinned.test.ts";
+    let old = "packages/shared/src/money.test.ts";
+    let file = "features/pinned/criteria.json";
+    let plan = |test: &str, name: &str| {
+        format!(
+            r#"{{"schema_version":1,"outcome":"The sum is right","scope":"money","undo":"revert","flow":"The same way","criteria":[{{"id":"sum","text":"It adds","proof":{{"kind":"pin","file":"{test}","test":"{name}"}}}}]}}"#
+        )
+    };
+    let body = "import { expect, test } from \"bun:test\";\nimport { addCents, toCents } from \"./money\";\n\ntest(\"is pinned\", () => {\n  expect(addCents(toCents(1), toCents(2))).toBe(toCents(3));\n});\n";
+    write(&project.root, test, body)?;
+    project.commit(file, &plan(test, "is pinned"))?;
+    let verify = || -> Result<Output, Box<dyn Error>> {
+        let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        Ok(program.args(["verify", "--base", "origin/main"]).output()?)
+    };
+    let refused = format!(
+        "proof-failed: the criteria file {file} does not hold at the head commit: row 1: proof.file names {test}, which the base does not hold"
+    );
+    has(
+        &verify()?,
+        false,
+        &[&refused, "hard-eng verify: a criteria file does not hold ("],
+    );
+    project.commit(file, &plan(old, "cents add and format with two digits"))?;
+    let out = verify()?;
+    has(&out, true, &[]);
+    assert!(!said(&out).contains("proof-failed"), "{}", said(&out));
+    Ok(())
+}
+
 #[test]
 fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -> Fine {
     let (mut project, _) = workspace("push-proof")?;
