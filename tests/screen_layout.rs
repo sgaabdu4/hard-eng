@@ -1664,13 +1664,16 @@ fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
             "<link rel=stylesheet href='/{sheet}.css'><main style='padding:16px'><h1>Fresh bread</h1></main>"
         )
     };
-    // A script after the parser starts this intro, and no event tells of it.
-    let scripted = |image: &str| {
+    // A script after the parser starts each of these intros, and no event tells of it.
+    let scripted = |image: &str, start: &str| {
         format!(
-            "<main style='padding:16px'><h1>Fresh bread</h1><img src='/{image}.svg' alt='' width='10' height='10'></main><script type=module>document.querySelector('h1').animate([{{opacity:0}},{{opacity:1}}],{{duration:1000,delay:4000,fill:'backwards'}})</script>"
+            "<main style='padding:16px'><h1>Fresh bread</h1><img src='/{image}.svg' alt='' width='10' height='10'></main><script type=module>const title = document.querySelector('h1'); const frames = [{{opacity:0}},{{opacity:1}}]; const time = {{duration:1000,delay:4000,fill:'backwards'}}; {start}</script>"
         )
     };
-    let (late_script, soon_script) = (scripted("late"), scripted("now"));
+    let animate = "title.animate(frames, time)";
+    let built = "new Animation(new KeyframeEffect(title, frames, time)).play()";
+    let (late_script, soon_script) = (scripted("late", animate), scripted("now", animate));
+    let (late_built, soon_built) = (scripted("late", built), scripted("now", built));
     let (late, soon) = (held("late"), held("now"));
     let (late_sheet, soon_sheet) = (styled("late"), styled("now"));
     let plain = "<main style='padding:16px'><h1>Fresh bread</h1></main>";
@@ -1682,6 +1685,7 @@ fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
             ("/late-sheet", &soon_sheet),
             ("/twice", &late_sheet),
             ("/script", &late_script),
+            ("/built", &late_built),
         ],
         &[
             ("/slow-base", &soon),
@@ -1689,6 +1693,7 @@ fn an_intro_is_judged_by_its_own_time_and_not_by_when_the_page_loads() -> Fine {
             ("/late-sheet", &late_sheet),
             ("/twice", &late_sheet),
             ("/script", &soon_script),
+            ("/built", &soon_built),
         ],
     )?
     .new_lines();

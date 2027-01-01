@@ -220,17 +220,24 @@
   const wrap = (owner, name, after) => {
     if (!owner) return;
     owner[name] = new Proxy(owner[name], {
-      apply: (target, own, values) => after(Reflect.apply(target, own, values)),
+      apply: (target, own, values) => after(Reflect.apply(target, own, values), own),
     });
   };
-  // An animation of a script tells no event, so each is read when it is made.
-  wrap(Element.prototype, "animate", (animation) => {
+  // An animation of a script tells no event, so each is read when it is made or played.
+  const readIntro = (animation) => {
     try {
       kept.intro([animation]);
     } catch {
       // What the audit cannot read must not change the page.
     }
+  };
+  wrap(Element.prototype, "animate", (animation) => {
+    readIntro(animation);
     return animation;
+  });
+  wrap(window.Animation?.prototype, "play", (done, animation) => {
+    readIntro(animation);
+    return done;
   });
   wrap(window.IDBFactory?.prototype, "open", (request) => count(request, ["success", "error"]));
   wrap(window.IDBDatabase?.prototype, "transaction", (work) => count(work, ["complete", "abort"]));
