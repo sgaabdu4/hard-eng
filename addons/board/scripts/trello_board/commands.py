@@ -414,10 +414,15 @@ def check(session: Session, args: argparse.Namespace) -> Obj:
         tracker_token(session.place.main),
         read_handover(directory),
     )
+    # What a reply answers was read up to here, by Trello's clock rather than ours.
+    read_to = snapshot.server_time or started
+    if snapshot.newest_comment:
+        read_to = max(read_to, snapshot.newest_comment)
     state.save_state(
         directory,
         {
             "checkedAt": stamp(started),
+            "readTo": stamp(read_to),
             "firstCheck": first,
             "threads": board.threads_to(snapshot.threads),
             "moves": dict(snapshot.moves),
@@ -465,12 +470,13 @@ def post_comment(
     if sent := sent_before(session, card, full):
         return sent
     directory = session.place.state
+    saved = state.load_state(directory)
     intent: Obj = {
         "card": card,
         "text": full,
         "at": stamp(state.utc_now()),
         "run": session.run_id,
-        "read": text(state.load_state(directory).get("checkedAt")),
+        "read": text(saved.get("readTo")) or text(saved.get("checkedAt")),
     }
     if not session.client.dry_run:
         state.save_intents(directory, [*state.intents(directory), intent])

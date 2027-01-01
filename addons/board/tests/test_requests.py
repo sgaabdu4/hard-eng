@@ -1,12 +1,15 @@
 """A request of a person is listed as theirs, once, for as long as it stands."""
 
 import shutil
+import urllib.request
 from collections.abc import Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import override
 from unittest import mock
 
 from fakes import (
+    NOW,
     Data,
     ago,
     comment,
@@ -196,6 +199,25 @@ class Requests(Case):
         self.state.end_lease(self.project.state, self.project.run_id)
         self.assertEqual(excerpts(self.report()["requests"]), listed)
         self.assertEqual(excerpts(self.report()["requests"]), listed)
+
+    def test_a_local_clock_that_runs_ahead_hides_no_request(self) -> None:
+        fake = self.project.fake
+        real = self.project.mods.api.transport
+
+        def dated(request: urllib.request.Request) -> object:
+            reply = real(request)
+            reply.headers["date"] = "Tue, 15 Jan 2030 12:00:00 GMT"
+            return reply
+
+        self.patch.setattr(self.project.mods.api, "transport", dated)
+        self.patch.setattr(self.state, "utc_now", lambda: NOW + timedelta(minutes=10))
+        fake.actions = [comment("old", 1, "m-sam", "Make the title blue", 4)]
+        self.assertEqual(excerpts(self.report()["requests"]), ["Make the title blue"])
+        fake.actions.append(comment("new", 1, "m-sam", "Also fix Save", -0.02))
+        result = self.project.write("comment", "1", self.write_note("The title is blue."))
+        self.assertEqual(result.code, 0, result.text)
+        self.state.end_lease(self.project.state, self.project.run_id)
+        self.assertEqual(excerpts(self.report()["requests"]), ["Also fix Save"])
 
     def test_a_question_asked_after_a_late_request_stays_open(self) -> None:
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])]
