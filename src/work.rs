@@ -453,7 +453,18 @@ impl Loaded {
     }
 }
 
+/// Each refusal of the project also names the listed folders that are not installed, so none waits for the next run.
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
+    read(root, base).map_err(|CheckError(told)| {
+        let separate = graph::separate(root);
+        match not_installed(&bare_folders(root, &separate)) {
+            Some(line) if !told.contains(&line) => CheckError(format!("{told}\n{line}")),
+            _ => CheckError(told),
+        }
+    })
+}
+
+fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let project = crate::project::Project::optional(&root)
         .map_err(|error| CheckError(format!("{error}. Next step: correct hard-eng.json.")))?;
@@ -491,9 +502,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         forced,
         (&head_packages, &listed, &separate),
     )?;
-    let mut faults = folder_faults(&root, &separate, &listed, pick.causes());
+    let faults = folder_faults(&root, &separate, &listed, pick.causes());
     if !faults.is_empty() {
-        faults.extend(not_installed(&bare_folders(&root, &separate)));
         return Err(CheckError(faults.join("\n")));
     }
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
