@@ -3,7 +3,7 @@
 mod actions;
 mod before;
 pub(crate) mod deno;
-pub(crate) use deno::{is_of_deno, is_only_for_deno};
+pub(crate) use deno::{is_of_deno, is_only_for_deno, settings_files as deno_settings};
 mod deno_tests;
 pub(crate) use deno_tests::replay as deno_replay;
 mod python;

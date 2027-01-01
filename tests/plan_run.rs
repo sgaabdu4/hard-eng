@@ -336,7 +336,11 @@ fn deno_test(fault: &str) -> String {
 /// #2127: the test runs from the folder of its `deno.json`, and with no such file no command starts it.
 #[test]
 fn a_regression_row_may_name_a_deno_test_with_settings() -> Tested {
-    for (name, settings) in [("plan-deno-replay", true), ("plan-deno-bare", false)] {
+    for (name, settings, later) in [
+        ("plan-deno-replay", true, false),
+        ("plan-deno-bare", false, false),
+        ("plan-deno-later", false, true),
+    ] {
         let project = Project::new(name)?;
         let broken = BROKEN.replace("sum", "total");
         let mut files = vec![(DENO_FIX, broken.as_str())];
@@ -348,8 +352,11 @@ fn a_regression_row_may_name_a_deno_test_with_settings() -> Tested {
         let test = deno_test("AssertionError");
         project.commit(&[(CRITERIA, &criteria(&[row])), (DENO_TEST, &test)])?;
         project.commit(&[(DENO_FIX, &FIXED.replace("sum", "total"))])?;
+        if later {
+            project.commit(&[("functions/deno.json", "{}\n")])?;
+        }
         let told = project.plan("verify")?;
-        if settings {
+        if settings || later {
             told.says(
                 0,
                 &["row 1 (red): proved; the test of functions/total.test.ts fails on the old code"],
