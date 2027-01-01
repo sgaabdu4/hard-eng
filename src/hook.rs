@@ -355,6 +355,9 @@ fn start_news(root: &Path) -> (Option<String>, Option<String>) {
     (line, seen.text())
 }
 
+/// In seconds: how old a session's greeted slot may get before a message writes it again.
+const REFRESHED: u64 = 86_400;
+
 /// Parts the start line that the greeted slot keeps from what the session knows of the copy of the newest version.
 const SEEN: &str = "\n\u{0}newest\n";
 
@@ -372,6 +375,14 @@ fn greeted_parts(text: &str) -> (&str, Option<&str>) {
 fn newest_line(event: &Event) -> Option<String> {
     let slot = Slot::greeted(&event.session);
     let kept = slot.read()?;
+    // Any start clears slots that are a week old: a session that runs longer keeps its own in time, once a day at most.
+    let now_secs = std::time::UNIX_EPOCH.elapsed().ok()?.as_secs();
+    if slot
+        .written()
+        .is_some_and(|at| now_secs.saturating_sub(at) > REFRESHED)
+    {
+        slot.keep(&kept);
+    }
     let (line, seen) = greeted_parts(&kept);
     let seen = Seen::read(seen?)?;
     // The time comes before the read, so that a copy written in between is a change at the next message.
