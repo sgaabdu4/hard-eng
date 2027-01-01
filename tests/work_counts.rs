@@ -240,3 +240,43 @@ fn check_asks_git_for_no_base_text_for_the_jobs_without_a_time_limit_of_a_change
     assert!(!log.lines().any(|line| line.ends_with(&one)), "{log}");
     Ok(())
 }
+
+#[test]
+fn check_asks_git_about_the_marks_of_the_changed_files_only() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let mut repo = ready("work-counts-marks")?;
+    fs::write(
+        repo.root.join(".gitattributes"),
+        "docs/** linguist-generated\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "marks"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append("packages/shared/src/text.ts", "\nexport const one = 1;\n")?;
+    git(&repo.root, &["commit", "-qam", "one"])?;
+    // Git is not in the list of started programs, so a `git` that writes a line counts it.
+    let bin = repo.root.with_file_name("counted-git");
+    let log = repo.root.with_file_name("git.log");
+    fs::create_dir_all(&bin)?;
+    let path_now = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    let log_path = hard_eng::git::path_text(&log)?;
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{path_now}' exec git \"$@\"\n"),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{path_now}", hard_eng::git::path_text(&bin)?);
+    repo.run_with_env("check", &[("PATH", &path)])?;
+    let log = fs::read_to_string(&log)?;
+    let asked: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains(" check-attr "))
+        .collect();
+    assert!(!asked.is_empty(), "{log}");
+    assert!(
+        !asked.iter().any(|line| line.contains("hard-eng-probe-")),
+        "{asked:?}"
+    );
+    Ok(())
+}
