@@ -111,6 +111,7 @@ mod learn_command;
 mod learn_store;
 pub mod limits;
 mod lint_wrong;
+mod listed_folders;
 mod live_data;
 mod live_run;
 mod live_version;
