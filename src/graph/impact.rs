@@ -395,6 +395,21 @@ pub(crate) fn imports_file(file: &str, source: &str, target: &str) -> bool {
     is_found || read.is_none()
 }
 
+/// The files that the relative imports of a script name, or none when the script cannot be parsed.
+pub(crate) fn relative_imports(file: &str, source: &str) -> Option<Vec<String>> {
+    let dir = Path::new(file).parent().unwrap_or(Path::new(""));
+    let mut found = Vec::new();
+    visit(source, script_grammar(file), |node| {
+        if let Some(spec) = script_spec(source, node)?
+            && spec.starts_with('.')
+        {
+            found.extend(local(dir, spec));
+        }
+        Some(())
+    })?;
+    Some(found)
+}
+
 /// The answers of this run by the hash of the text. The same text has the same answer, wherever its file lies.
 struct Once<T>(Mutex<BTreeMap<String, T>>);
 

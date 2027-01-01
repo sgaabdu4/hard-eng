@@ -370,7 +370,7 @@ impl<'a> Judge<'a> {
                 .iter()
                 .any(|case| case.name != "(unhandled error)");
             if !loaded || tested.unread.is_some() {
-                if self.reads_changed_text(file)? {
+                if self.reads_changed_text(file)? || self.deno_imports_changed(file)? {
                     self.unloaded.extend(wanted.cases.iter().map(place));
                 } else if !self.imports_are_gone(file)? {
                     for case in &wanted.cases {
@@ -493,6 +493,26 @@ impl<'a> Judge<'a> {
                 .is_ok_and(|source| texts.iter().any(|text| verify::tells(&source, text)))
         };
         Ok(sources.into_iter().any(names))
+    }
+
+    /// Bun cannot load a test of Deno, so its relative imports are read from its text. Imports of those files are not followed.
+    fn deno_imports_changed(&self, file: &str) -> Result<bool, CheckError> {
+        if !crate::languages::deno::is_of_deno(&self.loaded.root, file) {
+            return Ok(false);
+        }
+        let bytes = git::blob_at(&self.loaded.root, &self.loaded.base, file)?;
+        let Some(imported) = String::from_utf8(bytes)
+            .ok()
+            .and_then(|source| graph::relative_imports(file, &source))
+        else {
+            return Ok(false);
+        };
+        let is_code = |path: &str| !is_test_file(path) && !self.support.contains(path);
+        Ok(self
+            .loaded
+            .changes
+            .iter()
+            .any(|change| is_code(&change.path) && imported.contains(&change.path)))
     }
 
     /// Also when an import of the file cannot be read and some code moved.

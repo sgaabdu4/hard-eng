@@ -1887,6 +1887,51 @@ fn a_test_file_that_takes_using_as_a_name_is_read() -> Fine {
     Ok(())
 }
 
+/// #2136: Bun cannot load a test of Deno, so what it imports is read from its text.
+#[test]
+fn a_removed_deno_test_whose_relative_import_changed_is_no_finding() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let two = "import { assert } from \"jsr:@std/assert\";\nimport { it } from \"jsr:@std/testing/bdd\";\nimport { price } from \"./handler.ts\";\nit(\"ten\", () => assert(price(10) === 2));\nit(\"one\", () => assert(price(1) === 0));\n";
+    let one = "import { assert } from \"jsr:@std/assert\";\nimport { it } from \"jsr:@std/testing/bdd\";\nimport { price } from \"./handler.ts\";\nit(\"ten\", () => assert(price(10) === 2));\n";
+    let handler = "export const price = (total: number) => total > 5 ? 2 : 0;\n";
+    let files = [
+        ("src/price.ts", PRICE),
+        ("src/price.test.ts", &file(&[BULK, EDGE]) as &str),
+        ("functions/deno.json", "{}\n"),
+        ("functions/handler.ts", handler),
+        ("functions/assert.ts", "export const assert = 1;\n"),
+        ("functions/other.ts", "export const other = 1;\n"),
+        ("functions/handler_test.ts", two),
+    ];
+    let removed = "its test file of the base gives no result against the new code, although no code that it imports changed";
+    let project = Project::new("removed-deno-imports", &files)?;
+    project.write("functions/handler_test.ts", one)?;
+    project.write("functions/other.ts", "export const other = 2;\n")?;
+    assert_eq!(
+        judged(&project)?,
+        [finding(
+            "functions/handler_test.ts",
+            5,
+            &format!("one: {removed}")
+        )]
+    );
+    project.write("functions/assert.ts", "export const assert = 2;\n")?;
+    assert_eq!(
+        judged(&project)?,
+        [finding(
+            "functions/handler_test.ts",
+            5,
+            &format!("one: {removed}")
+        )],
+        "a bare name is no import of a file of that name"
+    );
+    project.write("functions/handler.ts", &handler.replace("> 5", ">= 5"))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 const MAP: &str = "{ \"imports\": { \"@std/assert\": \"jsr:@std/assert\", \"@own/\": \"./own/\", \"@far/\": \"jsr:@far/all/\", \"@far/near/\": \"./near/\" } }\n";
 
 /// #2040: Bun cannot load a test of Deno, and such a test failed the run without a fault.
