@@ -50,7 +50,7 @@ pub(super) fn missing(run: &Run<'_>, workflows: &[String]) -> Result<Vec<Locatio
     Ok(found)
 }
 
-/// The text at the base of each changed workflow, None for a new one. Only these files are read, unless another job read all changed files already, or a file may have moved.
+/// The text at the base of each changed workflow, None for a new one. The check read them for its added lines; elsewhere only these files are read, unless another job read all changed files already, or a file may have moved.
 fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<String>>, CheckError> {
     if files.is_empty() {
         return Ok(BTreeMap::new());
@@ -61,6 +61,20 @@ fn old_of(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, Option<Str
         let moved = || texts.moved.get(file).and_then(|(_, was)| was.clone());
         held.unwrap_or_else(moved)
     };
+    if let Some(read) = run.old_workflows {
+        let is_moved = run.changes.iter().any(|change| change.deleted);
+        let mut found = BTreeMap::new();
+        for file in files {
+            let was = match read.get(file) {
+                Some(Some(was)) => Some(was.clone()),
+                // A file the base lacks is new, unless a deleted one may be its old place.
+                _ if is_moved => from(&*old_texts(run)?, file),
+                _ => None,
+            };
+            found.insert(file.clone(), was);
+        }
+        return Ok(found);
+    }
     if let Some(texts) = read_already(run) {
         return Ok(files
             .iter()
