@@ -1,22 +1,71 @@
 {
   "schema_version": 1,
-  "outcome": "Five behaviours of the old version are back: plain short replies, env files in new worktrees, keys in the Git history, live values typed into code, and a CI time limit that stops a merge.",
-  "scope": "Install writes the output style Plain STE and .worktreeinclude only where nothing stands, and one line on replies in the block. `whole` alone searches the Git history for keys. `check` names an exact live address of environments/ in an added line. `decide` reads ci_seconds of hard-eng.json of the base. Nothing else changes, and the turn end gets no new scan.",
+  "outcome": "Seven behaviours are back or new: plain short replies, env files in new worktrees, keys in the Git history and a way to mark them revoked, live values typed into code, reads of the environment outside the settings files, and a CI time limit that stops a merge.",
+  "scope": "Install writes the output style Plain STE and .worktreeinclude only where nothing stands, and one line on replies in the block. `whole` alone searches the Git history for keys. `check` names an exact live address of environments/ and, with settings_owners, an added read of the environment outside them. `decide` reads ci_seconds. The turn end gets no new scan. Assumed: install selects Plain STE in the shared Claude settings of every project that names no style, and skips the style file where .claude/output-styles is a link or a file. Assumed: new Claude Code worktrees get copies of .env and .env.* files; a plain git worktree add gets none. Assumed: a history key's fingerprint is the first 16 hex of sha256 of the rule id, a new line and the value, so a renamed rule names a revoked key again. Assumed: staging values count as live, and a value that local settings hold too is not named. Assumed: only the forms in the reads table count as a read of the environment, Dart fromEnvironment defines count, and *.config.* files, tests and generated files may read; the list of the base counts. Assumed: ci_seconds limits only the required jobs check and verify, the base's limit counts, and a request that changes only ci_seconds is judged by its own limit.",
   "undo": "Revert the commits of this request.",
   "criteria": [
-    { "id": "plain-replies", "text": "Install selects plain short replies for Claude Code where the project names no style, keeps a style it names, and tells Codex and Antigravity the same in the block.",
-      "proof": { "kind": "test", "file": "tests/install.rs", "test": "install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_project" } },
-    { "id": "worktree-env", "text": "A new worktree of Claude Code gets the ignored .env files, and a list of the project is kept.",
-      "proof": { "kind": "test", "file": "tests/install.rs", "test": "install_gives_new_worktrees_the_env_files_and_keeps_a_list_of_the_project" } },
-    { "id": "history-keys", "text": "`whole` names a key that only an older commit holds, and a key still in a file once.",
-      "proof": { "kind": "test", "file": "tests/whole.rs", "test": "a_key_that_only_the_history_holds_is_told_and_one_in_a_file_only_once" } },
-    { "id": "live-value", "text": "A live address of environments/ typed into an added line of code is named; tests, local values and old lines pass.",
-      "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_live_value_typed_into_code_is_named" } },
-    { "id": "ci-limit", "text": "A required job that ran longer than ci_seconds of the base stops the merge; a faster one, one with no times, and a project with no limit pass.",
-      "proof": { "kind": "test", "file": "tests/decide.rs", "test": "a_job_slower_than_the_limit_of_the_project_stops_the_merge" } },
-    { "id": "revoked-keys", "text": "`whole` does not name a history key whose fingerprint is under revoked_keys, and still names that key in a current file.",
-      "proof": { "kind": "test", "file": "tests/whole.rs", "test": "a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is" } },
-    { "id": "settings-read", "text": "With settings_owners in hard-eng.json, an added read of an environment variable outside them is named; owners, tests, comments, strings, old lines and a project with no list pass.",
-      "proof": { "kind": "test", "file": "tests/environments.rs", "test": "a_read_of_the_environment_outside_the_settings_files_is_named" } }
+    {
+      "id": "plain-replies",
+      "text": "Install selects plain short replies for Claude Code where the project names no style, keeps a style it names, and tells Codex and Antigravity the same in the block.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/install.rs",
+        "test": "install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_project"
+      }
+    },
+    {
+      "id": "worktree-env",
+      "text": "A new worktree of Claude Code gets the ignored .env files, and a list of the project is kept.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/install.rs",
+        "test": "install_gives_new_worktrees_the_env_files_and_keeps_a_list_of_the_project"
+      }
+    },
+    {
+      "id": "history-keys",
+      "text": "`whole` names a key that only an older commit holds, and a key still in a file once.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/whole.rs",
+        "test": "a_key_that_only_the_history_holds_is_told_and_one_in_a_file_only_once"
+      }
+    },
+    {
+      "id": "live-value",
+      "text": "A live address of environments/ typed into an added line of code is named; tests, local values and old lines pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/environments.rs",
+        "test": "a_live_value_typed_into_code_is_named"
+      }
+    },
+    {
+      "id": "ci-limit",
+      "text": "A required job that ran longer than ci_seconds of the base stops the merge; a faster one, one with no times, and a project with no limit pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_job_slower_than_the_limit_of_the_project_stops_the_merge"
+      }
+    },
+    {
+      "id": "revoked-keys",
+      "text": "`whole` does not name a history key whose fingerprint is under revoked_keys, and still names that key in a current file.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/whole.rs",
+        "test": "a_history_key_listed_as_revoked_is_not_named_and_one_in_a_file_still_is"
+      }
+    },
+    {
+      "id": "settings-read",
+      "text": "With settings_owners in hard-eng.json, an added read of an environment variable outside them is named; owners, tests, comments, strings, old lines and a project with no list pass.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/environments.rs",
+        "test": "a_read_of_the_environment_outside_the_settings_files_is_named"
+      }
+    }
   ]
 }
