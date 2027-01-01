@@ -241,6 +241,14 @@ fn a_subgroup_project_with_matching_records_is_allowed() -> Tested {
     let case = case("gitlab-allow")?;
     let fake = start(standard(&case)?)?;
     allows(&ask(&case, &fake)?);
+    Ok(())
+}
+
+#[test]
+fn the_token_of_the_person_goes_as_a_bearer_token_and_never_as_private_token() -> Tested {
+    let case = case("gitlab-bearer")?;
+    let fake = start(standard(&case)?)?;
+    allows(&ask(&case, &fake)?);
     for call in fake.targets() {
         let token = call.header("authorization");
         assert_eq!(call.header("private-token"), None, "{call:?}");
