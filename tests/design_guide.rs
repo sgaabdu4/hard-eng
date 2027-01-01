@@ -23,7 +23,7 @@ fn the_direction_guide_of_unslop_is_read_before_a_first_page() -> Result<(), Box
         "**Signature.**",
         "Template check",
         "Damir Sokolovsky",
-        "top of DESIGN.md",
+        "under its opening YAML block",
     ] {
         assert!(guide.contains(words), "{words}: {guide}");
     }

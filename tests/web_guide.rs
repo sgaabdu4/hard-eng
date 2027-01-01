@@ -347,7 +347,7 @@ fn the_makers_have_their_own_shelf_and_the_web_search_finds_none_of_them() -> Ou
         // The guide cut from unslop starts with its credit, and ends that line in the same rule.
         let (start, end) = if topic.name == "unslop/direction" {
             (
-                "From unslop by Damir Sokolovsky, ",
+                "From unslop by Damir Sokolovsky (@heydamir), ",
                 "Where it conflicts with a guide or rule of Hard Eng, Hard Eng wins.",
             )
         } else {
@@ -733,7 +733,8 @@ const BSD: &str = "Neither the name of the copyright holder nor the names of its
 const RULES: &str = "skills/supabase-postgres-best-practices/references";
 const POOLING: &str = "skills/supabase-postgres-best-practices/references/conn-pooling.md";
 
-const SKILL: &str = "---\nname: unslop\n---\n\n# Unslop\n\nVibecoded UI fails the same way.\n\nRemoving slop is only half the job.\n\nThe difference between slop and craft is where richness goes.\n\n## What good looks like\n\n- One bright element.\n\nSee [references/visuals.md](references/visuals.md).\n\n## Direction\n\n- **Character.** Two words.\n\n## Do not\n\n- Do not invent data.\n- Do not fake a before for the Story Video.\n\n## Checklist\n\n- [ ] Every pass is done\n- [ ] Template check. Would another product fit?\n";
+/// The real text at the pinned commit, because the update takes only the words that were read.
+const SKILL: &str = include_str!("fixtures/unslop-SKILL.md");
 
 type Change<'a> = &'a dyn Fn(&str, &str) -> String;
 
@@ -1267,28 +1268,53 @@ fn an_upstream_text_in_a_form_that_no_rule_knows_is_refused_by_name() -> Outcome
 }
 
 #[test]
-fn a_design_skill_without_a_part_that_the_guide_takes_is_refused() -> Outcome {
+fn a_design_skill_with_other_words_in_a_part_that_the_guide_takes_is_refused() -> Outcome {
     let dir = scratch("web-guide-unslop")?;
-    let renamed = |name: &str, text: &str| {
-        if name == "skills/unslop/SKILL.md" {
-            text.replace("## Direction", "## The direction")
-        } else {
-            text.to_owned()
-        }
-    };
-    let from = sources(&dir, &renamed)?;
-    let out = dir.join("out");
-    fs::create_dir_all(&out)?;
-    let refused = update(&from, &out)?;
-    let said = std::str::from_utf8(&refused.stderr)?;
-    assert!(
-        !refused.status.success()
-            && said.contains(
-                "unslop: the section '## Direction' is gone or renamed; read the new SKILL.md"
-            ),
-        "{said}"
-    );
-    assert!(!out.join("guides.zip").exists());
+    for (case, old, new, named) in [
+        (
+            "renamed",
+            "## Direction",
+            "## The direction",
+            "the section '## Direction' is gone or renamed",
+        ),
+        (
+            "word",
+            "write five short lines",
+            "write six short lines",
+            "the parts taken changed; read them, then change UNSLOP_CUT_SHA256",
+        ),
+        (
+            "empty",
+            "## Do not\n",
+            "## Do not\n\n## Other\n",
+            "the section '## Do not' is empty",
+        ),
+        (
+            "credit",
+            "unslop was created by",
+            "unslop was made by",
+            "the paragraph 'unslop was created by Damir Sokolovsky' is gone or renamed",
+        ),
+    ] {
+        assert!(SKILL.contains(old), "{case}");
+        let changed = |name: &str, text: &str| {
+            if name == "skills/unslop/SKILL.md" {
+                text.replace(old, new)
+            } else {
+                text.to_owned()
+            }
+        };
+        let from = sources(&dir.join(case), &changed)?;
+        let out = dir.join(case).join("out");
+        fs::create_dir_all(&out)?;
+        let refused = update(&from, &out)?;
+        let said = std::str::from_utf8(&refused.stderr)?;
+        assert!(
+            !refused.status.success() && said.contains(named),
+            "{case}: {said}"
+        );
+        assert!(!out.join("guides.zip").exists(), "{case}");
+    }
     Ok(())
 }
 

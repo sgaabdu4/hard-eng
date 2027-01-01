@@ -68,7 +68,7 @@ WATCHED = {
         ":(glob)skills/appwrite-*/SKILL.md",
         ":(exclude,glob)skills/appwrite-review-*/**",
     ],
-    "unslop": ["LICENSE", "skills/unslop/SKILL.md"],
+    "unslop": ["LICENSE", "README.md", "skills/unslop/SKILL.md"],
 }
 DROPPED = {"built-in-ai/prompt-api": "built-in-ai/language-model"}
 LOOKUP = re.compile(
@@ -203,6 +203,10 @@ NOTICE = (
     "and package addresses name no moving version. "
     "Put an exact version where an address says EXACT_VERSION."
 )
+# The paragraph of the design skill of unslop that says who made it.
+UNSLOP_CREDIT = "unslop was created by Damir Sokolovsky"
+# The sha256 of the text taken from it. Other words stop the update until someone has read them.
+UNSLOP_CUT_SHA256 = "af8a462e641c0f150b802a11f9b7399e9b1e1414f37e4399c32521068f44984a"
 # The parts of the design skill of unslop that the guide holds, in its order: the paragraphs by
 # their first words, then the sections by their headings.
 UNSLOP_PARAGRAPHS = (
@@ -217,7 +221,8 @@ UNSLOP_ABOUT = (
     "five lines that give its design its own character (unslop)"
 )
 UNSLOP_OWN = (
-    "- Write the five lines at the top of DESIGN.md, so each later page follows them without this guide.\n"
+    "- Write the five lines in DESIGN.md right under its opening YAML block, "
+    "so each later page follows them without this guide.\n"
     "- The moment never pushes what the person came for below the first screen."
 )
 REPOSITORY_VARIABLES = (
@@ -454,12 +459,14 @@ def unslop_guide(commit, repository):
         refuse(f"unslop: {part} is gone or renamed; read the new SKILL.md")
 
     paragraphs = [block.strip("\n") for block in re.split(r"\n{2,}", body)]
-    parts = []
-    for start in UNSLOP_PARAGRAPHS:
-        parts.append(
-            next((one for one in paragraphs if one.startswith(start)), None)
-            or gone(f"the paragraph {start!r}")
+
+    def paragraph(start):
+        return next((one for one in paragraphs if one.startswith(start)), None) or gone(
+            f"the paragraph {start!r}"
         )
+
+    paragraph(UNSLOP_CREDIT)
+    parts = [paragraph(start) for start in UNSLOP_PARAGRAPHS]
     for heading in UNSLOP_SECTIONS:
         section = re.search(
             rf"^{re.escape(heading)}\n.*?(?=^## |\Z)", body, re.MULTILINE | re.DOTALL
@@ -469,17 +476,24 @@ def unslop_guide(commit, repository):
             for line in section[0].split("\n")
             if "references/" not in line and "story video" not in line.lower()
         )
-        parts.append(re.sub(r"\n{3,}", "\n\n", kept).strip())
+        kept = re.sub(r"\n{3,}", "\n\n", kept).strip()
+        if not kept.removeprefix(heading).strip():
+            refuse(f"unslop: the section {heading!r} is empty; read the new SKILL.md")
+        parts.append(kept)
     last = next(
         (line for line in body.split("\n") if line.startswith(UNSLOP_LAST)), None
     ) or gone(f"the line {UNSLOP_LAST!r}")
-    parts.append(f"## Last\n\n{last.replace('- [ ] ', '- ', 1)}\n{UNSLOP_OWN}")
+    parts.append(f"## Last\n\n{last.replace('- [ ] ', '- ', 1)}")
+    cut = "\n\n".join(parts)
+    if hashlib.sha256(cut.encode()).hexdigest() != UNSLOP_CUT_SHA256:
+        refuse("unslop: the parts taken changed; read them, then change UNSLOP_CUT_SHA256")
     first = (
-        f"From unslop by Damir Sokolovsky, {upstream}, CC BY 4.0, commit {commit}. "
+        f"From unslop by Damir Sokolovsky (@heydamir), {upstream}, "
+        f"CC BY 4.0 (`hard-eng read unslop/LICENSE`), commit {commit}. "
         "Shortened and changed by Hard Eng: only the parts below, and the last two lines are "
         "Hard Eng's. Where it conflicts with a guide or rule of Hard Eng, Hard Eng wins."
     )
-    guide = "\n\n".join([first, *parts]) + "\n"
+    guide = f"{first}\n\n{cut}\n{UNSLOP_OWN}\n"
     for sign in REFUSED:
         left = sign.search(guide)
         if left:
