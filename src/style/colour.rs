@@ -43,10 +43,11 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
             .iter()
             .flat_map(|(_, value)| typed(value))
             .map(|(_, one)| one)
+            .filter(|one| !is_plain(*one) && !design.named.iter().any(|(_, own)| own == one))
             .collect();
         colours.sort_unstable();
         colours.dedup();
-        // A drawing of three colours or more is art, not an icon of the brand.
+        // A drawing of three colours of its own or more is art, not an icon of the brand.
         if colours.len() > 2 {
             return Vec::new();
         }
