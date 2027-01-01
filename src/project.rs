@@ -191,16 +191,19 @@ fn alone(listed: BTreeMap<String, String>) -> Result<BTreeMap<String, String>, S
 fn packages<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
     let listed = Vec::<String>::deserialize(from)?;
     for (at, folder) in listed.iter().enumerate() {
+        // A plain word goes into the written jobs of GitHub, GitLab and the Mac as it is.
         let is_part = |part: &str| {
             !matches!(part, "" | "." | ".." | "node_modules")
-                && !part.contains(['\\', '*', '?', '[', ']', '{', '}'])
+                && part.chars().all(|c| {
+                    c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.' | '@' | '+')
+                })
         };
         let is_taken = listed.iter().take(at).any(|other| {
             graph::within(other, folder).is_some() || graph::within(folder, other).is_some()
         });
         if !folder.split('/').all(is_part) || is_taken {
             return Err(serde::de::Error::custom(format!(
-                "packages holds {folder:?}, and each entry is a folder inside the project, such as web, named once and in no other entry"
+                "packages holds {folder:?}, and each entry is a folder inside the project, such as web, named in letters, digits, spaces and - _ . @ +, once and in no other entry"
             )));
         }
     }
