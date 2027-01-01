@@ -15,6 +15,7 @@ pub(crate) const LIMIT: u32 = 1000;
 const MARGIN: u32 = 250;
 /// The page waits this long for its first content, at most.
 const WAIT: Duration = Duration::from_secs(5);
+const WAIT_TIME: u32 = 5000;
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 const POLL_TIME: Duration = Duration::from_millis(50);
 const PAINT_POLL: Duration = Duration::from_millis(10);
@@ -37,9 +38,9 @@ pub(crate) struct Asked<'a> {
     pub address: String,
 }
 
-/// The milliseconds to the first content of each page, or `None` where none came in time. A page that did not load
-/// has no entry.
-pub(crate) type Times = BTreeMap<(App, String), Option<u32>>;
+/// The milliseconds to the first content of each page; a page with none in time counts as `WAIT`, and one that did
+/// not load has no entry.
+pub(crate) type Times = BTreeMap<(App, String), u32>;
 
 /// What one load of a page showed.
 enum Load {
@@ -267,32 +268,30 @@ pub(crate) fn measure(program: &Path, open: &str, pages: &[Asked<'_>]) -> Result
     let mut times = Times::new();
     let mut missing = Vec::new();
     for take in 0..=TAKES {
-        let is_slow = |route: &str| {
-            let head = times.get(&(App::Head, route.to_owned())).copied().flatten();
-            head.is_none_or(|time| time > LIMIT)
-        };
+        let time = |app, route: &str| times.get(&(app, route.to_owned())).copied();
         let again: Vec<&Asked<'_>> = pages
             .iter()
             .filter(|page| match take {
                 0 => page.app == App::Head,
-                _ => is_slow(page.route),
+                _ => is_again(
+                    take,
+                    time(App::Base, page.route),
+                    time(App::Head, page.route),
+                ),
             })
             .collect();
         for page in again {
             let key = (page.app, page.route.to_owned());
             let time = match chrome.first(&page.address)? {
-                Load::First(time) => Some(time),
-                Load::Blank => None,
+                Load::First(time) => time.min(WAIT_TIME),
+                Load::Blank => WAIT_TIME,
                 Load::Missing => {
                     missing.push(key);
                     continue;
                 }
             };
             let kept = times.entry(key).or_insert(time);
-            *kept = match (*kept, time) {
-                (Some(one), Some(other)) => Some(one.min(other)),
-                (one, other) => one.or(other),
-            };
+            *kept = (*kept).min(time);
         }
     }
     for key in missing {
@@ -305,35 +304,41 @@ fn seconds(time: u32) -> String {
     format!("{:.1} s", f64::from(time) / 1000.0)
 }
 
-/// The new fault of a page that stays white too long, at the head against the base.
-pub(crate) fn judge(route: &str, base: Option<u32>, head: Option<u32>) -> Option<String> {
-    let screen = screen_text(route, None, PHONE);
-    let at_base = |base: Option<u32>| match base {
-        Some(time) => format!("the base takes {}", seconds(time)),
-        None => "the base has no such page, or it shows nothing in 5 s either".to_owned(),
-    };
-    let wait = u32::try_from(WAIT.as_millis()).unwrap_or(u32::MAX);
-    match (base, head) {
-        (Some(base), None) if base + MARGIN.max(base / 4) < wait => Some(format!(
-            "{screen}: the page stays white for more than 5 s at the speed of a phone, so a person sees no content; {}",
-            at_base(Some(base))
-        )),
-        (base, Some(head))
-            if head > LIMIT && base.is_none_or(|base| head >= base + MARGIN.max(base / 4)) =>
-        {
-            Some(format!(
-                "{screen}: the page stays white for {} before its first content at the speed of a phone, over the limit of 1 s; {}. Show content first and load the rest after",
-                seconds(head),
-                at_base(base)
-            ))
-        }
-        _ => None,
+/// Whether a page is loaded again in a later take: a head over the limit, and in the last take not where the base
+/// showed nothing either, since one load of the base may have been slow by chance.
+fn is_again(take: usize, base: Option<u32>, head: Option<u32>) -> bool {
+    head.is_some_and(|head| head > LIMIT) && (take < TAKES || base != Some(WAIT_TIME))
+}
+
+/// Whether the head stays white over the limit and, where the base has the page, by more than the noise above it.
+pub(crate) fn is_new(base: Option<u32>, head: u32) -> bool {
+    head > LIMIT && base.is_none_or(|base| head >= base + MARGIN.max(base / 4))
+}
+
+/// The new fault of a page that stays white too long, at the head against the base, which has no such page at `None`.
+pub(crate) fn judge(route: &str, base: Option<u32>, head: u32) -> Option<String> {
+    if !is_new(base, head) {
+        return None;
     }
+    let screen = screen_text(route, None, PHONE);
+    let at_base = match base {
+        Some(time) => format!("the base takes {}", seconds(time)),
+        None => "the base has no such page or did not load".to_owned(),
+    };
+    Some(match head {
+        WAIT_TIME.. => format!(
+            "{screen}: the page stays white for more than 5 s at the speed of a phone, so a person sees no content; {at_base}"
+        ),
+        _ => format!(
+            "{screen}: the page stays white for {} before its first content at the speed of a phone, over the limit of 1 s; {at_base}. Show content first and load the rest after",
+            seconds(head)
+        ),
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{judge, rate};
+    use super::{is_again, judge, rate};
 
     #[test]
     fn a_faster_machine_is_slowed_to_the_same_speed() {
@@ -345,16 +350,28 @@ mod tests {
     }
 
     #[test]
+    fn a_base_slow_at_one_load_is_loaded_again() {
+        assert!(is_again(1, None, Some(1600)));
+        assert!(is_again(2, Some(1300), Some(1600)));
+        assert!(is_again(2, None, Some(5000)));
+        assert!(!is_again(2, Some(5000), Some(5000)));
+        assert!(!is_again(1, Some(300), Some(900)));
+        assert!(!is_again(2, Some(300), None));
+    }
+
+    #[test]
     fn only_a_page_that_turned_slow_is_new() {
-        assert!(judge("/", Some(300), Some(1400)).is_some());
-        assert!(judge("/", None, Some(1400)).is_some());
-        assert!(judge("/", Some(300), None).is_some());
-        assert!(judge("/", Some(300), Some(900)).is_none());
-        assert!(judge("/", Some(950), Some(1100)).is_none());
-        assert!(judge("/", Some(1500), Some(1600)).is_none());
-        assert!(judge("/", Some(1500), None).is_some());
-        assert!(judge("/", Some(4900), None).is_none());
-        assert!(judge("/", None, None).is_none());
-        assert!(judge("/", Some(1000), Some(1400)).is_some());
+        assert!(judge("/", Some(300), 1400).is_some());
+        assert!(judge("/", None, 1400).is_some());
+        assert!(judge("/", Some(300), 5000).is_some());
+        assert!(judge("/", Some(300), 900).is_none());
+        assert!(judge("/", Some(950), 1100).is_none());
+        assert!(judge("/", Some(1500), 1600).is_none());
+        assert!(judge("/", Some(1500), 5000).is_some());
+        assert!(judge("/", Some(4900), 5000).is_none());
+        assert!(judge("/", Some(5000), 1400).is_none());
+        assert!(judge("/", Some(5000), 5000).is_none());
+        assert!(judge("/", None, 5000).is_some_and(|line| line.contains("more than 5 s")));
+        assert!(judge("/", Some(1000), 1400).is_some());
     }
 }

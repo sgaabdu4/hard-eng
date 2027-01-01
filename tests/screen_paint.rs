@@ -11,10 +11,17 @@ const QUICK: &str = "<!doctype html><html><head><title>Beds</title></head><body>
 /// The script in the head holds the first drawing until it came.
 const HELD: &str = "<!doctype html><html><head><title>Beds</title><script src=/late.js></script></head><body><main><h1>Beds</h1><p>Three beds are open.</p></main></body></html>";
 
+/// The script holds the first drawing past the wait of 5 s.
+const BLANK: &str = "<!doctype html><html><head><title>Beds</title><script src=/later.js></script></head><body><main><h1>Beds</h1><p>Three beds are open.</p></main></body></html>";
+
 fn app(body: &'static str) -> Result<String, std::io::Error> {
     serve(move |path| match path {
         "/" if body.is_empty() => Reply::none(),
         "/" => Reply::ok(body),
+        "/later.js" => {
+            std::thread::sleep(Duration::from_millis(6000));
+            Reply::ok("document.title = 'Beds';")
+        }
         "/late.js" => {
             std::thread::sleep(Duration::from_millis(1600));
             Reply::ok("document.title = 'Beds';")
@@ -76,5 +83,23 @@ fn a_new_page_that_stays_white_is_new_and_no_phone_width_measures_none() -> Fine
         "{lines:?}"
     );
     assert_eq!(white_at(QUICK, HELD, "1280")?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_page_that_got_faster_than_a_blank_base_is_not_new() -> Fine {
+    assert_eq!(white(BLANK, HELD)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_new_page_that_stays_white_past_the_wait_is_new() -> Fine {
+    let lines = white("", BLANK)?;
+    assert!(
+        lines.len() == 1
+            && lines[0].contains("more than 5 s")
+            && lines[0].contains("the base has no such page"),
+        "{lines:?}"
+    );
     Ok(())
 }
