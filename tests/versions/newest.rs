@@ -44,8 +44,10 @@ fn run(
     stdin.write_all(input.as_bytes())?;
     drop(stdin);
     let out = child.wait_with_output()?;
-    let is_bad_answer = words == ["hook", "ask-newest"];
-    assert_eq!(out.status.success(), !is_bad_answer, "{}", said(&out));
+    // The run beside a session says why an answer was refused; its callers judge that.
+    if words != ["hook", "ask-newest"] {
+        assert!(out.status.success(), "{}", said(&out));
+    }
     Ok(said(&out))
 }
 
@@ -275,34 +277,63 @@ fn a_copy_written_while_it_is_read_is_told_at_the_next_message() -> Fine {
     Ok(())
 }
 
+/// A message reads no project folder: it tells the news from the project of the session's start.
 #[test]
-fn a_long_session_asks_the_host_again_when_the_copy_is_an_hour_old() -> Fine {
-    let ground = project("newest-long")?;
-    keep(&ground, &of("1.1.0"))?;
-    assert!(!start(&ground, "", None)?.contains(TOLD));
-    assert!(!says(&ground, None)?.contains(TOLD));
-    age(&copy(&ground), 2 * HOUR)?;
-    says(&ground, None)?;
-    comes(&copy(&ground), &of("1.2.0"))?;
-    let told = says(&ground, None)?;
-    assert!(told.contains(TOLD), "{told}");
-    Ok(())
-}
-
-/// A message reads no project folder: it asks the host and tells the news from the project of the session's start, so
-/// that the hourly answer, which names the same version most times, costs a message two file looks and one small read.
-#[test]
-fn a_message_asks_and_tells_from_the_project_of_its_start_without_looking_for_one() -> Fine {
+fn a_message_tells_from_the_project_of_its_start_without_looking_for_one() -> Fine {
     let ground = project("newest-no-lookup")?;
     keep(&ground, &of("1.1.0"))?;
     assert!(!start(&ground, "", None)?.contains(TOLD));
     // Without the block no folder counts as a project: a message that looked for one would do nothing.
     ground.write("AGENTS.md", "")?;
-    age(&copy(&ground), 2 * HOUR)?;
-    says(&ground, None)?;
-    comes(&copy(&ground), &of("1.2.0"))?;
+    std::thread::sleep(Duration::from_millis(20));
+    keep(&ground, &of("1.2.0"))?;
     let told = says(&ground, None)?;
     assert!(told.contains(TOLD), "{told}");
+    Ok(())
+}
+
+/// The message hook asks nothing and writes nothing: the question goes out at a session start only.
+#[test]
+fn a_message_starts_no_question_and_a_start_keeps_no_file_of_its_own_for_the_news() -> Fine {
+    let ground = project("newest-quiet")?;
+    keep(&ground, &of("1.1.0"))?;
+    assert!(!start(&ground, "", None)?.contains(TOLD));
+    let data = copy(&ground)
+        .ancestors()
+        .nth(4)
+        .ok_or("no data folder")?
+        .to_owned();
+    assert!(!data.join("turn-newest").exists(), "a slot of its own");
+    age(&copy(&ground), 2 * HOUR)?;
+    says(&ground, None)?;
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        !copy(&ground).with_file_name("asked").exists(),
+        "a message asked"
+    );
+    assert_eq!(fs::read_to_string(copy(&ground))?, of("1.1.0"));
+    Ok(())
+}
+
+/// The hourly answer names the same version most times: it leaves the copy, so no message reads it again, and it
+/// still counts as an answer for the line on 30 days without one.
+#[test]
+fn the_same_answer_leaves_the_copy_and_still_counts_as_an_answer() -> Fine {
+    let ground = project("newest-same")?;
+    keep(&ground, &of("1.2.0"))?;
+    age(&copy(&ground), 31 * 24 * HOUR)?;
+    let before = fs::metadata(copy(&ground))?.modified()?;
+    for _ in 0..2 {
+        let said = run(&ground, &["hook", "ask-newest"], "", "")?;
+        assert!(said.is_empty(), "{said}");
+    }
+    assert_eq!(
+        fs::metadata(copy(&ground))?.modified()?,
+        before,
+        "the copy moved"
+    );
+    let told = start(&ground, "", None)?;
+    assert!(!told.contains("got no answer"), "{told}");
     Ok(())
 }
 
