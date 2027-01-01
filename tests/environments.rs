@@ -544,10 +544,14 @@ fn a_live_value_typed_into_code_is_named() -> Tested {
     let url = "https://app.example.com";
     let dsn = "https://abc456@o1.ingest.sentry.io/12";
     let old = format!("export const API = \"{url}\";\n");
-    let local = LOCAL_TEXT.replacen('{', r#"{"only": "https://dev.example.net", "#, 1);
+    let local = LOCAL_TEXT.replacen(
+        '{',
+        r#"{"only": "https://dev.example.net", "third": "https://api.vendor.example.net", "#,
+        1,
+    );
     let live = LIVE_TEXT.replacen(
         '{',
-        r#"{"host": "db.example.org", "word": "production-only", "#,
+        r#"{"host": "db.example.org", "word": "production-only", "third": "https://api.vendor.example.net", "#,
         1,
     );
     let project = Project::new(
@@ -594,6 +598,12 @@ fn a_live_value_typed_into_code_is_named() -> Tested {
         (
             "src/bad.ts",
             "const d = \"https://dev.example.net\";\n".to_owned(),
+            None,
+        ),
+        // A local settings file holds it too, so it is no live value.
+        (
+            "src/bad.ts",
+            "const v = \"https://api.vendor.example.net\";\n".to_owned(),
             None,
         ),
         ("tests/bad.ts", old.clone(), None),
