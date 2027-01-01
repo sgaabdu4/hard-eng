@@ -175,6 +175,7 @@ pub(crate) struct Run<'a> {
     pub(crate) added: &'a Added,
     pub(crate) reformatted: &'a Reformatted<'a>,
     pub(crate) texts: BTreeMap<String, Texts>,
+    pub(crate) base_design: Option<&'a [u8]>,
 }
 
 pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
@@ -1010,7 +1011,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
             judged.said.entry(key).or_default().insert(said);
         }
     }
-    for (file, line, said) in style::stale(run.root, run.base, run.changes)? {
+    for (file, line, said) in style::stale(run.root, run.base_design)? {
         judged.report(&file, line, style::OUTSIDE, said);
     }
     judged.unread(&partial, &texts, &fresh, |file| {

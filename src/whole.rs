@@ -7,7 +7,8 @@ use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::unread::Unread;
 use crate::work::{self, CheckError, RunLedger, Summary, io};
-use crate::{jobs, missing, origin};
+
+use crate::{jobs, missing, origin, style};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -189,6 +190,7 @@ fn rules_alone(
         |path| own_rules::keeps(project.root, path),
         |path| own_rules::keeps(project.root, path),
     )?;
+    let base_design = style::base_design(project.root, base, project.changes)?;
     let (job, _) = own_rules::job(own_rules::Run {
         root: project.root,
         dir,
@@ -200,6 +202,7 @@ fn rules_alone(
         added: &added,
         reformatted,
         texts,
+        base_design: base_design.as_ref().and_then(Option::as_deref),
     })?;
     Ok(job.outcome)
 }

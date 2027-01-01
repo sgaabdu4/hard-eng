@@ -22,6 +22,7 @@ use crate::reformatted::{self, Reformatted};
 use crate::report::{self, Format, JsonType, Location, Outcome};
 use crate::signed;
 use crate::store::{Lookup, Store};
+use crate::style;
 use crate::supply::Answer;
 use crate::switch_off;
 use crate::test_retries;
@@ -592,6 +593,8 @@ fn attempt(
         })
     };
     let beside: Vec<_> = dead_keys.iter().map(besides).collect();
+    // The job `design` judges the same file, so it takes what the own rules read.
+    let mut base_design = None;
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -626,6 +629,7 @@ fn attempt(
             Some(job) => job,
             None if name == jobs::SWITCH_OFFS => switch_off_job(&context, &added)?,
             None if name == jobs::OWN_RULES => {
+                base_design = style::base_design(&context.root, &context.base, &context.changes)?;
                 let (job, said) = own_rules::job(own_rules::Run {
                     texts: std::mem::take(&mut texts),
                     root: &context.root,
@@ -637,6 +641,7 @@ fn attempt(
                     base_files: &context.base_files,
                     added: &added,
                     reformatted: &context.reformatted,
+                    base_design: base_design.as_ref().and_then(Option::as_deref),
                 })?;
                 notes.extend(said);
                 job
@@ -732,6 +737,7 @@ fn attempt(
             changes: &context.changes,
             config,
             in_ci: *in_ci,
+            base_design: base_design.as_ref().map(Option::as_deref),
         })?;
         notes.extend(said);
         is_tree_checked = false;
