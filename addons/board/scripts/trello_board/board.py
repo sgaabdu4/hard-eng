@@ -640,6 +640,15 @@ def own_change(rows: list[Obj], own: str, after: str, seen: Collection[str]) -> 
     return ""
 
 
+def server_time(header: str) -> datetime | None:
+    """The time in a Date header, or none when the header cannot be read."""
+    try:
+        moment = parsedate_to_datetime(header)
+    except (TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo else None
+
+
 def fetch(
     client: Client,
     config: Config,
@@ -688,6 +697,6 @@ def fetch(
         members,
         {card: events for card, events in threads.items() if not cards or card in open_ids},
         merge_moves(saved.get("moves"), fresh),
-        parsedate_to_datetime(asked) if asked else None,
+        server_time(asked),
         max(said, default=None),
     )

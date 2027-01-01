@@ -262,6 +262,19 @@ class Requests(Case):
         self.state.end_lease(self.project.state, self.project.run_id)
         self.assertEqual(excerpts(self.report()["requests"]), [])
 
+    @parametrize("header", ["not a date", "Tue, 15 Jan 2030 12:00:00"])
+    def test_a_date_header_that_cannot_be_read_stops_no_check(self, header: str) -> None:
+        real = self.project.mods.api.transport
+
+        def dated(request: urllib.request.Request) -> object:
+            reply = real(request)
+            reply.headers["date"] = header
+            return reply
+
+        self.patch.setattr(self.project.mods.api, "transport", dated)
+        self.project.fake.actions = [comment("asked", 1, "m-sam", "Make it blue", 4)]
+        self.assertEqual(excerpts(self.report()["requests"]), ["Make it blue"])
+
     def test_a_question_asked_after_a_late_request_stays_open(self) -> None:
         self.project.fake.cards = [make_card(1, "#1 Card", "l-doing", idLabels=["lb-sam"])]
         self.project.fake.actions = [comment("new", 1, "m-sam", "Also fix Save", 90)]
