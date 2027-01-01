@@ -917,3 +917,17 @@ fn a_new_job_with_no_time_limit_stops_and_an_old_one_or_a_called_workflow_does_n
     has(&said(&repo, "check", 1)?, &["old.yml:9 job-time-limit: "]);
     Ok(())
 }
+
+/// A workflow moved aside for a new one at its path keeps its old jobs old.
+#[test]
+fn a_workflow_moved_aside_for_a_new_one_keeps_its_old_jobs_old() -> Tested {
+    let old = "name: Old\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo a\n";
+    let repo = project("faults-job-moved", &[(".github/workflows/a.yml", old)])?;
+    write(&repo.root, ".github/workflows/b.yml", old)?;
+    let new = "name: New\non: pull_request\npermissions:\n  contents: read\njobs:\n  n:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo n\n";
+    write(&repo.root, ".github/workflows/a.yml", new)?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["a.yml:6 job-time-limit: "]);
+    assert!(!heard.contains("b.yml"), "{heard}");
+    Ok(())
+}

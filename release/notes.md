@@ -3,7 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.47
 
 - **Time limit of a CI job:** each job tells Hard Eng its end, 3 minutes before the host's limit. A tool start after it stops red and names the part, instead of the host cancelling with no word.
-- **Jobs without a time limit:** a new workflow job with no `timeout-minutes` is a finding; old jobs, also when changed, and called workflows count as old.
+- **Jobs without a time limit:** a new workflow job with no `timeout-minutes` is a finding; old jobs, also when changed, count as old, and a job that calls another workflow takes its limits.
 - **Real-second waits:** a test with no screen that waits 1 second or more is a finding, not with a fake that replaces that wait, or in a loop.
 - **Journeys on left-over data:** Playwright serial journeys and pytest `depends` are findings.
 - **Guide ci:** join small jobs with the same setup; split only one longer than the rest together.
