@@ -2956,10 +2956,6 @@ pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "tree")
 }
 
-pub(crate) fn empty_tree(root: &Path) -> Result<String, GitError> {
-    written_id(git_command(root)?, &["mktree"])
-}
-
 const UNNAMED: &str = "hard-eng@example.invalid";
 
 /// True when one of the commits since `base` was made by `unnamed_commit`.
@@ -4664,9 +4660,9 @@ impl ObjectGit {
         ];
         finished(closed_git(&program, folder.path()), &args)?;
         let empty = if format == Some("sha256") {
-            "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+            crate::packages::EMPTY_TREE_SHA256
         } else {
-            "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+            EMPTY_TREE
         };
         Ok(ObjectGit {
             program,

@@ -52,7 +52,7 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
         return Ok(Vec::new());
     };
     let fault = |error: git::GitError| error.0;
-    let empty = git::empty_tree(root).map_err(fault)?;
+    let empty = objects.empty_tree().to_owned();
     let (mut clean, mut open) = (Vec::new(), Vec::new());
     for record in records {
         for life in &record.lives {
@@ -163,7 +163,7 @@ fn landed(root: &Path, start: &str, head: &str) -> Result<Option<String>, GitErr
     let Ok(objects) = ObjectGit::open(root) else {
         return Ok(None);
     };
-    let empty = git::empty_tree(root)?;
+    let empty = objects.empty_tree().to_owned();
     for (id, parents) in &own {
         let [ours, theirs] = &**parents else {
             return Ok(None);
