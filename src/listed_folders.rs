@@ -1,7 +1,7 @@
 //! The folders of `packages`: whether each can be judged, named all at once.
 
 use crate::git;
-use crate::graph::{self, Cause};
+use crate::graph;
 use crate::work::{CheckError, Loaded, MANIFEST};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -25,12 +25,12 @@ pub(crate) fn refuse_listed(root: &Path, separate: &BTreeSet<String>) -> Result<
     Ok(())
 }
 
-/// Each fault of each folder of `packages` at once, so no folder waits for the next run.
+/// Each fault of each folder of `packages` at once, judged from its own files whatever the state of the root,
+/// so no folder waits for the next run.
 pub(crate) fn folder_faults(
     root: &Path,
     separate: &BTreeSet<String>,
     listed: &BTreeSet<String>,
-    causes: &[Cause],
 ) -> Vec<String> {
     let mut faults = Vec::new();
     let mut unmatched = Vec::new();
@@ -52,14 +52,29 @@ pub(crate) fn folder_faults(
                 "{file} is not a file of the project: it is missing, or Git ignores it. Next step: run bun install in {folder} and commit {folder}/bun.lock, or remove {folder} from packages in hard-eng.json."
             ));
         }
-        let is_unmatched = causes
-            .iter()
-            .any(|cause| matches!(cause, Cause::SeparateLock { folder: other } if other == folder));
-        if missing.is_empty() && is_unmatched {
+        if missing.is_empty() && !graph::lock_matches(root, folder) {
             unmatched.push(folder.as_str());
         }
     }
     faults.extend(unmatched_locks(&unmatched));
+    faults
+}
+
+/// Every fault of the listed folders, their installs too, read afresh for a refusal that came first.
+pub(crate) fn all_faults(root: &Path) -> Vec<String> {
+    let separate = graph::separate(root);
+    let files: Vec<(String, bool)> = separate
+        .iter()
+        .flat_map(|folder| [MANIFEST, "bun.lock"].map(|name| (graph::join(folder, name), false)))
+        .collect();
+    let ignored = git::ignored(root, &files);
+    let listed: BTreeSet<String> = files
+        .into_iter()
+        .map(|(file, _)| file)
+        .filter(|file| git::is_project_file(root, file) && !ignored.contains(file))
+        .collect();
+    let mut faults = folder_faults(root, &separate, &listed);
+    faults.extend(not_installed(&bare_folders(root, &separate)));
     faults
 }
 
