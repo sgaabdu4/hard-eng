@@ -869,7 +869,7 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             if let Some(life) = &mut life
                 && !life.rounds.is_empty()
             {
-                cases::run(life, &change, bun)?;
+                cases::run(life, &change, whole, bun)?;
                 record.keep(place, life.clone());
                 shelf.save(record)?;
             }

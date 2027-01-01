@@ -2,7 +2,7 @@ use super::{Change, LAST_ROUND, Life, Refusal, data, line, refuse, told};
 use crate::git;
 use crate::languages;
 use crate::plan_text;
-use crate::regression::{Side, State};
+use crate::regression::{Run, Side, State};
 use crate::regression_run::{self, Ask, History};
 use crate::review::Point;
 use crate::test_calls;
@@ -92,6 +92,7 @@ fn told_gone(point: NonZeroU32, again: &str) -> String {
 pub(super) fn run(
     life: &mut Life,
     change: &Change,
+    whole_of: Option<&str>,
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<(), Refusal> {
     let bare: Vec<Point> = life
@@ -148,11 +149,13 @@ pub(super) fn run(
         _ => None,
     });
     let names: BTreeSet<&str> = new_titles.collect();
-    let history = if names.is_empty() {
+    let history = |start: &str, head: &str| {
+        History::read(&change.root, start, head, &names).map_err(|error| Refusal(error.0))
+    };
+    let part = if names.is_empty() {
         None
     } else {
-        let read = History::read(&change.root, &change.start, &change.head, &names);
-        Some(read.map_err(|error| Refusal(error.0))?)
+        Some(history(&change.start, &change.head)?)
     };
     let mut faults = Vec::new();
     let mut asks = Vec::new();
@@ -180,8 +183,7 @@ pub(super) fn run(
         let commit = if *has_failed {
             Some(change.head.clone())
         } else {
-            history
-                .as_ref()
+            part.as_ref()
                 .and_then(|history| history.first_with(title, file))
         };
         match commit {
@@ -212,11 +214,11 @@ pub(super) fn run(
         } else {
             None
         };
-        let run = |asks: &[Ask]| {
-            let answers = regression_run::run(&root, &change.head, bun.as_ref(), asks);
+        let run = |head: &str, asks: &[Ask]| {
+            let answers = regression_run::run(&root, head, bun.as_ref(), asks);
             answers.map_err(|error| Refusal(error.0))
         };
-        let mut answers = run(&wanted)?;
+        let mut answers = run(&change.head, &wanted)?;
         // The repair can be in the commit that brings the test, or in one before it, and the test can have been corrected
         // since then. The code that the reader read has the
         // fault. On another start it can also miss what a joined branch brought.
@@ -238,8 +240,48 @@ pub(super) fn run(
             }
             if !late.is_empty() {
                 let asks: Vec<Ask> = late.iter().map(|((.., ask), _)| ask.clone()).collect();
-                for ((_, answer), found) in late.into_iter().zip(run(&asks)?) {
+                for ((_, answer), found) in late.into_iter().zip(run(&change.head, &asks)?) {
                     *answer = found;
+                }
+            }
+        }
+        let stopped: Vec<usize> = (0..answers.len())
+            .filter(|index| does_not_start(&answers[*index]))
+            .collect();
+        let whole = match whole_of {
+            Some(name) if !stopped.is_empty() => whole(change, name)?,
+            _ => Whole::Not,
+        };
+        if let Whole::Holds { start, head } = &whole {
+            let there = if names.is_empty() {
+                None
+            } else {
+                Some(history(start, head)?)
+            };
+            let mut moved = Vec::new();
+            for index in stopped {
+                let (_, is_known, ask) = &asks[index];
+                let commit = if *is_known {
+                    Some(head.clone())
+                } else {
+                    there
+                        .as_ref()
+                        .and_then(|there| there.first_with(&ask.name, &ask.replay_file))
+                };
+                if let Some(commit) = commit {
+                    let ask = Ask {
+                        commit,
+                        is_known_old: false,
+                        ..ask.clone()
+                    };
+                    moved.push((index, ask));
+                }
+            }
+            let wanted: Vec<Ask> = moved.iter().map(|(_, ask)| ask.clone()).collect();
+            if !wanted.is_empty() {
+                for ((index, ask), found) in moved.into_iter().zip(run(head, &wanted)?) {
+                    asks[index].2 = ask;
+                    answers[index] = found;
                 }
             }
         }
@@ -254,10 +296,18 @@ pub(super) fn run(
             };
             if !holds {
                 let lines = plan_text::run_lines(&answer.state, &ask, &answer.copies);
+                let behind = match &whole {
+                    Whole::Behind(name) if does_not_start(&answer) => Some(format!(
+                        "cherry-pick the commits of this part into {} first: the test runs there, where every part is, once it holds the files of this part as they are here.",
+                        data(name)
+                    )),
+                    _ => None,
+                };
                 faults.extend(
                     lines
                         .into_iter()
                         .chain(answer.causes)
+                        .chain(behind)
                         .map(|line| (point, line)),
                 );
                 continue;
@@ -312,4 +362,38 @@ pub(super) fn told_case(out: &mut String, life: &Life, point: NonZeroU32) {
         ),
         None => {}
     }
+}
+
+/// Where the tests of the cases of a part run.
+enum Whole {
+    /// No part, or a part whose whole branch is not known.
+    Not,
+    /// The whole branch holds each file of the part as the part has it, so the tests run there, where every part is.
+    Holds { start: String, head: String },
+    /// The whole branch of this name lacks a file of the part as the part has it.
+    Behind(String),
+}
+
+fn does_not_start(answer: &regression_run::Answer) -> bool {
+    matches!(&answer.state, State::Failed(runs) if runs.contains(&(Side::Head, Run::DidNotStart)))
+}
+
+fn whole(change: &Change, name: &str) -> Result<Whole, Refusal> {
+    let Change {
+        top,
+        start,
+        head,
+        base,
+        ..
+    } = change;
+    let tip = git::resolve(top, &format!("refs/heads/{name}"))?;
+    let own = git::paths_between(top, start, head)?;
+    let differ = git::paths_between(top, head, &tip)?;
+    if differ.iter().any(|path| own.contains(path)) {
+        return Ok(Whole::Behind(name.to_owned()));
+    }
+    Ok(match git::merge_base(top, base, &tip) {
+        Ok(start) => Whole::Holds { start, head: tip },
+        Err(_) => Whole::Not,
+    })
 }

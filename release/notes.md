@@ -13,6 +13,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Fixes on test rows:** a test, journey or pin row may keep `fixes` and `same_cause`, checked as on a regression row; they never prove the row.
 - **Reason of a case:** the step for `--reason` asks for the command that showed the fault and what it gave before and after the repair.
 - **Old Git:** review, tidy and the checks that carry a read change onto another base need Git 2.45 or newer; with an older Git the change is read again and Hard Eng says why once, instead of calling it a conflict or taking a line of the base as read.
+- **Cases of a part:** a case whose test cannot start on the part alone runs again on the whole branch, where every part is, once that branch holds the files of the part as the part has them; until then the refusal says to cherry-pick the part's commits into the whole branch first.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
 

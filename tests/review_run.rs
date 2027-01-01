@@ -4835,3 +4835,106 @@ fn a_deno_test_in_a_folder_of_its_own_is_replayed_for_a_case() -> Tested {
     }
     Ok(())
 }
+
+/// #2143: the case of a part runs where every part is, once the whole branch holds the files of the part as they are.
+#[test]
+fn the_case_of_a_part_runs_on_the_whole_branch_that_holds_its_files() -> Tested {
+    let lab = Lab::new("review-part-case")?;
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, ".gitignore", "node_modules\n")?;
+    write(
+        &lab.root,
+        "packages/sum/package.json",
+        r#"{"name":"@t/sum","version":"1.0.0"}"#,
+    )?;
+    lab.commit(
+        "package.json",
+        r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
+    )?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.commit("packages/sum/big.ts", &code("big", 300))?;
+    write(&lab.root, "packages/sum/more.ts", &code("more", 300))?;
+    lab.commit(SUM, &sum("-"))?;
+    command::link_tools(&lab.data.join("hard-eng/tools"))?;
+    let found = parts(&lab.review(&[])?)?;
+    let second = found.get(1).ok_or("no second part")?;
+    lab.reply_on_part(second, &must_fix(SUM))?.is(1, "repair");
+    lab.commit("packages/sum/b.ts", "export const five = 5;\n")?;
+    let folder = hard_eng::git::path_text(&second.folder)?;
+    let part = lab.git(&["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"])?;
+    let test = sum_test(TITLE, 5).replace("toBe(5)", "toBe(five)").replace(
+        "\"./sum\";\n",
+        "\"./sum\";\nimport { five } from \"./b\";\n",
+    );
+    write(&second.folder, SUM_TEST, &test)?;
+    lab.git(&["-C", folder, "add", "-A"])?;
+    lab.git(&["-C", folder, "commit", "-q", "-m", "test"])?;
+    let on_part = |more: &[&str]| {
+        let args = ["review", "--base", &second.base, "--root", folder];
+        lab.start_once(&[&args[..], more].concat())
+    };
+    let words = ["--case", "1", "--test", SUM_TEST, "--title", TITLE];
+    let kept = on_part(&words)?;
+    assert_eq!(kept.code, Some(0), "{kept:?}");
+    write(&second.folder, SUM, &sum("+"))?;
+    lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+    let behind = on_part(&[])?;
+    behind.refuses("Point 1: ");
+    behind.refuses("cherry-pick the commits of this part into work first");
+    lab.git(&["cherry-pick", &format!("{part}~2..{part}")])?;
+    let brief = on_part(&[])?;
+    brief.is_brief(2);
+    let told = format!("\n  case: the test \"{TITLE}\" in {SUM_TEST} failed before the repair");
+    assert!(brief.out.contains(&told), "{brief:?}");
+    Ok(())
+}
+
+/// #2143: a case of a part whose repair came before its test is still proved on the part, where the round read the fault, after the whole branch holds the part.
+#[test]
+fn the_case_of_a_part_with_its_repair_before_its_test_is_proved_after_a_cherry_pick() -> Tested {
+    let lab = Lab::new("review-part-repair-first")?;
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, ".gitignore", "node_modules\n")?;
+    write(
+        &lab.root,
+        "packages/sum/package.json",
+        r#"{"name":"@t/sum","version":"1.0.0"}"#,
+    )?;
+    lab.commit(
+        "package.json",
+        r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
+    )?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.commit("packages/sum/big.ts", &code("big", 300))?;
+    write(&lab.root, "packages/sum/more.ts", &code("more", 300))?;
+    lab.commit(SUM, &sum("-"))?;
+    command::link_tools(&lab.data.join("hard-eng/tools"))?;
+    let found = parts(&lab.review(&[])?)?;
+    let second = found.get(1).ok_or("no second part")?;
+    lab.reply_on_part(second, &must_fix(SUM))?.is(1, "repair");
+    let folder = hard_eng::git::path_text(&second.folder)?;
+    let part = lab.git(&["-C", folder, "rev-parse", "--abbrev-ref", "HEAD"])?;
+    let commit = |file: &str, text: &str, message: &str| {
+        write(&second.folder, file, text)?;
+        lab.git(&["-C", folder, "add", "-A"])?;
+        lab.git(&["-C", folder, "commit", "-q", "-m", message])
+    };
+    commit(SUM, &sum("+"), "repair")?;
+    let weak = sum_test(TITLE, 5).replace("sum(2, 3)).toBe(5)", "sum(2, 0)).toBe(2)");
+    commit(SUM_TEST, &weak, "test")?;
+    lab.git(&["cherry-pick", &format!("{part}~2..{part}")])?;
+    let on_part = |more: &[&str]| {
+        let args = ["review", "--base", &second.base, "--root", folder];
+        lab.start_once(&[&args[..], more].concat())
+    };
+    let words = ["--case", "1", "--test", SUM_TEST, "--title", TITLE];
+    on_part(&words)?;
+    on_part(&[])?.refuses("Point 1: ");
+    commit(SUM_TEST, &sum_test(TITLE, 5), "test again")?;
+    lab.git(&["cherry-pick", &part])?;
+    let brief = on_part(&[])?;
+    brief.is_brief(2);
+    let told = format!("\n  case: the test \"{TITLE}\" in {SUM_TEST} failed before the repair");
+    assert!(brief.out.contains(&told), "{brief:?}");
+    Ok(())
+}
