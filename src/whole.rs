@@ -119,13 +119,12 @@ fn judge(options: &Options, has_history: bool) -> Result<Summary, CheckError> {
     }
     let set = Set::of(&root, std::mem::take(&mut seen.places));
     // After the set, because a secret is never old.
+    let mut unsearched = None;
     if has_history {
-        match history(&root, &ledger)? {
+        match history(&root, &ledger).unwrap_or_else(|error| Err(error.to_string())) {
             Ok(Outcome::Findings { locations, .. }) => seen.in_history(&locations),
-            Ok(outcome) => seen.add(jobs::SECRETS, &outcome, &dir, &parts),
-            Err(owed) => seen
-                .stopped
-                .push(format!("the Git history is not searched: {owed}")),
+            Ok(Outcome::Pass) => {}
+            Ok(Outcome::Invalid(why)) | Err(why) => unsearched = Some(why),
         }
     }
     if let Some(file) = git::first_change(&root, &tree, &TreeHasher::new(&root).hash()?) {
@@ -141,6 +140,9 @@ fn judge(options: &Options, has_history: bool) -> Result<Summary, CheckError> {
         1 if seen.has_refused_types => Found::AllButTypes(&set),
         _ => Found::Part,
     };
+    // After `found`: the findings of the files are stored all the same, and the run still fails.
+    let unsearched = unsearched.map(|why| format!("the Git history is not searched: {why}"));
+    seen.stopped.extend(unsearched);
     let owed = old::after_whole(&root, &tree, &found);
     let mut summary = seen.summary(&dir, files, &judged, &unread)?;
     let last = summary.lines.len().saturating_sub(1);
