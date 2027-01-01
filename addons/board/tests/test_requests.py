@@ -141,6 +141,17 @@ class Requests(Case):
         self.assertIn("addAttachmentToCard" if command == "upload" else "updateCard", kinds)
         self.assertEqual(self.report()["owner"], [])
 
+    def test_a_dry_run_of_a_new_card_reads_nothing_of_its_description(self) -> None:
+        details = self.write_note("Can Sam confirm the total?", "d.txt")
+        asked = self.write_note("@sam can you confirm the total?")
+        args = ["new", "todo", "Export the list", "--description-file", details]
+        result = self.project.run(*args, "--comment", asked, "--dry-run")
+        self.assertEqual(result.code, 0, result.text)
+        self.assertIn("desc", result.text)
+        paths = [call.path for call in self.project.fake.calls]
+        self.assertNotIn("/cards/new-card/actions", paths)
+        self.assertEqual(self.state.posted_ids(self.project.state), set())
+
     def refuse_the_read_after_a_write(self) -> None:
         """The board answers each read that looks for our own upload or description with 503."""
         real = self.project.mods.api.transport
