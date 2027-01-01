@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A project whose app folders have their own package.json and bun.lock, with no workspaces, is judged and tested folder by folder again, as the older version did; and a move from the older version keeps a skill the project made its own whole. A fault that only ends the test run red is caught.",
-  "scope": "The `packages` setting of hard-eng.json, the hosted install of each listed folder, and the skill folders that a move from the older version takes out. Assumed: a folder of packages is named in ASCII letters, digits, spaces and - _ . @ + only.",
+  "scope": "The `packages` setting of hard-eng.json, the hosted install of each listed folder, and the skill folders that a move from the older version takes out. Assumed: a folder of packages is named in ASCII letters, digits, spaces and - _ . @ + only. Assumed: a project that lists packages has a package.json at its root.",
   "undo": "Revert the commits of this request; a project then lists no `packages` and is judged as one root package.",
   "criteria": [
     {
