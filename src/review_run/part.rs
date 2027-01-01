@@ -90,7 +90,7 @@ pub(super) fn read_on_start(
         format!("The branch was joined with the base since the last read head {read}")
     };
     // An attribute of the project could hide a conflict.
-    let empty = git::empty_tree(top)?;
+    let empty = objects.empty_tree().to_owned();
     Ok(
         match objects.join_read(&empty, [&newest.start, start, read]) {
             Ok(TreeJoin::Tree(from)) => Read::At {

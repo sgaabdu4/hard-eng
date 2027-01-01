@@ -1,5 +1,5 @@
 use super::{Life, Record, Round, stored::open_points};
-use crate::git::{self, GitError, ObjectGit, Side, Sides};
+use crate::git::{GitError, ObjectGit, Side, Sides};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -210,7 +210,7 @@ pub(super) fn reached<'a>(
     let reads = beside(&objects, records, start, &goal)?;
     let mut joins = Joins {
         objects: &objects,
-        empty: git::empty_tree(root)?,
+        empty: objects.empty_tree().to_owned(),
         known: BTreeMap::new(),
     };
     let mut waiting = BTreeSet::from([(goal.len(), State::new())]);
