@@ -700,6 +700,12 @@ pub(crate) fn is_asked(root: &Path, branch: &str, start: &str) -> Result<bool, S
     Ok(kept.asked.is_some_and(|asked| asked.start == start))
 }
 
+/// Whether the repository of `root` printed a brief for this branch at this HEAD that has no reply yet.
+pub(crate) fn is_asked_at(root: &Path, branch: &str, head: &str) -> Result<bool, String> {
+    let kept = Shelf::of(root, branch)?.read()?;
+    Ok(kept.asked.is_some_and(|asked| asked.head == head))
+}
+
 /// A recorded reply ends each stop of the review on this branch.
 pub(crate) fn answered(root: &Path, branch: &str) -> Result<(), String> {
     let shelf = Shelf::of(root, branch)?;
