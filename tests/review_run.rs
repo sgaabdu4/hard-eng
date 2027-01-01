@@ -488,7 +488,8 @@ fn after_four_rounds_with_a_must_fix_point_only_the_change_without_its_file_is_r
             "{said:?}"
         );
         assert_eq!(
-            said.out.contains("then repair the listed points"),
+            said.out
+                .contains("then repair them there and at each other place"),
             word == "repair"
         );
         assert!(!said.out.contains("person has chosen"), "{said:?}");
@@ -725,14 +726,24 @@ fn a_repair_is_made_at_the_place_that_causes_it_with_a_test_of_each_way_there() 
     let said = lab.reply(&must_fix("a.txt"))?;
     said.is(1, "repair");
     assert!(said.out.contains(step), "{said:?}");
-    assert!(
-        said.out
-            .contains("repair the listed points at that place and nothing else"),
-        "{said:?}"
-    );
     let lab = Lab::new("review-cause-none")?;
     let said = lab.reply(&finding("a.txt", "worth_fixing", Some(1)))?;
     assert!(!said.out.contains(step), "{said:?}");
+    Ok(())
+}
+
+/// #2123: the repair step agrees with the build guide and repairs each place of the same cause, not only the listed one.
+#[test]
+fn a_repair_covers_each_other_place_of_the_change_with_the_same_cause() -> Tested {
+    let lab = Lab::new("review-same-cause")?;
+    let said = lab.reply(&must_fix("a.txt"))?;
+    said.is(1, "repair");
+    let step = "then repair them there and at each other place of the change with the same cause, and nothing else";
+    assert!(said.out.contains(step), "{said:?}");
+    assert!(
+        !said.out.contains("the listed points at that place"),
+        "{said:?}"
+    );
     Ok(())
 }
 
@@ -3330,7 +3341,7 @@ fn a_repair_step_and_a_brief_say_what_belongs_to_them() -> Tested {
     let said = lab.reply(&must_fix("a.txt"))?;
     assert!(
         said.out
-            .contains("repair the listed points at that place and nothing else"),
+            .contains("with the same cause, and nothing else, with no new behaviour"),
         "{said:?}"
     );
     Ok(())

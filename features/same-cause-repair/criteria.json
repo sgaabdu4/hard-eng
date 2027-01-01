@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "The repair step of a review agrees with the build guide: it repairs each other place of the change with the same cause too, and nothing else.",
+  "scope": "Only the words of the repair step that `review --reply` prints.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart TD\n  point[Must-fix<br/>point] --> repair[Repair the<br/>listed point<br/>only]",
+    "flowchart TD\n  point[Must-fix<br/>point] --> repair[Repair it and<br/>each other<br/>place of the<br/>same cause]"
+  ],
+  "criteria": [
+    {
+      "id": "same-cause",
+      "text": "After a must-fix point the repair step asks to repair it at its place and at each other place of the change with the same cause, and no longer says to repair only the listed points.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/review_run.rs",
+        "test": "a_repair_covers_each_other_place_of_the_change_with_the_same_cause"
+      }
+    }
+  ]
+}
