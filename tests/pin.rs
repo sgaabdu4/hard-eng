@@ -2300,7 +2300,9 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
         .command("git")
         .args(["config", "alias.pf", "push"])
         .output()?;
-    for push in ["git push origin change", "git pf origin change"] {
+    let after: String = (0..70).map(|at| format!("; sh -c ': {at}'")).collect();
+    let hidden = format!("sh -c 'git push origin change'{after}");
+    for push in ["git push origin change", "git pf origin change", &hidden] {
         let told = project.guard(push)?;
         for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
             assert!(told.contains(part), "{push}: {told}");

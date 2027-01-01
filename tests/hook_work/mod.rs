@@ -1,5 +1,5 @@
 use super::counted::{self, BUSY, Counted};
-use super::ws::{Repo, program};
+use super::ws::{Repo, git, program};
 use super::{LIST, Tested, workspace};
 use serde_json::{Value, json};
 use std::error::Error;
@@ -15,8 +15,10 @@ enum Event {
     GuardWithGit,
     /// A tool beside Git, as git-lfs is: Git runs it, never an alias.
     GuardTool,
-    /// A name that no command of Git has, so its alias is read from the files of the settings.
+    /// A name that no command of Git has, so its alias is read from the files of the settings: it pushes.
     GuardAlias,
+    /// An alias of the clone that only reads.
+    GuardReadAlias,
     Start,
     CleanEnd,
     NewFault,
@@ -25,12 +27,13 @@ enum Event {
 
 /// For each event the exact count of Git starts, and the most the processor time of the program itself in ticks of 10 ms.
 /// A higher number makes every session slower, so it needs a reason.
-const MOST: [(Event, usize, u64); 9] = [
+const MOST: [(Event, usize, u64); 10] = [
     (Event::Refusal, 0, 10),
     (Event::GuardWithGit, 2, 10),
     (Event::Guard, 0, 10),
     (Event::GuardTool, 0, 10),
     (Event::GuardAlias, 0, 10),
+    (Event::GuardReadAlias, 0, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
     (Event::NewFault, 40, 110),
@@ -68,6 +71,9 @@ impl Watched {
         let tool = watch.join("bin/git-tool");
         fs::write(&tool, "#!/bin/sh\n")?;
         fs::set_permissions(&tool, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        for (name, value) in [("lg", "push --force origin main"), ("st", "status")] {
+            git(&repo.root, &["config", &format!("alias.{name}"), value])?;
+        }
         Ok(Watched { repo, counted })
     }
 
@@ -87,7 +93,8 @@ impl Watched {
         let own = match event {
             Event::Guard => command("git status --short"),
             Event::GuardTool => command("git tool ls-files"),
-            Event::GuardAlias => command("git lg -3"),
+            Event::GuardAlias => command("git lg"),
+            Event::GuardReadAlias => command("git st"),
             Event::Refusal => command("git push --force origin main"),
             Event::GuardWithGit => command("git push --force origin topic"),
             Event::Start => json!({ "hook_event_name": "SessionStart", "source": "startup" }),
@@ -135,7 +142,8 @@ impl Watched {
                 work.reply == Value::Null && refusal.reply.to_string().contains("deny")
             }
             Event::Refusal => reply.contains("deny") && reply.contains("push"),
-            Event::GuardTool | Event::GuardAlias => work.reply == Value::Null,
+            Event::GuardTool | Event::GuardReadAlias => work.reply == Value::Null,
+            Event::GuardAlias => reply.contains("deny") && reply.contains("main"),
             Event::GuardWithGit => work.reply == Value::Null && !work.git.is_empty(),
             Event::CleanEnd => {
                 (work.reply == Value::Null || reply.contains("saw no change"))

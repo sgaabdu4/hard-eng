@@ -3,7 +3,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 ## New in 0.1.46
 
 - **Programs no job judges:** a changed program in a language that no job builds or tests, such as Rust, Go or Swift outside a Flutter app, is no pass in `check`, `verify` and the push until `hard-eng.json` names what judges it under `not_judged`. The platform folders of a Flutter app count as built by Flutter; those of a Flutter plugin do not.
-- **Guard:** a Git alias is judged by the command it runs, also one that the same command sets, and read from Git's settings files without starting Git; reading with an alias and setting one pass. `git send-pack` is refused, and so is a push from a pinned clone that names no remote.
+- **Guard:** a Git alias is judged by the command it runs, also one that the same command sets, and read from Git's settings files without starting Git; reading with an alias and setting one pass. `git send-pack`, `git http-push` and the same programs by their own name count as a push, and a push that names its address instead of a remote is refused in a pinned clone whose pre-push hook does not run Hard Eng.
 - **Closed after the last round:** when the review rounds of a branch run out with a must-fix point open, the answer first says to close its request with the command of GitHub or GitLab, and to open it again only after a clean round, because its pipeline stays green and the host's merge button sees only that.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).

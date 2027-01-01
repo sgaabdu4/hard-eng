@@ -24,7 +24,7 @@
     },
     {
       "id": "unpinned-push",
-      "text": "A push passes in a project that does not pin the program.",
+      "text": "A push passes in a project that does not pin the program; this row guards against a later regression.",
       "proof": {
         "kind": "test",
         "file": "tests/pin.rs",
@@ -33,11 +33,29 @@
     },
     {
       "id": "alias-starts-no-git",
-      "text": "Reading an alias starts no Git while the files of the settings stay the same.",
+      "text": "Reading an alias from the files of the settings starts no Git, and an alias that pushes is refused.",
       "proof": {
         "kind": "test",
         "file": "tests/hook_work/mod.rs",
         "test": "each_hook_event_does_the_work_of_its_limit_and_equal_runs_count_the_same"
+      }
+    },
+    {
+      "id": "send-by-own-name",
+      "text": "git send-pack and git http-push, also by their own program name, are judged as a push.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/guard.rs",
+        "test": "a_git_alias_is_judged_by_the_command_it_runs"
+      }
+    },
+    {
+      "id": "push-by-address",
+      "text": "A push that names its address instead of a remote is refused in a pinned clone whose pre-push hook does not run Hard Eng.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/pin.rs",
+        "test": "a_project_without_the_pinned_program_gets_no_hook_from_a_check"
       }
     }
   ]

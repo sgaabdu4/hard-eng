@@ -359,8 +359,14 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
     let mut left = 64_u8;
     let mut all_set = Vec::new();
     let aliased = installed::Expanded::default();
+    let mut seen = HashSet::new();
     while let Some((text, mut here)) = texts.pop() {
+        if !seen.insert((text.clone(), here.clone())) {
+            continue;
+        }
         let Some(less) = left.checked_sub(1) else {
+            // A text left unread can push, so the push counts from the folder where the command starts.
+            found.push(cwd.to_owned());
             break;
         };
         left = less;
@@ -871,6 +877,16 @@ fn unwrap(call: &mut Call, texts: &mut Vec<String>) -> Vec<Argument> {
         } else if name == "xargs" {
             given_at_run_time(&mut call.words, replaced.as_deref());
         }
+    }
+    // Git's own programs run by their own name as `git <name>` does.
+    let sent = call.words.first().and_then(|first| {
+        let name = program(&first.text).strip_prefix("git-")?;
+        installed::is_git_command(name).then(|| name.to_owned())
+    });
+    if let Some(sent) = sent {
+        let rest = call.words.split_off(1);
+        call.words = vec![Word::plain("git"), Word::plain(&sent)];
+        call.words.extend(rest);
     }
     of_env
 }

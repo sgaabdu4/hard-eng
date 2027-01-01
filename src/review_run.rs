@@ -1131,16 +1131,17 @@ const LAST_ROUND: usize = 4;
 /// The command is the one that shows the state of the review: the one that brought the last reply is for the head before.
 fn part_out(change: &Change) -> String {
     let again = &change.again;
-    let whole = into_whole(change, "the commit that takes it out");
-    let branch = shell_word(Path::new(size::whole_of(change).unwrap_or(&change.branch)));
+    let of = size::whole_of(change);
+    let whole = into_whole(change, of, "the commit that takes it out");
+    let branch = shell_word(Path::new(of.unwrap_or(&change.branch)));
     format!(
         "this head may not land, and its pipeline stays green: close its request now with `gh pr close {branch}` (GitLab: `glab mr close {branch}`), and open it again only after a clean round; when the close fails, name the open request in your report. Then take the part with the open must-fix point out: each file of the point, and what causes it, back to the base, and no new file. Commit, and run `{again}`, so that the rest lands; with nothing left, leave this branch. Or begin that part again on a new branch from the base, with another design, and with these points as rows of its plan. When that branch ends here too, leave it, name it in your report and go on with other work.{whole}"
     )
 }
 
 /// What a part of a large branch owes the whole one, whose checks run over all parts.
-fn into_whole(change: &Change, what: &str) -> String {
-    size::whole_of(change).map_or_else(String::new, |whole| {
+fn into_whole(change: &Change, of: Option<&str>, what: &str) -> String {
+    of.map_or_else(String::new, |whole| {
         let whole = git::escaped(whole.as_bytes());
         let program = crate::start::program_near(&change.root);
         format!(" This branch is a part of {whole}: take {what} there too with `git cherry-pick <commit>`, and run `{program} check --base <base of {whole}>` there before the next reading.")
@@ -1212,7 +1213,7 @@ fn decision(
         next.push_str(&format!(" And {}", of_base::recorded(again)));
     }
     if decided.step != Step::Clean && !["no more rounds", "record"].contains(&word) {
-        next.push_str(&into_whole(change, "each commit"));
+        next.push_str(&into_whole(change, size::whole_of(change), "each commit"));
     }
     let beside = if is_read && decided.step != Step::Clean && size::whole_of(change).is_none() {
         find_first::look_beside(&change.root, &change.asked, &change.start, &change.head)

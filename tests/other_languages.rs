@@ -833,3 +833,45 @@ fn a_run_below_the_top_names_the_changed_files_that_it_did_not_look_at() -> Test
     }
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn a_change_that_leaves_hard_eng_json_alone_reads_no_older_copy_of_it() -> Tested {
+    use std::os::unix::fs::PermissionsExt;
+    let named = r#"{"schema_version": 1, "not_judged": {"Rust": "cargo test in CI"}}"#;
+    let repo = project(
+        "unjudged-no-base-read",
+        &[("src/main.rs", "fn main() {}\n"), ("hard-eng.json", named)],
+    )?;
+    write(&repo.root, "src/main.rs", "fn main() { let _ = 1; }\n")?;
+    let folder = repo.root.with_file_name("counted");
+    fs::create_dir_all(&folder)?;
+    let log = folder.join("log");
+    let path = std::env::var_os("PATH").ok_or("PATH")?;
+    let real = std::env::split_paths(&path)
+        .map(|one| one.join("git"))
+        .find(|one| one.is_file())
+        .ok_or("no git on PATH")?;
+    let shown = hard_eng::git::shown;
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{}'\nexec '{}' \"$@\"\n",
+        shown(&log),
+        shown(&real)
+    );
+    fs::write(folder.join("git"), script)?;
+    fs::set_permissions(folder.join("git"), fs::Permissions::from_mode(0o755))?;
+    let folders = std::iter::once(folder).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(folders)?;
+    let path = path.to_str().ok_or("PATH")?;
+    let out = repo.run_with_env("check", &[("PATH", path)])?;
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(said.contains("not judged by"), "{said}");
+    let started = fs::read_to_string(&log)?;
+    assert!(
+        !started
+            .lines()
+            .any(|line| line.contains(":./hard-eng.json")),
+        "{started}"
+    );
+    Ok(())
+}

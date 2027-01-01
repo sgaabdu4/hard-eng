@@ -194,6 +194,8 @@ pub(super) fn alias_texts(
     };
     let mut given = None;
     let mut carried = String::new();
+    // Git runs the alias in the folder and repository that the command names.
+    let (mut place, mut shell_place) = (String::new(), String::new());
     for option in &options {
         let Argument::Value(name, value) = option else {
             continue;
@@ -204,9 +206,17 @@ pub(super) fn alias_texts(
         {
             return Err(alias_refusal());
         }
+        let quoted = value.text.replace('\'', "'\\''");
+        if &**name == "-C" {
+            place.push_str(&format!(" -C '{quoted}'"));
+            shell_place.push_str(&format!("cd '{quoted}' && "));
+        } else if &**name == "--git-dir" {
+            place.push_str(&format!(" --git-dir='{quoted}'"));
+            shell_place.push_str(&format!("export GIT_DIR='{quoted}'; "));
+        }
         if &**name == "-c" && is_alias(key) {
             // Git keeps these settings for the alias that it runs.
-            carried.push_str(&format!(" -c '{}'", value.text.replace('\'', "'\\''")));
+            carried.push_str(&format!(" -c '{quoted}'"));
             if key
                 .get(6..)
                 .is_some_and(|named| named.eq_ignore_ascii_case(&used))
@@ -253,9 +263,12 @@ pub(super) fn alias_texts(
                     return Err(Refusal::Hidden("the repository of the Git alias"));
                 }
                 let git_dir = git_dir.map(|dir| dir.text.as_str());
+                // In a clone that the guard cannot know its own settings win over those of the person, the machine
+                // and the clone where the command starts, so only a name that Git gave up is read there.
+                if (unknown_folder || folder.is_none()) && !is_own {
+                    return Err(Refusal::Hidden("the folder of the Git alias"));
+                }
                 if unknown_folder {
-                    // The clone is not known: the alias of the clone where the command starts and that of the person
-                    // or the machine are judged; a name that none of them has is hidden.
                     let here = start.map(|start| {
                         super::installed::alias(Some(&start), (git_dir, lookup), &used)
                     });
@@ -264,9 +277,6 @@ pub(super) fn alias_texts(
                         .flatten()
                         .chain(super::installed::own_alias(&used, lookup))
                         .collect();
-                    if found.is_empty() && from_set.is_none() && !is_own {
-                        return Err(Refusal::Hidden("the folder of the Git alias"));
-                    }
                     found
                 } else if let Some(folder) = folder {
                     let found: Vec<String> =
@@ -276,15 +286,9 @@ pub(super) fn alias_texts(
                     }
                     found
                 } else {
-                    // After a change to an unknown folder the aliases of the person and the machine are judged; with
-                    // their folder moved, a name that they do not have is hidden.
-                    let found: Vec<String> = super::installed::own_alias(&used, lookup)
+                    super::installed::own_alias(&used, lookup)
                         .into_iter()
-                        .collect();
-                    if found.is_empty() && from_set.is_none() && !lookup.is_empty() {
-                        return Err(Refusal::Hidden("the folder of the Git alias"));
-                    }
-                    found
+                        .collect()
                 }
             });
             found
@@ -294,9 +298,10 @@ pub(super) fn alias_texts(
         return Err(Refusal::Hidden("the command of the Git alias"));
     }
     // Settings moved in front of git count for each git that the alias starts too.
+    place.push_str(&carried);
     let texts: Vec<String> = aliases
         .iter()
-        .map(|alias| expansion(alias, &carried, rest, moved))
+        .map(|alias| expansion(alias, (&place, &shell_place), rest, moved))
         .collect();
     expanded.ran(&texts)?;
     Ok(texts)
@@ -332,14 +337,14 @@ pub(super) fn set_aliases<'c>(calls: impl Iterator<Item = &'c [Word]>) -> Vec<(S
 }
 
 /// The shell text that an alias runs with the words after its name.
-fn expansion(alias: &str, carried: &str, rest: &[Word], moved: &str) -> String {
+fn expansion(alias: &str, (carried, at): (&str, &str), rest: &[Word], moved: &str) -> String {
     let quoted = rest
         .iter()
         .map(|word| format!(" '{}'", word.text.replace('\'', "'\\''")));
     let rest: String = quoted.collect();
     match alias.trim_start().strip_prefix('!') {
-        Some(shell) if moved.is_empty() => format!("{shell}{rest}"),
-        Some(shell) => format!("export {moved}; {shell}{rest}"),
+        Some(shell) if moved.is_empty() => format!("{at}{shell}{rest}"),
+        Some(shell) => format!("{at}export {moved}; {shell}{rest}"),
         None => format!("{moved}git{carried} {alias}{rest}"),
     }
 }
@@ -544,21 +549,21 @@ pub(super) fn texts(words: &[Word]) -> Vec<String> {
     let Some(subcommand) = words.get(at) else {
         return Vec::new();
     };
+    // Git runs these in clones that the guard does not read.
     if let Some([text]) = for_each(subcommand, rest) {
-        return vec![text.text.clone()];
+        return vec![format!("cd '{RUN_TIME}' && {}", text.text)];
     }
     if subcommand.text == "for-each-repo"
         && let Some(command) = for_each_repo(rest)
     {
-        return vec![expansion(
-            &command
-                .first()
-                .map(|word| word.text.clone())
-                .unwrap_or_default(),
-            "",
+        let first = command.first().map(|word| word.text.clone());
+        let text = expansion(
+            &first.unwrap_or_default(),
+            ("", ""),
             command.get(1..).unwrap_or_default(),
             "",
-        )];
+        );
+        return vec![format!("cd '{RUN_TIME}' && {text}")];
     }
     let Some(form) = form("rebase").filter(|_| subcommand.text == "rebase") else {
         return Vec::new();

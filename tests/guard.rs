@@ -646,8 +646,15 @@ fn a_git_alias_is_judged_by_the_command_it_runs() -> Tested {
         &[
             "git send-pack --force ../remote/r.git main",
             "git -C app send-pack origin feature",
+            "git-send-pack --force ../remote/r.git main",
+            "\"$(git --exec-path)\"/git-send-pack ../remote/r.git main",
+            "/usr/lib/git-core/git-http-push https://example.com/r.git main",
         ],
         Some("past the pre-push hook"),
+    ));
+    rows.extend(all(
+        &["\"$(git --exec-path)\"/git-commit --no-verify -m x"],
+        Some(SKIP),
     ));
     // 33 aliases one through another, each one other, end in a status.
     let chain: String = (0..33)
@@ -781,6 +788,18 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     git(&root, &["init", "-q", "--bare", &shown(&bare)])?;
     git(&bare, &["config", "alias.bp", "push -f origin main"])?;
     let bare = shown(&bare);
+    git(&root, &["config", "alias.a.b", "push -f origin main"])?;
+    // A clone that the command names by its folder, whose alias names another alias of it.
+    let far = root.with_file_name("guard-alias-far");
+    git(&root, &["init", "-q", &shown(&far)])?;
+    for (name, value) in [
+        ("fx", "fy"),
+        ("fy", "push -f origin main"),
+        ("fs", "!git fy"),
+    ] {
+        git(&far, &["config", &format!("alias.{name}"), value])?;
+    }
+    let far = shown(&far);
     let other = shown(&other);
     let root_text = shown(&root);
     let home_dir = shown(&home);
@@ -854,6 +873,10 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ),
         ("cat .git/config && git st".to_owned(), None),
         (
+            format!("git log -1 -- .gitconfig && HOME={other} git lg -3"),
+            None,
+        ),
+        (
             "npx prettier --write src/config.ts && git st".to_owned(),
             None,
         ),
@@ -926,6 +949,35 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ),
         ("PATH=/tmp/tools git lfs fetch".to_owned(), None),
         ("echo x > notes.txt && git st".to_owned(), None),
+        ("git a.b".to_owned(), Some(BASE)),
+        ("git A.b".to_owned(), Some(BASE)),
+        (format!("git -C {far} fx"), Some(BASE)),
+        (format!("git -C {far} fs"), Some(BASE)),
+        (format!("git --git-dir={far}/.git fx"), Some(BASE)),
+        ("cd \"$D\" && git zq".to_owned(), Some(HIDDEN)),
+        ("env -C \"$D\" git zq".to_owned(), Some(HIDDEN)),
+        ("cd \"$D\" && git st".to_owned(), Some(HIDDEN)),
+        ("cd \"$D\" && git status".to_owned(), None),
+        ("git submodule foreach 'git zq'".to_owned(), Some(HIDDEN)),
+        ("git submodule foreach 'git status'".to_owned(), None),
+        (
+            "git submodule foreach 'env -u GIT_DIR git zq'".to_owned(),
+            Some(HIDDEN),
+        ),
+        (
+            "git submodule foreach 'sh -c \"unset GIT_DIR; git zq\"'".to_owned(),
+            Some(HIDDEN),
+        ),
+        ("git for-each-repo --config=r.p zq".to_owned(), Some(HIDDEN)),
+        (
+            format!("git config alias.zq status && git -c r.p={far} for-each-repo --config=r.p zq"),
+            Some(HIDDEN),
+        ),
+        (
+            "git config alias.zq status && cd \"$D\" && git zq".to_owned(),
+            Some(HIDDEN),
+        ),
+        ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
     ];
     let reads: Vec<String> = (1..=40).map(|at| format!("git st -- f{at}")).collect();
     let reads = reads.join("; ");
@@ -935,7 +987,8 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         .map(|(at, command)| {
             let expected = match at {
                 0..=5 => None,
-                6..=11 | 13 => Some(BASE),
+                6..=11 => Some(BASE),
+                13 => Some(HIDDEN),
                 _ => Some("Git reads its aliases from a place"),
             };
             (command.as_str(), expected)
@@ -960,15 +1013,16 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("git UP", Some(BASE)),
         ("git st", None),
         ("git --git-dir=.git p", Some(BASE)),
-        ("git -C \"$D\" st", None),
-        ("git -C \"$D\" co develop", None),
+        ("git -C \"$D\" st", Some(HIDDEN)),
+        ("git -C \"$D\" co develop", Some(HIDDEN)),
         (
             "git -C \"$(git rev-parse --show-toplevel)\" co develop",
-            None,
+            Some(HIDDEN),
         ),
-        ("for d in */; do git -C \"$d\" st; done", None),
-        ("git -C \"$D\" up", Some(BASE)),
-        ("git -C \"$D\" p", Some(BASE)),
+        ("for d in */; do git -C \"$d\" st; done", Some(HIDDEN)),
+        ("for d in */; do git -C \"$d\" status; done", None),
+        ("git -C \"$D\" up", Some(HIDDEN)),
+        ("git -C \"$D\" p", Some(HIDDEN)),
         (
             "GIT_DIR=.git git p",
             Some("Git reads its aliases from a place"),

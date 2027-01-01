@@ -131,12 +131,19 @@ fn read(
             gix_config::File::from_bytes_no_includes(&bytes, meta, Default::default()).ok()?;
         let text = |value: Vec<u8>| String::from_utf8(value).ok();
         for section in parsed.sections_by_name("alias").into_iter().flatten() {
-            if section.header().subsection_name().is_some() {
-                continue;
-            }
+            // Git runs `alias.<sub>.<name>` for `git <sub>.<name>`; capitals count as one, as the guard reads names.
+            let sub = section
+                .header()
+                .subsection_name()
+                .map(|sub| text(sub.to_vec()));
+            let sub = match sub {
+                Some(Some(sub)) => format!("{}.", sub.to_ascii_lowercase()),
+                Some(None) => super::shell::RUN_TIME.to_string(),
+                None => String::new(),
+            };
             for name in section.value_names() {
                 let values = section.values(&name);
-                let name = name.to_ascii_lowercase();
+                let name = format!("{sub}{}", name.to_ascii_lowercase());
                 for value in values {
                     // A value that is no text is refused by name as one the guard cannot read.
                     let value =
@@ -226,7 +233,7 @@ fn asked_git(
             .extend(origin.strip_prefix("file:").map(str::to_owned));
         if let Some(name) = key.strip_prefix("alias.") {
             kept.aliases
-                .entry(name.to_owned())
+                .entry(name.to_ascii_lowercase())
                 .or_default()
                 .push(value.to_owned());
         }
@@ -472,7 +479,10 @@ fn writes_settings(command: &str) -> bool {
     written
         || reading.calls.iter().any(|call| {
             call.words.split_first().is_some_and(|(first, words)| {
-                !super::READERS.contains(&super::program(&first.text)) && words.iter().any(names)
+                let program = super::program(&first.text);
+                let reads = super::READERS.contains(&program)
+                    || program == "git" && only_reads_files(words);
+                !reads && words.iter().any(names)
             })
         })
 }

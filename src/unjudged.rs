@@ -159,7 +159,11 @@ pub(crate) fn programs_in(
     };
     let named = std::cell::OnceCell::new();
     let named = || named.get_or_init(|| of_project(read(crate::project::FILE)));
-    let is_new = |name: &str| before().get(name) != named().get(name);
+    // A language is newly named only where the change holds hard-eng.json, so the base is read only then.
+    let names_changed = changes
+        .iter()
+        .any(|change| change.path == crate::project::FILE);
+    let is_new = |name: &str| names_changed && before().get(name) != named().get(name);
     // A language that hard-eng.json names now and at the base needs no more reading of its files.
     let left: Vec<(&str, &str)> = candidates
         .into_iter()

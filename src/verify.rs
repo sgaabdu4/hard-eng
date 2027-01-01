@@ -604,7 +604,12 @@ fn unbuilt(mut summary: Summary, (stop, told): (Option<String>, Vec<String>)) ->
                 *line = text;
                 summary.lines.insert(1, why);
             }
-            (None, Some(line)) if line.starts_with("hard-eng: ") => summary.lines.insert(1, why),
+            // A run that failed already keeps its one first line.
+            (None, Some(line))
+                if line.starts_with("hard-eng: ") || line.starts_with("hard-eng verify: fail") =>
+            {
+                summary.lines.insert(1, why)
+            }
             _ => summary.lines.insert(0, format!("{START}fail, {why}")),
         }
     }
