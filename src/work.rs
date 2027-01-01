@@ -473,7 +473,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages_of(&root, &separate);
     let listed = working.listed.into_iter().collect();
-    refuse_listed(&root, &separate, &listed)?;
+    refuse_listed(&root, &separate)?;
     let bunfigs = counted_bunfigs(&root, &head_packages, &listed)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
     let test_settings = supported_settings(&root, &bunfigs)?;
@@ -491,6 +491,11 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         forced,
         (&head_packages, &listed, &separate),
     )?;
+    let mut faults = folder_faults(&root, &separate, &listed, pick.causes());
+    if !faults.is_empty() {
+        faults.extend(not_installed(&bare_folders(&root, &separate)));
+        return Err(CheckError(faults.join("\n")));
+    }
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
     let dart = crate::dart_jobs::Scope::of(&crate::dart_jobs::Files {
         root: &root,
@@ -634,11 +639,7 @@ fn refuse_fixed_env_defines(file: &str, text: &str) -> Result<(), CheckError> {
 }
 
 /// A folder of `packages` that cannot be judged is refused, so it is never passed over.
-fn refuse_listed(
-    root: &Path,
-    separate: &BTreeSet<String>,
-    listed: &BTreeSet<String>,
-) -> Result<(), CheckError> {
+fn refuse_listed(root: &Path, separate: &BTreeSet<String>) -> Result<(), CheckError> {
     if separate.is_empty() {
         return Ok(());
     }
@@ -653,7 +654,18 @@ fn refuse_listed(
             "package.json has workspaces and hard-eng.json has packages: use one of the two. Next step: remove packages from hard-eng.json, or add those folders to workspaces.".into(),
         ));
     }
+    Ok(())
+}
+
+/// Each fault of each folder of `packages` at once, so no folder waits for the next run.
+fn folder_faults(
+    root: &Path,
+    separate: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
+    causes: &[Cause],
+) -> Vec<String> {
     let mut faults = Vec::new();
+    let mut unmatched = Vec::new();
     for folder in separate {
         let own = git::read_project_file(root, &graph::join(folder, MANIFEST));
         let own = own.and_then(|own| serde_json::from_slice::<serde_json::Value>(&own).ok());
@@ -662,42 +674,71 @@ fn refuse_listed(
                 "{folder}/package.json has workspaces, and a folder of packages in hard-eng.json is one package. Next step: remove workspaces from {folder}/package.json, or list those folders in packages instead of {folder}."
             ));
         }
-        for name in [MANIFEST, "bun.lock"] {
-            let file = graph::join(folder, name);
-            if !listed.contains(&file) {
-                faults.push(format!(
-                    "{file} is not a file of the project: it is missing, or Git ignores it. Next step: run bun install in {folder} and commit {folder}/bun.lock, or remove {folder} from packages in hard-eng.json."
-                ));
-            }
+        let missing: Vec<String> = [MANIFEST, "bun.lock"]
+            .into_iter()
+            .map(|name| graph::join(folder, name))
+            .filter(|file| !listed.contains(file))
+            .collect();
+        for file in &missing {
+            faults.push(format!(
+                "{file} is not a file of the project: it is missing, or Git ignores it. Next step: run bun install in {folder} and commit {folder}/bun.lock, or remove {folder} from packages in hard-eng.json."
+            ));
+        }
+        let is_unmatched = causes
+            .iter()
+            .any(|cause| matches!(cause, Cause::SeparateLock { folder: other } if other == folder));
+        if missing.is_empty() && is_unmatched {
+            unmatched.push(folder.as_str());
         }
     }
-    if faults.is_empty() {
-        Ok(())
+    faults.extend(unmatched_locks(&unmatched));
+    faults
+}
+
+fn unmatched_locks(folders: &[&str]) -> Option<String> {
+    let first = folders.first()?;
+    let locks: Vec<String> = folders
+        .iter()
+        .map(|folder| format!("{folder}/bun.lock"))
+        .collect();
+    let (which, verb) = if folders.len() == 1 {
+        (format!("{first}/package.json"), "does")
     } else {
-        Err(CheckError(faults.join("\n")))
-    }
+        ("the package.json beside it".to_owned(), "do")
+    };
+    Some(format!(
+        "{} {verb} not match {which}, or cannot be read, so the packages that the tests depend on are not known. Next step: run bun install in {}.",
+        locks.join(", "),
+        folders.join(" and in ")
+    ))
+}
+
+fn bare_folders<'a>(root: &Path, separate: &'a BTreeSet<String>) -> Vec<&'a String> {
+    let bare = |folder: &&String| {
+        let place = root.join(folder);
+        !place.join("node_modules").is_dir() && !crate::key::installs_nothing(&place)
+    };
+    separate.iter().filter(bare).collect()
+}
+
+fn not_installed(folders: &[&String]) -> Option<String> {
+    let names: Vec<&str> = folders.iter().map(|folder| folder.as_str()).collect();
+    let (named, each) = (names.join(", "), names.join(" and in "));
+    let it = if names.len() == 1 { "it" } else { "they" };
+    (!names.is_empty()).then(|| {
+        format!(
+            "no packages are installed in {named}, so {it} cannot be judged. Next step: run bun install in {each}."
+        )
+    })
 }
 
 /// The install of the root does not count for a folder of `packages`.
 pub(crate) fn uninstalled(loaded: &Loaded) -> Vec<&String> {
-    let bare = |folder: &&String| {
-        let place = loaded.root.join(folder);
-        !place.join("node_modules").is_dir() && !crate::key::installs_nothing(&place)
-    };
-    loaded.separate.iter().filter(bare).collect()
+    bare_folders(&loaded.root, &loaded.separate)
 }
 
 pub(crate) fn refuse_uninstalled(loaded: &Loaded) -> Result<(), CheckError> {
-    let folders = uninstalled(loaded);
-    if folders.is_empty() {
-        return Ok(());
-    }
-    let names: Vec<&str> = folders.iter().map(|folder| folder.as_str()).collect();
-    let (named, each) = (names.join(", "), names.join(" and in "));
-    let it = if folders.len() == 1 { "it" } else { "they" };
-    Err(CheckError(format!(
-        "no packages are installed in {named}, so {it} cannot be judged. Next step: run bun install in {each}."
-    )))
+    not_installed(&uninstalled(loaded)).map_or(Ok(()), |line| Err(CheckError(line)))
 }
 
 fn refuse_nested_settings(
@@ -876,10 +917,16 @@ pub(crate) fn refuse_unsure(pick: &Pick) -> Result<(), CheckError> {
                     "bun.lock does not match {path}, so the packages that the tests depend on are not known. Next step: run bun install, so that bun.lock matches each package.json."
                 )));
             }
-            Cause::SeparateLock { folder } => {
-                return Err(CheckError(format!(
-                    "{folder}/bun.lock does not match {folder}/package.json, or it cannot be read, so the packages that the tests depend on are not known. Next step: run bun install in {folder}."
-                )));
+            Cause::SeparateLock { .. } => {
+                let folders: Vec<&str> = pick
+                    .causes()
+                    .iter()
+                    .filter_map(|cause| match cause {
+                        Cause::SeparateLock { folder } => Some(folder.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                return Err(CheckError(unmatched_locks(&folders).unwrap_or_default()));
             }
             Cause::LinkedPackage { path } => {
                 return Err(CheckError(format!(
