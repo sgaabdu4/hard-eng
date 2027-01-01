@@ -1350,6 +1350,14 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
             format!("code {code}\n{exact}shadow: SAME walker 0.9 -> 2.0\n{pass}"),
             "no line shadow: SAME walker 1.0 -> 2.0",
         ),
+        (
+            format!("code {code}\n{exact}shadow: SAME walker 1x0 -> 2.0\n{pass}"),
+            "no line shadow: SAME walker 1.0 -> 2.0",
+        ),
+        (
+            format!("code {code}\n{exact}shadow: SAME walker 1.0 -> 2.05\n{pass}"),
+            "no line shadow: SAME walker 1.0 -> 2.0",
+        ),
     ] {
         fs::write(&column, &text)?;
         let ran = world.gate_in(&root, &["lint"], &main)?;
@@ -1360,6 +1368,19 @@ fn the_lint_part_refuses_a_column_with_no_exact_pass_or_a_tool_move_with_no_shad
     fs::write(&column, format!("code {code}\n{exact}{shadow}{pass}"))?;
     let ran = world.gate_in(&root, &["lint"], &main)?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
+    // The lock is read as JSON, so another indentation still names the move, and a lock that cannot be read refuses.
+    let wide = lock("2.0").replace("\n  ", "\n    ");
+    for (text, why) in [
+        (wide.as_str(), "no line shadow: SAME walker 1.0 -> 2.0"),
+        ("{", "tools.lock.json"),
+    ] {
+        fs::write(root.join("tools.lock.json"), text)?;
+        commit_all(&root, "lock\n\nNotes: Walker")?;
+        fs::write(&column, format!("code {code}\n{exact}{pass}"))?;
+        let ran = world.gate_in(&root, &["lint"], &main)?;
+        assert_eq!(ran.code, Some(1), "{text}: {}", ran.err);
+        assert!(ran.err.contains(why), "{why}: {}", ran.err);
+    }
     Ok(())
 }
 
