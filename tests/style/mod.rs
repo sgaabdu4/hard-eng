@@ -267,7 +267,7 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     // Black and white, a shadow, and a drawing of many colours are no stray brand colour.
     let plain = ".b {\n  color: #000;\n  background: #fff;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n}\n";
     put(&repo, "web/plain.css", plain)?;
-    let art = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path stroke=\"#1d3557\"/>\n</svg>\n";
+    let art = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path stroke=\"#1d3557\"/>\n<path fill=\"#4f2468\"/>\n</svg>\n";
     put(&repo, "public/hero.svg", art)?;
     assert_eq!(own(&repo)?, Vec::<String>::new());
     // Black, white and the colours of the design make no drawing of an icon.
