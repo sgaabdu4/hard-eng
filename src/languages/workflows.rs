@@ -26,7 +26,7 @@ const LEFT_OUT: &str = "self-repository";
 const RIGHTS: &str = "excessive-permissions";
 const SETTINGS: [&str; 2] = [".github/actionlint.yaml", ".github/actionlint.yml"];
 
-fn is_workflow(path: &str) -> bool {
+pub(crate) fn is_workflow(path: &str) -> bool {
     is_yaml(path) && Path::new(path).parent() == Some(Path::new(FOLDER))
 }
 

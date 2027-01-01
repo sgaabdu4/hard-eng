@@ -15,6 +15,7 @@ pub(crate) use python_code::is_test_file as is_python_test;
 pub(crate) use python_tests::replay as python_replay;
 pub(crate) use python_tests::untested;
 pub(crate) use python_types::hosted_installs;
+pub(crate) use workflows::is_workflow;
 mod job_limits;
 mod python_version;
 mod python_whole;
@@ -42,7 +43,7 @@ use crate::work::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -65,6 +66,8 @@ pub(crate) struct Run<'a> {
     pub(crate) store: Option<&'a Store>,
     pub(crate) proof: Proof,
     pub(crate) old: &'a before::OldTexts,
+    /// The text at the base of each changed workflow, as the check read it for the added lines. None where the base has no such file.
+    pub(crate) old_workflows: Option<&'a BTreeMap<String, Option<String>>>,
 }
 
 /// The answers, and the reports to store when the project kept its state: the key and the text.
@@ -82,6 +85,7 @@ pub(crate) struct Own {
     pub(crate) listed: BTreeSet<String>,
     pub(crate) store: Option<Store>,
     pub(crate) proof: Proof,
+    pub(crate) old_workflows: BTreeMap<String, Option<String>>,
 }
 
 pub(crate) fn started(own: Own) -> Joined<Ended> {
@@ -98,6 +102,7 @@ pub(crate) fn started(own: Own) -> Joined<Ended> {
             store: own.store.as_ref(),
             proof: own.proof,
             old: &old,
+            old_workflows: Some(&own.old_workflows),
         })
     })
 }
@@ -638,6 +643,7 @@ pub(crate) fn format(loaded: &Loaded) -> Result<Option<Result<String, String>>, 
         store: None,
         proof: Proof::Content,
         old: &before::OldTexts::default(),
+        old_workflows: None,
     };
     python::write_format(&run, &program, &files.judged).map(Some)
 }
