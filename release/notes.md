@@ -24,6 +24,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Parts built twice:** `check` names a part that a change adds under the name of a part the app already has, and a part added in a folder beside the atomic tiers and in none of them, with the part of the app that it nearly copies; parts that were there before and files that only re-export one stop nothing.
 - **Own lock of a base app:** `apps`, `screen` and `look` install the packages of a base whose root has no lock file from the lock file of the app folder, so a move to one workspace lock can be checked.
 - **Parts asked again:** a split review never lists a part again that its own command calls clean, also when the search for read parts ends early, so the list comes to an end.
+- **Open rounds beside:** open review rounds of other branches no longer use up the search for the parts that were read; when the search still stops at its limit, the list of parts says so.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.47/text/pages/update.md).
 

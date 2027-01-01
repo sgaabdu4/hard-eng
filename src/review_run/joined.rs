@@ -27,6 +27,8 @@ pub(super) struct Reached<'a> {
     /// Each state, with the state and the round before it.
     came: BTreeMap<State, Option<(State, &'a Life)>>,
     goal: State,
+    /// The search ended at its limit before it reached HEAD.
+    pub(super) is_cut: bool,
 }
 
 impl Reached<'_> {
@@ -144,6 +146,7 @@ struct Joins<'a> {
     objects: &'a ObjectGit,
     empty: String,
     known: BTreeMap<[Side; 3], Option<Side>>,
+    is_full: bool,
 }
 
 /// Why a round reaches no next state.
@@ -161,6 +164,7 @@ impl Joins<'_> {
         let key = [before, now, after].map(Side::clone);
         if !self.known.contains_key(&key) {
             if self.known.len() == MOST_JOINS {
+                self.is_full = true;
                 return Err(Stopped::Unknown);
             }
             let joined = self.objects.join_side(&self.empty, [before, now, after]);
@@ -185,6 +189,22 @@ impl Joins<'_> {
         }
         Ok(next)
     }
+}
+
+/// The files in which two states differ.
+fn changed<'a>(state: &'a State, next: &'a State) -> BTreeSet<&'a str> {
+    let paths = state.keys().chain(next.keys());
+    paths
+        .filter(|path| state.get(*path) != next.get(*path))
+        .map(String::as_str)
+        .collect()
+}
+
+/// The round changes each of these files.
+fn holds(read: &Read, paths: &BTreeSet<&str>) -> bool {
+    paths
+        .iter()
+        .all(|path| read.files.iter().any(|file| file.path == *path))
 }
 
 /// The number of files in which two states differ.
@@ -212,30 +232,42 @@ pub(super) fn reached<'a>(
         objects: &objects,
         empty: objects.empty_tree().to_owned(),
         known: BTreeMap::new(),
+        is_full: false,
     };
     let mut waiting = BTreeSet::from([(goal.len(), State::new())]);
     let mut found = Reached {
         came: BTreeMap::from([(State::new(), None)]),
         goal,
+        is_cut: false,
     };
+    let (open, clean): (Vec<&Read>, Vec<&Read>) = reads.iter().partition(|read| read.is_open);
     // The state nearest to HEAD goes first.
     while let Some((_, state)) = waiting.pop_first() {
-        let (mut clean, mut open) = (BTreeMap::new(), BTreeSet::new());
-        for read in &reads {
-            match joins.next(&state, read) {
-                Ok(next) if read.is_open => {
-                    open.insert(next);
-                }
-                Ok(next) => {
-                    clean.insert(next, read.life);
-                }
-                // Without its answer an open round could reach a state that a clean one reaches too.
-                Err(Stopped::Unknown) if read.is_open => return Ok(found),
-                Err(Stopped::Conflict | Stopped::Unknown) => {}
+        let mut nexts = BTreeMap::new();
+        for read in &clean {
+            if let Ok(next) = joins.next(&state, read) {
+                nexts.insert(next, read.life);
             }
         }
-        for (next, life) in clean {
-            if open.contains(&next) || found.came.contains_key(&next) {
+        for (next, life) in nexts {
+            if found.came.contains_key(&next) {
+                continue;
+            }
+            // An open round can reach this state only when it holds each file that the step changes.
+            let changed = changed(&state, &next);
+            let mut is_open = false;
+            for read in open.iter().filter(|read| holds(read, &changed)) {
+                match joins.next(&state, read) {
+                    Ok(other) => is_open |= other == next,
+                    // Without its answer the open round could reach the state that the clean one reaches.
+                    Err(Stopped::Unknown) => {
+                        found.is_cut = joins.is_full;
+                        return Ok(found);
+                    }
+                    Err(Stopped::Conflict) => {}
+                }
+            }
+            if is_open {
                 continue;
             }
             waiting.insert((distance(&next, &found.goal), next.clone()));
@@ -245,5 +277,6 @@ pub(super) fn reached<'a>(
             break;
         }
     }
+    found.is_cut = !found.is_whole() && (joins.is_full || found.came.len() > MOST_STATES);
     Ok(found)
 }

@@ -4502,9 +4502,36 @@ fn a_part_that_its_own_command_calls_clean_is_not_asked_again() -> Tested {
     lab.reply_on_part(first, NONE)?.is(0, "clean");
     lab.reply_on_part(second, NONE)?.is(0, "clean");
     let said = lab.review(&[])?;
+    said.refuses("The search for rounds that read these lines stopped at its limit");
     assert_eq!(parts(&said)?.len(), 1, "{said:?}");
     lab.reply_on_part(third, NONE)?.is(0, "clean");
     lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
+/// #2152: open rounds of other branches on a file of the change do not use up the search for the parts that were read.
+#[test]
+fn open_rounds_of_other_branches_leave_the_read_parts_whole() -> Tested {
+    for is_open in [false, true] {
+        let lab = Lab::new(&format!("review-parts-beside-open-{is_open}"))?;
+        open_rounds_beside(&lab, &FIVE, 41)?;
+        commit_five(&lab)?;
+        lab.commit("b.ts", &code("second", 300))?;
+        let found = parts(&lab.review(&[])?)?;
+        let [first, second] = &found[..] else {
+            return Err("not two parts".into());
+        };
+        lab.reply_on_part(first, NONE)?.is(0, "clean");
+        if is_open {
+            lab.reply_on_part(second, &must_fix("b.ts"))?
+                .is(1, "repair");
+            let said = lab.review(&[])?;
+            assert_eq!(said.code, Some(1), "{said:?}");
+        } else {
+            lab.reply_on_part(second, NONE)?.is(0, "clean");
+            lab.review(&[])?.is(0, "clean");
+        }
+    }
     Ok(())
 }
 

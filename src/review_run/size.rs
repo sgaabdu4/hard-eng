@@ -205,6 +205,9 @@ pub(super) fn refuse_large(
     if from != *start || parts.len() < count || !read.nearest().is_empty() {
         out.push_str(". What is read already is left out below");
     }
+    if read.is_cut {
+        out.push_str(". The search for rounds that read these lines stopped at its limit, so each part below counts only by its own rounds");
+    }
     let mut steps = String::new();
     if !parts.is_empty() {
         steps.push_str("give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n");
