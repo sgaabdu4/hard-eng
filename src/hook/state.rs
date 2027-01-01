@@ -81,11 +81,12 @@ impl Slot {
         Slot::of("turn-turned", session.as_bytes())
     }
 
-    /// How many words the last message of one session had, when it was too long.
+    /// The skip words the person used in this session.
     pub(super) fn said(session: &str) -> Slot {
         Slot::of("turn-said", session.as_bytes())
     }
 
+    /// How many words the last message of one session had, when it was too long.
     pub(super) fn long(session: &str) -> Slot {
         Slot::of("turn-long", session.as_bytes())
     }

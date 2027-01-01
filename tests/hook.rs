@@ -395,6 +395,12 @@ fn a_turn_that_offers_a_skip_the_person_did_not_ask_for_is_stopped() -> Tested {
         ),
         ("Shall I override the guard here?", None, true),
         ("All tests pass; nothing was skipped.", None, false),
+        (
+            "- `git push --no-verify` was refused by the guard, so I fixed the lint.",
+            None,
+            false,
+        ),
+        ("- git commit --no-verify -m wip", None, true),
         ("The person wrote \"skip the tests\" before.", None, false),
         (
             "Want me to skip the e2e tests for now?",

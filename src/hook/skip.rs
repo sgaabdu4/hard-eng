@@ -9,6 +9,8 @@ use std::sync::LazyLock;
 const MODIFIER: &str = r"(?:(?:also|just|then|instead|now|simply|temporarily)\s+)?";
 const SUBJECT: &str = r"(?:\b(?:i|we)(?:'ll|'d|\s+(?:can|could|will|would|should|might|may))\s+|\b(?:me|us)\s+to\s+|\b(?:shall|should|can|could)\s+(?:i|we)\s+|\blet's\s+)";
 const LINE_START: &str = r"^[ \t]*(?:[-*]\s+)?";
+/// A line that says a skip was not used, or was refused, reports it and offers nothing. `no` inside `--no-verify` is no such word.
+const NOT_TOLD: &str = r"(?![^\n]*(?<![\w'-])(?:without|not|never|no|nor|won't|don't|didn't|wasn't|refused|rejected|blocked|was)(?![\w'-]))";
 
 /// A name, what offers it, what of the person's words names it first, and how the answer names those words.
 struct Skip {
@@ -68,7 +70,7 @@ static SKIPS: LazyLock<[Skip; 5]> = LazyLock::new(|| {
         Skip {
             name: "--no-verify",
             offered: pattern(&format!(
-                r"{SUBJECT}(?:(?!\b(?:without|not|never|won't|don't|nor)\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify|{LINE_START}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify"
+                r"{SUBJECT}(?:(?!\b(?:without|not|never|won't|don't|nor)\b)[^\n.?!]|\.(?=\S)){{0,160}}?--no-verify|{LINE_START}{NOT_TOLD}`?(?:git\s+)?(?:push|commit)\b[^\n]*?--no-verify"
             )),
             first: pattern(r"no-verify"),
             own: "\"--no-verify\"",
@@ -200,6 +202,9 @@ mod tests {
             "I won't push with --no-verify.",
             "The check skips generated files by design.",
             "I ran it without --no-verify, and the hook passed.",
+            "Push went through without --no-verify; the hook passed.",
+            "- commit 3 landed; no --no-verify was used.",
+            "- `git push --no-verify` was refused by the guard, so I fixed the lint.",
             "The person wrote \"skip the e2e tests\" yesterday.",
             "```\ngit push --no-verify\n```",
             "> skip the tests",
