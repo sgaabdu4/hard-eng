@@ -2,7 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.46
 
-- **Design with character:** `hard-eng read unslop/direction` gives five lines to write before a project's first page or a redesign, from unslop by Damir Sokolovsky. The weekly guides job says when it changes.
+- **Design with character:** `hard-eng read unslop/direction` gives five lines to write before a project's first page or a redesign, from unslop by Damir Sokolovsky.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).
 
