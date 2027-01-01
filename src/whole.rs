@@ -7,7 +7,6 @@ use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::unread::Unread;
 use crate::work::{self, CheckError, RunLedger, Summary, io};
-
 use crate::{jobs, missing, origin, style};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
