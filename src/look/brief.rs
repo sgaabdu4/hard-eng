@@ -148,13 +148,16 @@ pub(super) fn read(
         .map_err(|error| vec![format!("it is not the JSON of the brief: {error}")])?;
     let mut faults = Vec::new();
     if reply.look != mark(&owed) {
-        let found = reply.screens.iter().flat_map(|read| &read.points);
+        let found = reply
+            .screens
+            .iter()
+            .flat_map(|read| read.points.iter().map(|one| (read.screen, one)));
         let kept: Vec<String> = found
-            .map(|one| {
+            .map(|(screen, one)| {
                 let line = |text: &str| crate::plain::one_line(text);
                 let (place, claim) = (line(&one.place), line(&one.claim));
                 format!(
-                    "{} at {place}: {claim}; remedy: {}",
+                    "screen {screen} of the older brief: {} at {place}: {claim}; remedy: {}",
                     line(&one.rule),
                     line(&one.remedy)
                 )
