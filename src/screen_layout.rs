@@ -141,7 +141,7 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
             "the page listens for unload, so it loses the back and forward cache".to_owned()
         }
         Rule::Cut => format!("{element} is {amount} px too wide"),
-        Rule::LongCut => format!("{element} stands {amount} px past the screen when a name in it is 60 letters long"),
+        Rule::LongCut => format!("{element} stands {amount} px past the screen when its short texts are about 60 characters long"),
         Rule::AfterFailure => {
             "a data request failed, so what the page shows after it is not judged".to_owned()
         }

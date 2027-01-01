@@ -729,7 +729,7 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
     Ok(())
 }
 
-/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name; a row that wraps, and a button that the project names, are fine.
+/// Fake data holds short names. A row that cannot wrap its name stands past a phone screen only with a long name, and the base, where the row fits, does not have that fault. A page that is too wide already is told once, and no long text is told on text that is no data: a button, a cut row, a text for screen readers, a drawing, an icon, a date.
 #[test]
 fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
     let data = TempFolder::create("screen-long")?;
@@ -738,29 +738,55 @@ fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
         &data_home()?.join(name),
         &data.path().join("hard-eng").join(name),
     )?;
-    let row = |style: &str| {
+    let row = |style: &str, more: &str| {
         html(&format!(
-            "<ul style='margin:0;padding:16px;list-style:none'><li style='{style}'><strong>Tile cutter</strong> <span>Amina</span></li></ul>"
+            "<ul style='margin:0;padding:16px;list-style:none'><li style='{style}'><strong>Tile cutter</strong> <span>Amina</span>{more}</li></ul>"
         ))
     };
-    let label = |style: &str| html(&format!("<button style='{style}'>Lend a tool</button>"));
-    let base = serve(BTreeMap::from([
-        ("/rows", row("")),
-        ("/wraps", row("")),
-        ("/label", label("")),
-    ]))?;
-    let head = serve(BTreeMap::from([
-        ("/rows", row("white-space:nowrap")),
-        ("/wraps", row("overflow-wrap:anywhere")),
-        ("/label", label("white-space:nowrap")),
-    ]))?;
+    let clean = [
+        (
+            "/label",
+            "<button style='white-space:nowrap'>Lend a tool</button>",
+        ),
+        (
+            "/cut",
+            "<p style='white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>Tile cutter</p>",
+        ),
+        (
+            "/reader",
+            "<span style='position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap'>Opens the list of tools</span>",
+        ),
+        (
+            "/drawing",
+            "<svg style='display:block' width=300 height=40 viewBox='0 0 300 40'><text x=0 y=20>Mon</text><text x=250 y=20>Sun</text></svg>",
+        ),
+        (
+            "/icon",
+            "<ul><li><span style=\"font-family:'Material Symbols Outlined';white-space:nowrap\">person</span> Amina</li></ul>",
+        ),
+        (
+            "/date",
+            "<p>Due <span style='white-space:nowrap'>12 Jan</span></p>",
+        ),
+    ];
+    let mut base = BTreeMap::from([("/rows", row("", "")), ("/wide", html("<p>Hello</p>"))]);
+    let mut head = BTreeMap::from([
+        ("/rows", row("white-space:nowrap", "")),
+        ("/wide", html("<div style='width:500px'>Hello</div>")),
+    ]);
+    for (route, body) in clean {
+        base.insert(route, html("<p>Tools</p>"));
+        head.insert(route, html(body));
+    }
+    let routes: Vec<&str> = head.keys().flat_map(|route| ["--route", route]).collect();
+    let (base, head) = (serve(base)?, serve(head)?);
     let near = data.path().join("near");
     let browser = browser_in(&near)?;
     let out = program()?
         .current_dir(&near)
         .env("XDG_DATA_HOME", data.path())
         .args(["screen", "--base", &base, "--head", &head])
-        .args(["--route", "/rows", "--route", "/wraps", "--route", "/label"])
+        .args(routes)
         .arg("--browser")
         .arg(&browser)
         .output()?;
@@ -768,13 +794,21 @@ fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
     assert_eq!(out.status.code(), Some(1), "{text}");
     let long: Vec<&str> = text
         .lines()
-        .filter(|line| line.contains("when a name in it is 60 letters long"))
+        .filter(|line| line.contains("when its short texts are about 60 characters long"))
         .collect();
     assert!(!long.is_empty(), "{text}");
     assert!(
         long.iter().all(|line| line.contains("/rows at 390 px")),
         "{text}"
     );
+    assert!(
+        long.iter()
+            .all(|line| line.contains("the base does not have this fault")),
+        "{text}"
+    );
+    // The page that is too wide without long texts is told as it is, and no long text is blamed for it.
+    assert!(text.contains("/wide at 390 px, page: div-"), "{text}");
+    assert!(text.contains("is 110 px too wide;"), "{text}");
     Ok(())
 }
 

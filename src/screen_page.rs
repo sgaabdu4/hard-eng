@@ -775,11 +775,6 @@ impl Capture {
             .iter()
             .filter_map(|finding| match &finding.fault {
                 Fault::Overflow { element, .. } => Some(element.as_str()),
-                Fault::Layout {
-                    element,
-                    rule: Rule::Cut,
-                    ..
-                } => Some(element.as_str()),
                 _ => None,
             })
             .collect();

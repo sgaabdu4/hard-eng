@@ -1227,6 +1227,12 @@ impl<'a> Browser<'a> {
         let may_step = steps.is_empty() || self.keeps_data;
         let unchecked = |line: String| self.unchecked.borrow_mut().insert(line);
         self.is_partial.set(false);
+        // The open page is the settled capture at this width, and the measure gives it its words back before any task of the page runs.
+        if steps.is_empty() && asked.width == screen_layout::LONG_WIDTH && !shown.ends.is_empty() {
+            let long =
+                Resized::read(&self.eval(&long_script())?, asked.width).map_err(Why::Unread)?;
+            capture.add_long(long).map_err(Why::Unread)?;
+        }
         let mut found = screen_flow::reduced(&page)?;
         for &width in shown.ends {
             let end = Asked { width, ..*asked };
@@ -1235,13 +1241,6 @@ impl<'a> Browser<'a> {
                     "{screen}: not checked after a resize to {width} px: a fault shows there, and to read it on a new page the steps would run again"
                 ));
             }
-        }
-        // After the ends, so that they see the page as it is; each later flow opens the page again.
-        if steps.is_empty() && asked.width == screen_layout::LONG_WIDTH && !shown.ends.is_empty() {
-            self.act(&["set", "viewport", &asked.width.to_string(), PAGE_HEIGHT])?;
-            let long =
-                Resized::read(&self.eval(&long_script())?, asked.width).map_err(Why::Unread)?;
-            capture.add_long(long).map_err(Why::Unread)?;
         }
         if !steps.is_empty() {
             if may_step {

@@ -2,7 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.46
 
-- **Long names:** `screen` measures each phone page once more with the short texts of its data as long as a long name, and stops what then stands past the screen.
+- **Long names:** at its own widths, `screen` measures each phone page without steps once more with the short texts of its data about 60 characters long, and stops what then stands past the screen.
 - **Kept place and true speed:** the journeys guide asks that a new message keeps the reader's place, and the plan guide that a speed gain counts only past the base's own spread.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.46/text/pages/update.md).

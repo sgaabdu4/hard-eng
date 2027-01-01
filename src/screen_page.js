@@ -33,7 +33,7 @@
     words(
       [...element.childNodes]
         .filter((node) => node.nodeType === 3)
-        .map((node) => node.data)
+        .map((node) => window[Symbol.for("hard-eng-long")]?.get(node) ?? node.data)
         .join(" "),
     );
   const firstText = (element) => {
