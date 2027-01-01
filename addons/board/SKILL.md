@@ -36,3 +36,4 @@ The script is `scripts/trello.py` in this folder. Setup is a tracked `trello.jso
 - A delay, outage or broken screen: tell the people it affects now, with a safe default. This needs no approval.
 - Post a new comment. Never write over a person's words.
 - Testing means that the whole card is built, live and shown by pictures of the change itself.
+- A client's picture is a wireframe, never the design: take its content, and build it in our own design. See [mockups](references/mockups.md).

@@ -11,7 +11,11 @@ Each new or changed screen, before any build:
 
 ## Design brief
 
-State the job, the users, the constraints and each agreed item from the call or card. Never dictate the layout. Include the proof rules and this output list:
+State the job, the users, the constraints and each agreed item from the call or card. Never dictate the layout.
+
+A picture that a client proposes is a wireframe: take what it shows and its regions, never its look. Design our own version on the proof rules. Never brief a worker to match the picture, and say on the card that we build its list in our own design.
+
+Include the proof rules and this output list:
 
 1. Coverage: each agreed item, with the screen that shows it or the automatic step that does it. A missing item fails.
 2. Nothing lost: each current action on the touched pages, with its new place or why it goes.

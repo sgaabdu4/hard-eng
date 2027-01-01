@@ -472,6 +472,26 @@ fn setup_links_each_add_on_as_a_skill_of_the_user_and_keeps_a_folder_of_the_user
 }
 
 #[test]
+fn the_board_skill_that_setup_links_takes_a_client_picture_as_a_wireframe() -> Fine {
+    let repo = bare_project("setup-board-picture", &[("pubspec.yaml", "name: a\n")])?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    let skill = repo
+        .xdg
+        .join("hard-eng/home/.agents/skills/trello-coordinator");
+    let mockups = fs::read_to_string(skill.join("references/mockups.md"))?;
+    assert_eq!(
+        mockups,
+        include_str!("../addons/board/references/mockups.md")
+    );
+    assert!(mockups.contains("A picture that a client proposes is a wireframe"));
+    assert!(mockups.contains("Never brief a worker to match the picture"));
+    let core = fs::read_to_string(skill.join("SKILL.md"))?;
+    assert!(core.contains("A client's picture is a wireframe, never the design"));
+    Ok(())
+}
+
+#[test]
 fn with_no_packages_installed_setup_stops_before_the_commit() -> Fine {
     let repo = old_project("setup-bare")?;
     fs::remove_dir_all(repo.root.join("node_modules"))?;
