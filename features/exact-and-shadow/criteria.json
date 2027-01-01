@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "outcome": "A version goes into main only with the exact judge's pass in its column, and a tool that moves only with a shadow line: the old and the new tool run on the same input, same findings, no more CPU.",
+  "outcome": "A version goes into main only with the exact judge's pass in its column, and a tool that moves only with a shadow line: the old and the new tool run on the same input, same findings on the trial, no more CPU.",
   "scope": "gate.sh (measured, judged_here, tools_moved, has_line), tests/gate.rs and rule 3 of RULES.md. The program does not change. Assumed: the column script writes the exact line as `exact: EXACT PASS: <new> against <old> (...)`; the gate takes it only when <old> is the commit of the last public version and, in a request into main, <new> has the program and packages of HEAD; main itself takes <new> as its request was judged, because a rebase merge leaves that commit on no branch.",
   "undo": "Revert the commits of this request.",
   "criteria": [
