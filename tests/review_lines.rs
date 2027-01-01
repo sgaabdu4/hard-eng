@@ -1236,8 +1236,8 @@ fn a_file_that_only_the_base_changed_starts_no_read_of_its_text() -> Result<(), 
     for (heads, fixed, blobs) in [
         (vec![newest], 5, 6),
         (vec![first, second], 9, 8),
-        (vec![first, newest], 13, 12),
-        (vec![first, second, newest], 16, 12),
+        (vec![first, newest], 12, 12),
+        (vec![first, second, newest], 15, 12),
     ] {
         let rounds = heads.len();
         let given: Vec<&str> = [base]
