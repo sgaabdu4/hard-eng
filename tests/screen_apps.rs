@@ -2046,6 +2046,28 @@ fn a_clean_look_names_a_changed_phone_screen_that_no_browser_shows() -> Tested {
 }
 
 #[test]
+fn a_reply_refused_for_the_mark_of_an_older_brief_prints_its_points() -> Tested {
+    let project = Project::plain("sa-old")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let row = |last: &str| page("", &format!("<p>Your order for the week</p><p>{last}</p>"));
+    project.commit(&[("a.html", &row("Save Send Copy Print Share"))])?;
+    let brief = project.look(&base, &[])?;
+    brief.says(0, &["Screen 1: /a.html at 390 px"], &[]);
+    let shows = "Your order for the week";
+    let older = Told {
+        code: brief.code,
+        out: brief.out.replace("brief is ", "brief is 0"),
+        err: String::new(),
+    };
+    let late = project.reads(&base, &older, shows, CROWDED)?;
+    let kept = "crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
+    late.says(1, &[], &["not the mark of the present brief", kept]);
+    let stored = project.reads(&base, &brief, shows, CROWDED)?;
+    stored.says(1, &["hard-eng look: repair"], &[]);
+    Ok(())
+}
+
+#[test]
 fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed() -> Tested {
     let project = Project::plain("sa-look")?;
     let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
@@ -2098,15 +2120,6 @@ fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed(
     let other = CROWDED.replace("crowded", "ugly");
     let unknown = project.reads(&base, &brief, shows, &other)?;
     unknown.says(1, &[], &["\"ugly\" of screen 1 is no rule"]);
-    // #2114
-    let older = Told {
-        code: brief.code,
-        out: brief.out.replace("brief is ", "brief is 0"),
-        err: String::new(),
-    };
-    let late = project.reads(&base, &older, shows, CROWDED)?;
-    let kept = "crowded at the row of buttons: five equal buttons hide the one to press; remedy: keep Save filled and the others plain";
-    late.says(1, &[], &["not the mark of the present brief", kept]);
     let stored = project.reads(&base, &brief, shows, CROWDED)?;
     let point = "/a.html at 390 px, point 1 (crowded): the row of buttons";
     stored.says(1, &["hard-eng look: repair", point], &[]);
