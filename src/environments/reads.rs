@@ -22,10 +22,12 @@ const READS: [&[&str]; 11] = [
     &["bool", ".", "fromEnvironment"],
     &["int", ".", "fromEnvironment"],
 ];
+/// A line without one of these as a whole word holds no read.
+const WORDS: [&str; 5] = ["env", "environ", "getenv", "environment", "fromEnvironment"];
 
 /// The list of the base, so a change cannot add its own file. A file that cannot be read there names none.
 fn owners_at(root: &Path, base: &str) -> Vec<String> {
-    let text = git::file_at(root, base, project::FILE).ok().flatten();
+    let text = git::blob_at(root, base, project::FILE).ok();
     let read = text.and_then(|bytes| Project::partial(str::from_utf8(&bytes).ok()?).ok());
     read.map(|one| one.settings_owners).unwrap_or_default()
 }
@@ -41,6 +43,7 @@ fn is_owner(owners: &[String], path: &str) -> bool {
 pub(crate) fn reads_outside(
     root: &Path,
     base: &str,
+    base_files: &[String],
     texts: &BTreeMap<String, String>,
     is_fresh: impl Fn(&str, u32) -> bool,
 ) -> Vec<Finding> {
@@ -54,12 +57,20 @@ pub(crate) fn reads_outside(
         };
         // Only a file with such a word on an added line is parsed.
         let may_read = (1..).zip(text.lines()).any(|(number, line)| {
-            is_fresh(path, number) && READS.iter().any(|read| line.contains(read[read.len() - 1]))
+            let mut words = line.split(|sign: char| !sign.is_alphanumeric() && sign != '_');
+            is_fresh(path, number) && words.any(|word| WORDS.contains(&word))
         });
         if !may_read {
             continue;
         }
-        let owners = owners.get_or_insert_with(|| owners_at(root, base));
+        let owners = owners.get_or_insert_with(|| {
+            let is_held = base_files.iter().any(|file| file == project::FILE);
+            if is_held {
+                owners_at(root, base)
+            } else {
+                Vec::new()
+            }
+        });
         if owners.is_empty() {
             break;
         }
