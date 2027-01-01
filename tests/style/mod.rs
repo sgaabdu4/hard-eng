@@ -286,7 +286,7 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     put(
         &repo,
         "app/manifest.json",
-        "{\n  \"name\": \"5\\\" shop\", \"theme_color\": \"#5a2d75\"\n}\n",
+        "{\n  \"name\": \"5\\\" shop\", \"theme_color\": \"#5a2d75\",\n  \"short_name\": \"#cafe\"\n}\n",
     )?;
     assert_eq!(
         own(&repo)?,
