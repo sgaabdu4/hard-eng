@@ -223,7 +223,8 @@ UNSLOP_ABOUT = (
 UNSLOP_OWN = (
     "- Write the five lines in DESIGN.md right under its opening YAML block, "
     "so each later page follows them without this guide.\n"
-    "- The moment never pushes what the person came for below the first screen."
+    "- The moment never pushes what the person came for below the first screen, "
+    "and never outweighs the main action."
 )
 REPOSITORY_VARIABLES = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",

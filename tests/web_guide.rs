@@ -822,6 +822,7 @@ fn sources(dir: &Path, change: Change) -> Result<Vec<Upstream>, Box<dyn Error>> 
             vec![
                 (LICENCE.into(), "Attribution 4.0 International\n"),
                 ("skills/unslop/SKILL.md".into(), SKILL),
+                ("CHANGELOG.md".into(), "# Changes\n"),
             ],
         ),
     ];
@@ -1393,6 +1394,7 @@ fn behind_names_each_source_whose_newer_commit_is_old_enough() -> Outcome {
         "skills/supabase/CHANGELOG.md",
         Some("2001-01-01T00:00:00Z"),
     )?;
+    add_commit(source("unslop")?, "CHANGELOG.md", Some("2001-01-01T00:00:00Z"))?;
     fresh("0")?;
 
     add_commit(source("appwrite")?, "skills/appwrite-cli/SKILL.md", None)?;
@@ -1411,6 +1413,11 @@ fn behind_names_each_source_whose_newer_commit_is_old_enough() -> Outcome {
         Some("2001-01-01T00:00:00Z"),
     )?;
     add_commit(source("supabase")?, POOLING, None)?;
+    add_commit(
+        source("unslop")?,
+        "skills/unslop/SKILL.md",
+        Some("2001-01-01T00:00:00Z"),
+    )?;
     let landed = source("appwrite")?;
     git(&landed.path, &["checkout", "-q", "-b", "side"])?;
     add_commit(
@@ -1425,7 +1432,7 @@ fn behind_names_each_source_whose_newer_commit_is_old_enough() -> Outcome {
     )?;
     let (code, said, errors) = behind(&from, &out, "14")?;
     assert_eq!(code, 1, "{said}{errors}");
-    for named in ["supabase:", "descriptions:", "update.py --newest"] {
+    for named in ["supabase:", "descriptions:", "unslop:", "update.py --newest"] {
         assert!(said.contains(named), "{named}: {said}");
     }
     assert!(

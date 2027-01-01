@@ -24,6 +24,7 @@ fn the_direction_guide_of_unslop_is_read_before_a_first_page() -> Result<(), Box
         "Template check",
         "Damir Sokolovsky",
         "under its opening YAML block",
+        "never outweighs the main action",
     ] {
         assert!(guide.contains(words), "{words}: {guide}");
     }

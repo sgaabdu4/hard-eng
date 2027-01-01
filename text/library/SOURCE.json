@@ -51,7 +51,7 @@
  },
  "archive": {
   "file": "guides.zip",
-  "sha256": "351bee15782bb334329cc4c721d0a7a1057553c1bd814273b8bcd7f145d17159"
+  "sha256": "00a271aaea23974cacb6614e0f3fdb461a57c1a3af60465a10189c9d73c74a27"
  },
  "files": {
   "accessibility/accessibility.md": "4f6b8fa34bed3f2610de16a009752d87f7f08b6af40ad6387180c0c485afdc07",
@@ -289,7 +289,7 @@
   "ui-components/toolbar.md": "11a882138cd72653b31f41658f6cb155dd6a5b3110457c856ae9ddf4ad6232b6",
   "ui-components/tooltip.md": "2ff63a1e91e75e5fdbaae121de8ab733c6dd9c7a7a3f05ddca2a34b5bb5a102c",
   "unslop/LICENSE": "91f45b6b56d3cc49c162f5283c8eb378f82ddedd635e84fd8566fe870dea4080",
-  "unslop/direction.md": "3973bcb653a587eb09c9e235d1515310b3441e4544e26071fb15b16c3b4e7cbb",
+  "unslop/direction.md": "c0bf741169f4d5e735953bba5a1461af74e91c27ceb91d504c3fa31ad4ea4d97",
   "user-experience/content-first-noise-reduction.md": "384980c1381e609028a0dfb9b99081af2dad47096f88b32872ebcda82b89b7e4",
   "user-experience/form-factor-adaptation.md": "a46a80150c5be382291c29ea36d2d39c4c3fe7cb7dbd37eca2975afa343d9ee4",
   "user-experience/natural-interactions.md": "066d926d9f8cfcc25623bc74602340c62cf84001d664726e67d1c07de0c44d2e",
