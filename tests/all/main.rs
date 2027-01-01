@@ -20,6 +20,8 @@ mod branch_rules;
 mod browser_helpers;
 #[path = "../bun_forms.rs"]
 mod bun_forms;
+#[path = "../bunx.rs"]
+mod bunx;
 #[path = "../check.rs"]
 mod check;
 #[path = "../clean_run.rs"]
