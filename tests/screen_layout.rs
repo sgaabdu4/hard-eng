@@ -1666,3 +1666,34 @@ fn an_intro_is_judged_by_its_start_and_not_by_the_time_of_the_audit() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn an_intro_that_plays_backwards_from_a_shown_heading_holds_nothing_back() -> Fine {
+    let page = |style: &str| {
+        format!(
+            "<style>@keyframes in{{from{{opacity:0}}}}@keyframes out{{to{{opacity:0}}}}</style><main style='padding:16px'><h1 style='animation:{style}'>Fresh bread</h1></main>"
+        )
+    };
+    let (normal, alternate, out) = (
+        page("in 1s 4s both"),
+        page("in 1s 4s alternate both"),
+        page("out 1s 4s reverse backwards"),
+    );
+    let (reverse, turned) = (
+        page("in 1s 4s reverse backwards"),
+        page("in 1s 4s alternate-reverse both"),
+    );
+    assert_planted(
+        &["1280"],
+        &[
+            ("/normal", &normal, "appears only after"),
+            ("/alternate", &alternate, "appears only after"),
+            ("/out", &out, "appears only after"),
+        ],
+    )?;
+    assert_no_line(
+        &["1280"],
+        &[("/reverse", &reverse), ("/alternate-reverse", &turned)],
+        "appears only after",
+    )
+}

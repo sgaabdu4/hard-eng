@@ -32,15 +32,18 @@
         const { effect, timeline, startTime, currentTime, playState } = animation;
         if (!(timeline instanceof DocumentTimeline) || !effect?.target || effect.pseudoElement)
           continue;
-        const { delay, duration, endTime, fill } = effect.getComputedTiming();
+        const { delay, duration, endTime, fill, direction } = effect.getComputedTiming();
         const isHeld = delay <= 0 || fill === "backwards" || fill === "both";
         if (playState === "paused" || endTime === Infinity || !isHeld) continue;
+        // The first round of a reversed animation starts at its last frame.
+        const isReversed = direction === "reverse" || direction === "alternate-reverse";
         const frames = effect.getKeyframes();
+        if (isReversed) frames.reverse();
         if (!isHidden(frames[0])) continue;
         let last = 0;
         while (isHidden(frames[last + 1])) last += 1;
         const { computedOffset } = frames[last];
-        const own = delay + computedOffset * duration;
+        const own = delay + (isReversed ? 1 - computedOffset : computedOffset) * duration;
         const at = (startTime ?? timeline.currentTime - (currentTime ?? 0)) + own;
         // The start differs a little from one opening to the next, and a larger number is a worse fault.
         const shownAt = own > 3000 ? own : Math.round(at / 1000) * 1000;
