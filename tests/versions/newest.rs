@@ -158,15 +158,15 @@ fn a_session_learns_of_the_newest_version_without_waiting_for_the_host() -> Fine
 }
 
 #[test]
-fn the_host_is_asked_one_time_a_day_and_a_bad_answer_changes_nothing() -> Fine {
-    let ground = project("newest-day")?;
+fn the_host_is_asked_one_time_an_hour_and_a_bad_answer_changes_nothing() -> Fine {
+    let ground = project("newest-hour")?;
     let own = of("1.1.0");
     keep(&ground, &own)?;
-    age(&copy(&ground), 2 * HOUR)?;
+    age(&copy(&ground), HOUR / 2)?;
     start(&ground, "", None)?;
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(fs::read_to_string(copy(&ground))?, own, "the copy is young");
-    age(&copy(&ground), 25 * HOUR)?;
+    age(&copy(&ground), 2 * HOUR)?;
     for bad in ["<html>", &of("1.2.0").replace("/o/he/", "/other/he/")] {
         fs::write(latest(&ground), bad)?;
         let told = run(&ground, &["hook", "ask-newest"], "", "")?;
