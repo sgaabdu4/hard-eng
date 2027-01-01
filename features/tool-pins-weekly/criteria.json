@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "outcome": "Each week Hard Eng asks which of its own pinned tools are behind, and the run is red on a tool whose release is overdue or has a known fault, unless hard-eng.holds.json holds it with a reason.",
+  "scope": "A new workflow .github/workflows/pins.yml with one job, and its action pins in the gate test that compares them with the shipped workflows. The program does not change. Assumed: `hard-eng versions` words an overdue tool as `overdue tool <name>` and a faulty one as `fault tool <name>`.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    { "id": "same-action-pins", "text": "The new workflow pins the same actions as the other workflows and the shipped ones.",
+      "proof": { "kind": "pin", "file": "tests/gate.rs", "test": "the_workflows_for_new_projects_pin_the_same_actions_as_our_own" } },
+    { "id": "guides-alone", "text": "guides.yml keeps its one job.",
+      "proof": { "kind": "pin", "file": "tests/web_guide.rs", "test": "a_weekly_workflow_asks_if_a_pinned_source_is_behind" } }
+  ]
+}

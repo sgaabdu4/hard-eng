@@ -18,24 +18,3 @@ jobs:
           persist-credentials: false
       - name: Ask if a pinned source of the built-in guides is behind
         run: python3 -I text/library/update.py --behind 14
-
-  # Rule 3: a pinned tool stays on the newest release that is due, unless hard-eng.holds.json holds it with a reason.
-  # The job ends red on a tool whose release is overdue or has a known fault (packages of the test samples do not count). It asks the registries, so it
-  # runs here each week and not in a push.
-  pins:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the pinned toolchain
-        run: rustup toolchain install
-      - name: Build the program
-        run: cargo build --release --locked
-      - name: Ask which pinned tools are behind
-        run: |
-          target/release/hard-eng versions refresh
-          said=$(target/release/hard-eng versions 2>&1) || true
-          printf '%s\n' "$said"
-          ! printf '%s\n' "$said" | grep -E '^(overdue|fault) tool '
