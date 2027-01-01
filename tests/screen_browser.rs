@@ -822,6 +822,10 @@ fn a_row_that_cannot_take_a_long_name_is_new_at_the_width_of_a_phone() -> Fine {
             .all(|line| line.contains("the base does not have this fault")),
         "{text}"
     );
+    // Both rows are told: a plain stack of fonts that ends in a font of symbols is no font of icons.
+    for route in ["/rows at 390 px", "/stack at 390 px"] {
+        assert!(long.iter().any(|line| line.contains(route)), "{text}");
+    }
     // The page that is too wide without long texts is told as it is, and no long text is blamed for it.
     assert!(text.contains("/wide at 390 px, page: div-"), "{text}");
     assert!(text.contains("is 110 px too wide;"), "{text}");
