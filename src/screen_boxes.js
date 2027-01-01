@@ -355,37 +355,34 @@
     }
   };
 
-  /** An item of a flex row, or of a grid of more than one column, that keeps the width of its words. */
-  const isRowItem = (element) => {
-    const parent = style(above(element));
-    const isRow = /flex/.test(parent.display) && parent.flexDirection.startsWith("row");
-    const isColumns =
-      /grid/.test(parent.display) && parent.gridTemplateColumns.trim().split(/\s+/).length > 1;
+  /** The radius of a corner in px; a share in per cent counts against the height of the box. */
+  const radius = (element, corner) => {
+    const value = style(element)[`border${corner}Radius`];
+    const size = parseFloat(value);
+    return value.endsWith("%") ? (size * box(element).height) / 100 : size;
+  };
+  /** A pill: each corner rounds at least half the height of one line of its words. */
+  const isPill = (element, texts) => {
     const own = style(element);
-    return (
-      (isRow && own.flexGrow === "0") ||
-      (isColumns && !["auto", "normal", "stretch"].includes(own.justifySelf))
-    );
+    const edges = ["paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth"];
+    const line =
+      Math.max(...texts.map(({ rect }) => rect.height)) +
+      edges.reduce((sum, edge) => sum + parseFloat(own[edge]), 0);
+    return texts.length > 0 && CORNERS.every((corner) => radius(element, corner) >= line / 2 - 0.5);
   };
-  /** An inline element whose first line carries text of its parent before it, as a word of running text does. */
-  const isInProse = (element) => {
-    const first = element.getClientRects()[0];
-    for (let at = element.previousSibling; at && first; at = at.previousSibling) {
-      if (at.nodeType === Node.TEXT_NODE && at.textContent.trim() === "") continue;
-      const range = document.createRange();
-      range.selectNodeContents(at);
-      const last = [...range.getClientRects()].at(-1);
-      return Boolean(last) && last.bottom > first.top + 1 && last.top < first.bottom - 1;
-    }
-    return false;
+  /** A label of at most three words and 24 characters. */
+  const isLabel = (element) => {
+    const words = element.textContent.trim();
+    return words.length <= 24 && words.split(/\s+/).length <= 3;
   };
-  /** A drawn, rounded tag of a few words, such as a state beside a value. */
-  const isBadge = (element) =>
+  /** A drawn pill of a short label, such as a state beside a value; never a piece of code or marked text. */
+  const isBadge = (element, texts) =>
     element.children.length === 0 &&
-    CORNERS.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) > 0) &&
+    !element.matches("code, kbd, samp, mark, var") &&
     !element.closest(CONTROLS) &&
-    isBoxed(element) &&
-    ((style(element).display.startsWith("inline") && !isInProse(element)) || isRowItem(element));
+    isLabel(element) &&
+    isPill(element, texts) &&
+    isBoxed(element);
   /** A drawn button or badge whose few words do not stand on one line. */
   const wrappedLabel = () => {
     const ownTexts = new Map();
@@ -399,7 +396,8 @@
         button.matches("button, [role=button], a[href]") &&
         isBoxed(button) &&
         style(button).display !== "inline";
-      if (!isButton && !isBadge(button)) continue;
+      const own = ownTexts.get(button) ?? [];
+      if (!isButton && !isBadge(button, own)) continue;
       // A choice in a list reads like a line of text: its words start at the left, where a drawn button centres them.
       const isListed = button.matches("button") && ["left", "start"].includes(style(button).textAlign);
       if ((isButton && isListed) || button.innerText.trim().length > 40) continue;
@@ -411,7 +409,7 @@
         rect.right < outer.right + 1;
       const texts = isButton
         ? ink.filter((item) => item.kind === "text" && holds(button, item.element) && isInside(item))
-        : (ownTexts.get(button) ?? []).filter(isInside);
+        : own.filter(isInside);
       // Parts that are laid out below each other, such as a name and a price, are no broken label.
       const parts = [...new Set(texts.map((item) => item.element))].filter(
         (one) => one !== button && !style(one).display.startsWith("inline"),
