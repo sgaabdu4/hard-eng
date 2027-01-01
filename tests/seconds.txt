@@ -139,6 +139,7 @@
 0 deploy_store
 0 deploy_together
 0 design_find
+0 design_guide
 0 design_project
 0 fixture
 0 gate_push

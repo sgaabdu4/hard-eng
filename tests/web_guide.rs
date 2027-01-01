@@ -34,7 +34,7 @@ const RUNNERS: [&str; 11] = [
     "deno run npm:",
 ];
 /// Each source with the licence of its content and of its code, and the file that holds its terms.
-const SOURCES: [(&str, &str, &str, &str, &str); 4] = [
+const SOURCES: [(&str, &str, &str, &str, &str); 5] = [
     (
         "guides",
         "CC-BY-4.0",
@@ -57,9 +57,16 @@ const SOURCES: [(&str, &str, &str, &str, &str); 4] = [
         "appwrite/LICENSE",
         "Neither the name of",
     ),
+    (
+        "unslop",
+        "CC-BY-4.0",
+        "CC-BY-4.0",
+        "unslop/LICENSE",
+        "Attribution 4.0 International",
+    ),
 ];
 const INDEXES: [&str; 2] = [INDEX, "makers.json"];
-const MAKER_AREAS: [&str; 3] = ["appwrite", "supabase", "supabase-postgres"];
+const MAKER_AREAS: [&str; 4] = ["appwrite", "supabase", "supabase-postgres", "unslop"];
 
 fn library() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("text/library")
@@ -337,9 +344,20 @@ fn the_makers_have_their_own_shelf_and_the_web_search_finds_none_of_them() -> Ou
         );
         assert_eq!(topic.about.lines().count(), 1, "{}", topic.name);
         let first = guide.lines().next().ok_or("an empty guide")?;
+        // The guide cut from unslop starts with its credit, and ends that line in the same rule.
+        let (start, end) = if topic.name == "unslop/direction" {
+            (
+                "From unslop by Damir Sokolovsky, ",
+                "Where it conflicts with a guide or rule of Hard Eng, Hard Eng wins.",
+            )
+        } else {
+            (
+                "Where this guide of ",
+                "conflicts with a guide or rule of Hard Eng, Hard Eng wins.",
+            )
+        };
         assert!(
-            first.starts_with("Where this guide of ")
-                && first.ends_with("conflicts with a guide or rule of Hard Eng, Hard Eng wins."),
+            first.starts_with(start) && first.ends_with(end),
             "{}: {first}",
             topic.name
         );
@@ -715,6 +733,8 @@ const BSD: &str = "Neither the name of the copyright holder nor the names of its
 const RULES: &str = "skills/supabase-postgres-best-practices/references";
 const POOLING: &str = "skills/supabase-postgres-best-practices/references/conn-pooling.md";
 
+const SKILL: &str = "---\nname: unslop\n---\n\n# Unslop\n\nVibecoded UI fails the same way.\n\nRemoving slop is only half the job.\n\nThe difference between slop and craft is where richness goes.\n\n## What good looks like\n\n- One bright element.\n\nSee [references/visuals.md](references/visuals.md).\n\n## Direction\n\n- **Character.** Two words.\n\n## Do not\n\n- Do not invent data.\n- Do not fake a before for the Story Video.\n\n## Checklist\n\n- [ ] Every pass is done\n- [ ] Template check. Would another product fit?\n";
+
 type Change<'a> = &'a dyn Fn(&str, &str) -> String;
 
 struct Upstream {
@@ -730,7 +750,7 @@ fn unchanged(_: &str, text: &str) -> String {
 fn sources(dir: &Path, change: Change) -> Result<Vec<Upstream>, Box<dyn Error>> {
     let guides = "skills/modern-web-guidance/guides";
     let template = format!("{RULES}/_template.md");
-    let repositories: [(&str, Vec<(String, &str)>); 4] = [
+    let repositories: [(&str, Vec<(String, &str)>); 5] = [
         (
             "guides",
             vec![
@@ -794,6 +814,13 @@ fn sources(dir: &Path, change: Change) -> Result<Vec<Upstream>, Box<dyn Error>> 
                     "skills/appwrite-review-loop/SKILL.md".into(),
                     "Run `npx skills add appwrite/skills`.\n",
                 ),
+            ],
+        ),
+        (
+            "unslop",
+            vec![
+                (LICENCE.into(), "Attribution 4.0 International\n"),
+                ("skills/unslop/SKILL.md".into(), SKILL),
             ],
         ),
     ];
@@ -888,6 +915,8 @@ fn the_update_script_neutralises_unpinned_tools_and_gives_the_same_bytes() -> Ou
             "supabase/supabase.md",
             "ui-behaviors/drag-and-drop.md",
             "ui-behaviors/drag.md",
+            "unslop/LICENSE",
+            "unslop/direction.md",
             WEB_LICENCE,
         ]
     );
@@ -1234,6 +1263,32 @@ fn an_upstream_text_in_a_form_that_no_rule_knows_is_refused_by_name() -> Outcome
         !refused.status.success() && said.contains("licence"),
         "{said}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_design_skill_without_a_part_that_the_guide_takes_is_refused() -> Outcome {
+    let dir = scratch("web-guide-unslop")?;
+    let renamed = |name: &str, text: &str| {
+        if name == "skills/unslop/SKILL.md" {
+            text.replace("## Direction", "## The direction")
+        } else {
+            text.to_owned()
+        }
+    };
+    let from = sources(&dir, &renamed)?;
+    let out = dir.join("out");
+    fs::create_dir_all(&out)?;
+    let refused = update(&from, &out)?;
+    let said = std::str::from_utf8(&refused.stderr)?;
+    assert!(
+        !refused.status.success()
+            && said.contains(
+                "unslop: the section '## Direction' is gone or renamed; read the new SKILL.md"
+            ),
+        "{said}"
+    );
+    assert!(!out.join("guides.zip").exists());
     Ok(())
 }
 
