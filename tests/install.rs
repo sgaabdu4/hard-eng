@@ -430,7 +430,9 @@ fn codex_rules(text: &str) -> Result<Vec<CodexRule>, Box<dyn Error>> {
 fn install_makes_codex_refuse_the_ways_around_before_its_hooks_are_trusted() -> Tested {
     let root = scratch::scratch("install-codex-rules")?;
     installed(&root)?;
-    let rules = codex_rules(&read(&root, ".codex/rules/hard-eng.rules")?)?;
+    let written = fs::read_to_string(root.join(".codex/rules/hard-eng.rules"));
+    assert!(written.is_ok(), "install wrote no Codex rules: {written:?}");
+    let rules = codex_rules(&written?)?;
     for (command, is_refused) in [
         ("gh pr merge 12 --squash", true),
         ("git push --no-verify origin x", true),
@@ -1989,7 +1991,12 @@ fn install_sets_plain_replies_for_each_client_and_keeps_the_choice_of_the_projec
 fn install_gives_new_worktrees_the_env_files_and_keeps_a_list_of_the_project() -> Tested {
     let root = scratch::scratch("install-worktree-files")?;
     installed(&root)?;
-    assert_eq!(read(&root, ".worktreeinclude")?, ".env\n.env.*\n");
+    let written = fs::read_to_string(root.join(".worktreeinclude"));
+    assert!(
+        written.is_ok(),
+        "install wrote no .worktreeinclude: {written:?}"
+    );
+    assert_eq!(written?, ".env\n.env.*\n");
     let own = scratch::scratch("install-worktree-files-own")?;
     support::write(&own, "shared.txt", "local.json\n")?;
     symlink("shared.txt", own.join(".worktreeinclude"))?;

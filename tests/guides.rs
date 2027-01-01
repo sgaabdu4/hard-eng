@@ -609,7 +609,9 @@ fn the_guides_for_journeys_and_agent_texts_are_read_by_name() -> Tested {
 
 #[test]
 fn a_change_to_a_ci_job_has_a_guide_that_says_to_join_small_jobs() -> Tested {
-    let said = passed(read(&["ci"], Path::new("."))?)?;
+    let out = read(&["ci"], Path::new("."))?;
+    assert!(out.status.success(), "{out:?}");
+    let said = String::from_utf8(out.stdout)?;
     assert_eq!(said, include_str!("../text/guides/ci.md"));
     assert!(said.contains("Join small jobs"), "{said}");
     Ok(())
