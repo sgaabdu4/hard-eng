@@ -1,5 +1,9 @@
 Hard Eng is one program that checks the work of coding agents inside a project. It works with Claude Code, Codex and Antigravity.
 
+## New in 0.1.48
+
+- **Re-run of failed jobs:** when a re-run of only the failed jobs leaves other jobs at their older attempt, `decide` names the way out: re-run all jobs of the run.
+
 ## New in 0.1.47
 
 - **GitLab login token:** `decide` and `merge` on GitLab send the token as a Bearer token, so the login token of glab works as well as a personal, project or group token.

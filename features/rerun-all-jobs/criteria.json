@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "When a re-run of only the failed jobs leaves other jobs at an older attempt, decide names the way out: re-run all jobs of the run.",
+  "scope": "Only the words of the older-attempt refusal. Only the newest attempt still counts.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart TD\n  rerun[Re-run of<br/>failed jobs] --> decide[decide] --> refuse[older-attempt]",
+    "flowchart TD\n  rerun[Re-run of<br/>failed jobs] --> decide[decide] --> refuse[older-attempt] --> step[Next step:<br/>re-run all<br/>jobs]"
+  ],
+  "criteria": [
+    {
+      "id": "way-out",
+      "text": "A job carried over from attempt one is refused with older-attempt, and the line ends with the step to re-run all jobs of the run.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/decide.rs",
+        "test": "a_job_carried_over_by_a_rerun_of_failed_jobs_names_the_rerun_of_all_jobs"
+      }
+    }
+  ]
+}
