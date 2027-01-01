@@ -30,19 +30,8 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
     } else {
         Reader::new(design).values_of(path, text)
     };
-    if path.ends_with(".svg") {
-        let mut colours: Vec<Rgb> = values
-            .iter()
-            .flat_map(|(_, value)| typed(value))
-            .map(|(_, one)| one)
-            .filter(|one| !is_plain(*one) && !design.named.iter().any(|(_, own)| own == one))
-            .collect();
-        colours.sort_unstable();
-        colours.dedup();
-        // A drawing of three colours of its own or more is art, not an icon of the brand.
-        if colours.len() > 2 {
-            return Vec::new();
-        }
+    if path.ends_with(".svg") && is_art(&values, design) {
+        return Vec::new();
     }
     let mut found = Vec::new();
     for (line, value) in values {
@@ -69,6 +58,19 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
         }
     }
     found
+}
+
+/// A drawing of three colours of its own or more is art, not an icon of the brand.
+fn is_art(values: &[(u32, String)], design: &Design) -> bool {
+    let mut colours: Vec<Rgb> = values
+        .iter()
+        .flat_map(|(_, value)| typed(value))
+        .map(|(_, one)| one)
+        .filter(|one| !is_plain(*one) && !design.named.iter().any(|(_, own)| own == one))
+        .collect();
+    colours.sort_unstable();
+    colours.dedup();
+    colours.len() > 2
 }
 
 /// Each text of a manifest that may be a colour, with its line. Outside its texts JSON holds no quote.
@@ -233,6 +235,10 @@ pub(crate) fn stale(
         let Some(text) = git::project_text(root, &path) else {
             continue;
         };
+        let values = || Reader::new(&now).values_of(&path, &text);
+        if path.ends_with(".svg") && is_art(&values(), &now) {
+            continue;
+        }
         for (line, at) in text.lines().zip(1..) {
             for (_, colour) in typed(line) {
                 if let Some((name, old)) = gone.iter().find(|(_, old)| *old == colour) {
