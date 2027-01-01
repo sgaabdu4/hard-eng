@@ -3,7 +3,6 @@
   "outcome": "`hard-eng look` never says that nothing looks different when a changed phone screen was not looked at.",
   "scope": "The words of `look`. What it compares stays the same.",
   "undo": "Revert the commits of this request.",
-  "flow": "The way stays the same, and look now also names the phone screens that it did not see.",
   "criteria": [
     {
       "id": "native",

@@ -3,10 +3,6 @@
   "outcome": "A branch in a stack is pushed and opened as a request only while it holds the newest commit of the branch below, and each refusal names the step.",
   "scope": "The push reads the setting that gh pr create reads (branch.<name>.gh-merge-base) for the branch below; the guard of gh pr create and glab mr create asks for that setting when a request goes into a branch that this one is built on. Promotions, fixes for a release branch and pushes to other remotes are no stacks. The push does not fetch, so it judges what the last fetch or this push brings. Assumed: the branch below lives on origin.",
   "undo": "Revert the commit.",
-  "flow": [
-    "flowchart LR\n  A[branch on<br/>another one] --> B[judged on<br/>the default<br/>branch]",
-    "flowchart LR\n  A[branch on<br/>another one] --> C{newest of the<br/>branch below?}\n  C -- yes --> B[judged as<br/>before]\n  C -- no --> D[refused with<br/>the step]"
-  ],
   "criteria": [
     {
       "id": "push-stack",
