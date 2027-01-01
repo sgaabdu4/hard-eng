@@ -1187,7 +1187,7 @@ def refusal_aware(
         return {
             "error": str(error),
             "tokenRefused": True,
-            "firstReport": state.note_refusal(place.state),
+            "firstReport": state.note_refusal(place.state, str(error)),
         }
     state.clear_refusal(place.state)
     return payload

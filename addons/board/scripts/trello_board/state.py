@@ -140,11 +140,14 @@ def keep_posted(directory: Path, row: Obj, action_id: str) -> None:
     log_posted(directory, action_id, text(row.get("read")))
 
 
-def note_refusal(directory: Path) -> bool:
+def note_refusal(directory: Path, cause: str) -> bool:
+    """Whether this cause is new since the last request that went through."""
     marker = directory / "refused"
-    first = not marker.exists()
-    write_atomic(marker, "")
-    return first
+    told = marker.read_text().splitlines() if marker.exists() else []
+    if cause in told:
+        return False
+    write_atomic(marker, "\n".join([*told, cause]))
+    return True
 
 
 def clear_refusal(directory: Path) -> None:
