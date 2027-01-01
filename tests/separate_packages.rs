@@ -859,3 +859,22 @@ fn a_root_package_json_that_does_not_read_is_named_as_such() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_root_package_json_that_is_no_object_is_named_as_such() -> Tested {
+    let repo = project("separate-list-root", LISTED, &[])?;
+    change_both(&repo)?;
+    write(&repo.root, "package.json", "[]\n")?;
+    let more = "\"optionalDependencies\": {\"left-out\": \"1.0.0\"}, ";
+    write(&repo.root, "web/package.json", &manifest("web", more))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("is no strict JSON object")
+                && heard.contains("web/bun.lock does not match")
+                && !heard.contains("workspaces field"),
+            "{command}: {heard}"
+        );
+    }
+    Ok(())
+}
