@@ -2,7 +2,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 
 ## New in 0.1.44
 
-- **Newer version:** a session start asks for the newest public version once an hour instead of once a day, and a session whose start came before the answer, as on a new machine, hears of a newer one at the first message of the person after that answer came.
+- **Newer version:** a session start asks for the newest public version once an hour instead of once a day.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.44/text/pages/update.md).
 
