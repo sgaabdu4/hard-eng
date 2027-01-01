@@ -80,55 +80,59 @@ impl Split {
     }
 }
 
-/// The files that a mark in `.gitattributes` names by their folder or name. A mark that a made-up
-/// file of the same ending gets too, beside the folder of its `.gitattributes`, is one for every file, and it leaves no file out.
+/// The files that a mark in `.gitattributes` names by their folder or name. A mark that every file of the
+/// same ending gets, from a line of the top `.gitattributes` with no folder in its pattern, is one for every file, and it leaves no file out.
 fn marked(root: &Path, files: &[String]) -> Result<BTreeSet<String>, GitError> {
+    let has_mark = |text: &[u8]| {
+        MARKS
+            .iter()
+            .any(|mark| text.windows(mark.len()).any(|part| part == mark.as_bytes()))
+    };
     // Most projects give no such mark, and then Git need not start.
-    let folders: BTreeSet<&Path> = files
+    let is_marked = files
         .iter()
         .flat_map(|file| Path::new(file).ancestors().skip(1))
-        .filter(|folder| {
-            let text = std::fs::read(root.join(folder).join(".gitattributes")).unwrap_or_default();
-            MARKS
-                .iter()
-                .any(|mark| text.windows(mark.len()).any(|part| part == mark.as_bytes()))
-        })
-        .collect();
-    if folders.is_empty() {
+        .any(|folder| {
+            has_mark(&std::fs::read(root.join(folder).join(".gitattributes")).unwrap_or_default())
+        });
+    if !is_marked {
         return Ok(BTreeSet::new());
     }
-    let probes = |file: &str| {
-        let ending = Path::new(file)
+    let top = std::fs::read_to_string(root.join(".gitattributes")).unwrap_or_default();
+    let given = git::attributes(root, files, &MARKS)?;
+    let is_narrow = |file: &&String| {
+        let name = Path::new(file.as_str())
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let ending = Path::new(name)
             .extension()
             .and_then(|ending| ending.to_str());
-        let name = ending.map_or_else(|| "own".to_owned(), |ending| format!("own.{ending}"));
-        let above = folders
-            .iter()
-            .filter(|folder| Path::new(file).starts_with(folder));
-        // A mark of a folder's own `.gitattributes` is a folder mark, so its probe stands one folder up.
-        above
-            .map(|folder| {
-                folder
-                    .parent()
-                    .unwrap_or(folder)
-                    .join(format!("hard-eng-probe-{}", std::process::id()))
-                    .join(&name)
-            })
-            .filter_map(|probe| probe.to_str().map(str::to_owned))
-            .collect::<Vec<_>>()
-    };
-    let asked: BTreeSet<String> = files
-        .iter()
-        .flat_map(|file| probes(file))
-        .chain(files.iter().cloned())
-        .collect();
-    let given = git::attributes(root, &Vec::from_iter(asked), &MARKS)?;
-    let is_narrow = |file: &&String| {
-        let probes = probes(file);
+        let made_up = ending.map_or_else(|| "own".to_owned(), |ending| format!("own.{ending}"));
         MARKS.iter().any(|mark| {
-            let has = |path: &str| given.contains(&(path.to_owned(), (*mark).to_owned()));
-            has(file) && !probes.iter().any(|probe| has(probe))
+            given.contains(&((*file).clone(), (*mark).to_owned()))
+                && !is_for_every_file(&top, mark, &made_up)
         })
     };
     Ok(files.iter().filter(is_narrow).cloned().collect())
+}
+
+/// Whether a line of the top `.gitattributes` sets `mark` with a pattern that has no folder and fits `name`, as it fits every file of that ending.
+fn is_for_every_file(text: &str, mark: &str, name: &str) -> bool {
+    text.lines().any(|line| {
+        let mut words = line.split_whitespace();
+        let Some(pattern) = words.next() else {
+            return false;
+        };
+        // `**/` in front fits every folder, as no folder does.
+        let pattern = pattern.trim_start_matches("**/");
+        if pattern.starts_with('#') || pattern.contains('/') {
+            return false;
+        }
+        let sets = words.any(|word| word == mark || word == format!("{mark}=true"));
+        let glob = globset::GlobBuilder::new(pattern)
+            .literal_separator(true)
+            .build();
+        sets && glob.is_ok_and(|glob| glob.compile_matcher().is_match(name))
+    })
 }
