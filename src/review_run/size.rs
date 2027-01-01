@@ -178,9 +178,15 @@ pub(super) fn refuse_large(
         }
     }
     parts = left;
-    if parts.is_empty() && open.is_empty() {
+    let nearest = read.nearest();
+    let is_mixed = |part: &Part| {
+        let mut paths = part.sizes.keys();
+        let is_read = |path: &String| nearest.contains_key(path) && !unread.contains(path);
+        paths.clone().any(|path| unread.contains(path)) && paths.any(is_read)
+    };
+    if open.is_empty() && (parts.is_empty() || parts.iter().any(is_mixed)) {
         // The clean parts do not join to HEAD, so the rest is what no join of them holds.
-        let tree = objects.tree_with(start, read.nearest().iter())?;
+        let tree = objects.tree_with(start, nearest.iter())?;
         let from = git::unnamed_commit(top, &tree, Some(start))?;
         parts = by_files(objects, top, &from, head)?;
         parts.retain(|part| {

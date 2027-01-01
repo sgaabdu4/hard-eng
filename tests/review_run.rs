@@ -4347,6 +4347,44 @@ fn a_part_that_was_read_and_repaired_is_not_in_the_next_list() -> Tested {
     Ok(())
 }
 
+/// #2130: a commit of the branch alone before the repair of a part is picked does not bring the read parts back.
+#[test]
+fn a_branch_commit_before_the_picked_repair_asks_only_what_no_round_read() -> Tested {
+    for is_read in [true, false] {
+        let lab = Lab::new(&format!("review-parts-between-{is_read}"))?;
+        lab.git(&["switch", "-q", "-C", "work", "main"])?;
+        for (file, row) in [("src/a.ts", "first"), ("b.ts", "second"), ("c.ts", "third")] {
+            lab.commit(file, &code(row, 300))?;
+        }
+        let found = parts(&lab.review(&[])?)?;
+        let [first, second, third] = &found[..] else {
+            return Err("not three parts".into());
+        };
+        lab.reply_on_part(second, NONE)?.is(0, "clean");
+        if is_read {
+            lab.reply_on_part(third, NONE)?.is(0, "clean");
+        }
+        lab.reply_on_part(first, &must_fix("src/a.ts"))?
+            .is(1, "repair");
+        write(&first.folder, "src/a.ts", &code("mended", 300))?;
+        let folder = hard_eng::git::path_text(&first.folder)?;
+        lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+        lab.reply_on_part(first, NONE)?.is(0, "clean");
+        lab.commit("README.md", "branch only\n")?;
+        lab.git(&["cherry-pick", "work-part-1"])?;
+        let said = lab.review(&[])?;
+        let asked: Vec<String> = parts(&said)?.into_iter().map(|part| part.told).collect();
+        let left = if is_read {
+            ", 0 new lines"
+        } else {
+            ", 300 new lines"
+        };
+        assert!(asked.iter().all(|told| told.contains(left)), "{said:?}");
+        assert_eq!(asked.len(), 1, "{said:?}");
+    }
+    Ok(())
+}
+
 #[test]
 fn a_damaged_record_is_named_and_not_taken_for_no_review() -> Tested {
     let lab = large("review-parts-damaged")?;
