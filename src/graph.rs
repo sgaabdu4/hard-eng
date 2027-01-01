@@ -244,12 +244,32 @@ pub(crate) fn packages_of(root: &Path, listed: &BTreeSet<String>) -> BTreeSet<St
 }
 
 /// The list `packages` of hard-eng.json. A file that cannot be read lists none, and `work::load` refuses it.
+static SEPARATE: std::sync::Mutex<BTreeMap<PathBuf, BTreeSet<String>>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The list is read once for each folder in a run, because many parts ask for it.
 pub(crate) fn separate(root: &Path) -> BTreeSet<String> {
-    let project = Project::optional(root).ok().flatten();
-    project
-        .into_iter()
-        .flat_map(|project| project.packages)
-        .collect()
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let mut read = SEPARATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let listed = read.entry(key).or_insert_with(|| {
+        let project = Project::optional(root).ok().flatten();
+        project
+            .into_iter()
+            .flat_map(|project| project.packages)
+            .collect()
+    });
+    listed.clone()
+}
+
+/// The list that a caller read itself, kept for the others.
+pub(crate) fn keep_separate(root: &Path, listed: &BTreeSet<String>) {
+    let key = root.canonicalize().unwrap_or_else(|_| root.to_owned());
+    let mut read = SEPARATE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    read.insert(key, listed.clone());
 }
 
 /// Judges the lock of each folder of `packages` and adds the folders that its packages come from by a path.

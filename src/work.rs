@@ -473,6 +473,7 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let project = crate::project::Project::optional(&root)
         .map_err(|error| CheckError(format!("{error}. Next step: correct hard-eng.json.")))?;
     let separate: BTreeSet<String> = project.into_iter().flat_map(|one| one.packages).collect();
+    graph::keep_separate(&root, &separate);
     let git::Compared {
         asked: asked_base,
         from: base,
