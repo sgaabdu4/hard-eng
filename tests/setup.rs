@@ -471,6 +471,74 @@ fn setup_links_each_add_on_as_a_skill_of_the_user_and_keeps_a_folder_of_the_user
     Ok(())
 }
 
+/// Runs tests of the board add-on on the scripts that this program links for the user, so that a change of the add-on
+/// is judged through the program that carries it.
+#[track_caller]
+fn board_of_this_program(name: &str, test: &str) {
+    let ran = || -> Result<(bool, String), Box<dyn Error>> {
+        let repo = bare_project(name, &[("note.txt", "a\n")])?;
+        setup(&repo)?;
+        let top = repo.root.parent().ok_or("no folder above")?.join("board");
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("addons/board/tests");
+        fs::create_dir_all(top.join("tests"))?;
+        for file in fs::read_dir(tests)? {
+            let file = file?;
+            if file.file_type()?.is_file() {
+                fs::copy(file.path(), top.join("tests").join(file.file_name()))?;
+            }
+        }
+        let skill = repo
+            .xdg
+            .join("hard-eng/home/.agents/skills/trello-coordinator");
+        symlink(skill.join("scripts"), top.join("scripts"))?;
+        let out = Command::new("python3")
+            .args([
+                "-I",
+                "-B",
+                "tests/run.py",
+                "--one",
+                "tests",
+                "report.json",
+                test,
+            ])
+            .current_dir(&top)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").ok_or("no PATH")?)
+            .env("TMPDIR", &top)
+            .output()?;
+        let report = fs::read_to_string(top.join("report.json"))?;
+        let report: serde_json::Value = serde_json::from_str(&report)?;
+        let passed = report["passed"] == serde_json::json!([test]);
+        Ok((passed, text(&out.stdout) + &text(&out.stderr)))
+    };
+    let (passed, said) = ran().unwrap_or_else(|error| (false, error.to_string()));
+    assert!(passed, "{test}: {said}");
+}
+
+#[test]
+fn a_reply_of_the_linked_board_add_on_hides_no_request_that_came_after_the_read() {
+    board_of_this_program(
+        "board-reply",
+        "test_requests.Requests.test_our_reply_hides_no_request_that_came_after_the_read",
+    );
+}
+
+#[test]
+fn the_linked_board_add_on_lists_a_picture_or_description_edit_by_hand() {
+    board_of_this_program(
+        "board-picture",
+        "test_requests.Requests.test_a_picture_or_description_by_hand_is_listed",
+    );
+}
+
+#[test]
+fn the_linked_board_add_on_says_what_of_a_refused_request_is_the_cause() {
+    board_of_this_program(
+        "board-refusal",
+        "test_faults.Faults.test_a_401_names_what_trello_refused",
+    );
+}
+
 #[test]
 fn with_no_packages_installed_setup_stops_before_the_commit() -> Fine {
     let repo = old_project("setup-bare")?;
