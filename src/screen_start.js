@@ -223,6 +223,11 @@
       apply: (target, own, values) => after(Reflect.apply(target, own, values)),
     });
   };
+  // An animation of a script tells no event, so each is read when it is made.
+  wrap(Element.prototype, "animate", (animation) => {
+    kept.intro([animation]);
+    return animation;
+  });
   wrap(window.IDBFactory?.prototype, "open", (request) => count(request, ["success", "error"]));
   wrap(window.IDBDatabase?.prototype, "transaction", (work) => count(work, ["complete", "abort"]));
   for (const name of ["add", "put"]) {
