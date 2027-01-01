@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 type Tested = Result<(), Box<dyn Error>>;
 
 const SERVER: &str = r#"
+import { appendFileSync } from "node:fs";
 const mark = process.env.MARK;
 if (mark) await Bun.write(mark, "started");
 Bun.serve({
@@ -30,6 +31,7 @@ Bun.serve({
     if (path === "/end") process.exit(4);
     if (mark && path === "/a.html") await Bun.write(mark, "asked");
     if (path === "/late.js") {
+      if (mark) appendFileSync(mark + ".late", "x");
       await Bun.sleep(1600);
       return new Response("", { headers: { "content-type": "text/javascript" } });
     }
@@ -674,6 +676,36 @@ fn a_page_changed_to_stay_white_over_a_second_is_new() -> Tested {
     project
         .run(&words)?
         .says(1, &[], &["/ at 390 px: the page stays white for 1."]);
+    Ok(())
+}
+
+#[test]
+fn a_white_page_is_measured_again_on_the_next_run_and_not_kept() -> Tested {
+    let project = Project::new(
+        "sa-again",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            ("server.ts", SERVER),
+            ("index.html", &page("", "home")),
+        ],
+    )?;
+    let base = project.head()?;
+    let held = page("<script src=/late.js></script>", "home");
+    project.commit(&[("index.html", &held)])?;
+    let browser = project.browser()?;
+    let kept = ["--setting", "MARK", "--closed", "--browser", &browser];
+    let words = form(
+        &base,
+        &[&kept[..], &["--route", "/", "--width", "390"]].concat(),
+    );
+    let white = "/ at 390 px: the page stays white for 1.";
+    project.run(&words)?.says(1, &[], &[white]);
+    let asked = project.mark().with_extension("late");
+    fs::remove_file(&asked)?;
+    project
+        .run(&words)?
+        .says(1, &[], &["0 screens measured now", white]);
+    assert!(asked.exists(), "the white page was not loaded again");
     Ok(())
 }
 

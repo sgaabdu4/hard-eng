@@ -86,14 +86,14 @@ impl<'a> Kept<'a> {
     }
 
     /// The stored times to the first content of a page at the base and at the head, which were measured together.
-    pub(crate) fn read_white(&self, route: &str) -> Option<[Option<u32>; 2]> {
+    pub(crate) fn read_white(&self, route: &str) -> Option<(Option<u32>, u32)> {
         let Lookup::Report(bytes) = self.store.lookup(&self.white(route)) else {
             return None;
         };
         serde_json::from_slice(&bytes).ok()
     }
 
-    pub(crate) fn save_white(&self, route: &str, times: [Option<u32>; 2]) {
+    pub(crate) fn save_white(&self, route: &str, times: (Option<u32>, u32)) {
         if let Ok(bytes) = serde_json::to_vec(&times) {
             let _ = self.store.save_report(&self.white(route), &bytes);
         }
