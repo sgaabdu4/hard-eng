@@ -139,7 +139,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "journeys-share-data",
-        "these journeys run in order and use what an earlier one left, so one fault fails the rest and none can run alone. Give each journey its own data, made in a fixture or a beforeEach",
+        "these journeys run in order on data an earlier one left, so one fault fails the rest. Give each its own data, made in a fixture or a beforeEach",
     ),
     (
         "no-local-backend",
@@ -175,7 +175,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "real-second-waits",
-        "the test waits real seconds, so each run is slow. Wait for the event that it needs, or replace the wait itself: vi or jest useFakeTimers for setTimeout, fakeAsync for Future.delayed, a patch of time.sleep",
+        "the test waits real seconds, so each run is slow. Wait for the event it needs, or fake that wait: useFakeTimers, fakeAsync or a patch of time.sleep",
     ),
     (
         "rust-switch-off-guards",
