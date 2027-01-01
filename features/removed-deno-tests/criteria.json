@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "outcome": "A Deno test removed on purpose, while the code it tested changed, no longer fails test-rules with a claim that nothing it imports changed.",
+  "scope": "The removed-test rule for test files that only Deno can run. Assumed: only relative imports of the old test file count; imports of those files and names from an import map are not followed, so such a case stays a finding as before.",
+  "undo": "Revert the commit of this request.",
+  "flow": [
+    "flowchart LR\n  A[removed<br/>Deno test] --> B{changed file<br/>in Bun graph?}\n  B -->|no| F[finding]\n  B -->|yes| N[not loaded]",
+    "flowchart LR\n  A[removed<br/>Deno test] --> B{changed file<br/>in Bun graph<br/>or relative<br/>import?}\n  B -->|no| F[finding]\n  B -->|yes| N[not loaded]"
+  ],
+  "criteria": [
+    {
+      "id": "relative-import-changed",
+      "text": "A removed Deno test whose file imports a changed file by a relative path is no finding; a changed file that only a bare name matches, or an unrelated changed file, keeps the finding.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/removed_tests.rs",
+        "test": "a_removed_deno_test_whose_relative_import_changed_is_no_finding"
+      }
+    }
+  ]
+}
