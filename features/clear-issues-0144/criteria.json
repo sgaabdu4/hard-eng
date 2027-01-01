@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
-  "outcome": "Version 0.1.44 repairs review, database count, plan proof, board and decision faults, and adds checks for slow intros, colours outside DESIGN.md, reversed promises and what nobody asked for.",
-  "scope": "One row for each line of the notes of 0.1.44 and one for the board repair from review. Before is 0.1.41 or 0.1.43, after is this change; times were taken on shared cores. Assumed: black and white belong to every design, and a drawing of three colours or more is art.",
+  "outcome": "Version 0.1.46 repairs review, database count, plan proof, board and decision faults, and adds checks for slow intros, colours outside DESIGN.md, reversed promises and what nobody asked for.",
+  "scope": "One row for each line of the notes of 0.1.46 and one for the board repair from review. Before is 0.1.41 or 0.1.43, after is this change; times were taken on shared cores. Assumed: black and white belong to every design, and a drawing of three colours or more is art.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
@@ -24,7 +24,7 @@
     },
     {
       "id": "asked-for",
-      "text": "Round one asks whether each new thing a person sees was asked for. The first brief is 1 line longer (291 characters, about 65 tokens); later briefs are the same.",
+      "text": "Round one asks whether each new thing a person sees was asked for. The first brief is 1 line longer (324 characters, about 80 tokens; a real brief grew from 5505 to 5830 bytes); later briefs are the same.",
       "proof": {
         "kind": "test",
         "file": "tests/review_run.rs",
@@ -78,7 +78,7 @@
     },
     {
       "id": "board-replies",
-      "text": "A reply of the board add-on leaves a comment that came in after the last check. The tests of the add-on go from 229 to 236.",
+      "text": "A reply of the board add-on leaves a comment that came in after the last check. The tests of the add-on go from 229 to 239.",
       "proof": {
         "kind": "test",
         "file": "tests/setup.rs",
@@ -87,7 +87,7 @@
     },
     {
       "id": "board-pictures",
-      "text": "A picture or description edit by hand from the shared account is listed. One read of the card's actions is added after an upload and after a description write, none per check.",
+      "text": "A picture or description edit by hand from the shared account is listed. One read of the card's actions is added after a description write, none after an upload and none per check.",
       "proof": {
         "kind": "test",
         "file": "tests/setup.rs",
