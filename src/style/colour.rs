@@ -26,15 +26,7 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
         return Vec::new();
     }
     let values = if path.ends_with("manifest.json") || path.ends_with(".webmanifest") {
-        let lines = text.lines().zip(1..);
-        lines
-            .flat_map(|(line, at)| {
-                let strings = line.split('"').skip(1).step_by(2);
-                // An address such as `/#add` is no colour.
-                let colours = strings.filter(|value| value.starts_with(['#', 'r', 'h']));
-                colours.map(move |value| (at, value.to_owned()))
-            })
-            .collect()
+        manifest_colours(text)
     } else {
         Reader::new(design).values_of(path, text)
     };
@@ -74,6 +66,30 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
                     hex(*near)
                 )),
             });
+        }
+    }
+    found
+}
+
+/// Each text of a manifest that may be a colour, with its line. Outside its texts JSON holds no quote.
+fn manifest_colours(text: &str) -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    let (mut rest, mut line) = (text, 1);
+    while let Some(at) = rest.find('"') {
+        let (Some(before), Some(from)) = (rest.get(..at), rest.get(at..)) else {
+            break;
+        };
+        line += before
+            .bytes()
+            .fold(0, |sum, byte| sum + u32::from(byte == b'\n'));
+        let mut texts = serde_json::Deserializer::from_str(from).into_iter::<String>();
+        let Some(Ok(value)) = texts.next() else {
+            break;
+        };
+        rest = from.get(texts.byte_offset()..).unwrap_or_default();
+        // An address such as `/#add` is no colour.
+        if value.starts_with(['#', 'r', 'h']) {
+            found.push((line, value));
         }
     }
     found

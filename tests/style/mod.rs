@@ -282,6 +282,17 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
         ["public/mark.svg:2 ui-colour-outside-design (own-rules)"]
     );
     put(&repo, "public/mark.svg", mark("#000"))?;
+    // A manifest is read as JSON, so a quote inside one of its texts hides no colour.
+    put(
+        &repo,
+        "app/manifest.json",
+        "{\n  \"name\": \"5\\\" shop\", \"theme_color\": \"#5a2d75\"\n}\n",
+    )?;
+    assert_eq!(
+        own(&repo)?,
+        ["app/manifest.json:2 ui-colour-outside-design (own-rules)"]
+    );
+    put(&repo, "app/manifest.json", start)?;
     put(&repo, "docs/brand.md", "The brand colour is #4F2468.\n")?;
     // A copy is found by its value, however it is written.
     put(&repo, "web/c.css", ".c {\n  color: rgb(79,36,104);\n}\n")?;
