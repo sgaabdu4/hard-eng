@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "outcome": "A change that moves an app with its own lock file into one workspace lock can be checked by apps, screen and look, because the base app gets its packages.",
+  "scope": "Where the packages of a commit are installed for apps. Stops and the frozen install are unchanged. Assumed: a root lock file wins over the lock file of the app folder.",
+  "undo": "Revert the commit of this request.",
+  "flow": "The way stays the same because only the folder of the install changes when the root has no lock file.",
+  "criteria": [
+    {
+      "id": "own-lock",
+      "text": "A base app with its own lock file and no root lock serves its page with its packages, and a stale app lock stops the run with the lock file step.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/apps.rs",
+        "test": "a_base_app_with_its_own_lock_gets_its_packages_after_a_move_to_one_lock"
+      }
+    },
+    {
+      "id": "root-lock-unchanged",
+      "text": "A project with one root lock still serves both apps and an app folder of its workspace.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/apps.rs",
+        "test": "each_app_serves_its_own_commit_and_sees_only_what_was_named"
+      }
+    }
+  ]
+}
