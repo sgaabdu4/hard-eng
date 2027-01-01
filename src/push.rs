@@ -215,6 +215,7 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
             .collect(),
         full,
         remote,
+        request_bases: std::sync::OnceLock::new(),
     };
     let mut all = Summary {
         passed: true,
@@ -405,6 +406,8 @@ struct Push<'a> {
     work: Option<Work>,
     /// The commit of each branch that this push brings.
     pushed: BTreeMap<String, String>,
+    /// The base of each request that the settings of the clone name, read once for all branches of the push.
+    request_bases: std::sync::OnceLock<Vec<(String, String)>>,
 }
 
 pub(crate) fn is_proto(branch: &str) -> bool {

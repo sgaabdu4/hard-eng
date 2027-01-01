@@ -40,7 +40,13 @@ impl Push<'_> {
         if !may_name_a_base(&self.full) {
             return Ok(None);
         }
-        let notes = git::request_bases(&self.full)?;
+        let notes = match self.request_bases.get() {
+            Some(notes) => notes.clone(),
+            None => {
+                let notes = git::request_bases(&self.full)?;
+                self.request_bases.get_or_init(|| notes).clone()
+            }
+        };
         if notes.is_empty() {
             return Ok(None);
         }
