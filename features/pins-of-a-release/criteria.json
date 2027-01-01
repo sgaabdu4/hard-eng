@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "outcome": "A release from the base branch into main keeps the pin rows that their own requests proved, and the local verify shows a plan refusal that the host would print.",
+  "scope": "How plan judges pin rows against a base that a landing of the base branch is ahead of, and what the local verify prints of changed criteria files. Regression rows, decide and the run of the host are unchanged. Assumed: a commit of the base branch on the remote has passed its own request. Assumed: the local verify judges changed criteria files only when every change is committed.",
+  "undo": "Revert the two commits of #2008 and this plan.",
+  "flow": [
+    "flowchart LR\n  R[Pin row] --> B{Main holds<br/>its test}\n  B -->|no| X[Refused]",
+    "flowchart LR\n  R[Pin row] --> B{Main or a<br/>landing of<br/>the base<br/>branch holds<br/>the row}\n  B -->|yes| P[Holds]\n  B -->|no| X[Refused]"
+  ],
+  "criteria": [
+    {
+      "id": "landed-pin",
+      "text": "A pin row that the base branch holds passes against main, and a pin row added after it whose test main lacks is still refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/plan_run.rs",
+        "test": "a_pin_that_landed_on_the_base_branch_holds_in_a_release_and_a_later_one_does_not"
+      }
+    },
+    {
+      "id": "verify-tells",
+      "text": "The local verify fails with the proof-failed line for a pin whose test the base lacks, and passes without it for a pin of a test the base holds.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/push.rs",
+        "test": "the_local_verify_tells_of_a_pin_whose_test_the_base_lacks"
+      }
+    }
+  ]
+}
