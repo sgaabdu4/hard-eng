@@ -641,3 +641,47 @@ fn a_folder_name_that_the_written_jobs_cannot_hold_is_refused() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn each_listed_folder_that_is_not_ready_is_named_in_one_run() -> Tested {
+    let two = "{\"schema_version\": 1, \"packages\": [\"app\", \"web\"]}\n";
+    let mut repo = project("separate-two-not-ready", two, &[])?;
+    for file in [
+        "package.json",
+        "bun.lock",
+        "tsconfig.json",
+        "bunfig.toml",
+        "setup.ts",
+        "src/title.ts",
+    ] {
+        let text = fs::read_to_string(repo.root.join("web").join(file))?;
+        write(&repo.root, &format!("app/{file}"), &text)?;
+    }
+    commit(&mut repo)?;
+    change_both(&repo)?;
+    fs::remove_dir_all(repo.root.join("web/node_modules"))?;
+    for command in ["check", "verify"] {
+        let heard = said(&repo, command, 1)?;
+        assert!(
+            heard.contains("no packages are installed in app, web")
+                && heard.contains("run bun install in app and in web"),
+            "{command}: {heard}"
+        );
+    }
+    write(
+        &repo.root,
+        ".gitignore",
+        "node_modules\napp/bun.lock\nweb/bun.lock\n",
+    )?;
+    git(
+        &repo.root,
+        &["rm", "-q", "--cached", "app/bun.lock", "web/bun.lock"],
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(
+        heard.contains("app/bun.lock is not a file of the project")
+            && heard.contains("web/bun.lock is not a file of the project"),
+        "{heard}"
+    );
+    Ok(())
+}
