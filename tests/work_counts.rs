@@ -199,7 +199,8 @@ fn check_reads_the_settings_file_of_the_base_once_when_a_change_reads_the_enviro
 }
 
 #[test]
-fn check_reads_at_the_base_only_the_changed_workflow_for_its_jobs_without_a_time_limit() -> Tested {
+fn check_asks_git_for_no_base_text_for_the_jobs_without_a_time_limit_of_a_changed_workflow()
+-> Tested {
     use std::os::unix::fs::PermissionsExt;
     let mut repo = ready("work-counts-job-limits")?;
     let old = "name: ci\non: push\npermissions: {}\njobs:\n  test:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - run: echo test\n";
@@ -234,11 +235,8 @@ fn check_reads_at_the_base_only_the_changed_workflow_for_its_jobs_without_a_time
     let all =
         format!("ls-tree -r -z {base} -- .github/workflows/ci.yml packages/shared/src/text.ts");
     assert!(!log.lines().any(|line| line.ends_with(&all)), "{log}");
+    // The check read the base's text for its added lines already, so the rule asks Git for nothing more.
     let one = format!("ls-tree -r -z {base} -- .github/workflows/ci.yml");
-    assert_eq!(
-        log.lines().filter(|line| line.ends_with(&one)).count(),
-        1,
-        "{log}"
-    );
+    assert!(!log.lines().any(|line| line.ends_with(&one)), "{log}");
     Ok(())
 }

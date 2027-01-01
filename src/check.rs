@@ -417,8 +417,17 @@ fn attempt(
         &loaded.base,
         &loaded.changes,
         |_| true,
-        |path| own_rules::keeps(&loaded.root, path),
+        |path| own_rules::keeps(&loaded.root, path) || languages::is_workflow(path),
     )?;
+    // The job-limit rule compares the jobs of a changed workflow with those of the base, so the texts read here serve it.
+    let old_workflows: BTreeMap<String, Option<String>> = texts
+        .iter()
+        .filter(|(path, _)| languages::is_workflow(path))
+        .map(|(path, both)| (path.clone(), both.before.clone()))
+        .collect();
+    texts.retain(|path, _| {
+        !old_workflows.contains_key(path) || own_rules::keeps(&loaded.root, path)
+    });
     let added = std::sync::Arc::new(added);
     let scope = crate::verify::scope(&loaded)?;
     let mut expected = jobs::planned(
@@ -472,6 +481,7 @@ fn attempt(
         listed: context.listed.clone(),
         store: store.cloned(),
         proof,
+        old_workflows,
     });
 
     let mut unkept = None;
