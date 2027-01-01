@@ -564,7 +564,8 @@ fn a_badge_whose_words_break_into_two_lines_is_new() -> Fine {
     let tiles = format!(
         "<main style='padding:16px'><div style='display:grid;grid-template-columns:110px 110px;gap:8px'><div style='{pill}'>Free returns within 30 days</div><div style='{pill}'>Two year warranty</div></div></main>"
     );
-    let meant = one_page(&[&whole, &kept, &text, &note, &chat, &tiles]);
+    let prose = "<main style='padding:16px'><p style='width:360px'>To undo the work, run the command <code style='background:#eee;border-radius:6px'>git worktree remove --force</code> and then switch back.</p></main>";
+    let meant = one_page(&[&whole, &kept, &text, &note, &chat, &tiles, prose]);
     let lined = format!(
         "<main style='padding:16px'><div style='display:flex;width:70px'><span style='{pill}'>Payment unconfirmed</span></div></main>"
     );

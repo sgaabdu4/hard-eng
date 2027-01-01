@@ -367,13 +367,25 @@
       (isColumns && !["auto", "normal", "stretch"].includes(own.justifySelf))
     );
   };
+  /** An inline element whose first line carries text of its parent before it, as a word of running text does. */
+  const isInProse = (element) => {
+    const first = element.getClientRects()[0];
+    for (let at = element.previousSibling; at && first; at = at.previousSibling) {
+      if (at.nodeType === Node.TEXT_NODE && at.textContent.trim() === "") continue;
+      const range = document.createRange();
+      range.selectNodeContents(at);
+      const last = [...range.getClientRects()].at(-1);
+      return Boolean(last) && last.bottom > first.top + 1 && last.top < first.bottom - 1;
+    }
+    return false;
+  };
   /** A drawn, rounded tag of a few words, such as a state beside a value. */
   const isBadge = (element) =>
     element.children.length === 0 &&
-    !element.closest(CONTROLS) &&
-    (style(element).display.startsWith("inline") || isRowItem(element)) &&
     CORNERS.every((corner) => parseFloat(style(element)[`border${corner}Radius`]) > 0) &&
-    isBoxed(element);
+    !element.closest(CONTROLS) &&
+    isBoxed(element) &&
+    ((style(element).display.startsWith("inline") && !isInProse(element)) || isRowItem(element));
   /** A drawn button or badge whose few words do not stand on one line. */
   const wrappedLabel = () => {
     const ownTexts = new Map();
