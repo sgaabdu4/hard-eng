@@ -837,7 +837,7 @@ fn a_listed_folder_is_judged_whatever_the_state_of_the_root() -> Tested {
         let heard = said(&repo, command, 1)?;
         assert!(
             heard.contains("web/bun.lock does not match web/package.json")
-                && heard.contains("no package was found"),
+                && heard.contains("is no strict JSON"),
             "{command}: {heard}"
         );
     }
