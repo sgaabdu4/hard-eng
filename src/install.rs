@@ -62,11 +62,17 @@ pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>)
     made(name, existing, from_top.as_deref()).ok().flatten()
 }
 
+/// The style is an extra, so a link or a file at its folder leaves it out.
+fn is_left_for_folder(root: &Path, name: &str) -> bool {
+    name == STARTERS[0].0 && refuse_no_folder(root, ".claude/output-styles").is_err()
+}
+
 /// The files for agents that install would write in another way: a hook or a rule is out, or a setting switches them off.
 pub(crate) fn changed_by_install(root: &Path) -> Vec<&'static str> {
     let is_other = |name: &&str| {
         let held = fs::read_to_string(root.join(name)).ok();
-        let is_left_out = held.is_none() && *name == "AGENTS.override.md";
+        let is_left_out =
+            held.is_none() && (*name == "AGENTS.override.md" || is_left_for_folder(root, name));
         // Install does not move a block below other text, and it holds there too.
         let is_below = |text: &String| {
             // A formatter wraps the words.
@@ -298,8 +304,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         if starter(name).is_some() && fs::symlink_metadata(&path).is_ok() {
             continue;
         }
-        // The style is an extra, so a link or a file at its folder leaves it out.
-        if name == STARTERS[0].0 && refuse_no_folder(root, ".claude/output-styles").is_err() {
+        if is_left_for_folder(root, name) {
             continue;
         }
         let old = read(&path, name)?;

@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use support::write;
@@ -1328,6 +1328,21 @@ fn a_first_push_with_changed_files_of_hard_eng_is_refused() -> Tested {
         let line = format!("{file}: pinned-program-files: ");
         assert!(told.contains(&line), "{file}: {told}");
         write(&project.root, file, &kept)?;
+    }
+    // Install leaves the reply style out where its folder is a link or a file, so nothing is owed.
+    let styles = project.root.join(".claude/output-styles");
+    for is_link in [true, false] {
+        fs::remove_dir_all(&styles)?;
+        if is_link {
+            write(&project.root, "shared/keep.md", "kept\n")?;
+            symlink("../shared", &styles)?;
+        } else {
+            write(&project.root, ".claude/output-styles", "own\n")?;
+        }
+        let (_, told) = checked()?;
+        assert!(!told.contains("plain-ste.md"), "{told}");
+        fs::remove_file(&styles)?;
+        project.installed()?;
     }
     let block = project.read("AGENTS.md")?;
     for own in [
