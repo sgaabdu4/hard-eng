@@ -15,6 +15,10 @@ jobs:
   pins:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      # The releases of the pinned tools are read through GitHub's API.
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,9 +27,15 @@ jobs:
         run: rustup toolchain install
       - name: Build the program
         run: cargo build --release --locked
+      - name: Install the pinned tools, as Bun, which reads the npm registry
+        run: target/release/hard-eng tools install
       - name: Ask which pinned tools are behind
         run: |
+          target/release/hard-eng packages refresh
           target/release/hard-eng versions refresh
-          said=$(target/release/hard-eng versions 2>&1) || true
+          code=0
+          said=$(target/release/hard-eng versions 2>&1) || code=$?
           printf '%s\n' "$said"
-          ! printf '%s\n' "$said" | grep -E '^(overdue|fault) tool '
+          # 2: the registries were not all read. 1: something is late, which counts here only for a tool.
+          [ "$code" -le 1 ] || exit "$code"
+          ! printf '%s\n' "$said" | grep -E '^(overdue|fault|not known) tool '
