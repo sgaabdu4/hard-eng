@@ -96,47 +96,12 @@ pub(crate) fn programs(loaded: &crate::work::Loaded) -> (Option<String>, Vec<Str
     )
 }
 
-/// `programs` for a push: the changes from `judged` to `tree` in the project folder `full`, which may lie below the top
-/// of its clone. Git names each path from the top.
-pub(crate) fn in_push(
-    full: &Path,
-    judged: &str,
-    tree: &str,
-) -> Result<Option<String>, crate::work::CheckError> {
-    let changed = git::changes_between(full, judged, tree)?;
-    // The top is known from before, so this starts no Git.
-    let top = git::repository(full)?;
-    let below = full.strip_prefix(&top).unwrap_or(Path::new(""));
-    let prefix = below
-        .to_str()
-        .filter(|below| !below.is_empty())
-        .map_or_else(String::new, |below| format!("{below}/"));
-    let changes: Vec<Change> = changed
-        .into_iter()
-        .filter_map(|change| {
-            let path = change.path.strip_prefix(prefix.as_str())?.to_owned();
-            Some(Change { path, ..change })
-        })
-        .collect();
-    let on_mac = || {
-        let loaded = crate::work::load(full, judged);
-        loaded
-            .map(|loaded| crate::apple::judged(&loaded))
-            .unwrap_or_default()
-    };
-    // The pushed tree is judged, not the files of the checkout.
-    // Each file is read once: the pubspec of an app counts for each file of its platform folders.
-    let known = std::cell::RefCell::new(std::collections::HashMap::new());
-    let read = |path: &str| {
-        if let Some(text) = known.borrow().get(path) {
-            return Option::clone(text);
-        }
-        let bytes = git::file_at(full, tree, path).ok().flatten();
-        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
-        known.borrow_mut().insert(path.to_owned(), text.clone());
-        text
-    };
-    Ok(programs_in(full, judged, &changes, (&on_mac, &read)).0)
+/// `programs` for a push: the changes from `judged` in the project folder `full`, which `OfTree` loaded already. The
+/// push judges stored results only where the checkout is the pushed tree, so its files are read from the disk.
+pub(crate) fn in_push(full: &Path, judged: &str, loaded: &crate::work::Loaded) -> Option<String> {
+    let on_mac = || crate::apple::judged(loaded);
+    let read = |path: &str| git::project_text(full, path);
+    programs_in(full, judged, &loaded.changes, (&on_mac, &read)).0
 }
 
 /// The text of a file of the judged tree, by its path from the project folder.
@@ -169,16 +134,48 @@ pub(crate) fn programs_in(
     if candidates.is_empty() {
         return (None, Vec::new());
     }
-    let has_swift = candidates.iter().any(|(_, name)| *name == "Swift");
-    let on_mac = if has_swift { on_mac() } else { BTreeSet::new() };
-    let mut found: Vec<&str> = candidates
+    // Each file is read once: the pubspec of an app counts for each file of its platform folders.
+    let known = std::cell::RefCell::new(std::collections::HashMap::new());
+    let read = |path: &str| -> Option<String> {
+        if let Some(text) = known.borrow().get(path) {
+            return Option::clone(text);
+        }
+        let text = read(path);
+        known.borrow_mut().insert(path.to_owned(), text.clone());
+        text
+    };
+    let read: &Read<'_> = &read;
+    let of_project = |text: Option<String>| {
+        text.and_then(|text| crate::project::Project::partial(&text).ok())
+            .map(|project| project.not_judged)
+            .unwrap_or_default()
+    };
+    let at_base = std::cell::OnceCell::new();
+    let before = || {
+        at_base.get_or_init(|| {
+            let bytes = git::blob_at(root, base, crate::project::FILE).ok();
+            of_project(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
+        })
+    };
+    let named = std::cell::OnceCell::new();
+    let named = || named.get_or_init(|| of_project(read(crate::project::FILE)));
+    let is_new = |name: &str| before().get(name) != named().get(name);
+    // A language that hard-eng.json names now and at the base needs no more reading of its files.
+    let left: Vec<(&str, &str)> = candidates
         .into_iter()
-        .filter(|(path, _)| {
-            !on_mac.contains(*path)
-                && !is_foreign(root, path)
+        .filter(|(path, name)| {
+            !is_foreign(root, path)
                 && !is_flutter_shell(read, path)
+                && (!named().contains_key(*name) || is_new(name))
                 && !is_written(read, path)
         })
+        .collect();
+    // The files that a Mac judges are asked for only when Swift is left.
+    let has_swift = left.iter().any(|(_, name)| *name == "Swift");
+    let on_mac = if has_swift { on_mac() } else { BTreeSet::new() };
+    let mut found: Vec<&str> = left
+        .into_iter()
+        .filter(|(path, _)| !on_mac.contains(*path))
         .map(|(_, name)| name)
         .collect();
     found.sort_unstable();
@@ -186,16 +183,7 @@ pub(crate) fn programs_in(
     if found.is_empty() {
         return (None, Vec::new());
     }
-    let named = read(crate::project::FILE)
-        .and_then(|text| crate::project::Project::partial(&text).ok())
-        .map(|project| project.not_judged)
-        .unwrap_or_default();
-    let before = git::blob_at(root, base, crate::project::FILE)
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .and_then(|text| crate::project::Project::partial(&text).ok())
-        .map(|project| project.not_judged)
-        .unwrap_or_default();
+    let named = named();
     let (told, left): (Vec<&str>, Vec<&str>) = found
         .into_iter()
         .partition(|name| named.contains_key(*name));
@@ -208,7 +196,7 @@ pub(crate) fn programs_in(
     });
     let told = told
         .into_iter()
-        .filter(|name| before.get(*name) != named.get(*name))
+        .filter(|name| is_new(name))
         .map(|name| {
             format!(
                 "{START}Hard Eng, newly named in hard-eng.json: {name}, judged by {}",

@@ -13,6 +13,8 @@ pub(crate) struct OfTree {
     pub lines: Vec<Line>,
     /// Another folder of the repository holds results of these files.
     pub are_elsewhere: bool,
+    /// The project with its changes from the base.
+    pub loaded: work::Loaded,
 }
 
 impl OfTree {
@@ -26,7 +28,8 @@ impl OfTree {
         let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
         let own = work::own_records(&data, root);
         let dir = own.join(tree);
-        let mut expected = jobs::expected(&work::load(root, base)?)?;
+        let loaded = work::load(root, base)?;
+        let mut expected = jobs::expected(&loaded)?;
         // A Mac of the workflow answers this one after the push.
         expected.retain(|item| item.job != jobs::APPLE);
         let (records, kept) = records(root, &expected, &dir, base);
@@ -53,6 +56,7 @@ impl OfTree {
         Ok(Self {
             lines,
             are_elsewhere: work::has_records_elsewhere(&data, &own, tree),
+            loaded,
         })
     }
 }

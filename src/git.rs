@@ -3239,18 +3239,6 @@ pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<Str
     Ok(paths_of(entries_between(root, from, to)?))
 }
 
-/// The files that differ between two trees, named from the top, and whether `to` lacks each.
-pub(crate) fn changes_between(root: &Path, from: &str, to: &str) -> Result<Vec<Change>, GitError> {
-    let entries = entries_between(root, from, to)?;
-    Ok(entries
-        .into_iter()
-        .map(|(entry, _)| Change {
-            deleted: entry.status == 'D',
-            path: entry.path,
-        })
-        .collect())
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     /// From the top of the repository, in the plain path form.
