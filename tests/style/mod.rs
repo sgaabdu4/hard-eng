@@ -202,8 +202,7 @@ fn a_design_that_cannot_be_read_is_named_and_judges_nothing_that_it_does_not_kno
 /// #2039
 #[test]
 fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_read() -> Fine {
-    const BRAND: &str =
-        "---\nname: Sample\ncolors:\n  brand: '#4F2468'\n  paper: '#ffffff'\n---\n\n# Design\n";
+    const BRAND: &str = "---\nname: Sample\ncolors:\n  brand: '#4F2468'\n  paper: '#ffffff'\n  ink: '#000000'\n---\n\n# Design\n";
     let mut repo = with(BRAND, "style-outside")?;
     let files = |colour: &str| {
         [
@@ -266,7 +265,7 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     put(&repo, "app/manifest.json", start)?;
     assert_eq!(own(&repo)?, Vec::<String>::new());
     // Black and white, a shadow, and a drawing of many colours are no stray brand colour.
-    let plain = ".b {\n  color: #000;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);\n}\n";
+    let plain = ".b {\n  color: #000;\n  background: #fff;\n  box-shadow: 0 1px 2px rgba(0, 0, 0, .2);\n}\n";
     put(&repo, "web/plain.css", plain)?;
     let art = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#e63946\"/>\n<path fill=\"#a8dadc\"/>\n<path stroke=\"#1d3557\"/>\n</svg>\n";
     put(&repo, "public/hero.svg", art)?;
@@ -274,7 +273,12 @@ fn a_typed_colour_that_the_design_does_not_name_blocks_where_no_variable_can_be_
     put(&repo, "docs/brand.md", "The brand colour is #4F2468.\n")?;
 
     commit(&mut repo)?;
-    put(&repo, "DESIGN.md", BRAND.replace("#4F2468", "#1D4ED8"))?;
+    // A changed colour that was black or white is not searched for; a real one is.
+    let changed = BRAND
+        .replace("#4F2468", "#1D4ED8")
+        .replace("#000000", "#111111")
+        .replace("#ffffff", "#fafafa");
+    put(&repo, "DESIGN.md", changed)?;
     let ran = check(&repo)?;
     assert_eq!(
         ran.own(),

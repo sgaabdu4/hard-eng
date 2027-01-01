@@ -54,9 +54,7 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
     let mut found = Vec::new();
     for (line, value) in values {
         for (written, colour) in typed(&value) {
-            // Black and white, also as a shadow or a veil, belong to every design.
-            let is_plain = colour == [0; 3] || colour == [u8::MAX; 3];
-            if is_plain || design.named.iter().any(|(_, one)| *one == colour) {
+            if is_plain(colour) || design.named.iter().any(|(_, one)| *one == colour) {
                 continue;
             }
             let far = |one: &Rgb| -> u32 {
@@ -82,6 +80,11 @@ pub(super) fn outside(path: &str, text: &str, design: &Design) -> Vec<Location> 
 
 fn hex([red, green, blue]: Rgb) -> String {
     format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
+/// Pure black or white. Also as a shadow or a veil they belong to every design.
+fn is_plain(colour: Rgb) -> bool {
+    colour == [0; 3] || colour == [u8::MAX; 3]
 }
 
 /// Each hex, `rgb()` and `hsl()` colour of a text, as written. An address holds none.
@@ -166,7 +169,7 @@ pub(crate) fn stale(
     let mut gone = before.named;
     gone.retain(|(name, old)| {
         let is_edited = now.named.iter().any(|(new, _)| new == name);
-        is_edited && !now.named.iter().any(|(_, one)| one == old)
+        is_edited && !is_plain(*old) && !now.named.iter().any(|(_, one)| one == old)
     });
     if gone.is_empty() || now.unread_colour {
         return Ok(Vec::new());
