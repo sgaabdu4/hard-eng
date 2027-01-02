@@ -679,6 +679,17 @@ fn a_clean_first_reply_names_no_line_that_the_change_did_not_take_out() -> Teste
             .refuses("which is no changed line");
     }
     lab.hand_in("main", &clean("kept.txt:2"))?.is(0, "clean");
+    // A file with no text lines to compare, or only other line ends, is walked at any line, as before.
+    let lab = Lab::new("review-checked-bytes")?;
+    lab.rebase_on("ends.txt", "one\r\ntwo\r\n")?;
+    std::fs::write(lab.root.join("old.txt"), b"one\n\xe9t\xe9\n")?;
+    lab.commit("ends.txt", "one\ntwo\n")?;
+    let key = lab.whole_key("main")?;
+    let clean = with_key(
+        &key,
+        r#"{"findings":[],"checked":["ends.txt:2","old.txt:2"]}"#,
+    );
+    lab.hand_in("main", &clean)?.is(0, "clean");
     Ok(())
 }
 
