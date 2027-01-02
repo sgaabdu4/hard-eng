@@ -241,7 +241,13 @@ impl Project {
             );
         }
         let trees = git(&self.root, &["worktree", "list", "--porcelain"])?;
-        assert!(!trees.contains("hard-eng-"), "{trees}");
+        // Only the test's own folder for passing files: the folders above it may hold any name.
+        let tmp = self.top.path().join("tmp");
+        let left = trees
+            .lines()
+            .filter_map(|line| line.strip_prefix("worktree "))
+            .filter(|tree| Path::new(tree).starts_with(&tmp));
+        assert_eq!(left.count(), 0, "{trees}");
         Ok(())
     }
 
