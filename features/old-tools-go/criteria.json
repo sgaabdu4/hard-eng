@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "outcome": "A project that moves to a new version loses the tools that nothing starts, and every tool that something starts stays.",
+  "scope": "pin move, the plan owed, version-only and the review brief. JavaScript tools and the settings of Fallow and Dart Decimate. Assumed: a tool is dead only when no file, script, package or peer in the repository names it; a start from outside the repository is not seen. No test holds the lists COMMON and OF_CHECKS to a subset of the table: they are separate lists, so such a test would only restate them.",
+  "undo": "Revert the commits of this request. No stored format changes.",
+  "criteria": [
+    {
+      "id": "lock",
+      "text": "pin move takes out a tool that nothing starts in a second commit, and the lock of Bun is as Bun 1.5 writes it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "pin_move_takes_out_what_nothing_starts_and_prunes_the_lock_of_bun_1_5_as_bun_writes_it"
+      }
+    },
+    {
+      "id": "older-lock",
+      "text": "The lock of Bun 1.4 is pruned as Bun writes it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "the_lock_of_bun_1_4_is_pruned_as_bun_writes_it"
+      }
+    },
+    {
+      "id": "alive",
+      "text": "A tool that a workflow, a hook, a document, a script or a lifecycle name starts stays and is named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "a_tool_that_something_starts_stays_and_a_word_inside_another_keeps_nothing"
+      }
+    },
+    {
+      "id": "peers",
+      "text": "A tool that a Next.js build, a kept package or another lock needs stays.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "eslint_and_prettier_stay_where_a_build_a_peer_or_a_word_starts_them"
+      }
+    },
+    {
+      "id": "folder",
+      "text": "A tool of a lone Bun project in a folder goes with the lock of that folder.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "a_tool_of_the_one_bun_project_in_a_folder_goes_with_its_lock"
+      }
+    },
+    {
+      "id": "settings",
+      "text": "Settings with layers, with rules or that a workflow step reads stay.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "settings_of_fallow_and_dart_decimate_go_only_when_they_state_nothing_and_nothing_starts_them"
+      }
+    },
+    {
+      "id": "move",
+      "text": "The exact removal is still a move of versions, and one byte more is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "a_change_that_is_the_exact_removal_is_still_a_move_and_one_byte_more_is_not"
+      }
+    },
+    {
+      "id": "plan",
+      "text": "The exact removal owes no plan, and one byte more owes one.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "the_exact_removal_owes_no_plan_and_one_byte_more_owes_one"
+      }
+    },
+    {
+      "id": "reader",
+      "text": "The reader reads the removal without the lock only when it is exact.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "the_brief_leaves_the_lock_out_only_for_the_exact_removal"
+      }
+    },
+    {
+      "id": "half",
+      "text": "A removal that cannot be committed leaves the move alone, and install takes nothing out.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_tools.rs",
+        "test": "a_removal_that_cannot_be_committed_leaves_the_move_alone_and_install_takes_nothing_out"
+      }
+    }
+  ]
+}

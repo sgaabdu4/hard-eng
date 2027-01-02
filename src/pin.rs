@@ -10,10 +10,11 @@ use crate::host::is_repo_name;
 use crate::install::{self, pin::LOCK};
 use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
+use crate::old_tools;
 use crate::plain::one_line;
 use crate::prepared::{Copies, Prepared, lend_python};
 use crate::project::{FILE as SETTINGS, Project};
-use crate::review_run::written_by_install;
+use crate::review_run::written_among;
 use crate::secrets;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
@@ -541,10 +542,14 @@ fn others(root: &Path, from: &str, tree: &str) -> Result<u64, CheckError> {
     let place = git::prefix(root)?;
     let changed = git::changed_between(root, from, tree, "")?;
     let top = git::repository(root)?;
-    let written = written_by_install(&top, root, (from, tree))?;
+    let edits = git::edits_between(&top, from, tree)?;
+    let written = written_among(&top, root, (from, tree), &edits)?;
+    let removal = old_tools::exact(root, (from, tree), &edits)?;
+    let removed = removal.map(|removal| removal.paths()).unwrap_or_default();
     let is_own = |file: &String| {
         let name = file.strip_prefix(&place);
         written.contains(file)
+            || removed.contains(file)
             || name.is_some_and(|name| name == old::FILE || install::pin::FILES.contains(&name))
     };
     let count = changed.iter().filter(|file| !is_own(file)).count();

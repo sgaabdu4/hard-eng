@@ -555,6 +555,11 @@ fn load(
     state
 }
 
+/// Whether the text of a lock can be read and says what each of these package files says.
+pub(crate) fn lock_says(text: &str, manifests: &[(&str, &Value)]) -> bool {
+    installed::of_text(text).is_some_and(|lock| lock.differs(manifests).is_none())
+}
+
 struct Dependency {
     name: String,
     spec: String,

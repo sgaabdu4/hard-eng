@@ -1,0 +1,9 @@
+{
+  "name": "shop-web",
+  "version": "0.1.0",
+  "dependencies": {
+    "esbuild": "0.25.9",
+    "sharp": "0.34.3",
+    "semver": "7.7.2"
+  }
+}

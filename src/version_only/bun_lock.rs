@@ -76,7 +76,8 @@ pub(super) struct Lock<'a> {
     rules: Vec<Rule<'a>>,
 }
 
-fn path_of(key: &str) -> Vec<String> {
+/// The names in a key of the packages of a lock: the package, and before it those that it is nested in.
+pub(crate) fn path_of(key: &str) -> Vec<String> {
     let mut path: Vec<String> = Vec::new();
     let mut is_scope = false;
     for part in key.split('/') {
@@ -330,6 +331,29 @@ fn of_space<'a>(
     let path: Vec<String> = own.map(str::to_owned).into_iter().collect();
     let owner = [name.unwrap_or_default(); 2];
     links(lock, &space_place(folder), (&path, owner), facts, all)
+}
+
+/// One dependency of a workspace or of a reached entry: the place that has it, the name it asks for, if the
+/// lock holds an entry for it, and if something has to hold one.
+pub(crate) struct Asked {
+    pub place: String,
+    pub name: String,
+    pub is_held: bool,
+    pub is_asked: bool,
+}
+
+/// The keys of the entries that a workspace reaches, and what each reached place asks for.
+pub(crate) fn walk(file: &Object) -> Result<(BTreeSet<String>, Vec<Asked>), String> {
+    let lock = Lock::read(file)?;
+    let (links, seen) = reached(&lock)?;
+    let asked = links.into_iter().map(|((place, _, name), link)| Asked {
+        place,
+        name: name.to_owned(),
+        is_held: link.key.is_some(),
+        is_asked: link.is_asked,
+    });
+    let asked = asked.collect();
+    Ok((seen.into_iter().map(str::to_owned).collect(), asked))
 }
 
 /// The links of all workspaces, and those of each entry that can be reached from them.

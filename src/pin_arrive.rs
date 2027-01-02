@@ -6,6 +6,7 @@ use crate::git::{self, own_git, shell_word, shown};
 use crate::hook;
 use crate::install::pin::{LOCK, PROGRAM};
 use crate::old::HOTFIX_BRANCH;
+use crate::old_tools::{self, Removal};
 use crate::pin::{Builds, TAG, builds, refuse_older, release};
 use crate::plain::one_line;
 use crate::tools::platform;
@@ -351,11 +352,91 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
         ))
     })?;
     let mut lines: Vec<String> = installed.lines().map(str::to_owned).collect();
+    let tools = old_tools_out(&into, &prefix, &tip);
+    let (is_taken, told) = match tools {
+        Ok(taken) => taken,
+        Err(CheckError(why)) => {
+            let why = why.lines().collect::<Vec<_>>().join(" ");
+            (
+                false,
+                vec![format!(
+                    "old tools not taken out: {why}. The move is ready alone"
+                )],
+            )
+        }
+    };
+    lines.extend(told);
+    let held = if is_taken {
+        "two commits on origin/{base}: the move, and old tools that nothing starts"
+    } else {
+        "one commit on origin/{base}"
+    };
+    let held = held.replace("{base}", &base);
     lines.push(format!(
-        "hard-eng pin move: the branch {branch} in {place} holds one commit on origin/{base}. Your checkouts are as they were, and nothing is pushed"
+        "hard-eng pin move: the branch {branch} in {place} holds {held}. Your checkouts are as they were, and nothing is pushed"
     ));
     lines.push(format!(
         "Next step: cd {place}, then {PROGRAM} pin --base origin/{base}. When it asks for nothing more: git push -u origin {branch}, and open a request into {base}"
     ));
+    if is_taken {
+        lines.push(format!(
+            "If a check of the request refuses only the second commit: in {place}, git reset --hard HEAD~1, then push. After a push: git reset --hard HEAD~1, then git push --force-with-lease origin {branch}, and the new head needs a new review round"
+        ));
+    }
     Ok(lines)
+}
+
+/// Takes out the old tools that nothing in the base starts, as a second commit on the move. The removal is worked
+/// out from the base alone, so the checks can work out the same one again. Says whether it made the commit.
+fn old_tools_out(into: &Path, prefix: &str, tip: &str) -> Result<(bool, Vec<String>), CheckError> {
+    let removal = old_tools::removal(into, prefix, tip)?;
+    if removal.is_empty() {
+        let told = removal.kept.iter().chain(&removal.left).cloned().collect();
+        return Ok((false, told));
+    }
+    let moved = git::resolve(into, "HEAD")?;
+    match second_commit(into, &removal) {
+        Ok(()) => {
+            let all = [&removal.gone, &removal.left, &removal.kept];
+            Ok((true, all.into_iter().flatten().cloned().collect()))
+        }
+        Err(why) => {
+            git_done(into, &["reset", "--quiet", "--hard", &moved])?.map_err(|left| {
+                CheckError(format!(
+                    "{}. git reset failed too, so look at {}.\n{left}",
+                    why.0,
+                    shown(into)
+                ))
+            })?;
+            Err(why)
+        }
+    }
+}
+
+fn second_commit(into: &Path, removal: &Removal) -> Result<(), CheckError> {
+    for path in &removal.deleted {
+        fs::remove_file(into.join(path)).map_err(io)?;
+    }
+    for (path, text) in &removal.written {
+        fs::write(into.join(path), text).map_err(io)?;
+    }
+    let paths: Vec<String> = removal
+        .deleted
+        .iter()
+        .chain(removal.written.keys())
+        .map(|path| format!(":(top,literal){path}"))
+        .collect();
+    let mut add = vec!["add", "--all", "--"];
+    add.extend(paths.iter().map(String::as_str));
+    git_done(into, &add)?.map_err(|why| CheckError(format!("git add failed.\n{why}")))?;
+    let mut message = format!(
+        "chore: take out old tools nothing starts\n\n{}",
+        removal.gone.join("\n")
+    );
+    if !removal.left.is_empty() {
+        message = format!("{message}\n\n{}", removal.left.join("\n"));
+    }
+    git_done(into, &["commit", "--quiet", "--message", &message])?
+        .map_err(|why| CheckError(format!("the commit was refused.\n{why}")))?;
+    Ok(())
 }

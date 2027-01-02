@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tree_sitter::{Node, Point, Tree};
 
-const COMMENTS: [&str; 7] = [
+pub(crate) const COMMENTS: [&str; 7] = [
     "eslint-disable",
     "oxlint-disable",
     "oxfmt-ignore",

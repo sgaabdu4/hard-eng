@@ -295,6 +295,14 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
     found
 }
 
+/// The words of each program of a command, one list for each place that starts one, as the shell reads them. None
+/// for a command that the reader does not take.
+pub(crate) fn plain_calls(command: &str) -> Option<Vec<Vec<String>>> {
+    let calls = shell::read(command).ok()?.calls;
+    let words = |words: &[Word]| words.iter().map(|word| word.text.clone()).collect();
+    Some(calls.iter().map(|call| words(&call.words)).collect())
+}
+
 /// The folder of each `git push` in the command that sends something, as far as plain words name it.
 pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();

@@ -135,6 +135,7 @@ mod old;
 mod old_format;
 mod old_lines;
 mod old_lint;
+mod old_tools;
 mod old_types;
 pub mod origin;
 mod other_locks;

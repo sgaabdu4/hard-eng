@@ -16,7 +16,7 @@ use cases::{Case, ShownBy, told_case};
 use part::{MOST_SHOWN, Part, part};
 use renamed::Other;
 use stored::{Elsewhere, Held};
-pub(crate) use written::between as written_by_install;
+pub(crate) use written::{among as written_among, between as written_by_install};
 use written::{without, written};
 
 use crate::approval::shows_nothing;
@@ -31,6 +31,7 @@ use crate::hidden_errors;
 use crate::hook::handed;
 use crate::made_images;
 use crate::model_calls;
+use crate::old_tools;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
@@ -1558,7 +1559,7 @@ fn brief(
     life: Option<&Life>,
     before: &str,
     left_out: &str,
-    own: &[String],
+    written: &written::Written,
 ) -> Result<String, Refusal> {
     let Change {
         root,
@@ -1568,6 +1569,7 @@ fn brief(
         again,
         ..
     } = change;
+    let own = written.files.as_slice();
     let binaries = objects.binaries(start, head)?;
     let diff = change.diff();
     let part = part(change, objects, life)?;
@@ -1636,8 +1638,18 @@ Write a file name from the top folder as in the list of changed files. In a name
     out.push_str(&crate::design::questions(root, seen, head).map_err(|why| GitError(why.0))?);
     out.push_str(&own_questions(top, &old)?);
     out.push_str("Changed files:\n");
-    for path in git::paths_between(top, start, head)? {
-        let note = if own.contains(&path) {
+    let changed = git::paths_between(top, start, head)?;
+    // The whole diff of the lock goes only when the change is the removal of old tools exactly.
+    let removal =
+        old_tools::exact(root, (start, head), &written.edits).map_err(|why| GitError(why.0))?;
+    let proven: Vec<String> = removal
+        .iter()
+        .flat_map(|all| all.locks().cloned())
+        .collect();
+    for path in changed {
+        let note = if proven.contains(&path) {
+            " (only the entries of the removed packages, proven by Hard Eng: not shown)"
+        } else if own.contains(&path) {
             " (written by the install step of Hard Eng, each byte as this program writes it: not shown)"
         } else if binaries.contains(&path) {
             " (binary: the diff does not show its content)"
@@ -1645,6 +1657,12 @@ Write a file name from the top folder as in the list of changed files. In a name
             ""
         };
         line(&mut out, &format!("  {path}{note}"));
+    }
+    for lock in &proven {
+        line(
+            &mut out,
+            &format!("{lock}: only the entries of the removed packages, proven by Hard Eng"),
+        );
     }
     let (what, from, patch) = match part {
         Part::New { from, patch, .. } => (
@@ -1660,7 +1678,7 @@ Write a file name from the top folder as in the list of changed files. In a name
             objects.patch(start, head)?,
         ),
     };
-    let patch = without(patch, own);
+    let patch = without(without(patch, own), &proven);
     let last = format!(
         "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, which saves its reply outside the project folder and runs `{again} --reply <file>` itself. When it cannot, run that command with its reply. When the reviewer stops with no reply, record why with `{} blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
         change.program,

@@ -4,6 +4,7 @@ use crate::evals_run;
 use crate::git::{self, Edit, TreeHasher};
 use crate::install::{self, pin::LOCK};
 use crate::old;
+use crate::old_tools;
 use crate::origin;
 use crate::plan_run;
 use crate::review_run::written_by_install;
@@ -192,7 +193,7 @@ fn not_landed(
     Ok(edits)
 }
 
-/// The edits beside those that a new version of this program writes.
+/// The edits beside those that a new version of this program writes, an exact removal of old tools too.
 fn not_written(
     root: &Path,
     top: &Path,
@@ -201,10 +202,13 @@ fn not_written(
 ) -> Result<Vec<Edit>, CheckError> {
     let folder = git::prefix(root)?;
     let written = written_by_install(top, root, commits)?;
+    let removal = old_tools::exact(root, commits, &edits)?;
+    let removed = removal.map(|removal| removal.paths()).unwrap_or_default();
     edits.retain(|edit| {
         let name = edit.path.strip_prefix(&folder);
         let is_own = |name: &str| name == old::FILE || install::pin::FILES.contains(&name);
-        !written.contains(&edit.path) && !name.is_some_and(is_own)
+        let is_written = written.contains(&edit.path) || removed.contains(&edit.path);
+        !is_written && !name.is_some_and(is_own)
     });
     Ok(edits)
 }
