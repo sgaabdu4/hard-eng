@@ -7,7 +7,7 @@
   "criteria": [
     {
       "id": "wrapped-badge",
-      "text": "An inline, an inline-block and a flex-row badge whose two words break in a 70 px box are named; the same badge in a wide cell, a one-word badge, plain wrapped text, a badge of more than 40 characters, a chat bubble in a flex column and one beside a round picture, tiles with 8 px corners, inline code in a paragraph and code in a 90 px cell of an options table are not.",
+      "text": "An inline, an inline-block and a flex-row badge whose two words break in a 70 px box are named; the same badge in a wide cell, a one-word badge, plain wrapped text, a badge of more than 24 characters, a chat bubble in a flex column and one beside a round picture, tiles with 8 px corners, inline code in a paragraph and code in a 90 px cell of an options table are not.",
       "proof": {
         "kind": "test",
         "file": "tests/screen_boxes.rs",

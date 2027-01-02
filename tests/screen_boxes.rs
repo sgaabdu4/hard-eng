@@ -593,12 +593,17 @@ fn a_badge_whose_words_break_into_two_lines_is_new() -> Fine {
     let lined = format!(
         "<main style='padding:16px'><div style='display:flex;width:70px'><span style='{pill}'>Payment unconfirmed</span></div></main>"
     );
+    let (full, over) = ("Payment unconfirmed here", "Payment unconfirmed today");
+    assert_eq!((full.len(), over.len()), (24, 25));
+    let badge = |label: &str| cell("150px", &format!("<span style='{pill}'>{label}</span>"));
+    let (longest, too_long) = (badge(full), badge(over));
     let planted = [
+        ("/longest", longest.as_str()),
         ("/wrapped", wrapped.as_str()),
         ("/block", block.as_str()),
         ("/lined", lined.as_str()),
     ];
-    let near = [("/meant", meant.as_str())];
+    let near = [("/meant", meant.as_str()), ("/too-long", too_long.as_str())];
     let all: Vec<_> = planted.iter().chain(&near).copied().collect();
     judge_lines(
         "a badge whose words break into 2 lines",
