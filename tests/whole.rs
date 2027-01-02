@@ -641,3 +641,38 @@ fn a_repository_with_no_commit_is_told_the_next_step() -> Fine {
     assert!(said.contains("no commit yet. Next step: commit"), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_file_of_colours_counts_as_judged_only_when_the_design_names_a_colour() -> Fine {
+    let repo = ready("whole-colour-files")?;
+    let icon = "<svg xmlns=\"http://www.w3.org/2000/svg\">\n<path fill=\"#5a2d75\"/>\n</svg>\n";
+    let manifest = "{\n  \"theme_color\": \"#5a2d75\"\n}\n";
+    let files = ["public/icon.svg", "public/app.webmanifest"];
+    put(&repo, &[(files[0], icon), (files[1], manifest)])?;
+    let unread = |told: &Told| {
+        files.map(|file| lists(&told.report["files_read_only_by_the_secret_scan"], file))
+    };
+    // No DESIGN.md, then one that names no colour: the colour rule reads none of the files.
+    let without = whole(&repo)?;
+    assert_eq!(unread(&without), [true; 2], "{}", without.said);
+    let note = "not judged: 1 file read only by the secret scan: .svg, public/icon.svg";
+    assert!(without.has(note), "{}", without.said);
+    put(
+        &repo,
+        &[("DESIGN.md", "---\nname: Sample\n---\n\n# Design\n")],
+    )?;
+    fs::remove_dir_all(&repo.records)?;
+    let bare = whole(&repo)?;
+    assert_eq!(unread(&bare), [true; 2], "{}", bare.said);
+    let named = "---\ncolors:\n  brand: \"#4F2468\"\n---\n\n# Design\n";
+    put(&repo, &[("DESIGN.md", named)])?;
+    fs::remove_dir_all(&repo.records)?;
+    let told = whole(&repo)?;
+    assert_eq!(unread(&told), [false; 2], "{}", told.said);
+    assert!(
+        told.has("public/icon.svg:2 own-rules ui-colour-outside-design"),
+        "{}",
+        told.said
+    );
+    Ok(())
+}
