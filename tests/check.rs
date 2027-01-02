@@ -3564,3 +3564,48 @@ fn a_value_that_github_always_fills_allows_a_skip() -> Result<(), Box<dyn Error>
     );
     Ok(())
 }
+
+/// A guard that returns after some work, but before the first check, passes the test with no check too.
+#[test]
+fn a_quiet_return_before_the_first_check_is_a_switch_off() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-late-return")?;
+    let forms = [
+        "import { expect, test } from \"@playwright/test\";",
+        "test(\"after a visit\", async ({ page }) => {",
+        "  await page.goto(\"/\");",
+        "  if (!process.env.LOCAL_FAKE) return;",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"after a value\", async ({ page }) => {",
+        "  const url = \"/\";",
+        "  const later = () => expect(url).toBe(\"/\");",
+        "  if (!process.env.LOCAL_FAKE) {",
+        "    return;",
+        "  }",
+        "  later();",
+        "});",
+        "test(\"after a check\", async ({ page }) => {",
+        "  await expect(page).toHaveURL(\"/\");",
+        "  if (!process.env.LOCAL_FAKE) return;",
+        "  expect(1).toBe(1);",
+        "});",
+        "test(\"after a step that checks\", async ({ page }) => {",
+        "  await test.step(\"opens\", async () => {",
+        "    await expect(page).toHaveURL(\"/\");",
+        "  });",
+        "  if (!process.env.LOCAL_FAKE) return;",
+        "});",
+    ];
+    let spec = repo.root.join("packages/shared/src/late.spec.ts");
+    fs::write(spec, forms.join("\n") + "\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let found: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(" switch-off: "))
+        .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
+        .collect();
+    assert_eq!(found, ["late.spec.ts:4", "late.spec.ts:11"], "{errors}");
+    Ok(())
+}

@@ -697,13 +697,6 @@ fn set_for_step(levels: [&yaml_serde::Value; 3]) -> BTreeSet<String> {
 /// Calls that run around tests or inside one and are no test themselves: a step that returns early ends only that step.
 const HOOKS: [&str; 5] = ["beforeEach", "afterEach", "beforeAll", "afterAll", "step"];
 
-/// The first statement of a block, comments left out.
-fn first_statement(block: Node<'_>) -> Option<Node<'_>> {
-    children(block)
-        .into_iter()
-        .find(|node| node.kind() != "comment")
-}
-
 /// Whether a function is the body of a test, or of the one step that is a test's whole work: such a test returns from that
 /// step as from the test. A hook, or a step beside other work, is no start of a test.
 fn opens_a_test<'t>(code: Code<'t>, function: Node<'t>) -> bool {
@@ -733,7 +726,7 @@ fn opens_a_test<'t>(code: Code<'t>, function: Node<'t>) -> bool {
         && outer.is_some_and(|outer| opens_a_test(code, outer))
 }
 
-/// A test whose body starts with `if (<condition>) { ...; return; }` passes with no check where the condition holds.
+/// A test with `if (<condition>) { ...; return; }` before its first check passes with no check where the condition holds.
 fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
     let Some((text, tree)) = read(root, path) else {
         return Vec::new();
@@ -746,7 +739,7 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         index: &index,
     };
     // A check of the test is a call of expect or assert, in any form (expect.soft, test.expect, assert.ok), made by the
-    // guard itself and not by a function it only defines.
+    // statement itself or by a function that it hands to a call, and not by one that it only defines.
     let checks = |then: Node<'_>| {
         below(then).into_iter().any(|call| {
             let is_check = field(call, "function").is_some_and(|called| {
@@ -754,10 +747,11 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
                     .split('.')
                     .any(|word| word == "expect" || word == "assert")
             });
-            let is_own = code::ancestors(call)
+            let runs = code::ancestors(call)
                 .take_while(|node| *node != then)
-                .all(|node| !code::is_function(node));
-            call.kind() == "call_expression" && is_check && is_own
+                .filter(|node| code::is_function(*node))
+                .all(|node| code::taker(node).is_some());
+            call.kind() == "call_expression" && is_check && runs
         })
     };
     let mut rows = BTreeSet::new();
@@ -765,24 +759,26 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         .into_iter()
         .filter(|node| code::is_function(*node))
     {
-        let first = field(function, "body")
-            .filter(|body| opens_a_test(code, function) && body.kind() == "statement_block")
-            .and_then(first_statement);
-        // An `else` changes nothing: where the condition holds, the test still ends in the first branch.
-        let Some(guard) = first.filter(|node| node.kind() == "if_statement") else {
-            continue;
-        };
-        let Some(then) = field(guard, "consequence") else {
-            continue;
-        };
-        // The guard ends the test with a return, with or without a value, and checks nothing on its way.
-        let last = match then.kind() {
-            "statement_block" => children(then).last().copied(),
-            _ => Some(then),
-        };
-        let quiet = last.filter(|last| last.kind() == "return_statement" && !checks(then));
-        if let Some(quiet) = quiet {
-            rows.insert(quiet.start_position().row);
+        let body = field(function, "body")
+            .filter(|body| opens_a_test(code, function) && body.kind() == "statement_block");
+        for statement in body.map(children).unwrap_or_default() {
+            // An `else` changes nothing: where the condition holds, the test still ends in the first branch.
+            let guard = Some(statement).filter(|node| node.kind() == "if_statement");
+            // The guard ends the test with a return, with or without a value, and checks nothing on its way.
+            let quiet = guard
+                .and_then(|guard| field(guard, "consequence"))
+                .filter(|then| !checks(*then))
+                .and_then(|then| match then.kind() {
+                    "statement_block" => children(then).last().copied(),
+                    _ => Some(then),
+                })
+                .filter(|last| last.kind() == "return_statement");
+            if let Some(quiet) = quiet {
+                rows.insert(quiet.start_position().row);
+            }
+            if checks(statement) {
+                break;
+            }
         }
     }
     on_rows(lines, &rows)
