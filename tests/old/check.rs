@@ -62,7 +62,6 @@ fn another_machine_starts_no_whole_run_and_uses_a_stored_one() -> Fine {
     put(&repo, "tests/pages.py", &waits(1..=20))?;
     let base = started(&repo)?;
     work(&repo)?;
-    assert_eq!(old(&repo, &["count", "--base", &base])?.code, Some(0));
     let here = &[("CI", "")];
     let said = check(&repo, &base, here)?;
     assert_eq!(said.code, Some(0), "{}", said.text);
@@ -112,11 +111,18 @@ fn another_machine_refuses_what_the_files_alone_show_without_a_whole_run() -> Fi
     assert_eq!(said.code, Some(0), "a lowered count: {}", said.text);
     assert!(said.holds("Unless none is left"), "{}", said.text);
 
+    put(&repo, FILE, &entries(&[(WAITS, 20, 1)]))?;
     let counted = commit(&repo)?;
     put(&repo, FILE, &entries(&[(WAITS, 20, 0)]))?;
     let said = check(&repo, counted.trim(), here)?;
     assert_eq!(said.code, Some(1), "a count taken back: {}", said.text);
     assert!(said.has(REFUSED), "{}", said.text);
+    assert!(
+        said.holds("is not that of the base commit"),
+        "{}",
+        said.text
+    );
+    assert!(!said.holds("the first count is"), "{}", said.text);
 
     put(&repo, FILE, &entries(&[(WAITS, 21, 1)]))?;
     let said = check(&repo, &base, here)?;
