@@ -28,12 +28,16 @@ pub(crate) fn removed_between(
             ids.push(object.as_str());
         }
     }
-    let mut read = blobs(root, &ids)?.into_iter().map(String::from_utf8);
+    let mut read = blobs(root, &ids)?.into_iter().map(|blob| {
+        String::from_utf8(blob)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+    });
     let mut found = BTreeMap::new();
     for (entry, _) in texts {
-        let old = read.next().and_then(Result::ok);
+        let old = read.next().flatten();
         let new = match entry.status {
-            'M' => read.next().and_then(Result::ok),
+            'M' => read.next().flatten(),
             _ => Some(String::new()),
         };
         let lines = old.zip(new).map(|(old, new)| inserted_lines(&new, &old));

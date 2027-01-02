@@ -35,10 +35,10 @@ pub(super) fn fault(change: &Change, checked: &[String]) -> Result<Option<String
                 Between::Added(lines) if !lines.is_empty() => {
                     lines.iter().any(|(at, _)| *at == line)
                 }
-                Between::Unknown => line == 1,
+                // A text file that lost lines is walked at one of them, by its number at the start.
                 _ => match removed.get(file) {
                     Some(Some(lines)) if !lines.is_empty() => lines.contains(&line),
-                    _ => line == 1,
+                    _ => line > 0,
                 },
             });
         if !walked {
