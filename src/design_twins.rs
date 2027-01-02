@@ -43,6 +43,8 @@ const PLAIN: [&str; 5] = ["index", "main", "types", "styles", "utils"];
 pub(crate) struct Seen<'s> {
     pub root: &'s Path,
     pub base: &'s str,
+    /// The tree of the work tree, which shows where a new file came from.
+    pub tree: Option<&'s str>,
     pub changes: &'s [Change],
     pub files: &'s BTreeSet<String>,
     pub read: &'s dyn Fn(&str) -> Option<String>,
@@ -300,6 +302,33 @@ fn found(path: &str, rule: &str, message: String) -> Location {
     }
 }
 
+/// Drops the parts that Git calls moved from a file of the base: they are old ones.
+fn drop_moved(
+    seen: &Seen<'_>,
+    suspects: &mut BTreeSet<Key<'_>>,
+    now: &Parts<'_>,
+    old: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    let Some(tree) = seen.tree else {
+        return Ok(());
+    };
+    let fresh: BTreeSet<&str> = suspects
+        .iter()
+        .filter_map(|key| now.all.get(key))
+        .flat_map(|part| part.files.iter().copied())
+        .filter(|file| !old.contains(*file))
+        .collect();
+    if fresh.is_empty() || !seen.changes.iter().any(|change| change.deleted) {
+        return Ok(());
+    }
+    let moved = git::renamed(seen.root, seen.base, tree, &fresh)?;
+    suspects.retain(|key| {
+        let part = now.all.get(key);
+        !part.is_some_and(|part| part.files.iter().any(|file| moved.contains_key(*file)))
+    });
+    Ok(())
+}
+
 /// Findings for the parts that a change adds twice or beside the tiers. Git starts only when a changed file may be one.
 pub(crate) fn judge(
     seen: &Seen<'_>,
@@ -329,6 +358,7 @@ pub(crate) fn judge(
     }
     let old = git::readable_at(seen.root, seen.base)?;
     let before = Parts::of(&old);
+    drop_moved(seen, &mut suspects, &now, &old)?;
     let declared: Vec<String> = screens
         .library
         .iter()

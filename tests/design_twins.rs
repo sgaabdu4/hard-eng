@@ -143,6 +143,13 @@ fn a_renamed_copy_of_a_part_beside_the_tiers_is_named_as_a_copy_and_an_old_one_i
         ("design-copy-in-library", json!([PARTS]), true),
     ] {
         let repo = based(name, &json!({ "library": library }), &files)?;
+        let old = format!("{PARTS}/work/OldStepFacts.tsx");
+        let moved = format!("{PARTS}/work/KeptStepFacts.tsx");
+        git(&repo.root, &["mv", &old, &moved])?;
+        let ran = check(&repo)?;
+        assert_eq!(own(ran.found()), Vec::<String>::new(), "{}", ran.said);
+        git(&repo.root, &["mv", &moved, &old])?;
+
         repo.append(
             &format!("{PARTS}/work/OldStepFacts.tsx"),
             "export const kept = 1;\n",

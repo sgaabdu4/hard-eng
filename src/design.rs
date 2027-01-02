@@ -707,6 +707,7 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         &design_twins::Seen {
             root: run.root,
             base: run.base,
+            tree: run.tree,
             changes: run.changes,
             files: &tree.files,
             read: &read,
