@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A row of a plan can name a test of Deno.",
-  "scope": "The names of tests in the files of a plan. A regression row may name a test of Deno only where a deno.json stands nearer to it than a package.json (see features/deno-replay-and-test-row-fixes).",
+  "scope": "The names of tests in the files of a plan. A regression row may name a test of Deno only where a deno.json or deno.jsonc stands nearer to it than a package.json, or where it lies below a supabase/functions folder (see features/deno-replay-and-test-row-fixes).",
   "undo": "Revert the commit of this request.",
   "criteria": [
     { "id": "row", "text": "A test of Deno proves a row.",
