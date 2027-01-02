@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "A part that a change adds under the name of a part the app already has, or in a folder beside the atomic tiers and in none of them, is named by check with the other paths or tiers, and one beside the tiers that nearly copies a part of the app is named with that part; parts that were there before and files that only re-export one stop nothing.",
-  "scope": "The design job: src/design_twins.rs and its call in src/design.rs. Assumed: near-identical parts under other names are left to the dead-code job's copy finding, with no looser matcher; a move into a folder beside the tiers in the same change as a new part there is named too, because counts cannot tell which file moved.",
+  "scope": "The design job: src/design_twins.rs and its call in src/design.rs. Assumed: near-identical parts under other names are left to the dead-code job's copy finding, with no looser matcher; a move that Git reads as a rename makes no new part. Assumed: files under features, screens, screen, pages, page, routes, views or a dot folder are no parts. Assumed: files named index, main, types, styles or utils are never parts.",
   "undo": "Revert the commit of this request.",
   "flow": [
     "flowchart LR\n  A[New part,<br/>same name or<br/>no tier] --> B[check<br/>passes]",
