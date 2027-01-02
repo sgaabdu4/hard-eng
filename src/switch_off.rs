@@ -659,9 +659,8 @@ fn quiet_returns<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<
         let first = field(function, "body")
             .filter(|body| opens_a_test(code, function) && body.kind() == "statement_block")
             .and_then(first_statement);
-        let Some(guard) = first
-            .filter(|node| node.kind() == "if_statement" && field(*node, "alternative").is_none())
-        else {
+        // An `else` changes nothing: where the condition holds, the test still ends in the first branch.
+        let Some(guard) = first.filter(|node| node.kind() == "if_statement") else {
             continue;
         };
         let Some(then) = field(guard, "consequence") else {
