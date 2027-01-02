@@ -351,8 +351,12 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
     found
 }
 
-/// The folder of each `git push` in the command that sends something, as far as plain words name it.
-pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
+/// Why a push is refused when the command holds more shell texts than the guard reads.
+pub(crate) const UNREAD_PUSH: &str = "The guard reads 64 shell texts of a command, and a text past them can push. Next step: run the push in a command of its own.";
+
+/// The folder of each `git push` in the command that sends something, as far as plain words name it. Nothing when
+/// the command holds more texts than the guard reads, because one left unread can push from any folder.
+pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Option<Vec<PathBuf>> {
     let mut found = Vec::new();
     let mut texts = vec![(command.to_owned(), cwd.to_owned())];
     // An alias may name itself; Git stops that, the reading stops after so many texts.
@@ -364,11 +368,7 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
         if !seen.insert((text.clone(), here.clone())) {
             continue;
         }
-        let Some(less) = left.checked_sub(1) else {
-            // A text left unread can push, so the push counts from the folder where the command starts.
-            found.push(cwd.to_owned());
-            break;
-        };
+        let less = left.checked_sub(1)?;
         left = less;
         aliased.reading(&text);
         let calls = shell::read(&text).map(|mut reading| {
@@ -432,7 +432,7 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
     if !found.is_empty() && !found.iter().any(|one| one == cwd) {
         found.push(cwd.to_owned());
     }
-    found
+    Some(found)
 }
 
 const WRITES_READ: &str = "This command writes a file that Git can read its aliases from, or a file that a variable names, beside a Git alias, so the guard cannot see what the alias runs. Write the file in a command of its own, or write the whole git command.";

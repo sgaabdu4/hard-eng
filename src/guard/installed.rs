@@ -10,11 +10,6 @@ use std::sync::OnceLock;
 /// Names that Git still runs as an alias: commands that newer Git versions no longer run by default.
 const GIVEN_UP: [&str; 2] = ["whatchanged", "pack-redundant"];
 
-/// Whether Git runs a command of its own by this name when no alias has it.
-pub(super) fn is_given_up(name: &str) -> bool {
-    GIVEN_UP.contains(&name)
-}
-
 /// Whether Git runs a command of its own by this name and never an alias: a built-in command, or one installed beside
 /// Git or on PATH. Git runs those first, an alias only after. Found by the files alone, so it starts no Git.
 pub(super) fn is_git_command(name: &str) -> bool {
@@ -96,11 +91,6 @@ pub(super) fn alias(
         .into_iter()
         .filter(|alias| !alias.is_empty())
         .collect()
-}
-
-/// What the alias of this name runs from the settings of the person and the machine alone.
-pub(super) fn own_alias(name: &str, home: &[(String, String)]) -> Vec<String> {
-    alias(None, (None, home), name)
 }
 
 /// What Git prints, with the settings of the person: Git runs an alias with them too.

@@ -852,9 +852,19 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ),
         (
             "git -C \"$D\" whatchanged --i-still-use-this".to_owned(),
-            None,
+            Some(HIDDEN),
         ),
-        ("git --git-dir=\"$G\" whatchanged".to_owned(), None),
+        ("git --git-dir=\"$G\" whatchanged".to_owned(), Some(HIDDEN)),
+        ("cd \"$D\" && git whatchanged".to_owned(), Some(HIDDEN)),
+        ("env -C \"$D\" git pack-redundant".to_owned(), Some(HIDDEN)),
+        (
+            "git submodule foreach 'env -u GIT_DIR git whatchanged'".to_owned(),
+            Some(HIDDEN),
+        ),
+        (
+            "git for-each-repo --config=r.p whatchanged".to_owned(),
+            Some(HIDDEN),
+        ),
         (
             format!("HOME={other} git lg -3 | sort -o {other}/.gitconfig"),
             Some("Git reads its aliases from a place"),

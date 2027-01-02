@@ -236,8 +236,7 @@ pub(super) fn alias_texts(
                 .into_iter()
                 .collect();
             found.extend({
-                let start = folder.map(Path::to_owned);
-                let mut folder = start.clone();
+                let mut folder = folder.map(Path::to_owned);
                 let mut unknown_folder = false;
                 for option in &options {
                     if let (Argument::Value(name, value), Some(folder)) = (option, folder.as_mut())
@@ -252,44 +251,21 @@ pub(super) fn alias_texts(
                     Argument::Value(name, value) if &**name == "--git-dir" => Some(value),
                     _ => None,
                 });
-                // Git runs its own command by a name that it has given up, when no alias has that name.
-                let is_own = super::installed::is_given_up(&used);
                 if git_dir.is_some_and(|dir| !dir.is_known()) {
-                    if is_own {
-                        return Ok(super::installed::own_alias(&used, lookup)
-                            .into_iter()
-                            .collect());
-                    }
                     return Err(Refusal::Hidden("the repository of the Git alias"));
                 }
                 let git_dir = git_dir.map(|dir| dir.text.as_str());
-                // In a clone that the guard cannot know its own settings win over those of the person, the machine
-                // and the clone where the command starts, so only a name that Git gave up is read there.
-                if (unknown_folder || folder.is_none()) && !is_own {
+                // In a clone that the guard cannot know its own settings win over those of the person and the
+                // machine, and Git reads them for a name that it has given up too.
+                let Some(folder) = folder.filter(|_| !unknown_folder) else {
+                    return Err(Refusal::Hidden("the folder of the Git alias"));
+                };
+                let found: Vec<String> =
+                    super::installed::alias(Some(&folder), (git_dir, lookup), &used);
+                if found.is_empty() && from_set.is_none() && home.unknown {
                     return Err(Refusal::Hidden("the folder of the Git alias"));
                 }
-                if unknown_folder {
-                    let here = start.map(|start| {
-                        super::installed::alias(Some(&start), (git_dir, lookup), &used)
-                    });
-                    let found: Vec<String> = here
-                        .into_iter()
-                        .flatten()
-                        .chain(super::installed::own_alias(&used, lookup))
-                        .collect();
-                    found
-                } else if let Some(folder) = folder {
-                    let found: Vec<String> =
-                        super::installed::alias(Some(&folder), (git_dir, lookup), &used);
-                    if found.is_empty() && from_set.is_none() && home.unknown {
-                        return Err(Refusal::Hidden("the folder of the Git alias"));
-                    }
-                    found
-                } else {
-                    super::installed::own_alias(&used, lookup)
-                        .into_iter()
-                        .collect()
-                }
+                found
             });
             found
         }

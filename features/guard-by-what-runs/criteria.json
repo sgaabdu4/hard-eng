@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "The command guard judges a Git alias by what it really runs, and lets reading with an alias, setting one and pushes in projects without a pin pass.",
-  "scope": "The command guard and the push hook. Commands that only read pass as before. Assumed: git whatchanged or git pack-redundant in a folder or repository that a variable names is the command of Git itself.",
+  "scope": "The command guard and the push hook. Commands that only read pass as before. Assumed: in a folder or repository that a variable names, a Git alias is refused unless the same call gives it with -c, even a reading one of the person, and git whatchanged or git pack-redundant too. Assumed: a command that names Git or push and holds more than 64 shell texts is refused, because a text past them can push.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {

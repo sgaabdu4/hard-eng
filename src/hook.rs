@@ -157,10 +157,15 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                         .chars()
                         .filter(|letter| !matches!(letter, '"' | '\'' | '\\'))
                         .collect();
-                    let folders = (plain.contains("git") || plain.contains("push"))
-                        .then(|| guard::pushed_from(command, &event.cwd));
-                    let mut folders = folders.into_iter().flatten();
-                    folders.find_map(|folder| unchecked_push(&event, &folder))
+                    if !plain.contains("git") && !plain.contains("push") {
+                        return None;
+                    }
+                    let Some(folders) = guard::pushed_from(command, &event.cwd) else {
+                        return Some(guard::UNREAD_PUSH.to_owned());
+                    };
+                    folders
+                        .iter()
+                        .find_map(|folder| unchecked_push(&event, folder))
                 })
                 .map(Reply::Deny)
                 .or_else(|| unsaved::keep(&thrown).map(|line| Reply::Context("PreToolUse", line)))

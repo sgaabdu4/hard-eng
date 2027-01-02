@@ -427,7 +427,7 @@ fn delivers(command: &str, programs: &[Vec<String>]) -> bool {
     command.contains("push")
         && !programs.is_empty()
         && !programs.iter().any(is_other)
-        && !guard::pushed_from(command, Path::new("")).is_empty()
+        && guard::pushed_from(command, Path::new("")).is_none_or(|folders| !folders.is_empty())
 }
 
 /// A push behind a pipe ends well although the other side refused it.

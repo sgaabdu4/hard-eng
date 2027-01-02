@@ -2300,11 +2300,23 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
         .command("git")
         .args(["config", "alias.pf", "push"])
         .output()?;
-    let after: String = (0..70).map(|at| format!("; sh -c ': {at}'")).collect();
-    let hidden = format!("sh -c 'git push origin change'{after}");
-    for push in ["git push origin change", "git pf origin change", &hidden] {
+    for push in ["git push origin change", "git pf origin change"] {
         let told = project.guard(push)?;
         for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
+            assert!(told.contains(part), "{push}: {told}");
+        }
+    }
+    // Texts past the reading limit can push from any folder, also from this clone when the command starts elsewhere.
+    let after: String = (0..70).map(|at| format!("; sh -c ': {at}'")).collect();
+    let start = Project::new("pin-clone-own-start")?;
+    let far = format!(
+        "sh -c 'cd {} && git push origin change'{after}",
+        hard_eng::git::shown(&project.root)
+    );
+    let hidden = format!("sh -c 'git push origin change'{after}");
+    for (from, push) in [(&project, &hidden), (&start, &far)] {
+        let told = from.guard(push)?;
+        for part in ["\"deny\"", "64 shell texts", "Next step: "] {
             assert!(told.contains(part), "{push}: {told}");
         }
     }
