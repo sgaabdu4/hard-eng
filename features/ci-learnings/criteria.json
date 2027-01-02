@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "outcome": "Five lessons from slow and silent CI runs become checks, a guide and a night run.",
-  "scope": "Workflow jobs, test rules, the ci guide and the pinned workflow of a project. Assumed: a fake clock covers only the test or describe block that calls it (Dart: testWidgets, fakeAsync), a set-up step covers its block, and useRealTimers before the wait ends it; a wait in a helper outside that block is a finding. Assumed: on GitLab a job limit of 6 minutes or less keeps half of it as margin, and a job with no limit of its own counts as 3600 s. Assumed: a red night head is judged again each night, and a run restarted by hand judges a marked head again.",
+  "scope": "Workflow jobs, test rules, the ci guide and the pinned workflow of a project. Assumed: a fake clock covers only the test or describe block that calls it (Dart: testWidgets, fakeAsync), a set-up step covers its block, and useRealTimers before the wait ends it; a wait in a helper outside that block is a finding. Assumed: on GitLab a job limit of 6 minutes or less keeps half of it as margin, and a job with no limit of its own counts as 3600 s. Assumed: a red night head is judged again each night, and a run restarted by hand judges a marked head again. Run over past changes, 2 Jan 2027: the 69 past changes of the exact trial (three real projects in TypeScript, React and Dart, with their workflows) gain no finding from these checks and start no more tools; the only new finding is the planted job with no time limit. The Python forms were tried on planted faults only.",
   "undo": "Revert the commits of this request. No step outside Git.",
   "criteria": [
     {
