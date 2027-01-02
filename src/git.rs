@@ -3290,7 +3290,7 @@ pub(crate) fn texts_between(
 }
 
 /// The wanted files of text that a change removes or turns into a link, each with its text. A file that only
-/// moved is not among them.
+/// moved to another wanted path is not among them.
 pub(crate) fn removed_between(
     root: &Path,
     from: &str,
@@ -3300,7 +3300,7 @@ pub(crate) fn removed_between(
     let entries = entries_between(root, from, to)?;
     let came: BTreeSet<&str> = entries
         .iter()
-        .filter(|(entry, _)| entry.status == 'A')
+        .filter(|(entry, _)| entry.status == 'A' && is_wanted(&entry.path))
         .map(|(_, object)| object.as_str())
         .collect();
     let opaque = |mode: &str| mode == GITLINK || mode == SYMLINK;

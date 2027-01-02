@@ -1126,6 +1126,33 @@ fn a_from_line_of_sql_gets_the_rights_question_and_an_import_of_python_none() ->
     Ok(())
 }
 
+/// A move out of the code that the questions read takes the checks away, as a removal does.
+#[test]
+fn a_rights_file_moved_to_a_path_that_no_question_reads_is_named_as_removed() -> Tested {
+    let lab = Lab::new("review-rights-moved")?;
+    for file in ["guard", "role", "owner"] {
+        let text = format!("export const {file} = requireAuth(1);\n");
+        lab.commit(&format!("src/{file}.ts"), &text)?;
+    }
+    lab.git(&["branch", "-f", "main"])?;
+    fs::create_dir_all(lab.root.join("tests"))?;
+    fs::create_dir_all(lab.root.join("src/auth"))?;
+    lab.git(&["mv", "src/guard.ts", "tests/guard.ts"])?;
+    lab.git(&["mv", "src/role.ts", "src/role.ts.bak"])?;
+    lab.git(&["mv", "src/owner.ts", "src/auth/owner.ts"])?;
+    lab.commit("src/pay.ts", "export const most = 500;\n")?;
+    let brief = lab.review(&[])?;
+    for gone in ["src/guard.ts", "src/role.ts"] {
+        let told = format!("  {gone} (removed file)\n");
+        assert!(brief.out.contains(&told), "{brief:?}");
+    }
+    assert!(
+        !brief.out.contains("src/owner.ts (removed file)"),
+        "{brief:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn each_round_knows_the_goal_and_a_later_one_what_was_read() -> Tested {
     let lab = Lab::new("review-goal")?;
