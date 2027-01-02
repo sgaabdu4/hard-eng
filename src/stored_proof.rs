@@ -338,12 +338,12 @@ fn judge_in(
 
 /// A run tells the rows that it proved too, and they can come before the one that failed.
 fn first_fault(lines: Vec<String>) -> String {
-    let is_proved = |line: &String| {
-        line.split_once(": ")
-            .is_some_and(|(_, said)| said.starts_with("proved; "))
-    };
-    let mut lines = lines.into_iter().filter(|line| !is_proved(line));
-    lines.next().unwrap_or_default()
+    let failed = lines.iter().position(|line| !line.contains(": proved; "));
+    // Where every line tells of a proved row, the first one is all there is to tell.
+    lines
+        .into_iter()
+        .nth(failed.unwrap_or(0))
+        .unwrap_or_default()
 }
 
 pub(crate) fn says_the_same(before: &[u8], after: &[u8]) -> bool {
