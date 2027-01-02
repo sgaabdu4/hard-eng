@@ -1219,6 +1219,7 @@ fn a_run_that_ends_while_the_program_waits_is_judged_when_it_ends() -> Result<()
         root: case.project.clone(),
         wait: std::time::Duration::from_secs(30),
         step: std::time::Duration::from_millis(20),
+        proofs_from_ci: false,
     };
     let host = hard_eng::host::Host::new(fake.address(), true, "test-token".into());
     let outcome = hard_eng::decide::run(&config, &host)?;

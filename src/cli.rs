@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | scripts --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] [--case <point> --test <file> --title <title> | --case <point> --reason <text>] | look --base <commit> [--root <dir>] [--approved <picture> ...] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] [--replace-old] | parts <job>";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | scripts --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] [--proofs-from-ci] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] [--proofs-from-ci] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] [--case <point> --test <file> --title <title> | --case <point> --reason <text>] | look --base <commit> [--root <dir>] [--approved <picture> ...] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] [--replace-old] | parts <job>";
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` and `live` are for live data, a refusal names `eval`,
@@ -660,7 +660,29 @@ fn parse_named(
         root: PathBuf::from(root.unwrap_or(".")),
         wait: Duration::from_secs(wait.map_or(Ok(0), |text| number("--wait", text))?),
         step: Duration::from_secs(10),
+        proofs_from_ci: false,
     })
+}
+
+pub(crate) const PROOFS_FROM_CI: &str = "--proofs-from-ci";
+
+/// Takes a flag with no value out of the words. The value of another flag is left where it is.
+pub(crate) fn take_switch<'a>(
+    words: &[&'a str],
+    name: &str,
+) -> Result<(bool, Vec<&'a str>), String> {
+    let mut is_given = false;
+    let mut rest = Vec::new();
+    let mut words = words.iter();
+    while let Some(&word) = words.next() {
+        if word != name {
+            rest.push(word);
+            rest.extend(words.next());
+        } else if std::mem::replace(&mut is_given, true) {
+            return Err(format!("{name} is given twice"));
+        }
+    }
+    Ok((is_given, rest))
 }
 
 pub(crate) struct Access {
@@ -699,6 +721,16 @@ pub(crate) fn parse_witnessed(
     words: &[&str],
     command: &str,
 ) -> Result<(decide::Config, Option<gitlab::Address>), String> {
+    let (proofs_from_ci, words) = take_switch(words, PROOFS_FROM_CI)?;
+    parse_switched(&words, command, proofs_from_ci)
+}
+
+/// The same for words from which the switch is taken.
+pub(crate) fn parse_switched(
+    words: &[&str],
+    command: &str,
+    proofs_from_ci: bool,
+) -> Result<(decide::Config, Option<gitlab::Address>), String> {
     let mut address = None;
     let mut rest = Vec::new();
     for pair in words.chunks(2) {
@@ -712,7 +744,12 @@ pub(crate) fn parse_witnessed(
             _ => rest.extend_from_slice(pair),
         }
     }
-    let config = match address {
+    if proofs_from_ci && address.is_some() {
+        return Err(format!(
+            "{PROOFS_FROM_CI} is for GitHub only. Leave it out with --gitlab."
+        ));
+    }
+    let mut config = match address {
         None => parse_decide(&rest, command),
         Some(_) => parse_named(
             &rest,
@@ -721,6 +758,7 @@ pub(crate) fn parse_witnessed(
             "--repo must be <group>/<project>, with any subgroups between them",
         ),
     }?;
+    config.proofs_from_ci = proofs_from_ci;
     Ok((config, address))
 }
 
@@ -768,7 +806,7 @@ fn run_decide(words: &[&str]) -> ExitCode {
                     outcome.jobs.len(),
                     outcome.jobs.join(", "),
                     outcome.settled.review,
-                    outcome.settled.proof,
+                    outcome.settled.proof_line(),
                     outcome.settled.eval
                 );
                 ExitCode::SUCCESS

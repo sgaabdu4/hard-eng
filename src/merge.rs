@@ -70,11 +70,13 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     Ok((line, judged.head, judged.base))
 }
 
-/// What stood in for a review or for an eval of this head.
+/// What stood in for a review, for an eval or for a stored proof run of this head, and the rows that nobody ran.
 pub(crate) fn stood_in(settled: &Settled) -> String {
     let review = (!settled.is_read).then_some(settled.review.as_str());
     let eval = settled.is_eval_waived.then_some(settled.eval.trim());
-    let said: Vec<&str> = review.into_iter().chain(eval).collect();
+    let proof = settled.proof_told(false);
+    let proof = Some(proof.as_str()).filter(|said| !said.is_empty());
+    let said: Vec<&str> = review.into_iter().chain(eval).chain(proof).collect();
     if said.is_empty() {
         return String::new();
     }
@@ -328,6 +330,7 @@ type Parsed = (decide::Config, Method, Option<gitlab::Address>);
 fn parse(words: &[&str]) -> Result<Parsed, String> {
     let mut method = None;
     let mut rest = Vec::new();
+    let (proofs_from_ci, words) = cli::take_switch(words, cli::PROOFS_FROM_CI)?;
     for pair in words.chunks(2) {
         match *pair {
             ["--method", word] => {
@@ -338,7 +341,7 @@ fn parse(words: &[&str]) -> Result<Parsed, String> {
             _ => rest.extend_from_slice(pair),
         }
     }
-    let (config, address) = cli::parse_witnessed(&rest, "merge")?;
+    let (config, address) = cli::parse_switched(&rest, "merge", proofs_from_ci)?;
     let word = method.ok_or("--method is required: rebase, merge or squash")?;
     let method = Method::from_word(word).ok_or_else(|| {
         format!("--method is {word:?}, and only rebase, merge or squash is known")

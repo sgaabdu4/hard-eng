@@ -319,10 +319,13 @@ fn judge_in(
             judged.push((file, None));
             continue;
         }
-        let fault = match plan_run::run(&config, || match bun {
+        let mut read = Vec::new();
+        let bun = || match bun {
             Some(bun) => bun.path().map(Tool::from).map_err(|CheckError(why)| why),
             None => Err(NO_RUN.into()),
-        }) {
+        };
+        let told = plan_run::run_naming_unrun(&config, bun, &mut read);
+        let fault = match told.map(|(summary, _)| summary) {
             Ok(summary) if summary.passed => {
                 not_run.extend(unrun(&file, &summary.lines));
                 None
@@ -330,7 +333,10 @@ fn judge_in(
             Ok(summary) => Some(Fault::Fails(
                 summary.lines.into_iter().next().unwrap_or_default(),
             )),
-            Err(CheckError(why)) if why == NO_RUN => Some(Fault::NotRun),
+            Err(CheckError(why)) if why == NO_RUN => {
+                not_run.extend(unrun(&file, &read));
+                Some(Fault::NotRun)
+            }
             Err(CheckError(why)) => Some(Fault::Fails(why)),
         };
         judged.push((file, fault));

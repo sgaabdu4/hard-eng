@@ -56,6 +56,8 @@ mod dead_code;
 mod debt;
 #[path = "../decide.rs"]
 mod decide;
+#[path = "../decide_ci_proofs.rs"]
+mod decide_ci_proofs;
 #[path = "../decide_gitlab.rs"]
 mod decide_gitlab;
 #[path = "../delicate.rs"]

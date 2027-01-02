@@ -46,6 +46,15 @@ pub(crate) fn run_and_name_copies(
     config: &Config,
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<(Summary, Copied), CheckError> {
+    run_naming_unrun(config, bun, &mut Vec::new())
+}
+
+/// `unrun` gets the lines of the rows that no command runs also when the run of another row cannot start.
+pub(crate) fn run_naming_unrun(
+    config: &Config,
+    bun: impl FnOnce() -> Result<Tool, String>,
+    unrun: &mut Vec<String>,
+) -> Result<(Summary, Copied), CheckError> {
     let root = config.root.canonicalize().map_err(crate::work::io)?;
     let disk = config.disk.canonicalize().map_err(crate::work::io)?;
     let base = git::compared(&root, &config.base)?.from;
@@ -101,7 +110,7 @@ pub(crate) fn run_and_name_copies(
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
-        Moment::Verify => verifying.run(bun),
+        Moment::Verify => verifying.run(bun, unrun),
     }
 }
 
@@ -409,6 +418,7 @@ impl Verifying<'_> {
     fn run(
         &self,
         bun: impl FnOnce() -> Result<Tool, String>,
+        unrun: &mut Vec<String>,
     ) -> Result<(Summary, Copied), CheckError> {
         let head = git::resolve(self.root, "HEAD")?;
         let tree = git::tree_of(self.root, &head)?;
@@ -428,6 +438,8 @@ impl Verifying<'_> {
         lines.append(&mut faults);
         let is_faulty = !lines.is_empty();
         let mut copied = Copied::default();
+        let not_run = self.not_run(&reading);
+        unrun.extend_from_slice(&not_run);
         // The rows with no fault of their own run too, so that all is told at one time.
         asks.retain(|one| !lines.iter().any(|line| line.contains(one.name.as_str())));
         let proved = match self.prove(&head, bun, &asks, (&mut lines, &mut copied)) {
@@ -449,7 +461,6 @@ impl Verifying<'_> {
         }
         lines.extend(settled);
         let passed = proved == asks.len();
-        let not_run = self.not_run(&reading);
         let but = if not_run.is_empty() {
             ""
         } else {
