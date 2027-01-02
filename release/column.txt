@@ -1,22 +1,23 @@
-code 081a5e47cbc4feb180d57ce57740852f52ad5a0cb113a6a5dbe71e2fb0b1243b
-| row | 0.1.45 | 0.1.46 |
+code d418353878dd04027c1ee000715d6763a1f76ede9b181e9cebc86b26e00321ed
+| row | 0.1.46 | 0.1.47 |
 |---|---|---|
 | cases | 69 | 69 |
-| trial_red | 0 | 0 |
+| trial_red | 69 | 69 |
 | stops | 45 | 45 |
-| seconds_sum | 1291 | 1613 |
-| seconds_median | 14 | 18 |
-| tokens_all | 28728 | 28728 |
-| tokens_median_pass | 94.0 | 94.0 |
-| finding_lines | 326 | 326 |
-| program_bytes | 62881368 | 62881368 |
-| program_lines | 219298 | 219298 |
-| cpu_sum | 2098.3 | 2103.2 |
-| caught | 0 | 1 |
+| seconds_sum | 9856 | 8530 |
+| seconds_median | 94 | 58 |
+| tokens_all | 28704 | 28704 |
+| tokens_median_pass | 92.0 | 92.0 |
+| finding_lines | 328 | 328 |
+| program_bytes | 62881368 | 63040856 |
+| program_lines | 219298 | 219869 |
+| cpu_sum | 3680.6 | 3603.6 |
+| caught | 0 | 10 |
 | answers_differ_from_first | 0 | 0 |
-exact: EXACT PASS: 53090a8a0 against df5485058 (69 cases, judged as e5d34bd and 594a906f7, the same tree)
-shadow: SAME dart-decimate 0.0.84 -> 0.0.86: 134 calls over the 69 trial checks, findings and exit codes equal, CPU 863.8 s -> 407.0 s
-told: shadow on other code: dart-decimate 0.0.84 -> 0.0.86 on analyzer_plugin 0.14.21 and analysis_server_plugin 0.3.27: every 0.0.84 finding kept, 4 more unused class members (3 and 1), each read true (nothing in the package calls or reads them); CPU 18.8 s -> 15.4 s and 2.0 s -> 1.6 s
-told: cpu_paired: +11.7 % (95 % range +6.2 % .. +17.4 %)
-told: seconds_paired: +27.2 % (95 % range +15.6 % .. +39.9 %)
-COLUMN PASS: 0.1.46 against 0.1.45
+exact: EXACT PASS: 96b780456 against 46060a326 (69 cases)
+told: cpu_paired: -2.7 % (95 % range -6.5 % .. +1.3 %)
+told: seconds_paired: -27.9 % (95 % range -36.9 % .. -17.7 %)
+told: program_lines: 219298 -> 219869 (better: caught)
+told: program_bytes: 62881368 -> 63040856 (better: caught)
+told: answers of two cases come from lone runs of both versions, as under load React Doctor left a file unjudged in one case of each version (#2160)
+COLUMN PASS: 0.1.47 against 0.1.46
