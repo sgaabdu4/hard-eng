@@ -7,19 +7,58 @@ rule:
     - pattern: $WAIT
     - any:
         # freezegun and time_machine fake the date only: the wait stays real. A patch counts only for the wait that it replaces,
-        # and a bare sleep was bound before any patch.
+        # and a bare sleep was bound before any patch. A patch of one test counts only for that test; one of a fixture or a
+        # set-up step counts for the whole module.
         - pattern: time.sleep($DELAY)
           not:
-            inside:
-              kind: module
-              stopBy: end
-              regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]time\.sleep[''"]|[\w.]*\btime\s*,\s*[''"]sleep[''"])'
+            any:
+              - inside:
+                  kind: decorated_definition
+                  stopBy: end
+                  has: {kind: decorator, regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]time\.sleep[''"]|[\w.]*\btime\s*,\s*[''"]sleep[''"])'}
+              - inside:
+                  kind: function_definition
+                  stopBy: end
+                  regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]time\.sleep[''"]|[\w.]*\btime\s*,\s*[''"]sleep[''"])'
+              - inside:
+                  kind: module
+                  stopBy: end
+                  has:
+                    kind: call
+                    stopBy: end
+                    regex: '^[\w.]*(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]time\.sleep[''"]|[\w.]*\btime\s*,\s*[''"]sleep[''"])'
+                    not:
+                      inside:
+                        stopBy: end
+                        any:
+                          - kind: decorator
+                          - kind: function_definition
+                            has: {field: name, regex: '^test'}
         - pattern: asyncio.sleep($DELAY)
           not:
-            inside:
-              kind: module
-              stopBy: end
-              regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]asyncio\.sleep[''"]|[\w.]*\basyncio\s*,\s*[''"]sleep[''"])'
+            any:
+              - inside:
+                  kind: decorated_definition
+                  stopBy: end
+                  has: {kind: decorator, regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]asyncio\.sleep[''"]|[\w.]*\basyncio\s*,\s*[''"]sleep[''"])'}
+              - inside:
+                  kind: function_definition
+                  stopBy: end
+                  regex: '(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]asyncio\.sleep[''"]|[\w.]*\basyncio\s*,\s*[''"]sleep[''"])'
+              - inside:
+                  kind: module
+                  stopBy: end
+                  has:
+                    kind: call
+                    stopBy: end
+                    regex: '^[\w.]*(?:patch(?:\.object)?|setattr)\(\s*(?:[''"]asyncio\.sleep[''"]|[\w.]*\basyncio\s*,\s*[''"]sleep[''"])'
+                    not:
+                      inside:
+                        stopBy: end
+                        any:
+                          - kind: decorator
+                          - kind: function_definition
+                            has: {field: name, regex: '^test'}
         - pattern: sleep($DELAY)
   not:
     inside:
