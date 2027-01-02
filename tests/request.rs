@@ -289,6 +289,31 @@ fn write_shows_a_picture_too_large_to_read_as_it_is() -> Tested {
     Ok(())
 }
 
+/// A tall picture that turns wide is not walked point by point over a screen that neither of the two holds.
+#[test]
+fn write_counts_a_screen_of_very_different_sides_as_changed_at_once() -> Tested {
+    let root = project("request-sides", "Sides", &[])?;
+    git(&root, &["checkout", "-q", "main"])?;
+    let file = root.join("test/goldens/line.png");
+    std::fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+    std::fs::write(&file, picture(1, 200_000, [0; 4])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "tall"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    git(&root, &["checkout", "-q", "-b", "next"])?;
+    std::fs::write(&file, picture(200_000, 1, [0; 4])?)?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "wide"])?;
+
+    let start = std::time::Instant::now();
+    let ran = request(&root, &["write", "--base", "main"])?;
+    let taken = start.elapsed();
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.out.contains("1. test/goldens/line.png"), "{}", ran.out);
+    assert!(taken.as_secs() < 30, "{taken:?}");
+    Ok(())
+}
+
 /// A picture of one colour, with a block of another.
 fn painted(page: [u8; 3], block: [u8; 3], area: [u32; 4]) -> Result<Vec<u8>, Box<dyn Error>> {
     let [left, top, right, bottom] = area;

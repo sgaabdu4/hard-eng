@@ -91,6 +91,13 @@ pub(crate) fn written(picture: &Picture) -> Option<Vec<u8>> {
 /// The boxes around what differs, squares of changed points that touch being one box.
 pub(crate) fn changed(old: &Picture, new: &Picture) -> Changed {
     let (width, height) = (old.width.max(new.width), old.height.max(new.height));
+    // A tall picture that turned wide spans far more than either holds, and is changed as a whole.
+    if width * height > MOST_BYTES / 4 {
+        return Changed {
+            boxes: vec![[0, 0, width, height]],
+            share: 1000,
+        };
+    }
     let (columns, rows) = (width.div_ceil(CELL), height.div_ceil(CELL));
     let mut cells = vec![false; columns * rows];
     for y in 0..height {
