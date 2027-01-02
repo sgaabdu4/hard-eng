@@ -31,10 +31,10 @@ flowchart LR
 | --- | --- |
 | writes a test that proves nothing | runs the test of a fix on the old code, where it must fail |
 | tries to go around a check | refuses the command, and GitHub checks again on its own |
-| makes the same mistake again | asks for the cause, and the fix becomes a check |
+| makes the same mistake again | asks for the cause, and a test or rule that finds it |
 | gets the same review point again | asks for another design, then reads only a smaller branch |
 | waits for slow checks | reuses what passed, and runs only what the change reaches |
-| changes Hard Eng itself | must pass a test that fails on the last public version |
+| adds a feature to Hard Eng | must pass a new test that fails on the last public version |
 
 [Why](#why) · [Example](#example) · [Checks](#checks) · [Stacks and tools](#stacks-and-tools) · [How a change travels](#how-a-change-travels) · [Hard problems](#hard-problems) · [Architecture](#architecture) · [Learning](#learning) · [Start](#start) · [Limits](#limits)
 
@@ -186,7 +186,7 @@ A release, a deletion and a change of live data still wait for a person's yes: t
 | Agents go in circles: repair one fault, meet the next | every fault in one answer, with file, line and next step | the agent repairs them in one go |
 | A strict check stops good work | the rules are tried on bad **and** good code, and each part on more than 70 cases from real projects | 0 wrong stops in 36 runs of correct work |
 | A strict check is slow | only what the change reaches, and nothing twice that has passed | about 2 seconds at the end of a turn |
-| A Git command throws away unsaved work | before it runs, the changed and untracked files are copied to Hard Eng's data folder, up to 2,000 files and 100 MB, for up to 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
+| A Git command throws away unsaved work | before it runs, changed and untracked files, secrets too, are copied to Hard Eng's data folder, up to 2,000 files and 100 MB; a copy goes at the first copy or check after 14 days | the command runs, and in Claude Code and Codex one line says where the copy is |
 | An agent goes around the check | a guard reads each shell command, also inside `sh -c`, `eval`, `python -c` and `node -e`, and `decide` takes only proofs from GitHub's own run | `--no-verify`, a new hooks path, a new `gh` alias, a merge through `gh pr merge` or `gh api` are refused |
 | A green test that tests nothing | mutation testing: `.he/hard-eng faults` plants small faults in TypeScript and JavaScript and runs the tests | each planted fault that no test finds is named by file and line |
 | Old code has thousands of findings | they are counted once, and only new ones stop a change | the count goes down with each ordinary request |
