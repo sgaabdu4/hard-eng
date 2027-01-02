@@ -1105,6 +1105,21 @@ fn a_later_round_asks_about_rights_only_for_the_new_lines() -> Tested {
 }
 
 #[test]
+fn a_from_line_of_sql_gets_the_rights_question_and_an_import_of_python_none() -> Tested {
+    let lab = Lab::new("review-rights-from")?;
+    let asked = "Lines of this change touch sign-in, rights";
+    lab.commit("src/names.py", "from app.permissions import check\n")?;
+    let import = lab.review(&[])?;
+    assert!(!import.out.contains(asked), "{import:?}");
+    lab.commit("db/q.sql", "select id\nfrom profiles where is_admin;\n")?;
+    let query = lab.review(&[])?;
+    assert!(query.out.contains(asked), "{query:?}");
+    assert!(query.out.contains("  db/q.sql:2\n"), "{query:?}");
+    assert!(!query.out.contains("src/names.py:1"), "{query:?}");
+    Ok(())
+}
+
+#[test]
 fn each_round_knows_the_goal_and_a_later_one_what_was_read() -> Tested {
     let lab = Lab::new("review-goal")?;
     let goal = "The goal of the change, from features/b%C3%BCro/criteria.json:\n  outcome: The total has the tax.\n  scope: Old carts stay.\n";
