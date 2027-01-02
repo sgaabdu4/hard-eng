@@ -574,7 +574,7 @@ pub(super) fn alone(command: &str, reading: &Reading) -> bool {
     let patterned = |w: &Call| {
         w.words
             .get(1)
-            .is_some_and(|to| to.source.contains(['*', '?', '[', '{']))
+            .is_some_and(|t| t.source.contains(['*', '?', '[', '{']))
     };
     if names(command, &["<>", "GIT_WORK_TREE", "xargs"]) || reading.writes.iter().any(patterned) {
         return false;
@@ -593,6 +593,7 @@ pub(super) fn alone(command: &str, reading: &Reading) -> bool {
             continue;
         };
         let plain = call.assignments.is_empty();
+        let flagged = |flags: Flags| words.iter().any(|word| writes_by(word, flags));
         let reads = quiet
             && match super::program(&first.text) {
                 "git" if super::git::alias_used_in(words, moved).is_some() => {
@@ -615,15 +616,12 @@ pub(super) fn alone(command: &str, reading: &Reading) -> bool {
                         && !words.get(at..).unwrap_or_default().iter().any(edits)
                 }
                 "export" => words.iter().all(|word| super::is_assignment(&word.text)),
-                "printf" => {
-                    plain
-                        && words
-                            .first()
-                            .is_none_or(|word| !word.text.starts_with("-v"))
-                }
+                "printf" => plain && words.first().is_none_or(|w| !w.text.starts_with("-v")),
                 "cd" | "pushd" | "popd" | "echo" | "mktemp" | "head" | "tail" | "grep" | "wc"
-                | "cat" | "cut" | "tr" | "true" | ":" => plain,
-                "sort" => plain && !words.iter().any(sort_writes),
+                | "cat" | "cut" | "tr" | "true" | ":" | "nl" | "column" | "tac" | "paste"
+                | "jq" | "more" => plain,
+                "less" => plain && !command.contains("LESS") && !flagged(LESS),
+                "sort" => plain && !flagged(SORT),
                 _ => false,
             };
         others.extend((!reads).then_some(at));
@@ -635,8 +633,7 @@ pub(super) fn alone(command: &str, reading: &Reading) -> bool {
 fn after(reading: &Reading, first: usize, at: usize) -> bool {
     let simple =
         reading.loops.is_empty() && reading.functions.is_empty() && reading.background.is_empty();
-    let piped =
-        |pipe: &(Range<usize>, Range<usize>)| pipe.1.contains(&at) && pipe.0.contains(&first);
+    let piped = |p: &(Range<usize>, Range<usize>)| p.1.contains(&at) && p.0.contains(&first);
     simple && at > first && !reading.pipes.iter().any(piped)
 }
 
@@ -664,14 +661,14 @@ pub(super) fn launched_alone(command: &str, reading: &Reading, carrier: &Call) -
         let Some((first, words)) = call.words.split_first() else {
             return texts.is_empty();
         };
-        let with = |flags: &[&str]| words.iter().any(|word| names_start(&word.text, flags));
+        let flagged = |flags: Flags| words.iter().any(|word| writes_by(word, flags));
         texts.is_empty()
             && call.assignments.is_empty()
             && match super::program(&first.text) {
                 "git" => only_reads_files(words),
-                "sort" => !words.iter().any(sort_writes),
-                "less" => !with(&["-o", "-O", "--log"]),
-                "rg" => !with(&["--pre"]),
+                "sort" => !flagged(SORT),
+                "less" => !flagged(LESS),
+                "rg" => !flagged((&[], &["--pre"])),
                 "find" => !words.iter().any(|word| starts(&word) || writes(word)),
                 "mkdir" => true,
                 name => super::record::only_reads(name),
@@ -679,14 +676,17 @@ pub(super) fn launched_alone(command: &str, reading: &Reading, carrier: &Call) -
     })
 }
 
-/// Whether a word of sort writes a file or starts a program, also shortened or in a row of short options.
-fn sort_writes(word: &Word) -> bool {
-    let text = &*word.text;
-    let long =
-        |name: &str| text.len() > 3 && name.starts_with(text.split('=').next().unwrap_or_default());
-    long("--output")
-        || long("--compress-program")
-        || !text.starts_with("--") && text.starts_with('-') && text.contains('o')
+/// The options of sort and of less that write a file or start a program.
+const SORT: Flags = (&['o'], &["--output", "--compress-program"]);
+const LESS: Flags = (&['o', 'O'], &["--log-file", "--LOG-FILE"]);
+type Flags = (&'static [char], &'static [&'static str]);
+
+/// Whether a word is one of these options, also shortened or in a row of short options.
+fn writes_by(word: &Word, (shorts, longs): Flags) -> bool {
+    let text = word.text.split('=').next().unwrap_or_default();
+    let long = |name: &&str| text.len() > 3 && name.starts_with(text);
+    longs.iter().any(long)
+        || !text.starts_with("--") && text.starts_with('-') && text.contains(shorts)
 }
 
 fn names(text: &str, parts: &[&str]) -> bool {

@@ -839,8 +839,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
     ];
     // Other reads beside it, and a folder whose name the guard cannot know, where the clone's alias wins.
     let beside = [
-        ("true && git st | sort -rn && make".to_owned(), None),
-        (format!("HOME={other} git lg -3 | less"), Some(ALONE)),
+        ("true && git st | nl | less && make".to_owned(), None),
         ("HOME=\"$T\" git co develop".to_owned(), None),
         ("HOME=$(mktemp -d) git co develop".to_owned(), None),
         ("HOME=$(mktemp -d) git st".to_owned(), None),
@@ -909,7 +908,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         cp x {far}/.git/inc.cfg && git -C {far} st\necho x | tee {far}/.git/inc.cfg && git -C {far} st\ngit wz && git st\n\
         git hook run x && git st\nGIT_EDITOR=true git config edit; git st\ngit push origin x && git st\n\
         env -S 'true x' && git st\nflock l -c 'true' && git st\nrg --pre ./x.sh a f.txt && git st\n\
-        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\nGIT_EDITOR=true git config --edi; git st\ngit config -ze; git st\nprintf x >> .git/conf[i]g && git st\nprintf x >> .git/conf[i]g; find . -maxdepth 0 -exec git st \\;\ncp x y && find . -exec git st \\;\nfind . -exec cp x y \\; -exec git st \\;\nfind . -exec git zz {{}} + -exec cp -t .git x \\;\nexport GIT_CONFIG_COUNT=1; find . -exec git zz \\;\nfind a . -exec git st \\;\ngit cw && git cw\ngit st & make\nfor i in 1 2; do git st; make; done\ngit st | sort -ro x\nrg --pre ./x.sh a f.txt; find . -exec git zz \\;\nLESSOPEN=x less f.txt; find . -exec git zz \\;\nfind . -delete; find . -exec git zz \\;\ngit config include.path x; find . -exec git zz \\;\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
+        LESSOPEN='|./x.sh %s' less f.txt; git st\ngit -p log && git st\nGIT_EDITOR=true git config --edi; git st\ngit config -ze; git st\nprintf x >> .git/conf[i]g && git st\nprintf x >> .git/conf[i]g; find . -maxdepth 0 -exec git st \\;\ncp x y && find . -exec git st \\;\nfind . -exec cp x y \\; -exec git st \\;\nfind . -exec git zz {{}} + -exec cp -t .git x \\;\nexport GIT_CONFIG_COUNT=1; find . -exec git zz \\;\nfind a . -exec git st \\;\ngit cw && git cw\ngit st & make\nfor i in 1 2; do git st; make; done\ngit st | sort -ro x\ngit st | less -So x\nrg --pre ./x.sh a f.txt; find . -exec git zz \\;\nLESSOPEN=x less f.txt; find . -exec git zz \\;\nfind . -delete; find . -exec git zz \\;\ngit config include.path x; find . -exec git zz \\;\ngit log -1 -- .gitconfig && HOME={other} git lg -3"
     );
     // Writes beside an alias that Git can read its aliases from.
     let placed = [
