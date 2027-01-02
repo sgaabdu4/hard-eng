@@ -31,7 +31,7 @@ flowchart LR
 | --- | --- |
 | writes a test that proves nothing | runs the test of a fix on the old code, where it must fail |
 | tries to go around a check | refuses the command, and GitHub checks again on its own |
-| makes the same mistake again | asks for the cause, and a test or rule that finds it |
+| makes the same mistake again | asks what it assumed, tested; a fault that got through needs a test or rule |
 | gets the same review point again | asks for another design, then reads only a smaller branch |
 | waits for slow checks | reuses what passed, and runs only what the change reaches |
 | adds a feature to Hard Eng | must pass a new test that fails on the last public version |
