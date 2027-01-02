@@ -597,3 +597,52 @@ const READ_ONLY: [&str; 22] = [
     "version",
     "var",
 ];
+
+/// The folder that a git call with these options runs in and reads its settings from, when plain words name each `-C`
+/// and no other repository or work tree is named.
+pub(super) fn call_folder(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
+    let mut here = folder?.to_owned();
+    for option in options {
+        match option {
+            Argument::Value(name, value) if &**name == "-C" && value.is_known() => {
+                here.push(&value.text);
+            }
+            Argument::Value(name, _) if matches!(&**name, "-C" | "--git-dir" | "--work-tree") => {
+                return None;
+            }
+            _ => {}
+        }
+    }
+    Some(here)
+}
+
+/// The folder where Git starts a shell alias: the work tree that the call names, or the top of the work tree around
+/// its folder. Nothing when the command's own folder stays, and no answer when a variable names the work tree.
+pub(super) fn shell_start(options: &[Argument], folder: Option<&Path>) -> Option<Option<PathBuf>> {
+    let Some(mut here) = folder.map(Path::to_owned) else {
+        return Some(None);
+    };
+    let (mut tree, mut has_dir) = (None, false);
+    for option in options {
+        let Argument::Value(name, value) = option else {
+            continue;
+        };
+        match &**name {
+            "-C" if value.is_known() => here.push(&value.text),
+            "-C" => return Some(None),
+            "--work-tree" => tree = Some(value.is_known().then(|| here.join(&value.text))?),
+            "--git-dir" => has_dir = true,
+            _ => {}
+        }
+    }
+    if tree.is_some() || has_dir {
+        return Some(tree);
+    }
+    // A bare repository or a Git folder found first has no work tree above it that Git uses.
+    let is_git_folder =
+        |above: &Path| above.join("HEAD").is_file() && above.join("objects").is_dir();
+    let top = here
+        .ancestors()
+        .find(|above| above.join(".git").exists() || is_git_folder(above));
+    Some(top.filter(|top| !is_git_folder(top)).map(Path::to_owned))
+}

@@ -276,7 +276,8 @@ pub(super) fn alias_texts(
     // Git runs a shell alias from the top of the work tree where it runs.
     let is_shell = |alias: &String| alias.trim_start().starts_with('!');
     if aliases.iter().any(is_shell)
-        && let Some(top) = work_top(&options, folder)
+        && let Some(top) =
+            super::aliases::shell_start(&options, folder).ok_or_else(folder_refusal)?
     {
         shell_place = format!("cd {} && ", crate::git::shell_word(&top));
     }
@@ -294,44 +295,6 @@ pub(super) fn alias_texts(
 /// submodule foreach or for-each-repo picks as the command runs.
 fn folder_refusal() -> Refusal {
     Refusal::Named("The guard cannot read the folder where this Git alias runs, so it cannot see what the alias runs. Write the folder with `git -C <folder>`, or write the whole git command.".to_owned())
-}
-
-/// The folder that a git call with these words runs in, when plain words name each `-C`.
-pub(super) fn moved_folder(words: &[Word], folder: Option<&Path>) -> Option<PathBuf> {
-    let mut here = folder?.to_owned();
-    for option in scan(words, GLOBAL, true).0 {
-        if let Argument::Value(name, value) = option
-            && &*name == "-C"
-        {
-            value.is_known().then_some(())?;
-            here.push(&value.text);
-        }
-    }
-    Some(here)
-}
-
-/// The top of the work tree of the folder that a git call with these options runs in, when plain words name it and
-/// no other repository is named.
-fn work_top(options: &[Argument], folder: Option<&Path>) -> Option<PathBuf> {
-    let mut here = folder?.to_owned();
-    for option in options {
-        match option {
-            Argument::Value(name, value) if &**name == "-C" && value.is_known() => {
-                here.push(&value.text);
-            }
-            Argument::Value(name, _) if matches!(&**name, "-C" | "--git-dir" | "--work-tree") => {
-                return None;
-            }
-            _ => {}
-        }
-    }
-    // A bare repository or a Git folder found first has no work tree above it that Git uses.
-    let is_git_folder =
-        |above: &Path| above.join("HEAD").is_file() && above.join("objects").is_dir();
-    let top = here
-        .ancestors()
-        .find(|above| above.join(".git").exists() || is_git_folder(above))?;
-    (!is_git_folder(top)).then(|| top.to_owned())
 }
 
 /// The aliases that the `git config` calls among `calls` set, by their name in small letters.

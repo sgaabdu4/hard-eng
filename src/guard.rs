@@ -532,7 +532,8 @@ fn judge(
                 Ok(aliased) => texts.extend(aliased),
                 Err(refusal) => return Some(refusal),
             }
-            let git_folder = git::moved_folder(words, folder);
+            let options = options::scan(words, git::GLOBAL, true).0;
+            let git_folder = aliases::call_folder(&options, folder);
             if git::alias_used_in(words, path_moved).is_some()
                 && beside.writes_read((folder, git_folder.as_deref()), &home)
             {

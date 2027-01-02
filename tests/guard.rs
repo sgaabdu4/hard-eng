@@ -763,6 +763,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("pp", "p"),
         ("x2", "out"),
         ("x3", "!git out"),
+        ("wz", "!git -C inner fz"),
     ] {
         git(&root, &["config", &format!("alias.{name}"), value])?;
     }
@@ -878,6 +879,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("env -C sub git st".to_owned(), Some(HIDDEN)),
         ("pushd sub && git st".to_owned(), Some(HIDDEN)),
         (format!("git -C {bare} sq"), Some(BASE)),
+        (format!("git --work-tree={far} wz"), Some(BASE)),
         ("git submodule foreach 'git status'".to_owned(), None),
         (
             format!("git config alias.zq status && git -c r.p={far} for-each-repo --config=r.p zq"),
@@ -886,6 +888,7 @@ fn an_alias_in_the_settings_of_the_clone_is_judged_by_what_it_runs() -> Tested {
         ("git -c alias.zq=status -C \"$D\" zq".to_owned(), None),
     ];
     let written = [
+        format!("echo x > {far}/.git/inc.cfg && git --git-dir={far}/.git st"),
         format!("echo x > {far}/.git/inc.cfg && git -C {far} st"),
         format!("HOME={other} git lg -3 > {other}/inc"),
         format!("echo x > {other}/inc; HOME={other} git lg -3"),
@@ -1515,28 +1518,20 @@ fn a_request_in_a_file_is_read_before_it_is_sent() -> Tested {
     let made = Command::new("mkfifo").arg(cwd.join("pipe")).status()?;
     assert!(made.success());
     let unread = Some("cannot read what");
+    let (merge, hidden) = (Some(MERGE), Some(HIDDEN));
     let rows = [
         ("gh api graphql --input pipe", unread),
         ("gh api graphql -F query=@pipe", unread),
         ("gh api graphql --input - < pipe", unread),
         ("gh api graphql --input /dev/zero", unread),
         ("gh api graphql --input /proc/kmsg", unread),
-        (
-            "gh api graphql -F query=@/dev/stdin < merge.graphql",
-            Some(MERGE),
-        ),
-        (
-            "gh api graphql -f query=\"`cat merge.graphql`\"",
-            Some(MERGE),
-        ),
+        ("gh api graphql -F query=@/dev/stdin < merge.graphql", merge),
+        ("gh api graphql -f query=\"`cat merge.graphql`\"", merge),
         ("gh api graphql --input merge.json", Some(MERGE)),
         ("gh api graphql --input=merge.json", Some(MERGE)),
         ("gh api graphql --input \"$PWD/merge.json\"", Some(MERGE)),
         ("gh api graphql -F query=@merge.graphql", Some(MERGE)),
-        (
-            "gh api graphql -f query=\"$(cat merge.graphql)\"",
-            Some(MERGE),
-        ),
+        ("gh api graphql -f query=\"$(cat merge.graphql)\"", merge),
         ("gh api graphql -f query=\"$(<merge.graphql)\"", Some(MERGE)),
         ("gh api graphql -F query=@- < merge.graphql", Some(MERGE)),
         ("cat merge.json | gh api graphql --input -", Some(MERGE)),
@@ -1555,13 +1550,10 @@ fn a_request_in_a_file_is_read_before_it_is_sent() -> Tested {
             "jq -n '{event: \"COMMENT\"}' | gh api repos/a/b/pulls/5/reviews --input -",
             None,
         ),
-        (
-            "gh api repos/a/b/pulls/5/reviews -F event=@ev",
-            Some(HIDDEN),
-        ),
+        ("gh api repos/a/b/pulls/5/reviews -F event=@ev", hidden),
         (
             "gh api repos/a/b/pulls/5/reviews/7/events -f event=\"$E\"",
-            Some(HIDDEN),
+            hidden,
         ),
         ("gh api graphql --input none.json", unread),
         ("gh api graphql --input \"$F\"", unread),
@@ -1576,10 +1568,7 @@ fn a_request_in_a_file_is_read_before_it_is_sent() -> Tested {
             Some("approves in the name"),
         ),
         ("gh api repos/a/b/pulls/5/reviews --input none.json", unread),
-        (
-            "gh api repos/a/b/pulls/5/reviews -f event=\"$E\"",
-            Some(HIDDEN),
-        ),
+        ("gh api repos/a/b/pulls/5/reviews -f event=\"$E\"", hidden),
         (
             "gh api -X PATCH repos/a/b --input public.json",
             Some("a whole repository"),
