@@ -6,6 +6,7 @@ use crate::graph::{self, Cause, Pick};
 use crate::languages;
 use crate::listed_folders::{all_faults, folder_faults, refuse_listed, unmatched_locks};
 pub(crate) use crate::listed_folders::{refuse_uninstalled, uninstalled};
+use crate::old_appwrite;
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
 use crate::report::{self, Format, JsonType, Outcome};
 use crate::store::Store;
@@ -210,6 +211,8 @@ pub struct Loaded {
     pub listed: BTreeSet<String>,
     pub base_packages: BTreeSet<String>,
     pub(crate) base_files: Vec<String>,
+    /// The Appwrite CLI versions of the base.
+    pub(crate) base_cli: old_appwrite::Held,
     pub bunfigs: Vec<String>,
     test_settings: BTreeMap<String, String>,
     /// False for a project in other languages: no package is picked, and no type job and no test runs.
@@ -496,6 +499,7 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         pick,
         base_packages,
         base_files,
+        base_cli,
         own_names,
         texts,
     } = pick_packages(
@@ -572,6 +576,7 @@ fn read(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         listed,
         base_packages,
         base_files,
+        base_cli,
         bunfigs,
         test_settings,
         has_package,
@@ -1075,6 +1080,7 @@ struct Picked {
     pick: Pick,
     base_packages: BTreeSet<String>,
     base_files: Vec<String>,
+    base_cli: old_appwrite::Held,
     own_names: graph::OwnNames,
     texts: graph::Texts,
 }
@@ -1087,7 +1093,8 @@ fn pick_packages(
     (packages, listed, separate): (&BTreeSet<String>, &BTreeSet<String>, &BTreeSet<String>),
 ) -> Result<Picked, CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
-    let files = git::write_base_manifests(root, base, folder.path())?;
+    let (files, base_cli) =
+        old_appwrite::write_base_manifests(root, base, folder.path(), paths, listed)?;
     let at_base = graph::packages_of(folder.path(), separate);
     let (by_path, texts) = graph::by_path(root, &[packages, &at_base], listed);
     let paths = documents::as_read(root, paths, [packages, &at_base], listed);
@@ -1097,6 +1104,7 @@ fn pick_packages(
         pick,
         base_packages: at_base,
         base_files: files,
+        base_cli,
         own_names,
         texts,
     })

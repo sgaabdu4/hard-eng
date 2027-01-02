@@ -2320,3 +2320,44 @@ fn the_base_versions_of_the_appwrite_cli_take_the_same_git_processes_for_any_cou
     assert_eq!(counts.first(), counts.last(), "{counts:?}");
     Ok(())
 }
+
+#[test]
+fn a_held_version_of_the_appwrite_cli_takes_no_further_git_process() -> Fine {
+    let mut counts = Vec::new();
+    // Without the tool no rule asks for the base.
+    for tool in ["appwrite-cli", "left-pad"] {
+        let mut repo = ready(&format!("own-git-runs-appwrite-held-{tool}"))?;
+        put(&repo, "appwrite.config.json", r#"{"projectId": "p"}"#)?;
+        let held = format!("{{\n  \"devDependencies\": {{ \"{tool}\": \"20.0.0\" }},");
+        let package = fs::read_to_string(repo.root.join("package.json"))?.replacen('{', &held, 1);
+        put(&repo, "package.json", &package)?;
+        commit(&mut repo)?;
+        put(&repo, "package.json", package + "\n")?;
+        let (count, ran) = git_runs(&repo)?;
+        assert!(ran.said.contains("passed here"), "{}", ran.said);
+        assert!(!ran.said.contains("appwrite-cli-deletes"), "{}", ran.said);
+        counts.push(count);
+    }
+    assert_eq!(counts.first(), counts.last(), "{counts:?}");
+    Ok(())
+}
+
+#[test]
+fn a_file_of_the_base_that_git_cannot_give_does_not_fail_the_check_of_the_appwrite_cli() -> Fine {
+    let mut repo = ready("own-appwrite-cli-lost-object")?;
+    put(&repo, "appwrite.config.json", r#"{"projectId": "p"}"#)?;
+    put(&repo, "tools/push.sh", "#!/bin/sh\necho one\n")?;
+    commit(&mut repo)?;
+    let id = git(&repo.root, &["rev-parse", "HEAD:tools/push.sh"])?;
+    let (folder, name) = id.split_at_checked(2).ok_or("a short id")?;
+    fs::remove_file(repo.root.join(".git/objects").join(folder).join(name))?;
+    // Gone from the disk too, or the hash of the tree writes the object again.
+    fs::remove_file(repo.root.join("tools/push.sh"))?;
+    put(&repo, "deploy.sh", "#!/bin/sh\nnpx appwrite-cli@27.3.0\n")?;
+    let out = repo.run("check")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(!said.contains("no blob"), "{said}");
+    assert!(said.contains("passed here"), "{said}");
+    assert!(!said.contains("appwrite-cli-deletes"), "{said}");
+    Ok(())
+}

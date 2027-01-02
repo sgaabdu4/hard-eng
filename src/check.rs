@@ -13,6 +13,7 @@ use crate::jobs;
 use crate::key;
 use crate::languages;
 use crate::lint_wrong;
+use crate::old_appwrite;
 use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
@@ -65,6 +66,7 @@ struct Context<'a> {
     changes: Vec<Change>,
     listed: BTreeSet<String>,
     base_files: Vec<String>,
+    base_cli: old_appwrite::Held,
     lintable: Vec<String>,
     format: Split,
     pick: Pick,
@@ -134,6 +136,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         changes: loaded.changes,
         listed: loaded.listed,
         base_files: loaded.base_files,
+        base_cli: loaded.base_cli,
         lintable: asked.lintable,
         format: asked.format,
         pick: loaded.pick,
@@ -635,6 +638,7 @@ fn attempt(
                     changes: &context.changes,
                     listed: &context.listed,
                     base_files: &context.base_files,
+                    base_cli: &context.base_cli,
                     added: &added,
                     reformatted: &context.reformatted,
                 })?;

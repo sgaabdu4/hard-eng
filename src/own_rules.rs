@@ -172,6 +172,7 @@ pub(crate) struct Run<'a> {
     pub(crate) changes: &'a [Change],
     pub(crate) listed: &'a BTreeSet<String>,
     pub(crate) base_files: &'a [String],
+    pub(crate) base_cli: &'a crate::old_appwrite::Held,
     pub(crate) added: &'a Added,
     pub(crate) reformatted: &'a Reformatted<'a>,
     pub(crate) texts: BTreeMap<String, Texts>,
@@ -1044,7 +1045,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         run.changes,
         |file, line| fresh.has(file, line),
     ));
-    let cli = crate::old_appwrite::judge(run.root, run.base, run.changes, run.listed);
+    let cli = crate::old_appwrite::judge(run.root, run.base_cli, run.changes, run.listed);
     judged.add(cli);
     let mut small = crate::small_faults::judge(
         &texts,

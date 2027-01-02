@@ -4,7 +4,7 @@
 use crate::git::{self, Change};
 use crate::recordings::{Finding, Found};
 use crate::schema_step;
-use crate::work::{base_name, has_modules_folder, is_yaml};
+use crate::work::{CheckError, TempFolder, base_name, has_modules_folder, is_yaml};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -97,21 +97,52 @@ fn versions<'t>(path: &str, text: &'t str) -> Vec<(u32, &'t str)> {
     all
 }
 
-/// The versions that the base holds, in whatever file, from two starts of Git.
-fn before(root: &Path, base: &str) -> Result<BTreeSet<String>, git::GitError> {
+/// The versions that the base holds, in whatever file. `None` when its files cannot be read.
+pub(crate) type Held = Option<BTreeSet<String>>;
+
+/// If this change can need the versions of the base.
+fn asks(changed: &[String], listed: &BTreeSet<String>) -> bool {
+    changed.iter().any(|path| is_read(path)) && has_config(listed)
+}
+
+fn held(files: git::Read) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
-    let mut ids = git::blob_ids(root, base)?;
-    ids.retain(|path, _| is_read(path));
-    let asked: Vec<&str> = ids.values().map(String::as_str).collect();
-    for (path, bytes) in ids.keys().zip(git::blobs(root, &asked)?) {
+    for (path, bytes) in files {
         let text = String::from_utf8(bytes).unwrap_or_default();
         all.extend(
-            versions(path, &text)
+            versions(&path, &text)
                 .into_iter()
                 .map(|(_, version)| bare(version).to_owned()),
         );
     }
-    Ok(all)
+    all
+}
+
+/// Writes the manifests of the base, and reads its versions with the same starts of Git.
+pub(crate) fn write_base_manifests(
+    root: &Path,
+    base: &str,
+    into: &Path,
+    changed: &[String],
+    listed: &BTreeSet<String>,
+) -> Result<(Vec<String>, Held), git::GitError> {
+    let is_asked = asks(changed, listed);
+    let (paths, files) =
+        git::write_base_manifests_reading(root, base, into, |path| is_asked && is_read(path))?;
+    Ok((paths, files.map(held)))
+}
+
+/// For a project that the other jobs refuse, whose manifests nobody wrote.
+pub(crate) fn at_base(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    listed: &BTreeSet<String>,
+) -> Result<Held, CheckError> {
+    let into = TempFolder::create("hard-eng-base-cli")?;
+    let changed: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
+    let read = write_base_manifests(root, base, into.path(), &changed, listed);
+    Ok(read.ok().and_then(|(_, held)| held))
 }
 
 /// Without a config file the tool pushes nothing. One that names no database loses them all.
@@ -123,7 +154,7 @@ fn has_config(listed: &BTreeSet<String>) -> bool {
 
 pub(crate) fn judge(
     root: &Path,
-    base: &str,
+    held: &Held,
     changes: &[Change],
     listed: &BTreeSet<String>,
 ) -> Found {
@@ -149,7 +180,7 @@ pub(crate) fn judge(
         return Found::default();
     }
     // With a base that cannot be read it is not sure that a version is new.
-    let Ok(held) = before(root, base) else {
+    let Some(held) = held else {
         return Found::default();
     };
     let all = found.findings.len();
