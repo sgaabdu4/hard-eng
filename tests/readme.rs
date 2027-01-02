@@ -130,13 +130,11 @@ fn the_readme_names_each_tool_that_the_program_brings() -> Tested {
 const CARGO: &str = include_str!("../Cargo.toml");
 
 /// Each addition pays for itself with a cut elsewhere.
-const MOST_BYTES: usize = 16_384;
-
 #[test]
 fn the_readme_stays_small() {
     assert!(
-        README.len() <= MOST_BYTES,
-        "README.md has {} bytes, more than {MOST_BYTES}: cut as much as it adds",
+        README.len() <= 16384,
+        "README.md has {} bytes, more than 16384: cut as much as it adds",
         README.len()
     );
 }
