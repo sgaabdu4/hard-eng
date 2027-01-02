@@ -287,7 +287,6 @@ pub(crate) fn measure(program: &Path, open: &str, pages: &[Asked<'_>]) -> Result
     let mut chrome = Chrome::start(program, open)?;
     chrome.slow_down()?;
     let mut times = Times::new();
-    let mut missing = Vec::new();
     for take in 0..=TAKES {
         let time = |app, route: &str| times.get(&(app, route.to_owned())).copied();
         let again: Vec<&Asked<'_>> = pages
@@ -306,17 +305,12 @@ pub(crate) fn measure(program: &Path, open: &str, pages: &[Asked<'_>]) -> Result
             let time = match chrome.first(&page.address)? {
                 Load::First(time) => time.min(WAIT_TIME),
                 Load::Blank => WAIT_TIME,
-                Load::Missing => {
-                    missing.push(key);
-                    continue;
-                }
+                // A load that did not come has no time; the loads that came keep theirs.
+                Load::Missing => continue,
             };
             let kept = times.entry(key).or_insert(time);
             *kept = (*kept).min(time);
         }
-    }
-    for key in missing {
-        times.remove(&key);
     }
     Ok(times)
 }
