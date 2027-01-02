@@ -640,12 +640,12 @@ fn the_local_verify_tells_of_a_pin_whose_test_the_base_lacks() -> Fine {
     Ok(())
 }
 
-/// Each start of Git of a verify, after the files of `on_main` are on main and `file` is committed with `text`.
+/// Each start of Git of a verify and what it says, after the files of `on_main` are on main and `file` is committed with `text`.
 fn verify_starts(
     name: &str,
     on_main: &[(&str, &str)],
     (file, text): (&str, &str),
-) -> Result<Vec<String>, Box<dyn Error>> {
+) -> Result<(Vec<String>, String), Box<dyn Error>> {
     let mut project = plain(name)?;
     project.compiled_rules()?;
     project.commit("package.json", "{\"name\":\"shop\"}\n")?;
@@ -668,21 +668,19 @@ fn verify_starts(
     )?;
     let path = format!("{}:{}", hard_eng::git::shown(&bin), std::env::var("PATH")?);
     let mut program = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
-    program
+    let out = program
         .args(["verify", "--base", "origin/main"])
         .env("PATH", path)
         .output()?;
-    Ok(fs::read_to_string(log)?
-        .lines()
-        .map(str::to_owned)
-        .collect())
+    let starts = fs::read_to_string(log)?;
+    Ok((starts.lines().map(str::to_owned).collect(), said(&out)))
 }
 
 /// #2008: a JSON file that is no criteria file costs the local verify no start of Git.
 #[test]
 fn the_local_verify_starts_git_no_more_often_for_a_changed_package_file() -> Fine {
-    let readme = verify_starts("push-starts-readme", &[], ("README.md", "# Shop two\n"))?;
-    let package = verify_starts(
+    let (readme, _) = verify_starts("push-starts-readme", &[], ("README.md", "# Shop two\n"))?;
+    let (package, _) = verify_starts(
         "push-starts-package",
         &[],
         ("package.json", "{\"name\":\"store\"}\n"),
@@ -703,13 +701,17 @@ fn the_local_verify_starts_git_no_more_often_to_judge_a_changed_criteria_file() 
     let (old, new) = (plan("The price is right"), plan("The price stays"));
     let file = "features/price/criteria.json";
     let test = ("tests/test_app.py", "def test_price():\n    assert True\n");
-    let readme = verify_starts("push-starts-plain", &[test], ("README.md", "# Shop two\n"))?;
-    let added = verify_starts("push-starts-added", &[test], (file, &new))?;
+    let (readme, _) = verify_starts("push-starts-plain", &[test], ("README.md", "# Shop two\n"))?;
+    let (added, _) = verify_starts("push-starts-added", &[test], (file, &new))?;
     assert!(added.len() <= readme.len() + 4, "{added:#?}\n{readme:#?}");
-    let changed = verify_starts("push-starts-changed", &[test, (file, &old)], (file, &new))?;
+    let (changed, passed) =
+        verify_starts("push-starts-changed", &[test, (file, &old)], (file, &new))?;
+    assert!(!passed.contains("proof-failed"), "{passed}");
     // A refusal, which 0.1.47 did not print, asks no more than the pass.
     let bad = new.replace("\"test_price\"", "\"test_gone\"");
-    let refused = verify_starts("push-starts-refused", &[test], (file, &bad))?;
+    let (refused, told) = verify_starts("push-starts-refused", &[test], (file, &bad))?;
+    let line = format!("proof-failed: the criteria file {file} does not hold at the head commit: ");
+    assert!(told.contains(&line), "{told}");
     assert!(refused.len() <= added.len(), "{refused:#?}\n{added:#?}");
     let is_old_read = |start: &String| start.contains("cat-file blob") && start.ends_with(file);
     assert!(!changed.iter().any(is_old_read), "{changed:#?}");
