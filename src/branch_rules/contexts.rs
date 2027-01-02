@@ -15,6 +15,8 @@ pub(super) struct Seen {
     pub filtered: BTreeMap<String, String>,
     /// The names that are on every request and never judged anything.
     pub silent: BTreeSet<String>,
+    /// The names that are on every request and wait for a person.
+    pub waiting: BTreeSet<String>,
     /// The names of any app or commit status on the newest heads.
     pub recent: BTreeSet<String>,
     /// The required checks that nothing will make again.
@@ -77,6 +79,7 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
         asked: BTreeSet::new(),
         filtered: BTreeMap::new(),
         silent: BTreeSet::new(),
+        waiting: BTreeSet::new(),
         recent,
         lost: BTreeSet::new(),
     };
@@ -93,6 +96,7 @@ fn read(host: &Host, repo: &str, branch: &str) -> Result<Seen, HostError> {
             continue;
         }
         if name.waits {
+            seen.waiting.insert(text);
             continue;
         }
         // Only a workflow that made the name on every head of the span vouches for the next request.

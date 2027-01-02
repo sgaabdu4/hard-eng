@@ -451,7 +451,13 @@ fn a_waiting_check_is_not_asked() -> Tested {
     let mut world = standard();
     world.heads[0].checks[2].1 = "waiting";
     let host = host("contexts-waiting", world)?;
-    host.ask()?.passes();
+    let answer = host.ask()?;
+    answer.passes();
+    assert!(
+        answer.has("note: main: the check \"site quality\" is not required, because a run of it waits for a person"),
+        "{}",
+        answer.out
+    );
 
     host.set(|world| world.heads[0].checks[2].1 = "completed")?;
     host.ask()?.fails(ASKED);
@@ -483,7 +489,7 @@ fn a_token_without_the_new_rights_gets_a_note_and_still_passes() -> Tested {
     let answer = host.ask()?;
     answer.passes();
     assert!(
-        answer.has("note: main: the required checks were judged from check and verify only, because the token cannot read the runs: GET "),
+        answer.has("note: main: the required checks were judged from the names of Hard Eng only, because the runs could not be read: GET "),
         "{}",
         answer.out
     );

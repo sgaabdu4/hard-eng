@@ -578,11 +578,22 @@ fn judge_seen(report: &mut Report, shown: &str, branch: &Branch, wanted: &[&str]
             ));
         }
     }
-    for check in &seen.silent {
-        if !required.contains(check.as_str()) && !wanted.contains(&check.as_str()) {
-            report.lines.push(format!(
-                "note: {shown}: the check {check:?} is not required, because each run of it ended skipped or neutral, so it has judged nothing. Next step: when a request makes its job run, run branch-rules again"
-            ));
+    for (checks, why) in [
+        (
+            &seen.silent,
+            "each run of it ended skipped or neutral, so it has judged nothing. Next step: when a request makes its job run, run branch-rules again",
+        ),
+        (
+            &seen.waiting,
+            "a run of it waits for a person, and so would each merge. Next step: when none waits, run branch-rules again",
+        ),
+    ] {
+        for check in checks {
+            if !required.contains(check.as_str()) && !wanted.contains(&check.as_str()) {
+                report.lines.push(format!(
+                    "note: {shown}: the check {check:?} is not required, because {why}"
+                ));
+            }
         }
     }
     if !branch.unread.is_empty() {
@@ -1032,7 +1043,7 @@ fn run(config: &Config, host: &Host) -> Result<Report, String> {
             None => contexts::seen(host, repo, name)
                 .map_err(|why| {
                     report.lines.push(format!(
-                        "note: {}: the required checks were judged from check and verify only, because the token cannot read the runs: {}. Next step: give the token the rights named in the help",
+                        "note: {}: the required checks were judged from the names of Hard Eng only, because the runs could not be read: {}. Next step: if the token lacks a right, give it actions, checks, commit statuses, pull requests and contents, each to read",
                         shown(name),
                         why.trim_end_matches('.')
                     ));
