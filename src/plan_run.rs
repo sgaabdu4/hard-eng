@@ -812,33 +812,16 @@ impl Verifying<'_> {
             let answers = again.into_iter().zip(answers);
             told.extend(answers.map(|((one, early), answer)| (one, early, answer)));
         }
-        // A test that caught the fault in its own form then keeps that proof after a later title, helper or change.
-        let mut thens = Vec::new();
-        for (at, (one, ask, answer)) in told.iter().enumerate() {
-            if !answer.passes_before() && !answer.stops_before() {
-                continue;
-            }
-            if let Some(then) = self.then_ask(head, &one.facts)?
-                && (then.commit != ask.commit || ask.has_test_of_head())
-            {
-                thens.push((at, then));
-            }
-        }
-        let wanted: Vec<Ask> = thens.iter().map(|(_, then)| then.clone()).collect();
-        let answers = if wanted.is_empty() {
-            Vec::new()
-        } else {
-            regression_run::run(self.disk, head, bun.as_ref(), &wanted)?
-        };
+        let thens = self.older_forms(head, bun.as_ref(), &told)?;
         let mut told: Vec<(&str, &Ask, Answer)> = told
             .into_iter()
             .map(|(one, ask, answer)| (one.name.as_str(), ask, answer))
             .collect();
-        for ((at, then), answer) in thens.iter().zip(answers) {
-            if let Some(slot) = told.get_mut(*at)
-                && answer.state == State::Proved
+        for (at, then, answer) in &thens {
+            if answer.state == State::Proved
+                && let Some(slot) = told.get_mut(*at)
             {
-                *slot = (slot.0, then, answer);
+                *slot = (slot.0, then, answer.clone());
             }
         }
         let mut proved = 0;
@@ -871,7 +854,7 @@ impl Verifying<'_> {
 }
 
 /// A regression row to run.
-struct Asked {
+pub(super) struct Asked {
     name: String,
     ask: Ask,
     /// What to run when the test passes before a later change of the files of its fix.

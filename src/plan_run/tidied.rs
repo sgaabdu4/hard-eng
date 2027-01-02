@@ -1,10 +1,43 @@
-use super::{CheckError, Verifying};
+use super::{Asked, CheckError, Verifying};
 use crate::regression::{self, BaseFacts, Choice, CommitFacts, Facts};
+use crate::regression_run::{self as run, Answer};
 use crate::regression_run::{Ask, History, Unfixed};
 use crate::test_calls;
+use crate::work::Tool;
 use std::collections::BTreeSet;
 
 impl Verifying<'_> {
+    /// For each told answer that did not prove its row, the run of the test's older form where that form caught the
+    /// fault: a test then keeps that proof after a later title, helper or change.
+    pub(super) fn older_forms(
+        &self,
+        head: &str,
+        bun: Option<&Tool>,
+        told: &[(&Asked, &Ask, Answer)],
+    ) -> Result<Vec<(usize, Ask, Answer)>, CheckError> {
+        let mut thens = Vec::new();
+        for (at, (one, ask, answer)) in told.iter().enumerate() {
+            if !answer.passes_before() && !answer.stops_before() {
+                continue;
+            }
+            if let Some(then) = self.then_ask(head, &one.facts)?
+                && (then.commit != ask.commit || ask.has_test_of_head())
+            {
+                thens.push((at, then));
+            }
+        }
+        if thens.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted: Vec<Ask> = thens.iter().map(|(_, then)| then.clone()).collect();
+        let answers = run::run(self.disk, head, bun, &wanted)?;
+        Ok(thens
+            .into_iter()
+            .zip(answers)
+            .map(|((at, then), answer)| (at, then, answer))
+            .collect())
+    }
+
     /// The line of commits of the test under this title.
     fn line_of(
         &self,
