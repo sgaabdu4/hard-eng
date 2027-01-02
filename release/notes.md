@@ -5,6 +5,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Re-run of failed jobs:** when a re-run of only the failed jobs leaves other jobs at their older attempt, `decide` names the way out: re-run all jobs of the run.
 - **Same cause:** the repair step of a review asks to repair each other place of the change with the same cause too, as the build guide says, and nothing else.
 - **Archive members:** a changed zip, tar or gzip file no longer stops on a member that it held before with the same name and bytes, and a member's path counts like a file path for the rules that judge paths.
+- **jscpd 5.5.0:** copied Python code is found with this release. On this project's own Python code it names the same copy as 5.4.4.
 
 **Do you have an earlier 0.1 version?** Read [the notes of each version between](https://github.com/sgaabdu4/hard-eng/releases) first: one from before 0.1.34 can need a step before the update. Then follow [Take a new version](https://github.com/sgaabdu4/hard-eng/blob/hard-eng-0.1.48/text/pages/update.md).
 

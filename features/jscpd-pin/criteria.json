@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "outcome": "Hard Eng installs and runs jscpd 5.5.0, the release that is due, in place of 5.4.4.",
+  "scope": "The jscpd entry of tools.lock.json. The copy check of iPhone and Mac code asks Bun for a version of its own and stays. On this project's Python code, with the flags of the job, 5.4.4 and 5.5.0 report the same copy. Assumed: what counts as a copy is what jscpd 5.5.0 calls one, and its reworked ignore globs also leave out the files of a folder that a glob matches.",
+  "undo": "Revert the commits of this request.",
+  "criteria": [
+    {
+      "id": "pin-newest",
+      "text": "A project without the tool is told that jscpd 5.5.0 is not installed, with the command that installs it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/tools.rs",
+        "test": "the_program_asks_for_jscpd_5_5_0"
+      }
+    },
+    {
+      "id": "copy-named",
+      "text": "A copy of Python code that a change adds stops, and an old copy does not.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/python_whole.rs",
+        "test": "a_copy_of_code_is_stopped_and_an_old_copy_is_not"
+      }
+    },
+    {
+      "id": "no-false-copy",
+      "text": "Files that only start alike, and equal tests, are no copy.",
+      "proof": {
+        "kind": "pin",
+        "file": "tests/python_whole.rs",
+        "test": "an_equal_start_an_equal_list_of_parameters_and_an_equal_test_are_no_copies"
+      }
+    }
+  ],
+  "flow": [
+    "flowchart TD\n  A[\"A project job\"] --> B[\"jscpd 5.4.4\"]",
+    "flowchart TD\n  A[\"A project job\"] --> B[\"jscpd 5.5.0\"]"
+  ]
+}
