@@ -11,11 +11,12 @@ pub fn in_ci(writer: &Writer, ci: Option<std::ffi::OsString>) -> bool {
 }
 
 /// If this run judges a request that is not merged yet. A run of the host after a merge, in a queue
-/// or by hand is none, and a machine that says nothing about its run counts as one.
+/// or by hand is none, and a machine that says nothing about its run counts as one. The night run of the
+/// workflow is one: it judges the head of the work branch as its release request would.
 pub fn is_request(get: impl Fn(&str) -> Option<String>) -> bool {
     let holds = |name: &str, value: &str| get(name).as_deref() == Some(value);
     if holds("GITHUB_ACTIONS", "true") {
-        return ["pull_request", "pull_request_target"]
+        return ["pull_request", "pull_request_target", "schedule"]
             .iter()
             .any(|event| holds("GITHUB_EVENT_NAME", event));
     }

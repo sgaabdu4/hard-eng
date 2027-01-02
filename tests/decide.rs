@@ -3747,6 +3747,25 @@ fn the_check_of_a_request_on_the_host_refuses_a_big_change_with_no_plan()
     Ok(())
 }
 
+/// The night run judges the head of the work branch as its release request would.
+#[test]
+fn the_night_run_refuses_a_missing_plan_and_a_failing_proof_as_a_request_does()
+-> Result<(), Box<dyn Error>> {
+    let case = case_from(ready("decide-plan-night")?, "", |repo| {
+        write_all(repo, &[("notes.toml", &"a = 1\n".repeat(30))])
+    })?;
+    let (code, said) = hosted(&case, "check", "schedule", "main")?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.lines().any(|line| line.starts_with(PLAN)), "{said}");
+    let case = regression("decide-proof-night", "+")?;
+    fs::create_dir_all(case.repo.root.join("node_modules"))?;
+    let (code, said) = hosted(&case, "verify", "schedule", "main")?;
+    let refused = |line: &str| line.starts_with("proof-failed: ") && line.contains(CRITERIA);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.lines().any(refused), "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_run_of_the_host_proves_the_regression_rows_of_a_request_itself() -> Result<(), Box<dyn Error>>
 {
