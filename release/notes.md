@@ -5,7 +5,7 @@ Hard Eng is one program that checks the work of coding agents inside a project. 
 - **Older Git:** on Git older than 2.45, parts read as clean still count after a rebase that joins them with changes of the base.
 - **Clean parts after a rebase:** an open round of another branch that Git cannot join holds back only the parts it could share, so the clean parts of your review are kept.
 - **Asked for:** the first review round asks whether a request, an answer or the plan's outcome names each new thing that a person can see or choose.
-- **Reversed promise:** a changed test that an unchanged criterion names, and whose text after `expect(...)` changed, runs in its old form against the new code, and cannot go when it fails there.
+- **Reversed promise:** a changed test that an unchanged criterion names, and whose text after `expect(...)` changed or that has no `expect(...)`, runs in its old form against the new code, and cannot go when it fails there.
 - **Database count:** the count on the code before the change also reads each changed script as it was then, also one that asks nothing.
 - **Mockup check:** the note on a mockup asks for a screen check of the capture before the person sees it.
 - **Colours outside DESIGN.md:** a typed colour that DESIGN.md does not name is a finding in sheets, icons, manifests and the theme colour, and so is a copy of a changed colour. Black, white, drawings of three colours or more and texts for people are left alone.
